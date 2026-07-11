@@ -72,6 +72,18 @@ class Database:
                     original_filename=str(row["original_filename"]),
                 )
 
+    def clear_pending_candidates(self, job: IngestionJob) -> None:
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    DELETE FROM candidate_entities
+                    WHERE source_document_id = %s
+                      AND review_state = 'pending'
+                    """,
+                    [job.source_document_id],
+                )
+
     def write_page_artifact(
         self,
         *,

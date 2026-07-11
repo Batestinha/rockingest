@@ -7,7 +7,7 @@ from typing import Any, Protocol
 import pdfplumber
 import pytesseract
 from pdf2image import convert_from_path
-from PIL import Image
+from PIL import Image, ImageOps
 from pytesseract import Output
 
 
@@ -188,7 +188,7 @@ class ImageMetadataParser:
 
     def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
         with Image.open(path) as image:
-            image = image.convert("RGB")
+            image = ImageOps.exif_transpose(image).convert("RGB")
             width, height = image.size
             text_content, text_blocks, ocr_confidence = ocr_image(image, page_width=width, page_height=height)
             return [

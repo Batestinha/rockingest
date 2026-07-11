@@ -7,8 +7,8 @@ from .db import IngestionJob
 from .parsers import PageArtifact
 
 
-FRENCH_SPORT_GRADE_RE = r"(?:[1-9][abc](?:\+)?|[1-9])"
-FONT_GRADE_RE = r"(?:[1-9][ABC](?:\+)?|[1-9]\+?)"
+FRENCH_SPORT_GRADE_RE = r"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?|[1-9]\+?)"
+FONT_GRADE_RE = r"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?|[1-9]\+?|VIII|VII|VI|IV|V)"
 LENGTH_RE = r"(?P<length>\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)\b"
 
 
@@ -43,70 +43,193 @@ def candidate_key(entity_type: str, name: str, page_number: int) -> str:
     return f"{entity_type}:{page_number}:{name.lower().strip()}"
 
 
-def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str) -> dict[str, Any] | None:
+ROUTE_PROSE_RE = re.compile(
+    r"^\s*(?:material|dificuldade|difficulty|gps|rock climbing guides|class\.|nome\s+grau)\b|"
+    r"\b(?:caminhada|acesso|estrada|trilho|trilhos|parar o carro|cerca de \d+)\b",
+    re.IGNORECASE,
+)
+
+ROUTE_TABLE_LINE_RE = re.compile(
+    rf"^\s*\d{{1,3}}\s+.+\b(?:CS\s+)?(?:proj\.?|[1-9][abc](?:\+)?|[1-9]\+|VIII|VII|VI|IV|V)\b",
+    re.IGNORECASE,
+)
+
+
+def has_letters(value: str, minimum: int = 3) -> bool:
+    return len(re.findall(r"[^\W\d_]", value, re.UNICODE)) >= minimum
+
+
+def normalize_grade(raw: str, *, boulder: bool) -> str:
+    cleaned = raw.strip().replace(" ", "")
+    return cleaned.upper() if boulder else cleaned.lower()
+
+
+def page_has_boulder_context(text: str) -> bool:
+    lowered = text.lower()
+    return any(keyword in lowered for keyword in ["bloco", "blocos", "boulder", "bloc", "cs ", "cs\n", "sit start", "assis"])
+
+
+def make_route_candidate(
+    job: IngestionJob,
+    page: PageArtifact,
+    *,
+    entity_type: str,
+    name: str,
+    grade: str,
+    source_text: str,
+    confidence: float,
+    length: float | None = None,
+    length_raw: str | None = None,
+    protection: str | None = None,
+) -> dict[str, Any] | None:
+    name = name.strip(" -:;")
+    if not name or len(name) > 120 or not has_letters(name):
+        return None
+    if name.upper() in {"CS", "GPS", "N", "P"}:
+        return None
+    if re.fullmatch(r"[\d\s*./$%\"'_-]+", name):
+        return None
+
+    is_boulder = entity_type == "boulder_problem"
+    payload: dict[str, Any] = {
+        "entityType": entity_type,
+        "name": field(job, page, name, source_text, confidence),
+        "grade": field(job, page, normalize_grade(grade, boulder=is_boulder), source_text, 0.82, raw=grade),
+        "gradeSystem": "font_boulder" if is_boulder else "french_sport",
+    }
+    if length is not None:
+        payload["lengthMeters"] = field(job, page, length, source_text, 0.65, raw=length_raw)
+    if protection:
+        payload["protection"] = field(job, page, protection.strip(), source_text, 0.55)
+
+    return {
+        "entity_type": entity_type,
+        "display_name": name,
+        "raw_payload": payload,
+        "normalized_payload": {
+            "gradeSystem": "font_boulder" if is_boulder else "french_sport",
+            "lengthMeters": length,
+        },
+        "source_citations": [citation(job, page, source_text, confidence)],
+        "confidence": confidence,
+        "dedupe_key": candidate_key(entity_type, name, page.page_number),
+    }
+
+
+def extract_sector_candidate(job: IngestionJob, page: PageArtifact, line: str) -> dict[str, Any] | None:
+    cleaned = line.strip()
+    match = re.search(r"^(?:sector\s+\d+|setor\s+\d+|sector|setor)\s*:?\s*(?P<name>.+)$", cleaned, re.IGNORECASE)
+    if not match:
+        return None
+    name = match.group("name").strip(" -:;")
+    if not has_letters(name) or len(name) > 90:
+        return None
+    payload = {
+        "entityType": "sector",
+        "name": field(job, page, name, cleaned, 0.75),
+    }
+    return {
+        "entity_type": "sector",
+        "display_name": name,
+        "raw_payload": payload,
+        "normalized_payload": {},
+        "source_citations": [citation(job, page, cleaned, 0.75)],
+        "confidence": 0.75,
+        "dedupe_key": candidate_key("sector", name, page.page_number),
+    }
+
+
+def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *, boulder_context: bool) -> dict[str, Any] | None:
     cleaned = line.strip()
     if len(cleaned) < 4:
         return None
+    if ROUTE_PROSE_RE.search(cleaned):
+        return None
 
+    has_leading_number = bool(re.match(r"^\s*\d{1,3}[\).:-]?\s+", cleaned))
     numbered = re.sub(r"^\s*(?:\d+|[A-Z])[\).:-]\s*", "", cleaned)
+    table_match = re.search(
+        rf"^\s*(?:(?P<number>\d{{1,3}})[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if table_match and not re.search(r"\b(?:class|descri|cotação|cotacao|grau|prote)\b", cleaned, re.IGNORECASE):
+        name = table_match.group("name").strip(" -:;")
+        grade = table_match.group("grade")
+        tail = table_match.groupdict().get("tail") or ""
+        length_match = re.search(LENGTH_RE, tail, re.IGNORECASE)
+        length = normalize_length(length_match.group("length") if length_match else None)
+        protection_count_match = re.search(r"^\s*(?P<count>\d{1,2})\s*$", tail)
+        protection_words_match = re.search(r"\b(?P<protection>\d+\s+bolts?|bolts?|anchor|lower-off|lower off|trad|gear)\b", tail, re.IGNORECASE)
+        protection_count = protection_count_match.group("count") if protection_count_match else None
+        sit_start = bool(table_match.groupdict().get("sit"))
+        is_boulder = boulder_context or sit_start
+        if not has_leading_number and not is_boulder and re.fullmatch(r"[1-9]\+?", grade):
+            return None
+        if re.fullmatch(r"(?:VIII|VII|VI|IV|V)", grade, re.IGNORECASE) and not is_boulder:
+            return None
+        protection = None
+        if not is_boulder:
+            if protection_count:
+                protection = f"{protection_count} protection points"
+            elif protection_words_match:
+                protection = protection_words_match.group("protection")
+        return make_route_candidate(
+            job,
+            page,
+            entity_type="boulder_problem" if is_boulder else "sport_route",
+            name=name,
+            grade=grade,
+            source_text=cleaned,
+            confidence=0.76 if is_boulder else 0.74,
+            length=length,
+            length_raw=length_match.group("length") if length_match else None,
+            protection=protection,
+        )
+
     sport_match = re.search(
-        rf"^(?P<name>.+?)\s+(?P<grade>{FRENCH_SPORT_GRADE_RE})(?:\s+{LENGTH_RE})?(?:\s+(?P<protection>.*(?:bolt|bolts|anchor|lower-off|lower off|trad|gear).*))?$",
+        rf"^(?P<name>.+?)\s+(?P<grade>{FRENCH_SPORT_GRADE_RE})(?=\s|$)(?:\s+{LENGTH_RE})?(?:\s+(?P<protection>.*(?:bolt|bolts|anchor|lower-off|lower off|trad|gear).*))?$",
         numbered,
         re.IGNORECASE,
     )
     font_match = re.search(
-        rf"^(?P<name>.+?)\s+(?P<grade>{FONT_GRADE_RE})(?:\s+{LENGTH_RE})?",
+        rf"^(?P<name>.+?)\s+(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?:\s+{LENGTH_RE})?",
         numbered,
     )
 
-    if font_match and re.search(r"\b(?:bloc|boulder|sit start|assis|traverse)\b", cleaned, re.IGNORECASE):
+    if font_match and (boulder_context or re.search(r"\b(?:bloco|bloc|boulder|sit start|assis|traverse|travessia|cs)\b", cleaned, re.IGNORECASE)):
         name = font_match.group("name").strip(" -:;")
-        if not name:
-            return None
         length = normalize_length(font_match.groupdict().get("length"))
-        payload: dict[str, Any] = {
-            "entityType": "boulder_problem",
-            "name": field(job, page, name, cleaned, 0.72),
-            "grade": field(job, page, font_match.group("grade"), cleaned, 0.8),
-            "gradeSystem": "font_boulder",
-        }
-        if length is not None:
-            payload["lengthMeters"] = field(job, page, length, cleaned, 0.65, raw=font_match.group("length"))
-        return {
-            "entity_type": "boulder_problem",
-            "display_name": name,
-            "raw_payload": payload,
-            "normalized_payload": {"gradeSystem": "font_boulder", "lengthMeters": length},
-            "source_citations": [citation(job, page, cleaned, 0.72)],
-            "confidence": 0.72,
-            "dedupe_key": candidate_key("boulder_problem", name, page.page_number),
-        }
+        return make_route_candidate(
+            job,
+            page,
+            entity_type="boulder_problem",
+            name=name,
+            grade=font_match.group("grade"),
+            source_text=cleaned,
+            confidence=0.72,
+            length=length,
+            length_raw=font_match.groupdict().get("length"),
+        )
 
     if sport_match:
         name = sport_match.group("name").strip(" -:;")
-        if not name or len(name) > 90:
-            return None
         length = normalize_length(sport_match.groupdict().get("length"))
         protection = sport_match.groupdict().get("protection")
-        payload = {
-            "entityType": "sport_route",
-            "name": field(job, page, name, cleaned, 0.7),
-            "grade": field(job, page, sport_match.group("grade").lower(), cleaned, 0.82),
-            "gradeSystem": "french_sport",
-        }
-        if length is not None:
-            payload["lengthMeters"] = field(job, page, length, cleaned, 0.65, raw=sport_match.group("length"))
-        if protection:
-            payload["protection"] = field(job, page, protection.strip(), cleaned, 0.55)
-        return {
-            "entity_type": "sport_route",
-            "display_name": name,
-            "raw_payload": payload,
-            "normalized_payload": {"gradeSystem": "french_sport", "lengthMeters": length},
-            "source_citations": [citation(job, page, cleaned, 0.7)],
-            "confidence": 0.7,
-            "dedupe_key": candidate_key("sport_route", name, page.page_number),
-        }
+        if not has_leading_number and re.fullmatch(r"[1-9]\+?", sport_match.group("grade")):
+            return None
+        return make_route_candidate(
+            job,
+            page,
+            entity_type="sport_route",
+            name=name,
+            grade=sport_match.group("grade"),
+            source_text=cleaned,
+            confidence=0.7,
+            length=length,
+            length_raw=sport_match.groupdict().get("length"),
+            protection=protection,
+        )
 
     return None
 
@@ -161,10 +284,18 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
     lowered = cleaned.lower()
     if len(cleaned) < 12:
         return None
+    if ROUTE_TABLE_LINE_RE.search(cleaned):
+        return None
 
-    if any(keyword in lowered for keyword in ["approach", "access", "parking", "park at", "trailhead", "closed", "ban", "restricted", "rockfall", "loose", "danger"]):
-        if any(keyword in lowered for keyword in ["closed", "ban", "restricted", "access"]):
-            status = "restricted" if any(keyword in lowered for keyword in ["closed", "ban", "restricted"]) else "unknown"
+    access_keywords = ["access", "acesso", "closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]
+    hazard_keywords = ["rockfall", "loose", "danger", "perigo", "queda", "desorientar", "alerta", "obstruid"]
+    approach_keywords = ["approach", "aproxima", "trilho", "trilhos", "trail", "caminho", "seguir", "desde", "direcção", "direccao", "estrada"]
+    parking_keywords = ["parking", "park at", "trailhead", "estacionar", "estacionamento", "parar o carro", "parque"]
+    all_keywords = access_keywords + hazard_keywords + approach_keywords + parking_keywords
+
+    if any(keyword in lowered for keyword in all_keywords):
+        if any(keyword in lowered for keyword in access_keywords):
+            status = "restricted" if any(keyword in lowered for keyword in ["closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]) else "unknown"
             entity_type = "access_note"
             payload = {
                 "entityType": entity_type,
@@ -172,7 +303,7 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
                 "note": field(job, page, cleaned, cleaned, 0.72),
             }
             confidence = 0.72
-        elif any(keyword in lowered for keyword in ["rockfall", "loose", "danger"]):
+        elif any(keyword in lowered for keyword in hazard_keywords):
             entity_type = "hazard_note"
             payload = {
                 "entityType": entity_type,
@@ -180,14 +311,14 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
                 "note": field(job, page, cleaned, cleaned, 0.72),
             }
             confidence = 0.72
-        elif "approach" in lowered:
+        elif any(keyword in lowered for keyword in approach_keywords):
             entity_type = "approach"
             payload = {
                 "entityType": entity_type,
                 "description": field(job, page, cleaned, cleaned, 0.65),
             }
             confidence = 0.65
-        elif any(keyword in lowered for keyword in ["parking", "park at", "trailhead"]):
+        elif any(keyword in lowered for keyword in parking_keywords):
             entity_type = "parking"
             payload = {
                 "entityType": entity_type,
@@ -219,14 +350,20 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
     text = page.text_content or ""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     candidates: dict[str, dict[str, Any]] = {}
+    boulder_context = page_has_boulder_context(text)
 
     for index, line in enumerate(lines):
+        sector = extract_sector_candidate(job, page, line)
+        if sector:
+            candidates[sector["dedupe_key"]] = sector
+            continue
+
         multipitch = extract_multipitch_candidate(job, page, lines, index)
         if multipitch:
             candidates[multipitch["dedupe_key"]] = multipitch
             continue
 
-        route = extract_route_candidate(job, page, line)
+        route = extract_route_candidate(job, page, line, boulder_context=boulder_context)
         if route:
             candidates[route["dedupe_key"]] = route
             continue

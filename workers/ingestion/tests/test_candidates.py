@@ -43,6 +43,47 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["entity_type"], "boulder_problem")
         self.assertEqual(candidates[0]["raw_payload"]["gradeSystem"], "font_boulder")
 
+    def test_extracts_sport_route_from_guide_table(self) -> None:
+        candidates = extract_candidates(self.job, self.page("1 Harry Potter 6a 5"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["entity_type"], "sport_route")
+        self.assertEqual(candidates[0]["display_name"], "Harry Potter")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "6a")
+        self.assertIn("protection", candidates[0]["raw_payload"])
+
+    def test_extracts_numbered_single_digit_sport_route(self) -> None:
+        candidates = extract_candidates(self.job, self.page("2 Narnia 5+ 5"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["display_name"], "Narnia")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "5+")
+
+    def test_extracts_boulder_from_cs_table_row(self) -> None:
+        candidates = extract_candidates(self.job, self.page("SECTOR 1: BIKINI\n1 Sensual Visions CS 6a+ ****"))
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        self.assertEqual(len(boulders), 1)
+        self.assertEqual(boulders[0]["display_name"], "Sensual Visions")
+        self.assertEqual(boulders[0]["raw_payload"]["grade"]["value"], "6A+")
+
+    def test_extracts_roman_boulder_grade_in_boulder_context(self) -> None:
+        candidates = extract_candidates(
+            self.job,
+            self.page("SECTOR 3: PORCO VOADOR\n1 Dragon Balls CS 6b+ ****\n5 Meia Lua IV **** seguir em travessia"),
+        )
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        meia_lua = next(candidate for candidate in boulders if candidate["display_name"] == "Meia Lua")
+        self.assertEqual(meia_lua["raw_payload"]["grade"]["value"], "IV")
+
+    def test_extracts_sector_heading(self) -> None:
+        candidates = extract_candidates(self.job, self.page("SECTOR 3: PORCO VOADOR"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["entity_type"], "sector")
+        self.assertEqual(candidates[0]["display_name"], "PORCO VOADOR")
+
     def test_extracts_multipitch_route_with_pitches(self) -> None:
         text = "\n".join(
             [
@@ -72,7 +113,47 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertIn("access_note", entity_types)
         self.assertIn("hazard_note", entity_types)
 
+    def test_extracts_portuguese_access_and_approach_notes(self) -> None:
+        text = "\n".join(
+            [
+                "Seguir pelo trilho até à estrada de terra.",
+                "Parar o carro antes do portão.",
+                "A maior parte dos sectores encontram-se em zonas privadas.",
+                "Alerta-se que é facil uma pessoa desorientar-se nesta area.",
+            ]
+        )
+        candidates = extract_candidates(self.job, self.page(text))
+        entity_types = {candidate["entity_type"] for candidate in candidates}
+
+        self.assertIn("approach", entity_types)
+        self.assertIn("parking", entity_types)
+        self.assertIn("access_note", entity_types)
+        self.assertIn("hazard_note", entity_types)
+
+    def test_rejects_topo_label_noise(self) -> None:
+        candidates = extract_candidates(self.job, self.page("4 **** 7b\n**** 6\n7 6b ****"))
+
+        self.assertEqual(candidates, [])
+
+    def test_rejects_material_and_approach_prose_as_routes(self) -> None:
+        text = "\n".join(
+            [
+                "A caminhada dura cerca de 5 minutos.",
+                "Material: 12 expresses, entaladores, friends ate ao L5.",
+                "Walk 5",
+            ]
+        )
+        candidates = extract_candidates(self.job, self.page(text))
+        route_types = {candidate["entity_type"] for candidate in candidates}
+
+        self.assertNotIn("sport_route", route_types)
+        self.assertNotIn("boulder_problem", route_types)
+
+    def test_rejects_malformed_route_rows_as_notes(self) -> None:
+        candidates = extract_candidates(self.job, self.page("6 ?? CS 6c **** CS nas regletes e seguir em frente ate aresta."))
+
+        self.assertEqual(candidates, [])
+
 
 if __name__ == "__main__":
     unittest.main()
-

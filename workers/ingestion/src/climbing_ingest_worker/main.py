@@ -19,6 +19,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
     config = get_config()
     page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
+    db.clear_pending_candidates(job)
     for artifact in page_artifacts:
         page_id = db.write_page_artifact(
             job=job,

@@ -109,7 +109,13 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
           )
           VALUES ($1, $2, $3, $4, 'personal_use', 'queued', $5)
           ON CONFLICT (sha256) DO UPDATE
-          SET updated_at = now()
+          SET
+            original_filename = EXCLUDED.original_filename,
+            media_type = EXCLUDED.media_type,
+            storage_path = EXCLUDED.storage_path,
+            status = 'queued',
+            metadata = EXCLUDED.metadata,
+            updated_at = now()
           RETURNING
             id,
             original_filename AS "originalFilename",
