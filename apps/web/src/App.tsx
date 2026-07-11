@@ -1,0 +1,65 @@
+import { Layout, Tabs, Typography } from "antd";
+import { Database, FileText, ListChecks } from "lucide-react";
+import type { JSX } from "react";
+import { CandidateReview } from "./components/CandidateReview";
+import { DocumentUpload } from "./components/DocumentUpload";
+import "./styles.css";
+
+const { Header, Content } = Layout;
+const { Text, Title } = Typography;
+
+export function App(): JSX.Element {
+  return (
+    <Layout className="app-shell">
+      <Header className="app-header">
+        <div>
+          <Title level={3} className="app-title">
+            Climbing Guide Ingest
+          </Title>
+          <Text className="app-subtitle">Personal-use guide normalization and review</Text>
+        </div>
+      </Header>
+      <Content className="app-content">
+        <Tabs
+          defaultActiveKey="documents"
+          items={[
+            {
+              key: "documents",
+              label: (
+                <span className="tab-label">
+                  <FileText size={16} />
+                  Documents
+                </span>
+              ),
+              children: <DocumentUpload />
+            },
+            {
+              key: "review",
+              label: (
+                <span className="tab-label">
+                  <ListChecks size={16} />
+                  Review
+                </span>
+              ),
+              children: <CandidateReview />
+            },
+            {
+              key: "canonical",
+              label: (
+                <span className="tab-label">
+                  <Database size={16} />
+                  Canonical DB
+                </span>
+              ),
+              children: (
+                <div className="empty-panel">
+                  Canonical browsing and merge workflows land after candidate promotion is implemented.
+                </div>
+              )
+            }
+          ]}
+        />
+      </Content>
+    </Layout>
+  );
+}

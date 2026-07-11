@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: climbing
+      POSTGRES_PASSWORD: climbing
+      POSTGRES_DB: climbing_guide_ingest
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U climbing -d climbing_guide_ingest"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+    ports:
+      - "4100:4100"
+    volumes:
+      - ./storage:/app/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: http://localhost:4100
+    ports:
+      - "5174:5174"
+    depends_on:
+      - api
+
+  worker:
+    build:
+      context: .
+      dockerfile: workers/ingestion/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+    volumes:
+      - ./storage:/app/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:

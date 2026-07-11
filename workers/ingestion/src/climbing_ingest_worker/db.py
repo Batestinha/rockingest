@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+
+@dataclass(frozen=True)
+class IngestionJob:
+    run_id: str
+    source_document_id: str
+    storage_path: str
+    media_type: str
+    original_filename: str
+
+
+class Database:
+    def __init__(self, database_url: str):
+        self.database_url = database_url
+
+    def connect(self) -> psycopg.Connection[dict[str, Any]]:
+        return psycopg.connect(self.database_url, row_factory=dict_row)
+
+    def claim_next_job(self) -> IngestionJob | None:
+        with self.connect() as conn:
+            with conn.transaction():
+                row = conn.execute(
+                    """
+                    SELECT
+                      r.id AS run_id,
+                      d.id AS source_document_id,
+                      d.storage_path,
+                      d.media_type,
+                      d.original_filename
+                    FROM ingestion_runs r
+                    JOIN source_documents d ON d.id = r.source_document_id
+                    WHERE r.status = 'queued'
+                    ORDER BY r.created_at ASC
+                    FOR UPDATE SKIP LOCKED
+                    LIMIT 1
+                    """
+                ).fetchone()
+
+                if row is None:
+                    return None
+
+                conn.execute(
+                    """
+                    UPDATE ingestion_runs
+                    SET status = 'processing', started_at = now()
+                    WHERE id = %s
+                    """,
+                    [row["run_id"]],
+                )
+                conn.execute(
+                    """
+                    UPDATE source_documents
+                    SET status = 'processing', updated_at = now()
+                    WHERE id = %s
+                    """,
+                    [row["source_document_id"]],
+                )
+
+                return IngestionJob(
+                    run_id=str(row["run_id"]),
+                    source_document_id=str(row["source_document_id"]),
+                    storage_path=str(row["storage_path"]),
+                    media_type=str(row["media_type"]),
+                    original_filename=str(row["original_filename"]),
+                )
+
+    def write_page_artifact(
+        self,
+        *,
+        job: IngestionJob,
+        page_number: int,
+        width: int | None,
+        height: int | None,
+        text_content: str | None,
+        artifact: dict[str, Any],
+    ) -> str:
+        with self.connect() as conn:
+            with conn.transaction():
+                page = conn.execute(
+                    """
+                    INSERT INTO source_pages (
+                      source_document_id,
+                      page_number,
+                      width,
+                      height,
+                      text_content,
+                      artifact
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (source_document_id, page_number) DO UPDATE
+                    SET
+                      width = EXCLUDED.width,
+                      height = EXCLUDED.height,
+                      text_content = EXCLUDED.text_content,
+                      artifact = EXCLUDED.artifact
+                    RETURNING id
+                    """,
+                    [
+                        job.source_document_id,
+                        page_number,
+                        width,
+                        height,
+                        text_content,
+                        Jsonb(artifact),
+                    ],
+                ).fetchone()
+
+                assert page is not None
+                page_id = str(page["id"])
+                conn.execute(
+                    """
+                    INSERT INTO extraction_artifacts (
+                      ingestion_run_id,
+                      source_page_id,
+                      artifact_type,
+                      extractor_name,
+                      extractor_version,
+                      payload,
+                      confidence
+                    )
+                    VALUES (%s, %s, 'page_layout', 'worker-placeholder', '0.1.0', %s, %s)
+                    """,
+                    [job.run_id, page_id, Jsonb(artifact), artifact.get("confidence")],
+                )
+
+                return page_id
+
+    def complete_job(self, job: IngestionJob) -> None:
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    UPDATE ingestion_runs
+                    SET status = 'completed', completed_at = now()
+                    WHERE id = %s
+                    """,
+                    [job.run_id],
+                )
+                conn.execute(
+                    """
+                    UPDATE source_documents
+                    SET status = 'processed', updated_at = now()
+                    WHERE id = %s
+                    """,
+                    [job.source_document_id],
+                )
+
+    def fail_job(self, job: IngestionJob, message: str) -> None:
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    UPDATE ingestion_runs
+                    SET status = 'failed', completed_at = now(), error_message = %s
+                    WHERE id = %s
+                    """,
+                    [message, job.run_id],
+                )
+                conn.execute(
+                    """
+                    UPDATE source_documents
+                    SET status = 'failed', updated_at = now()
+                    WHERE id = %s
+                    """,
+                    [job.source_document_id],
+                )

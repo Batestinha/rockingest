@@ -1,0 +1,25 @@
+{
+  "name": "climbing-guide-ingest",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "db:migrate": "npm --workspace @climbing-guide/api run db:migrate",
+    "dev": "docker compose up --build",
+    "dev:api": "npm --workspace @climbing-guide/api run dev",
+    "dev:web": "npm --workspace @climbing-guide/web run dev",
+    "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build && npm --workspace @climbing-guide/web run build",
+    "typecheck": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run typecheck && npm --workspace @climbing-guide/web run typecheck",
+    "test": "npm --workspaces run test",
+    "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint && npm --workspace @climbing-guide/web run lint",
+    "worker:dev": "python -m climbing_ingest_worker"
+  },
+  "engines": {
+    "node": ">=20",
+    "npm": ">=10"
+  }
+}
