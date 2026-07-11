@@ -11,7 +11,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"No API tests yet\""
+    "test": "npm --workspace @climbing-guide/core run build && npm run build && node --test dist/**/*.test.js"
   },
   "dependencies": {
     "@climbing-guide/core": "file:../../packages/core",
@@ -29,4 +29,3 @@
     "typescript": "^5.8.0"
   }
 }
-

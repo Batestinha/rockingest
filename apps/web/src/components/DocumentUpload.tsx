@@ -3,10 +3,16 @@ import type { UploadRequestOption } from "rc-upload/lib/interface";
 import { FileUp, RefreshCw } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
-import { type SourceDocument, type SourcePage, fetchDocumentPages, fetchDocuments, uploadDocument } from "../api/client";
+import {
+  apiUrl,
+  type SourceDocument,
+  type SourcePage,
+  fetchDocumentPages,
+  fetchDocuments,
+  uploadDocument
+} from "../api/client";
 
 const { Text } = Typography;
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4100";
 
 function latestRunStatus(document: SourceDocument): string {
   return document.ingestionRuns[0]?.status ?? "no run";
@@ -137,7 +143,7 @@ export function DocumentUpload(): JSX.Element {
                   <Space direction="vertical" className="full-width" size="small">
                     {page.imageUrl ? (
                       <Image
-                        src={`${API_BASE_URL}${page.imageUrl}`}
+                        src={apiUrl(page.imageUrl)}
                         alt={`Page ${page.pageNumber}`}
                         className="page-preview"
                       />

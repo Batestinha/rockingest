@@ -31,12 +31,25 @@ Topo line drawing is intentionally out of v1.
 
 LLM providers are configurable. The API and worker should not call provider SDKs directly from domain logic. Provider adapters should implement a shared structured extraction contract and emit schema-validated candidates with source citations.
 
+Current adapters:
+
+- disabled/local-only mode
+- OpenAI Responses API structured extraction when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are set
+
 Planned adapters:
 
-- OpenAI structured extraction
 - Gemini structured output extraction
 - Anthropic tool-schema extraction
-- disabled/local-only mode
+
+Useful local settings:
+
+```bash
+LLM_PROVIDER=disabled
+OPENAI_MODEL=gpt-5.6
+OPENAI_API_KEY=
+```
+
+The review UI can ask the configured extractor for candidate repair suggestions. Stored page extraction is also available through `POST /api/source-pages/:id/extract`; by default this previews results and only writes candidates when `writeCandidates` is true.
 
 ## Local Development
 
@@ -62,4 +75,3 @@ docker compose up --build
 - Raw source values are preserved next to normalized values.
 - Access, hazard, and safety-sensitive notes require explicit review.
 - Personal-use source storage is private by default.
-

@@ -1,6 +1,73 @@
-import { StructuredExtractionRequestSchema } from "@climbing-guide/core";
+import {
+  CandidatePayloadSchema,
+  StructuredExtractionRequestSchema,
+  type CandidatePayload,
+  type SourceCitation
+} from "@climbing-guide/core";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
+
+const StoredPageExtractionBodySchema = z.object({
+  task: z.enum([
+    "classify_page_regions",
+    "extract_route_candidates",
+    "extract_access_and_hazards",
+    "extract_approach_and_parking",
+    "match_topo_labels"
+  ]).default("extract_route_candidates"),
+  includeImage: z.boolean().default(true),
+  writeCandidates: z.boolean().default(false)
+});
+
+function fieldValue(payload: CandidatePayload, key: string): unknown {
+  const field = (payload as Record<string, unknown>)[key];
+  if (!field || typeof field !== "object") {
+    return undefined;
+  }
+  return (field as { value?: unknown }).value;
+}
+
+function candidateDisplayName(payload: CandidatePayload): string | null {
+  const named = fieldValue(payload, "name");
+  if (typeof named === "string" && named.trim()) {
+    return named.trim();
+  }
+
+  for (const key of ["title", "description", "note", "sourceLabel"]) {
+    const value = fieldValue(payload, key);
+    if (typeof value === "string" && value.trim()) {
+      return value.trim().slice(0, 120);
+    }
+  }
+
+  return null;
+}
+
+function collectCitations(value: unknown, citations: SourceCitation[] = []): SourceCitation[] {
+  if (!value || typeof value !== "object") {
+    return citations;
+  }
+
+  const record = value as Record<string, unknown>;
+  const citation = record.citation;
+  if (citation && typeof citation === "object") {
+    citations.push(citation as SourceCitation);
+  }
+
+  for (const child of Object.values(record)) {
+    if (Array.isArray(child)) {
+      for (const item of child) {
+        collectCitations(item, citations);
+      }
+    } else {
+      collectCitations(child, citations);
+    }
+  }
+
+  return citations;
+}
 
 export async function registerExtractionRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/extraction/preview", async (request) => {
@@ -9,5 +76,128 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
     const result = await extractor.extract(body);
     return result;
   });
-}
 
+  app.post("/api/source-pages/:id/extract", async (request, reply) => {
+    const ParamsSchema = z.object({ id: z.string().uuid() });
+    const params = ParamsSchema.parse(request.params);
+    const body = StoredPageExtractionBodySchema.parse(request.body ?? {});
+    const page = await pool.query(
+      `
+        SELECT
+          p.id,
+          p.source_document_id,
+          p.page_number,
+          p.text_content,
+          p.image_storage_path,
+          r.id AS ingestion_run_id
+        FROM source_pages p
+        LEFT JOIN LATERAL (
+          SELECT id
+          FROM ingestion_runs
+          WHERE source_document_id = p.source_document_id
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) r ON true
+        WHERE p.id = $1
+      `,
+      [params.id]
+    );
+
+    if (!page.rowCount) {
+      return reply.code(404).send({ error: "Source page not found." });
+    }
+
+    const row = page.rows[0];
+    const extractor = createStructuredExtractor();
+    const result = await extractor.extract({
+      task: body.task,
+      schemaVersion: "candidate-payload-v1",
+      sourceDocumentId: row.source_document_id,
+      sourcePageId: row.id,
+      pageNumber: row.page_number,
+      text: row.text_content ?? undefined,
+      imageStoragePath: body.includeImage ? row.image_storage_path ?? undefined : undefined
+    });
+
+    if (row.ingestion_run_id) {
+      await pool.query(
+        `
+          INSERT INTO extraction_artifacts (
+            ingestion_run_id,
+            source_page_id,
+            artifact_type,
+            extractor_name,
+            extractor_version,
+            payload,
+            confidence
+          )
+          VALUES ($1, $2, 'llm_page_extraction', $3, '0.1.0', $4, $5)
+        `,
+        [
+          row.ingestion_run_id,
+          row.id,
+          `llm:${result.provider}`,
+          result,
+          result.confidence ?? null
+        ]
+      );
+    }
+
+    const insertedCandidateIds: string[] = [];
+    if (body.writeCandidates) {
+      if (!row.ingestion_run_id) {
+        return reply.code(400).send({ error: "Cannot write candidates without an ingestion run." });
+      }
+
+      for (const candidate of result.candidates) {
+        const payload = CandidatePayloadSchema.parse(candidate);
+        const citations = collectCitations(payload);
+        if (!citations.length) {
+          citations.push({
+            sourceDocumentId: row.source_document_id,
+            sourcePageId: row.id,
+            pageNumber: row.page_number,
+            sourceText: row.text_content ? String(row.text_content).slice(0, 500) : undefined,
+            confidence: result.confidence
+          });
+        }
+
+        const inserted = await pool.query(
+          `
+            INSERT INTO candidate_entities (
+              ingestion_run_id,
+              source_document_id,
+              source_page_id,
+              entity_type,
+              display_name,
+              raw_payload,
+              normalized_payload,
+              source_citations,
+              confidence
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            RETURNING id
+          `,
+          [
+            row.ingestion_run_id,
+            row.source_document_id,
+            row.id,
+            payload.entityType,
+            candidateDisplayName(payload),
+            payload,
+            {
+              provider: result.provider,
+              model: result.model,
+              promptVersion: result.promptVersion
+            },
+            citations,
+            result.confidence ?? null
+          ]
+        );
+        insertedCandidateIds.push(inserted.rows[0].id as string);
+      }
+    }
+
+    return { result, insertedCandidateIds };
+  });
+}

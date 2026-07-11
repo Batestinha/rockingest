@@ -7,10 +7,10 @@ const EnvSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(4100),
   STORAGE_DIR: z.string().default("./storage"),
   LLM_PROVIDER: z.enum(["disabled", "openai", "gemini", "anthropic"]).default("disabled"),
+  OPENAI_MODEL: z.string().default("gpt-5.6"),
   OPENAI_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional()
 });
 
 export const config = EnvSchema.parse(process.env);
-

@@ -1,6 +1,12 @@
-import { z } from "zod";
+import {
+  CandidateEntityTypeSchema,
+  CandidatePayloadSchema,
+  type StructuredExtractionRequest
+} from "@climbing-guide/core";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { pool } from "../db.js";
+import { createStructuredExtractor } from "../extraction/providers.js";
 
 const ReviewBodySchema = z.object({
   reviewerName: z.string().min(1).default("Local reviewer"),
@@ -8,42 +14,190 @@ const ReviewBodySchema = z.object({
   decision: z.enum(["approved", "edited", "rejected", "needs_more_context", "merged"]),
   editedPayload: z.unknown().optional(),
   notes: z.string().optional()
+}).superRefine((body, context) => {
+  if (body.decision === "edited" && body.editedPayload === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["editedPayload"],
+      message: "editedPayload is required for edited review decisions"
+    });
+  }
 });
+
+const RepairBodySchema = z.object({
+  includeImage: z.boolean().default(true),
+  task: z.enum([
+    "classify_page_regions",
+    "extract_route_candidates",
+    "extract_access_and_hazards",
+    "extract_approach_and_parking",
+    "match_topo_labels"
+  ]).optional()
+});
+
+const candidateSelect = `
+  SELECT
+    c.id,
+    c.ingestion_run_id AS "ingestionRunId",
+    c.source_document_id AS "sourceDocumentId",
+    c.source_page_id AS "sourcePageId",
+    c.entity_type AS "entityType",
+    c.display_name AS "displayName",
+    c.raw_payload AS "rawPayload",
+    c.normalized_payload AS "normalizedPayload",
+    c.source_citations AS "sourceCitations",
+    c.confidence::float AS confidence,
+    c.review_state AS "reviewState",
+    c.created_at AS "createdAt",
+    c.updated_at AS "updatedAt",
+    json_build_object(
+      'id', d.id,
+      'originalFilename', d.original_filename,
+      'mediaType', d.media_type,
+      'status', d.status
+    ) AS "sourceDocument",
+    CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
+      'id', p.id,
+      'pageNumber', p.page_number,
+      'imageUrl', CASE WHEN p.image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || p.id || '/image' END,
+      'textPreview', left(COALESCE(p.text_content, ''), 2000),
+      'artifact', p.artifact
+    ) END AS "sourcePage",
+    COALESCE(
+      json_agg(
+        json_build_object(
+          'id', rd.id,
+          'decision', rd.decision,
+          'editedPayload', rd.edited_payload,
+          'notes', rd.notes,
+          'createdAt', rd.created_at,
+          'reviewer', CASE WHEN rv.id IS NULL THEN NULL ELSE json_build_object(
+            'id', rv.id,
+            'displayName', rv.display_name,
+            'email', rv.email
+          ) END
+        )
+        ORDER BY rd.created_at DESC
+      ) FILTER (WHERE rd.id IS NOT NULL),
+      '[]'::json
+    ) AS "reviewDecisions"
+  FROM candidate_entities c
+  JOIN source_documents d ON d.id = c.source_document_id
+  LEFT JOIN source_pages p ON p.id = c.source_page_id
+  LEFT JOIN review_decisions rd ON rd.candidate_entity_id = c.id
+  LEFT JOIN reviewers rv ON rv.id = rd.reviewer_id
+`;
+
+function candidateGroupBy(): string {
+  return "GROUP BY c.id, d.id, p.id";
+}
+
+function inferRepairTask(entityType: string): StructuredExtractionRequest["task"] {
+  switch (entityType) {
+    case "approach":
+    case "parking":
+      return "extract_approach_and_parking";
+    case "access_note":
+    case "hazard_note":
+      return "extract_access_and_hazards";
+    case "topo_image":
+      return "match_topo_labels";
+    default:
+      return "extract_route_candidates";
+  }
+}
+
+type QueryClient = {
+  query: (statement: string, values?: unknown[]) => Promise<{ rowCount: number | null; rows: Record<string, unknown>[] }>;
+};
+
+function requireRow(rows: Record<string, unknown>[]): Record<string, unknown> {
+  const row = rows[0];
+  if (!row) {
+    throw new Error("Expected database row was not returned.");
+  }
+  return row;
+}
+
+async function findOrCreateReviewer(
+  client: QueryClient,
+  input: { reviewerName: string; reviewerEmail?: string }
+): Promise<Record<string, unknown>> {
+  if (input.reviewerEmail) {
+    const existing = await client.query(
+      `
+        SELECT id, display_name AS "displayName", email
+        FROM reviewers
+        WHERE lower(email) = lower($1)
+        ORDER BY created_at ASC
+        LIMIT 1
+      `,
+      [input.reviewerEmail]
+    );
+    if (existing.rowCount) {
+      return requireRow(existing.rows);
+    }
+  } else {
+    const existing = await client.query(
+      `
+        SELECT id, display_name AS "displayName", email
+        FROM reviewers
+        WHERE lower(display_name) = lower($1) AND email IS NULL
+        ORDER BY created_at ASC
+        LIMIT 1
+      `,
+      [input.reviewerName]
+    );
+    if (existing.rowCount) {
+      return requireRow(existing.rows);
+    }
+  }
+
+  const reviewer = await client.query(
+    `
+      INSERT INTO reviewers (display_name, email)
+      VALUES ($1, $2)
+      RETURNING id, display_name AS "displayName", email
+    `,
+    [input.reviewerName, input.reviewerEmail ?? null]
+  );
+  return requireRow(reviewer.rows);
+}
 
 export async function registerCandidateRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/candidates", async (request) => {
     const QuerySchema = z.object({
-      state: z.string().default("pending"),
-      type: z.string().optional(),
+      state: z.enum(["all", "pending", "approved", "edited", "rejected", "needs_more_context", "merged"]).default("pending"),
+      type: CandidateEntityTypeSchema.optional(),
+      documentId: z.string().uuid().optional(),
       limit: z.coerce.number().int().positive().max(200).default(50)
     });
     const query = QuerySchema.parse(request.query);
-    const params: unknown[] = [query.state, query.limit];
-    const typeFilter = query.type ? "AND entity_type = $3" : "";
+
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (query.state !== "all") {
+      params.push(query.state);
+      where.push(`c.review_state = $${params.length}`);
+    }
     if (query.type) {
       params.push(query.type);
+      where.push(`c.entity_type = $${params.length}`);
     }
+    if (query.documentId) {
+      params.push(query.documentId);
+      where.push(`c.source_document_id = $${params.length}`);
+    }
+    params.push(query.limit);
+    const limitParam = `$${params.length}`;
 
     const result = await pool.query(
       `
-        SELECT
-          id,
-          source_document_id AS "sourceDocumentId",
-          source_page_id AS "sourcePageId",
-          entity_type AS "entityType",
-          display_name AS "displayName",
-          raw_payload AS "rawPayload",
-          normalized_payload AS "normalizedPayload",
-          source_citations AS "sourceCitations",
-          confidence,
-          review_state AS "reviewState",
-          created_at AS "createdAt",
-          updated_at AS "updatedAt"
-        FROM candidate_entities
-        WHERE review_state = $1
-        ${typeFilter}
-        ORDER BY created_at ASC
-        LIMIT $2
+        ${candidateSelect}
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        ${candidateGroupBy()}
+        ORDER BY c.created_at ASC
+        LIMIT ${limitParam}
       `,
       params
     );
@@ -51,24 +205,45 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     return { candidates: result.rows };
   });
 
+  app.get("/api/candidates/:id", async (request, reply) => {
+    const ParamsSchema = z.object({ id: z.string().uuid() });
+    const params = ParamsSchema.parse(request.params);
+    const result = await pool.query(
+      `
+        ${candidateSelect}
+        WHERE c.id = $1
+        ${candidateGroupBy()}
+      `,
+      [params.id]
+    );
+
+    if (!result.rowCount) {
+      return reply.code(404).send({ error: "Candidate not found." });
+    }
+
+    return { candidate: result.rows[0] };
+  });
+
   app.post("/api/candidates/:id/review", async (request, reply) => {
     const ParamsSchema = z.object({ id: z.string().uuid() });
     const params = ParamsSchema.parse(request.params);
     const body = ReviewBodySchema.parse(request.body);
+    const editedPayload = body.editedPayload === undefined ? null : CandidatePayloadSchema.parse(body.editedPayload);
 
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const reviewer = await client.query(
-        `
-          INSERT INTO reviewers (display_name, email)
-          VALUES ($1, $2)
-          RETURNING id, display_name AS "displayName", email
-        `,
-        [body.reviewerName, body.reviewerEmail ?? null]
-      );
+      const candidate = await client.query("SELECT id FROM candidate_entities WHERE id = $1 FOR UPDATE", [params.id]);
+      if (!candidate.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Candidate not found." });
+      }
 
-      const reviewerId = reviewer.rows[0].id as string;
+      const reviewer = await findOrCreateReviewer(client, {
+        reviewerName: body.reviewerName,
+        ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
+      });
+      const reviewerId = reviewer.id as string;
       const decision = await client.query(
         `
           INSERT INTO review_decisions (
@@ -81,7 +256,7 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
           VALUES ($1, $2, $3, $4, $5)
           RETURNING id, decision, created_at AS "createdAt"
         `,
-        [params.id, reviewerId, body.decision, body.editedPayload ?? null, body.notes ?? null]
+        [params.id, reviewerId, body.decision, editedPayload, body.notes ?? null]
       );
 
       await client.query(
@@ -94,13 +269,93 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       );
 
       await client.query("COMMIT");
-      return reply.code(201).send({ reviewer: reviewer.rows[0], decision: decision.rows[0] });
+      return reply.code(201).send({ reviewer, decision: decision.rows[0] });
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
-    } finally {
+      } finally {
       client.release();
     }
   });
-}
 
+  app.post("/api/candidates/:id/repair", async (request, reply) => {
+    const ParamsSchema = z.object({ id: z.string().uuid() });
+    const params = ParamsSchema.parse(request.params);
+    const body = RepairBodySchema.parse(request.body ?? {});
+    const candidate = await pool.query(
+      `
+        SELECT
+          c.id,
+          c.ingestion_run_id,
+          c.source_document_id,
+          c.source_page_id,
+          c.entity_type,
+          c.raw_payload,
+          c.normalized_payload,
+          c.source_citations,
+          p.page_number,
+          p.text_content,
+          p.image_storage_path
+        FROM candidate_entities c
+        LEFT JOIN source_pages p ON p.id = c.source_page_id
+        WHERE c.id = $1
+      `,
+      [params.id]
+    );
+
+    if (!candidate.rowCount) {
+      return reply.code(404).send({ error: "Candidate not found." });
+    }
+
+    const row = candidate.rows[0];
+    const extractor = createStructuredExtractor();
+    const result = await extractor.extract({
+      task: body.task ?? inferRepairTask(row.entity_type as string),
+      schemaVersion: "candidate-payload-v1",
+      sourceDocumentId: row.source_document_id,
+      sourcePageId: row.source_page_id ?? undefined,
+      pageNumber: row.page_number ?? undefined,
+      text: [
+        "Candidate to repair or verify:",
+        JSON.stringify(
+          {
+            entityType: row.entity_type,
+            rawPayload: row.raw_payload,
+            normalizedPayload: row.normalized_payload,
+            sourceCitations: row.source_citations
+          },
+          null,
+          2
+        ),
+        "",
+        "Source page text:",
+        row.text_content ?? ""
+      ].join("\n"),
+      imageStoragePath: body.includeImage ? row.image_storage_path ?? undefined : undefined
+    });
+
+    await pool.query(
+      `
+        INSERT INTO extraction_artifacts (
+          ingestion_run_id,
+          source_page_id,
+          artifact_type,
+          extractor_name,
+          extractor_version,
+          payload,
+          confidence
+        )
+        VALUES ($1, $2, 'candidate_repair', $3, '0.1.0', $4, $5)
+      `,
+      [
+        row.ingestion_run_id,
+        row.source_page_id,
+        `llm:${result.provider}`,
+        result,
+        result.confidence ?? null
+      ]
+    );
+
+    return { result };
+  });
+}

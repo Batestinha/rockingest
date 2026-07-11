@@ -1,5 +1,9 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4100";
 
+export function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
+
 export interface SourceDocument {
   id: string;
   originalFilename: string;
@@ -52,6 +56,40 @@ export interface CandidateEntity {
   reviewState: string;
   createdAt: string;
   updatedAt: string;
+  sourceDocument: {
+    id: string;
+    originalFilename: string;
+    mediaType: string;
+    status: string;
+  };
+  sourcePage?: {
+    id: string;
+    pageNumber: number;
+    imageUrl?: string | null;
+    textPreview: string;
+    artifact: SourcePage["artifact"];
+  } | null;
+  reviewDecisions: Array<{
+    id: string;
+    decision: string;
+    editedPayload?: unknown;
+    notes?: string | null;
+    createdAt: string;
+    reviewer?: {
+      id: string;
+      displayName: string;
+      email?: string | null;
+    } | null;
+  }>;
+}
+
+export interface StructuredExtractionResult {
+  provider: string;
+  model?: string;
+  promptVersion: string;
+  candidates: unknown[];
+  confidence?: number;
+  warnings: string[];
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -83,9 +121,27 @@ export async function uploadDocument(file: File): Promise<void> {
   });
 }
 
-export async function fetchCandidates(state = "pending"): Promise<CandidateEntity[]> {
+export async function fetchCandidates(input: {
+  state?: string;
+  type?: string;
+  documentId?: string;
+  limit?: number;
+} = {}): Promise<CandidateEntity[]> {
+  const params = new URLSearchParams({
+    state: input.state ?? "pending"
+  });
+  if (input.type) {
+    params.set("type", input.type);
+  }
+  if (input.documentId) {
+    params.set("documentId", input.documentId);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+
   const body = await requestJson<{ candidates: CandidateEntity[] }>(
-    `/api/candidates?state=${encodeURIComponent(state)}`
+    `/api/candidates?${params.toString()}`
   );
   return body.candidates;
 }
@@ -93,7 +149,9 @@ export async function fetchCandidates(state = "pending"): Promise<CandidateEntit
 export async function reviewCandidate(input: {
   candidateId: string;
   reviewerName: string;
+  reviewerEmail?: string;
   decision: "approved" | "edited" | "rejected" | "needs_more_context" | "merged";
+  editedPayload?: unknown;
   notes?: string;
 }): Promise<void> {
   await requestJson(`/api/candidates/${input.candidateId}/review`, {
@@ -103,8 +161,48 @@ export async function reviewCandidate(input: {
     },
     body: JSON.stringify({
       reviewerName: input.reviewerName,
+      reviewerEmail: input.reviewerEmail,
       decision: input.decision,
+      editedPayload: input.editedPayload,
       notes: input.notes
+    })
+  });
+}
+
+export async function repairCandidate(input: {
+  candidateId: string;
+  includeImage?: boolean;
+}): Promise<StructuredExtractionResult> {
+  const body = await requestJson<{ result: StructuredExtractionResult }>(
+    `/api/candidates/${input.candidateId}/repair`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        includeImage: input.includeImage ?? true
+      })
+    }
+  );
+  return body.result;
+}
+
+export async function extractSourcePage(input: {
+  sourcePageId: string;
+  task?: string;
+  includeImage?: boolean;
+  writeCandidates?: boolean;
+}): Promise<{ result: StructuredExtractionResult; insertedCandidateIds: string[] }> {
+  return requestJson(`/api/source-pages/${input.sourcePageId}/extract`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      task: input.task,
+      includeImage: input.includeImage ?? true,
+      writeCandidates: input.writeCandidates ?? false
     })
   });
 }
