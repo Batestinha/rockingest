@@ -1,12 +1,28 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { config } from "../config.js";
 import { pool } from "../db.js";
 
 function safeFilename(filename: string): string {
   return path.basename(filename).replace(/[^a-zA-Z0-9._-]+/g, "_");
+}
+
+function imageContentType(storagePath: string): string {
+  switch (path.extname(storagePath).toLowerCase()) {
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".webp":
+      return "image/webp";
+    case ".png":
+      return "image/png";
+    default:
+      return "application/octet-stream";
+  }
 }
 
 export async function registerDocumentRoutes(app: FastifyInstance): Promise<void> {
@@ -22,6 +38,8 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
         d.metadata,
         d.created_at AS "createdAt",
         d.updated_at AS "updatedAt",
+        COALESCE(p.page_count, 0)::int AS "pageCount",
+        COALESCE(c.candidate_count, 0)::int AS "candidateCount",
         COALESCE(
           json_agg(
             json_build_object(
@@ -37,8 +55,20 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
           '[]'::json
         ) AS "ingestionRuns"
       FROM source_documents d
+      LEFT JOIN (
+        SELECT source_document_id, count(*) AS page_count
+        FROM source_pages
+        GROUP BY source_document_id
+      ) p ON p.source_document_id = d.id
+      LEFT JOIN (
+        SELECT source_document_id, count(*) AS candidate_count
+        FROM candidate_entities
+        GROUP BY source_document_id
+      ) c ON c.source_document_id = d.id
       LEFT JOIN ingestion_runs r ON r.source_document_id = d.id
       GROUP BY d.id
+        , p.page_count
+        , c.candidate_count
       ORDER BY d.created_at DESC
     `);
 
@@ -126,5 +156,58 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       client.release();
     }
   });
-}
 
+  app.get("/api/documents/:id/pages", async (request) => {
+    const ParamsSchema = z.object({ id: z.string().uuid() });
+    const params = ParamsSchema.parse(request.params);
+    const result = await pool.query(
+      `
+        SELECT
+          id,
+          source_document_id AS "sourceDocumentId",
+          page_number AS "pageNumber",
+          width,
+          height,
+          CASE WHEN image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || id || '/image' END AS "imageUrl",
+          left(COALESCE(text_content, ''), 2000) AS "textPreview",
+          artifact,
+          created_at AS "createdAt"
+        FROM source_pages
+        WHERE source_document_id = $1
+        ORDER BY page_number ASC
+      `,
+      [params.id]
+    );
+
+    return { pages: result.rows };
+  });
+
+  app.get("/api/source-pages/:id/image", async (request, reply) => {
+    const ParamsSchema = z.object({ id: z.string().uuid() });
+    const params = ParamsSchema.parse(request.params);
+    const result = await pool.query(
+      `
+        SELECT image_storage_path AS "imageStoragePath"
+        FROM source_pages
+        WHERE id = $1
+      `,
+      [params.id]
+    );
+
+    if (!result.rowCount) {
+      return reply.code(404).send({ error: "Source page not found." });
+    }
+
+    const imageStoragePath = result.rows[0].imageStoragePath as string | null;
+    if (!imageStoragePath) {
+      return reply.code(404).send({ error: "Source page has no image." });
+    }
+
+    const relativePath = path.relative(config.STORAGE_DIR, imageStoragePath);
+    if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+      return reply.code(403).send({ error: "Image path is outside the configured storage directory." });
+    }
+
+    return reply.type(imageContentType(imageStoragePath)).send(createReadStream(imageStoragePath));
+  });
+}

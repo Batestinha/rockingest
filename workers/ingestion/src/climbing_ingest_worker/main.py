@@ -4,6 +4,7 @@ import logging
 import time
 from pathlib import Path
 
+from .candidates import extract_candidates
 from .config import get_config
 from .db import Database, IngestionJob
 from .parsers import parse_document
@@ -16,16 +17,29 @@ def process_job(db: Database, job: IngestionJob) -> None:
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
 
-    page_artifacts = parse_document(job.media_type, source_path)
+    config = get_config()
+    page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
     for artifact in page_artifacts:
-        db.write_page_artifact(
+        page_id = db.write_page_artifact(
             job=job,
             page_number=artifact.page_number,
             width=artifact.width,
             height=artifact.height,
+            image_storage_path=artifact.image_storage_path,
             text_content=artifact.text_content,
             artifact=artifact.artifact,
         )
+        for candidate in extract_candidates(job, artifact):
+            db.write_candidate(
+                job=job,
+                source_page_id=page_id,
+                entity_type=candidate["entity_type"],
+                display_name=candidate["display_name"],
+                raw_payload=candidate["raw_payload"],
+                normalized_payload=candidate["normalized_payload"],
+                source_citations=candidate["source_citations"],
+                confidence=candidate["confidence"],
+            )
 
     db.complete_job(job)
     logger.info("Completed ingestion run %s for %s", job.run_id, job.original_filename)

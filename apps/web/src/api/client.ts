@@ -7,6 +7,8 @@ export interface SourceDocument {
   sha256: string;
   sourceRights: string;
   status: string;
+  pageCount: number;
+  candidateCount: number;
   createdAt: string;
   updatedAt: string;
   ingestionRuns: Array<{
@@ -17,6 +19,24 @@ export interface SourceDocument {
     completedAt?: string | null;
     errorMessage?: string | null;
   }>;
+}
+
+export interface SourcePage {
+  id: string;
+  sourceDocumentId: string;
+  pageNumber: number;
+  width?: number | null;
+  height?: number | null;
+  imageUrl?: string | null;
+  textPreview: string;
+  artifact: {
+    parser?: string;
+    mode?: string;
+    confidence?: number;
+    textBlocks?: unknown[];
+    warnings?: string[];
+  };
+  createdAt: string;
 }
 
 export interface CandidateEntity {
@@ -47,6 +67,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 export async function fetchDocuments(): Promise<SourceDocument[]> {
   const body = await requestJson<{ documents: SourceDocument[] }>("/api/documents");
   return body.documents;
+}
+
+export async function fetchDocumentPages(documentId: string): Promise<SourcePage[]> {
+  const body = await requestJson<{ pages: SourcePage[] }>(`/api/documents/${documentId}/pages`);
+  return body.pages;
 }
 
 export async function uploadDocument(file: File): Promise<void> {
@@ -83,4 +108,3 @@ export async function reviewCandidate(input: {
     })
   });
 }
-

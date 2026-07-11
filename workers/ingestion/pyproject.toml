@@ -4,17 +4,16 @@ version = "0.1.0"
 description = "Ingestion worker for personal climbing guide PDFs and images"
 requires-python = ">=3.12"
 dependencies = [
+  "pdf2image>=1.17",
+  "pdfplumber>=0.11",
   "pydantic>=2.10",
   "pydantic-settings>=2.7",
   "psycopg[binary]>=3.2",
-  "Pillow>=11.0"
+  "Pillow>=11.0",
+  "pytesseract>=0.3.13"
 ]
 
 [project.optional-dependencies]
-ocr = [
-  "pytesseract>=0.3.13",
-  "pdfplumber>=0.11.0"
-]
 docling = [
   "docling>=2.0.0"
 ]

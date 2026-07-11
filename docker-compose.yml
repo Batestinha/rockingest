@@ -26,7 +26,7 @@ services:
     ports:
       - "4100:4100"
     volumes:
-      - ./storage:/app/storage
+      - ./storage:/app/storage:z
     depends_on:
       db:
         condition: service_healthy
@@ -52,7 +52,7 @@ services:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
     volumes:
-      - ./storage:/app/storage
+      - ./storage:/app/storage:z
     depends_on:
       db:
         condition: service_healthy

@@ -15,6 +15,7 @@
     "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build && npm --workspace @climbing-guide/web run build",
     "typecheck": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run typecheck && npm --workspace @climbing-guide/web run typecheck",
     "test": "npm --workspaces run test",
+    "test:worker": "python -m unittest discover -s workers/ingestion/tests",
     "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint && npm --workspace @climbing-guide/web run lint",
     "worker:dev": "python -m climbing_ingest_worker"
   },

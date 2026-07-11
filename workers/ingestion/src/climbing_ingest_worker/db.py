@@ -79,6 +79,7 @@ class Database:
         page_number: int,
         width: int | None,
         height: int | None,
+        image_storage_path: str | None,
         text_content: str | None,
         artifact: dict[str, Any],
     ) -> str:
@@ -91,14 +92,16 @@ class Database:
                       page_number,
                       width,
                       height,
+                      image_storage_path,
                       text_content,
                       artifact
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (source_document_id, page_number) DO UPDATE
                     SET
                       width = EXCLUDED.width,
                       height = EXCLUDED.height,
+                      image_storage_path = EXCLUDED.image_storage_path,
                       text_content = EXCLUDED.text_content,
                       artifact = EXCLUDED.artifact
                     RETURNING id
@@ -108,6 +111,7 @@ class Database:
                         page_number,
                         width,
                         height,
+                        image_storage_path,
                         text_content,
                         Jsonb(artifact),
                     ],
@@ -126,12 +130,63 @@ class Database:
                       payload,
                       confidence
                     )
-                    VALUES (%s, %s, 'page_layout', 'worker-placeholder', '0.1.0', %s, %s)
+                    VALUES (%s, %s, 'page_layout', %s, '0.1.0', %s, %s)
                     """,
-                    [job.run_id, page_id, Jsonb(artifact), artifact.get("confidence")],
+                    [
+                        job.run_id,
+                        page_id,
+                        str(artifact.get("parser", "unknown-parser")),
+                        Jsonb(artifact),
+                        artifact.get("confidence"),
+                    ],
                 )
 
                 return page_id
+
+    def write_candidate(
+        self,
+        *,
+        job: IngestionJob,
+        source_page_id: str,
+        entity_type: str,
+        display_name: str | None,
+        raw_payload: dict[str, Any],
+        normalized_payload: dict[str, Any],
+        source_citations: list[dict[str, Any]],
+        confidence: float | None,
+    ) -> str:
+        with self.connect() as conn:
+            with conn.transaction():
+                candidate = conn.execute(
+                    """
+                    INSERT INTO candidate_entities (
+                      ingestion_run_id,
+                      source_document_id,
+                      source_page_id,
+                      entity_type,
+                      display_name,
+                      raw_payload,
+                      normalized_payload,
+                      source_citations,
+                      confidence
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    [
+                        job.run_id,
+                        job.source_document_id,
+                        source_page_id,
+                        entity_type,
+                        display_name,
+                        Jsonb(raw_payload),
+                        Jsonb(normalized_payload),
+                        Jsonb(source_citations),
+                        confidence,
+                    ],
+                ).fetchone()
+                assert candidate is not None
+                return str(candidate["id"])
 
     def complete_job(self, job: IngestionJob) -> None:
         with self.connect() as conn:

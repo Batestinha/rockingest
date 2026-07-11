@@ -1,11 +1,12 @@
-import { Button, Card, Empty, List, Space, Tag, Typography, Upload, message } from "antd";
+import { Button, Card, Collapse, Empty, Image, List, Space, Tag, Typography, Upload, message } from "antd";
 import type { UploadRequestOption } from "rc-upload/lib/interface";
 import { FileUp, RefreshCw } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
-import { type SourceDocument, fetchDocuments, uploadDocument } from "../api/client";
+import { type SourceDocument, type SourcePage, fetchDocumentPages, fetchDocuments, uploadDocument } from "../api/client";
 
 const { Text } = Typography;
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4100";
 
 function latestRunStatus(document: SourceDocument): string {
   return document.ingestionRuns[0]?.status ?? "no run";
@@ -13,7 +14,10 @@ function latestRunStatus(document: SourceDocument): string {
 
 export function DocumentUpload(): JSX.Element {
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
+  const [selectedDocument, setSelectedDocument] = useState<SourceDocument | null>(null);
+  const [pages, setPages] = useState<SourcePage[]>([]);
   const [loading, setLoading] = useState(false);
+  const [pageLoading, setPageLoading] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -29,6 +33,18 @@ export function DocumentUpload(): JSX.Element {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const loadPages = async (document: SourceDocument) => {
+    setSelectedDocument(document);
+    setPageLoading(true);
+    try {
+      setPages(await fetchDocumentPages(document.id));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not load document pages");
+    } finally {
+      setPageLoading(false);
+    }
+  };
 
   const customRequest = async (options: UploadRequestOption) => {
     const file = options.file;
@@ -77,17 +93,66 @@ export function DocumentUpload(): JSX.Element {
                     <Tag>{document.mediaType}</Tag>
                     <Tag color="blue">{document.sourceRights}</Tag>
                     <Tag>{latestRunStatus(document)}</Tag>
+                    <Tag>{document.pageCount} pages</Tag>
+                    <Tag>{document.candidateCount} candidates</Tag>
                   </Space>
                   <Text type="secondary" copyable>
                     {document.id}
                   </Text>
                   <Text type="secondary">SHA-256: {document.sha256}</Text>
+                  <Button size="small" onClick={() => void loadPages(document)}>
+                    View pages
+                  </Button>
                 </Space>
               </Card>
             </List.Item>
           )}
         />
       )}
+
+      {selectedDocument ? (
+        <Card
+          title={`Pages: ${selectedDocument.originalFilename}`}
+          size="small"
+          loading={pageLoading}
+          className="document-card"
+        >
+          {pages.length === 0 ? (
+            <Empty description="No extracted pages yet" />
+          ) : (
+            <Collapse
+              items={pages.map((page) => ({
+                key: page.id,
+                label: (
+                  <Space wrap>
+                    <Text strong>Page {page.pageNumber}</Text>
+                    <Tag>{page.artifact.parser ?? "unknown parser"}</Tag>
+                    {page.artifact.mode ? <Tag>{page.artifact.mode}</Tag> : null}
+                    {typeof page.artifact.confidence === "number" ? (
+                      <Tag>{Math.round(page.artifact.confidence * 100)}% confidence</Tag>
+                    ) : null}
+                  </Space>
+                ),
+                children: (
+                  <Space direction="vertical" className="full-width" size="small">
+                    {page.imageUrl ? (
+                      <Image
+                        src={`${API_BASE_URL}${page.imageUrl}`}
+                        alt={`Page ${page.pageNumber}`}
+                        className="page-preview"
+                      />
+                    ) : null}
+                    {page.artifact.warnings?.length ? (
+                      <Text type="warning">{page.artifact.warnings.join(" ")}</Text>
+                    ) : null}
+                    <pre className="payload-preview">{page.textPreview || "No text extracted"}</pre>
+                  </Space>
+                )
+              }))}
+            />
+          )}
+        </Card>
+      ) : null}
     </Space>
   );
 }
