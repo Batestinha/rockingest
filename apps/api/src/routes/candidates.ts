@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
+import { PromotionBlockedError, promoteCandidate } from "../promotion/candidates.js";
 
 const ReviewBodySchema = z.object({
   reviewerName: z.string().min(1).default("Local reviewer"),
@@ -238,17 +239,48 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const candidate = await client.query("SELECT id FROM candidate_entities WHERE id = $1 FOR UPDATE", [params.id]);
+      const candidate = await client.query(
+        `
+          SELECT
+            id,
+            source_document_id AS "sourceDocumentId",
+            source_page_id AS "sourcePageId",
+            entity_type AS "entityType",
+            raw_payload AS "rawPayload",
+            source_citations AS "sourceCitations"
+          FROM candidate_entities
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [params.id]
+      );
       if (!candidate.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ error: "Candidate not found." });
       }
+      const candidateRow = requireRow(candidate.rows);
 
       const reviewer = await findOrCreateReviewer(client, {
         reviewerName: body.reviewerName,
         ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
       });
       const reviewerId = reviewer.id as string;
+
+      const promotion =
+        body.decision === "approved" || body.decision === "edited"
+          ? await promoteCandidate(client, {
+              id: params.id,
+              sourceDocumentId: candidateRow.sourceDocumentId as string,
+              sourcePageId: (candidateRow.sourcePageId as string | null) ?? null,
+              entityType: candidateRow.entityType as string,
+              payload:
+                body.decision === "edited"
+                  ? CandidatePayloadSchema.parse(editedPayload)
+                  : CandidatePayloadSchema.parse(candidateRow.rawPayload),
+              sourceCitations: Array.isArray(candidateRow.sourceCitations) ? candidateRow.sourceCitations : []
+            })
+          : null;
+
       const decision = await client.query(
         `
           INSERT INTO review_decisions (
@@ -256,12 +288,22 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
             reviewer_id,
             decision,
             edited_payload,
+            canonical_table,
+            canonical_id,
             notes
           )
-          VALUES ($1, $2, $3, $4, $5)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
           RETURNING id, decision, created_at AS "createdAt"
         `,
-        [params.id, reviewerId, body.decision, editedPayload, body.notes ?? null]
+        [
+          params.id,
+          reviewerId,
+          body.decision,
+          editedPayload,
+          promotion?.canonicalTable ?? null,
+          promotion?.canonicalId ?? null,
+          body.notes ?? null
+        ]
       );
 
       await client.query(
@@ -274,11 +316,14 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       );
 
       await client.query("COMMIT");
-      return reply.code(201).send({ reviewer, decision: decision.rows[0] });
+      return reply.code(201).send({ reviewer, decision: decision.rows[0], promotion });
     } catch (error) {
       await client.query("ROLLBACK");
+      if (error instanceof PromotionBlockedError) {
+        return reply.code(409).send({ error: error.message });
+      }
       throw error;
-      } finally {
+    } finally {
       client.release();
     }
   });
