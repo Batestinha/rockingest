@@ -5,6 +5,7 @@ import unittest
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.llm import (
     candidate_fingerprint,
+    llm_provider_circuit_reason,
     llm_candidate_to_row,
     triage_page_for_llm,
 )
@@ -51,7 +52,8 @@ class LlmAssistTest(unittest.TestCase):
             include_images=True,
         )
 
-        self.assertEqual([decision.task for decision in decisions], ["extract_route_candidates"])
+        self.assertEqual([decision.task for decision in decisions], ["extract_page_candidates"])
+        self.assertIn("extract_route_candidates", decisions[0].reasons[0])
 
     def test_selects_image_tasks_for_reversed_pdf_text(self) -> None:
         decisions = triage_page_for_llm(
@@ -62,10 +64,10 @@ class LlmAssistTest(unittest.TestCase):
             include_images=True,
         )
 
-        tasks = [decision.task for decision in decisions]
-        self.assertIn("classify_page_regions", tasks)
-        self.assertIn("extract_route_candidates", tasks)
-        self.assertIn("match_topo_labels", tasks)
+        self.assertEqual([decision.task for decision in decisions], ["extract_page_candidates"])
+        self.assertIn("classify_page_regions", decisions[0].reasons[0])
+        self.assertIn("extract_route_candidates", decisions[0].reasons[0])
+        self.assertIn("match_topo_labels", decisions[0].reasons[0])
         self.assertTrue(all(decision.include_image for decision in decisions))
 
     def test_selects_route_task_for_visual_table_without_deterministic_routes(self) -> None:
@@ -77,10 +79,10 @@ class LlmAssistTest(unittest.TestCase):
             include_images=True,
         )
 
-        tasks = [decision.task for decision in decisions]
-        self.assertIn("classify_page_regions", tasks)
-        self.assertIn("extract_route_candidates", tasks)
-        self.assertIn("match_topo_labels", tasks)
+        self.assertEqual([decision.task for decision in decisions], ["extract_page_candidates"])
+        self.assertIn("classify_page_regions", decisions[0].reasons[0])
+        self.assertIn("extract_route_candidates", decisions[0].reasons[0])
+        self.assertIn("match_topo_labels", decisions[0].reasons[0])
 
     def test_selects_access_hazard_and_approach_tasks(self) -> None:
         decisions = triage_page_for_llm(
@@ -91,8 +93,26 @@ class LlmAssistTest(unittest.TestCase):
             include_images=True,
         )
 
-        self.assertIn("extract_access_and_hazards", [decision.task for decision in decisions])
-        self.assertIn("extract_approach_and_parking", [decision.task for decision in decisions])
+        self.assertEqual([decision.task for decision in decisions], ["extract_page_candidates"])
+        self.assertIn("extract_access_and_hazards", decisions[0].reasons[0])
+        self.assertIn("extract_approach_and_parking", decisions[0].reasons[0])
+
+    def test_provider_circuit_opens_immediately_for_quota_and_rate_limits(self) -> None:
+        self.assertEqual(
+            llm_provider_circuit_reason("OpenAI extraction failed: 429 Too Many Requests: insufficient_quota", consecutive_failures=1),
+            "LLM provider quota or billing limit reached",
+        )
+        self.assertEqual(
+            llm_provider_circuit_reason("provider returned rate_limit_exceeded", consecutive_failures=1),
+            "LLM provider rate limit reached",
+        )
+
+    def test_provider_circuit_opens_after_repeated_provider_failures(self) -> None:
+        self.assertIsNone(llm_provider_circuit_reason("temporary upstream failure", consecutive_failures=2))
+        self.assertEqual(
+            llm_provider_circuit_reason("temporary upstream failure", consecutive_failures=3),
+            "LLM provider failed 3 consecutive times",
+        )
 
     def test_candidate_fingerprint_matches_equivalent_payloads(self) -> None:
         payload = {

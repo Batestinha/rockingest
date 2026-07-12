@@ -13,6 +13,7 @@ from .llm import (
     build_runtime_review_request,
     build_structured_extraction_request,
     filter_runtime_review_result,
+    llm_provider_circuit_reason,
     llm_candidate_to_row,
     triage_page_for_runtime_review,
     triage_page_for_llm,
@@ -45,6 +46,20 @@ def process_job(db: Database, job: IngestionJob) -> None:
     llm_pages_used = 0
     llm_tasks_used = 0
     llm_review_pages_used = 0
+    llm_provider_failure_count = 0
+    llm_provider_blocked_reason: str | None = None
+
+    def record_llm_success() -> None:
+        nonlocal llm_provider_failure_count
+        llm_provider_failure_count = 0
+
+    def record_llm_failure(error: Exception) -> None:
+        nonlocal llm_provider_failure_count, llm_provider_blocked_reason
+        llm_provider_failure_count += 1
+        reason = llm_provider_circuit_reason(str(error), consecutive_failures=llm_provider_failure_count)
+        if reason:
+            llm_provider_blocked_reason = reason
+
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
         page_id = db.write_page_artifact(
@@ -95,6 +110,8 @@ def process_job(db: Database, job: IngestionJob) -> None:
             include_images=runtime_settings.llm_review_include_images,
         )
         if runtime_settings.llm_review_mode != "disabled":
+            runtime_review_budget_reached = runtime_review_decision is not None and llm_review_pages_used >= runtime_settings.llm_review_max_pages_per_run
+            runtime_review_provider_blocked = runtime_review_decision is not None and llm_provider_blocked_reason is not None
             db.write_extraction_artifact(
                 job=job,
                 source_page_id=page_id,
@@ -108,17 +125,19 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     "includeImage": runtime_review_decision.include_image if runtime_review_decision else False,
                     "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
                     "deterministicCandidateCount": len(stored_deterministic_candidates),
-                    "skipped": runtime_review_decision is not None
-                    and llm_review_pages_used >= runtime_settings.llm_review_max_pages_per_run,
+                    "skipped": runtime_review_budget_reached or runtime_review_provider_blocked,
                     "skipReason": "worker.llmReviewMaxPagesPerRun reached"
-                    if runtime_review_decision is not None
-                    and llm_review_pages_used >= runtime_settings.llm_review_max_pages_per_run
+                    if runtime_review_budget_reached
+                    else llm_provider_blocked_reason
+                    if runtime_review_provider_blocked
                     else None,
                 },
             )
 
         if runtime_review_decision is not None and runtime_review_client is not None:
-            if llm_review_pages_used < runtime_settings.llm_review_max_pages_per_run:
+            if llm_provider_blocked_reason is not None:
+                pass
+            elif llm_review_pages_used < runtime_settings.llm_review_max_pages_per_run:
                 llm_review_pages_used += 1
                 review_request = build_runtime_review_request(
                     job=job,
@@ -130,6 +149,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 )
                 try:
                     review_result = runtime_review_client.review(review_request)
+                    record_llm_success()
                     review_result = filter_runtime_review_result(
                         review_result,
                         min_severity=runtime_settings.llm_review_min_finding_severity,
@@ -158,6 +178,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         else None,
                     )
                 except Exception as error:
+                    record_llm_failure(error)
                     logger.warning("LLM runtime review failed for page %s: %s", artifact.page_number, error)
                     review_id = db.write_runtime_review_error(
                         job=job,
@@ -190,6 +211,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         if runtime_settings.llm_assist_mode != "disabled":
             llm_page_budget_reached = bool(triage_decisions) and llm_pages_used >= runtime_settings.llm_max_pages_per_run
             llm_task_budget_reached = bool(triage_decisions) and llm_tasks_used >= runtime_settings.llm_max_tasks_per_run
+            llm_provider_blocked = bool(triage_decisions) and llm_provider_blocked_reason is not None
             db.write_extraction_artifact(
                 job=job,
                 source_page_id=page_id,
@@ -210,16 +232,34 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
                     "pageConfidence": artifact.artifact.get("confidence") if isinstance(artifact.artifact, dict) else None,
                     "taskBudgetRemaining": max(0, runtime_settings.llm_max_tasks_per_run - llm_tasks_used),
-                    "skipped": llm_page_budget_reached or llm_task_budget_reached,
+                    "skipped": llm_page_budget_reached or llm_task_budget_reached or llm_provider_blocked,
                     "skipReason": "LLM_MAX_PAGES_PER_RUN reached"
                     if llm_page_budget_reached
                     else "worker.llmMaxTasksPerRun reached"
                     if llm_task_budget_reached
+                    else llm_provider_blocked_reason
+                    if llm_provider_blocked
                     else None,
                 },
             )
 
         if not triage_decisions or llm_client is None:
+            continue
+
+        if llm_provider_blocked_reason is not None:
+            for decision in triage_decisions:
+                db.write_extraction_artifact(
+                    job=job,
+                    source_page_id=page_id,
+                    artifact_type="llm_page_extraction_skipped",
+                    extractor_name="worker-llm-provider-circuit-breaker",
+                    extractor_version="0.1.0",
+                    payload={
+                        "task": decision.task,
+                        "reasons": list(decision.reasons),
+                        "skipReason": llm_provider_blocked_reason,
+                    },
+                )
             continue
 
         if llm_pages_used >= runtime_settings.llm_max_pages_per_run:
@@ -258,7 +298,9 @@ def process_job(db: Database, job: IngestionJob) -> None:
             llm_tasks_used += 1
             try:
                 result = llm_client.extract(request)
+                record_llm_success()
             except Exception as error:
+                record_llm_failure(error)
                 logger.warning("LLM extraction failed for page %s task %s: %s", artifact.page_number, decision.task, error)
                 db.write_extraction_artifact(
                     job=job,
@@ -272,6 +314,8 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         "error": str(error),
                     },
                 )
+                if llm_provider_blocked_reason is not None:
+                    break
                 continue
 
             inserted_candidate_ids: list[str] = []

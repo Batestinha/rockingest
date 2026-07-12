@@ -13,6 +13,7 @@ from .parsers import PageArtifact
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 StructuredTask = Literal[
+    "extract_page_candidates",
     "classify_page_regions",
     "extract_route_candidates",
     "extract_access_and_hazards",
@@ -23,12 +24,14 @@ LlmAssistMode = Literal["disabled", "selective", "all_pages"]
 LlmReviewMode = Literal["disabled", "selective", "all_pages"]
 
 TASK_ORDER: tuple[StructuredTask, ...] = (
+    "extract_page_candidates",
     "extract_route_candidates",
     "match_topo_labels",
     "extract_access_and_hazards",
     "extract_approach_and_parking",
     "classify_page_regions",
 )
+MAX_CONSECUTIVE_LLM_PROVIDER_FAILURES = 3
 CANDIDATE_ENTITY_TYPES = {
     "area",
     "crag",
@@ -188,6 +191,17 @@ def _candidate_confidence(candidate: dict[str, Any]) -> float | None:
     return _numeric(candidate.get("confidence"))
 
 
+def llm_provider_circuit_reason(error_message: str, *, consecutive_failures: int) -> str | None:
+    lowered = error_message.lower()
+    if "insufficient_quota" in lowered or "current quota" in lowered or "billing" in lowered:
+        return "LLM provider quota or billing limit reached"
+    if "429" in lowered or "too many requests" in lowered or "rate_limit" in lowered or "rate limit" in lowered:
+        return "LLM provider rate limit reached"
+    if consecutive_failures >= MAX_CONSECUTIVE_LLM_PROVIDER_FAILURES:
+        return f"LLM provider failed {consecutive_failures} consecutive times"
+    return None
+
+
 def _search_text(text: str) -> str:
     normalized = unicodedata.normalize("NFKD", text)
     ascii_text = "".join(character for character in normalized if not unicodedata.combining(character))
@@ -287,10 +301,24 @@ def triage_page_for_llm(
     if TOPO_RE.search(text) or sparse_topo_like_text:
         _add_decision(decisions, "match_topo_labels", "page appears to contain topo labels or sparse numbered image annotations")
 
+    if not decisions:
+        return []
+
+    covered_tasks = [task for task in TASK_ORDER if task != "extract_page_candidates" and task in decisions]
+    combined_reasons: list[str] = []
+    if covered_tasks:
+        combined_reasons.append("combined extraction covers: " + ", ".join(covered_tasks))
+    for task in covered_tasks:
+        for reason in decisions[task]:
+            if reason not in combined_reasons:
+                combined_reasons.append(reason)
+
     return [
-        LlmTriageDecision(task=task, reasons=tuple(decisions[task]), include_image=include_images and has_image)
-        for task in TASK_ORDER
-        if task in decisions
+        LlmTriageDecision(
+            task="extract_page_candidates",
+            reasons=tuple(combined_reasons),
+            include_image=include_images and has_image,
+        )
     ]
 
 

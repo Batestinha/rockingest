@@ -14,6 +14,7 @@ import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const StoredPageExtractionBodySchema = z.object({
   task: z.enum([
+    "extract_page_candidates",
     "classify_page_regions",
     "extract_route_candidates",
     "extract_access_and_hazards",

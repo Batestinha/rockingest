@@ -126,6 +126,11 @@ const pitchPayloadSchema = {
 };
 
 const taskPromptInstructions: Record<StructuredExtractionRequest["task"], string[]> = {
+  extract_page_candidates: [
+    "Extract all strongly supported candidate types for this page in one pass: route, boulder, multipitch, pitch, sector, wall, crag, area, access_note, hazard_note, approach, parking, and topo_image.",
+    "Use the triage reasons and deterministic candidates to focus effort; avoid duplicating deterministic candidates unless the LLM adds missing fields or corrects likely parser errors.",
+    "For topo/table pages, preserve route numbers and visible map/table associations as sourceLabel or routeLabels when supported."
+  ],
   classify_page_regions: [
     "Classify layout regions and only return topo_image or note-like candidates when the page has enough evidence.",
     "Use warnings to describe unclear OCR, tables, image regions, or mismatched labels."
