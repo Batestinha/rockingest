@@ -1,0 +1,9 @@
+:8080
+
+handle /api/* {
+  reverse_proxy api:4100
+}
+
+handle {
+  reverse_proxy web:5174
+}

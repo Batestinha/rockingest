@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .config import WorkerRuntimeSettings, resolve_worker_runtime_settings
+
 if TYPE_CHECKING:
     import psycopg
 
@@ -85,6 +87,16 @@ class Database:
                     """,
                     [job.source_document_id],
                 )
+
+    def read_worker_runtime_settings(self) -> WorkerRuntimeSettings:
+        try:
+            with self.connect() as conn:
+                rows = conn.execute("SELECT key, value_json FROM runtime_settings").fetchall()
+        except Exception as error:
+            if getattr(error, "sqlstate", None) == "42P01":
+                return resolve_worker_runtime_settings()
+            raise
+        return resolve_worker_runtime_settings({str(row["key"]): row["value_json"] for row in rows})
 
     def write_page_artifact(
         self,

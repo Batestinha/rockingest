@@ -7,7 +7,7 @@ import {
 } from "@climbing-guide/core";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { config } from "../config.js";
+import type { RuntimeSettings } from "../runtimeSettings.js";
 
 export interface StructuredExtractor {
   extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult>;
@@ -352,16 +352,16 @@ export class OpenAiStructuredExtractor implements StructuredExtractor {
   }
 }
 
-export function createStructuredExtractor(): StructuredExtractor {
-  switch (config.LLM_PROVIDER) {
+export function createStructuredExtractor(settings: RuntimeSettings["llm"]): StructuredExtractor {
+  switch (settings.provider) {
     case "openai":
-      if (!config.OPENAI_API_KEY) {
+      if (!settings.openAiApiKey) {
         return new ProviderNotConfiguredExtractor("openai");
       }
-      return new OpenAiStructuredExtractor(config.OPENAI_API_KEY, config.OPENAI_MODEL);
+      return new OpenAiStructuredExtractor(settings.openAiApiKey, settings.openAiModel);
     case "gemini":
     case "anthropic":
-      return new ProviderNotConfiguredExtractor(config.LLM_PROVIDER);
+      return new ProviderNotConfiguredExtractor(settings.provider);
     case "disabled":
     default:
       return new DisabledStructuredExtractor();

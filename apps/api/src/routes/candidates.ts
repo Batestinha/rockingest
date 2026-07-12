@@ -8,6 +8,7 @@ import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
 import { PromotionBlockedError, promoteCandidate } from "../promotion/candidates.js";
+import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const ReviewBodySchema = z.object({
   reviewerName: z.string().min(1).default("Local reviewer"),
@@ -358,7 +359,8 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     }
 
     const row = candidate.rows[0];
-    const extractor = createStructuredExtractor();
+    const runtimeSettings = await loadRuntimeSettings(pool);
+    const extractor = createStructuredExtractor(runtimeSettings.llm);
     const result = await extractor.extract({
       task: body.task ?? inferRepairTask(row.entity_type as string),
       schemaVersion: "candidate-payload-v1",

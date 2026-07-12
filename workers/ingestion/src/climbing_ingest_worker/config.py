@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Mapping
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _configured(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
 
 class WorkerConfig(BaseSettings):
@@ -15,19 +20,60 @@ class WorkerConfig(BaseSettings):
     poll_interval_seconds: float = Field(default=3.0, alias="WORKER_POLL_INTERVAL_SECONDS")
     run_once: bool = Field(default=False, alias="WORKER_RUN_ONCE")
     api_base_url: str = Field(default="http://localhost:4100", alias="API_BASE_URL")
-    llm_assist_mode: Literal["disabled", "selective", "all_pages"] = Field(
-        default="disabled",
-        alias="LLM_ASSIST_MODE",
+
+
+@dataclass(frozen=True)
+class WorkerRuntimeSettings:
+    llm_assist_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
+    llm_max_pages_per_run: int = 20
+    llm_min_deterministic_confidence: float = 0.72
+    llm_request_timeout_seconds: float = 120.0
+    llm_include_images: bool = True
+
+
+def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> WorkerRuntimeSettings:
+    settings = values or {}
+    mode = _assist_mode(settings.get("worker.llmAssistMode"))
+    has_api_key = any(_configured(settings.get(key)) for key in (
+        "llm.openai.apiKey",
+        "llm.gemini.apiKey",
+        "llm.anthropic.apiKey",
+    ))
+    if has_api_key and (mode is None or mode == "disabled"):
+        mode = "selective"
+
+    return WorkerRuntimeSettings(
+        llm_assist_mode=mode or "disabled",
+        llm_max_pages_per_run=max(0, int(_number(settings.get("worker.llmMaxPagesPerRun"), 20))),
+        llm_min_deterministic_confidence=min(
+            1,
+            max(0, _number(settings.get("worker.llmMinDeterministicConfidence"), 0.72)),
+        ),
+        llm_request_timeout_seconds=max(1, _number(settings.get("worker.llmRequestTimeoutSeconds"), 120.0)),
+        llm_include_images=_boolean(settings.get("worker.llmIncludeImages"), True),
     )
-    llm_max_pages_per_run: int = Field(default=20, ge=0, alias="LLM_MAX_PAGES_PER_RUN")
-    llm_min_deterministic_confidence: float = Field(
-        default=0.72,
-        ge=0,
-        le=1,
-        alias="LLM_MIN_DETERMINISTIC_CONFIDENCE",
-    )
-    llm_request_timeout_seconds: float = Field(default=120.0, gt=0, alias="LLM_REQUEST_TIMEOUT_SECONDS")
-    llm_include_images: bool = Field(default=True, alias="LLM_INCLUDE_IMAGES")
+
+
+def _assist_mode(value: Any) -> Literal["disabled", "selective", "all_pages"] | None:
+    if value in ("disabled", "selective", "all_pages"):
+        return value
+    return None
+
+
+def _number(value: Any, fallback: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return parsed if parsed == parsed and parsed not in (float("inf"), float("-inf")) else fallback
+
+
+def _boolean(value: Any, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.lower() in {"1", "true", "yes", "on"}
+    return fallback
 
 
 def get_config() -> WorkerConfig:

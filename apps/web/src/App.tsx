@@ -1,8 +1,9 @@
 import { Layout, Tabs, Typography } from "antd";
-import { Database, FileText, ListChecks } from "lucide-react";
+import { Database, FileText, ListChecks, Settings } from "lucide-react";
 import type { JSX } from "react";
 import { CandidateReview } from "./components/CandidateReview";
 import { DocumentUpload } from "./components/DocumentUpload";
+import { RuntimeSettings } from "./components/RuntimeSettings";
 import "./styles.css";
 
 const { Header, Content } = Layout;
@@ -56,6 +57,16 @@ export function App(): JSX.Element {
                   Canonical browsing and merge workflows land after candidate promotion is implemented.
                 </div>
               )
+            },
+            {
+              key: "settings",
+              label: (
+                <span className="tab-label">
+                  <Settings size={16} />
+                  Settings
+                </span>
+              ),
+              children: <RuntimeSettings />
             }
           ]}
         />

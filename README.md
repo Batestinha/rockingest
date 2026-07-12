@@ -26,28 +26,32 @@ Topo line drawing is intentionally out of v1.
 - `workers/ingestion`: Python ingestion worker with pluggable OCR/layout/document parsers.
 - `db/migrations`: Postgres/PostGIS schema.
 - `storage`: local object storage during development.
+- `console`: Compose Caddy proxy that serves the web UI and API from one origin.
+- `tailscale`: optional Compose profile for private remote access to the console.
 
 ## LLM Strategy
 
-LLM providers are configurable. The API and worker should not call provider SDKs directly from domain logic. Provider adapters should implement a shared structured extraction contract and emit schema-validated candidates with source citations.
+LLM providers are database-backed runtime settings. The API and worker only read bootstrap environment needed to start, such as database and storage locations; provider keys, models, and worker triage behavior live in `runtime_settings`.
+
+Provider adapters implement a shared structured extraction contract and emit schema-validated candidates with source citations.
 
 Current adapters:
 
 - disabled/local-only mode
-- OpenAI Responses API structured extraction when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are set
+- OpenAI Responses API structured extraction when `llm.provider=openai` and `llm.openai.apiKey` are configured in `runtime_settings`
 
 Planned adapters:
 
 - Gemini structured output extraction
 - Anthropic tool-schema extraction
 
-Useful local settings:
+To import values from an existing legacy `.env` into runtime settings:
 
 ```bash
-LLM_PROVIDER=disabled
-OPENAI_MODEL=gpt-5.6
-OPENAI_API_KEY=
+npm run config:import-env
 ```
+
+After import, edit runtime settings from the Settings tab or directly in `runtime_settings`. When an API key is configured and an old provider or assist-mode value is missing or `disabled`, the effective provider defaults to that key provider and the worker defaults to selective LLM assistance.
 
 The review UI can ask the configured extractor for candidate repair suggestions. Stored page extraction is also available through `POST /api/source-pages/:id/extract`; by default this previews results and only writes candidates when `writeCandidates` is true.
 
@@ -66,6 +70,16 @@ Or run everything through Compose:
 ```bash
 docker compose up --build
 ```
+
+Compose starts Postgres, API, web, worker, and the `console` proxy. The UI is available on `WEB_PORT` from `.env`, defaulting to <http://localhost:5174>. The API is still exposed directly on port 4100 for local tooling.
+
+For private remote access through Tailscale:
+
+```bash
+docker compose --profile tailscale up -d tailscale
+```
+
+Set `TAILSCALE_AUTHKEY` for unattended login, or follow the login URL printed by the Tailscale container. `TAILSCALE_HOSTNAME` controls the machine name advertised to the tailnet.
 
 ## Quality Bar
 

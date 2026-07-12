@@ -127,6 +127,12 @@ body {
   width: 180px;
 }
 
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 0 16px;
+}
+
 .tab-label {
   display: inline-flex;
   align-items: center;
@@ -164,6 +170,10 @@ body {
   }
 
   .candidate-source-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-grid {
     grid-template-columns: 1fr;
   }
 }

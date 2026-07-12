@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "db:migrate": "npm --workspace @climbing-guide/api run db:migrate",
+    "config:import-env": "npm --workspace @climbing-guide/api run config:import-env",
     "dev": "docker compose up --build",
     "dev:api": "npm --workspace @climbing-guide/api run dev",
     "dev:web": "npm --workspace @climbing-guide/web run dev",

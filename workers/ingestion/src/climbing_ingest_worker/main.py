@@ -25,10 +25,11 @@ def process_job(db: Database, job: IngestionJob) -> None:
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
 
     config = get_config()
+    runtime_settings = db.read_worker_runtime_settings()
     page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
     llm_client = (
-        StructuredExtractionClient(config.api_base_url, config.llm_request_timeout_seconds)
-        if config.llm_assist_mode != "disabled"
+        StructuredExtractionClient(config.api_base_url, runtime_settings.llm_request_timeout_seconds)
+        if runtime_settings.llm_assist_mode != "disabled"
         else None
     )
     llm_pages_used = 0
@@ -65,11 +66,11 @@ def process_job(db: Database, job: IngestionJob) -> None:
         triage_decisions = triage_page_for_llm(
             artifact,
             deterministic_candidates,
-            mode=config.llm_assist_mode,
-            min_deterministic_confidence=config.llm_min_deterministic_confidence,
-            include_images=config.llm_include_images,
+            mode=runtime_settings.llm_assist_mode,
+            min_deterministic_confidence=runtime_settings.llm_min_deterministic_confidence,
+            include_images=runtime_settings.llm_include_images,
         )
-        if config.llm_assist_mode != "disabled":
+        if runtime_settings.llm_assist_mode != "disabled":
             db.write_extraction_artifact(
                 job=job,
                 source_page_id=page_id,
@@ -77,7 +78,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 extractor_name="worker-llm-triage",
                 extractor_version="0.1.0",
                 payload={
-                    "mode": config.llm_assist_mode,
+                    "mode": runtime_settings.llm_assist_mode,
                     "selected": [
                         {
                             "task": decision.task,
@@ -88,9 +89,9 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     ],
                     "deterministicCandidateCount": len(deterministic_candidates),
                     "pageConfidence": artifact.artifact.get("confidence") if isinstance(artifact.artifact, dict) else None,
-                    "skipped": bool(triage_decisions) and llm_pages_used >= config.llm_max_pages_per_run,
+                    "skipped": bool(triage_decisions) and llm_pages_used >= runtime_settings.llm_max_pages_per_run,
                     "skipReason": "LLM_MAX_PAGES_PER_RUN reached"
-                    if triage_decisions and llm_pages_used >= config.llm_max_pages_per_run
+                    if triage_decisions and llm_pages_used >= runtime_settings.llm_max_pages_per_run
                     else None,
                 },
             )
@@ -98,7 +99,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         if not triage_decisions or llm_client is None:
             continue
 
-        if llm_pages_used >= config.llm_max_pages_per_run:
+        if llm_pages_used >= runtime_settings.llm_max_pages_per_run:
             continue
 
         llm_pages_used += 1

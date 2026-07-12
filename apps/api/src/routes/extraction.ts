@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
+import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const StoredPageExtractionBodySchema = z.object({
   task: z.enum([
@@ -95,7 +96,8 @@ function candidateFingerprint(payload: CandidatePayload, pageNumber?: number | n
 
 async function runStructuredExtraction(body: unknown) {
   const parsedBody = StructuredExtractionRequestSchema.parse(body);
-  const extractor = createStructuredExtractor();
+  const runtimeSettings = await loadRuntimeSettings(pool);
+  const extractor = createStructuredExtractor(runtimeSettings.llm);
   return extractor.extract(parsedBody);
 }
 
@@ -139,7 +141,8 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
     }
 
     const row = page.rows[0];
-    const extractor = createStructuredExtractor();
+    const runtimeSettings = await loadRuntimeSettings(pool);
+    const extractor = createStructuredExtractor(runtimeSettings.llm);
     const result = await extractor.extract({
       task: body.task,
       schemaVersion: "candidate-payload-v1",

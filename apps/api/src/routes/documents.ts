@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config.js";
 import { pool } from "../db.js";
+import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 function safeFilename(filename: string): string {
   return path.basename(filename).replace(/[^a-zA-Z0-9._-]+/g, "_");
@@ -96,6 +97,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      const runtimeSettings = await loadRuntimeSettings(client);
       const documentResult = await client.query(
         `
           INSERT INTO source_documents (
@@ -148,7 +150,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
           {
             strategy: "auto",
             candidates: ["docling", "pdfplumber", "ocrmypdf", "tesseract", "paddleocr"],
-            llmProvider: config.LLM_PROVIDER
+            llmProvider: runtimeSettings.llm.provider
           }
         ]
       );

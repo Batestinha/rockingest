@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4100";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? "http://localhost:4100" : "");
 
 export function apiUrl(path: string): string {
   return `${API_BASE_URL}${path}`;
@@ -90,6 +90,33 @@ export interface StructuredExtractionResult {
   candidates: unknown[];
   confidence?: number;
   warnings: string[];
+}
+
+export interface RuntimeSettingsResponse {
+  settings: Array<{
+    key: string;
+    valueJson: unknown;
+    sensitivity: "plain" | "secret";
+    description?: string | null;
+    importedFromEnvAt?: string | null;
+    updatedAt: string;
+  }>;
+  effective: {
+    llm: {
+      provider: string;
+      openAiModel: string;
+      openAiApiKey?: string;
+      geminiApiKey?: string;
+      anthropicApiKey?: string;
+    };
+    worker: {
+      llmAssistMode: string;
+      llmMaxPagesPerRun: number;
+      llmMinDeterministicConfidence: number;
+      llmRequestTimeoutSeconds: number;
+      llmIncludeImages: boolean;
+    };
+  };
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -209,4 +236,29 @@ export async function extractSourcePage(input: {
       writeCandidates: input.writeCandidates ?? false
     })
   });
+}
+
+export async function fetchRuntimeSettings(): Promise<RuntimeSettingsResponse> {
+  return requestJson("/api/runtime-settings");
+}
+
+export async function updateRuntimeSetting(input: {
+  key: string;
+  value: unknown;
+  sensitivity?: "plain" | "secret";
+  description?: string;
+}): Promise<RuntimeSettingsResponse["effective"]> {
+  const body = await requestJson<{ effective: RuntimeSettingsResponse["effective"] }>(
+    `/api/runtime-settings/${encodeURIComponent(input.key)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        value: input.value,
+        sensitivity: input.sensitivity ?? "plain",
+        description: input.description
+      })
+    }
+  );
+  return body.effective;
 }

@@ -1,0 +1,254 @@
+import type pg from "pg";
+
+export type LlmProvider = "disabled" | "openai" | "gemini" | "anthropic";
+export type LlmAssistMode = "disabled" | "selective" | "all_pages";
+export type RuntimeSettingSensitivity = "plain" | "secret";
+
+export interface RuntimeSettings {
+  llm: {
+    provider: LlmProvider;
+    openAiModel: string;
+    openAiApiKey?: string;
+    geminiApiKey?: string;
+    anthropicApiKey?: string;
+  };
+  worker: {
+    llmAssistMode: LlmAssistMode;
+    llmMaxPagesPerRun: number;
+    llmMinDeterministicConfidence: number;
+    llmRequestTimeoutSeconds: number;
+    llmIncludeImages: boolean;
+  };
+}
+
+export interface RuntimeSettingEntry {
+  key: string;
+  value: unknown;
+  sensitivity?: RuntimeSettingSensitivity;
+  description?: string;
+}
+
+type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
+
+const DEFAULT_SETTINGS: RuntimeSettings = {
+  llm: {
+    provider: "disabled",
+    openAiModel: "gpt-5.6"
+  },
+  worker: {
+    llmAssistMode: "disabled",
+    llmMaxPagesPerRun: 20,
+    llmMinDeterministicConfidence: 0.72,
+    llmRequestTimeoutSeconds: 120,
+    llmIncludeImages: true
+  }
+};
+
+function configured(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return configured(value) ? value.trim() : undefined;
+}
+
+function settingString(values: Record<string, unknown>, key: string): string | undefined {
+  return optionalString(values[key]);
+}
+
+function settingProvider(values: Record<string, unknown>, key: string): LlmProvider | undefined {
+  const value = settingString(values, key);
+  return value === "disabled" || value === "openai" || value === "gemini" || value === "anthropic"
+    ? value
+    : undefined;
+}
+
+function settingAssistMode(values: Record<string, unknown>, key: string): LlmAssistMode | undefined {
+  const value = settingString(values, key);
+  return value === "disabled" || value === "selective" || value === "all_pages" ? value : undefined;
+}
+
+function settingNumber(values: Record<string, unknown>, key: string, fallback: number): number {
+  const value = values[key];
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function settingBoolean(values: Record<string, unknown>, key: string, fallback: boolean): boolean {
+  const value = values[key];
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "string") {
+    return ["1", "true", "yes", "on"].includes(value.toLowerCase());
+  }
+  return fallback;
+}
+
+function derivedProvider(values: Record<string, unknown>): LlmProvider {
+  if (configured(values["llm.openai.apiKey"])) {
+    return "openai";
+  }
+  if (configured(values["llm.gemini.apiKey"])) {
+    return "gemini";
+  }
+  if (configured(values["llm.anthropic.apiKey"])) {
+    return "anthropic";
+  }
+  return "disabled";
+}
+
+export function resolveRuntimeSettings(values: Record<string, unknown> = {}): RuntimeSettings {
+  const providerSetting = settingProvider(values, "llm.provider");
+  const providerFromKeys = derivedProvider(values);
+  const provider = providerFromKeys !== "disabled" && (!providerSetting || providerSetting === "disabled")
+    ? providerFromKeys
+    : providerSetting ?? DEFAULT_SETTINGS.llm.provider;
+
+  const assistModeSetting = settingAssistMode(values, "worker.llmAssistMode");
+  const llmAssistMode = providerFromKeys !== "disabled" && (!assistModeSetting || assistModeSetting === "disabled")
+    ? "selective"
+    : assistModeSetting ?? DEFAULT_SETTINGS.worker.llmAssistMode;
+  const openAiApiKey = settingString(values, "llm.openai.apiKey");
+  const geminiApiKey = settingString(values, "llm.gemini.apiKey");
+  const anthropicApiKey = settingString(values, "llm.anthropic.apiKey");
+
+  return {
+    llm: {
+      provider,
+      openAiModel: settingString(values, "llm.openai.model") ?? DEFAULT_SETTINGS.llm.openAiModel,
+      ...(openAiApiKey ? { openAiApiKey } : {}),
+      ...(geminiApiKey ? { geminiApiKey } : {}),
+      ...(anthropicApiKey ? { anthropicApiKey } : {})
+    },
+    worker: {
+      llmAssistMode,
+      llmMaxPagesPerRun: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "worker.llmMaxPagesPerRun",
+        DEFAULT_SETTINGS.worker.llmMaxPagesPerRun
+      ))),
+      llmMinDeterministicConfidence: Math.min(1, Math.max(0, settingNumber(
+        values,
+        "worker.llmMinDeterministicConfidence",
+        DEFAULT_SETTINGS.worker.llmMinDeterministicConfidence
+      ))),
+      llmRequestTimeoutSeconds: Math.max(1, settingNumber(
+        values,
+        "worker.llmRequestTimeoutSeconds",
+        DEFAULT_SETTINGS.worker.llmRequestTimeoutSeconds
+      )),
+      llmIncludeImages: settingBoolean(
+        values,
+        "worker.llmIncludeImages",
+        DEFAULT_SETTINGS.worker.llmIncludeImages
+      )
+    }
+  };
+}
+
+export async function loadRuntimeSettings(client: Queryable): Promise<RuntimeSettings> {
+  try {
+    const result = await client.query<{ key: string; valueJson: unknown }>(
+      `SELECT key, value_json AS valueJson FROM runtime_settings`
+    );
+    return resolveRuntimeSettings(Object.fromEntries(result.rows.map((row) => [row.key, row.valueJson])));
+  } catch (error) {
+    if (isMissingRuntimeSettingsTable(error)) {
+      return resolveRuntimeSettings();
+    }
+    throw error;
+  }
+}
+
+export async function upsertRuntimeSetting(
+  client: Queryable,
+  entry: RuntimeSettingEntry,
+  importedFromEnvAt?: Date
+): Promise<void> {
+  await client.query(
+    `
+      INSERT INTO runtime_settings (key, value_json, sensitivity, description, imported_from_env_at)
+      VALUES ($1, $2::jsonb, $3, $4, $5)
+      ON CONFLICT (key) DO UPDATE
+      SET
+        value_json = EXCLUDED.value_json,
+        sensitivity = EXCLUDED.sensitivity,
+        description = EXCLUDED.description,
+        imported_from_env_at = EXCLUDED.imported_from_env_at,
+        updated_at = now()
+    `,
+    [
+      entry.key,
+      JSON.stringify(entry.value),
+      entry.sensitivity ?? "plain",
+      entry.description ?? null,
+      importedFromEnvAt ?? null
+    ]
+  );
+}
+
+export async function importRuntimeSettingsFromEnv(
+  client: Queryable,
+  env: NodeJS.ProcessEnv = process.env,
+  importedFromEnvAt = new Date()
+): Promise<RuntimeSettingEntry[]> {
+  const entries = runtimeSettingEntriesFromEnv(env);
+  for (const entry of entries) {
+    await upsertRuntimeSetting(client, entry, importedFromEnvAt);
+  }
+  return entries;
+}
+
+export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSettingEntry[] {
+  const rawValues: Record<string, unknown> = {
+    "llm.provider": env.LLM_PROVIDER,
+    "llm.openai.model": env.OPENAI_MODEL,
+    "llm.openai.apiKey": env.OPENAI_API_KEY,
+    "llm.gemini.apiKey": env.GEMINI_API_KEY,
+    "llm.anthropic.apiKey": env.ANTHROPIC_API_KEY,
+    "worker.llmAssistMode": env.LLM_ASSIST_MODE,
+    "worker.llmMaxPagesPerRun": env.LLM_MAX_PAGES_PER_RUN,
+    "worker.llmMinDeterministicConfidence": env.LLM_MIN_DETERMINISTIC_CONFIDENCE,
+    "worker.llmRequestTimeoutSeconds": env.LLM_REQUEST_TIMEOUT_SECONDS,
+    "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES
+  };
+  const resolved = resolveRuntimeSettings(rawValues);
+  const entries: RuntimeSettingEntry[] = [];
+
+  if (resolved.llm.provider !== "disabled" || env.LLM_PROVIDER !== undefined) {
+    entries.push({ key: "llm.provider", value: resolved.llm.provider, description: "Structured extraction provider." });
+  }
+  if (env.OPENAI_MODEL !== undefined) {
+    entries.push({ key: "llm.openai.model", value: resolved.llm.openAiModel, description: "OpenAI model for structured extraction." });
+  }
+  for (const [envKey, settingKey, description] of [
+    ["OPENAI_API_KEY", "llm.openai.apiKey", "OpenAI API key for structured extraction."],
+    ["GEMINI_API_KEY", "llm.gemini.apiKey", "Gemini API key for structured extraction."],
+    ["ANTHROPIC_API_KEY", "llm.anthropic.apiKey", "Anthropic API key for structured extraction."]
+  ] as const) {
+    const value = optionalString(env[envKey]);
+    if (value) {
+      entries.push({ key: settingKey, value, sensitivity: "secret", description });
+    }
+  }
+  if (resolved.worker.llmAssistMode !== "disabled" || env.LLM_ASSIST_MODE !== undefined) {
+    entries.push({ key: "worker.llmAssistMode", value: resolved.worker.llmAssistMode, description: "Worker LLM assistance mode." });
+  }
+  for (const [envKey, settingKey, value, description] of [
+    ["LLM_MAX_PAGES_PER_RUN", "worker.llmMaxPagesPerRun", resolved.worker.llmMaxPagesPerRun, "Maximum pages per ingestion run sent for LLM assistance."],
+    ["LLM_MIN_DETERMINISTIC_CONFIDENCE", "worker.llmMinDeterministicConfidence", resolved.worker.llmMinDeterministicConfidence, "Minimum deterministic confidence before LLM triage is considered low-confidence."],
+    ["LLM_REQUEST_TIMEOUT_SECONDS", "worker.llmRequestTimeoutSeconds", resolved.worker.llmRequestTimeoutSeconds, "Worker timeout for structured extraction requests."],
+    ["LLM_INCLUDE_IMAGES", "worker.llmIncludeImages", resolved.worker.llmIncludeImages, "Whether worker LLM requests include page images when available."]
+  ] as const) {
+    if (env[envKey] !== undefined) {
+      entries.push({ key: settingKey, value, description });
+    }
+  }
+
+  return entries;
+}
+
+function isMissingRuntimeSettingsTable(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42P01";
+}
