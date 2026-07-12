@@ -196,7 +196,7 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
 export async function loadRuntimeSettings(client: Queryable): Promise<RuntimeSettings> {
   try {
     const result = await client.query<{ key: string; valueJson: unknown }>(
-      `SELECT key, value_json AS valueJson FROM runtime_settings`
+      `SELECT key, value_json AS "valueJson" FROM runtime_settings`
     );
     return resolveRuntimeSettings(Object.fromEntries(result.rows.map((row) => [row.key, row.valueJson])));
   } catch (error) {
