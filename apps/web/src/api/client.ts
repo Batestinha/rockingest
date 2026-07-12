@@ -124,6 +124,7 @@ export async function uploadDocument(file: File): Promise<void> {
 export async function fetchCandidates(input: {
   state?: string;
   type?: string;
+  extractionSource?: string;
   documentId?: string;
   limit?: number;
 } = {}): Promise<CandidateEntity[]> {
@@ -132,6 +133,9 @@ export async function fetchCandidates(input: {
   });
   if (input.type) {
     params.set("type", input.type);
+  }
+  if (input.extractionSource) {
+    params.set("extractionSource", input.extractionSource);
   }
   if (input.documentId) {
     params.set("documentId", input.documentId);

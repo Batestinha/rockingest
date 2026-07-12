@@ -56,11 +56,19 @@ services:
     environment:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
+      API_BASE_URL: http://api:4100
+      LLM_ASSIST_MODE: ${LLM_ASSIST_MODE:-disabled}
+      LLM_MAX_PAGES_PER_RUN: ${LLM_MAX_PAGES_PER_RUN:-20}
+      LLM_MIN_DETERMINISTIC_CONFIDENCE: ${LLM_MIN_DETERMINISTIC_CONFIDENCE:-0.72}
+      LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-120}
+      LLM_INCLUDE_IMAGES: ${LLM_INCLUDE_IMAGES:-true}
     volumes:
       - ./storage:/app/storage:z
     depends_on:
       db:
         condition: service_healthy
+      api:
+        condition: service_started
 
 volumes:
   db-data:

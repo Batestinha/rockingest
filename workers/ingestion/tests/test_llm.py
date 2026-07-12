@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import unittest
+
+from climbing_ingest_worker.db import IngestionJob
+from climbing_ingest_worker.llm import (
+    candidate_fingerprint,
+    llm_candidate_to_row,
+    triage_page_for_llm,
+)
+from climbing_ingest_worker.parsers import PageArtifact
+
+
+class LlmAssistTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.job = IngestionJob(
+            run_id="11111111-1111-1111-1111-111111111111",
+            source_document_id="22222222-2222-2222-2222-222222222222",
+            storage_path="/tmp/source.pdf",
+            media_type="application/pdf",
+            original_filename="fixture.pdf",
+        )
+
+    def page(self, text: str, *, confidence: float = 0.95, image_storage_path: str | None = None) -> PageArtifact:
+        return PageArtifact(
+            page_number=1,
+            width=1000,
+            height=1400,
+            image_storage_path=image_storage_path,
+            text_content=text,
+            artifact={"confidence": confidence},
+        )
+
+    def test_skips_obvious_route_table_when_deterministic_candidate_is_confident(self) -> None:
+        decisions = triage_page_for_llm(
+            self.page("1 Midnight Arete 6b+ 25m"),
+            [{"entity_type": "sport_route", "display_name": "Midnight Arete", "confidence": 0.9}],
+            mode="selective",
+            min_deterministic_confidence=0.72,
+            include_images=True,
+        )
+
+        self.assertEqual(decisions, [])
+
+    def test_selects_route_task_when_grade_tokens_have_no_candidates(self) -> None:
+        decisions = triage_page_for_llm(
+            self.page("1 Aresta do Sol 6b\n2 Noite Clara 7a"),
+            [],
+            mode="selective",
+            min_deterministic_confidence=0.72,
+            include_images=True,
+        )
+
+        self.assertEqual([decision.task for decision in decisions], ["extract_route_candidates"])
+
+    def test_selects_access_hazard_and_approach_tasks(self) -> None:
+        decisions = triage_page_for_llm(
+            self.page("Access is restricted during nesting season.\nApproach from the parking on the red trail."),
+            [],
+            mode="selective",
+            min_deterministic_confidence=0.72,
+            include_images=True,
+        )
+
+        self.assertIn("extract_access_and_hazards", [decision.task for decision in decisions])
+        self.assertIn("extract_approach_and_parking", [decision.task for decision in decisions])
+
+    def test_candidate_fingerprint_matches_equivalent_payloads(self) -> None:
+        payload = {
+            "entityType": "sport_route",
+            "name": {"value": "Midnight Arete"},
+            "grade": {"value": "6b+"},
+            "description": {
+                "value": "Steep start.",
+                "citation": {"sourceText": "1 Midnight Arete 6b+ 25m"},
+            },
+        }
+
+        first = candidate_fingerprint(
+            entity_type="sport_route",
+            payload=payload,
+            display_name="Midnight Arete",
+            page_number=1,
+        )
+        second = candidate_fingerprint(
+            entity_type="sport_route",
+            payload=payload,
+            display_name=None,
+            page_number=1,
+        )
+
+        self.assertEqual(first, second)
+
+    def test_llm_candidate_to_row_adds_provenance_and_fallback_citation(self) -> None:
+        row = llm_candidate_to_row(
+            job=self.job,
+            page_id="33333333-3333-3333-3333-333333333333",
+            page=self.page("Access is restricted during nesting season."),
+            result={
+                "provider": "openai",
+                "model": "gpt-test",
+                "promptVersion": "test-v1",
+                "candidates": [],
+                "confidence": 0.81,
+                "warnings": ["review access dates"],
+            },
+            candidate_payload={
+                "entityType": "access_note",
+                "status": {"value": "restricted"},
+                "note": {"value": "Access is restricted during nesting season."},
+            },
+            task="extract_access_and_hazards",
+            reasons=("page contains access or hazard language",),
+        )
+
+        self.assertEqual(row["entity_type"], "access_note")
+        self.assertEqual(row["normalized_payload"]["extractionSource"], "llm_assisted")
+        self.assertEqual(row["normalized_payload"]["provider"], "openai")
+        self.assertEqual(row["normalized_payload"]["warnings"], ["review access dates"])
+        self.assertEqual(row["source_citations"][0]["sourcePageId"], "33333333-3333-3333-3333-333333333333")
+
+
+if __name__ == "__main__":
+    unittest.main()

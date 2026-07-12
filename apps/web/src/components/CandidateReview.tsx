@@ -34,6 +34,13 @@ const typeOptions = [
   { label: "Hazards", value: "hazard_note" }
 ];
 
+const sourceOptions = [
+  { label: "All sources", value: "all" },
+  { label: "Deterministic", value: "deterministic" },
+  { label: "LLM assisted", value: "llm_assisted" },
+  { label: "Unknown", value: "unknown" }
+];
+
 type ReviewDecision = "approved" | "edited" | "rejected" | "needs_more_context";
 
 function confidenceColor(confidence?: number | null): string {
@@ -64,6 +71,38 @@ function citationPreview(citation: unknown, index: number): JSX.Element | null {
       {text ? `: ${text.slice(0, 90)}` : ""}
     </Tag>
   );
+}
+
+function normalizedPayloadRecord(candidate: CandidateEntity): Record<string, unknown> {
+  return candidate.normalizedPayload && typeof candidate.normalizedPayload === "object"
+    ? (candidate.normalizedPayload as Record<string, unknown>)
+    : {};
+}
+
+function extractionSourceLabel(source: string): string {
+  switch (source) {
+    case "deterministic":
+      return "Deterministic";
+    case "llm_assisted":
+      return "LLM assisted";
+    default:
+      return "Unknown source";
+  }
+}
+
+function extractionSourceColor(source: string): string {
+  switch (source) {
+    case "deterministic":
+      return "blue";
+    case "llm_assisted":
+      return "purple";
+    default:
+      return "default";
+  }
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
 function CandidateCard(props: {
@@ -114,6 +153,12 @@ function CandidateCard(props: {
   };
 
   const latestDecision = candidate.reviewDecisions[0];
+  const metadata = normalizedPayloadRecord(candidate);
+  const extractionSource = typeof metadata.extractionSource === "string" ? metadata.extractionSource : "unknown";
+  const provider = typeof metadata.provider === "string" ? metadata.provider : null;
+  const model = typeof metadata.model === "string" ? metadata.model : null;
+  const task = typeof metadata.task === "string" ? metadata.task : null;
+  const warnings = stringList(metadata.warnings);
 
   return (
     <Card className="candidate-card" size="small">
@@ -121,9 +166,12 @@ function CandidateCard(props: {
         <div className="candidate-heading">
           <Space wrap>
             <Tag>{candidate.entityType}</Tag>
+            <Tag color={extractionSourceColor(extractionSource)}>{extractionSourceLabel(extractionSource)}</Tag>
             <Tag color={confidenceColor(candidate.confidence)}>
               {candidate.confidence == null ? "confidence unknown" : `${Math.round(candidate.confidence * 100)}%`}
             </Tag>
+            {provider ? <Tag>{model ? `${provider} / ${model}` : provider}</Tag> : null}
+            {task ? <Tag>{task}</Tag> : null}
             <Text strong>{candidate.displayName ?? "Unnamed candidate"}</Text>
           </Space>
           <Text type="secondary" copyable>
@@ -154,6 +202,8 @@ function CandidateCard(props: {
         {candidate.sourceCitations.length ? (
           <Space wrap>{candidate.sourceCitations.map((citation, index) => citationPreview(citation, index))}</Space>
         ) : null}
+
+        {warnings.length ? <Alert type="warning" showIcon message={warnings.join(" ")} /> : null}
 
         <TextArea
           value={editedPayloadText}
@@ -213,6 +263,7 @@ export function CandidateReview(): JSX.Element {
   const [reviewerEmail, setReviewerEmail] = useState("");
   const [reviewState, setReviewState] = useState("pending");
   const [entityType, setEntityType] = useState("all");
+  const [extractionSource, setExtractionSource] = useState("all");
   const [candidates, setCandidates] = useState<CandidateEntity[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -222,7 +273,8 @@ export function CandidateReview(): JSX.Element {
       setCandidates(
         await fetchCandidates({
           state: reviewState,
-          ...(entityType === "all" ? {} : { type: entityType })
+          ...(entityType === "all" ? {} : { type: entityType }),
+          ...(extractionSource === "all" ? {} : { extractionSource })
         })
       );
     } catch (error) {
@@ -230,7 +282,7 @@ export function CandidateReview(): JSX.Element {
     } finally {
       setLoading(false);
     }
-  }, [entityType, reviewState]);
+  }, [entityType, extractionSource, reviewState]);
 
   useEffect(() => {
     void refresh();
@@ -255,6 +307,12 @@ export function CandidateReview(): JSX.Element {
           />
           <Select value={reviewState} options={stateOptions} onChange={setReviewState} className="filter-select" />
           <Select value={entityType} options={typeOptions} onChange={setEntityType} className="filter-select" />
+          <Select
+            value={extractionSource}
+            options={sourceOptions}
+            onChange={setExtractionSource}
+            className="filter-select"
+          />
           <Button icon={<RefreshCw size={16} />} onClick={refresh} loading={loading}>
             Refresh
           </Button>

@@ -7,6 +7,13 @@ from pathlib import Path
 from .candidates import extract_candidates
 from .config import get_config
 from .db import Database, IngestionJob
+from .llm import (
+    StructuredExtractionClient,
+    build_structured_extraction_request,
+    llm_candidate_to_row,
+    triage_page_for_llm,
+    with_deterministic_provenance,
+)
 from .parsers import parse_document
 
 logger = logging.getLogger("climbing_ingest_worker")
@@ -19,6 +26,12 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
     config = get_config()
     page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
+    llm_client = (
+        StructuredExtractionClient(config.api_base_url, config.llm_request_timeout_seconds)
+        if config.llm_assist_mode != "disabled"
+        else None
+    )
+    llm_pages_used = 0
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
         page_id = db.write_page_artifact(
@@ -30,16 +43,148 @@ def process_job(db: Database, job: IngestionJob) -> None:
             text_content=artifact.text_content,
             artifact=artifact.artifact,
         )
-        for candidate in extract_candidates(job, artifact):
+
+        deterministic_candidates = extract_candidates(job, artifact)
+        candidate_fingerprints: set[str] = set()
+        for candidate in deterministic_candidates:
+            enriched_candidate = with_deterministic_provenance(candidate, artifact)
+            fingerprint = enriched_candidate["normalized_payload"].get("candidateFingerprint")
+            if isinstance(fingerprint, str):
+                candidate_fingerprints.add(fingerprint)
             db.write_candidate(
                 job=job,
                 source_page_id=page_id,
-                entity_type=candidate["entity_type"],
-                display_name=candidate["display_name"],
-                raw_payload=candidate["raw_payload"],
-                normalized_payload=candidate["normalized_payload"],
-                source_citations=candidate["source_citations"],
-                confidence=candidate["confidence"],
+                entity_type=enriched_candidate["entity_type"],
+                display_name=enriched_candidate["display_name"],
+                raw_payload=enriched_candidate["raw_payload"],
+                normalized_payload=enriched_candidate["normalized_payload"],
+                source_citations=enriched_candidate["source_citations"],
+                confidence=enriched_candidate["confidence"],
+            )
+
+        triage_decisions = triage_page_for_llm(
+            artifact,
+            deterministic_candidates,
+            mode=config.llm_assist_mode,
+            min_deterministic_confidence=config.llm_min_deterministic_confidence,
+            include_images=config.llm_include_images,
+        )
+        if config.llm_assist_mode != "disabled":
+            db.write_extraction_artifact(
+                job=job,
+                source_page_id=page_id,
+                artifact_type="llm_triage",
+                extractor_name="worker-llm-triage",
+                extractor_version="0.1.0",
+                payload={
+                    "mode": config.llm_assist_mode,
+                    "selected": [
+                        {
+                            "task": decision.task,
+                            "reasons": list(decision.reasons),
+                            "includeImage": decision.include_image,
+                        }
+                        for decision in triage_decisions
+                    ],
+                    "deterministicCandidateCount": len(deterministic_candidates),
+                    "pageConfidence": artifact.artifact.get("confidence") if isinstance(artifact.artifact, dict) else None,
+                    "skipped": bool(triage_decisions) and llm_pages_used >= config.llm_max_pages_per_run,
+                    "skipReason": "LLM_MAX_PAGES_PER_RUN reached"
+                    if triage_decisions and llm_pages_used >= config.llm_max_pages_per_run
+                    else None,
+                },
+            )
+
+        if not triage_decisions or llm_client is None:
+            continue
+
+        if llm_pages_used >= config.llm_max_pages_per_run:
+            continue
+
+        llm_pages_used += 1
+        for decision in triage_decisions:
+            request = build_structured_extraction_request(
+                job=job,
+                page_id=page_id,
+                page=artifact,
+                task=decision.task,
+                deterministic_candidates=deterministic_candidates,
+                reasons=decision.reasons,
+                include_image=decision.include_image,
+            )
+            try:
+                result = llm_client.extract(request)
+            except Exception as error:
+                logger.warning("LLM extraction failed for page %s task %s: %s", artifact.page_number, decision.task, error)
+                db.write_extraction_artifact(
+                    job=job,
+                    source_page_id=page_id,
+                    artifact_type="llm_page_extraction_error",
+                    extractor_name="llm:unavailable",
+                    extractor_version="0.1.0",
+                    payload={
+                        "task": decision.task,
+                        "reasons": list(decision.reasons),
+                        "error": str(error),
+                    },
+                )
+                continue
+
+            inserted_candidate_ids: list[str] = []
+            skipped_candidates: list[dict[str, str | None]] = []
+            for candidate_payload in result.get("candidates", []):
+                if not isinstance(candidate_payload, dict):
+                    skipped_candidates.append({"reason": "candidate payload was not an object", "fingerprint": None})
+                    continue
+                try:
+                    candidate = llm_candidate_to_row(
+                        job=job,
+                        page_id=page_id,
+                        page=artifact,
+                        result=result,
+                        candidate_payload=candidate_payload,
+                        task=decision.task,
+                        reasons=decision.reasons,
+                    )
+                except ValueError as error:
+                    skipped_candidates.append({"reason": str(error), "fingerprint": None})
+                    continue
+
+                fingerprint = candidate["candidate_fingerprint"]
+                if fingerprint in candidate_fingerprints:
+                    skipped_candidates.append({"reason": "duplicate candidate fingerprint", "fingerprint": fingerprint})
+                    continue
+
+                inserted_candidate_ids.append(
+                    db.write_candidate(
+                        job=job,
+                        source_page_id=page_id,
+                        entity_type=candidate["entity_type"],
+                        display_name=candidate["display_name"],
+                        raw_payload=candidate["raw_payload"],
+                        normalized_payload=candidate["normalized_payload"],
+                        source_citations=candidate["source_citations"],
+                        confidence=candidate["confidence"],
+                    )
+                )
+                candidate_fingerprints.add(fingerprint)
+
+            db.write_extraction_artifact(
+                job=job,
+                source_page_id=page_id,
+                artifact_type="llm_page_extraction",
+                extractor_name=f"llm:{result.get('provider', 'unknown')}",
+                extractor_version=str(result.get("promptVersion", "unknown")),
+                payload={
+                    "task": decision.task,
+                    "reasons": list(decision.reasons),
+                    "result": result,
+                    "insertedCandidateIds": inserted_candidate_ids,
+                    "skippedCandidates": skipped_candidates,
+                },
+                confidence=result.get("confidence")
+                if isinstance(result.get("confidence"), int | float) and not isinstance(result.get("confidence"), bool)
+                else None,
             )
 
     db.complete_job(job)

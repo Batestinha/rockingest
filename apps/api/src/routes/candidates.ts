@@ -169,6 +169,7 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     const QuerySchema = z.object({
       state: z.enum(["all", "pending", "approved", "edited", "rejected", "needs_more_context", "merged"]).default("pending"),
       type: CandidateEntityTypeSchema.optional(),
+      extractionSource: z.enum(["all", "deterministic", "llm_assisted", "unknown"]).default("all"),
       documentId: z.string().uuid().optional(),
       limit: z.coerce.number().int().positive().max(200).default(50)
     });
@@ -183,6 +184,10 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     if (query.type) {
       params.push(query.type);
       where.push(`c.entity_type = $${params.length}`);
+    }
+    if (query.extractionSource !== "all") {
+      params.push(query.extractionSource);
+      where.push(`COALESCE(c.normalized_payload->>'extractionSource', 'unknown') = $${params.length}`);
     }
     if (query.documentId) {
       params.push(query.documentId);

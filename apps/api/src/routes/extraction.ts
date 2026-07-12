@@ -69,12 +69,43 @@ function collectCitations(value: unknown, citations: SourceCitation[] = []): Sou
   return citations;
 }
 
+function normalizeFingerprintPart(value: unknown, maxLength = 80): string {
+  return String(value ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[^a-z0-9+ ./_-]+/g, "")
+    .trim()
+    .slice(0, maxLength);
+}
+
+function candidateFingerprint(payload: CandidatePayload, pageNumber?: number | null): string {
+  const entityType = payload.entityType;
+  const displayName = candidateDisplayName(payload) ?? "";
+  const grade = fieldValue(payload, "grade");
+  const citations = collectCitations(payload);
+  const citationText = citations[0]?.sourceText ?? "";
+  return [
+    entityType,
+    String(pageNumber ?? ""),
+    normalizeFingerprintPart(displayName),
+    normalizeFingerprintPart(grade, 24),
+    normalizeFingerprintPart(citationText)
+  ].join("|");
+}
+
+async function runStructuredExtraction(body: unknown) {
+  const parsedBody = StructuredExtractionRequestSchema.parse(body);
+  const extractor = createStructuredExtractor();
+  return extractor.extract(parsedBody);
+}
+
 export async function registerExtractionRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/extraction/preview", async (request) => {
-    const body = StructuredExtractionRequestSchema.parse(request.body);
-    const extractor = createStructuredExtractor();
-    const result = await extractor.extract(body);
-    return result;
+    return runStructuredExtraction(request.body);
+  });
+
+  app.post("/api/internal/extraction/structured", async (request) => {
+    return runStructuredExtraction(request.body);
   });
 
   app.post("/api/source-pages/:id/extract", async (request, reply) => {
@@ -186,9 +217,13 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
             candidateDisplayName(payload),
             payload,
             {
+              extractionSource: "llm_assisted",
               provider: result.provider,
               model: result.model,
-              promptVersion: result.promptVersion
+              promptVersion: result.promptVersion,
+              task: body.task,
+              warnings: result.warnings,
+              candidateFingerprint: candidateFingerprint(payload, row.page_number)
             },
             citations,
             result.confidence ?? null

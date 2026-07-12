@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import psycopg
-from psycopg.rows import dict_row
-from psycopg.types.json import Jsonb
+if TYPE_CHECKING:
+    import psycopg
 
 
 @dataclass(frozen=True)
@@ -22,6 +21,9 @@ class Database:
         self.database_url = database_url
 
     def connect(self) -> psycopg.Connection[dict[str, Any]]:
+        import psycopg
+        from psycopg.rows import dict_row
+
         return psycopg.connect(self.database_url, row_factory=dict_row)
 
     def claim_next_job(self) -> IngestionJob | None:
@@ -95,6 +97,8 @@ class Database:
         text_content: str | None,
         artifact: dict[str, Any],
     ) -> str:
+        from psycopg.types.json import Jsonb
+
         with self.connect() as conn:
             with conn.transaction():
                 page = conn.execute(
@@ -155,6 +159,48 @@ class Database:
 
                 return page_id
 
+    def write_extraction_artifact(
+        self,
+        *,
+        job: IngestionJob,
+        source_page_id: str | None,
+        artifact_type: str,
+        extractor_name: str,
+        extractor_version: str | None,
+        payload: dict[str, Any],
+        confidence: float | None = None,
+    ) -> str:
+        from psycopg.types.json import Jsonb
+
+        with self.connect() as conn:
+            with conn.transaction():
+                artifact = conn.execute(
+                    """
+                    INSERT INTO extraction_artifacts (
+                      ingestion_run_id,
+                      source_page_id,
+                      artifact_type,
+                      extractor_name,
+                      extractor_version,
+                      payload,
+                      confidence
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    [
+                        job.run_id,
+                        source_page_id,
+                        artifact_type,
+                        extractor_name,
+                        extractor_version,
+                        Jsonb(payload),
+                        confidence,
+                    ],
+                ).fetchone()
+                assert artifact is not None
+                return str(artifact["id"])
+
     def write_candidate(
         self,
         *,
@@ -167,6 +213,8 @@ class Database:
         source_citations: list[dict[str, Any]],
         confidence: float | None,
     ) -> str:
+        from psycopg.types.json import Jsonb
+
         with self.connect() as conn:
             with conn.transaction():
                 candidate = conn.execute(

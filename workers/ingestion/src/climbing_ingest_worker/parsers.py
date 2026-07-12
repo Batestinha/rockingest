@@ -4,12 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-import pdfplumber
-import pytesseract
-from pdf2image import convert_from_path
-from PIL import Image, ImageOps
-from pytesseract import Output
-
 
 @dataclass(frozen=True)
 class PageArtifact:
@@ -49,7 +43,10 @@ def page_image_path(storage_dir: Path, source_document_id: str, page_number: int
     return page_dir / f"page-{page_number:04d}.png"
 
 
-def ocr_image(image: Image.Image, *, page_width: int, page_height: int) -> tuple[str, list[dict[str, Any]], float | None]:
+def ocr_image(image: Any, *, page_width: int, page_height: int) -> tuple[str, list[dict[str, Any]], float | None]:
+    import pytesseract
+    from pytesseract import Output
+
     data = pytesseract.image_to_data(image, output_type=Output.DICT)
     line_map: dict[tuple[int, int, int], dict[str, Any]] = {}
 
@@ -187,6 +184,8 @@ class ImageMetadataParser:
         return media_type.startswith("image/")
 
     def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
+        from PIL import Image, ImageOps
+
         with Image.open(path) as image:
             image = ImageOps.exif_transpose(image).convert("RGB")
             width, height = image.size
@@ -223,6 +222,9 @@ class PdfTextAndOcrParser:
         return media_type == "application/pdf" or path.suffix.lower() == ".pdf"
 
     def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
+        import pdfplumber
+        from pdf2image import convert_from_path
+
         artifacts: list[PageArtifact] = []
         with pdfplumber.open(path) as pdf:
             rendered_pages = convert_from_path(path, dpi=180, fmt="png")

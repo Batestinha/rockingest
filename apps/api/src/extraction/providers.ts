@@ -124,6 +124,33 @@ const pitchPayloadSchema = {
   }
 };
 
+const taskPromptInstructions: Record<StructuredExtractionRequest["task"], string[]> = {
+  classify_page_regions: [
+    "Classify layout regions and only return topo_image or note-like candidates when the page has enough evidence.",
+    "Use warnings to describe unclear OCR, tables, image regions, or mismatched labels."
+  ],
+  extract_route_candidates: [
+    "Focus on route, boulder, multipitch, pitch, sector, wall, crag, and area candidates.",
+    "Ignore prose that only describes access, equipment, or general guide metadata unless it contains route facts."
+  ],
+  extract_access_and_hazards: [
+    "Focus on access_note and hazard_note candidates.",
+    "Mark uncertain closure, restriction, nesting, private land, rockfall, or loose-rock language with warnings."
+  ],
+  extract_approach_and_parking: [
+    "Focus on approach and parking candidates.",
+    "Capture walking times, trail descriptions, parking descriptions, and coordinates only when the source supports them."
+  ],
+  match_topo_labels: [
+    "Focus on topo_image candidates and route label associations visible in sparse text or page images.",
+    "Do not invent route names for numeric labels unless nearby text supports the match."
+  ]
+};
+
+function promptVersionForTask(task: StructuredExtractionRequest["task"]): string {
+  return `climbing-guide-${task}-v1`;
+}
+
 export const openAiExtractionJsonSchema = {
   type: "object",
   additionalProperties: false,
@@ -192,6 +219,8 @@ function extractionPrompt(request: StructuredExtractionRequest): string {
 
   return [
     "Extract reviewable climbing guide candidate entities from this page artifact.",
+    `Requested task: ${request.task}.`,
+    ...taskPromptInstructions[request.task],
     "Prefer French sport grades for roped routes and Font grades for boulders.",
     "Preserve raw source wording in field.raw or citation.sourceText when possible.",
     "Do not invent missing facts. Return warnings for uncertainty, OCR ambiguity, access ambiguity, or safety-sensitive notes.",
@@ -317,7 +346,7 @@ export class OpenAiStructuredExtractor implements StructuredExtractor {
     return StructuredExtractionResultSchema.parse({
       provider: "openai",
       model: this.model,
-      promptVersion: "climbing-guide-extraction-v1",
+      promptVersion: promptVersionForTask(parsedRequest.task),
       ...(parsed as Record<string, unknown>)
     });
   }
