@@ -10,6 +10,10 @@ describe("runtime settings", () => {
     assert.equal(settings.llm.provider, "disabled");
     assert.equal(settings.worker.llmAssistMode, "disabled");
     assert.equal(settings.worker.llmReviewMode, "disabled");
+    assert.equal(settings.llm.monthlyBudgetEur, 25);
+    assert.equal(settings.llm.dailyBudgetEur, 5);
+    assert.equal(settings.worker.llmMaxSpendPerRunEur, 2);
+    assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.5);
   });
 
   it("uses stored API keys to default provider, worker assist, and runtime review", () => {
@@ -48,6 +52,28 @@ describe("runtime settings", () => {
       cachedInputCostPerMillionTokens: 0.25,
       outputCostPerMillionTokens: 10
     });
+  });
+
+  it("resolves DB-backed LLM spend budget settings", () => {
+    const settings = resolveRuntimeSettings({
+      "llm.monthlyBudgetEur": "40",
+      "llm.dailyBudgetEur": "6",
+      "worker.llmMaxSpendPerRunEur": "2.5",
+      "worker.llmMaxSpendPerDocumentEur": "1.25",
+      "worker.llmMaxSpendPerTextPageEur": "0.04",
+      "worker.llmMaxSpendPerImagePageEur": "0.12",
+      "worker.llmEstimatedTextTaskCostEur": "0.02",
+      "worker.llmEstimatedImageTaskCostEur": "0.08"
+    });
+
+    assert.equal(settings.llm.monthlyBudgetEur, 40);
+    assert.equal(settings.llm.dailyBudgetEur, 6);
+    assert.equal(settings.worker.llmMaxSpendPerRunEur, 2.5);
+    assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.25);
+    assert.equal(settings.worker.llmMaxSpendPerTextPageEur, 0.04);
+    assert.equal(settings.worker.llmMaxSpendPerImagePageEur, 0.12);
+    assert.equal(settings.worker.llmEstimatedTextTaskCostEur, 0.02);
+    assert.equal(settings.worker.llmEstimatedImageTaskCostEur, 0.08);
   });
 
   it("converts legacy env values into runtime settings", () => {

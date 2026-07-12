@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .config import WorkerRuntimeSettings, resolve_worker_runtime_settings
+from .llm_budget import LlmSpendSnapshot
 
 if TYPE_CHECKING:
     import psycopg
@@ -109,6 +110,54 @@ class Database:
                 return resolve_worker_runtime_settings()
             raise
         return resolve_worker_runtime_settings({str(row["key"]): row["value_json"] for row in rows})
+
+    def read_llm_spend_snapshot_eur(self, job: IngestionJob) -> LlmSpendSnapshot:
+        try:
+            with self.connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT
+                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE ingestion_run_id = %s), 0)::float AS run_eur,
+                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE source_document_id = %s), 0)::float AS document_eur,
+                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE created_at >= date_trunc('day', now())), 0)::float AS day_eur,
+                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE created_at >= date_trunc('month', now())), 0)::float AS month_eur
+                    FROM llm_usage_events
+                    WHERE estimated_cost_currency = 'eur'
+                    """,
+                    [job.run_id, job.source_document_id],
+                ).fetchone()
+        except Exception as error:
+            if getattr(error, "sqlstate", None) == "42P01":
+                return LlmSpendSnapshot()
+            raise
+
+        if row is None:
+            return LlmSpendSnapshot()
+        return LlmSpendSnapshot(
+            run_eur=float(row["run_eur"] or 0),
+            document_eur=float(row["document_eur"] or 0),
+            day_eur=float(row["day_eur"] or 0),
+            month_eur=float(row["month_eur"] or 0),
+        )
+
+    def read_llm_page_spend_eur(self, source_page_id: str) -> float:
+        try:
+            with self.connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT COALESCE(sum(estimated_cost_amount), 0)::float AS page_eur
+                    FROM llm_usage_events
+                    WHERE source_page_id = %s
+                      AND estimated_cost_currency = 'eur'
+                    """,
+                    [source_page_id],
+                ).fetchone()
+        except Exception as error:
+            if getattr(error, "sqlstate", None) == "42P01":
+                return 0.0
+            raise
+
+        return float(row["page_eur"] or 0) if row is not None else 0.0
 
     def write_page_artifact(
         self,

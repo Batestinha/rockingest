@@ -111,6 +111,8 @@ export interface RuntimeSettingsResponse {
         cachedInputCostPerMillionTokens?: number;
         outputCostPerMillionTokens?: number;
       };
+      monthlyBudgetEur: number;
+      dailyBudgetEur: number;
       openAiApiKey?: string;
       geminiApiKey?: string;
       anthropicApiKey?: string;
@@ -127,6 +129,12 @@ export interface RuntimeSettingsResponse {
       llmReviewIncludeImages: boolean;
       llmReviewMinCandidateConfidence: number;
       llmReviewMinFindingSeverity: string;
+      llmMaxSpendPerRunEur: number;
+      llmMaxSpendPerDocumentEur: number;
+      llmMaxSpendPerTextPageEur: number;
+      llmMaxSpendPerImagePageEur: number;
+      llmEstimatedTextTaskCostEur: number;
+      llmEstimatedImageTaskCostEur: number;
     };
   };
 }

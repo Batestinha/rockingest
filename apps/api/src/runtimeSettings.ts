@@ -17,6 +17,8 @@ export interface RuntimeSettings {
     provider: LlmProvider;
     openAiModel: string;
     openAiPricing: OpenAiPricingSettings;
+    monthlyBudgetEur: number;
+    dailyBudgetEur: number;
     openAiApiKey?: string;
     geminiApiKey?: string;
     anthropicApiKey?: string;
@@ -33,6 +35,12 @@ export interface RuntimeSettings {
     llmReviewIncludeImages: boolean;
     llmReviewMinCandidateConfidence: number;
     llmReviewMinFindingSeverity: "low" | "medium" | "high";
+    llmMaxSpendPerRunEur: number;
+    llmMaxSpendPerDocumentEur: number;
+    llmMaxSpendPerTextPageEur: number;
+    llmMaxSpendPerImagePageEur: number;
+    llmEstimatedTextTaskCostEur: number;
+    llmEstimatedImageTaskCostEur: number;
   };
 }
 
@@ -51,7 +59,9 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     openAiModel: "gpt-5.6",
     openAiPricing: {
       currency: "usd"
-    }
+    },
+    monthlyBudgetEur: 25,
+    dailyBudgetEur: 5
   },
   worker: {
     llmAssistMode: "disabled",
@@ -64,7 +74,13 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     llmReviewMaxPagesPerRun: 10,
     llmReviewIncludeImages: true,
     llmReviewMinCandidateConfidence: 0.82,
-    llmReviewMinFindingSeverity: "medium"
+    llmReviewMinFindingSeverity: "medium",
+    llmMaxSpendPerRunEur: 2,
+    llmMaxSpendPerDocumentEur: 1.5,
+    llmMaxSpendPerTextPageEur: 0.03,
+    llmMaxSpendPerImagePageEur: 0.10,
+    llmEstimatedTextTaskCostEur: 0.03,
+    llmEstimatedImageTaskCostEur: 0.10
   }
 };
 
@@ -174,6 +190,8 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       provider,
       openAiModel: settingString(values, "llm.openai.model") ?? DEFAULT_SETTINGS.llm.openAiModel,
       openAiPricing,
+      monthlyBudgetEur: settingOptionalNonnegativeNumber(values, "llm.monthlyBudgetEur") ?? DEFAULT_SETTINGS.llm.monthlyBudgetEur,
+      dailyBudgetEur: settingOptionalNonnegativeNumber(values, "llm.dailyBudgetEur") ?? DEFAULT_SETTINGS.llm.dailyBudgetEur,
       ...(openAiApiKey ? { openAiApiKey } : {}),
       ...(geminiApiKey ? { geminiApiKey } : {}),
       ...(anthropicApiKey ? { anthropicApiKey } : {})
@@ -225,7 +243,19 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
         values,
         "worker.llmReviewMinFindingSeverity",
         DEFAULT_SETTINGS.worker.llmReviewMinFindingSeverity
-      )
+      ),
+      llmMaxSpendPerRunEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerRunEur")
+        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerRunEur,
+      llmMaxSpendPerDocumentEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerDocumentEur")
+        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerDocumentEur,
+      llmMaxSpendPerTextPageEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerTextPageEur")
+        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerTextPageEur,
+      llmMaxSpendPerImagePageEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerImagePageEur")
+        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerImagePageEur,
+      llmEstimatedTextTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedTextTaskCostEur")
+        ?? DEFAULT_SETTINGS.worker.llmEstimatedTextTaskCostEur,
+      llmEstimatedImageTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedImageTaskCostEur")
+        ?? DEFAULT_SETTINGS.worker.llmEstimatedImageTaskCostEur
     }
   };
 }

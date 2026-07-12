@@ -18,6 +18,8 @@ type SettingsFormValues = {
   openAiInputCostPerMillionTokens?: number | null;
   openAiCachedInputCostPerMillionTokens?: number | null;
   openAiOutputCostPerMillionTokens?: number | null;
+  monthlyBudgetEur: number;
+  dailyBudgetEur: number;
   llmAssistMode: string;
   llmMaxPagesPerRun: number;
   llmMaxTasksPerRun: number;
@@ -29,6 +31,12 @@ type SettingsFormValues = {
   llmReviewIncludeImages: boolean;
   llmReviewMinCandidateConfidence: number;
   llmReviewMinFindingSeverity: string;
+  llmMaxSpendPerRunEur: number;
+  llmMaxSpendPerDocumentEur: number;
+  llmMaxSpendPerTextPageEur: number;
+  llmMaxSpendPerImagePageEur: number;
+  llmEstimatedTextTaskCostEur: number;
+  llmEstimatedImageTaskCostEur: number;
 };
 
 function hasSecret(settings: RuntimeSettingsResponse | null, key: string): boolean {
@@ -79,6 +87,8 @@ export function RuntimeSettings(): JSX.Element {
         openAiInputCostPerMillionTokens: data.effective.llm.openAiPricing.inputCostPerMillionTokens ?? null,
         openAiCachedInputCostPerMillionTokens: data.effective.llm.openAiPricing.cachedInputCostPerMillionTokens ?? null,
         openAiOutputCostPerMillionTokens: data.effective.llm.openAiPricing.outputCostPerMillionTokens ?? null,
+        monthlyBudgetEur: data.effective.llm.monthlyBudgetEur,
+        dailyBudgetEur: data.effective.llm.dailyBudgetEur,
         llmAssistMode: data.effective.worker.llmAssistMode,
         llmMaxPagesPerRun: data.effective.worker.llmMaxPagesPerRun,
         llmMaxTasksPerRun: data.effective.worker.llmMaxTasksPerRun,
@@ -89,7 +99,13 @@ export function RuntimeSettings(): JSX.Element {
         llmReviewMaxPagesPerRun: data.effective.worker.llmReviewMaxPagesPerRun,
         llmReviewIncludeImages: data.effective.worker.llmReviewIncludeImages,
         llmReviewMinCandidateConfidence: data.effective.worker.llmReviewMinCandidateConfidence,
-        llmReviewMinFindingSeverity: data.effective.worker.llmReviewMinFindingSeverity
+        llmReviewMinFindingSeverity: data.effective.worker.llmReviewMinFindingSeverity,
+        llmMaxSpendPerRunEur: data.effective.worker.llmMaxSpendPerRunEur,
+        llmMaxSpendPerDocumentEur: data.effective.worker.llmMaxSpendPerDocumentEur,
+        llmMaxSpendPerTextPageEur: data.effective.worker.llmMaxSpendPerTextPageEur,
+        llmMaxSpendPerImagePageEur: data.effective.worker.llmMaxSpendPerImagePageEur,
+        llmEstimatedTextTaskCostEur: data.effective.worker.llmEstimatedTextTaskCostEur,
+        llmEstimatedImageTaskCostEur: data.effective.worker.llmEstimatedImageTaskCostEur
       });
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load settings");
@@ -132,6 +148,8 @@ export function RuntimeSettings(): JSX.Element {
         key: "llm.openai.pricing.outputCostPerMillionTokens",
         value: values.openAiOutputCostPerMillionTokens ?? null
       });
+      await updateRuntimeSetting({ key: "llm.monthlyBudgetEur", value: values.monthlyBudgetEur });
+      await updateRuntimeSetting({ key: "llm.dailyBudgetEur", value: values.dailyBudgetEur });
       if (values.openAiApiKey?.trim()) {
         await updateRuntimeSetting({
           key: "llm.openai.apiKey",
@@ -159,6 +177,12 @@ export function RuntimeSettings(): JSX.Element {
         key: "worker.llmReviewMinFindingSeverity",
         value: values.llmReviewMinFindingSeverity
       });
+      await updateRuntimeSetting({ key: "worker.llmMaxSpendPerRunEur", value: values.llmMaxSpendPerRunEur });
+      await updateRuntimeSetting({ key: "worker.llmMaxSpendPerDocumentEur", value: values.llmMaxSpendPerDocumentEur });
+      await updateRuntimeSetting({ key: "worker.llmMaxSpendPerTextPageEur", value: values.llmMaxSpendPerTextPageEur });
+      await updateRuntimeSetting({ key: "worker.llmMaxSpendPerImagePageEur", value: values.llmMaxSpendPerImagePageEur });
+      await updateRuntimeSetting({ key: "worker.llmEstimatedTextTaskCostEur", value: values.llmEstimatedTextTaskCostEur });
+      await updateRuntimeSetting({ key: "worker.llmEstimatedImageTaskCostEur", value: values.llmEstimatedImageTaskCostEur });
       message.success("Settings saved");
       form.setFieldValue("openAiApiKey", undefined);
       await load();
@@ -202,6 +226,12 @@ export function RuntimeSettings(): JSX.Element {
             </Form.Item>
             <Form.Item name="openAiOutputCostPerMillionTokens" label="Output / 1M tokens">
               <InputNumber min={0} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="monthlyBudgetEur" label="Monthly budget EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={1} className="full-width" />
+            </Form.Item>
+            <Form.Item name="dailyBudgetEur" label="Daily budget EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.5} className="full-width" />
             </Form.Item>
             <Form.Item name="llmAssistMode" label="Worker assist" rules={[{ required: true }]}>
               <Select
@@ -253,6 +283,24 @@ export function RuntimeSettings(): JSX.Element {
             </Form.Item>
             <Form.Item name="llmReviewIncludeImages" label="Review images" valuePropName="checked">
               <Switch />
+            </Form.Item>
+            <Form.Item name="llmMaxSpendPerRunEur" label="Run budget EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.25} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmMaxSpendPerDocumentEur" label="Document budget EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.25} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmMaxSpendPerTextPageEur" label="Text page budget EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmMaxSpendPerImagePageEur" label="Image page budget EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmEstimatedTextTaskCostEur" label="Text task estimate EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmEstimatedImageTaskCostEur" label="Image task estimate EUR" rules={[{ required: true }]}>
+              <InputNumber min={0} step={0.01} className="full-width" />
             </Form.Item>
           </div>
           <Button type="primary" htmlType="submit" icon={<Save size={15} />} loading={saving}>Save</Button>

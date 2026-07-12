@@ -55,7 +55,9 @@ describe("structured extraction providers", () => {
     const extractor = createStructuredExtractor({
       provider: "disabled",
       openAiModel: "gpt-5.6",
-      openAiPricing: { currency: "usd" }
+      openAiPricing: { currency: "usd" },
+      monthlyBudgetEur: 25,
+      dailyBudgetEur: 5
     });
 
     assert.ok(extractor instanceof DisabledStructuredExtractor);
@@ -65,7 +67,9 @@ describe("structured extraction providers", () => {
     const extractor = createStructuredExtractor({
       provider: "openai",
       openAiModel: "gpt-5.6",
-      openAiPricing: { currency: "usd" }
+      openAiPricing: { currency: "usd" },
+      monthlyBudgetEur: 25,
+      dailyBudgetEur: 5
     });
 
     assert.ok(extractor instanceof ProviderNotConfiguredExtractor);
@@ -130,7 +134,9 @@ describe("runtime review providers", () => {
     const reviewer = createRuntimeReviewer({
       provider: "disabled",
       openAiModel: "gpt-5.6",
-      openAiPricing: { currency: "usd" }
+      openAiPricing: { currency: "usd" },
+      monthlyBudgetEur: 25,
+      dailyBudgetEur: 5
     });
 
     assert.ok(reviewer instanceof DisabledRuntimeReviewer);

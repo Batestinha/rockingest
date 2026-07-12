@@ -18,6 +18,8 @@ class WorkerConfigTest(unittest.TestCase):
     def test_runtime_settings_default_to_disabled_without_db_values(self) -> None:
         self.assertEqual(resolve_worker_runtime_settings().llm_assist_mode, "disabled")
         self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "disabled")
+        self.assertEqual(resolve_worker_runtime_settings().llm_monthly_budget_eur, 25)
+        self.assertEqual(resolve_worker_runtime_settings().llm_daily_budget_eur, 5)
 
     def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -56,6 +58,14 @@ class WorkerConfigTest(unittest.TestCase):
             "worker.llmReviewMinCandidateConfidence": "2",
             "worker.llmReviewIncludeImages": "false",
             "worker.llmReviewMinFindingSeverity": "high",
+            "llm.monthlyBudgetEur": "40",
+            "llm.dailyBudgetEur": "6",
+            "worker.llmMaxSpendPerRunEur": "2.5",
+            "worker.llmMaxSpendPerDocumentEur": "1.25",
+            "worker.llmMaxSpendPerTextPageEur": "0.04",
+            "worker.llmMaxSpendPerImagePageEur": "0.12",
+            "worker.llmEstimatedTextTaskCostEur": "0.02",
+            "worker.llmEstimatedImageTaskCostEur": "0.08",
         })
 
         self.assertEqual(settings.llm_max_pages_per_run, 8)
@@ -67,6 +77,14 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(settings.llm_review_min_candidate_confidence, 1)
         self.assertFalse(settings.llm_review_include_images)
         self.assertEqual(settings.llm_review_min_finding_severity, "high")
+        self.assertEqual(settings.llm_monthly_budget_eur, 40)
+        self.assertEqual(settings.llm_daily_budget_eur, 6)
+        self.assertEqual(settings.llm_max_spend_per_run_eur, 2.5)
+        self.assertEqual(settings.llm_max_spend_per_document_eur, 1.25)
+        self.assertEqual(settings.llm_max_spend_per_text_page_eur, 0.04)
+        self.assertEqual(settings.llm_max_spend_per_image_page_eur, 0.12)
+        self.assertEqual(settings.llm_estimated_text_task_cost_eur, 0.02)
+        self.assertEqual(settings.llm_estimated_image_task_cost_eur, 0.08)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ class WorkerConfig(BaseSettings):
 
 @dataclass(frozen=True)
 class WorkerRuntimeSettings:
+    llm_monthly_budget_eur: float = 25.0
+    llm_daily_budget_eur: float = 5.0
     llm_assist_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
     llm_max_pages_per_run: int = 20
     llm_max_tasks_per_run: int = 12
@@ -35,6 +37,12 @@ class WorkerRuntimeSettings:
     llm_review_include_images: bool = True
     llm_review_min_candidate_confidence: float = 0.82
     llm_review_min_finding_severity: Literal["low", "medium", "high"] = "medium"
+    llm_max_spend_per_run_eur: float = 2.0
+    llm_max_spend_per_document_eur: float = 1.5
+    llm_max_spend_per_text_page_eur: float = 0.03
+    llm_max_spend_per_image_page_eur: float = 0.10
+    llm_estimated_text_task_cost_eur: float = 0.03
+    llm_estimated_image_task_cost_eur: float = 0.10
 
 
 def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> WorkerRuntimeSettings:
@@ -52,6 +60,8 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         review_mode = "selective"
 
     return WorkerRuntimeSettings(
+        llm_monthly_budget_eur=max(0, _number(settings.get("llm.monthlyBudgetEur"), 25.0)),
+        llm_daily_budget_eur=max(0, _number(settings.get("llm.dailyBudgetEur"), 5.0)),
         llm_assist_mode=mode or "disabled",
         llm_max_pages_per_run=max(0, int(_number(settings.get("worker.llmMaxPagesPerRun"), 20))),
         llm_max_tasks_per_run=max(0, int(_number(settings.get("worker.llmMaxTasksPerRun"), 12))),
@@ -69,6 +79,12 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
             max(0, _number(settings.get("worker.llmReviewMinCandidateConfidence"), 0.82)),
         ),
         llm_review_min_finding_severity=_severity(settings.get("worker.llmReviewMinFindingSeverity"), "medium"),
+        llm_max_spend_per_run_eur=max(0, _number(settings.get("worker.llmMaxSpendPerRunEur"), 2.0)),
+        llm_max_spend_per_document_eur=max(0, _number(settings.get("worker.llmMaxSpendPerDocumentEur"), 1.5)),
+        llm_max_spend_per_text_page_eur=max(0, _number(settings.get("worker.llmMaxSpendPerTextPageEur"), 0.03)),
+        llm_max_spend_per_image_page_eur=max(0, _number(settings.get("worker.llmMaxSpendPerImagePageEur"), 0.10)),
+        llm_estimated_text_task_cost_eur=max(0, _number(settings.get("worker.llmEstimatedTextTaskCostEur"), 0.03)),
+        llm_estimated_image_task_cost_eur=max(0, _number(settings.get("worker.llmEstimatedImageTaskCostEur"), 0.10)),
     )
 
 

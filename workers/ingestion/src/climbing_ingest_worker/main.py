@@ -19,10 +19,25 @@ from .llm import (
     triage_page_for_llm,
     with_deterministic_provenance,
 )
+from .llm_budget import LlmBudgetDecision, LlmBudgetTracker
 from .parsers import parse_document
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 logger = logging.getLogger("climbing_ingest_worker")
+
+
+def budget_artifact_payload(decision: LlmBudgetDecision, *, reasons: tuple[str, ...]) -> dict[str, object]:
+    return {
+        "task": decision.task,
+        "reasons": list(reasons),
+        "skipReason": decision.reason,
+        "estimatedCostEur": decision.estimated_cost_eur,
+        "pageBudgetEur": decision.page_budget_eur,
+        "projectedRunEur": decision.projected_run_eur,
+        "projectedDocumentEur": decision.projected_document_eur,
+        "projectedDayEur": decision.projected_day_eur,
+        "projectedMonthEur": decision.projected_month_eur,
+    }
 
 
 def process_job(db: Database, job: IngestionJob) -> None:
@@ -32,6 +47,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
     config = get_config()
     runtime_settings = db.read_worker_runtime_settings()
+    budget_tracker = LlmBudgetTracker(runtime_settings, db.read_llm_spend_snapshot_eur(job))
     page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
     llm_client = (
         StructuredExtractionClient(config.api_base_url, runtime_settings.llm_request_timeout_seconds)
@@ -71,6 +87,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
             text_content=artifact.text_content,
             artifact=artifact.artifact,
         )
+        budget_tracker.set_page_spend(page_id, db.read_llm_page_spend_eur(page_id))
 
         deterministic_candidates = extract_candidates(job, artifact)
         candidate_fingerprints: set[str] = set()
@@ -138,77 +155,96 @@ def process_job(db: Database, job: IngestionJob) -> None:
             if llm_provider_blocked_reason is not None:
                 pass
             elif llm_review_pages_used < runtime_settings.llm_review_max_pages_per_run:
-                llm_review_pages_used += 1
-                review_request = build_runtime_review_request(
-                    job=job,
-                    page_id=page_id,
-                    page=artifact,
-                    deterministic_candidates=stored_deterministic_candidates,
-                    reasons=runtime_review_decision.reasons,
+                budget_decision = budget_tracker.check(
+                    source_page_id=page_id,
+                    task="runtime_review",
                     include_image=runtime_review_decision.include_image,
                 )
-                try:
-                    review_result = runtime_review_client.review(review_request)
-                    record_llm_success()
-                    review_result = filter_runtime_review_result(
-                        review_result,
-                        min_severity=runtime_settings.llm_review_min_finding_severity,
-                    )
-                    review_id = db.write_runtime_review(
-                        job=job,
-                        source_page_id=page_id,
-                        result=review_result,
-                        deterministic_candidate_count=len(stored_deterministic_candidates),
-                        deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
-                    )
-                    review_artifact_id = db.write_extraction_artifact(
-                        job=job,
-                        source_page_id=page_id,
-                        artifact_type="llm_runtime_review",
-                        extractor_name=f"llm:{review_result.get('provider', 'unknown')}",
-                        extractor_version=str(review_result.get("promptVersion", "unknown")),
-                        payload={
-                            "reviewId": review_id,
-                            "reasons": list(runtime_review_decision.reasons),
-                            "result": review_result,
-                        },
-                        confidence=review_result.get("confidence")
-                        if isinstance(review_result.get("confidence"), int | float)
-                        and not isinstance(review_result.get("confidence"), bool)
-                        else None,
-                    )
-                    db.write_llm_usage_event(
-                        job=job,
-                        source_page_id=page_id,
-                        task="runtime_review",
-                        usage=review_result.get("usage") if isinstance(review_result.get("usage"), dict) else None,
-                        prompt_version=str(review_result.get("promptVersion", "unknown")),
-                        extraction_artifact_id=review_artifact_id,
-                        runtime_review_id=review_id,
-                    )
-                except Exception as error:
-                    record_llm_failure(error)
-                    logger.warning("LLM runtime review failed for page %s: %s", artifact.page_number, error)
-                    review_id = db.write_runtime_review_error(
-                        job=job,
-                        source_page_id=page_id,
-                        provider="llm:unavailable",
-                        message=str(error),
-                        deterministic_candidate_count=len(stored_deterministic_candidates),
-                        deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
-                    )
+                if not budget_decision.allowed:
                     db.write_extraction_artifact(
                         job=job,
                         source_page_id=page_id,
-                        artifact_type="llm_runtime_review_error",
-                        extractor_name="llm:unavailable",
-                        extractor_version="runtime-review-error-v1",
-                        payload={
-                            "reviewId": review_id,
-                            "reasons": list(runtime_review_decision.reasons),
-                            "error": str(error),
-                        },
+                        artifact_type="llm_runtime_review_skipped",
+                        extractor_name="worker-llm-spend-budget",
+                        extractor_version="0.1.0",
+                        payload=budget_artifact_payload(budget_decision, reasons=runtime_review_decision.reasons),
                     )
+                    logger.info("LLM runtime review skipped for page %s: %s", artifact.page_number, budget_decision.reason)
+                else:
+                    budget_tracker.reserve(source_page_id=page_id, decision=budget_decision)
+                    llm_review_pages_used += 1
+                    review_request = build_runtime_review_request(
+                        job=job,
+                        page_id=page_id,
+                        page=artifact,
+                        deterministic_candidates=stored_deterministic_candidates,
+                        reasons=runtime_review_decision.reasons,
+                        include_image=runtime_review_decision.include_image,
+                    )
+                    try:
+                        review_result = runtime_review_client.review(review_request)
+                        record_llm_success()
+                        review_result = filter_runtime_review_result(
+                            review_result,
+                            min_severity=runtime_settings.llm_review_min_finding_severity,
+                        )
+                        review_id = db.write_runtime_review(
+                            job=job,
+                            source_page_id=page_id,
+                            result=review_result,
+                            deterministic_candidate_count=len(stored_deterministic_candidates),
+                            deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
+                        )
+                        review_artifact_id = db.write_extraction_artifact(
+                            job=job,
+                            source_page_id=page_id,
+                            artifact_type="llm_runtime_review",
+                            extractor_name=f"llm:{review_result.get('provider', 'unknown')}",
+                            extractor_version=str(review_result.get("promptVersion", "unknown")),
+                            payload={
+                                "reviewId": review_id,
+                                "reasons": list(runtime_review_decision.reasons),
+                                "result": review_result,
+                                "budget": budget_artifact_payload(budget_decision, reasons=runtime_review_decision.reasons),
+                            },
+                            confidence=review_result.get("confidence")
+                            if isinstance(review_result.get("confidence"), int | float)
+                            and not isinstance(review_result.get("confidence"), bool)
+                            else None,
+                        )
+                        db.write_llm_usage_event(
+                            job=job,
+                            source_page_id=page_id,
+                            task="runtime_review",
+                            usage=review_result.get("usage") if isinstance(review_result.get("usage"), dict) else None,
+                            prompt_version=str(review_result.get("promptVersion", "unknown")),
+                            extraction_artifact_id=review_artifact_id,
+                            runtime_review_id=review_id,
+                        )
+                    except Exception as error:
+                        record_llm_failure(error)
+                        logger.warning("LLM runtime review failed for page %s: %s", artifact.page_number, error)
+                        review_id = db.write_runtime_review_error(
+                            job=job,
+                            source_page_id=page_id,
+                            provider="llm:unavailable",
+                            message=str(error),
+                            deterministic_candidate_count=len(stored_deterministic_candidates),
+                            deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
+                        )
+                        db.write_extraction_artifact(
+                            job=job,
+                            source_page_id=page_id,
+                            artifact_type="llm_runtime_review_error",
+                            extractor_name="llm:unavailable",
+                            extractor_version="runtime-review-error-v1",
+                            payload={
+                                "reviewId": review_id,
+                                "reasons": list(runtime_review_decision.reasons),
+                                "error": str(error),
+                                "budget": budget_artifact_payload(budget_decision, reasons=runtime_review_decision.reasons),
+                            },
+                        )
 
         triage_decisions = triage_page_for_llm(
             artifact,
@@ -277,7 +313,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         if llm_tasks_used >= runtime_settings.llm_max_tasks_per_run:
             continue
 
-        llm_pages_used += 1
+        llm_page_counted = False
         for decision in triage_decisions:
             if llm_tasks_used >= runtime_settings.llm_max_tasks_per_run:
                 db.write_extraction_artifact(
@@ -295,6 +331,23 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 )
                 continue
 
+            budget_decision = budget_tracker.check(
+                source_page_id=page_id,
+                task=decision.task,
+                include_image=decision.include_image,
+            )
+            if not budget_decision.allowed:
+                db.write_extraction_artifact(
+                    job=job,
+                    source_page_id=page_id,
+                    artifact_type="llm_page_extraction_skipped",
+                    extractor_name="worker-llm-spend-budget",
+                    extractor_version="0.1.0",
+                    payload=budget_artifact_payload(budget_decision, reasons=decision.reasons),
+                )
+                logger.info("LLM extraction skipped for page %s task %s: %s", artifact.page_number, decision.task, budget_decision.reason)
+                continue
+
             request = build_structured_extraction_request(
                 job=job,
                 page_id=page_id,
@@ -304,6 +357,10 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 reasons=decision.reasons,
                 include_image=decision.include_image,
             )
+            budget_tracker.reserve(source_page_id=page_id, decision=budget_decision)
+            if not llm_page_counted:
+                llm_pages_used += 1
+                llm_page_counted = True
             llm_tasks_used += 1
             try:
                 result = llm_client.extract(request)
@@ -321,6 +378,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         "task": decision.task,
                         "reasons": list(decision.reasons),
                         "error": str(error),
+                        "budget": budget_artifact_payload(budget_decision, reasons=decision.reasons),
                     },
                 )
                 if llm_provider_blocked_reason is not None:
@@ -391,6 +449,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     "result": result,
                     "insertedCandidateIds": inserted_candidate_ids,
                     "skippedCandidates": skipped_candidates,
+                    "budget": budget_artifact_payload(budget_decision, reasons=decision.reasons),
                 },
                 confidence=result.get("confidence")
                 if isinstance(result.get("confidence"), int | float) and not isinstance(result.get("confidence"), bool)
