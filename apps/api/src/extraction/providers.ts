@@ -3,12 +3,14 @@ import {
   CandidateEntityTypeSchema,
   StructuredExtractionRequestSchema,
   StructuredExtractionResultSchema,
+  type LlmUsageMetadata,
   type StructuredExtractionRequest,
   type StructuredExtractionResult
 } from "@climbing-guide/core";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { RuntimeSettings } from "../runtimeSettings.js";
+import type { OpenAiPricingSettings, RuntimeSettings } from "../runtimeSettings.js";
+import { openAiUsageMetadata } from "./usage.js";
 
 export interface StructuredExtractor {
   extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult>;
@@ -305,6 +307,7 @@ export function salvageStructuredExtractionResult(input: {
   model?: string;
   promptVersion: string;
   parsed: unknown;
+  usage?: LlmUsageMetadata;
 }): StructuredExtractionResult {
   if (!input.parsed || typeof input.parsed !== "object" || Array.isArray(input.parsed)) {
     throw new Error("OpenAI extraction response was not a JSON object.");
@@ -349,6 +352,7 @@ export function salvageStructuredExtractionResult(input: {
     candidates,
     skippedCandidates,
     ...(numericConfidence(parsed.confidence) !== undefined ? { confidence: numericConfidence(parsed.confidence) } : {}),
+    ...(input.usage ? { usage: input.usage } : {}),
     warnings
   });
 }
@@ -356,7 +360,8 @@ export function salvageStructuredExtractionResult(input: {
 export class OpenAiStructuredExtractor implements StructuredExtractor {
   constructor(
     private readonly apiKey: string,
-    private readonly model: string
+    private readonly model: string,
+    private readonly pricing: OpenAiPricingSettings
   ) {}
 
   async extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult> {
@@ -423,11 +428,13 @@ export class OpenAiStructuredExtractor implements StructuredExtractor {
     }
 
     const parsed = JSON.parse(text) as unknown;
+    const usage = openAiUsageMetadata({ response: rawResponse, configuredModel: this.model, pricing: this.pricing });
     return salvageStructuredExtractionResult({
       provider: "openai",
       model: this.model,
       promptVersion: promptVersionForTask(parsedRequest.task),
-      parsed
+      parsed,
+      ...(usage ? { usage } : {})
     });
   }
 }
@@ -438,7 +445,7 @@ export function createStructuredExtractor(settings: RuntimeSettings["llm"]): Str
       if (!settings.openAiApiKey) {
         return new ProviderNotConfiguredExtractor("openai");
       }
-      return new OpenAiStructuredExtractor(settings.openAiApiKey, settings.openAiModel);
+      return new OpenAiStructuredExtractor(settings.openAiApiKey, settings.openAiModel, settings.openAiPricing);
     case "gemini":
     case "anthropic":
       return new ProviderNotConfiguredExtractor(settings.provider);

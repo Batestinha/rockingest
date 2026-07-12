@@ -105,6 +105,12 @@ export interface RuntimeSettingsResponse {
     llm: {
       provider: string;
       openAiModel: string;
+      openAiPricing: {
+        currency: string;
+        inputCostPerMillionTokens?: number;
+        cachedInputCostPerMillionTokens?: number;
+        outputCostPerMillionTokens?: number;
+      };
       openAiApiKey?: string;
       geminiApiKey?: string;
       anthropicApiKey?: string;
@@ -123,6 +129,60 @@ export interface RuntimeSettingsResponse {
       llmReviewMinFindingSeverity: string;
     };
   };
+}
+
+export interface LlmUsageCostTotal {
+  currency: string;
+  amount: number;
+}
+
+export interface LlmUsageTaskSummary {
+  task: string;
+  provider: string;
+  model?: string | null;
+  currency?: string | null;
+  requestCount: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  estimatedCostAmount: number;
+}
+
+export interface LlmUsageSummaryResponse {
+  summary: {
+    requestCount: number;
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    totalTokens: number;
+    firstEventAt?: string | null;
+    lastEventAt?: string | null;
+    estimatedCosts: LlmUsageCostTotal[];
+  };
+  byTask: LlmUsageTaskSummary[];
+  recentEvents: Array<{
+    id: string;
+    ingestionRunId?: string | null;
+    sourceDocumentId?: string | null;
+    sourcePageId?: string | null;
+    provider: string;
+    model?: string | null;
+    task: string;
+    promptVersion?: string | null;
+    responseId?: string | null;
+    serviceTier?: string | null;
+    inputTokens?: number | null;
+    cachedInputTokens?: number | null;
+    outputTokens?: number | null;
+    reasoningTokens?: number | null;
+    totalTokens?: number | null;
+    estimatedCostAmount?: number | null;
+    estimatedCostCurrency?: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface RuntimeReviewSummary {
@@ -422,6 +482,10 @@ export async function updateRuntimeSetting(input: {
     }
   );
   return body.effective;
+}
+
+export async function fetchLlmUsageSummary(): Promise<LlmUsageSummaryResponse> {
+  return requestJson("/api/llm-usage/summary");
 }
 
 export async function fetchRuntimeReviews(input: {

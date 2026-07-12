@@ -7,7 +7,8 @@ import {
 } from "@climbing-guide/core";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { RuntimeSettings } from "../runtimeSettings.js";
+import type { OpenAiPricingSettings, RuntimeSettings } from "../runtimeSettings.js";
+import { openAiUsageMetadata } from "./usage.js";
 
 export interface RuntimeReviewer {
   review(request: RuntimeReviewRequest): Promise<RuntimeReviewResult>;
@@ -225,7 +226,8 @@ function runtimeReviewPrompt(request: RuntimeReviewRequest): string {
 export class OpenAiRuntimeReviewer implements RuntimeReviewer {
   constructor(
     private readonly apiKey: string,
-    private readonly model: string
+    private readonly model: string,
+    private readonly pricing: OpenAiPricingSettings
   ) {}
 
   async review(request: RuntimeReviewRequest): Promise<RuntimeReviewResult> {
@@ -295,11 +297,13 @@ export class OpenAiRuntimeReviewer implements RuntimeReviewer {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("OpenAI runtime review response was not a JSON object.");
     }
+    const usage = openAiUsageMetadata({ response: rawResponse, configuredModel: this.model, pricing: this.pricing });
 
     return RuntimeReviewResultSchema.parse({
       provider: "openai",
       model: this.model,
       promptVersion: "climbing-runtime-review-v1",
+      ...(usage ? { usage } : {}),
       ...(parsed as Record<string, unknown>)
     });
   }
@@ -311,7 +315,7 @@ export function createRuntimeReviewer(settings: RuntimeSettings["llm"]): Runtime
       if (!settings.openAiApiKey) {
         return new ProviderNotConfiguredRuntimeReviewer("openai");
       }
-      return new OpenAiRuntimeReviewer(settings.openAiApiKey, settings.openAiModel);
+      return new OpenAiRuntimeReviewer(settings.openAiApiKey, settings.openAiModel, settings.openAiPricing);
     case "gemini":
     case "anthropic":
       return new ProviderNotConfiguredRuntimeReviewer(settings.provider);

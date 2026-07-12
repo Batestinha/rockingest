@@ -18,6 +18,18 @@ class IngestionJob:
     original_filename: str
 
 
+def _safe_int(value: Any) -> int | None:
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _safe_number(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _safe_string(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
 class Database:
     def __init__(self, database_url: str):
         self.database_url = database_url
@@ -212,6 +224,84 @@ class Database:
                 ).fetchone()
                 assert artifact is not None
                 return str(artifact["id"])
+
+    def write_llm_usage_event(
+        self,
+        *,
+        job: IngestionJob,
+        source_page_id: str | None,
+        task: str,
+        usage: dict[str, Any] | None,
+        prompt_version: str | None = None,
+        extraction_artifact_id: str | None = None,
+        runtime_review_id: str | None = None,
+    ) -> str | None:
+        from psycopg.types.json import Jsonb
+
+        if not isinstance(usage, dict):
+            return None
+
+        tokens = usage.get("tokens") if isinstance(usage.get("tokens"), dict) else {}
+        estimated_cost = usage.get("estimatedCost") if isinstance(usage.get("estimatedCost"), dict) else {}
+        pricing_snapshot = estimated_cost.get("pricingSnapshot") if isinstance(estimated_cost.get("pricingSnapshot"), dict) else {}
+        raw_usage = tokens.get("rawUsage") if isinstance(tokens.get("rawUsage"), dict) else {}
+
+        with self.connect() as conn:
+            with conn.transaction():
+                event = conn.execute(
+                    """
+                    INSERT INTO llm_usage_events (
+                      ingestion_run_id,
+                      source_document_id,
+                      source_page_id,
+                      extraction_artifact_id,
+                      runtime_review_id,
+                      provider,
+                      model,
+                      task,
+                      prompt_version,
+                      response_id,
+                      service_tier,
+                      input_tokens,
+                      cached_input_tokens,
+                      output_tokens,
+                      reasoning_tokens,
+                      total_tokens,
+                      estimated_cost_amount,
+                      estimated_cost_currency,
+                      pricing_snapshot_json,
+                      raw_usage_json,
+                      metadata_json
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    [
+                        job.run_id,
+                        job.source_document_id,
+                        source_page_id,
+                        extraction_artifact_id,
+                        runtime_review_id,
+                        _safe_string(usage.get("provider")) or "unknown",
+                        _safe_string(usage.get("model")),
+                        task,
+                        prompt_version,
+                        _safe_string(usage.get("responseId")),
+                        _safe_string(usage.get("serviceTier")),
+                        _safe_int(tokens.get("inputTokens")),
+                        _safe_int(tokens.get("cachedInputTokens")),
+                        _safe_int(tokens.get("outputTokens")),
+                        _safe_int(tokens.get("reasoningTokens")),
+                        _safe_int(tokens.get("totalTokens")),
+                        _safe_number(estimated_cost.get("totalCost")),
+                        _safe_string(estimated_cost.get("currency")),
+                        Jsonb(pricing_snapshot),
+                        Jsonb(raw_usage),
+                        Jsonb(usage),
+                    ],
+                ).fetchone()
+                assert event is not None
+                return str(event["id"])
 
     def write_runtime_review(
         self,

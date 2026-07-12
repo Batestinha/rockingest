@@ -161,7 +161,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         deterministic_candidate_count=len(stored_deterministic_candidates),
                         deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
                     )
-                    db.write_extraction_artifact(
+                    review_artifact_id = db.write_extraction_artifact(
                         job=job,
                         source_page_id=page_id,
                         artifact_type="llm_runtime_review",
@@ -176,6 +176,15 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         if isinstance(review_result.get("confidence"), int | float)
                         and not isinstance(review_result.get("confidence"), bool)
                         else None,
+                    )
+                    db.write_llm_usage_event(
+                        job=job,
+                        source_page_id=page_id,
+                        task="runtime_review",
+                        usage=review_result.get("usage") if isinstance(review_result.get("usage"), dict) else None,
+                        prompt_version=str(review_result.get("promptVersion", "unknown")),
+                        extraction_artifact_id=review_artifact_id,
+                        runtime_review_id=review_id,
                     )
                 except Exception as error:
                     record_llm_failure(error)
@@ -370,7 +379,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 )
                 candidate_fingerprints.add(fingerprint)
 
-            db.write_extraction_artifact(
+            extraction_artifact_id = db.write_extraction_artifact(
                 job=job,
                 source_page_id=page_id,
                 artifact_type="llm_page_extraction",
@@ -386,6 +395,14 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 confidence=result.get("confidence")
                 if isinstance(result.get("confidence"), int | float) and not isinstance(result.get("confidence"), bool)
                 else None,
+            )
+            db.write_llm_usage_event(
+                job=job,
+                source_page_id=page_id,
+                task=decision.task,
+                usage=result.get("usage") if isinstance(result.get("usage"), dict) else None,
+                prompt_version=str(result.get("promptVersion", "unknown")),
+                extraction_artifact_id=extraction_artifact_id,
             )
 
     db.complete_job(job)

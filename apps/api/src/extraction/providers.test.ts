@@ -54,7 +54,8 @@ describe("structured extraction providers", () => {
   it("creates a disabled extractor from DB-backed settings", () => {
     const extractor = createStructuredExtractor({
       provider: "disabled",
-      openAiModel: "gpt-5.6"
+      openAiModel: "gpt-5.6",
+      openAiPricing: { currency: "usd" }
     });
 
     assert.ok(extractor instanceof DisabledStructuredExtractor);
@@ -63,7 +64,8 @@ describe("structured extraction providers", () => {
   it("creates a not-configured OpenAI extractor when the DB setting has no key", () => {
     const extractor = createStructuredExtractor({
       provider: "openai",
-      openAiModel: "gpt-5.6"
+      openAiModel: "gpt-5.6",
+      openAiPricing: { currency: "usd" }
     });
 
     assert.ok(extractor instanceof ProviderNotConfiguredExtractor);
@@ -127,7 +129,8 @@ describe("runtime review providers", () => {
   it("creates a disabled runtime reviewer from DB-backed settings", () => {
     const reviewer = createRuntimeReviewer({
       provider: "disabled",
-      openAiModel: "gpt-5.6"
+      openAiModel: "gpt-5.6",
+      openAiPricing: { currency: "usd" }
     });
 
     assert.ok(reviewer instanceof DisabledRuntimeReviewer);

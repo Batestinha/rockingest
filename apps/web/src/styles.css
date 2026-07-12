@@ -133,6 +133,24 @@ body {
   gap: 0 16px;
 }
 
+.usage-breakdown {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, auto) minmax(100px, auto);
+  gap: 12px;
+  align-items: center;
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #fbfcfc;
+}
+
 .runtime-review-grid {
   display: grid;
   grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
@@ -238,7 +256,8 @@ body {
 
   .runtime-review-grid,
   .parser-gap-grid,
-  .review-comparison-grid {
+  .review-comparison-grid,
+  .usage-row {
     grid-template-columns: 1fr;
   }
 }

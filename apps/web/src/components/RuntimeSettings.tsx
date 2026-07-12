@@ -1,13 +1,23 @@
 import { Button, Card, Descriptions, Form, Input, InputNumber, Select, Space, Switch, Tag, message } from "antd";
-import { Network, Save } from "lucide-react";
+import { Network, RefreshCw, Save } from "lucide-react";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
-import { fetchRuntimeSettings, updateRuntimeSetting, type RuntimeSettingsResponse } from "../api/client";
+import {
+  fetchLlmUsageSummary,
+  fetchRuntimeSettings,
+  updateRuntimeSetting,
+  type LlmUsageSummaryResponse,
+  type RuntimeSettingsResponse
+} from "../api/client";
 
 type SettingsFormValues = {
   provider: string;
   openAiModel: string;
   openAiApiKey?: string;
+  openAiCostCurrency: string;
+  openAiInputCostPerMillionTokens?: number | null;
+  openAiCachedInputCostPerMillionTokens?: number | null;
+  openAiOutputCostPerMillionTokens?: number | null;
   llmAssistMode: string;
   llmMaxPagesPerRun: number;
   llmMaxTasksPerRun: number;
@@ -26,10 +36,35 @@ function hasSecret(settings: RuntimeSettingsResponse | null, key: string): boole
   return Boolean(entry?.sensitivity === "secret" && entry.valueJson && typeof entry.valueJson === "object");
 }
 
+function formatNumber(value: number | null | undefined): string {
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value ?? 0);
+}
+
+function formatMoney(value: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: currency.toUpperCase(),
+      maximumFractionDigits: 4
+    }).format(value);
+  } catch {
+    return `${value.toFixed(4)} ${currency}`;
+  }
+}
+
+function formatEstimatedCosts(costs: LlmUsageSummaryResponse["summary"]["estimatedCosts"]): string {
+  if (!costs.length) {
+    return "No estimate";
+  }
+  return costs.map((cost) => formatMoney(cost.amount, cost.currency)).join(" / ");
+}
+
 export function RuntimeSettings(): JSX.Element {
   const [form] = Form.useForm<SettingsFormValues>();
   const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(null);
+  const [usage, setUsage] = useState<LlmUsageSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [usageLoading, setUsageLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const load = async () => {
@@ -40,6 +75,10 @@ export function RuntimeSettings(): JSX.Element {
       form.setFieldsValue({
         provider: data.effective.llm.provider,
         openAiModel: data.effective.llm.openAiModel,
+        openAiCostCurrency: data.effective.llm.openAiPricing.currency,
+        openAiInputCostPerMillionTokens: data.effective.llm.openAiPricing.inputCostPerMillionTokens ?? null,
+        openAiCachedInputCostPerMillionTokens: data.effective.llm.openAiPricing.cachedInputCostPerMillionTokens ?? null,
+        openAiOutputCostPerMillionTokens: data.effective.llm.openAiPricing.outputCostPerMillionTokens ?? null,
         llmAssistMode: data.effective.worker.llmAssistMode,
         llmMaxPagesPerRun: data.effective.worker.llmMaxPagesPerRun,
         llmMaxTasksPerRun: data.effective.worker.llmMaxTasksPerRun,
@@ -59,8 +98,20 @@ export function RuntimeSettings(): JSX.Element {
     }
   };
 
+  const loadUsage = async () => {
+    setUsageLoading(true);
+    try {
+      setUsage(await fetchLlmUsageSummary());
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not load LLM spend");
+    } finally {
+      setUsageLoading(false);
+    }
+  };
+
   useEffect(() => {
     void load();
+    void loadUsage();
   }, []);
 
   const save = async (values: SettingsFormValues) => {
@@ -68,6 +119,19 @@ export function RuntimeSettings(): JSX.Element {
     try {
       await updateRuntimeSetting({ key: "llm.provider", value: values.provider });
       await updateRuntimeSetting({ key: "llm.openai.model", value: values.openAiModel || "gpt-5.6" });
+      await updateRuntimeSetting({ key: "llm.openai.pricing.currency", value: values.openAiCostCurrency || "usd" });
+      await updateRuntimeSetting({
+        key: "llm.openai.pricing.inputCostPerMillionTokens",
+        value: values.openAiInputCostPerMillionTokens ?? null
+      });
+      await updateRuntimeSetting({
+        key: "llm.openai.pricing.cachedInputCostPerMillionTokens",
+        value: values.openAiCachedInputCostPerMillionTokens ?? null
+      });
+      await updateRuntimeSetting({
+        key: "llm.openai.pricing.outputCostPerMillionTokens",
+        value: values.openAiOutputCostPerMillionTokens ?? null
+      });
       if (values.openAiApiKey?.trim()) {
         await updateRuntimeSetting({
           key: "llm.openai.apiKey",
@@ -98,6 +162,7 @@ export function RuntimeSettings(): JSX.Element {
       message.success("Settings saved");
       form.setFieldValue("openAiApiKey", undefined);
       await load();
+      await loadUsage();
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not save settings");
     } finally {
@@ -125,6 +190,18 @@ export function RuntimeSettings(): JSX.Element {
             </Form.Item>
             <Form.Item name="openAiApiKey" label="OpenAI API key">
               <Input.Password placeholder={hasSecret(settings, "llm.openai.apiKey") ? "Configured" : ""} />
+            </Form.Item>
+            <Form.Item name="openAiCostCurrency" label="Cost currency" rules={[{ required: true }]}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="openAiInputCostPerMillionTokens" label="Input / 1M tokens">
+              <InputNumber min={0} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="openAiCachedInputCostPerMillionTokens" label="Cached input / 1M">
+              <InputNumber min={0} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="openAiOutputCostPerMillionTokens" label="Output / 1M tokens">
+              <InputNumber min={0} step={0.01} className="full-width" />
             </Form.Item>
             <Form.Item name="llmAssistMode" label="Worker assist" rules={[{ required: true }]}>
               <Select
@@ -180,6 +257,33 @@ export function RuntimeSettings(): JSX.Element {
           </div>
           <Button type="primary" htmlType="submit" icon={<Save size={15} />} loading={saving}>Save</Button>
         </Form>
+      </Card>
+      <Card
+        className="document-card"
+        title="LLM Spend"
+        loading={usageLoading}
+        extra={<Button icon={<RefreshCw size={15} />} onClick={() => void loadUsage()}>Refresh</Button>}
+      >
+        <Descriptions size="small" column={{ xs: 1, sm: 2, md: 3 }}>
+          <Descriptions.Item label="Requests">{usage?.summary.requestCount ?? 0}</Descriptions.Item>
+          <Descriptions.Item label="Input tokens">{formatNumber(usage?.summary.inputTokens)}</Descriptions.Item>
+          <Descriptions.Item label="Cached input">{formatNumber(usage?.summary.cachedInputTokens)}</Descriptions.Item>
+          <Descriptions.Item label="Output tokens">{formatNumber(usage?.summary.outputTokens)}</Descriptions.Item>
+          <Descriptions.Item label="Reasoning tokens">{formatNumber(usage?.summary.reasoningTokens)}</Descriptions.Item>
+          <Descriptions.Item label="Estimated spend">{formatEstimatedCosts(usage?.summary.estimatedCosts ?? [])}</Descriptions.Item>
+        </Descriptions>
+        <div className="usage-breakdown">
+          {(usage?.byTask ?? []).slice(0, 6).map((item) => (
+            <div className="usage-row" key={`${item.task}-${item.provider}-${item.model ?? "model"}-${item.currency ?? "none"}`}>
+              <Space size="small" wrap>
+                <Tag>{item.task}</Tag>
+                <span>{item.model ?? item.provider}</span>
+              </Space>
+              <span>{formatNumber(item.totalTokens)} tokens</span>
+              <span>{item.currency ? formatMoney(item.estimatedCostAmount, item.currency) : "No estimate"}</span>
+            </div>
+          ))}
+        </div>
       </Card>
       <Card className="document-card" title="Tailscale" extra={<Tag>Compose</Tag>}>
         <Descriptions size="small" column={1}>

@@ -45,7 +45,7 @@ services:
     ports:
       - "${WEB_PORT:-5174}:8080"
     volumes:
-      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
     depends_on:
       - api
       - web

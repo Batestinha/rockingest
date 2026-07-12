@@ -5,10 +5,18 @@ export type LlmAssistMode = "disabled" | "selective" | "all_pages";
 export type LlmReviewMode = "disabled" | "selective" | "all_pages";
 export type RuntimeSettingSensitivity = "plain" | "secret";
 
+export interface OpenAiPricingSettings {
+  currency: string;
+  inputCostPerMillionTokens?: number;
+  cachedInputCostPerMillionTokens?: number;
+  outputCostPerMillionTokens?: number;
+}
+
 export interface RuntimeSettings {
   llm: {
     provider: LlmProvider;
     openAiModel: string;
+    openAiPricing: OpenAiPricingSettings;
     openAiApiKey?: string;
     geminiApiKey?: string;
     anthropicApiKey?: string;
@@ -40,7 +48,10 @@ type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
 const DEFAULT_SETTINGS: RuntimeSettings = {
   llm: {
     provider: "disabled",
-    openAiModel: "gpt-5.6"
+    openAiModel: "gpt-5.6",
+    openAiPricing: {
+      currency: "usd"
+    }
   },
   worker: {
     llmAssistMode: "disabled",
@@ -97,6 +108,15 @@ function settingNumber(values: Record<string, unknown>, key: string, fallback: n
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function settingOptionalNonnegativeNumber(values: Record<string, unknown>, key: string): number | undefined {
+  const value = values[key];
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
 function settingBoolean(values: Record<string, unknown>, key: string, fallback: boolean): boolean {
   const value = values[key];
   if (typeof value === "boolean") {
@@ -139,11 +159,21 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
   const openAiApiKey = settingString(values, "llm.openai.apiKey");
   const geminiApiKey = settingString(values, "llm.gemini.apiKey");
   const anthropicApiKey = settingString(values, "llm.anthropic.apiKey");
+  const openAiInputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.inputCostPerMillionTokens");
+  const openAiCachedInputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.cachedInputCostPerMillionTokens");
+  const openAiOutputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.outputCostPerMillionTokens");
+  const openAiPricing: OpenAiPricingSettings = {
+    currency: settingString(values, "llm.openai.pricing.currency") ?? DEFAULT_SETTINGS.llm.openAiPricing.currency,
+    ...(openAiInputCost !== undefined ? { inputCostPerMillionTokens: openAiInputCost } : {}),
+    ...(openAiCachedInputCost !== undefined ? { cachedInputCostPerMillionTokens: openAiCachedInputCost } : {}),
+    ...(openAiOutputCost !== undefined ? { outputCostPerMillionTokens: openAiOutputCost } : {})
+  };
 
   return {
     llm: {
       provider,
       openAiModel: settingString(values, "llm.openai.model") ?? DEFAULT_SETTINGS.llm.openAiModel,
+      openAiPricing,
       ...(openAiApiKey ? { openAiApiKey } : {}),
       ...(geminiApiKey ? { geminiApiKey } : {}),
       ...(anthropicApiKey ? { anthropicApiKey } : {})
@@ -257,6 +287,10 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
   const rawValues: Record<string, unknown> = {
     "llm.provider": env.LLM_PROVIDER,
     "llm.openai.model": env.OPENAI_MODEL,
+    "llm.openai.pricing.currency": env.OPENAI_COST_CURRENCY,
+    "llm.openai.pricing.inputCostPerMillionTokens": env.OPENAI_INPUT_COST_PER_1M,
+    "llm.openai.pricing.cachedInputCostPerMillionTokens": env.OPENAI_CACHED_INPUT_COST_PER_1M,
+    "llm.openai.pricing.outputCostPerMillionTokens": env.OPENAI_OUTPUT_COST_PER_1M,
     "llm.openai.apiKey": env.OPENAI_API_KEY,
     "llm.gemini.apiKey": env.GEMINI_API_KEY,
     "llm.anthropic.apiKey": env.ANTHROPIC_API_KEY,
@@ -275,6 +309,16 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
   }
   if (env.OPENAI_MODEL !== undefined) {
     entries.push({ key: "llm.openai.model", value: resolved.llm.openAiModel, description: "OpenAI model for structured extraction." });
+  }
+  for (const [envKey, settingKey, value, description] of [
+    ["OPENAI_COST_CURRENCY", "llm.openai.pricing.currency", resolved.llm.openAiPricing.currency, "Currency for local OpenAI spend estimates."],
+    ["OPENAI_INPUT_COST_PER_1M", "llm.openai.pricing.inputCostPerMillionTokens", resolved.llm.openAiPricing.inputCostPerMillionTokens, "OpenAI input token price per 1M tokens for local estimates."],
+    ["OPENAI_CACHED_INPUT_COST_PER_1M", "llm.openai.pricing.cachedInputCostPerMillionTokens", resolved.llm.openAiPricing.cachedInputCostPerMillionTokens, "OpenAI cached input token price per 1M tokens for local estimates."],
+    ["OPENAI_OUTPUT_COST_PER_1M", "llm.openai.pricing.outputCostPerMillionTokens", resolved.llm.openAiPricing.outputCostPerMillionTokens, "OpenAI output token price per 1M tokens for local estimates."]
+  ] as const) {
+    if (env[envKey] !== undefined && value !== undefined) {
+      entries.push({ key: settingKey, value, description });
+    }
   }
   for (const [envKey, settingKey, description] of [
     ["OPENAI_API_KEY", "llm.openai.apiKey", "OpenAI API key for structured extraction."],

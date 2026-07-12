@@ -162,6 +162,34 @@ export const StructuredExtractionSkippedCandidateSchema = z.object({
   raw: z.unknown().optional()
 });
 
+export const LlmUsageTokensSchema = z.object({
+  inputTokens: z.number().int().nonnegative().optional(),
+  cachedInputTokens: z.number().int().nonnegative().optional(),
+  outputTokens: z.number().int().nonnegative().optional(),
+  reasoningTokens: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
+  rawUsage: z.unknown().optional()
+});
+
+export const LlmEstimatedCostSchema = z.object({
+  currency: z.string().min(1),
+  inputCost: z.number().nonnegative(),
+  cachedInputCost: z.number().nonnegative(),
+  outputCost: z.number().nonnegative(),
+  totalCost: z.number().nonnegative(),
+  pricingSnapshot: z.unknown().optional()
+});
+
+export const LlmUsageMetadataSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().optional(),
+  responseId: z.string().optional(),
+  serviceTier: z.string().optional(),
+  createdAt: z.string().optional(),
+  tokens: LlmUsageTokensSchema,
+  estimatedCost: LlmEstimatedCostSchema.optional()
+});
+
 export const StructuredExtractionResultSchema = z.object({
   provider: z.string(),
   model: z.string().optional(),
@@ -169,6 +197,7 @@ export const StructuredExtractionResultSchema = z.object({
   candidates: z.array(CandidatePayloadSchema).default([]),
   skippedCandidates: z.array(StructuredExtractionSkippedCandidateSchema).default([]),
   confidence: z.number().min(0).max(1).optional(),
+  usage: LlmUsageMetadataSchema.optional(),
   warnings: z.array(z.string()).default([])
 });
 
@@ -240,6 +269,7 @@ export const RuntimeReviewResultSchema = z.object({
   findings: z.array(RuntimeReviewFindingSchema).default([]),
   deterministicFeedback: z.array(RuntimeReviewFeedbackSchema).default([]),
   confidence: z.number().min(0).max(1).optional(),
+  usage: LlmUsageMetadataSchema.optional(),
   warnings: z.array(z.string()).default([])
 });
 
@@ -249,6 +279,9 @@ export type CandidateEntityType = z.infer<typeof CandidateEntityTypeSchema>;
 export type CandidatePayload = z.infer<typeof CandidatePayloadSchema>;
 export type StructuredExtractionRequest = z.infer<typeof StructuredExtractionRequestSchema>;
 export type StructuredExtractionSkippedCandidate = z.infer<typeof StructuredExtractionSkippedCandidateSchema>;
+export type LlmUsageTokens = z.infer<typeof LlmUsageTokensSchema>;
+export type LlmEstimatedCost = z.infer<typeof LlmEstimatedCostSchema>;
+export type LlmUsageMetadata = z.infer<typeof LlmUsageMetadataSchema>;
 export type StructuredExtractionResult = z.infer<typeof StructuredExtractionResultSchema>;
 export type RuntimeReviewFindingSeverity = z.infer<typeof RuntimeReviewFindingSeveritySchema>;
 export type RuntimeReviewFindingType = z.infer<typeof RuntimeReviewFindingTypeSchema>;
