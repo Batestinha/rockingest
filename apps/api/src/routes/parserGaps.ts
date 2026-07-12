@@ -1,0 +1,627 @@
+import type { FastifyInstance } from "fastify";
+import type { QueryResult } from "pg";
+import { z } from "zod";
+import { pool } from "../db.js";
+
+const ParserGapStatusSchema = z.enum([
+  "collecting",
+  "eligible",
+  "patching",
+  "pr_opened",
+  "merged",
+  "rejected",
+  "superseded"
+]);
+const ParamsSchema = z.object({ id: z.string().uuid() });
+
+type Queryable = {
+  query<T extends Record<string, unknown> = Record<string, unknown>>(
+    statement: string,
+    values?: unknown[]
+  ): Promise<QueryResult<T>>;
+};
+
+type Severity = "low" | "medium" | "high";
+type EvidenceSourceKind = "runtime_review_finding" | "deterministic_feedback";
+
+interface FindingEvidenceRow extends Record<string, unknown> {
+  sourceKind: "runtime_review_finding";
+  sourceId: string;
+  reviewId: string;
+  sourceDocumentId: string;
+  sourcePageId: string | null;
+  parserVersion: string;
+  humanStatus: "accepted" | "rejected";
+  severity: Severity;
+  findingType: string;
+  entityType: string | null;
+  evidenceText: string;
+  reason: string | null;
+  currentValue: unknown;
+  suggestedValue: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface FeedbackEvidenceRow extends Record<string, unknown> {
+  sourceKind: "deterministic_feedback";
+  sourceId: string;
+  reviewId: string;
+  sourceDocumentId: string;
+  sourcePageId: string | null;
+  parserVersion: string;
+  humanStatus: "useful" | "ignored" | "implemented";
+  severity: Severity;
+  component: string;
+  problem: string;
+  suggestedRule: string;
+  evidenceText: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+type EvidenceRow = FindingEvidenceRow | FeedbackEvidenceRow;
+
+interface ParserGapEvidence {
+  sourceKind: EvidenceSourceKind;
+  sourceId: string;
+  reviewId: string;
+  sourceDocumentId: string;
+  sourcePageId: string | null;
+  parserVersion: string;
+  component: string;
+  gapKey: string;
+  summary: string;
+  humanStatus: string;
+  severity: Severity;
+  findingType?: string | null;
+  entityType?: string | null;
+  evidenceText?: string | null;
+  problem?: string | null;
+  suggestedRule?: string | null;
+  currentValue?: unknown;
+  suggestedValue?: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface ClusterStatsRow extends Record<string, unknown> {
+  id: string;
+  status: string;
+  component: string;
+  acceptedCount: number;
+  rejectedCount: number;
+  sourceDocumentCount: number;
+  findingCount: number;
+  feedbackCount: number;
+  severity: Severity;
+  firstSeenAt: Date | null;
+  lastSeenAt: Date | null;
+}
+
+export interface ClusterEligibility {
+  eligible: boolean;
+  acceptedThreshold: number;
+  sourceDocumentThreshold: number;
+  maxRejected: number;
+  reasons: string[];
+}
+
+const acceptedStatuses = new Set(["accepted", "useful", "implemented"]);
+const rejectedStatuses = new Set(["rejected", "ignored"]);
+
+export function normalizeGapText(value: string | null | undefined, maxLength = 90): string {
+  const normalized = String(value ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength)
+    .trim();
+  return normalized || "unspecified";
+}
+
+function componentForFinding(row: FindingEvidenceRow): string {
+  const entityType = row.entityType ?? "";
+  if (["sport_route", "boulder_problem", "multipitch_route", "pitch"].includes(entityType)) {
+    return "route_parser";
+  }
+  if (["approach", "parking", "access_note", "hazard_note"].includes(entityType)) {
+    return "note_parser";
+  }
+  if (entityType === "topo_image") {
+    return "topo_parser";
+  }
+  if (row.findingType === "normalization_error") {
+    return "normalizer";
+  }
+  return "deterministic_parser";
+}
+
+export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
+  if (row.sourceKind === "runtime_review_finding") {
+    const component = componentForFinding(row);
+    const entityType = row.entityType ?? "unknown";
+    const normalizedReason = normalizeGapText(row.reason ?? row.evidenceText);
+    const gapKey = ["finding", component, row.findingType, entityType, normalizedReason].join(":");
+    const summary = `${row.findingType}${row.entityType ? ` / ${row.entityType}` : ""}: ${row.reason ?? row.evidenceText}`.slice(0, 240);
+    return {
+      sourceKind: row.sourceKind,
+      sourceId: row.sourceId,
+      reviewId: row.reviewId,
+      sourceDocumentId: row.sourceDocumentId,
+      sourcePageId: row.sourcePageId,
+      parserVersion: row.parserVersion,
+      component,
+      gapKey,
+      summary,
+      humanStatus: row.humanStatus,
+      severity: row.severity,
+      findingType: row.findingType,
+      entityType: row.entityType,
+      evidenceText: row.evidenceText,
+      currentValue: row.currentValue,
+      suggestedValue: row.suggestedValue,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt
+    };
+  }
+
+  const normalizedProblem = normalizeGapText(row.problem);
+  const normalizedRule = normalizeGapText(row.suggestedRule);
+  return {
+    sourceKind: row.sourceKind,
+    sourceId: row.sourceId,
+    reviewId: row.reviewId,
+    sourceDocumentId: row.sourceDocumentId,
+    sourcePageId: row.sourcePageId,
+    parserVersion: row.parserVersion,
+    component: row.component,
+    gapKey: ["feedback", row.component, normalizedProblem, normalizedRule].join(":"),
+    summary: `${row.problem}: ${row.suggestedRule}`.slice(0, 240),
+    humanStatus: row.humanStatus,
+    severity: row.severity,
+    evidenceText: row.evidenceText,
+    problem: row.problem,
+    suggestedRule: row.suggestedRule,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
+}
+
+export function evaluateClusterEligibility(input: {
+  component: string;
+  acceptedCount: number;
+  rejectedCount: number;
+  sourceDocumentCount: number;
+}): ClusterEligibility {
+  const isRouteParser = input.component === "route_parser";
+  const isNormalizer = input.component === "normalizer" || input.component.includes("normalization");
+  const acceptedThreshold = isRouteParser ? 12 : isNormalizer ? 5 : 8;
+  const sourceDocumentThreshold = isNormalizer ? 2 : 3;
+  const maxRejected = 1;
+  const reasons: string[] = [];
+
+  if (input.acceptedCount < acceptedThreshold) {
+    reasons.push(`${acceptedThreshold - input.acceptedCount} more accepted examples required`);
+  }
+  if (input.sourceDocumentCount < sourceDocumentThreshold) {
+    reasons.push(`${sourceDocumentThreshold - input.sourceDocumentCount} more source document(s) required`);
+  }
+  if (input.rejectedCount > maxRejected) {
+    reasons.push(`${input.rejectedCount - maxRejected} too many rejected or ignored examples`);
+  }
+
+  return {
+    eligible: reasons.length === 0,
+    acceptedThreshold,
+    sourceDocumentThreshold,
+    maxRejected,
+    reasons
+  };
+}
+
+async function loadEvidenceRows(client: Queryable): Promise<EvidenceRow[]> {
+  const findings = await client.query<FindingEvidenceRow>(
+    `
+      SELECT
+        'runtime_review_finding' AS "sourceKind",
+        f.id::text AS "sourceId",
+        r.id::text AS "reviewId",
+        r.source_document_id::text AS "sourceDocumentId",
+        r.source_page_id::text AS "sourcePageId",
+        r.deterministic_parser_version AS "parserVersion",
+        f.status AS "humanStatus",
+        f.severity,
+        f.finding_type AS "findingType",
+        f.entity_type AS "entityType",
+        f.evidence_text AS "evidenceText",
+        f.reason,
+        f.current_value_json AS "currentValue",
+        f.suggested_value_json AS "suggestedValue",
+        f.created_at AS "createdAt",
+        f.updated_at AS "updatedAt"
+      FROM llm_runtime_review_findings f
+      JOIN llm_runtime_reviews r ON r.id = f.review_id
+      WHERE f.status IN ('accepted', 'rejected')
+    `
+  );
+
+  const feedback = await client.query<FeedbackEvidenceRow>(
+    `
+      SELECT
+        'deterministic_feedback' AS "sourceKind",
+        d.id::text AS "sourceId",
+        r.id::text AS "reviewId",
+        r.source_document_id::text AS "sourceDocumentId",
+        r.source_page_id::text AS "sourcePageId",
+        r.deterministic_parser_version AS "parserVersion",
+        d.status AS "humanStatus",
+        d.severity,
+        d.component,
+        d.problem,
+        d.suggested_rule AS "suggestedRule",
+        d.evidence_text AS "evidenceText",
+        d.created_at AS "createdAt",
+        d.updated_at AS "updatedAt"
+      FROM deterministic_feedback_items d
+      JOIN llm_runtime_reviews r ON r.id = d.review_id
+      WHERE d.status IN ('useful', 'ignored', 'implemented')
+    `
+  );
+
+  return [...findings.rows, ...feedback.rows];
+}
+
+async function upsertEvidence(client: Queryable, evidence: ParserGapEvidence): Promise<string> {
+  const cluster = await client.query<{ id: string }>(
+    `
+      INSERT INTO parser_gap_clusters (
+        component,
+        gap_key,
+        summary,
+        parser_version,
+        severity,
+        first_seen_at,
+        last_seen_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (parser_version, gap_key) DO UPDATE
+      SET
+        component = EXCLUDED.component,
+        summary = EXCLUDED.summary,
+        severity = EXCLUDED.severity,
+        updated_at = now()
+      RETURNING id::text AS id
+    `,
+    [
+      evidence.component,
+      evidence.gapKey,
+      evidence.summary,
+      evidence.parserVersion,
+      evidence.severity,
+      evidence.createdAt,
+      evidence.updatedAt
+    ]
+  );
+  const clusterId = cluster.rows[0]?.id;
+  if (!clusterId) {
+    throw new Error("Could not upsert parser gap cluster.");
+  }
+
+  await client.query(
+    `
+      INSERT INTO parser_gap_evidence (
+        cluster_id,
+        source_kind,
+        source_id,
+        source_document_id,
+        source_page_id,
+        review_id,
+        parser_version,
+        component,
+        gap_key,
+        human_status,
+        severity,
+        finding_type,
+        entity_type,
+        evidence_text,
+        problem,
+        suggested_rule,
+        current_value_json,
+        suggested_value_json,
+        created_at,
+        updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+      ON CONFLICT (source_kind, source_id, parser_version) DO UPDATE
+      SET
+        cluster_id = EXCLUDED.cluster_id,
+        component = EXCLUDED.component,
+        gap_key = EXCLUDED.gap_key,
+        human_status = EXCLUDED.human_status,
+        severity = EXCLUDED.severity,
+        finding_type = EXCLUDED.finding_type,
+        entity_type = EXCLUDED.entity_type,
+        evidence_text = EXCLUDED.evidence_text,
+        problem = EXCLUDED.problem,
+        suggested_rule = EXCLUDED.suggested_rule,
+        current_value_json = EXCLUDED.current_value_json,
+        suggested_value_json = EXCLUDED.suggested_value_json,
+        updated_at = EXCLUDED.updated_at
+    `,
+    [
+      clusterId,
+      evidence.sourceKind,
+      evidence.sourceId,
+      evidence.sourceDocumentId,
+      evidence.sourcePageId,
+      evidence.reviewId,
+      evidence.parserVersion,
+      evidence.component,
+      evidence.gapKey,
+      evidence.humanStatus,
+      evidence.severity,
+      evidence.findingType ?? null,
+      evidence.entityType ?? null,
+      evidence.evidenceText ?? null,
+      evidence.problem ?? null,
+      evidence.suggestedRule ?? null,
+      evidence.currentValue ?? null,
+      evidence.suggestedValue ?? null,
+      evidence.createdAt,
+      evidence.updatedAt
+    ]
+  );
+
+  return clusterId;
+}
+
+async function refreshClusterStats(client: Queryable): Promise<number> {
+  const stats = await client.query<ClusterStatsRow>(
+    `
+      SELECT
+        c.id::text AS id,
+        c.status,
+        c.component,
+        COUNT(e.id) FILTER (WHERE e.human_status = ANY($1))::int AS "acceptedCount",
+        COUNT(e.id) FILTER (WHERE e.human_status = ANY($2))::int AS "rejectedCount",
+        COUNT(DISTINCT e.source_document_id)::int AS "sourceDocumentCount",
+        COUNT(e.id) FILTER (WHERE e.source_kind = 'runtime_review_finding')::int AS "findingCount",
+        COUNT(e.id) FILTER (WHERE e.source_kind = 'deterministic_feedback')::int AS "feedbackCount",
+        CASE MAX(CASE e.severity WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END)
+          WHEN 2 THEN 'high'
+          WHEN 1 THEN 'medium'
+          ELSE 'low'
+        END AS severity,
+        MIN(e.created_at) AS "firstSeenAt",
+        MAX(e.updated_at) AS "lastSeenAt"
+      FROM parser_gap_clusters c
+      LEFT JOIN parser_gap_evidence e ON e.cluster_id = c.id
+      GROUP BY c.id
+    `,
+    [[...acceptedStatuses], [...rejectedStatuses]]
+  );
+
+  for (const row of stats.rows) {
+    const eligibility = evaluateClusterEligibility(row);
+    const nextStatus = ["collecting", "eligible"].includes(row.status)
+      ? eligibility.eligible ? "eligible" : "collecting"
+      : row.status;
+    await client.query(
+      `
+        UPDATE parser_gap_clusters
+        SET
+          status = $2,
+          accepted_count = $3,
+          rejected_count = $4,
+          source_document_count = $5,
+          finding_count = $6,
+          feedback_count = $7,
+          severity = $8,
+          eligibility_json = $9::jsonb,
+          first_seen_at = $10,
+          last_seen_at = $11,
+          updated_at = now()
+        WHERE id = $1
+      `,
+      [
+        row.id,
+        nextStatus,
+        row.acceptedCount,
+        row.rejectedCount,
+        row.sourceDocumentCount,
+        row.findingCount,
+        row.feedbackCount,
+        row.severity,
+        JSON.stringify(eligibility),
+        row.firstSeenAt,
+        row.lastSeenAt
+      ]
+    );
+  }
+
+  return stats.rowCount ?? 0;
+}
+
+export async function refreshParserGapClusters(client: Queryable = pool): Promise<{
+  evidenceRows: number;
+  clustersUpdated: number;
+}> {
+  const ownsTransaction = client === pool;
+  const transactionClient = ownsTransaction ? await pool.connect() : client;
+  try {
+    if (ownsTransaction) {
+      await transactionClient.query("BEGIN");
+    }
+
+    const rows = await loadEvidenceRows(transactionClient);
+    for (const row of rows) {
+      await upsertEvidence(transactionClient, buildParserGapEvidence(row));
+    }
+    const clustersUpdated = await refreshClusterStats(transactionClient);
+
+    if (ownsTransaction) {
+      await transactionClient.query("COMMIT");
+    }
+    return { evidenceRows: rows.length, clustersUpdated };
+  } catch (error) {
+    if (ownsTransaction) {
+      await transactionClient.query("ROLLBACK");
+    }
+    throw error;
+  } finally {
+    if (ownsTransaction && "release" in transactionClient) {
+      (transactionClient as { release: () => void }).release();
+    }
+  }
+}
+
+export async function registerParserGapRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/api/parser-gaps/refresh", async () => refreshParserGapClusters());
+
+  app.get("/api/parser-gaps", async (request) => {
+    const QuerySchema = z.object({
+      status: z.union([ParserGapStatusSchema, z.literal("all")]).default("eligible"),
+      limit: z.coerce.number().int().positive().max(200).default(50)
+    });
+    const query = QuerySchema.parse(request.query);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (query.status !== "all") {
+      params.push(query.status);
+      where.push(`status = $${params.length}`);
+    }
+    params.push(query.limit);
+
+    const result = await pool.query(
+      `
+        SELECT
+          id::text,
+          status,
+          component,
+          gap_key AS "gapKey",
+          summary,
+          parser_version AS "parserVersion",
+          severity,
+          accepted_count AS "acceptedCount",
+          rejected_count AS "rejectedCount",
+          source_document_count AS "sourceDocumentCount",
+          finding_count AS "findingCount",
+          feedback_count AS "feedbackCount",
+          eligibility_json AS eligibility,
+          branch_name AS "branchName",
+          pr_url AS "prUrl",
+          first_seen_at AS "firstSeenAt",
+          last_seen_at AS "lastSeenAt",
+          created_at AS "createdAt",
+          updated_at AS "updatedAt"
+        FROM parser_gap_clusters
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        ORDER BY
+          CASE status WHEN eligible THEN 0 WHEN collecting THEN 1 ELSE 2 END,
+          accepted_count DESC,
+          updated_at DESC
+        LIMIT $${params.length}
+      `,
+      params
+    );
+
+    return { gaps: result.rows };
+  });
+
+  app.get("/api/parser-gaps/:id", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const cluster = await pool.query(
+      `
+        SELECT
+          id::text,
+          status,
+          component,
+          gap_key AS "gapKey",
+          summary,
+          parser_version AS "parserVersion",
+          severity,
+          accepted_count AS "acceptedCount",
+          rejected_count AS "rejectedCount",
+          source_document_count AS "sourceDocumentCount",
+          finding_count AS "findingCount",
+          feedback_count AS "feedbackCount",
+          eligibility_json AS eligibility,
+          branch_name AS "branchName",
+          pr_url AS "prUrl",
+          first_seen_at AS "firstSeenAt",
+          last_seen_at AS "lastSeenAt",
+          created_at AS "createdAt",
+          updated_at AS "updatedAt"
+        FROM parser_gap_clusters
+        WHERE id = $1
+      `,
+      [params.id]
+    );
+    if (!cluster.rowCount) {
+      return reply.code(404).send({ error: "Parser gap cluster not found." });
+    }
+
+    const evidence = await pool.query(
+      `
+        SELECT
+          e.id::text,
+          e.source_kind AS "sourceKind",
+          e.source_id::text AS "sourceId",
+          e.review_id::text AS "reviewId",
+          e.source_document_id::text AS "sourceDocumentId",
+          e.source_page_id::text AS "sourcePageId",
+          e.parser_version AS "parserVersion",
+          e.component,
+          e.gap_key AS "gapKey",
+          e.human_status AS "humanStatus",
+          e.severity,
+          e.finding_type AS "findingType",
+          e.entity_type AS "entityType",
+          e.evidence_text AS "evidenceText",
+          e.problem,
+          e.suggested_rule AS "suggestedRule",
+          e.current_value_json AS "currentValue",
+          e.suggested_value_json AS "suggestedValue",
+          e.created_at AS "createdAt",
+          e.updated_at AS "updatedAt",
+          d.original_filename AS "sourceFilename",
+          p.page_number AS "pageNumber"
+        FROM parser_gap_evidence e
+        JOIN source_documents d ON d.id = e.source_document_id
+        LEFT JOIN source_pages p ON p.id = e.source_page_id
+        WHERE e.cluster_id = $1
+        ORDER BY
+          CASE e.human_status WHEN 'accepted' THEN 0 WHEN 'implemented' THEN 1 WHEN 'useful' THEN 2 ELSE 3 END,
+          CASE e.severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
+          e.updated_at DESC
+      `,
+      [params.id]
+    );
+
+    const patchRuns = await pool.query(
+      `
+        SELECT
+          id::text,
+          base_branch AS "baseBranch",
+          branch_name AS "branchName",
+          base_sha AS "baseSha",
+          commit_sha AS "commitSha",
+          status,
+          test_report_json AS "testReport",
+          eval_report_json AS "evalReport",
+          pr_url AS "prUrl",
+          error_message AS "errorMessage",
+          created_at AS "createdAt",
+          updated_at AS "updatedAt"
+        FROM auto_patch_runs
+        WHERE cluster_id = $1
+        ORDER BY created_at DESC
+      `,
+      [params.id]
+    );
+
+    return { gap: cluster.rows[0], evidence: evidence.rows, patchRuns: patchRuns.rows };
+  });
+}

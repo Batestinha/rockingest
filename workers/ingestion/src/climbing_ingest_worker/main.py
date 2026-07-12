@@ -19,6 +19,7 @@ from .llm import (
     with_deterministic_provenance,
 )
 from .parsers import parse_document
+from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 logger = logging.getLogger("climbing_ingest_worker")
 
@@ -104,6 +105,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     "selected": runtime_review_decision is not None,
                     "reasons": list(runtime_review_decision.reasons) if runtime_review_decision else [],
                     "includeImage": runtime_review_decision.include_image if runtime_review_decision else False,
+                    "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
                     "deterministicCandidateCount": len(stored_deterministic_candidates),
                     "skipped": runtime_review_decision is not None
                     and llm_review_pages_used >= runtime_settings.llm_review_max_pages_per_run,
@@ -136,6 +138,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         source_page_id=page_id,
                         result=review_result,
                         deterministic_candidate_count=len(stored_deterministic_candidates),
+                        deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
                     )
                     db.write_extraction_artifact(
                         job=job,
@@ -161,6 +164,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         provider="llm:unavailable",
                         message=str(error),
                         deterministic_candidate_count=len(stored_deterministic_candidates),
+                        deterministic_parser_version=DETERMINISTIC_PARSER_VERSION,
                     )
                     db.write_extraction_artifact(
                         job=job,
@@ -200,6 +204,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         for decision in triage_decisions
                     ],
                     "deterministicCandidateCount": len(deterministic_candidates),
+                    "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
                     "pageConfidence": artifact.artifact.get("confidence") if isinstance(artifact.artifact, dict) else None,
                     "skipped": bool(triage_decisions) and llm_pages_used >= runtime_settings.llm_max_pages_per_run,
                     "skipReason": "LLM_MAX_PAGES_PER_RUN reached"

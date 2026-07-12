@@ -140,6 +140,13 @@ body {
   align-items: start;
 }
 
+.parser-gap-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 390px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
 .review-list-button {
   width: 100%;
   min-height: 96px;
@@ -230,6 +237,7 @@ body {
   }
 
   .runtime-review-grid,
+  .parser-gap-grid,
   .review-comparison-grid {
     grid-template-columns: 1fr;
   }

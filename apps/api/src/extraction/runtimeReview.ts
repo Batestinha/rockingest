@@ -212,7 +212,7 @@ function runtimeReviewPrompt(request: RuntimeReviewRequest): string {
     "Every finding must include evidenceText from the source or a concise description of the visual evidence.",
     "Only include suggestedValue when it is a valid candidate-payload-v1 object and is supported by evidence.",
     "Use deterministicFeedback for repeatable parser improvements, not one-off data fixes.",
-    `Source context: sourceDocumentId=${request.sourceDocumentId}, sourcePageId=${request.sourcePageId}, page=${request.pageNumber}`,
+    `Source context: sourceDocumentId=${request.sourceDocumentId}, sourcePageId=${request.sourcePageId}, page=${request.pageNumber}, deterministicParserVersion=${request.deterministicParserVersion}`,
     request.reviewReasons.length ? `Review reasons:\n${request.reviewReasons.map((reason) => `- ${reason}`).join("\n")}` : null,
     `Deterministic candidates:\n${JSON.stringify(deterministicCandidates, null, 2)}`,
     request.pageArtifact ? `Page artifact:\n${JSON.stringify(request.pageArtifact, null, 2).slice(0, 6000)}` : null,

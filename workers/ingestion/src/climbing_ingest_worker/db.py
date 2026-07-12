@@ -220,6 +220,7 @@ class Database:
         source_page_id: str,
         result: dict[str, Any],
         deterministic_candidate_count: int,
+        deterministic_parser_version: str,
     ) -> str:
         from psycopg.types.json import Jsonb
 
@@ -238,13 +239,14 @@ class Database:
                       provider,
                       model,
                       prompt_version,
+                      deterministic_parser_version,
                       status,
                       summary_json,
                       deterministic_candidate_count,
                       confidence,
                       warnings
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING id
                     """,
                     [
@@ -254,6 +256,7 @@ class Database:
                         str(result.get("provider", "unknown")),
                         result.get("model") if isinstance(result.get("model"), str) else None,
                         str(result.get("promptVersion", "unknown")),
+                        deterministic_parser_version,
                         status,
                         Jsonb(result.get("summary") if isinstance(result.get("summary"), dict) else {}),
                         deterministic_candidate_count,
@@ -328,6 +331,7 @@ class Database:
         provider: str,
         message: str,
         deterministic_candidate_count: int,
+        deterministic_parser_version: str,
     ) -> str:
         from psycopg.types.json import Jsonb
 
@@ -341,12 +345,13 @@ class Database:
                       source_page_id,
                       provider,
                       prompt_version,
+                      deterministic_parser_version,
                       status,
                       summary_json,
                       deterministic_candidate_count,
                       warnings
                     )
-                    VALUES (%s, %s, %s, %s, 'runtime-review-error-v1', 'failed', %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, 'runtime-review-error-v1', %s, 'failed', %s, %s, %s)
                     RETURNING id
                     """,
                     [
@@ -354,6 +359,7 @@ class Database:
                         job.source_document_id,
                         source_page_id,
                         provider,
+                        deterministic_parser_version,
                         Jsonb({"overallAssessment": message, "didWell": [], "likelyWrong": []}),
                         deterministic_candidate_count,
                         Jsonb([message]),

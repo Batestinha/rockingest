@@ -2,6 +2,7 @@ import { CandidatePayloadSchema, type CandidatePayload, type SourceCitation } fr
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
+import { refreshParserGapClusters } from "./parserGaps.js";
 
 const ParamsSchema = z.object({ id: z.string().uuid() });
 const FindingParamsSchema = z.object({ id: z.string().uuid(), findingId: z.string().uuid() });
@@ -106,6 +107,14 @@ async function maybeCompleteReview(client: QueryClient, reviewId: string): Promi
   );
 }
 
+async function refreshParserGapsAfterDecision(app: FastifyInstance): Promise<void> {
+  try {
+    await refreshParserGapClusters();
+  } catch (error) {
+    app.log.warn({ err: error }, "Could not refresh parser gap clusters after review decision");
+  }
+}
+
 const reviewSelect = `
   SELECT
     r.id,
@@ -115,6 +124,7 @@ const reviewSelect = `
     r.provider,
     r.model,
     r.prompt_version AS "promptVersion",
+    r.deterministic_parser_version AS "deterministicParserVersion",
     r.status,
     r.summary_json AS summary,
     r.deterministic_candidate_count AS "deterministicCandidateCount",
@@ -343,6 +353,7 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
       );
       await maybeCompleteReview(client, params.id);
       await client.query("COMMIT");
+      await refreshParserGapsAfterDecision(app);
       return { ok: true, createdCandidateId };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -367,6 +378,7 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
       return reply.code(404).send({ error: "Runtime review finding not found." });
     }
     await maybeCompleteReview(pool, params.id);
+    await refreshParserGapsAfterDecision(app);
     return { ok: true };
   });
 
@@ -389,6 +401,7 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
     if (typeof reviewId === "string") {
       await maybeCompleteReview(pool, reviewId);
     }
+    await refreshParserGapsAfterDecision(app);
     return { ok: true };
   });
 }

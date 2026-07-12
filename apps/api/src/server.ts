@@ -6,6 +6,7 @@ import { closeDb } from "./db.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
+import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 
@@ -28,6 +29,7 @@ await registerDocumentRoutes(app);
 await registerCandidateRoutes(app);
 await registerExtractionRoutes(app);
 await registerRuntimeReviewRoutes(app);
+await registerParserGapRoutes(app);
 await registerRuntimeSettingsRoutes(app);
 
 const shutdown = async () => {

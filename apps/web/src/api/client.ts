@@ -138,6 +138,7 @@ export interface RuntimeReviewListItem {
   provider: string;
   model?: string | null;
   promptVersion: string;
+  deterministicParserVersion: string;
   status: string;
   summary: RuntimeReviewSummary;
   deterministicCandidateCount: number;
@@ -200,6 +201,82 @@ export interface RuntimeReviewDetail {
   review: RuntimeReviewListItem;
   findings: RuntimeReviewFinding[];
   feedback: DeterministicFeedbackItem[];
+}
+
+export interface ParserGapEligibility {
+  eligible: boolean;
+  acceptedThreshold: number;
+  sourceDocumentThreshold: number;
+  maxRejected: number;
+  reasons: string[];
+}
+
+export interface ParserGapListItem {
+  id: string;
+  status: string;
+  component: string;
+  gapKey: string;
+  summary: string;
+  parserVersion: string;
+  severity: "low" | "medium" | "high";
+  acceptedCount: number;
+  rejectedCount: number;
+  sourceDocumentCount: number;
+  findingCount: number;
+  feedbackCount: number;
+  eligibility: ParserGapEligibility;
+  branchName?: string | null;
+  prUrl?: string | null;
+  firstSeenAt?: string | null;
+  lastSeenAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ParserGapEvidenceItem {
+  id: string;
+  sourceKind: "runtime_review_finding" | "deterministic_feedback";
+  sourceId: string;
+  reviewId: string;
+  sourceDocumentId: string;
+  sourcePageId?: string | null;
+  parserVersion: string;
+  component: string;
+  gapKey: string;
+  humanStatus: string;
+  severity: "low" | "medium" | "high";
+  findingType?: string | null;
+  entityType?: string | null;
+  evidenceText?: string | null;
+  problem?: string | null;
+  suggestedRule?: string | null;
+  currentValue?: unknown;
+  suggestedValue?: unknown;
+  sourceFilename: string;
+  pageNumber?: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutoPatchRun {
+  id: string;
+  baseBranch: string;
+  branchName: string;
+  baseSha?: string | null;
+  commitSha?: string | null;
+  status: string;
+  testReport: unknown;
+  evalReport: unknown;
+  prUrl?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ParserGapDetail {
+  gap: ParserGapListItem;
+  evidence: ParserGapEvidenceItem[];
+  patchRuns: AutoPatchRun[];
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -386,4 +463,24 @@ export async function updateDeterministicFeedbackStatus(input: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ status: input.status })
   });
+}
+
+export async function fetchParserGaps(input: {
+  status?: string;
+  limit?: number;
+} = {}): Promise<ParserGapListItem[]> {
+  const params = new URLSearchParams({ status: input.status ?? "eligible" });
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const body = await requestJson<{ gaps: ParserGapListItem[] }>(`/api/parser-gaps?${params.toString()}`);
+  return body.gaps;
+}
+
+export async function fetchParserGap(gapId: string): Promise<ParserGapDetail> {
+  return requestJson(`/api/parser-gaps/${gapId}`);
+}
+
+export async function refreshParserGaps(): Promise<{ evidenceRows: number; clustersUpdated: number }> {
+  return requestJson("/api/parser-gaps/refresh", { method: "POST" });
 }

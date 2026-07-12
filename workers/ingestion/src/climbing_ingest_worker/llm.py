@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 
 from .db import IngestionJob
 from .parsers import PageArtifact
+from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 StructuredTask = Literal[
     "classify_page_regions",
@@ -316,6 +317,7 @@ def build_runtime_review_request(
     ]
     request: dict[str, Any] = {
         "schemaVersion": "runtime-review-v1",
+        "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
         "sourceDocumentId": job.source_document_id,
         "sourcePageId": page_id,
         "pageNumber": page.page_number,
@@ -465,7 +467,8 @@ def with_deterministic_provenance(candidate: dict[str, Any], page: PageArtifact)
     enriched = dict(candidate)
     normalized_payload = dict(candidate.get("normalized_payload") or {})
     normalized_payload.setdefault("extractionSource", "deterministic")
-    normalized_payload.setdefault("extractor", "worker-heuristic-v1")
+    normalized_payload.setdefault("extractor", DETERMINISTIC_PARSER_VERSION)
+    normalized_payload.setdefault("parserVersion", DETERMINISTIC_PARSER_VERSION)
     normalized_payload["candidateFingerprint"] = fingerprint
     enriched["normalized_payload"] = normalized_payload
     return enriched

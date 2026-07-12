@@ -1,10 +1,11 @@
 import { Layout, Tabs, Typography } from "antd";
-import { BrainCircuit, Database, FileText, ListChecks, Settings } from "lucide-react";
+import { BrainCircuit, Database, FileText, GitBranch, ListChecks, Settings } from "lucide-react";
 import type { JSX } from "react";
 import { CandidateReview } from "./components/CandidateReview";
 import { DocumentUpload } from "./components/DocumentUpload";
 import { RuntimeSettings } from "./components/RuntimeSettings";
 import { RuntimeReviewQueue } from "./components/RuntimeReviewQueue";
+import { ParserGapQueue } from "./components/ParserGapQueue";
 import "./styles.css";
 
 const { Header, Content } = Layout;
@@ -54,6 +55,16 @@ export function App(): JSX.Element {
                 </span>
               ),
               children: <RuntimeReviewQueue />
+            },
+            {
+              key: "parser-gaps",
+              label: (
+                <span className="tab-label">
+                  <GitBranch size={16} />
+                  Parser Gaps
+                </span>
+              ),
+              children: <ParserGapQueue />
             },
             {
               key: "canonical",

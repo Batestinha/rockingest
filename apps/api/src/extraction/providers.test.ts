@@ -21,6 +21,7 @@ const reviewRequest = {
   sourcePageId: "22222222-2222-4222-8222-222222222222",
   pageNumber: 1,
   schemaVersion: "runtime-review-v1",
+  deterministicParserVersion: "worker-heuristic-v1",
   text: "1. Midnight Arete 6b+ 25m 10 bolts",
   deterministicCandidates: [],
   reviewReasons: ["grade-like tokens produced no deterministic route candidates"]

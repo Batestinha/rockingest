@@ -190,6 +190,7 @@ export const RuntimeReviewRequestSchema = z.object({
   sourceDocumentId: z.string().uuid(),
   sourcePageId: z.string().uuid(),
   pageNumber: z.number().int().positive(),
+  deterministicParserVersion: z.string().default("worker-heuristic-v1"),
   text: z.string().optional(),
   imageStoragePath: z.string().optional(),
   pageArtifact: z.unknown().optional(),
