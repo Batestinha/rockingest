@@ -2,6 +2,7 @@ import type pg from "pg";
 
 export type LlmProvider = "disabled" | "openai" | "gemini" | "anthropic";
 export type LlmAssistMode = "disabled" | "selective" | "all_pages";
+export type LlmReviewMode = "disabled" | "selective" | "all_pages";
 export type RuntimeSettingSensitivity = "plain" | "secret";
 
 export interface RuntimeSettings {
@@ -18,6 +19,11 @@ export interface RuntimeSettings {
     llmMinDeterministicConfidence: number;
     llmRequestTimeoutSeconds: number;
     llmIncludeImages: boolean;
+    llmReviewMode: LlmReviewMode;
+    llmReviewMaxPagesPerRun: number;
+    llmReviewIncludeImages: boolean;
+    llmReviewMinCandidateConfidence: number;
+    llmReviewMinFindingSeverity: "low" | "medium" | "high";
   };
 }
 
@@ -40,7 +46,12 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     llmMaxPagesPerRun: 20,
     llmMinDeterministicConfidence: 0.72,
     llmRequestTimeoutSeconds: 120,
-    llmIncludeImages: true
+    llmIncludeImages: true,
+    llmReviewMode: "disabled",
+    llmReviewMaxPagesPerRun: 10,
+    llmReviewIncludeImages: true,
+    llmReviewMinCandidateConfidence: 0.82,
+    llmReviewMinFindingSeverity: "medium"
   }
 };
 
@@ -66,6 +77,16 @@ function settingProvider(values: Record<string, unknown>, key: string): LlmProvi
 function settingAssistMode(values: Record<string, unknown>, key: string): LlmAssistMode | undefined {
   const value = settingString(values, key);
   return value === "disabled" || value === "selective" || value === "all_pages" ? value : undefined;
+}
+
+function settingReviewMode(values: Record<string, unknown>, key: string): LlmReviewMode | undefined {
+  const value = settingString(values, key);
+  return value === "disabled" || value === "selective" || value === "all_pages" ? value : undefined;
+}
+
+function settingSeverity(values: Record<string, unknown>, key: string, fallback: "low" | "medium" | "high"): "low" | "medium" | "high" {
+  const value = settingString(values, key);
+  return value === "low" || value === "medium" || value === "high" ? value : fallback;
 }
 
 function settingNumber(values: Record<string, unknown>, key: string, fallback: number): number {
@@ -109,6 +130,10 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
   const llmAssistMode = providerFromKeys !== "disabled" && (!assistModeSetting || assistModeSetting === "disabled")
     ? "selective"
     : assistModeSetting ?? DEFAULT_SETTINGS.worker.llmAssistMode;
+  const reviewModeSetting = settingReviewMode(values, "worker.llmReviewMode");
+  const llmReviewMode = providerFromKeys !== "disabled" && (!reviewModeSetting || reviewModeSetting === "disabled")
+    ? "selective"
+    : reviewModeSetting ?? DEFAULT_SETTINGS.worker.llmReviewMode;
   const openAiApiKey = settingString(values, "llm.openai.apiKey");
   const geminiApiKey = settingString(values, "llm.gemini.apiKey");
   const anthropicApiKey = settingString(values, "llm.anthropic.apiKey");
@@ -142,6 +167,27 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
         values,
         "worker.llmIncludeImages",
         DEFAULT_SETTINGS.worker.llmIncludeImages
+      ),
+      llmReviewMode,
+      llmReviewMaxPagesPerRun: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "worker.llmReviewMaxPagesPerRun",
+        DEFAULT_SETTINGS.worker.llmReviewMaxPagesPerRun
+      ))),
+      llmReviewIncludeImages: settingBoolean(
+        values,
+        "worker.llmReviewIncludeImages",
+        DEFAULT_SETTINGS.worker.llmReviewIncludeImages
+      ),
+      llmReviewMinCandidateConfidence: Math.min(1, Math.max(0, settingNumber(
+        values,
+        "worker.llmReviewMinCandidateConfidence",
+        DEFAULT_SETTINGS.worker.llmReviewMinCandidateConfidence
+      ))),
+      llmReviewMinFindingSeverity: settingSeverity(
+        values,
+        "worker.llmReviewMinFindingSeverity",
+        DEFAULT_SETTINGS.worker.llmReviewMinFindingSeverity
       )
     }
   };

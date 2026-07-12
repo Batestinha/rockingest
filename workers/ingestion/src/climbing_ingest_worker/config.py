@@ -29,6 +29,11 @@ class WorkerRuntimeSettings:
     llm_min_deterministic_confidence: float = 0.72
     llm_request_timeout_seconds: float = 120.0
     llm_include_images: bool = True
+    llm_review_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
+    llm_review_max_pages_per_run: int = 10
+    llm_review_include_images: bool = True
+    llm_review_min_candidate_confidence: float = 0.82
+    llm_review_min_finding_severity: Literal["low", "medium", "high"] = "medium"
 
 
 def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> WorkerRuntimeSettings:
@@ -41,6 +46,9 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
     ))
     if has_api_key and (mode is None or mode == "disabled"):
         mode = "selective"
+    review_mode = _assist_mode(settings.get("worker.llmReviewMode"))
+    if has_api_key and (review_mode is None or review_mode == "disabled"):
+        review_mode = "selective"
 
     return WorkerRuntimeSettings(
         llm_assist_mode=mode or "disabled",
@@ -51,6 +59,14 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         ),
         llm_request_timeout_seconds=max(1, _number(settings.get("worker.llmRequestTimeoutSeconds"), 120.0)),
         llm_include_images=_boolean(settings.get("worker.llmIncludeImages"), True),
+        llm_review_mode=review_mode or "disabled",
+        llm_review_max_pages_per_run=max(0, int(_number(settings.get("worker.llmReviewMaxPagesPerRun"), 10))),
+        llm_review_include_images=_boolean(settings.get("worker.llmReviewIncludeImages"), True),
+        llm_review_min_candidate_confidence=min(
+            1,
+            max(0, _number(settings.get("worker.llmReviewMinCandidateConfidence"), 0.82)),
+        ),
+        llm_review_min_finding_severity=_severity(settings.get("worker.llmReviewMinFindingSeverity"), "medium"),
     )
 
 
@@ -58,6 +74,12 @@ def _assist_mode(value: Any) -> Literal["disabled", "selective", "all_pages"] | 
     if value in ("disabled", "selective", "all_pages"):
         return value
     return None
+
+
+def _severity(value: Any, fallback: Literal["low", "medium", "high"]) -> Literal["low", "medium", "high"]:
+    if value in ("low", "medium", "high"):
+        return value
+    return fallback
 
 
 def _number(value: Any, fallback: float) -> float:

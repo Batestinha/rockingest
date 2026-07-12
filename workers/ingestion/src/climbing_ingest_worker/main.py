@@ -8,9 +8,13 @@ from .candidates import extract_candidates
 from .config import get_config
 from .db import Database, IngestionJob
 from .llm import (
+    RuntimeReviewClient,
     StructuredExtractionClient,
+    build_runtime_review_request,
     build_structured_extraction_request,
+    filter_runtime_review_result,
     llm_candidate_to_row,
+    triage_page_for_runtime_review,
     triage_page_for_llm,
     with_deterministic_provenance,
 )
@@ -32,7 +36,13 @@ def process_job(db: Database, job: IngestionJob) -> None:
         if runtime_settings.llm_assist_mode != "disabled"
         else None
     )
+    runtime_review_client = (
+        RuntimeReviewClient(config.api_base_url, runtime_settings.llm_request_timeout_seconds)
+        if runtime_settings.llm_review_mode != "disabled"
+        else None
+    )
     llm_pages_used = 0
+    llm_review_pages_used = 0
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
         page_id = db.write_page_artifact(
@@ -47,12 +57,13 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
         deterministic_candidates = extract_candidates(job, artifact)
         candidate_fingerprints: set[str] = set()
+        stored_deterministic_candidates: list[dict[str, object]] = []
         for candidate in deterministic_candidates:
             enriched_candidate = with_deterministic_provenance(candidate, artifact)
             fingerprint = enriched_candidate["normalized_payload"].get("candidateFingerprint")
             if isinstance(fingerprint, str):
                 candidate_fingerprints.add(fingerprint)
-            db.write_candidate(
+            candidate_id = db.write_candidate(
                 job=job,
                 source_page_id=page_id,
                 entity_type=enriched_candidate["entity_type"],
@@ -62,6 +73,107 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 source_citations=enriched_candidate["source_citations"],
                 confidence=enriched_candidate["confidence"],
             )
+            stored_deterministic_candidates.append(
+                {
+                    "id": candidate_id,
+                    "entity_type": enriched_candidate["entity_type"],
+                    "display_name": enriched_candidate["display_name"],
+                    "raw_payload": enriched_candidate["raw_payload"],
+                    "normalized_payload": enriched_candidate["normalized_payload"],
+                    "source_citations": enriched_candidate["source_citations"],
+                    "confidence": enriched_candidate["confidence"],
+                }
+            )
+
+        runtime_review_decision = triage_page_for_runtime_review(
+            artifact,
+            stored_deterministic_candidates,
+            mode=runtime_settings.llm_review_mode,
+            min_candidate_confidence=runtime_settings.llm_review_min_candidate_confidence,
+            include_images=runtime_settings.llm_review_include_images,
+        )
+        if runtime_settings.llm_review_mode != "disabled":
+            db.write_extraction_artifact(
+                job=job,
+                source_page_id=page_id,
+                artifact_type="llm_runtime_review_triage",
+                extractor_name="worker-llm-runtime-review-triage",
+                extractor_version="0.1.0",
+                payload={
+                    "mode": runtime_settings.llm_review_mode,
+                    "selected": runtime_review_decision is not None,
+                    "reasons": list(runtime_review_decision.reasons) if runtime_review_decision else [],
+                    "includeImage": runtime_review_decision.include_image if runtime_review_decision else False,
+                    "deterministicCandidateCount": len(stored_deterministic_candidates),
+                    "skipped": runtime_review_decision is not None
+                    and llm_review_pages_used >= runtime_settings.llm_review_max_pages_per_run,
+                    "skipReason": "worker.llmReviewMaxPagesPerRun reached"
+                    if runtime_review_decision is not None
+                    and llm_review_pages_used >= runtime_settings.llm_review_max_pages_per_run
+                    else None,
+                },
+            )
+
+        if runtime_review_decision is not None and runtime_review_client is not None:
+            if llm_review_pages_used < runtime_settings.llm_review_max_pages_per_run:
+                llm_review_pages_used += 1
+                review_request = build_runtime_review_request(
+                    job=job,
+                    page_id=page_id,
+                    page=artifact,
+                    deterministic_candidates=stored_deterministic_candidates,
+                    reasons=runtime_review_decision.reasons,
+                    include_image=runtime_review_decision.include_image,
+                )
+                try:
+                    review_result = runtime_review_client.review(review_request)
+                    review_result = filter_runtime_review_result(
+                        review_result,
+                        min_severity=runtime_settings.llm_review_min_finding_severity,
+                    )
+                    review_id = db.write_runtime_review(
+                        job=job,
+                        source_page_id=page_id,
+                        result=review_result,
+                        deterministic_candidate_count=len(stored_deterministic_candidates),
+                    )
+                    db.write_extraction_artifact(
+                        job=job,
+                        source_page_id=page_id,
+                        artifact_type="llm_runtime_review",
+                        extractor_name=f"llm:{review_result.get('provider', 'unknown')}",
+                        extractor_version=str(review_result.get("promptVersion", "unknown")),
+                        payload={
+                            "reviewId": review_id,
+                            "reasons": list(runtime_review_decision.reasons),
+                            "result": review_result,
+                        },
+                        confidence=review_result.get("confidence")
+                        if isinstance(review_result.get("confidence"), int | float)
+                        and not isinstance(review_result.get("confidence"), bool)
+                        else None,
+                    )
+                except Exception as error:
+                    logger.warning("LLM runtime review failed for page %s: %s", artifact.page_number, error)
+                    review_id = db.write_runtime_review_error(
+                        job=job,
+                        source_page_id=page_id,
+                        provider="llm:unavailable",
+                        message=str(error),
+                        deterministic_candidate_count=len(stored_deterministic_candidates),
+                    )
+                    db.write_extraction_artifact(
+                        job=job,
+                        source_page_id=page_id,
+                        artifact_type="llm_runtime_review_error",
+                        extractor_name="llm:unavailable",
+                        extractor_version="runtime-review-error-v1",
+                        payload={
+                            "reviewId": review_id,
+                            "reasons": list(runtime_review_decision.reasons),
+                            "error": str(error),
+                        },
+                    )
 
         triage_decisions = triage_page_for_llm(
             artifact,

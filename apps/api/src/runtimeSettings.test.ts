@@ -9,17 +9,29 @@ describe("runtime settings", () => {
 
     assert.equal(settings.llm.provider, "disabled");
     assert.equal(settings.worker.llmAssistMode, "disabled");
+    assert.equal(settings.worker.llmReviewMode, "disabled");
   });
 
-  it("uses stored API keys to default provider and worker assist", () => {
+  it("uses stored API keys to default provider, worker assist, and runtime review", () => {
     const settings = resolveRuntimeSettings({
       "llm.provider": "disabled",
       "llm.openai.apiKey": "sk-test",
-      "worker.llmAssistMode": "disabled"
+      "worker.llmAssistMode": "disabled",
+      "worker.llmReviewMode": "disabled"
     });
 
     assert.equal(settings.llm.provider, "openai");
     assert.equal(settings.worker.llmAssistMode, "selective");
+    assert.equal(settings.worker.llmReviewMode, "selective");
+  });
+
+  it("keeps explicit all-pages runtime review mode with an API key", () => {
+    const settings = resolveRuntimeSettings({
+      "llm.openai.apiKey": "sk-test",
+      "worker.llmReviewMode": "all_pages"
+    });
+
+    assert.equal(settings.worker.llmReviewMode, "all_pages");
   });
 
   it("converts legacy env values into runtime settings", () => {

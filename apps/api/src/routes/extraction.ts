@@ -1,5 +1,6 @@
 import {
   CandidatePayloadSchema,
+  RuntimeReviewRequestSchema,
   StructuredExtractionRequestSchema,
   type CandidatePayload,
   type SourceCitation
@@ -8,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
+import { createRuntimeReviewer } from "../extraction/runtimeReview.js";
 import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const StoredPageExtractionBodySchema = z.object({
@@ -101,6 +103,13 @@ async function runStructuredExtraction(body: unknown) {
   return extractor.extract(parsedBody);
 }
 
+async function runRuntimeReview(body: unknown) {
+  const parsedBody = RuntimeReviewRequestSchema.parse(body);
+  const runtimeSettings = await loadRuntimeSettings(pool);
+  const reviewer = createRuntimeReviewer(runtimeSettings.llm);
+  return reviewer.review(parsedBody);
+}
+
 export async function registerExtractionRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/extraction/preview", async (request) => {
     return runStructuredExtraction(request.body);
@@ -108,6 +117,10 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
 
   app.post("/api/internal/extraction/structured", async (request) => {
     return runStructuredExtraction(request.body);
+  });
+
+  app.post("/api/internal/extraction/runtime-review", async (request) => {
+    return runRuntimeReview(request.body);
   });
 
   app.post("/api/source-pages/:id/extract", async (request, reply) => {

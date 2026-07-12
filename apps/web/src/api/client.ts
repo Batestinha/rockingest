@@ -115,8 +115,91 @@ export interface RuntimeSettingsResponse {
       llmMinDeterministicConfidence: number;
       llmRequestTimeoutSeconds: number;
       llmIncludeImages: boolean;
+      llmReviewMode: string;
+      llmReviewMaxPagesPerRun: number;
+      llmReviewIncludeImages: boolean;
+      llmReviewMinCandidateConfidence: number;
+      llmReviewMinFindingSeverity: string;
     };
   };
+}
+
+export interface RuntimeReviewSummary {
+  didWell?: string[];
+  likelyWrong?: string[];
+  overallAssessment?: string;
+}
+
+export interface RuntimeReviewListItem {
+  id: string;
+  ingestionRunId?: string | null;
+  sourceDocumentId: string;
+  sourcePageId?: string | null;
+  provider: string;
+  model?: string | null;
+  promptVersion: string;
+  status: string;
+  summary: RuntimeReviewSummary;
+  deterministicCandidateCount: number;
+  confidence?: number | null;
+  warnings: string[];
+  createdAt: string;
+  updatedAt: string;
+  sourceDocument: {
+    id: string;
+    originalFilename: string;
+    mediaType: string;
+    status: string;
+  };
+  sourcePage?: {
+    id: string;
+    pageNumber: number;
+    imageUrl?: string | null;
+    textPreview: string;
+  } | null;
+  findingCount: number;
+  pendingFindingCount: number;
+  feedbackCount: number;
+  pendingFeedbackCount: number;
+}
+
+export interface RuntimeReviewFinding {
+  id: string;
+  reviewId: string;
+  severity: "low" | "medium" | "high";
+  findingType: string;
+  entityType?: string | null;
+  currentValue?: unknown;
+  suggestedValue?: unknown;
+  evidenceText: string;
+  citation?: unknown;
+  reason?: string | null;
+  status: string;
+  createdCandidateId?: string | null;
+  acceptedAt?: string | null;
+  rejectedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeterministicFeedbackItem {
+  id: string;
+  reviewId: string;
+  component: string;
+  problem: string;
+  suggestedRule: string;
+  evidenceText?: string | null;
+  severity: "low" | "medium" | "high";
+  evidenceCount: number;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RuntimeReviewDetail {
+  review: RuntimeReviewListItem;
+  findings: RuntimeReviewFinding[];
+  feedback: DeterministicFeedbackItem[];
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -261,4 +344,46 @@ export async function updateRuntimeSetting(input: {
     }
   );
   return body.effective;
+}
+
+export async function fetchRuntimeReviews(input: {
+  status?: string;
+  limit?: number;
+} = {}): Promise<RuntimeReviewListItem[]> {
+  const params = new URLSearchParams({ status: input.status ?? "pending" });
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const body = await requestJson<{ reviews: RuntimeReviewListItem[] }>(`/api/runtime-reviews?${params.toString()}`);
+  return body.reviews;
+}
+
+export async function fetchRuntimeReview(reviewId: string): Promise<RuntimeReviewDetail> {
+  return requestJson(`/api/runtime-reviews/${reviewId}`);
+}
+
+export async function acceptRuntimeReviewFinding(input: {
+  reviewId: string;
+  findingId: string;
+}): Promise<{ ok: boolean; createdCandidateId?: string | null }> {
+  return requestJson(`/api/runtime-reviews/${input.reviewId}/findings/${input.findingId}/accept`, {
+    method: "POST"
+  });
+}
+
+export async function rejectRuntimeReviewFinding(input: { reviewId: string; findingId: string }): Promise<void> {
+  await requestJson(`/api/runtime-reviews/${input.reviewId}/findings/${input.findingId}/reject`, {
+    method: "POST"
+  });
+}
+
+export async function updateDeterministicFeedbackStatus(input: {
+  feedbackId: string;
+  status: "pending" | "useful" | "ignored" | "implemented";
+}): Promise<void> {
+  await requestJson(`/api/deterministic-feedback/${input.feedbackId}/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: input.status })
+  });
 }

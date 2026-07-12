@@ -17,14 +17,17 @@ class WorkerConfigTest(unittest.TestCase):
 
     def test_runtime_settings_default_to_disabled_without_db_values(self) -> None:
         self.assertEqual(resolve_worker_runtime_settings().llm_assist_mode, "disabled")
+        self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "disabled")
 
-    def test_runtime_settings_enable_selective_assist_with_stored_api_key(self) -> None:
+    def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmAssistMode": "disabled",
+            "worker.llmReviewMode": "disabled",
             "llm.openai.apiKey": "sk-test",
         })
 
         self.assertEqual(settings.llm_assist_mode, "selective")
+        self.assertEqual(settings.llm_review_mode, "selective")
 
     def test_runtime_settings_keep_explicit_all_pages(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -34,18 +37,34 @@ class WorkerConfigTest(unittest.TestCase):
 
         self.assertEqual(settings.llm_assist_mode, "all_pages")
 
+    def test_runtime_settings_keep_explicit_all_pages_review(self) -> None:
+        settings = resolve_worker_runtime_settings({
+            "worker.llmReviewMode": "all_pages",
+            "llm.openai.apiKey": "sk-test",
+        })
+
+        self.assertEqual(settings.llm_review_mode, "all_pages")
+
     def test_runtime_settings_apply_numeric_limits(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmMaxPagesPerRun": "8",
             "worker.llmMinDeterministicConfidence": "2",
             "worker.llmRequestTimeoutSeconds": "0",
             "worker.llmIncludeImages": "false",
+            "worker.llmReviewMaxPagesPerRun": "4",
+            "worker.llmReviewMinCandidateConfidence": "2",
+            "worker.llmReviewIncludeImages": "false",
+            "worker.llmReviewMinFindingSeverity": "high",
         })
 
         self.assertEqual(settings.llm_max_pages_per_run, 8)
         self.assertEqual(settings.llm_min_deterministic_confidence, 1)
         self.assertEqual(settings.llm_request_timeout_seconds, 1)
         self.assertFalse(settings.llm_include_images)
+        self.assertEqual(settings.llm_review_max_pages_per_run, 4)
+        self.assertEqual(settings.llm_review_min_candidate_confidence, 1)
+        self.assertFalse(settings.llm_review_include_images)
+        self.assertEqual(settings.llm_review_min_finding_severity, "high")
 
 
 if __name__ == "__main__":

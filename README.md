@@ -33,12 +33,13 @@ Topo line drawing is intentionally out of v1.
 
 LLM providers are database-backed runtime settings. The API and worker only read bootstrap environment needed to start, such as database and storage locations; provider keys, models, and worker triage behavior live in `runtime_settings`.
 
-Provider adapters implement a shared structured extraction contract and emit schema-validated candidates with source citations.
+Provider adapters implement shared structured contracts and emit schema-validated data with source citations.
 
 Current adapters:
 
 - disabled/local-only mode
 - OpenAI Responses API structured extraction when `llm.provider=openai` and `llm.openai.apiKey` are configured in `runtime_settings`
+- OpenAI runtime review of deterministic extraction when `worker.llmReviewMode` is `selective` or `all_pages`
 
 Planned adapters:
 
@@ -51,9 +52,23 @@ To import values from an existing legacy `.env` into runtime settings:
 npm run config:import-env
 ```
 
-After import, edit runtime settings from the Settings tab or directly in `runtime_settings`. When an API key is configured and an old provider or assist-mode value is missing or `disabled`, the effective provider defaults to that key provider and the worker defaults to selective LLM assistance.
+After import, edit runtime settings from the Settings tab or directly in `runtime_settings`. When an API key is configured and an old provider, assist-mode, or review-mode value is missing or `disabled`, the effective provider defaults to that key provider and the worker defaults to selective LLM assistance and selective runtime review.
 
 The review UI can ask the configured extractor for candidate repair suggestions. Stored page extraction is also available through `POST /api/source-pages/:id/extract`; by default this previews results and only writes candidates when `writeCandidates` is true.
+
+## Runtime Review Flow
+
+The deterministic path runs first and writes normal pending candidates. The optional LLM runtime reviewer then reviews selected pages, stores page-level review summaries, findings, and deterministic parser feedback, and leaves canonical data untouched.
+
+Findings are reviewed from the LLM Review tab. Accepting a finding can create a new pending candidate from a suggested candidate payload; rejecting a finding records the decision. Deterministic feedback items can be marked useful, ignored, or implemented.
+
+Runtime review settings are DB-backed:
+
+- `worker.llmReviewMode`: `disabled`, `selective`, or `all_pages`
+- `worker.llmReviewMaxPagesPerRun`
+- `worker.llmReviewIncludeImages`
+- `worker.llmReviewMinCandidateConfidence`
+- `worker.llmReviewMinFindingSeverity`
 
 ## Local Development
 

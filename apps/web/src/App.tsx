@@ -1,9 +1,10 @@
 import { Layout, Tabs, Typography } from "antd";
-import { Database, FileText, ListChecks, Settings } from "lucide-react";
+import { BrainCircuit, Database, FileText, ListChecks, Settings } from "lucide-react";
 import type { JSX } from "react";
 import { CandidateReview } from "./components/CandidateReview";
 import { DocumentUpload } from "./components/DocumentUpload";
 import { RuntimeSettings } from "./components/RuntimeSettings";
+import { RuntimeReviewQueue } from "./components/RuntimeReviewQueue";
 import "./styles.css";
 
 const { Header, Content } = Layout;
@@ -43,6 +44,16 @@ export function App(): JSX.Element {
                 </span>
               ),
               children: <CandidateReview />
+            },
+            {
+              key: "llm-review",
+              label: (
+                <span className="tab-label">
+                  <BrainCircuit size={16} />
+                  LLM Review
+                </span>
+              ),
+              children: <RuntimeReviewQueue />
             },
             {
               key: "canonical",

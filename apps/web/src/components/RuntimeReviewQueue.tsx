@@ -1,0 +1,368 @@
+import { Alert, Button, Card, Empty, Image, List, Select, Space, Tag, Typography, message } from "antd";
+import { Check, RefreshCw, ThumbsUp, Wrench, X } from "lucide-react";
+import type { JSX } from "react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  acceptRuntimeReviewFinding,
+  apiUrl,
+  fetchRuntimeReview,
+  fetchRuntimeReviews,
+  rejectRuntimeReviewFinding,
+  updateDeterministicFeedbackStatus,
+  type RuntimeReviewDetail,
+  type RuntimeReviewFinding,
+  type RuntimeReviewListItem
+} from "../api/client";
+
+const { Text } = Typography;
+
+const statusOptions = [
+  { label: "Pending", value: "pending" },
+  { label: "Reviewed", value: "reviewed" },
+  { label: "Failed", value: "failed" },
+  { label: "All", value: "all" }
+];
+
+function severityColor(severity: string): string {
+  switch (severity) {
+    case "high":
+      return "red";
+    case "medium":
+      return "gold";
+    default:
+      return "blue";
+  }
+}
+
+function statusColor(status: string): string {
+  switch (status) {
+    case "accepted":
+    case "implemented":
+    case "useful":
+    case "reviewed":
+      return "green";
+    case "rejected":
+    case "ignored":
+    case "failed":
+      return "red";
+    default:
+      return "default";
+  }
+}
+
+function summaryItems(value: string[] | undefined): JSX.Element | null {
+  if (!value?.length) {
+    return null;
+  }
+  return (
+    <Space wrap>
+      {value.map((item) => (
+        <Tag key={item}>{item}</Tag>
+      ))}
+    </Space>
+  );
+}
+
+function JsonBlock(props: { value: unknown }): JSX.Element | null {
+  if (props.value === undefined || props.value === null) {
+    return null;
+  }
+  return <pre className="review-json-block">{JSON.stringify(props.value, null, 2)}</pre>;
+}
+
+function FindingCard(props: {
+  finding: RuntimeReviewFinding;
+  reviewId: string;
+  onChanged: () => Promise<void>;
+}): JSX.Element {
+  const { finding, reviewId, onChanged } = props;
+  const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
+
+  const accept = async () => {
+    setBusy("accept");
+    try {
+      const result = await acceptRuntimeReviewFinding({ reviewId, findingId: finding.id });
+      message.success(result.createdCandidateId ? "Candidate created" : "Finding accepted");
+      await onChanged();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not accept finding");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const reject = async () => {
+    setBusy("reject");
+    try {
+      await rejectRuntimeReviewFinding({ reviewId, findingId: finding.id });
+      await onChanged();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not reject finding");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="review-finding">
+      <Space direction="vertical" size="small" className="full-width">
+        <Space wrap>
+          <Tag color={severityColor(finding.severity)}>{finding.severity}</Tag>
+          <Tag>{finding.findingType}</Tag>
+          {finding.entityType ? <Tag>{finding.entityType}</Tag> : null}
+          <Tag color={statusColor(finding.status)}>{finding.status}</Tag>
+          {finding.createdCandidateId ? <Tag color="purple">candidate {finding.createdCandidateId.slice(0, 8)}</Tag> : null}
+        </Space>
+        <Text>{finding.evidenceText}</Text>
+        {finding.reason ? <Text type="secondary">{finding.reason}</Text> : null}
+        <div className="review-comparison-grid">
+          <div>
+            <Text type="secondary">Current</Text>
+            <JsonBlock value={finding.currentValue} />
+          </div>
+          <div>
+            <Text type="secondary">Suggested</Text>
+            <JsonBlock value={finding.suggestedValue} />
+          </div>
+        </div>
+        <Space wrap>
+          <Button
+            type="primary"
+            icon={<Check size={16} />}
+            onClick={() => void accept()}
+            loading={busy === "accept"}
+            disabled={finding.status !== "pending"}
+          >
+            Accept
+          </Button>
+          <Button
+            danger
+            icon={<X size={16} />}
+            onClick={() => void reject()}
+            loading={busy === "reject"}
+            disabled={finding.status !== "pending"}
+          >
+            Reject
+          </Button>
+        </Space>
+      </Space>
+    </div>
+  );
+}
+
+function RuntimeReviewDetailPanel(props: {
+  detail: RuntimeReviewDetail | null;
+  loading: boolean;
+  onChanged: () => Promise<void>;
+}): JSX.Element {
+  const { detail, loading, onChanged } = props;
+  const [busyFeedbackId, setBusyFeedbackId] = useState<string | null>(null);
+
+  const setFeedbackStatus = async (feedbackId: string, status: "useful" | "ignored" | "implemented") => {
+    setBusyFeedbackId(feedbackId);
+    try {
+      await updateDeterministicFeedbackStatus({ feedbackId, status });
+      await onChanged();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not update feedback");
+    } finally {
+      setBusyFeedbackId(null);
+    }
+  };
+
+  if (!detail) {
+    return <Empty description="No runtime review selected" />;
+  }
+
+  const { review, findings, feedback } = detail;
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <Card className="document-card" loading={loading} title={review.sourceDocument.originalFilename}>
+        <Space direction="vertical" size="small" className="full-width">
+          <Space wrap>
+            <Tag color={statusColor(review.status)}>{review.status}</Tag>
+            <Tag>{review.provider}{review.model ? ` / ${review.model}` : ""}</Tag>
+            <Tag>{review.promptVersion}</Tag>
+            {review.sourcePage ? <Tag>Page {review.sourcePage.pageNumber}</Tag> : null}
+            <Tag>{review.deterministicCandidateCount} deterministic</Tag>
+          </Space>
+          {review.summary.overallAssessment ? <Alert type="info" showIcon message={review.summary.overallAssessment} /> : null}
+          {summaryItems(review.summary.didWell)}
+          {summaryItems(review.summary.likelyWrong)}
+          {review.sourcePage ? (
+            <div className="candidate-source-grid">
+              {review.sourcePage.imageUrl ? (
+                <Image
+                  src={apiUrl(review.sourcePage.imageUrl)}
+                  alt={`Page ${review.sourcePage.pageNumber}`}
+                  className="candidate-page-image"
+                />
+              ) : null}
+              <pre className="source-preview">{review.sourcePage.textPreview || "No text extracted"}</pre>
+            </div>
+          ) : null}
+        </Space>
+      </Card>
+
+      {findings.length ? (
+        <List
+          dataSource={findings}
+          renderItem={(finding) => (
+            <List.Item>
+              <FindingCard finding={finding} reviewId={review.id} onChanged={onChanged} />
+            </List.Item>
+          )}
+        />
+      ) : (
+        <Empty description="No findings" />
+      )}
+
+      {feedback.length ? (
+        <Card className="document-card" title="Deterministic Feedback">
+          <List
+            dataSource={feedback}
+            renderItem={(item) => (
+              <List.Item>
+                <Space direction="vertical" size="small" className="full-width">
+                  <Space wrap>
+                    <Tag color={severityColor(item.severity)}>{item.severity}</Tag>
+                    <Tag>{item.component}</Tag>
+                    <Tag color={statusColor(item.status)}>{item.status}</Tag>
+                    <Tag>{item.evidenceCount} evidence</Tag>
+                  </Space>
+                  <Text strong>{item.problem}</Text>
+                  <Text>{item.suggestedRule}</Text>
+                  {item.evidenceText ? <Text type="secondary">{item.evidenceText}</Text> : null}
+                  <Space wrap>
+                    <Button
+                      icon={<ThumbsUp size={16} />}
+                      onClick={() => void setFeedbackStatus(item.id, "useful")}
+                      loading={busyFeedbackId === item.id}
+                      disabled={item.status !== "pending"}
+                    >
+                      Useful
+                    </Button>
+                    <Button
+                      icon={<Wrench size={16} />}
+                      onClick={() => void setFeedbackStatus(item.id, "implemented")}
+                      loading={busyFeedbackId === item.id}
+                      disabled={item.status !== "pending"}
+                    >
+                      Implemented
+                    </Button>
+                    <Button
+                      danger
+                      icon={<X size={16} />}
+                      onClick={() => void setFeedbackStatus(item.id, "ignored")}
+                      loading={busyFeedbackId === item.id}
+                      disabled={item.status !== "pending"}
+                    >
+                      Ignore
+                    </Button>
+                  </Space>
+                </Space>
+              </List.Item>
+            )}
+          />
+        </Card>
+      ) : null}
+    </Space>
+  );
+}
+
+export function RuntimeReviewQueue(): JSX.Element {
+  const [status, setStatus] = useState("pending");
+  const [reviews, setReviews] = useState<RuntimeReviewListItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<RuntimeReviewDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const refreshList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const items = await fetchRuntimeReviews({ status });
+      setReviews(items);
+      setSelectedId((current) => current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not load runtime reviews");
+    } finally {
+      setLoading(false);
+    }
+  }, [status]);
+
+  const refreshDetail = useCallback(async () => {
+    if (!selectedId) {
+      setDetail(null);
+      return;
+    }
+    setDetailLoading(true);
+    try {
+      setDetail(await fetchRuntimeReview(selectedId));
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not load runtime review");
+    } finally {
+      setDetailLoading(false);
+    }
+  }, [selectedId]);
+
+  const refreshAll = useCallback(async () => {
+    await refreshList();
+    await refreshDetail();
+  }, [refreshDetail, refreshList]);
+
+  useEffect(() => {
+    void refreshList();
+  }, [refreshList]);
+
+  useEffect(() => {
+    void refreshDetail();
+  }, [refreshDetail]);
+
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <Card size="small">
+        <Space wrap>
+          <Select value={status} options={statusOptions} onChange={setStatus} className="filter-select" />
+          <Button icon={<RefreshCw size={16} />} onClick={() => void refreshAll()} loading={loading || detailLoading}>
+            Refresh
+          </Button>
+        </Space>
+      </Card>
+
+      <div className="runtime-review-grid">
+        <div>
+          {reviews.length === 0 ? (
+            <Empty description="No runtime reviews match the current filter" />
+          ) : (
+            <List
+              loading={loading}
+              dataSource={reviews}
+              renderItem={(review) => (
+                <List.Item>
+                  <button
+                    type="button"
+                    className={`review-list-button${review.id === selectedId ? " selected" : ""}`}
+                    onClick={() => setSelectedId(review.id)}
+                  >
+                    <Space direction="vertical" size={4} className="full-width">
+                      <Space wrap>
+                        <Tag color={statusColor(review.status)}>{review.status}</Tag>
+                        <Tag>{review.sourcePage ? `p.${review.sourcePage.pageNumber}` : "document"}</Tag>
+                        <Tag color={review.pendingFindingCount ? "red" : "default"}>{review.pendingFindingCount} findings</Tag>
+                        <Tag color={review.pendingFeedbackCount ? "gold" : "default"}>{review.pendingFeedbackCount} feedback</Tag>
+                      </Space>
+                      <Text strong>{review.sourceDocument.originalFilename}</Text>
+                      <Text type="secondary">{review.summary.overallAssessment ?? review.promptVersion}</Text>
+                    </Space>
+                  </button>
+                </List.Item>
+              )}
+            />
+          )}
+        </div>
+        <RuntimeReviewDetailPanel detail={detail} loading={detailLoading} onChanged={refreshAll} />
+      </div>
+    </Space>
+  );
+}

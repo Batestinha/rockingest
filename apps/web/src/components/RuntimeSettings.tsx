@@ -13,6 +13,11 @@ type SettingsFormValues = {
   llmMinDeterministicConfidence: number;
   llmRequestTimeoutSeconds: number;
   llmIncludeImages: boolean;
+  llmReviewMode: string;
+  llmReviewMaxPagesPerRun: number;
+  llmReviewIncludeImages: boolean;
+  llmReviewMinCandidateConfidence: number;
+  llmReviewMinFindingSeverity: string;
 };
 
 function hasSecret(settings: RuntimeSettingsResponse | null, key: string): boolean {
@@ -38,7 +43,12 @@ export function RuntimeSettings(): JSX.Element {
         llmMaxPagesPerRun: data.effective.worker.llmMaxPagesPerRun,
         llmMinDeterministicConfidence: data.effective.worker.llmMinDeterministicConfidence,
         llmRequestTimeoutSeconds: data.effective.worker.llmRequestTimeoutSeconds,
-        llmIncludeImages: data.effective.worker.llmIncludeImages
+        llmIncludeImages: data.effective.worker.llmIncludeImages,
+        llmReviewMode: data.effective.worker.llmReviewMode,
+        llmReviewMaxPagesPerRun: data.effective.worker.llmReviewMaxPagesPerRun,
+        llmReviewIncludeImages: data.effective.worker.llmReviewIncludeImages,
+        llmReviewMinCandidateConfidence: data.effective.worker.llmReviewMinCandidateConfidence,
+        llmReviewMinFindingSeverity: data.effective.worker.llmReviewMinFindingSeverity
       });
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load settings");
@@ -71,6 +81,17 @@ export function RuntimeSettings(): JSX.Element {
       });
       await updateRuntimeSetting({ key: "worker.llmRequestTimeoutSeconds", value: values.llmRequestTimeoutSeconds });
       await updateRuntimeSetting({ key: "worker.llmIncludeImages", value: values.llmIncludeImages });
+      await updateRuntimeSetting({ key: "worker.llmReviewMode", value: values.llmReviewMode });
+      await updateRuntimeSetting({ key: "worker.llmReviewMaxPagesPerRun", value: values.llmReviewMaxPagesPerRun });
+      await updateRuntimeSetting({ key: "worker.llmReviewIncludeImages", value: values.llmReviewIncludeImages });
+      await updateRuntimeSetting({
+        key: "worker.llmReviewMinCandidateConfidence",
+        value: values.llmReviewMinCandidateConfidence
+      });
+      await updateRuntimeSetting({
+        key: "worker.llmReviewMinFindingSeverity",
+        value: values.llmReviewMinFindingSeverity
+      });
       message.success("Settings saved");
       form.setFieldValue("openAiApiKey", undefined);
       await load();
@@ -121,6 +142,33 @@ export function RuntimeSettings(): JSX.Element {
               <InputNumber min={1} max={900} className="full-width" />
             </Form.Item>
             <Form.Item name="llmIncludeImages" label="Include images" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="llmReviewMode" label="Runtime review" rules={[{ required: true }]}>
+              <Select
+                options={[
+                  { label: "Disabled", value: "disabled" },
+                  { label: "Selective", value: "selective" },
+                  { label: "All pages", value: "all_pages" }
+                ]}
+              />
+            </Form.Item>
+            <Form.Item name="llmReviewMaxPagesPerRun" label="Review max pages" rules={[{ required: true }]}>
+              <InputNumber min={0} max={500} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmReviewMinCandidateConfidence" label="Review min confidence" rules={[{ required: true }]}>
+              <InputNumber min={0} max={1} step={0.01} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmReviewMinFindingSeverity" label="Review severity" rules={[{ required: true }]}>
+              <Select
+                options={[
+                  { label: "Low", value: "low" },
+                  { label: "Medium", value: "medium" },
+                  { label: "High", value: "high" }
+                ]}
+              />
+            </Form.Item>
+            <Form.Item name="llmReviewIncludeImages" label="Review images" valuePropName="checked">
               <Switch />
             </Form.Item>
           </div>

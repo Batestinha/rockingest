@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
-import { loadRuntimeSettings, upsertRuntimeSetting } from "../runtimeSettings.js";
+import { loadRuntimeSettings, upsertRuntimeSetting, type RuntimeSettings } from "../runtimeSettings.js";
 
 const UpsertSettingBodySchema = z.object({
   value: z.unknown(),
@@ -22,6 +22,16 @@ function redactSetting(row: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function redactEffectiveSettings(settings: RuntimeSettings): RuntimeSettings {
+  const {
+    openAiApiKey: _openAiApiKey,
+    geminiApiKey: _geminiApiKey,
+    anthropicApiKey: _anthropicApiKey,
+    ...llm
+  } = settings.llm;
+  return { ...settings, llm };
+}
+
 export async function registerRuntimeSettingsRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/runtime-settings", async () => {
     const rows = await pool.query(
@@ -38,7 +48,7 @@ export async function registerRuntimeSettingsRoutes(app: FastifyInstance): Promi
       `
     );
     const effective = await loadRuntimeSettings(pool);
-    return { settings: rows.rows.map(redactSetting), effective };
+    return { settings: rows.rows.map(redactSetting), effective: redactEffectiveSettings(effective) };
   });
 
   app.put("/api/runtime-settings/:key", async (request) => {
@@ -51,6 +61,6 @@ export async function registerRuntimeSettingsRoutes(app: FastifyInstance): Promi
       sensitivity: body.sensitivity,
       ...(body.description ? { description: body.description } : {})
     });
-    return { ok: true, effective: await loadRuntimeSettings(pool) };
+    return { ok: true, effective: redactEffectiveSettings(await loadRuntimeSettings(pool)) };
   });
 }

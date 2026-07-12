@@ -133,6 +133,58 @@ body {
   gap: 0 16px;
 }
 
+.runtime-review-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.review-list-button {
+  width: 100%;
+  min-height: 96px;
+  padding: 12px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-list-button:hover,
+.review-list-button.selected {
+  border-color: #2a7a68;
+  background: #f3faf7;
+}
+
+.review-finding {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.review-comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.review-json-block {
+  max-height: 260px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 12px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #fbfcfc;
+  color: #26332f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .tab-label {
   display: inline-flex;
   align-items: center;
@@ -174,6 +226,11 @@ body {
   }
 
   .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .runtime-review-grid,
+  .review-comparison-grid {
     grid-template-columns: 1fr;
   }
 }

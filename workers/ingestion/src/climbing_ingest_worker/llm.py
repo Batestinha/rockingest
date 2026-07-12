@@ -18,6 +18,7 @@ StructuredTask = Literal[
     "match_topo_labels",
 ]
 LlmAssistMode = Literal["disabled", "selective", "all_pages"]
+LlmReviewMode = Literal["disabled", "selective", "all_pages"]
 
 TASK_ORDER: tuple[StructuredTask, ...] = (
     "classify_page_regions",
@@ -73,6 +74,12 @@ class LlmTriageDecision:
     include_image: bool = True
 
 
+@dataclass(frozen=True)
+class RuntimeReviewDecision:
+    reasons: tuple[str, ...]
+    include_image: bool = True
+
+
 class StructuredExtractionClient:
     def __init__(self, api_base_url: str, timeout_seconds: float):
         self.api_base_url = api_base_url.rstrip("/")
@@ -98,6 +105,31 @@ class StructuredExtractionClient:
         return validate_structured_extraction_result(parsed)
 
 
+class RuntimeReviewClient:
+    def __init__(self, api_base_url: str, timeout_seconds: float):
+        self.api_base_url = api_base_url.rstrip("/")
+        self.timeout_seconds = timeout_seconds
+
+    def review(self, request_body: dict[str, Any]) -> dict[str, Any]:
+        request = Request(
+            f"{self.api_base_url}/api/internal/extraction/runtime-review",
+            data=json.dumps(request_body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=self.timeout_seconds) as response:
+                response_body = response.read().decode("utf-8")
+        except HTTPError as error:
+            body = error.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Runtime review failed: {error.code} {error.reason}: {body}") from error
+        except URLError as error:
+            raise RuntimeError(f"Runtime review service is unavailable: {error.reason}") from error
+
+        parsed = json.loads(response_body)
+        return validate_runtime_review_result(parsed)
+
+
 def validate_structured_extraction_result(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("Structured extraction response was not a JSON object.")
@@ -109,6 +141,24 @@ def validate_structured_extraction_result(value: Any) -> dict[str, Any]:
         raise ValueError("Structured extraction response is missing candidates.")
     if not isinstance(value.get("warnings"), list):
         raise ValueError("Structured extraction response is missing warnings.")
+    return value
+
+
+def validate_runtime_review_result(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError("Runtime review response was not a JSON object.")
+    if not isinstance(value.get("provider"), str):
+        raise ValueError("Runtime review response is missing provider.")
+    if not isinstance(value.get("promptVersion"), str):
+        raise ValueError("Runtime review response is missing promptVersion.")
+    if not isinstance(value.get("summary"), dict):
+        raise ValueError("Runtime review response is missing summary.")
+    if not isinstance(value.get("findings"), list):
+        raise ValueError("Runtime review response is missing findings.")
+    if not isinstance(value.get("deterministicFeedback"), list):
+        raise ValueError("Runtime review response is missing deterministicFeedback.")
+    if not isinstance(value.get("warnings"), list):
+        raise ValueError("Runtime review response is missing warnings.")
     return value
 
 
@@ -191,6 +241,109 @@ def triage_page_for_llm(
         for task in TASK_ORDER
         if task in decisions
     ]
+
+
+def triage_page_for_runtime_review(
+    page: PageArtifact,
+    deterministic_candidates: list[dict[str, Any]],
+    *,
+    mode: LlmReviewMode,
+    min_candidate_confidence: float,
+    include_images: bool,
+) -> RuntimeReviewDecision | None:
+    if mode == "disabled":
+        return None
+
+    text = page.text_content or ""
+    has_image = bool(page.image_storage_path)
+    page_confidence = _numeric(page.artifact.get("confidence")) if isinstance(page.artifact, dict) else None
+    grade_token_count = len(GRADE_TOKEN_RE.findall(text))
+    route_candidate_count = sum(
+        1
+        for candidate in deterministic_candidates
+        if candidate.get("entity_type") in {"sport_route", "boulder_problem", "multipitch_route"}
+    )
+    low_candidate_count = sum(
+        1
+        for candidate in deterministic_candidates
+        if (_candidate_confidence(candidate) or 1.0) < min_candidate_confidence
+    )
+    line_count = len([line for line in text.splitlines() if line.strip()])
+    warnings = page.artifact.get("warnings") if isinstance(page.artifact, dict) else None
+
+    reasons: list[str] = []
+    if mode == "all_pages":
+        reasons.append("worker.llmReviewMode=all_pages")
+
+    if page_confidence is not None and page_confidence < min_candidate_confidence:
+        reasons.append(f"page artifact confidence {page_confidence:.2f} is below review threshold")
+    if low_candidate_count:
+        reasons.append(f"{low_candidate_count} deterministic candidate(s) are below review confidence threshold")
+    if grade_token_count and not route_candidate_count:
+        reasons.append("grade-like tokens produced no deterministic route candidates")
+    elif grade_token_count >= route_candidate_count + 2 and grade_token_count >= 2:
+        reasons.append("more grade-like tokens than deterministic route candidates")
+    if not deterministic_candidates and line_count >= 8:
+        reasons.append("source page has dense text but no deterministic candidates")
+    if isinstance(warnings, list) and warnings:
+        reasons.append("page parser emitted warnings")
+
+    if not reasons:
+        return None
+    return RuntimeReviewDecision(reasons=tuple(dict.fromkeys(reasons)), include_image=include_images and has_image)
+
+
+def build_runtime_review_request(
+    *,
+    job: IngestionJob,
+    page_id: str,
+    page: PageArtifact,
+    deterministic_candidates: list[dict[str, Any]],
+    reasons: tuple[str, ...],
+    include_image: bool,
+) -> dict[str, Any]:
+    candidate_summary = [
+        {
+            "id": candidate.get("id"),
+            "entityType": candidate.get("entity_type"),
+            "displayName": candidate.get("display_name"),
+            "confidence": candidate.get("confidence"),
+            "rawPayload": candidate.get("raw_payload"),
+            "normalizedPayload": candidate.get("normalized_payload"),
+            "sourceCitations": candidate.get("source_citations") or [],
+        }
+        for candidate in deterministic_candidates[:30]
+    ]
+    request: dict[str, Any] = {
+        "schemaVersion": "runtime-review-v1",
+        "sourceDocumentId": job.source_document_id,
+        "sourcePageId": page_id,
+        "pageNumber": page.page_number,
+        "text": page.text_content or "",
+        "pageArtifact": page.artifact,
+        "deterministicCandidates": candidate_summary,
+        "reviewReasons": list(reasons),
+    }
+    if include_image and page.image_storage_path:
+        request["imageStoragePath"] = page.image_storage_path
+    return request
+
+
+def filter_runtime_review_result(result: dict[str, Any], *, min_severity: str) -> dict[str, Any]:
+    severity_rank = {"low": 0, "medium": 1, "high": 2}
+    minimum = severity_rank.get(min_severity, 1)
+    filtered = dict(result)
+    filtered["findings"] = [
+        finding
+        for finding in result.get("findings", [])
+        if isinstance(finding, dict) and severity_rank.get(str(finding.get("severity")), -1) >= minimum
+    ]
+    filtered["deterministicFeedback"] = [
+        item
+        for item in result.get("deterministicFeedback", [])
+        if isinstance(item, dict) and severity_rank.get(str(item.get("severity", "medium")), 1) >= minimum
+    ]
+    return filtered
 
 
 def build_structured_extraction_request(

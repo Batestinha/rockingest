@@ -6,6 +6,7 @@ import { closeDb } from "./db.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
+import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 
 const app = Fastify({
@@ -26,6 +27,7 @@ app.get("/health", async () => ({ ok: true }));
 await registerDocumentRoutes(app);
 await registerCandidateRoutes(app);
 await registerExtractionRoutes(app);
+await registerRuntimeReviewRoutes(app);
 await registerRuntimeSettingsRoutes(app);
 
 const shutdown = async () => {

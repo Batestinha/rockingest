@@ -213,6 +213,155 @@ class Database:
                 assert artifact is not None
                 return str(artifact["id"])
 
+    def write_runtime_review(
+        self,
+        *,
+        job: IngestionJob,
+        source_page_id: str,
+        result: dict[str, Any],
+        deterministic_candidate_count: int,
+    ) -> str:
+        from psycopg.types.json import Jsonb
+
+        findings = [finding for finding in result.get("findings", []) if isinstance(finding, dict)]
+        feedback_items = [item for item in result.get("deterministicFeedback", []) if isinstance(item, dict)]
+        status = "pending" if findings or feedback_items else "reviewed"
+
+        with self.connect() as conn:
+            with conn.transaction():
+                review = conn.execute(
+                    """
+                    INSERT INTO llm_runtime_reviews (
+                      ingestion_run_id,
+                      source_document_id,
+                      source_page_id,
+                      provider,
+                      model,
+                      prompt_version,
+                      status,
+                      summary_json,
+                      deterministic_candidate_count,
+                      confidence,
+                      warnings
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    [
+                        job.run_id,
+                        job.source_document_id,
+                        source_page_id,
+                        str(result.get("provider", "unknown")),
+                        result.get("model") if isinstance(result.get("model"), str) else None,
+                        str(result.get("promptVersion", "unknown")),
+                        status,
+                        Jsonb(result.get("summary") if isinstance(result.get("summary"), dict) else {}),
+                        deterministic_candidate_count,
+                        result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
+                        Jsonb(result.get("warnings") if isinstance(result.get("warnings"), list) else []),
+                    ],
+                ).fetchone()
+                assert review is not None
+                review_id = str(review["id"])
+
+                for finding in findings:
+                    conn.execute(
+                        """
+                        INSERT INTO llm_runtime_review_findings (
+                          review_id,
+                          severity,
+                          finding_type,
+                          entity_type,
+                          current_value_json,
+                          suggested_value_json,
+                          evidence_text,
+                          citation_json,
+                          reason
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        [
+                            review_id,
+                            finding.get("severity"),
+                            finding.get("findingType"),
+                            finding.get("entityType"),
+                            Jsonb(finding.get("currentValue")) if "currentValue" in finding else None,
+                            Jsonb(finding.get("suggestedValue")) if "suggestedValue" in finding else None,
+                            str(finding.get("evidenceText", "")),
+                            Jsonb(finding.get("citation") if isinstance(finding.get("citation"), dict) else {}),
+                            finding.get("reason") if isinstance(finding.get("reason"), str) else None,
+                        ],
+                    )
+
+                for item in feedback_items:
+                    conn.execute(
+                        """
+                        INSERT INTO deterministic_feedback_items (
+                          review_id,
+                          component,
+                          problem,
+                          suggested_rule,
+                          evidence_text,
+                          severity,
+                          evidence_count
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        [
+                            review_id,
+                            str(item.get("component", "deterministic_parser")),
+                            str(item.get("problem", "Unspecified deterministic extraction issue.")),
+                            str(item.get("suggestedRule", "Review parser behavior.")),
+                            item.get("evidenceText") if isinstance(item.get("evidenceText"), str) else None,
+                            item.get("severity") if item.get("severity") in ("low", "medium", "high") else "medium",
+                            int(item.get("evidenceCount", 1)) if isinstance(item.get("evidenceCount", 1), int | float) else 1,
+                        ],
+                    )
+
+                return review_id
+
+    def write_runtime_review_error(
+        self,
+        *,
+        job: IngestionJob,
+        source_page_id: str,
+        provider: str,
+        message: str,
+        deterministic_candidate_count: int,
+    ) -> str:
+        from psycopg.types.json import Jsonb
+
+        with self.connect() as conn:
+            with conn.transaction():
+                review = conn.execute(
+                    """
+                    INSERT INTO llm_runtime_reviews (
+                      ingestion_run_id,
+                      source_document_id,
+                      source_page_id,
+                      provider,
+                      prompt_version,
+                      status,
+                      summary_json,
+                      deterministic_candidate_count,
+                      warnings
+                    )
+                    VALUES (%s, %s, %s, %s, 'runtime-review-error-v1', 'failed', %s, %s, %s)
+                    RETURNING id
+                    """,
+                    [
+                        job.run_id,
+                        job.source_document_id,
+                        source_page_id,
+                        provider,
+                        Jsonb({"overallAssessment": message, "didWell": [], "likelyWrong": []}),
+                        deterministic_candidate_count,
+                        Jsonb([message]),
+                    ],
+                ).fetchone()
+                assert review is not None
+                return str(review["id"])
+
     def write_candidate(
         self,
         *,

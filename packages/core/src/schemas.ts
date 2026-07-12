@@ -163,9 +163,86 @@ export const StructuredExtractionResultSchema = z.object({
   warnings: z.array(z.string()).default([])
 });
 
+export const RuntimeReviewFindingSeveritySchema = z.enum(["low", "medium", "high"]);
+
+export const RuntimeReviewFindingTypeSchema = z.enum([
+  "missing_candidate",
+  "normalization_error",
+  "wrong_candidate",
+  "citation_error",
+  "duplicate_candidate",
+  "context_gap",
+  "low_confidence",
+  "other"
+]);
+
+export const RuntimeReviewDeterministicCandidateSchema = z.object({
+  id: z.string().uuid().optional(),
+  entityType: CandidateEntityTypeSchema.optional(),
+  displayName: z.string().nullable().optional(),
+  rawPayload: z.unknown().optional(),
+  normalizedPayload: z.unknown().optional(),
+  sourceCitations: z.array(SourceCitationSchema).default([]),
+  confidence: z.number().min(0).max(1).nullable().optional()
+});
+
+export const RuntimeReviewRequestSchema = z.object({
+  sourceDocumentId: z.string().uuid(),
+  sourcePageId: z.string().uuid(),
+  pageNumber: z.number().int().positive(),
+  text: z.string().optional(),
+  imageStoragePath: z.string().optional(),
+  pageArtifact: z.unknown().optional(),
+  deterministicCandidates: z.array(RuntimeReviewDeterministicCandidateSchema).default([]),
+  reviewReasons: z.array(z.string()).default([]),
+  schemaVersion: z.string().default("runtime-review-v1")
+});
+
+export const RuntimeReviewFindingSchema = z.object({
+  severity: RuntimeReviewFindingSeveritySchema,
+  findingType: RuntimeReviewFindingTypeSchema,
+  entityType: CandidateEntityTypeSchema.optional(),
+  currentValue: z.unknown().optional(),
+  suggestedValue: CandidatePayloadSchema.optional(),
+  evidenceText: z.string().min(1),
+  citation: SourceCitationSchema.optional(),
+  reason: z.string().optional()
+});
+
+export const RuntimeReviewFeedbackSchema = z.object({
+  component: z.string().min(1),
+  problem: z.string().min(1),
+  suggestedRule: z.string().min(1),
+  evidenceText: z.string().optional(),
+  severity: RuntimeReviewFindingSeveritySchema.default("medium"),
+  evidenceCount: z.number().int().positive().default(1)
+});
+
+export const RuntimeReviewResultSchema = z.object({
+  provider: z.string(),
+  model: z.string().optional(),
+  promptVersion: z.string(),
+  summary: z.object({
+    didWell: z.array(z.string()).default([]),
+    likelyWrong: z.array(z.string()).default([]),
+    overallAssessment: z.string().optional()
+  }).default({ didWell: [], likelyWrong: [] }),
+  findings: z.array(RuntimeReviewFindingSchema).default([]),
+  deterministicFeedback: z.array(RuntimeReviewFeedbackSchema).default([]),
+  confidence: z.number().min(0).max(1).optional(),
+  warnings: z.array(z.string()).default([])
+});
+
 export type BoundingBox = z.infer<typeof BoundingBoxSchema>;
 export type SourceCitation = z.infer<typeof SourceCitationSchema>;
 export type CandidateEntityType = z.infer<typeof CandidateEntityTypeSchema>;
 export type CandidatePayload = z.infer<typeof CandidatePayloadSchema>;
 export type StructuredExtractionRequest = z.infer<typeof StructuredExtractionRequestSchema>;
 export type StructuredExtractionResult = z.infer<typeof StructuredExtractionResultSchema>;
+export type RuntimeReviewFindingSeverity = z.infer<typeof RuntimeReviewFindingSeveritySchema>;
+export type RuntimeReviewFindingType = z.infer<typeof RuntimeReviewFindingTypeSchema>;
+export type RuntimeReviewDeterministicCandidate = z.infer<typeof RuntimeReviewDeterministicCandidateSchema>;
+export type RuntimeReviewRequest = z.infer<typeof RuntimeReviewRequestSchema>;
+export type RuntimeReviewFinding = z.infer<typeof RuntimeReviewFindingSchema>;
+export type RuntimeReviewFeedback = z.infer<typeof RuntimeReviewFeedbackSchema>;
+export type RuntimeReviewResult = z.infer<typeof RuntimeReviewResultSchema>;
