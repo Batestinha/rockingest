@@ -10,6 +10,7 @@ type SettingsFormValues = {
   openAiApiKey?: string;
   llmAssistMode: string;
   llmMaxPagesPerRun: number;
+  llmMaxTasksPerRun: number;
   llmMinDeterministicConfidence: number;
   llmRequestTimeoutSeconds: number;
   llmIncludeImages: boolean;
@@ -41,6 +42,7 @@ export function RuntimeSettings(): JSX.Element {
         openAiModel: data.effective.llm.openAiModel,
         llmAssistMode: data.effective.worker.llmAssistMode,
         llmMaxPagesPerRun: data.effective.worker.llmMaxPagesPerRun,
+        llmMaxTasksPerRun: data.effective.worker.llmMaxTasksPerRun,
         llmMinDeterministicConfidence: data.effective.worker.llmMinDeterministicConfidence,
         llmRequestTimeoutSeconds: data.effective.worker.llmRequestTimeoutSeconds,
         llmIncludeImages: data.effective.worker.llmIncludeImages,
@@ -75,6 +77,7 @@ export function RuntimeSettings(): JSX.Element {
       }
       await updateRuntimeSetting({ key: "worker.llmAssistMode", value: values.llmAssistMode });
       await updateRuntimeSetting({ key: "worker.llmMaxPagesPerRun", value: values.llmMaxPagesPerRun });
+      await updateRuntimeSetting({ key: "worker.llmMaxTasksPerRun", value: values.llmMaxTasksPerRun });
       await updateRuntimeSetting({
         key: "worker.llmMinDeterministicConfidence",
         value: values.llmMinDeterministicConfidence
@@ -133,6 +136,9 @@ export function RuntimeSettings(): JSX.Element {
               />
             </Form.Item>
             <Form.Item name="llmMaxPagesPerRun" label="Max pages" rules={[{ required: true }]}>
+              <InputNumber min={0} max={500} className="full-width" />
+            </Form.Item>
+            <Form.Item name="llmMaxTasksPerRun" label="Max tasks" rules={[{ required: true }]}>
               <InputNumber min={0} max={500} className="full-width" />
             </Form.Item>
             <Form.Item name="llmMinDeterministicConfidence" label="Min confidence" rules={[{ required: true }]}>

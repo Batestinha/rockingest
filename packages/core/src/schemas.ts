@@ -154,11 +154,19 @@ export const StructuredExtractionRequestSchema = z.object({
   schemaVersion: z.string().default("candidate-payload-v1")
 });
 
+export const StructuredExtractionSkippedCandidateSchema = z.object({
+  index: z.number().int().nonnegative(),
+  entityType: CandidateEntityTypeSchema.optional(),
+  reason: z.string().min(1),
+  raw: z.unknown().optional()
+});
+
 export const StructuredExtractionResultSchema = z.object({
   provider: z.string(),
   model: z.string().optional(),
   promptVersion: z.string(),
   candidates: z.array(CandidatePayloadSchema).default([]),
+  skippedCandidates: z.array(StructuredExtractionSkippedCandidateSchema).default([]),
   confidence: z.number().min(0).max(1).optional(),
   warnings: z.array(z.string()).default([])
 });
@@ -239,6 +247,7 @@ export type SourceCitation = z.infer<typeof SourceCitationSchema>;
 export type CandidateEntityType = z.infer<typeof CandidateEntityTypeSchema>;
 export type CandidatePayload = z.infer<typeof CandidatePayloadSchema>;
 export type StructuredExtractionRequest = z.infer<typeof StructuredExtractionRequestSchema>;
+export type StructuredExtractionSkippedCandidate = z.infer<typeof StructuredExtractionSkippedCandidateSchema>;
 export type StructuredExtractionResult = z.infer<typeof StructuredExtractionResultSchema>;
 export type RuntimeReviewFindingSeverity = z.infer<typeof RuntimeReviewFindingSeveritySchema>;
 export type RuntimeReviewFindingType = z.infer<typeof RuntimeReviewFindingTypeSchema>;

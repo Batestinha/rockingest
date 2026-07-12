@@ -16,6 +16,7 @@ export interface RuntimeSettings {
   worker: {
     llmAssistMode: LlmAssistMode;
     llmMaxPagesPerRun: number;
+    llmMaxTasksPerRun: number;
     llmMinDeterministicConfidence: number;
     llmRequestTimeoutSeconds: number;
     llmIncludeImages: boolean;
@@ -44,6 +45,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   worker: {
     llmAssistMode: "disabled",
     llmMaxPagesPerRun: 20,
+    llmMaxTasksPerRun: 12,
     llmMinDeterministicConfidence: 0.72,
     llmRequestTimeoutSeconds: 120,
     llmIncludeImages: true,
@@ -153,6 +155,11 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
         "worker.llmMaxPagesPerRun",
         DEFAULT_SETTINGS.worker.llmMaxPagesPerRun
       ))),
+      llmMaxTasksPerRun: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "worker.llmMaxTasksPerRun",
+        DEFAULT_SETTINGS.worker.llmMaxTasksPerRun
+      ))),
       llmMinDeterministicConfidence: Math.min(1, Math.max(0, settingNumber(
         values,
         "worker.llmMinDeterministicConfidence",
@@ -255,6 +262,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "llm.anthropic.apiKey": env.ANTHROPIC_API_KEY,
     "worker.llmAssistMode": env.LLM_ASSIST_MODE,
     "worker.llmMaxPagesPerRun": env.LLM_MAX_PAGES_PER_RUN,
+    "worker.llmMaxTasksPerRun": env.LLM_MAX_TASKS_PER_RUN,
     "worker.llmMinDeterministicConfidence": env.LLM_MIN_DETERMINISTIC_CONFIDENCE,
     "worker.llmRequestTimeoutSeconds": env.LLM_REQUEST_TIMEOUT_SECONDS,
     "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES
@@ -283,6 +291,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
   }
   for (const [envKey, settingKey, value, description] of [
     ["LLM_MAX_PAGES_PER_RUN", "worker.llmMaxPagesPerRun", resolved.worker.llmMaxPagesPerRun, "Maximum pages per ingestion run sent for LLM assistance."],
+    ["LLM_MAX_TASKS_PER_RUN", "worker.llmMaxTasksPerRun", resolved.worker.llmMaxTasksPerRun, "Maximum structured extraction tasks per ingestion run sent for LLM assistance."],
     ["LLM_MIN_DETERMINISTIC_CONFIDENCE", "worker.llmMinDeterministicConfidence", resolved.worker.llmMinDeterministicConfidence, "Minimum deterministic confidence before LLM triage is considered low-confidence."],
     ["LLM_REQUEST_TIMEOUT_SECONDS", "worker.llmRequestTimeoutSeconds", resolved.worker.llmRequestTimeoutSeconds, "Worker timeout for structured extraction requests."],
     ["LLM_INCLUDE_IMAGES", "worker.llmIncludeImages", resolved.worker.llmIncludeImages, "Whether worker LLM requests include page images when available."]

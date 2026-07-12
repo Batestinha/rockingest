@@ -64,6 +64,10 @@ def normalize_grade(raw: str, *, boulder: bool) -> str:
     return cleaned.upper() if boulder else cleaned.lower()
 
 
+def is_project_grade(raw: str) -> bool:
+    return bool(re.fullmatch(r"proj\.?", raw.strip(), re.IGNORECASE))
+
+
 def page_has_boulder_context(text: str) -> bool:
     lowered = text.lower()
     return any(keyword in lowered for keyword in ["bloco", "blocos", "boulder", "bloc", "cs ", "cs\n", "sit start", "assis"])
@@ -75,12 +79,13 @@ def make_route_candidate(
     *,
     entity_type: str,
     name: str,
-    grade: str,
+    grade: str | None,
     source_text: str,
     confidence: float,
     length: float | None = None,
     length_raw: str | None = None,
     protection: str | None = None,
+    source_label: str | None = None,
 ) -> dict[str, Any] | None:
     name = name.strip(" -:;")
     if not name or len(name) > 120 or not has_letters(name):
@@ -94,9 +99,14 @@ def make_route_candidate(
     payload: dict[str, Any] = {
         "entityType": entity_type,
         "name": field(job, page, name, source_text, confidence),
-        "grade": field(job, page, normalize_grade(grade, boulder=is_boulder), source_text, 0.82, raw=grade),
         "gradeSystem": "font_boulder" if is_boulder else "french_sport",
     }
+    if grade and not is_project_grade(grade):
+        payload["grade"] = field(job, page, normalize_grade(grade, boulder=is_boulder), source_text, 0.82, raw=grade)
+    elif grade and is_project_grade(grade):
+        payload["description"] = field(job, page, "Project listed without a completed grade.", source_text, 0.62, raw=grade)
+    if source_label:
+        payload["sourceLabel"] = field(job, page, source_label, source_text, 0.8)
     if length is not None:
         payload["lengthMeters"] = field(job, page, length, source_text, 0.65, raw=length_raw)
     if protection:
@@ -154,6 +164,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         re.IGNORECASE,
     )
     if table_match and not re.search(r"\b(?:class|descri|cotação|cotacao|grau|prote)\b", cleaned, re.IGNORECASE):
+        route_number = table_match.groupdict().get("number")
         name = table_match.group("name").strip(" -:;")
         grade = table_match.group("grade")
         tail = table_match.groupdict().get("tail") or ""
@@ -164,6 +175,9 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         protection_count = protection_count_match.group("count") if protection_count_match else None
         sit_start = bool(table_match.groupdict().get("sit"))
         is_boulder = boulder_context or sit_start
+        source_label = route_number
+        if route_number and is_boulder and not has_letters(name) and re.fullmatch(r"[\s?*./$%\"'_-]+", name):
+            name = f"Unnamed boulder {route_number}"
         if not has_leading_number and not is_boulder and re.fullmatch(r"[1-9]\+?", grade):
             return None
         if re.fullmatch(r"(?:VIII|VII|VI|IV|V)", grade, re.IGNORECASE) and not is_boulder:
@@ -185,6 +199,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
             length=length,
             length_raw=length_match.group("length") if length_match else None,
             protection=protection,
+            source_label=source_label,
         )
 
     sport_match = re.search(

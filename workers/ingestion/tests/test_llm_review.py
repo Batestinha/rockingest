@@ -49,6 +49,51 @@ class RuntimeReviewTriageTest(unittest.TestCase):
 
         self.assertIsNone(decision)
 
+    def test_selective_review_picks_reversed_text_with_image(self) -> None:
+        page = PageArtifact(
+            page_number=1,
+            width=None,
+            height=None,
+            image_storage_path="/tmp/page.png",
+            text_content="SOCOLB AD AIAB\nEMO N UARG\n1 anakaS uarG",
+            artifact={"confidence": 0.95},
+        )
+
+        decision = triage_page_for_runtime_review(
+            page,
+            [],
+            mode="selective",
+            min_candidate_confidence=0.82,
+            include_images=True,
+        )
+
+        self.assertIsNotNone(decision)
+        assert decision is not None
+        self.assertIn("page text appears reversed or rotated; rendered image should drive extraction", decision.reasons)
+        self.assertTrue(decision.include_image)
+
+    def test_selective_review_picks_visual_table_without_routes(self) -> None:
+        page = PageArtifact(
+            page_number=1,
+            width=None,
+            height=None,
+            image_storage_path="/tmp/page.png",
+            text_content="Nome Grau Class. Descricao\n1 Evasao\n2 Prisao\n3 Liberdade",
+            artifact={"confidence": 0.95},
+        )
+
+        decision = triage_page_for_runtime_review(
+            page,
+            [],
+            mode="selective",
+            min_candidate_confidence=0.82,
+            include_images=True,
+        )
+
+        self.assertIsNotNone(decision)
+        assert decision is not None
+        self.assertIn("visual table or topo-like page produced no deterministic route candidates", decision.reasons)
+
     def test_filter_runtime_review_result_by_minimum_severity(self) -> None:
         result = {
             "findings": [

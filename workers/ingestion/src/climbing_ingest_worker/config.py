@@ -26,6 +26,7 @@ class WorkerConfig(BaseSettings):
 class WorkerRuntimeSettings:
     llm_assist_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
     llm_max_pages_per_run: int = 20
+    llm_max_tasks_per_run: int = 12
     llm_min_deterministic_confidence: float = 0.72
     llm_request_timeout_seconds: float = 120.0
     llm_include_images: bool = True
@@ -53,6 +54,7 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
     return WorkerRuntimeSettings(
         llm_assist_mode=mode or "disabled",
         llm_max_pages_per_run=max(0, int(_number(settings.get("worker.llmMaxPagesPerRun"), 20))),
+        llm_max_tasks_per_run=max(0, int(_number(settings.get("worker.llmMaxTasksPerRun"), 12))),
         llm_min_deterministic_confidence=min(
             1,
             max(0, _number(settings.get("worker.llmMinDeterministicConfidence"), 0.72)),

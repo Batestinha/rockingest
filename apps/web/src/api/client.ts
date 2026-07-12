@@ -112,6 +112,7 @@ export interface RuntimeSettingsResponse {
     worker: {
       llmAssistMode: string;
       llmMaxPagesPerRun: number;
+      llmMaxTasksPerRun: number;
       llmMinDeterministicConfidence: number;
       llmRequestTimeoutSeconds: number;
       llmIncludeImages: boolean;

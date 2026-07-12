@@ -149,10 +149,22 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertNotIn("sport_route", route_types)
         self.assertNotIn("boulder_problem", route_types)
 
-    def test_rejects_malformed_route_rows_as_notes(self) -> None:
+    def test_extracts_unknown_name_boulder_rows_as_reviewable_candidates(self) -> None:
         candidates = extract_candidates(self.job, self.page("6 ?? CS 6c **** CS nas regletes e seguir em frente ate aresta."))
 
-        self.assertEqual(candidates, [])
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["entity_type"], "boulder_problem")
+        self.assertEqual(candidates[0]["display_name"], "Unnamed boulder 6")
+        self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "6")
+
+    def test_preserves_project_status_without_normalizing_it_as_grade(self) -> None:
+        candidates = extract_candidates(self.job, self.page("SECTOR 1: BIKINI\n14 Projecto Duro CS Proj. ****"))
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        self.assertEqual(len(boulders), 1)
+        self.assertEqual(boulders[0]["display_name"], "Projecto Duro")
+        self.assertNotIn("grade", boulders[0]["raw_payload"])
+        self.assertIn("Project listed without a completed grade", boulders[0]["raw_payload"]["description"]["value"])
 
 
 if __name__ == "__main__":

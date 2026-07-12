@@ -1,4 +1,5 @@
 import {
+  CandidatePayloadSchema,
   CandidateEntityTypeSchema,
   StructuredExtractionRequestSchema,
   StructuredExtractionResultSchema,
@@ -269,6 +270,84 @@ function extractResponseText(response: unknown): string | null {
   return null;
 }
 
+function stringWarnings(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function numericConfidence(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
+}
+
+function issueSummary(error: { issues: Array<{ path: Array<string | number>; message: string }> }): string {
+  return error.issues
+    .map((issue) => `${issue.path.length ? issue.path.join(".") : "candidate"}: ${issue.message}`)
+    .join("; ");
+}
+
+function candidateEntityType(candidate: unknown): string | undefined {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    return undefined;
+  }
+  const entityType = (candidate as Record<string, unknown>).entityType;
+  return typeof entityType === "string" ? entityType : undefined;
+}
+
+export function salvageStructuredExtractionResult(input: {
+  provider: string;
+  model?: string;
+  promptVersion: string;
+  parsed: unknown;
+}): StructuredExtractionResult {
+  if (!input.parsed || typeof input.parsed !== "object" || Array.isArray(input.parsed)) {
+    throw new Error("OpenAI extraction response was not a JSON object.");
+  }
+
+  const parsed = input.parsed as Record<string, unknown>;
+  const warnings = stringWarnings(parsed.warnings);
+  const rawCandidates = parsed.candidates;
+  const candidates = [];
+  const skippedCandidates = [];
+
+  if (!Array.isArray(rawCandidates)) {
+    warnings.push("LLM response did not include a candidates array; no candidates were imported.");
+  } else {
+    for (const [index, candidate] of rawCandidates.entries()) {
+      const candidateResult = CandidatePayloadSchema.safeParse(candidate);
+      if (candidateResult.success) {
+        candidates.push(candidateResult.data);
+        continue;
+      }
+
+      const entityType = candidateEntityType(candidate);
+      skippedCandidates.push({
+        index,
+        ...(CandidateEntityTypeSchema.safeParse(entityType).success ? { entityType } : {}),
+        reason: issueSummary(candidateResult.error),
+        raw: candidate
+      });
+    }
+  }
+
+  if (skippedCandidates.length) {
+    warnings.push(
+      `Skipped ${skippedCandidates.length} invalid LLM candidate${skippedCandidates.length === 1 ? "" : "s"}; valid candidates were preserved.`
+    );
+  }
+
+  return StructuredExtractionResultSchema.parse({
+    provider: input.provider,
+    ...(input.model ? { model: input.model } : {}),
+    promptVersion: input.promptVersion,
+    candidates,
+    skippedCandidates,
+    ...(numericConfidence(parsed.confidence) !== undefined ? { confidence: numericConfidence(parsed.confidence) } : {}),
+    warnings
+  });
+}
+
 export class OpenAiStructuredExtractor implements StructuredExtractor {
   constructor(
     private readonly apiKey: string,
@@ -339,15 +418,11 @@ export class OpenAiStructuredExtractor implements StructuredExtractor {
     }
 
     const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("OpenAI extraction response was not a JSON object.");
-    }
-
-    return StructuredExtractionResultSchema.parse({
+    return salvageStructuredExtractionResult({
       provider: "openai",
       model: this.model,
       promptVersion: promptVersionForTask(parsedRequest.task),
-      ...(parsed as Record<string, unknown>)
+      parsed
     });
   }
 }

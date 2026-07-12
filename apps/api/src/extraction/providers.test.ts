@@ -3,7 +3,12 @@ import { describe, it } from "node:test";
 
 process.env.DATABASE_URL ??= "postgres://climbing:climbing@localhost:5432/climbing_guide_ingest";
 
-const { DisabledStructuredExtractor, ProviderNotConfiguredExtractor, createStructuredExtractor } = await import("./providers.js");
+const {
+  DisabledStructuredExtractor,
+  ProviderNotConfiguredExtractor,
+  createStructuredExtractor,
+  salvageStructuredExtractionResult
+} = await import("./providers.js");
 const {
   DisabledRuntimeReviewer,
   ProviderNotConfiguredRuntimeReviewer,
@@ -62,6 +67,41 @@ describe("structured extraction providers", () => {
     });
 
     assert.ok(extractor instanceof ProviderNotConfiguredExtractor);
+  });
+
+  it("salvages valid candidates when one LLM candidate is schema-invalid", () => {
+    const result = salvageStructuredExtractionResult({
+      provider: "openai",
+      model: "gpt-test",
+      promptVersion: "test-v1",
+      parsed: {
+        confidence: 0.88,
+        warnings: ["OCR is noisy"],
+        candidates: [
+          {
+            entityType: "sport_route",
+            grade: { value: "6b+" }
+          },
+          {
+            entityType: "access_note",
+            status: { value: "restricted" },
+            note: { value: "Access is restricted during nesting season." }
+          }
+        ]
+      }
+    });
+
+    assert.equal(result.candidates.length, 1);
+    const candidate = result.candidates[0];
+    assert.ok(candidate);
+    assert.equal(candidate.entityType, "access_note");
+    assert.equal(result.skippedCandidates.length, 1);
+    const skippedCandidate = result.skippedCandidates[0];
+    assert.ok(skippedCandidate);
+    assert.equal(skippedCandidate.index, 0);
+    assert.equal(skippedCandidate.entityType, "sport_route");
+    assert.match(skippedCandidate.reason, /name/);
+    assert.match(result.warnings.join("\n"), /Skipped 1 invalid LLM candidate/);
   });
 });
 

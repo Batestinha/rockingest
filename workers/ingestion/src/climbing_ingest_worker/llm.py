@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
@@ -22,11 +23,11 @@ LlmAssistMode = Literal["disabled", "selective", "all_pages"]
 LlmReviewMode = Literal["disabled", "selective", "all_pages"]
 
 TASK_ORDER: tuple[StructuredTask, ...] = (
-    "classify_page_regions",
     "extract_route_candidates",
+    "match_topo_labels",
     "extract_access_and_hazards",
     "extract_approach_and_parking",
-    "match_topo_labels",
+    "classify_page_regions",
 )
 CANDIDATE_ENTITY_TYPES = {
     "area",
@@ -66,6 +67,22 @@ PARKING_RE = re.compile(
     re.IGNORECASE,
 )
 TOPO_RE = re.compile(r"\b(?:topo|croqui|sketch|line|route labels?|vias?)\b", re.IGNORECASE)
+TABLE_HEADER_TERMS = ("nome", "grau", "cotacao", "proteccao", "protecao", "class", "descri", "sector", "setor")
+REVERSED_COMMON_TERMS = (
+    "blocos",
+    "bloco",
+    "sector",
+    "setor",
+    "nome",
+    "grau",
+    "acesso",
+    "croqui",
+    "vias",
+    "descri",
+    "class",
+    "praia",
+    "cavalo",
+)
 
 
 @dataclass(frozen=True)
@@ -171,6 +188,23 @@ def _candidate_confidence(candidate: dict[str, Any]) -> float | None:
     return _numeric(candidate.get("confidence"))
 
 
+def _search_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    ascii_text = "".join(character for character in normalized if not unicodedata.combining(character))
+    return ascii_text.lower()
+
+
+def _table_header_hit_count(text: str) -> int:
+    searchable = _search_text(text)
+    return sum(1 for term in TABLE_HEADER_TERMS if re.search(rf"\b{re.escape(term)}\b", searchable))
+
+
+def _has_reversed_common_terms(text: str) -> bool:
+    searchable = _search_text(text)
+    hits = sum(1 for term in REVERSED_COMMON_TERMS if term[::-1] in searchable)
+    return hits >= 2
+
+
 def _add_decision(
     decisions: dict[StructuredTask, list[str]],
     task: StructuredTask,
@@ -208,6 +242,11 @@ def triage_page_for_llm(
     )
     line_count = len([line for line in text.splitlines() if line.strip()])
     numbered_label_count = len(NUMBERED_LABEL_RE.findall(text))
+    reversed_text = has_image and _has_reversed_common_terms(text)
+    table_header_hits = _table_header_hit_count(text)
+    visual_table_without_routes = has_image and not route_candidate_count and (
+        table_header_hits >= 2 or numbered_label_count >= 8
+    )
 
     decisions: dict[StructuredTask, list[str]] = {}
 
@@ -226,6 +265,17 @@ def triage_page_for_llm(
 
     if low_candidate_count:
         _add_decision(decisions, "extract_route_candidates", "deterministic extraction produced low-confidence route candidates")
+
+    if reversed_text:
+        _add_decision(decisions, "classify_page_regions", "page text appears reversed or rotated; use rendered page image")
+        _add_decision(decisions, "extract_route_candidates", "page text appears reversed or rotated; use rendered page image")
+        _add_decision(decisions, "match_topo_labels", "page text appears reversed or rotated; use rendered page image")
+
+    if visual_table_without_routes:
+        reason = "visual table or topo-like page produced no deterministic route candidates"
+        _add_decision(decisions, "classify_page_regions", reason)
+        _add_decision(decisions, "extract_route_candidates", reason)
+        _add_decision(decisions, "match_topo_labels", reason)
 
     if ACCESS_RE.search(text) or HAZARD_RE.search(text):
         _add_decision(decisions, "extract_access_and_hazards", "page contains access or hazard language")
@@ -271,6 +321,12 @@ def triage_page_for_runtime_review(
     )
     line_count = len([line for line in text.splitlines() if line.strip()])
     warnings = page.artifact.get("warnings") if isinstance(page.artifact, dict) else None
+    numbered_label_count = len(NUMBERED_LABEL_RE.findall(text))
+    reversed_text = has_image and _has_reversed_common_terms(text)
+    table_header_hits = _table_header_hit_count(text)
+    visual_table_without_routes = has_image and not route_candidate_count and (
+        table_header_hits >= 2 or numbered_label_count >= 8
+    )
 
     reasons: list[str] = []
     if mode == "all_pages":
@@ -288,6 +344,10 @@ def triage_page_for_runtime_review(
         reasons.append("source page has dense text but no deterministic candidates")
     if isinstance(warnings, list) and warnings:
         reasons.append("page parser emitted warnings")
+    if reversed_text:
+        reasons.append("page text appears reversed or rotated; rendered image should drive extraction")
+    if visual_table_without_routes:
+        reasons.append("visual table or topo-like page produced no deterministic route candidates")
 
     if not reasons:
         return None

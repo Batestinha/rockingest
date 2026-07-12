@@ -43,6 +43,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         else None
     )
     llm_pages_used = 0
+    llm_tasks_used = 0
     llm_review_pages_used = 0
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
@@ -187,6 +188,8 @@ def process_job(db: Database, job: IngestionJob) -> None:
             include_images=runtime_settings.llm_include_images,
         )
         if runtime_settings.llm_assist_mode != "disabled":
+            llm_page_budget_reached = bool(triage_decisions) and llm_pages_used >= runtime_settings.llm_max_pages_per_run
+            llm_task_budget_reached = bool(triage_decisions) and llm_tasks_used >= runtime_settings.llm_max_tasks_per_run
             db.write_extraction_artifact(
                 job=job,
                 source_page_id=page_id,
@@ -206,9 +209,12 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     "deterministicCandidateCount": len(deterministic_candidates),
                     "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
                     "pageConfidence": artifact.artifact.get("confidence") if isinstance(artifact.artifact, dict) else None,
-                    "skipped": bool(triage_decisions) and llm_pages_used >= runtime_settings.llm_max_pages_per_run,
+                    "taskBudgetRemaining": max(0, runtime_settings.llm_max_tasks_per_run - llm_tasks_used),
+                    "skipped": llm_page_budget_reached or llm_task_budget_reached,
                     "skipReason": "LLM_MAX_PAGES_PER_RUN reached"
-                    if triage_decisions and llm_pages_used >= runtime_settings.llm_max_pages_per_run
+                    if llm_page_budget_reached
+                    else "worker.llmMaxTasksPerRun reached"
+                    if llm_task_budget_reached
                     else None,
                 },
             )
@@ -219,8 +225,27 @@ def process_job(db: Database, job: IngestionJob) -> None:
         if llm_pages_used >= runtime_settings.llm_max_pages_per_run:
             continue
 
+        if llm_tasks_used >= runtime_settings.llm_max_tasks_per_run:
+            continue
+
         llm_pages_used += 1
         for decision in triage_decisions:
+            if llm_tasks_used >= runtime_settings.llm_max_tasks_per_run:
+                db.write_extraction_artifact(
+                    job=job,
+                    source_page_id=page_id,
+                    artifact_type="llm_page_extraction_skipped",
+                    extractor_name="worker-llm-task-budget",
+                    extractor_version="0.1.0",
+                    payload={
+                        "task": decision.task,
+                        "reasons": list(decision.reasons),
+                        "skipReason": "worker.llmMaxTasksPerRun reached",
+                        "llmMaxTasksPerRun": runtime_settings.llm_max_tasks_per_run,
+                    },
+                )
+                continue
+
             request = build_structured_extraction_request(
                 job=job,
                 page_id=page_id,
@@ -230,6 +255,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 reasons=decision.reasons,
                 include_image=decision.include_image,
             )
+            llm_tasks_used += 1
             try:
                 result = llm_client.extract(request)
             except Exception as error:
@@ -250,6 +276,19 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
             inserted_candidate_ids: list[str] = []
             skipped_candidates: list[dict[str, str | None]] = []
+            for skipped in result.get("skippedCandidates", []):
+                if not isinstance(skipped, dict):
+                    continue
+                reason = skipped.get("reason")
+                index = skipped.get("index")
+                skipped_candidates.append(
+                    {
+                        "reason": f"api skipped invalid candidate {index}: {reason}"
+                        if isinstance(reason, str)
+                        else "api skipped invalid candidate",
+                        "fingerprint": None,
+                    }
+                )
             for candidate_payload in result.get("candidates", []):
                 if not isinstance(candidate_payload, dict):
                     skipped_candidates.append({"reason": "candidate payload was not an object", "fingerprint": None})

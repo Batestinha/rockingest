@@ -53,6 +53,35 @@ class LlmAssistTest(unittest.TestCase):
 
         self.assertEqual([decision.task for decision in decisions], ["extract_route_candidates"])
 
+    def test_selects_image_tasks_for_reversed_pdf_text(self) -> None:
+        decisions = triage_page_for_llm(
+            self.page("SOCOLB AD AIAB\nEMO N UARG\n1 anakaS uarG", image_storage_path="/tmp/page.png"),
+            [],
+            mode="selective",
+            min_deterministic_confidence=0.72,
+            include_images=True,
+        )
+
+        tasks = [decision.task for decision in decisions]
+        self.assertIn("classify_page_regions", tasks)
+        self.assertIn("extract_route_candidates", tasks)
+        self.assertIn("match_topo_labels", tasks)
+        self.assertTrue(all(decision.include_image for decision in decisions))
+
+    def test_selects_route_task_for_visual_table_without_deterministic_routes(self) -> None:
+        decisions = triage_page_for_llm(
+            self.page("Nome Grau Class. Descricao\n1 Evasao\n2 Prisao\n3 Liberdade", image_storage_path="/tmp/page.png"),
+            [],
+            mode="selective",
+            min_deterministic_confidence=0.72,
+            include_images=True,
+        )
+
+        tasks = [decision.task for decision in decisions]
+        self.assertIn("classify_page_regions", tasks)
+        self.assertIn("extract_route_candidates", tasks)
+        self.assertIn("match_topo_labels", tasks)
+
     def test_selects_access_hazard_and_approach_tasks(self) -> None:
         decisions = triage_page_for_llm(
             self.page("Access is restricted during nesting season.\nApproach from the parking on the red trail."),

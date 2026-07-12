@@ -48,6 +48,7 @@ class WorkerConfigTest(unittest.TestCase):
     def test_runtime_settings_apply_numeric_limits(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmMaxPagesPerRun": "8",
+            "worker.llmMaxTasksPerRun": "12",
             "worker.llmMinDeterministicConfidence": "2",
             "worker.llmRequestTimeoutSeconds": "0",
             "worker.llmIncludeImages": "false",
@@ -58,6 +59,7 @@ class WorkerConfigTest(unittest.TestCase):
         })
 
         self.assertEqual(settings.llm_max_pages_per_run, 8)
+        self.assertEqual(settings.llm_max_tasks_per_run, 12)
         self.assertEqual(settings.llm_min_deterministic_confidence, 1)
         self.assertEqual(settings.llm_request_timeout_seconds, 1)
         self.assertFalse(settings.llm_include_images)

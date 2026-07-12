@@ -39,13 +39,15 @@ describe("runtime settings", () => {
       LLM_PROVIDER: "disabled",
       LLM_ASSIST_MODE: "disabled",
       OPENAI_API_KEY: "sk-test",
-      LLM_MAX_PAGES_PER_RUN: "8"
+      LLM_MAX_PAGES_PER_RUN: "8",
+      LLM_MAX_TASKS_PER_RUN: "12"
     });
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
 
     assert.equal(values["llm.provider"], "openai");
     assert.equal(values["worker.llmAssistMode"], "selective");
     assert.equal(values["worker.llmMaxPagesPerRun"], 8);
+    assert.equal(values["worker.llmMaxTasksPerRun"], 12);
     assert.equal(entries.find((entry) => entry.key === "llm.openai.apiKey")?.sensitivity, "secret");
   });
 });
