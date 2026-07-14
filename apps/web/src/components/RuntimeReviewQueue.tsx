@@ -1,7 +1,7 @@
-import { Alert, Button, Card, Empty, Image, List, Select, Space, Tag, Typography, message } from "antd";
-import { Check, RefreshCw, ThumbsUp, Wrench, X } from "lucide-react";
+import { Alert, Button, Card, Empty, Image, Input, List, Select, Space, Tag, Typography, message } from "antd";
+import { Check, RefreshCw, Search, ThumbsUp, Wrench, X } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   acceptRuntimeReviewFinding,
   apiUrl,
@@ -61,6 +61,26 @@ function summaryItems(value: string[] | undefined): JSX.Element | null {
       ))}
     </Space>
   );
+}
+
+function reviewSearchText(review: RuntimeReviewListItem): string {
+  return [
+    review.id,
+    review.status,
+    review.provider,
+    review.model,
+    review.promptVersion,
+    review.deterministicParserVersion,
+    review.sourceDocument.originalFilename,
+    review.sourceDocument.id,
+    review.sourcePage?.pageNumber,
+    review.summary.overallAssessment,
+    ...(review.summary.didWell ?? []),
+    ...(review.summary.likelyWrong ?? [])
+  ]
+    .filter((value) => value !== undefined && value !== null)
+    .join(" ")
+    .toLowerCase();
 }
 
 function JsonBlock(props: { value: unknown }): JSX.Element | null {
@@ -272,6 +292,7 @@ function RuntimeReviewDetailPanel(props: {
 
 export function RuntimeReviewQueue(): JSX.Element {
   const [status, setStatus] = useState("pending");
+  const [query, setQuery] = useState("");
   const [reviews, setReviews] = useState<RuntimeReviewListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<RuntimeReviewDetail | null>(null);
@@ -319,11 +340,28 @@ export function RuntimeReviewQueue(): JSX.Element {
     void refreshDetail();
   }, [refreshDetail]);
 
+  const filteredReviews = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return reviews;
+    }
+    return reviews.filter((review) => reviewSearchText(review).includes(needle));
+  }, [query, reviews]);
+
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card size="small">
         <Space wrap>
           <Select value={status} options={statusOptions} onChange={setStatus} className="filter-select" />
+          <Input
+            aria-label="Search runtime reviews"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search reviews"
+            prefix={<Search size={16} />}
+            allowClear
+            className="search-input"
+          />
           <Button icon={<RefreshCw size={16} />} onClick={() => void refreshAll()} loading={loading || detailLoading}>
             Refresh
           </Button>
@@ -332,12 +370,12 @@ export function RuntimeReviewQueue(): JSX.Element {
 
       <div className="runtime-review-grid">
         <div>
-          {reviews.length === 0 ? (
-            <Empty description="No runtime reviews match the current filter" />
+          {filteredReviews.length === 0 ? (
+            <Empty description={reviews.length ? "No runtime reviews match the current search" : "No runtime reviews match the current filter"} />
           ) : (
             <List
               loading={loading}
-              dataSource={reviews}
+              dataSource={filteredReviews}
               renderItem={(review) => (
                 <List.Item>
                   <button

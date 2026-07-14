@@ -1,7 +1,7 @@
-import { Alert, Button, Card, Empty, Image, Input, List, Select, Space, Tag, Typography, message } from "antd";
-import { Check, HelpCircle, RefreshCw, Save, WandSparkles, X } from "lucide-react";
+import { Alert, Button, Card, Empty, Image, Input, InputNumber, List, Select, Space, Switch, Tag, Typography, message } from "antd";
+import { Check, HelpCircle, Pencil, RefreshCw, Search, WandSparkles, X } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   apiUrl,
   type CandidateEntity,
@@ -14,6 +14,17 @@ import {
 const { Text } = Typography;
 const { TextArea } = Input;
 
+type PayloadRecord = Record<string, unknown>;
+type FieldKind = "text" | "textarea" | "number" | "select" | "switch";
+
+interface FieldConfig {
+  key: string;
+  label: string;
+  kind: FieldKind;
+  required?: boolean;
+  options?: Array<{ label: string; value: string }>;
+}
+
 const stateOptions = [
   { label: "Pending", value: "pending" },
   { label: "Needs context", value: "needs_more_context" },
@@ -25,14 +36,22 @@ const stateOptions = [
 
 const typeOptions = [
   { label: "All types", value: "all" },
+  { label: "Areas", value: "area" },
+  { label: "Crags", value: "crag" },
+  { label: "Sectors", value: "sector" },
+  { label: "Walls", value: "wall" },
   { label: "Sport routes", value: "sport_route" },
   { label: "Boulders", value: "boulder_problem" },
   { label: "Multipitch", value: "multipitch_route" },
+  { label: "Pitches", value: "pitch" },
   { label: "Approaches", value: "approach" },
   { label: "Parking", value: "parking" },
   { label: "Access", value: "access_note" },
-  { label: "Hazards", value: "hazard_note" }
+  { label: "Hazards", value: "hazard_note" },
+  { label: "Topo images", value: "topo_image" }
 ];
+
+const candidateTypeOptions = typeOptions.filter((option) => option.value !== "all");
 
 const sourceOptions = [
   { label: "All sources", value: "all" },
@@ -41,7 +60,216 @@ const sourceOptions = [
   { label: "Unknown", value: "unknown" }
 ];
 
+const accessStatusOptions = [
+  { label: "Open", value: "open" },
+  { label: "Restricted", value: "restricted" },
+  { label: "Seasonal", value: "seasonal" },
+  { label: "Banned", value: "banned" },
+  { label: "Unknown", value: "unknown" }
+];
+
+const severityOptions = [
+  { label: "Low", value: "low" },
+  { label: "Medium", value: "medium" },
+  { label: "High", value: "high" },
+  { label: "Unknown", value: "unknown" }
+];
+
+const routeFields: FieldConfig[] = [
+  { key: "name", label: "Name", kind: "text", required: true },
+  { key: "grade", label: "Grade", kind: "text" },
+  { key: "lengthMeters", label: "Length (m)", kind: "number" },
+  { key: "protection", label: "Protection", kind: "text" },
+  { key: "description", label: "Description", kind: "textarea" },
+  { key: "firstAscent", label: "First ascent", kind: "text" },
+  { key: "sourceLabel", label: "Source label", kind: "text" }
+];
+
+const pitchFields: FieldConfig[] = [
+  { key: "pitchNumber", label: "Pitch number", kind: "number", required: true },
+  { key: "name", label: "Name", kind: "text" },
+  { key: "grade", label: "Grade", kind: "text" },
+  { key: "lengthMeters", label: "Length (m)", kind: "number" },
+  { key: "protection", label: "Protection", kind: "text" },
+  { key: "description", label: "Description", kind: "textarea" }
+];
+
+const payloadFieldConfig: Record<string, FieldConfig[]> = {
+  area: [
+    { key: "name", label: "Name", kind: "text", required: true },
+    { key: "parentName", label: "Parent area", kind: "text" },
+    { key: "notes", label: "Notes", kind: "textarea" }
+  ],
+  crag: [
+    { key: "name", label: "Name", kind: "text", required: true },
+    { key: "areaName", label: "Area", kind: "text" },
+    { key: "aspect", label: "Aspect", kind: "text" },
+    { key: "notes", label: "Notes", kind: "textarea" }
+  ],
+  sector: [
+    { key: "name", label: "Name", kind: "text", required: true },
+    { key: "cragName", label: "Crag", kind: "text" },
+    { key: "notes", label: "Notes", kind: "textarea" }
+  ],
+  wall: [
+    { key: "name", label: "Name", kind: "text", required: true },
+    { key: "sectorName", label: "Sector", kind: "text" },
+    { key: "aspect", label: "Aspect", kind: "text" },
+    { key: "notes", label: "Notes", kind: "textarea" }
+  ],
+  sport_route: routeFields,
+  boulder_problem: [
+    ...routeFields,
+    { key: "sitStart", label: "Sit start", kind: "switch" }
+  ],
+  multipitch_route: routeFields,
+  pitch: [
+    { key: "routeName", label: "Route", kind: "text" },
+    ...pitchFields
+  ],
+  approach: [
+    { key: "targetName", label: "Target", kind: "text" },
+    { key: "description", label: "Description", kind: "textarea", required: true },
+    { key: "estimatedMinutes", label: "Estimated minutes", kind: "number" }
+  ],
+  parking: [
+    { key: "name", label: "Name", kind: "text" },
+    { key: "description", label: "Description", kind: "textarea" },
+    { key: "latitude", label: "Latitude", kind: "number" },
+    { key: "longitude", label: "Longitude", kind: "number" }
+  ],
+  access_note: [
+    { key: "targetName", label: "Target", kind: "text" },
+    { key: "status", label: "Status", kind: "select", required: true, options: accessStatusOptions },
+    { key: "note", label: "Note", kind: "textarea", required: true }
+  ],
+  hazard_note: [
+    { key: "targetName", label: "Target", kind: "text" },
+    { key: "severity", label: "Severity", kind: "select", required: true, options: severityOptions },
+    { key: "note", label: "Note", kind: "textarea", required: true }
+  ],
+  topo_image: [
+    { key: "title", label: "Title", kind: "text" },
+    { key: "sourceAssetId", label: "Source asset ID", kind: "text" }
+  ]
+};
+
 type ReviewDecision = "approved" | "edited" | "rejected" | "needs_more_context";
+
+function isRecord(value: unknown): value is PayloadRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function fieldRecord(record: PayloadRecord, key: string): PayloadRecord | null {
+  const value = record[key];
+  return isRecord(value) ? value : null;
+}
+
+function fieldValue(record: PayloadRecord, key: string): unknown {
+  const extracted = fieldRecord(record, key);
+  return extracted && "value" in extracted ? extracted.value : record[key];
+}
+
+function fieldAsString(record: PayloadRecord, key: string): string {
+  const value = fieldValue(record, key);
+  return typeof value === "string" ? value : "";
+}
+
+function fieldAsNumber(record: PayloadRecord, key: string): number | null {
+  const value = fieldValue(record, key);
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function fieldAsBoolean(record: PayloadRecord, key: string): boolean {
+  return fieldValue(record, key) === true;
+}
+
+function updateExtractedField(record: PayloadRecord, key: string, value: unknown, required = false): PayloadRecord {
+  const next = { ...record };
+  const empty = value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+  if (empty && !required) {
+    delete next[key];
+    return next;
+  }
+
+  const existing = fieldRecord(record, key);
+  next[key] = existing ? { ...existing, value } : { value };
+  return next;
+}
+
+function normalizePayload(rawPayload: unknown, fallbackType: string): PayloadRecord {
+  const payload = isRecord(rawPayload) ? { ...rawPayload } : {};
+  const entityType = typeof payload.entityType === "string" ? payload.entityType : fallbackType;
+  payload.entityType = entityType;
+
+  if (entityType === "sport_route" || entityType === "multipitch_route") {
+    payload.gradeSystem = "french_sport";
+  }
+  if (entityType === "boulder_problem") {
+    payload.gradeSystem = "font_boulder";
+  }
+  if (entityType === "multipitch_route" && !Array.isArray(payload.pitches)) {
+    payload.pitches = [];
+  }
+  if (entityType === "topo_image" && !Array.isArray(payload.routeLabels)) {
+    payload.routeLabels = [];
+  }
+
+  return payload;
+}
+
+function setEntityType(payload: PayloadRecord, entityType: string): PayloadRecord {
+  return normalizePayload({ ...payload, entityType }, entityType);
+}
+
+function routeLabelValues(payload: PayloadRecord): string[] {
+  const labels = payload.routeLabels;
+  if (!Array.isArray(labels)) {
+    return [];
+  }
+  return labels
+    .map((label) => {
+      if (typeof label === "string") {
+        return label;
+      }
+      return isRecord(label) && typeof label.value === "string" ? label.value : "";
+    })
+    .filter((label) => label.trim().length > 0);
+}
+
+function updateRouteLabels(payload: PayloadRecord, value: string): PayloadRecord {
+  const labels = value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => ({ value: line }));
+  return { ...payload, routeLabels: labels };
+}
+
+function pitchRows(payload: PayloadRecord): PayloadRecord[] {
+  return Array.isArray(payload.pitches) ? payload.pitches.filter(isRecord) : [];
+}
+
+function updatePitch(payload: PayloadRecord, index: number, key: string, value: unknown, required = false): PayloadRecord {
+  const pitches = pitchRows(payload);
+  const current = pitches[index] ?? {};
+  const nextPitch = updateExtractedField(current, key, value, required);
+  const nextPitches = [...pitches];
+  nextPitches[index] = nextPitch;
+  return { ...payload, pitches: nextPitches };
+}
+
+function addPitch(payload: PayloadRecord): PayloadRecord {
+  const pitches = pitchRows(payload);
+  return {
+    ...payload,
+    pitches: [...pitches, { pitchNumber: { value: pitches.length + 1 } }]
+  };
+}
+
+function removePitch(payload: PayloadRecord, index: number): PayloadRecord {
+  return { ...payload, pitches: pitchRows(payload).filter((_, itemIndex) => itemIndex !== index) };
+}
 
 function confidenceColor(confidence?: number | null): string {
   if (confidence == null) {
@@ -57,13 +285,12 @@ function confidenceColor(confidence?: number | null): string {
 }
 
 function citationPreview(citation: unknown, index: number): JSX.Element | null {
-  if (!citation || typeof citation !== "object") {
+  if (!isRecord(citation)) {
     return null;
   }
-  const record = citation as Record<string, unknown>;
-  const text = typeof record.sourceText === "string" ? record.sourceText : null;
-  const page = typeof record.pageNumber === "number" ? `p.${record.pageNumber}` : "source";
-  const confidence = typeof record.confidence === "number" ? ` ${Math.round(record.confidence * 100)}%` : "";
+  const text = typeof citation.sourceText === "string" ? citation.sourceText : null;
+  const page = typeof citation.pageNumber === "number" ? `p.${citation.pageNumber}` : "source";
+  const confidence = typeof citation.confidence === "number" ? ` ${Math.round(citation.confidence * 100)}%` : "";
   return (
     <Tag key={`${page}-${index}`} className="citation-tag">
       {page}
@@ -73,10 +300,8 @@ function citationPreview(citation: unknown, index: number): JSX.Element | null {
   );
 }
 
-function normalizedPayloadRecord(candidate: CandidateEntity): Record<string, unknown> {
-  return candidate.normalizedPayload && typeof candidate.normalizedPayload === "object"
-    ? (candidate.normalizedPayload as Record<string, unknown>)
-    : {};
+function normalizedPayloadRecord(candidate: CandidateEntity): PayloadRecord {
+  return isRecord(candidate.normalizedPayload) ? candidate.normalizedPayload : {};
 }
 
 function extractionSourceLabel(source: string): string {
@@ -105,6 +330,189 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
+function requiredPayloadWarnings(payload: PayloadRecord): string[] {
+  const entityType = typeof payload.entityType === "string" ? payload.entityType : "";
+  const configs = payloadFieldConfig[entityType] ?? [];
+  const missing = configs
+    .filter((field) => field.required)
+    .filter((field) => {
+      if (field.kind === "number") {
+        return fieldAsNumber(payload, field.key) === null;
+      }
+      return fieldAsString(payload, field.key).trim() === "";
+    })
+    .map((field) => field.label);
+  return missing.length ? [`Missing required field${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`] : [];
+}
+
+function searchTextForCandidate(candidate: CandidateEntity): string {
+  return [
+    candidate.id,
+    candidate.displayName,
+    candidate.entityType,
+    candidate.reviewState,
+    candidate.sourceDocument.originalFilename,
+    candidate.sourceDocument.id,
+    candidate.sourcePage?.pageNumber,
+    candidate.sourcePage?.textPreview,
+    JSON.stringify(candidate.sourceCitations)
+  ]
+    .filter((value) => value !== undefined && value !== null)
+    .join(" ")
+    .toLowerCase();
+}
+
+function PayloadField(props: {
+  payload: PayloadRecord;
+  field: FieldConfig;
+  onChange: (payload: PayloadRecord) => void;
+}): JSX.Element {
+  const { payload, field, onChange } = props;
+  const label = field.required ? `${field.label} *` : field.label;
+
+  if (field.kind === "number") {
+    return (
+      <label className="payload-field">
+        <Text type="secondary">{label}</Text>
+        <InputNumber
+          value={fieldAsNumber(payload, field.key)}
+          onChange={(value) => onChange(updateExtractedField(payload, field.key, typeof value === "number" ? value : null, field.required))}
+          className="full-width"
+        />
+      </label>
+    );
+  }
+
+  if (field.kind === "select") {
+    return (
+      <label className="payload-field">
+        <Text type="secondary">{label}</Text>
+        <Select
+          value={fieldAsString(payload, field.key) || undefined}
+          options={field.options ?? []}
+          onChange={(value) => onChange(updateExtractedField(payload, field.key, value, field.required))}
+          allowClear={!field.required}
+        />
+      </label>
+    );
+  }
+
+  if (field.kind === "switch") {
+    return (
+      <label className="payload-field payload-switch-field">
+        <Text type="secondary">{field.label}</Text>
+        <Switch
+          checked={fieldAsBoolean(payload, field.key)}
+          onChange={(checked) => onChange(updateExtractedField(payload, field.key, checked, true))}
+        />
+      </label>
+    );
+  }
+
+  if (field.kind === "textarea") {
+    return (
+      <label className="payload-field payload-field-wide">
+        <Text type="secondary">{label}</Text>
+        <TextArea
+          value={fieldAsString(payload, field.key)}
+          onChange={(event) => onChange(updateExtractedField(payload, field.key, event.target.value, field.required))}
+          autoSize={{ minRows: 2, maxRows: 6 }}
+        />
+      </label>
+    );
+  }
+
+  return (
+    <label className="payload-field">
+      <Text type="secondary">{label}</Text>
+      <Input
+        value={fieldAsString(payload, field.key)}
+        onChange={(event) => onChange(updateExtractedField(payload, field.key, event.target.value, field.required))}
+      />
+    </label>
+  );
+}
+
+function PitchEditor(props: {
+  payload: PayloadRecord;
+  onChange: (payload: PayloadRecord) => void;
+}): JSX.Element | null {
+  const { payload, onChange } = props;
+  if (payload.entityType !== "multipitch_route") {
+    return null;
+  }
+
+  const pitches = pitchRows(payload);
+  return (
+    <Space direction="vertical" size="small" className="full-width">
+      <div className="payload-section-heading">
+        <Text strong>Pitches</Text>
+        <Button size="small" onClick={() => onChange(addPitch(payload))}>Add pitch</Button>
+      </div>
+      {pitches.length ? pitches.map((pitch, index) => (
+        <div className="pitch-editor" key={index}>
+          <div className="payload-section-heading">
+            <Text type="secondary">Pitch {index + 1}</Text>
+            <Button size="small" danger onClick={() => onChange(removePitch(payload, index))}>Remove</Button>
+          </div>
+          <div className="payload-form-grid">
+            {pitchFields.map((field) => (
+              <PayloadField
+                key={field.key}
+                payload={pitch}
+                field={field}
+                onChange={(nextPitch) => {
+                  const nextPitches = [...pitches];
+                  nextPitches[index] = nextPitch;
+                  onChange({ ...payload, pitches: nextPitches });
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )) : <Text type="secondary">No pitches listed.</Text>}
+    </Space>
+  );
+}
+
+function CandidatePayloadEditor(props: {
+  payload: PayloadRecord;
+  onChange: (payload: PayloadRecord) => void;
+}): JSX.Element {
+  const { payload, onChange } = props;
+  const entityType = typeof payload.entityType === "string" ? payload.entityType : "sport_route";
+  const fields = payloadFieldConfig[entityType] ?? [];
+
+  return (
+    <Space direction="vertical" size="small" className="candidate-payload-editor">
+      <label className="payload-field payload-type-field">
+        <Text type="secondary">Entity type</Text>
+        <Select
+          value={entityType}
+          options={candidateTypeOptions}
+          onChange={(value) => onChange(setEntityType(payload, value))}
+        />
+      </label>
+      <div className="payload-form-grid">
+        {fields.map((field) => (
+          <PayloadField key={field.key} payload={payload} field={field} onChange={onChange} />
+        ))}
+      </div>
+      {entityType === "topo_image" ? (
+        <label className="payload-field payload-field-wide">
+          <Text type="secondary">Route labels</Text>
+          <TextArea
+            value={routeLabelValues(payload).join("\n")}
+            onChange={(event) => onChange(updateRouteLabels(payload, event.target.value))}
+            autoSize={{ minRows: 2, maxRows: 8 }}
+          />
+        </label>
+      ) : null}
+      <PitchEditor payload={payload} onChange={onChange} />
+    </Space>
+  );
+}
+
 function CandidateCard(props: {
   candidate: CandidateEntity;
   reviewerName: string;
@@ -113,20 +521,29 @@ function CandidateCard(props: {
 }): JSX.Element {
   const { candidate, reviewerName, reviewerEmail, onReviewed } = props;
   const [notes, setNotes] = useState("");
-  const [editedPayloadText, setEditedPayloadText] = useState(JSON.stringify(candidate.rawPayload, null, 2));
+  const [draftPayload, setDraftPayload] = useState<PayloadRecord>(() => normalizePayload(candidate.rawPayload, candidate.entityType));
   const [busyDecision, setBusyDecision] = useState<ReviewDecision | "repair" | null>(null);
   const [repairResult, setRepairResult] = useState<StructuredExtractionResult | null>(null);
 
+  useEffect(() => {
+    setDraftPayload(normalizePayload(candidate.rawPayload, candidate.entityType));
+  }, [candidate.id, candidate.rawPayload, candidate.entityType]);
+
   const decide = async (decision: ReviewDecision) => {
+    const warnings = decision === "edited" ? requiredPayloadWarnings(draftPayload) : [];
+    if (warnings.length) {
+      message.error(warnings.join(" "));
+      return;
+    }
+
     setBusyDecision(decision);
     try {
-      const editedPayload = decision === "edited" ? JSON.parse(editedPayloadText) : undefined;
       await reviewCandidate({
         candidateId: candidate.id,
         reviewerName,
         decision,
         ...(reviewerEmail ? { reviewerEmail } : {}),
-        ...(editedPayload !== undefined ? { editedPayload } : {}),
+        ...(decision === "edited" ? { editedPayload: draftPayload } : {}),
         ...(notes ? { notes } : {})
       });
       await onReviewed();
@@ -143,7 +560,7 @@ function CandidateCard(props: {
       const result = await repairCandidate({ candidateId: candidate.id });
       setRepairResult(result);
       if (result.candidates[0]) {
-        setEditedPayloadText(JSON.stringify(result.candidates[0], null, 2));
+        setDraftPayload(normalizePayload(result.candidates[0], candidate.entityType));
       }
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not run repair extraction");
@@ -205,12 +622,7 @@ function CandidateCard(props: {
 
         {warnings.length ? <Alert type="warning" showIcon message={warnings.join(" ")} /> : null}
 
-        <TextArea
-          value={editedPayloadText}
-          onChange={(event) => setEditedPayloadText(event.target.value)}
-          autoSize={{ minRows: 7, maxRows: 14 }}
-          className="payload-editor"
-        />
+        <CandidatePayloadEditor payload={draftPayload} onChange={setDraftPayload} />
         <TextArea
           value={notes}
           onChange={(event) => setNotes(event.target.value)}
@@ -226,7 +638,7 @@ function CandidateCard(props: {
             description={
               repairResult.warnings.length
                 ? repairResult.warnings.join(" ")
-                : `${repairResult.candidates.length} candidate suggestion(s)`
+                : `${repairResult.candidates.length} candidate suggestion(s) applied to the form`
             }
           />
         ) : null}
@@ -240,7 +652,7 @@ function CandidateCard(props: {
           >
             Approve
           </Button>
-          <Button icon={<Save size={16} />} onClick={() => void decide("edited")} loading={busyDecision === "edited"}>
+          <Button icon={<Pencil size={16} />} onClick={() => void decide("edited")} loading={busyDecision === "edited"}>
             Save edit
           </Button>
           <Button icon={<HelpCircle size={16} />} onClick={() => void decide("needs_more_context")} loading={busyDecision === "needs_more_context"}>
@@ -250,7 +662,7 @@ function CandidateCard(props: {
             Reject
           </Button>
           <Button icon={<WandSparkles size={16} />} onClick={() => void repair()} loading={busyDecision === "repair"}>
-            LLM repair
+            LLM suggestion
           </Button>
         </Space>
       </Space>
@@ -264,6 +676,7 @@ export function CandidateReview(): JSX.Element {
   const [reviewState, setReviewState] = useState("pending");
   const [entityType, setEntityType] = useState("all");
   const [extractionSource, setExtractionSource] = useState("all");
+  const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CandidateEntity[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -288,6 +701,14 @@ export function CandidateReview(): JSX.Element {
     void refresh();
   }, [refresh]);
 
+  const filteredCandidates = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return candidates;
+    }
+    return candidates.filter((candidate) => searchTextForCandidate(candidate).includes(needle));
+  }, [candidates, query]);
+
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card size="small">
@@ -305,6 +726,15 @@ export function CandidateReview(): JSX.Element {
             placeholder="Reviewer email"
             className="reviewer-input"
           />
+          <Input
+            aria-label="Search candidates"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search candidates"
+            prefix={<Search size={16} />}
+            allowClear
+            className="search-input"
+          />
           <Select value={reviewState} options={stateOptions} onChange={setReviewState} className="filter-select" />
           <Select value={entityType} options={typeOptions} onChange={setEntityType} className="filter-select" />
           <Select
@@ -319,12 +749,12 @@ export function CandidateReview(): JSX.Element {
         </Space>
       </Card>
 
-      {candidates.length === 0 ? (
-        <Empty description="No candidates match the current filters" />
+      {filteredCandidates.length === 0 ? (
+        <Empty description={candidates.length ? "No candidates match the current search" : "No candidates match the current filters"} />
       ) : (
         <List
           loading={loading}
-          dataSource={candidates}
+          dataSource={filteredCandidates}
           renderItem={(candidate) => (
             <List.Item>
               <CandidateCard

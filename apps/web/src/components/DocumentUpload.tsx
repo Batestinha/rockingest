@@ -1,8 +1,8 @@
-import { Button, Card, Collapse, Empty, Image, List, Space, Tag, Typography, Upload, message } from "antd";
+import { Button, Card, Collapse, Empty, Image, Input, List, Space, Tag, Typography, Upload, message } from "antd";
 import type { UploadRequestOption } from "rc-upload/lib/interface";
-import { FileUp, RefreshCw } from "lucide-react";
+import { Eye, FileUp, RefreshCw, Search } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   apiUrl,
   type SourceDocument,
@@ -18,9 +18,22 @@ function latestRunStatus(document: SourceDocument): string {
   return document.ingestionRuns[0]?.status ?? "no run";
 }
 
+function documentSearchText(document: SourceDocument): string {
+  return [
+    document.originalFilename,
+    document.id,
+    document.sha256,
+    document.mediaType,
+    document.sourceRights,
+    document.status,
+    latestRunStatus(document)
+  ].join(" ").toLowerCase();
+}
+
 export function DocumentUpload(): JSX.Element {
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [selectedDocument, setSelectedDocument] = useState<SourceDocument | null>(null);
+  const [query, setQuery] = useState("");
   const [pages, setPages] = useState<SourcePage[]>([]);
   const [loading, setLoading] = useState(false);
   const [pageLoading, setPageLoading] = useState(false);
@@ -69,6 +82,14 @@ export function DocumentUpload(): JSX.Element {
     }
   };
 
+  const filteredDocuments = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return documents;
+    }
+    return documents.filter((document) => documentSearchText(document).includes(needle));
+  }, [documents, query]);
+
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card size="small">
@@ -81,15 +102,24 @@ export function DocumentUpload(): JSX.Element {
           <Button icon={<RefreshCw size={16} />} onClick={refresh} loading={loading}>
             Refresh
           </Button>
+          <Input
+            aria-label="Search guides"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search guides"
+            prefix={<Search size={16} />}
+            allowClear
+            className="search-input"
+          />
         </Space>
       </Card>
 
-      {documents.length === 0 ? (
-        <Empty description="No guides uploaded yet" />
+      {filteredDocuments.length === 0 ? (
+        <Empty description={documents.length ? "No guides match the current search" : "No guides uploaded yet"} />
       ) : (
         <List
           loading={loading}
-          dataSource={documents}
+          dataSource={filteredDocuments}
           renderItem={(document) => (
             <List.Item>
               <Card className="document-card" size="small">
@@ -106,7 +136,7 @@ export function DocumentUpload(): JSX.Element {
                     {document.id}
                   </Text>
                   <Text type="secondary">SHA-256: {document.sha256}</Text>
-                  <Button size="small" onClick={() => void loadPages(document)}>
+                  <Button size="small" icon={<Eye size={15} />} onClick={() => void loadPages(document)}>
                     View pages
                   </Button>
                 </Space>

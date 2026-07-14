@@ -127,6 +127,58 @@ body {
   width: 180px;
 }
 
+.search-input {
+  width: min(320px, 100%);
+}
+
+.candidate-payload-editor {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #fbfcfc;
+}
+
+.payload-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(180px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.payload-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.payload-field-wide,
+.payload-type-field {
+  grid-column: 1 / -1;
+}
+
+.payload-switch-field {
+  align-content: start;
+}
+
+.payload-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.pitch-editor {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(220px, 1fr));
@@ -246,6 +298,10 @@ body {
     width: 100%;
   }
 
+  .search-input {
+    width: 100%;
+  }
+
   .candidate-heading {
     display: block;
   }
@@ -255,6 +311,10 @@ body {
   }
 
   .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .payload-form-grid {
     grid-template-columns: 1fr;
   }
 

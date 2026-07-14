@@ -1,7 +1,7 @@
-import { Alert, Button, Card, Empty, List, Select, Space, Tag, Typography, message } from "antd";
-import { GitBranch, RefreshCw, X } from "lucide-react";
+import { Alert, Button, Card, Empty, Input, List, Select, Space, Tag, Typography, message } from "antd";
+import { Check, GitBranch, Plus, RefreshCw, Search, ShieldAlert, X } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   approveAutoPatchRunAutoMerge,
   cancelAutoPatchRun,
@@ -108,6 +108,24 @@ function hasObjectFields(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
 }
 
+function gapSearchText(gap: ParserGapListItem): string {
+  return [
+    gap.id,
+    gap.status,
+    gap.component,
+    gap.gapKey,
+    gap.summary,
+    gap.parserVersion,
+    gap.severity,
+    gap.branchName,
+    gap.prUrl,
+    ...gap.eligibility.reasons
+  ]
+    .filter((value) => value !== undefined && value !== null)
+    .join(" ")
+    .toLowerCase();
+}
+
 function EvidenceCard(props: { evidence: ParserGapEvidenceItem }): JSX.Element {
   const { evidence } = props;
   return (
@@ -183,7 +201,7 @@ function GapDetailPanel(props: {
           <Space wrap>
             <Button
               type="primary"
-              icon={<GitBranch size={16} />}
+              icon={<Plus size={16} />}
               onClick={() => void onCreatePatchRun()}
               loading={patchBusy}
               disabled={gap.status !== "eligible"}
@@ -236,7 +254,7 @@ function GapDetailPanel(props: {
                   <Space wrap>
                     {canApproveAutoMerge(run) ? (
                       <Button
-                        icon={<GitBranch size={16} />}
+                        icon={<Check size={16} />}
                         loading={patchBusy}
                         onClick={() => void onApproveAutoMerge(run.id)}
                       >
@@ -246,7 +264,7 @@ function GapDetailPanel(props: {
                     {canRequestRollback(run) ? (
                       <Button
                         danger
-                        icon={<X size={16} />}
+                        icon={<ShieldAlert size={16} />}
                         loading={patchBusy}
                         onClick={() => void onRequestRollback(run.id)}
                       >
@@ -289,6 +307,7 @@ function GapDetailPanel(props: {
 
 export function ParserGapQueue(): JSX.Element {
   const [status, setStatus] = useState("eligible");
+  const [query, setQuery] = useState("");
   const [gaps, setGaps] = useState<ParserGapListItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ParserGapDetail | null>(null);
@@ -412,11 +431,28 @@ export function ParserGapQueue(): JSX.Element {
     fetchAutoPatchMetrics().then(setMetrics).catch(() => undefined);
   }, []);
 
+  const filteredGaps = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+      return gaps;
+    }
+    return gaps.filter((gap) => gapSearchText(gap).includes(needle));
+  }, [gaps, query]);
+
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card size="small">
         <Space wrap>
           <Select value={status} options={statusOptions} onChange={setStatus} className="filter-select" />
+          <Input
+            aria-label="Search parser gaps"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search parser gaps"
+            prefix={<Search size={16} />}
+            allowClear
+            className="search-input"
+          />
           <Button icon={<RefreshCw size={16} />} onClick={() => void refreshAll()} loading={loading || detailLoading}>
             Refresh
           </Button>
@@ -440,12 +476,12 @@ export function ParserGapQueue(): JSX.Element {
 
       <div className="parser-gap-grid">
         <div>
-          {gaps.length === 0 ? (
-            <Empty description="No parser gaps match the current filter" />
+          {filteredGaps.length === 0 ? (
+            <Empty description={gaps.length ? "No parser gaps match the current search" : "No parser gaps match the current filter"} />
           ) : (
             <List
               loading={loading}
-              dataSource={gaps}
+              dataSource={filteredGaps}
               renderItem={(gap) => (
                 <List.Item>
                   <button
