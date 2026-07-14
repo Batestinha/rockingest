@@ -3,6 +3,8 @@ import type pg from "pg";
 export type LlmProvider = "disabled" | "openai" | "gemini" | "anthropic";
 export type LlmAssistMode = "disabled" | "selective" | "all_pages";
 export type LlmReviewMode = "disabled" | "selective" | "all_pages";
+export type AutoPatchProvider = "disabled" | "openai";
+export type AutoPatchRiskLevel = "low" | "medium" | "high";
 export type RuntimeSettingSensitivity = "plain" | "secret";
 
 export interface OpenAiPricingSettings {
@@ -41,6 +43,18 @@ export interface RuntimeSettings {
     llmMaxSpendPerImagePageEur: number;
     llmEstimatedTextTaskCostEur: number;
     llmEstimatedImageTaskCostEur: number;
+  };
+  autoPatch: {
+    enabled: boolean;
+    autoMergeEnabled: boolean;
+    openPr: boolean;
+    shadowModeEnabled: boolean;
+    maxRunsPerDay: number;
+    allowedRiskLevel: AutoPatchRiskLevel;
+    provider: AutoPatchProvider;
+    model: string;
+    baseBranch: string;
+    pollIntervalSeconds: number;
   };
 }
 
@@ -81,6 +95,18 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     llmMaxSpendPerImagePageEur: 0.10,
     llmEstimatedTextTaskCostEur: 0.03,
     llmEstimatedImageTaskCostEur: 0.10
+  },
+  autoPatch: {
+    enabled: false,
+    autoMergeEnabled: false,
+    openPr: false,
+    shadowModeEnabled: true,
+    maxRunsPerDay: 3,
+    allowedRiskLevel: "low",
+    provider: "disabled",
+    model: "gpt-5.6",
+    baseBranch: "main",
+    pollIntervalSeconds: 10
   }
 };
 
@@ -114,6 +140,16 @@ function settingReviewMode(values: Record<string, unknown>, key: string): LlmRev
 }
 
 function settingSeverity(values: Record<string, unknown>, key: string, fallback: "low" | "medium" | "high"): "low" | "medium" | "high" {
+  const value = settingString(values, key);
+  return value === "low" || value === "medium" || value === "high" ? value : fallback;
+}
+
+function settingAutoPatchProvider(values: Record<string, unknown>, key: string): AutoPatchProvider | undefined {
+  const value = settingString(values, key);
+  return value === "disabled" || value === "openai" ? value : undefined;
+}
+
+function settingRiskLevel(values: Record<string, unknown>, key: string, fallback: AutoPatchRiskLevel): AutoPatchRiskLevel {
   const value = settingString(values, key);
   return value === "low" || value === "medium" || value === "high" ? value : fallback;
 }
@@ -184,6 +220,9 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
     ...(openAiCachedInputCost !== undefined ? { cachedInputCostPerMillionTokens: openAiCachedInputCost } : {}),
     ...(openAiOutputCost !== undefined ? { outputCostPerMillionTokens: openAiOutputCost } : {})
   };
+
+  const autoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider")
+    ?? DEFAULT_SETTINGS.autoPatch.provider;
 
   return {
     llm: {
@@ -256,6 +295,32 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
         ?? DEFAULT_SETTINGS.worker.llmEstimatedTextTaskCostEur,
       llmEstimatedImageTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedImageTaskCostEur")
         ?? DEFAULT_SETTINGS.worker.llmEstimatedImageTaskCostEur
+    },
+    autoPatch: {
+      enabled: settingBoolean(values, "autoPatch.enabled", DEFAULT_SETTINGS.autoPatch.enabled),
+      autoMergeEnabled: settingBoolean(values, "autoPatch.autoMergeEnabled", DEFAULT_SETTINGS.autoPatch.autoMergeEnabled),
+      openPr: settingBoolean(values, "autoPatch.openPr", DEFAULT_SETTINGS.autoPatch.openPr),
+      shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", DEFAULT_SETTINGS.autoPatch.shadowModeEnabled),
+      maxRunsPerDay: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "autoPatch.maxRunsPerDay",
+        DEFAULT_SETTINGS.autoPatch.maxRunsPerDay
+      ))),
+      allowedRiskLevel: settingRiskLevel(
+        values,
+        "autoPatch.allowedRiskLevel",
+        DEFAULT_SETTINGS.autoPatch.allowedRiskLevel
+      ),
+      provider: autoPatchProvider,
+      model: settingString(values, "autoPatch.model")
+        ?? settingString(values, "llm.openai.model")
+        ?? DEFAULT_SETTINGS.autoPatch.model,
+      baseBranch: settingString(values, "autoPatch.baseBranch") ?? DEFAULT_SETTINGS.autoPatch.baseBranch,
+      pollIntervalSeconds: Math.max(1, settingNumber(
+        values,
+        "autoPatch.pollIntervalSeconds",
+        DEFAULT_SETTINGS.autoPatch.pollIntervalSeconds
+      ))
     }
   };
 }
@@ -329,7 +394,17 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "worker.llmMaxTasksPerRun": env.LLM_MAX_TASKS_PER_RUN,
     "worker.llmMinDeterministicConfidence": env.LLM_MIN_DETERMINISTIC_CONFIDENCE,
     "worker.llmRequestTimeoutSeconds": env.LLM_REQUEST_TIMEOUT_SECONDS,
-    "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES
+    "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES,
+    "autoPatch.enabled": env.AUTO_PATCH_ENABLED,
+    "autoPatch.autoMergeEnabled": env.AUTO_PATCH_AUTO_MERGE_ENABLED,
+    "autoPatch.openPr": env.AUTO_PATCH_OPEN_PR,
+    "autoPatch.shadowModeEnabled": env.AUTO_PATCH_SHADOW_MODE_ENABLED,
+    "autoPatch.maxRunsPerDay": env.AUTO_PATCH_MAX_RUNS_PER_DAY,
+    "autoPatch.allowedRiskLevel": env.AUTO_PATCH_ALLOWED_RISK_LEVEL,
+    "autoPatch.provider": env.AUTO_PATCH_PROVIDER,
+    "autoPatch.model": env.AUTO_PATCH_OPENAI_MODEL,
+    "autoPatch.baseBranch": env.AUTO_PATCH_BASE_BRANCH,
+    "autoPatch.pollIntervalSeconds": env.AUTO_PATCH_POLL_INTERVAL_SECONDS
   };
   const resolved = resolveRuntimeSettings(rawValues);
   const entries: RuntimeSettingEntry[] = [];
@@ -369,6 +444,23 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     ["LLM_MIN_DETERMINISTIC_CONFIDENCE", "worker.llmMinDeterministicConfidence", resolved.worker.llmMinDeterministicConfidence, "Minimum deterministic confidence before LLM triage is considered low-confidence."],
     ["LLM_REQUEST_TIMEOUT_SECONDS", "worker.llmRequestTimeoutSeconds", resolved.worker.llmRequestTimeoutSeconds, "Worker timeout for structured extraction requests."],
     ["LLM_INCLUDE_IMAGES", "worker.llmIncludeImages", resolved.worker.llmIncludeImages, "Whether worker LLM requests include page images when available."]
+  ] as const) {
+    if (env[envKey] !== undefined) {
+      entries.push({ key: settingKey, value, description });
+    }
+  }
+
+  for (const [envKey, settingKey, value, description] of [
+    ["AUTO_PATCH_ENABLED", "autoPatch.enabled", resolved.autoPatch.enabled, "Whether the autonomous parser patch worker can claim queued patch runs."],
+    ["AUTO_PATCH_AUTO_MERGE_ENABLED", "autoPatch.autoMergeEnabled", resolved.autoPatch.autoMergeEnabled, "Whether low-risk approved patch runs can be auto-merged."],
+    ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", resolved.autoPatch.openPr, "Whether verified auto patches should open draft PRs."],
+    ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", resolved.autoPatch.shadowModeEnabled, "Whether auto patch runs record baseline-vs-patched shadow diff reports."],
+    ["AUTO_PATCH_MAX_RUNS_PER_DAY", "autoPatch.maxRunsPerDay", resolved.autoPatch.maxRunsPerDay, "Maximum auto patch runs claimed per day."],
+    ["AUTO_PATCH_ALLOWED_RISK_LEVEL", "autoPatch.allowedRiskLevel", resolved.autoPatch.allowedRiskLevel, "Maximum patch-run risk level the worker may claim."],
+    ["AUTO_PATCH_PROVIDER", "autoPatch.provider", resolved.autoPatch.provider, "Patch synthesis provider."],
+    ["AUTO_PATCH_OPENAI_MODEL", "autoPatch.model", resolved.autoPatch.model, "OpenAI model for patch synthesis."],
+    ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", resolved.autoPatch.baseBranch, "Default base branch for generated parser patches."],
+    ["AUTO_PATCH_POLL_INTERVAL_SECONDS", "autoPatch.pollIntervalSeconds", resolved.autoPatch.pollIntervalSeconds, "Auto patch worker polling interval."]
   ] as const) {
     if (env[envKey] !== undefined) {
       entries.push({ key: settingKey, value, description });

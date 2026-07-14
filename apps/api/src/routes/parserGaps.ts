@@ -519,7 +519,7 @@ export async function registerParserGapRoutes(app: FastifyInstance): Promise<voi
         FROM parser_gap_clusters
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY
-          CASE status WHEN eligible THEN 0 WHEN collecting THEN 1 ELSE 2 END,
+          CASE status WHEN 'eligible' THEN 0 WHEN 'collecting' THEN 1 ELSE 2 END,
           accepted_count DESC,
           updated_at DESC
         LIMIT $${params.length}
@@ -604,15 +604,30 @@ export async function registerParserGapRoutes(app: FastifyInstance): Promise<voi
       `
         SELECT
           id::text,
+          cluster_id::text AS "clusterId",
           base_branch AS "baseBranch",
           branch_name AS "branchName",
           base_sha AS "baseSha",
           commit_sha AS "commitSha",
           status,
+          risk_level AS "riskLevel",
+          trigger_reason AS "triggerReason",
+          generated_test_paths AS "generatedTestPaths",
+          changed_file_paths AS "changedFilePaths",
           test_report_json AS "testReport",
           eval_report_json AS "evalReport",
+          verification_report_json AS "verificationReport",
+          shadow_report_json AS "shadowReport",
+          rollback_report_json AS "rollbackReport",
+          rollback_commit_sha AS "rollbackCommitSha",
+          parser_version_before AS "parserVersionBefore",
+          parser_version_after AS "parserVersionAfter",
+          approved_for_auto_merge AS "approvedForAutoMerge",
           pr_url AS "prUrl",
           error_message AS "errorMessage",
+          started_at AS "startedAt",
+          completed_at AS "completedAt",
+          rollback_requested_at AS "rollbackRequestedAt",
           created_at AS "createdAt",
           updated_at AS "updatedAt"
         FROM auto_patch_runs

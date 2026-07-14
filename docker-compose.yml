@@ -23,10 +23,12 @@ services:
     environment:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
+      TAILSCALE_STATUS_DIR: /var/run/app-tailscale
     ports:
       - "4100:4100"
     volumes:
       - ./storage:/app/storage:z
+      - tailscale-status:/var/run/app-tailscale:ro
     depends_on:
       db:
         condition: service_healthy
@@ -67,31 +69,45 @@ services:
       api:
         condition: service_started
 
+  auto_patch:
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+    profiles: ["auto-patch"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
+      AUTO_PATCH_REPO_ROOT: /app
+      AUTO_PATCH_WORKDIR: /tmp/climbing-auto-patch
+    volumes:
+      - ./.git:/app/.git:z
+      - auto-patch-work:/tmp/climbing-auto-patch
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
   tailscale:
     image: tailscale/tailscale:latest
     profiles: ["tailscale"]
     hostname: ${TAILSCALE_HOSTNAME:-climbing-guide-ingest}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        tailscaled --socket=/tmp/tailscaled.sock --statedir=/var/lib/tailscale --tun=userspace-networking &
-        sleep 2
-        if [ -n "$${TAILSCALE_AUTHKEY:-}" ]; then
-          tailscale --socket=/tmp/tailscaled.sock up --authkey="$${TAILSCALE_AUTHKEY}" --hostname="$${TAILSCALE_HOSTNAME:-climbing-guide-ingest}" --accept-dns=false
-        else
-          tailscale --socket=/tmp/tailscaled.sock up --hostname="$${TAILSCALE_HOSTNAME:-climbing-guide-ingest}" --accept-dns=false
-        fi
-        tailscale --socket=/tmp/tailscaled.sock serve --bg http://console:8080
-        wait
+    entrypoint: ["/bin/sh", "/usr/local/bin/tailscale-start.sh"]
     environment:
       TS_STATE_DIR: /var/lib/tailscale
       TAILSCALE_AUTHKEY: ${TAILSCALE_AUTHKEY:-}
       TAILSCALE_HOSTNAME: ${TAILSCALE_HOSTNAME:-climbing-guide-ingest}
+      TAILSCALE_STATUS_DIR: /var/run/app-tailscale
+      TAILSCALE_SERVE_TARGET: http://console:8080
     volumes:
       - tailscale-state:/var/lib/tailscale
+      - tailscale-status:/var/run/app-tailscale
+      - ./ops/tailscale/start.sh:/usr/local/bin/tailscale-start.sh:ro,z
     depends_on:
       - console
 
 volumes:
   db-data:
   tailscale-state:
+  tailscale-status:
+  auto-patch-work:

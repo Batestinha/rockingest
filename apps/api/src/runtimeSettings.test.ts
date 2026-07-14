@@ -14,6 +14,11 @@ describe("runtime settings", () => {
     assert.equal(settings.llm.dailyBudgetEur, 5);
     assert.equal(settings.worker.llmMaxSpendPerRunEur, 2);
     assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.5);
+    assert.equal(settings.autoPatch.enabled, false);
+    assert.equal(settings.autoPatch.provider, "disabled");
+    assert.equal(settings.autoPatch.autoMergeEnabled, false);
+    assert.equal(settings.autoPatch.allowedRiskLevel, "low");
+    assert.equal(settings.autoPatch.baseBranch, "main");
   });
 
   it("uses stored API keys to default provider, worker assist, and runtime review", () => {
@@ -76,6 +81,32 @@ describe("runtime settings", () => {
     assert.equal(settings.worker.llmEstimatedImageTaskCostEur, 0.08);
   });
 
+  it("resolves DB-backed auto-patch rollout settings", () => {
+    const settings = resolveRuntimeSettings({
+      "autoPatch.enabled": "true",
+      "autoPatch.autoMergeEnabled": true,
+      "autoPatch.openPr": "1",
+      "autoPatch.shadowModeEnabled": "false",
+      "autoPatch.maxRunsPerDay": "7",
+      "autoPatch.allowedRiskLevel": "medium",
+      "autoPatch.provider": "openai",
+      "autoPatch.model": "gpt-5.6-codex",
+      "autoPatch.baseBranch": "develop",
+      "autoPatch.pollIntervalSeconds": "15"
+    });
+
+    assert.equal(settings.autoPatch.enabled, true);
+    assert.equal(settings.autoPatch.autoMergeEnabled, true);
+    assert.equal(settings.autoPatch.openPr, true);
+    assert.equal(settings.autoPatch.shadowModeEnabled, false);
+    assert.equal(settings.autoPatch.maxRunsPerDay, 7);
+    assert.equal(settings.autoPatch.allowedRiskLevel, "medium");
+    assert.equal(settings.autoPatch.provider, "openai");
+    assert.equal(settings.autoPatch.model, "gpt-5.6-codex");
+    assert.equal(settings.autoPatch.baseBranch, "develop");
+    assert.equal(settings.autoPatch.pollIntervalSeconds, 15);
+  });
+
   it("converts legacy env values into runtime settings", () => {
     const entries = runtimeSettingEntriesFromEnv({
       LLM_PROVIDER: "disabled",
@@ -85,7 +116,13 @@ describe("runtime settings", () => {
       OPENAI_INPUT_COST_PER_1M: "2.5",
       OPENAI_OUTPUT_COST_PER_1M: "10",
       LLM_MAX_PAGES_PER_RUN: "8",
-      LLM_MAX_TASKS_PER_RUN: "12"
+      LLM_MAX_TASKS_PER_RUN: "12",
+      AUTO_PATCH_ENABLED: "true",
+      AUTO_PATCH_PROVIDER: "openai",
+      AUTO_PATCH_ALLOWED_RISK_LEVEL: "medium",
+      AUTO_PATCH_MAX_RUNS_PER_DAY: "4",
+      AUTO_PATCH_OPEN_PR: "true",
+      AUTO_PATCH_AUTO_MERGE_ENABLED: "false"
     });
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
 
@@ -96,6 +133,12 @@ describe("runtime settings", () => {
     assert.equal(values["llm.openai.pricing.currency"], "eur");
     assert.equal(values["llm.openai.pricing.inputCostPerMillionTokens"], 2.5);
     assert.equal(values["llm.openai.pricing.outputCostPerMillionTokens"], 10);
+    assert.equal(values["autoPatch.enabled"], true);
+    assert.equal(values["autoPatch.provider"], "openai");
+    assert.equal(values["autoPatch.allowedRiskLevel"], "medium");
+    assert.equal(values["autoPatch.maxRunsPerDay"], 4);
+    assert.equal(values["autoPatch.openPr"], true);
+    assert.equal(values["autoPatch.autoMergeEnabled"], false);
     assert.equal(entries.find((entry) => entry.key === "llm.openai.apiKey")?.sensitivity, "secret");
   });
 });

@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from .candidates import extract_candidates
+from .db import IngestionJob
+from .parser_version import DETERMINISTIC_PARSER_VERSION
+from .parsers import PageArtifact
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as file:
+        value = json.load(file)
+    if not isinstance(value, dict):
+        raise ValueError(f"Fixture {path} must contain a JSON object.")
+    return value
+
+
+def _fixture_paths(paths: list[Path]) -> list[Path]:
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            files.extend(sorted(path.glob("*.json")))
+        elif path.exists():
+            files.append(path)
+    return files
+
+
+def _field_value(payload: dict[str, Any], key: str) -> Any:
+    value = payload.get(key)
+    if isinstance(value, dict) and "value" in value:
+        return value.get("value")
+    return value
+
+
+def _candidate_grade(candidate: dict[str, Any]) -> str | None:
+    payload = candidate.get("raw_payload")
+    if not isinstance(payload, dict):
+        return None
+    grade = _field_value(payload, "grade")
+    return str(grade) if grade is not None else None
+
+
+def _normal(value: Any) -> str:
+    return " ".join(str(value or "").lower().split())
+
+
+def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
+    entity_type = expectation.get("entityType")
+    if entity_type is not None and candidate.get("entity_type") != entity_type:
+        return False
+
+    display_name = expectation.get("displayName") or expectation.get("name")
+    if display_name is not None and _normal(candidate.get("display_name")) != _normal(display_name):
+        return False
+
+    grade = expectation.get("grade")
+    if grade is not None and _normal(_candidate_grade(candidate)) != _normal(grade):
+        return False
+
+    source_text = expectation.get("sourceTextContains")
+    if source_text is not None:
+        citations = candidate.get("source_citations")
+        if not isinstance(citations, list):
+            return False
+        haystack = "\n".join(
+            str(citation.get("sourceText", ""))
+            for citation in citations
+            if isinstance(citation, dict)
+        )
+        if _normal(source_text) not in _normal(haystack):
+            return False
+
+    return True
+
+
+def _candidate_fingerprint(candidate: dict[str, Any]) -> str:
+    return "|".join(
+        [
+            str(candidate.get("entity_type") or ""),
+            _normal(candidate.get("display_name")),
+            _normal(_candidate_grade(candidate)),
+        ]
+    )
+
+
+def _page_from_fixture(fixture: dict[str, Any]) -> PageArtifact:
+    page = fixture.get("page") if isinstance(fixture.get("page"), dict) else {}
+    return PageArtifact(
+        page_number=int(page.get("pageNumber") or 1),
+        width=page.get("width") if isinstance(page.get("width"), int) else None,
+        height=page.get("height") if isinstance(page.get("height"), int) else None,
+        image_storage_path=page.get("imageStoragePath") if isinstance(page.get("imageStoragePath"), str) else None,
+        text_content=page.get("text") if isinstance(page.get("text"), str) else "",
+        artifact=page.get("artifact") if isinstance(page.get("artifact"), dict) else {},
+    )
+
+
+def _job_from_fixture(fixture: dict[str, Any]) -> IngestionJob:
+    return IngestionJob(
+        run_id=str(fixture.get("ingestionRunId") or "00000000-0000-0000-0000-000000000000"),
+        source_document_id=str(fixture.get("sourceDocumentId") or "00000000-0000-0000-0000-000000000000"),
+        storage_path=str(fixture.get("storagePath") or "/tmp/fixture"),
+        media_type=str(fixture.get("mediaType") or "application/pdf"),
+        original_filename=str(fixture.get("originalFilename") or "fixture.pdf"),
+    )
+
+
+def evaluate_fixture(path: Path) -> dict[str, Any]:
+    fixture = _load_json(path)
+    expected = fixture.get("expected") if isinstance(fixture.get("expected"), dict) else {}
+    must_include = expected.get("mustInclude") if isinstance(expected.get("mustInclude"), list) else []
+    must_not_include = expected.get("mustNotInclude") if isinstance(expected.get("mustNotInclude"), list) else []
+    candidates = extract_candidates(_job_from_fixture(fixture), _page_from_fixture(fixture))
+
+    missed = [
+        expectation
+        for expectation in must_include
+        if isinstance(expectation, dict) and not any(_matches(candidate, expectation) for candidate in candidates)
+    ]
+    unexpected = [
+        expectation
+        for expectation in must_not_include
+        if isinstance(expectation, dict) and any(_matches(candidate, expectation) for candidate in candidates)
+    ]
+    fingerprints = [_candidate_fingerprint(candidate) for candidate in candidates]
+    duplicates = [fingerprint for fingerprint, count in Counter(fingerprints).items() if count > 1]
+
+    return {
+        "id": fixture.get("id") or path.stem,
+        "path": str(path),
+        "ok": not missed and not unexpected and not duplicates,
+        "extractedCount": len(candidates),
+        "entityTypes": dict(Counter(str(candidate.get("entity_type")) for candidate in candidates)),
+        "missedExpected": missed,
+        "unexpectedCandidates": unexpected,
+        "duplicateFingerprints": duplicates,
+    }
+
+
+def evaluate(paths: list[Path], *, allow_empty: bool = False) -> dict[str, Any]:
+    fixtures = [evaluate_fixture(path) for path in _fixture_paths(paths)]
+    entity_types: Counter[str] = Counter()
+    for fixture in fixtures:
+        entity_types.update(fixture["entityTypes"])
+
+    missed_count = sum(len(fixture["missedExpected"]) for fixture in fixtures)
+    unexpected_count = sum(len(fixture["unexpectedCandidates"]) for fixture in fixtures)
+    duplicate_count = sum(len(fixture["duplicateFingerprints"]) for fixture in fixtures)
+    passed = sum(1 for fixture in fixtures if fixture["ok"])
+
+    return {
+        "ok": (allow_empty and not fixtures) or (bool(fixtures) and passed == len(fixtures)),
+        "parserVersion": DETERMINISTIC_PARSER_VERSION,
+        "fixtureCount": len(fixtures),
+        "passedFixtures": passed,
+        "failedFixtures": len(fixtures) - passed,
+        "totals": {
+            "missedExpected": missed_count,
+            "unexpectedCandidates": unexpected_count,
+            "duplicateFingerprints": duplicate_count,
+        },
+        "entityTypes": dict(entity_types),
+        "fixtures": fixtures,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Evaluate deterministic parser fixtures.")
+    parser.add_argument(
+        "--fixtures",
+        nargs="+",
+        type=Path,
+        required=True,
+        help="Fixture JSON file(s) or directories containing fixture JSON files.",
+    )
+    parser.add_argument("--output", type=Path, help="Optional path to write the JSON report.")
+    parser.add_argument("--allow-empty", action="store_true", help="Return success when no fixture files exist.")
+    args = parser.parse_args(argv)
+
+    report = evaluate(args.fixtures, allow_empty=args.allow_empty)
+    output = json.dumps(report, indent=2, sort_keys=True)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(output + "\n", encoding="utf-8")
+    print(output)
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

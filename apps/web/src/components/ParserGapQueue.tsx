@@ -1,11 +1,18 @@
 import { Alert, Button, Card, Empty, List, Select, Space, Tag, Typography, message } from "antd";
-import { GitBranch, RefreshCw } from "lucide-react";
+import { GitBranch, RefreshCw, X } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
 import {
+  approveAutoPatchRunAutoMerge,
+  cancelAutoPatchRun,
+  createParserGapPatchRun,
+  fetchAutoPatchMetrics,
   fetchParserGap,
   fetchParserGaps,
+  requestAutoPatchRollback,
   refreshParserGaps,
+  type AutoPatchMetrics,
+  type AutoPatchRun,
   type ParserGapDetail,
   type ParserGapEvidenceItem,
   type ParserGapListItem
@@ -42,6 +49,9 @@ function statusColor(status: string): string {
     case "implemented":
     case "accepted":
     case "useful":
+    case "verified":
+    case "superseded":
+    case "rolled_back":
       return "green";
     case "rejected":
     case "ignored":
@@ -49,10 +59,42 @@ function statusColor(status: string): string {
       return "red";
     case "patching":
     case "pr_opened":
+    case "queued":
+    case "claimed":
+    case "fixtures_generated":
+    case "verifying":
+    case "patched":
+    case "auto_merge_queued":
+    case "rollback_queued":
       return "purple";
+    case "patch_required":
+      return "orange";
     default:
       return "default";
   }
+}
+
+function riskColor(risk: string): string {
+  switch (risk) {
+    case "low":
+      return "green";
+    case "high":
+      return "red";
+    default:
+      return "gold";
+  }
+}
+
+function canCancelPatchRun(run: AutoPatchRun): boolean {
+  return !["verified", "pr_opened", "merged", "rolled_back", "failed", "cancelled"].includes(run.status);
+}
+
+function canApproveAutoMerge(run: AutoPatchRun): boolean {
+  return Boolean(run.commitSha) && run.riskLevel === "low" && !run.approvedForAutoMerge && ["verified", "pr_opened"].includes(run.status);
+}
+
+function canRequestRollback(run: AutoPatchRun): boolean {
+  return Boolean(run.commitSha) && ["verified", "pr_opened", "merged"].includes(run.status);
 }
 
 function JsonBlock(props: { value: unknown }): JSX.Element | null {
@@ -60,6 +102,10 @@ function JsonBlock(props: { value: unknown }): JSX.Element | null {
     return null;
   }
   return <pre className="review-json-block">{JSON.stringify(props.value, null, 2)}</pre>;
+}
+
+function hasObjectFields(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
 }
 
 function EvidenceCard(props: { evidence: ParserGapEvidenceItem }): JSX.Element {
@@ -94,8 +140,16 @@ function EvidenceCard(props: { evidence: ParserGapEvidenceItem }): JSX.Element {
   );
 }
 
-function GapDetailPanel(props: { detail: ParserGapDetail | null; loading: boolean }): JSX.Element {
-  const { detail, loading } = props;
+function GapDetailPanel(props: {
+  detail: ParserGapDetail | null;
+  loading: boolean;
+  onCreatePatchRun: () => Promise<void>;
+  onCancelPatchRun: (runId: string) => Promise<void>;
+  onApproveAutoMerge: (runId: string) => Promise<void>;
+  onRequestRollback: (runId: string) => Promise<void>;
+  patchBusy: boolean;
+}): JSX.Element {
+  const { detail, loading, onCreatePatchRun, onCancelPatchRun, onApproveAutoMerge, onRequestRollback, patchBusy } = props;
   if (!detail) {
     return <Empty description="No parser gap selected" />;
   }
@@ -126,6 +180,17 @@ function GapDetailPanel(props: { detail: ParserGapDetail | null; loading: boolea
               {gap.prUrl ? <a href={gap.prUrl}>PR</a> : null}
             </Space>
           ) : null}
+          <Space wrap>
+            <Button
+              type="primary"
+              icon={<GitBranch size={16} />}
+              onClick={() => void onCreatePatchRun()}
+              loading={patchBusy}
+              disabled={gap.status !== "eligible"}
+            >
+              Create Patch Run
+            </Button>
+          </Space>
         </Space>
       </Card>
 
@@ -138,11 +203,67 @@ function GapDetailPanel(props: { detail: ParserGapDetail | null; loading: boolea
                 <Space direction="vertical" size="small" className="full-width">
                   <Space wrap>
                     <Tag color={statusColor(run.status)}>{run.status}</Tag>
+                    <Tag color={riskColor(run.riskLevel)}>{run.riskLevel} risk</Tag>
                     <Tag>{run.branchName}</Tag>
                     {run.commitSha ? <Tag>{run.commitSha.slice(0, 8)}</Tag> : null}
+                    {run.parserVersionBefore ? <Tag>{run.parserVersionBefore}</Tag> : null}
+                    {run.parserVersionAfter ? <Tag>{run.parserVersionAfter}</Tag> : null}
+                    {run.approvedForAutoMerge ? <Tag color="green">auto-merge approved</Tag> : null}
                     {run.prUrl ? <a href={run.prUrl}>PR</a> : null}
                   </Space>
+                  {run.triggerReason ? <Text type="secondary">{run.triggerReason}</Text> : null}
+                  {run.generatedTestPaths.length ? (
+                    <Space wrap>
+                      {run.generatedTestPaths.map((path) => <Tag key={path}>{path}</Tag>)}
+                    </Space>
+                  ) : null}
+                  {run.changedFilePaths.length ? (
+                    <Space wrap>
+                      {run.changedFilePaths.map((path) => <Tag key={path}>{path}</Tag>)}
+                    </Space>
+                  ) : null}
+                  <div className="review-comparison-grid">
+                    <div>
+                      <Text type="secondary">Verification</Text>
+                      <JsonBlock value={run.verificationReport} />
+                    </div>
+                    <div>
+                      <Text type="secondary">Shadow / rollback</Text>
+                      <JsonBlock value={hasObjectFields(run.shadowReport) ? run.shadowReport : run.rollbackReport} />
+                    </div>
+                  </div>
                   {run.errorMessage ? <Text type="danger">{run.errorMessage}</Text> : null}
+                  <Space wrap>
+                    {canApproveAutoMerge(run) ? (
+                      <Button
+                        icon={<GitBranch size={16} />}
+                        loading={patchBusy}
+                        onClick={() => void onApproveAutoMerge(run.id)}
+                      >
+                        Approve Auto-Merge
+                      </Button>
+                    ) : null}
+                    {canRequestRollback(run) ? (
+                      <Button
+                        danger
+                        icon={<X size={16} />}
+                        loading={patchBusy}
+                        onClick={() => void onRequestRollback(run.id)}
+                      >
+                        Roll Back
+                      </Button>
+                    ) : null}
+                    {canCancelPatchRun(run) ? (
+                      <Button
+                        danger
+                        icon={<X size={16} />}
+                        loading={patchBusy}
+                        onClick={() => void onCancelPatchRun(run.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
+                  </Space>
                 </Space>
               </List.Item>
             )}
@@ -174,6 +295,8 @@ export function ParserGapQueue(): JSX.Element {
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [refreshingClusters, setRefreshingClusters] = useState(false);
+  const [patchBusy, setPatchBusy] = useState(false);
+  const [metrics, setMetrics] = useState<AutoPatchMetrics | null>(null);
 
   const refreshList = useCallback(async () => {
     setLoading(true);
@@ -206,6 +329,7 @@ export function ParserGapQueue(): JSX.Element {
   const refreshAll = useCallback(async () => {
     await refreshList();
     await refreshDetail();
+    setMetrics(await fetchAutoPatchMetrics());
   }, [refreshDetail, refreshList]);
 
   const runClusterRefresh = async () => {
@@ -221,6 +345,61 @@ export function ParserGapQueue(): JSX.Element {
     }
   };
 
+  const createPatchRun = async () => {
+    if (!detail) {
+      return;
+    }
+    setPatchBusy(true);
+    try {
+      await createParserGapPatchRun({ gapId: detail.gap.id });
+      message.success("Patch run queued");
+      await refreshAll();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not create patch run");
+    } finally {
+      setPatchBusy(false);
+    }
+  };
+
+  const cancelPatchRun = async (runId: string) => {
+    setPatchBusy(true);
+    try {
+      await cancelAutoPatchRun(runId);
+      message.success("Patch run cancelled");
+      await refreshAll();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not cancel patch run");
+    } finally {
+      setPatchBusy(false);
+    }
+  };
+
+  const approveAutoMerge = async (runId: string) => {
+    setPatchBusy(true);
+    try {
+      await approveAutoPatchRunAutoMerge(runId);
+      message.success("Auto-merge approved");
+      await refreshAll();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not approve auto-merge");
+    } finally {
+      setPatchBusy(false);
+    }
+  };
+
+  const requestRollback = async (runId: string) => {
+    setPatchBusy(true);
+    try {
+      await requestAutoPatchRollback(runId);
+      message.success("Rollback queued");
+      await refreshAll();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not request rollback");
+    } finally {
+      setPatchBusy(false);
+    }
+  };
+
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
@@ -228,6 +407,10 @@ export function ParserGapQueue(): JSX.Element {
   useEffect(() => {
     void refreshDetail();
   }, [refreshDetail]);
+
+  useEffect(() => {
+    fetchAutoPatchMetrics().then(setMetrics).catch(() => undefined);
+  }, []);
 
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -242,6 +425,18 @@ export function ParserGapQueue(): JSX.Element {
           </Button>
         </Space>
       </Card>
+
+      {metrics ? (
+        <Card size="small">
+          <Space wrap>
+            <Tag>{metrics.totals.total} runs</Tag>
+            <Tag color="green">{metrics.totals.successful} successful</Tag>
+            <Tag color="red">{metrics.totals.failed} failed</Tag>
+            <Tag>{metrics.totals.createdLastDay} created today</Tag>
+            {metrics.byStatus.map((item) => <Tag key={item.status} color={statusColor(item.status)}>{item.status}: {item.count}</Tag>)}
+          </Space>
+        </Card>
+      ) : null}
 
       <div className="parser-gap-grid">
         <div>
@@ -275,7 +470,15 @@ export function ParserGapQueue(): JSX.Element {
             />
           )}
         </div>
-        <GapDetailPanel detail={detail} loading={detailLoading} />
+        <GapDetailPanel
+          detail={detail}
+          loading={detailLoading}
+          onCreatePatchRun={createPatchRun}
+          onCancelPatchRun={cancelPatchRun}
+          onApproveAutoMerge={approveAutoMerge}
+          onRequestRollback={requestRollback}
+          patchBusy={patchBusy}
+        />
       </div>
     </Space>
   );

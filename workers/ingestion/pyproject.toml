@@ -23,6 +23,7 @@ paddle = [
 
 [project.scripts]
 climbing-ingest-worker = "climbing_ingest_worker.main:main"
+climbing-auto-patch-worker = "climbing_ingest_worker.auto_patch:main"
 
 [build-system]
 requires = ["hatchling"]

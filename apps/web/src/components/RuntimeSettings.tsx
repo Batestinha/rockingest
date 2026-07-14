@@ -1,13 +1,15 @@
 import { Button, Card, Descriptions, Form, Input, InputNumber, Select, Space, Switch, Tag, message } from "antd";
-import { Network, RefreshCw, Save } from "lucide-react";
+import { ExternalLink, Network, RefreshCw, Save } from "lucide-react";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import {
   fetchLlmUsageSummary,
   fetchRuntimeSettings,
+  fetchTailscaleStatus,
   updateRuntimeSetting,
   type LlmUsageSummaryResponse,
-  type RuntimeSettingsResponse
+  type RuntimeSettingsResponse,
+  type TailscaleStatusResponse
 } from "../api/client";
 
 type SettingsFormValues = {
@@ -37,6 +39,16 @@ type SettingsFormValues = {
   llmMaxSpendPerImagePageEur: number;
   llmEstimatedTextTaskCostEur: number;
   llmEstimatedImageTaskCostEur: number;
+  autoPatchEnabled: boolean;
+  autoPatchAutoMergeEnabled: boolean;
+  autoPatchOpenPr: boolean;
+  autoPatchShadowModeEnabled: boolean;
+  autoPatchMaxRunsPerDay: number;
+  autoPatchAllowedRiskLevel: string;
+  autoPatchProvider: string;
+  autoPatchModel: string;
+  autoPatchBaseBranch: string;
+  autoPatchPollIntervalSeconds: number;
 };
 
 function hasSecret(settings: RuntimeSettingsResponse | null, key: string): boolean {
@@ -67,12 +79,33 @@ function formatEstimatedCosts(costs: LlmUsageSummaryResponse["summary"]["estimat
   return costs.map((cost) => formatMoney(cost.amount, cost.currency)).join(" / ");
 }
 
+function tailscaleStateColor(state: TailscaleStatusResponse["state"] | undefined): string {
+  switch (state) {
+    case "connected":
+      return "green";
+    case "needs_login":
+      return "gold";
+    case "starting":
+      return "purple";
+    case "error":
+      return "red";
+    default:
+      return "default";
+  }
+}
+
+function label(value: string | null | undefined): string {
+  return value?.trim() || "Unavailable";
+}
+
 export function RuntimeSettings(): JSX.Element {
   const [form] = Form.useForm<SettingsFormValues>();
   const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(null);
   const [usage, setUsage] = useState<LlmUsageSummaryResponse | null>(null);
+  const [tailscale, setTailscale] = useState<TailscaleStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [usageLoading, setUsageLoading] = useState(true);
+  const [tailscaleLoading, setTailscaleLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const load = async () => {
@@ -105,7 +138,17 @@ export function RuntimeSettings(): JSX.Element {
         llmMaxSpendPerTextPageEur: data.effective.worker.llmMaxSpendPerTextPageEur,
         llmMaxSpendPerImagePageEur: data.effective.worker.llmMaxSpendPerImagePageEur,
         llmEstimatedTextTaskCostEur: data.effective.worker.llmEstimatedTextTaskCostEur,
-        llmEstimatedImageTaskCostEur: data.effective.worker.llmEstimatedImageTaskCostEur
+        llmEstimatedImageTaskCostEur: data.effective.worker.llmEstimatedImageTaskCostEur,
+        autoPatchEnabled: data.effective.autoPatch.enabled,
+        autoPatchAutoMergeEnabled: data.effective.autoPatch.autoMergeEnabled,
+        autoPatchOpenPr: data.effective.autoPatch.openPr,
+        autoPatchShadowModeEnabled: data.effective.autoPatch.shadowModeEnabled,
+        autoPatchMaxRunsPerDay: data.effective.autoPatch.maxRunsPerDay,
+        autoPatchAllowedRiskLevel: data.effective.autoPatch.allowedRiskLevel,
+        autoPatchProvider: data.effective.autoPatch.provider,
+        autoPatchModel: data.effective.autoPatch.model,
+        autoPatchBaseBranch: data.effective.autoPatch.baseBranch,
+        autoPatchPollIntervalSeconds: data.effective.autoPatch.pollIntervalSeconds
       });
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load settings");
@@ -125,9 +168,21 @@ export function RuntimeSettings(): JSX.Element {
     }
   };
 
+  const loadTailscale = async () => {
+    setTailscaleLoading(true);
+    try {
+      setTailscale(await fetchTailscaleStatus());
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not load Tailscale status");
+    } finally {
+      setTailscaleLoading(false);
+    }
+  };
+
   useEffect(() => {
     void load();
     void loadUsage();
+    void loadTailscale();
   }, []);
 
   const save = async (values: SettingsFormValues) => {
@@ -183,6 +238,16 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "worker.llmMaxSpendPerImagePageEur", value: values.llmMaxSpendPerImagePageEur });
       await updateRuntimeSetting({ key: "worker.llmEstimatedTextTaskCostEur", value: values.llmEstimatedTextTaskCostEur });
       await updateRuntimeSetting({ key: "worker.llmEstimatedImageTaskCostEur", value: values.llmEstimatedImageTaskCostEur });
+      await updateRuntimeSetting({ key: "autoPatch.enabled", value: values.autoPatchEnabled });
+      await updateRuntimeSetting({ key: "autoPatch.autoMergeEnabled", value: values.autoPatchAutoMergeEnabled });
+      await updateRuntimeSetting({ key: "autoPatch.openPr", value: values.autoPatchOpenPr });
+      await updateRuntimeSetting({ key: "autoPatch.shadowModeEnabled", value: values.autoPatchShadowModeEnabled });
+      await updateRuntimeSetting({ key: "autoPatch.maxRunsPerDay", value: values.autoPatchMaxRunsPerDay });
+      await updateRuntimeSetting({ key: "autoPatch.allowedRiskLevel", value: values.autoPatchAllowedRiskLevel });
+      await updateRuntimeSetting({ key: "autoPatch.provider", value: values.autoPatchProvider });
+      await updateRuntimeSetting({ key: "autoPatch.model", value: values.autoPatchModel || values.openAiModel || "gpt-5.6" });
+      await updateRuntimeSetting({ key: "autoPatch.baseBranch", value: values.autoPatchBaseBranch || "main" });
+      await updateRuntimeSetting({ key: "autoPatch.pollIntervalSeconds", value: values.autoPatchPollIntervalSeconds });
       message.success("Settings saved");
       form.setFieldValue("openAiApiKey", undefined);
       await load();
@@ -303,6 +368,51 @@ export function RuntimeSettings(): JSX.Element {
               <InputNumber min={0} step={0.01} className="full-width" />
             </Form.Item>
           </div>
+          <Card size="small" title="Auto Patch" className="settings-subcard">
+            <div className="settings-grid">
+              <Form.Item name="autoPatchEnabled" label="Worker enabled" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="autoPatchProvider" label="Patch provider" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { label: "Disabled", value: "disabled" },
+                    { label: "OpenAI", value: "openai" }
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="autoPatchModel" label="Patch model">
+                <Input />
+              </Form.Item>
+              <Form.Item name="autoPatchBaseBranch" label="Base branch" rules={[{ required: true }]}>
+                <Input />
+              </Form.Item>
+              <Form.Item name="autoPatchAllowedRiskLevel" label="Max risk" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { label: "Low", value: "low" },
+                    { label: "Medium", value: "medium" },
+                    { label: "High", value: "high" }
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="autoPatchMaxRunsPerDay" label="Max runs/day" rules={[{ required: true }]}>
+                <InputNumber min={0} max={50} className="full-width" />
+              </Form.Item>
+              <Form.Item name="autoPatchPollIntervalSeconds" label="Poll seconds" rules={[{ required: true }]}>
+                <InputNumber min={1} max={3600} className="full-width" />
+              </Form.Item>
+              <Form.Item name="autoPatchOpenPr" label="Open PRs" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="autoPatchAutoMergeEnabled" label="Auto-merge" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="autoPatchShadowModeEnabled" label="Shadow reports" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            </div>
+          </Card>
           <Button type="primary" htmlType="submit" icon={<Save size={15} />} loading={saving}>Save</Button>
         </Form>
       </Card>
@@ -333,12 +443,43 @@ export function RuntimeSettings(): JSX.Element {
           ))}
         </div>
       </Card>
-      <Card className="document-card" title="Tailscale" extra={<Tag>Compose</Tag>}>
+      <Card
+        className="document-card"
+        title="Tailscale"
+        loading={tailscaleLoading}
+        extra={(
+          <Space>
+            <Tag color={tailscaleStateColor(tailscale?.state)}>{tailscale?.state ?? "unknown"}</Tag>
+            <Button icon={<RefreshCw size={15} />} onClick={() => void loadTailscale()}>Refresh</Button>
+          </Space>
+        )}
+      >
         <Descriptions size="small" column={1}>
           <Descriptions.Item label="Service"><Space><Network size={15} /> tailscale</Space></Descriptions.Item>
-          <Descriptions.Item label="Profile">tailscale</Descriptions.Item>
-          <Descriptions.Item label="Target">console:8080</Descriptions.Item>
+          <Descriptions.Item label="Hostname">{label(tailscale?.hostname)}</Descriptions.Item>
+          <Descriptions.Item label="Tailnet">{label(tailscale?.tailnet)}</Descriptions.Item>
+          <Descriptions.Item label="Backend">{label(tailscale?.backendState)}</Descriptions.Item>
+          <Descriptions.Item label="Address">{label(tailscale?.tailscaleIp)}</Descriptions.Item>
+          <Descriptions.Item label="Target">{label(tailscale?.serveTarget)}</Descriptions.Item>
+          <Descriptions.Item label="Updated">{label(tailscale?.lastUpdatedAt)}</Descriptions.Item>
+          {tailscale?.tailscaleUrl ? (
+            <Descriptions.Item label="URL"><a href={tailscale.tailscaleUrl}>{tailscale.tailscaleUrl}</a></Descriptions.Item>
+          ) : null}
+          {tailscale?.errorMessage ? (
+            <Descriptions.Item label="Status"><span>{tailscale.errorMessage}</span></Descriptions.Item>
+          ) : null}
         </Descriptions>
+        {tailscale?.loginUrl ? (
+          <Button
+            type="primary"
+            icon={<ExternalLink size={15} />}
+            href={tailscale.loginUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open Tailscale Login
+          </Button>
+        ) : null}
       </Card>
     </Space>
   );

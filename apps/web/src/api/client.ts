@@ -136,7 +136,32 @@ export interface RuntimeSettingsResponse {
       llmEstimatedTextTaskCostEur: number;
       llmEstimatedImageTaskCostEur: number;
     };
+    autoPatch: {
+      enabled: boolean;
+      autoMergeEnabled: boolean;
+      openPr: boolean;
+      shadowModeEnabled: boolean;
+      maxRunsPerDay: number;
+      allowedRiskLevel: string;
+      provider: string;
+      model: string;
+      baseBranch: string;
+      pollIntervalSeconds: number;
+    };
   };
+}
+
+export interface TailscaleStatusResponse {
+  state: "disabled" | "starting" | "needs_login" | "connected" | "error";
+  loginUrl?: string | null;
+  hostname?: string | null;
+  tailnet?: string | null;
+  tailscaleIp?: string | null;
+  tailscaleUrl?: string | null;
+  backendState?: string | null;
+  serveTarget?: string | null;
+  lastUpdatedAt?: string | null;
+  errorMessage?: string | null;
 }
 
 export interface LlmUsageCostTotal {
@@ -329,17 +354,46 @@ export interface ParserGapEvidenceItem {
 
 export interface AutoPatchRun {
   id: string;
+  clusterId: string;
   baseBranch: string;
   branchName: string;
   baseSha?: string | null;
   commitSha?: string | null;
   status: string;
+  riskLevel: "low" | "medium" | "high";
+  triggerReason?: string | null;
+  generatedTestPaths: string[];
+  changedFilePaths: string[];
   testReport: unknown;
   evalReport: unknown;
+  verificationReport: unknown;
+  shadowReport: unknown;
+  rollbackReport: unknown;
+  rollbackCommitSha?: string | null;
+  parserVersionBefore?: string | null;
+  parserVersionAfter?: string | null;
+  approvedForAutoMerge: boolean;
   prUrl?: string | null;
   errorMessage?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  rollbackRequestedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AutoPatchMetrics {
+  totals: {
+    total: number;
+    successful: number;
+    failed: number;
+    createdLastDay: number;
+    completedLastDay: number;
+    successRate: number;
+    failureRate: number;
+  };
+  byStatus: Array<{ status: string; count: number }>;
+  byRisk: Array<{ riskLevel: string; count: number }>;
 }
 
 export interface ParserGapDetail {
@@ -471,6 +525,10 @@ export async function fetchRuntimeSettings(): Promise<RuntimeSettingsResponse> {
   return requestJson("/api/runtime-settings");
 }
 
+export async function fetchTailscaleStatus(): Promise<TailscaleStatusResponse> {
+  return requestJson("/api/tailscale/status");
+}
+
 export async function updateRuntimeSetting(input: {
   key: string;
   value: unknown;
@@ -556,4 +614,45 @@ export async function fetchParserGap(gapId: string): Promise<ParserGapDetail> {
 
 export async function refreshParserGaps(): Promise<{ evidenceRows: number; clustersUpdated: number }> {
   return requestJson("/api/parser-gaps/refresh", { method: "POST" });
+}
+
+export async function createParserGapPatchRun(input: {
+  gapId: string;
+  baseBranch?: string;
+  triggerReason?: string;
+}): Promise<AutoPatchRun> {
+  const body = await requestJson<{ run: AutoPatchRun }>(`/api/parser-gaps/${input.gapId}/patch-runs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
+      triggerReason: input.triggerReason
+    })
+  });
+  return body.run;
+}
+
+export async function cancelAutoPatchRun(runId: string): Promise<AutoPatchRun> {
+  const body = await requestJson<{ run: AutoPatchRun }>(`/api/auto-patch-runs/${runId}/cancel`, {
+    method: "POST"
+  });
+  return body.run;
+}
+
+export async function approveAutoPatchRunAutoMerge(runId: string): Promise<AutoPatchRun> {
+  const body = await requestJson<{ run: AutoPatchRun }>(`/api/auto-patch-runs/${runId}/approve-auto-merge`, {
+    method: "POST"
+  });
+  return body.run;
+}
+
+export async function requestAutoPatchRollback(runId: string): Promise<AutoPatchRun> {
+  const body = await requestJson<{ run: AutoPatchRun }>(`/api/auto-patch-runs/${runId}/rollback`, {
+    method: "POST"
+  });
+  return body.run;
+}
+
+export async function fetchAutoPatchMetrics(): Promise<AutoPatchMetrics> {
+  return requestJson("/api/auto-patch-runs/metrics");
 }

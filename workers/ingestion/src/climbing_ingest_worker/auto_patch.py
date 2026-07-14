@@ -1,0 +1,1187 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from .config import WorkerConfig
+from .parser_version import DETERMINISTIC_PARSER_VERSION
+
+
+LOW_RISK_ALLOWED_PATHS = {
+    "workers/ingestion/src/climbing_ingest_worker/candidates.py",
+    "workers/ingestion/src/climbing_ingest_worker/parser_version.py",
+    "workers/ingestion/tests/test_candidates.py",
+}
+RISK_RANK = {"low": 0, "medium": 1, "high": 2}
+
+
+@dataclass(frozen=True)
+class AutoPatchConfig:
+    database_url: str
+    repo_root: Path
+    work_dir: Path
+    run_once: bool
+    openai_api_key: str | None
+    python_executable: str
+
+
+@dataclass(frozen=True)
+class AutoPatchRuntimeSettings:
+    enabled: bool = False
+    auto_merge_enabled: bool = False
+    open_pr: bool = False
+    shadow_mode_enabled: bool = True
+    max_runs_per_day: int = 3
+    allowed_risk_level: str = "low"
+    provider: str = "disabled"
+    model: str = "gpt-5.6"
+    base_branch: str = "main"
+    poll_interval_seconds: float = 10.0
+
+
+@dataclass(frozen=True)
+class PatchRun:
+    id: str
+    cluster_id: str
+    base_branch: str
+    branch_name: str
+    risk_level: str
+    parser_version_before: str | None
+    approved_for_auto_merge: bool
+    status: str
+    commit_sha: str | None
+    pr_url: str | None
+    generated_test_paths: list[str]
+    component: str
+    gap_key: str
+    summary: str
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.lower() in {"1", "true", "yes", "on"}
+
+
+def _default_python(repo_root: Path) -> str:
+    venv_python = repo_root / ".venv" / "bin" / "python"
+    return str(venv_python) if venv_python.exists() else sys.executable
+
+
+def get_auto_patch_config() -> AutoPatchConfig:
+    worker_config = WorkerConfig()
+    repo_root = Path(os.environ.get("AUTO_PATCH_REPO_ROOT", Path.cwd())).resolve()
+    return AutoPatchConfig(
+        database_url=worker_config.database_url,
+        repo_root=repo_root,
+        work_dir=Path(os.environ.get("AUTO_PATCH_WORKDIR", "/tmp/climbing-auto-patch")).resolve(),
+        run_once=_env_bool("AUTO_PATCH_RUN_ONCE"),
+        openai_api_key=os.environ.get("AUTO_PATCH_OPENAI_API_KEY"),
+        python_executable=os.environ.get("AUTO_PATCH_PYTHON", _default_python(repo_root)),
+    )
+
+
+def connect(database_url: str):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    return psycopg.connect(database_url, row_factory=dict_row)
+
+
+def _setting_bool(values: dict[str, Any], key: str, fallback: bool) -> bool:
+    value = values.get(key)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.lower() in {"1", "true", "yes", "on"}
+    return fallback
+
+
+def _setting_int(values: dict[str, Any], key: str, fallback: int) -> int:
+    try:
+        parsed = int(values.get(key))
+    except (TypeError, ValueError):
+        return fallback
+    return max(0, parsed)
+
+
+def _setting_float(values: dict[str, Any], key: str, fallback: float) -> float:
+    try:
+        parsed = float(values.get(key))
+    except (TypeError, ValueError):
+        return fallback
+    return parsed if parsed > 0 else fallback
+
+
+def _setting_str(values: dict[str, Any], key: str, fallback: str) -> str:
+    value = values.get(key)
+    return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
+def _risk_allowed(risk_level: str, allowed_risk_level: str) -> bool:
+    return RISK_RANK.get(risk_level, 99) <= RISK_RANK.get(allowed_risk_level, 0)
+
+
+def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSettings:
+    try:
+        with connect(config.database_url) as conn:
+            rows = conn.execute(
+                """
+                SELECT key, value_json
+                FROM runtime_settings
+                WHERE key LIKE 'autoPatch.%'
+                """
+            ).fetchall()
+    except Exception:
+        rows = []
+    values = {str(row["key"]): row["value_json"] for row in rows}
+
+    env_values: dict[str, Any] = {
+        "autoPatch.enabled": os.environ.get("AUTO_PATCH_ENABLED"),
+        "autoPatch.autoMergeEnabled": os.environ.get("AUTO_PATCH_AUTO_MERGE_ENABLED"),
+        "autoPatch.openPr": os.environ.get("AUTO_PATCH_OPEN_PR"),
+        "autoPatch.shadowModeEnabled": os.environ.get("AUTO_PATCH_SHADOW_MODE_ENABLED"),
+        "autoPatch.maxRunsPerDay": os.environ.get("AUTO_PATCH_MAX_RUNS_PER_DAY"),
+        "autoPatch.allowedRiskLevel": os.environ.get("AUTO_PATCH_ALLOWED_RISK_LEVEL"),
+        "autoPatch.provider": os.environ.get("AUTO_PATCH_PROVIDER"),
+        "autoPatch.model": os.environ.get("AUTO_PATCH_OPENAI_MODEL"),
+        "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
+        "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
+    }
+    values.update({key: value for key, value in env_values.items() if value is not None})
+
+    allowed_risk = _setting_str(values, "autoPatch.allowedRiskLevel", "low")
+    if allowed_risk not in RISK_RANK:
+        allowed_risk = "low"
+    provider = _setting_str(values, "autoPatch.provider", "disabled")
+    if provider not in {"disabled", "openai"}:
+        provider = "disabled"
+    return AutoPatchRuntimeSettings(
+        enabled=_setting_bool(values, "autoPatch.enabled", False),
+        auto_merge_enabled=_setting_bool(values, "autoPatch.autoMergeEnabled", False),
+        open_pr=_setting_bool(values, "autoPatch.openPr", False),
+        shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
+        max_runs_per_day=_setting_int(values, "autoPatch.maxRunsPerDay", 3),
+        allowed_risk_level=allowed_risk,
+        provider=provider,
+        model=_setting_str(values, "autoPatch.model", "gpt-5.6"),
+        base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
+        poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
+    )
+
+
+def run_command(
+    args: list[str],
+    *,
+    cwd: Path,
+    timeout_seconds: int = 300,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    started = time.time()
+    completed = subprocess.run(
+        args,
+        cwd=cwd,
+        env={**os.environ, **(env or {})},
+        text=True,
+        capture_output=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+    return {
+        "command": args,
+        "cwd": str(cwd),
+        "exitCode": completed.returncode,
+        "durationSeconds": round(time.time() - started, 3),
+        "stdout": completed.stdout[-12000:],
+        "stderr": completed.stderr[-12000:],
+        "ok": completed.returncode == 0,
+    }
+
+
+def git_output(repo: Path, *args: str) -> str:
+    result = run_command(["git", *args], cwd=repo, timeout_seconds=60)
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or result["stdout"] or f"git {' '.join(args)} failed")
+    return str(result["stdout"]).strip()
+
+
+def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> PatchRun | None:
+    if not settings.enabled:
+        return None
+    allowed_risks = [risk for risk, rank in RISK_RANK.items() if rank <= RISK_RANK.get(settings.allowed_risk_level, 0)]
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                SELECT
+                  r.id::text,
+                  r.cluster_id::text,
+                  r.base_branch,
+                  r.branch_name,
+                  r.risk_level,
+                  r.parser_version_before,
+                  r.approved_for_auto_merge,
+                  r.status,
+                  r.commit_sha,
+                  r.pr_url,
+                  r.generated_test_paths,
+                  c.component,
+                  c.gap_key,
+                  c.summary
+                FROM auto_patch_runs r
+                JOIN parser_gap_clusters c ON c.id = r.cluster_id
+                WHERE (
+                    r.status = 'queued'
+                    AND r.risk_level = ANY(%s)
+                  )
+                  OR r.status = 'rollback_queued'
+                  OR (
+                    r.status = 'auto_merge_queued'
+                    AND r.risk_level = 'low'
+                  )
+                ORDER BY
+                  CASE r.status
+                    WHEN 'rollback_queued' THEN 0
+                    WHEN 'auto_merge_queued' THEN 1
+                    ELSE 2
+                  END,
+                  r.created_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1
+                """,
+                [allowed_risks],
+            ).fetchone()
+            if row is None:
+                return None
+            if row["status"] == "queued":
+                claimed_today = conn.execute(
+                    """
+                    SELECT COUNT(*)::int AS count
+                    FROM auto_patch_runs
+                    WHERE started_at >= date_trunc('day', now())
+                      AND status <> 'cancelled'
+                    """
+                ).fetchone()
+                if int(claimed_today["count"] or 0) >= settings.max_runs_per_day:
+                    return None
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET status = 'claimed',
+                    started_at = COALESCE(started_at, now()),
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [row["id"]],
+            )
+
+    return PatchRun(
+        id=str(row["id"]),
+        cluster_id=str(row["cluster_id"]),
+        base_branch=str(row["base_branch"]),
+        branch_name=str(row["branch_name"]),
+        risk_level=str(row["risk_level"]),
+        parser_version_before=str(row["parser_version_before"]) if row["parser_version_before"] else None,
+        approved_for_auto_merge=bool(row["approved_for_auto_merge"]),
+        status=str(row["status"]),
+        commit_sha=str(row["commit_sha"]) if row["commit_sha"] else None,
+        pr_url=str(row["pr_url"]) if row["pr_url"] else None,
+        generated_test_paths=list(row["generated_test_paths"] or []),
+        component=str(row["component"]),
+        gap_key=str(row["gap_key"]),
+        summary=str(row["summary"]),
+    )
+
+
+def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
+    if not fields:
+        return
+    column_aliases = {
+        "baseSha": "base_sha",
+        "commitSha": "commit_sha",
+        "generatedTestPaths": "generated_test_paths",
+        "changedFilePaths": "changed_file_paths",
+        "testReport": "test_report_json",
+        "evalReport": "eval_report_json",
+        "verificationReport": "verification_report_json",
+        "shadowReport": "shadow_report_json",
+        "rollbackReport": "rollback_report_json",
+        "rollbackCommitSha": "rollback_commit_sha",
+        "parserVersionBefore": "parser_version_before",
+        "parserVersionAfter": "parser_version_after",
+        "approvedForAutoMerge": "approved_for_auto_merge",
+        "prUrl": "pr_url",
+        "errorMessage": "error_message",
+        "startedAt": "started_at",
+        "completedAt": "completed_at",
+    }
+    assignments: list[str] = []
+    values: list[Any] = []
+    json_fields = {
+        "generated_test_paths",
+        "changed_file_paths",
+        "test_report_json",
+        "eval_report_json",
+        "verification_report_json",
+        "shadow_report_json",
+        "rollback_report_json",
+    }
+    for key, value in fields.items():
+        column = column_aliases.get(key, re.sub(r"(?<!^)([A-Z])", r"_\1", key).lower())
+        values.append(json.dumps(value) if column in json_fields else value)
+        cast = "::jsonb" if column in json_fields else ""
+        assignments.append(f"{column} = %s{cast}")
+    assignments.append("updated_at = now()")
+    values.append(run_id)
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                f"UPDATE auto_patch_runs SET {', '.join(assignments)} WHERE id = %s",
+                values,
+            )
+
+
+def complete_run(config: AutoPatchConfig, run_id: str, status: str, **fields: Any) -> None:
+    update_run(config, run_id, status=status, **fields)
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET completed_at = COALESCE(completed_at, now()), updated_at = now()
+                WHERE id = %s
+                """,
+                [run_id],
+            )
+
+
+def load_run_json_field(config: AutoPatchConfig, run_id: str, column: str) -> dict[str, Any]:
+    if column not in {"verification_report_json", "test_report_json", "eval_report_json", "shadow_report_json", "rollback_report_json"}:
+        raise ValueError(f"Unsupported JSON field: {column}")
+    with connect(config.database_url) as conn:
+        row = conn.execute(
+            f"SELECT {column} AS value FROM auto_patch_runs WHERE id = %s",
+            [run_id],
+        ).fetchone()
+    value = row["value"] if row else None
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def mark_cluster_status(config: AutoPatchConfig, cluster_id: str, status: str, *, pr_url: str | None = None) -> None:
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE parser_gap_clusters
+                SET status = %s,
+                    pr_url = COALESCE(%s, pr_url),
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [status, pr_url, cluster_id],
+            )
+
+
+def load_openai_settings(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> tuple[str | None, str]:
+    api_key = config.openai_api_key
+    model = settings.model
+    if api_key:
+        return api_key, model
+    with connect(config.database_url) as conn:
+        rows = conn.execute(
+            """
+            SELECT key, value_json
+            FROM runtime_settings
+            WHERE key IN ('llm.openai.apiKey', 'llm.openai.model')
+            """
+        ).fetchall()
+    values = {str(row["key"]): row["value_json"] for row in rows}
+    db_key = values.get("llm.openai.apiKey")
+    db_model = values.get("llm.openai.model")
+    if isinstance(db_key, str) and db_key.strip():
+        api_key = db_key.strip()
+    if isinstance(db_model, str) and db_model.strip():
+        model = db_model.strip()
+    return api_key, model
+
+
+def prepare_worktree(config: AutoPatchConfig, run: PatchRun) -> tuple[Path, str]:
+    return prepare_worktree_for_branch(config, run.id, run.branch_name, run.base_branch, db_run_id=run.id)
+
+
+def prepare_worktree_for_branch(
+    config: AutoPatchConfig,
+    worktree_id: str,
+    branch_name: str,
+    base_branch: str,
+    *,
+    db_run_id: str | None = None,
+) -> tuple[Path, str]:
+    config.work_dir.mkdir(parents=True, exist_ok=True)
+    worktree = config.work_dir / worktree_id
+    if worktree.exists():
+        shutil.rmtree(worktree)
+    base_ref = base_branch
+    try:
+        base_sha = git_output(config.repo_root, "rev-parse", base_ref)
+    except RuntimeError:
+        base_ref = "HEAD"
+        base_sha = git_output(config.repo_root, "rev-parse", "HEAD")
+    result = run_command(
+        ["git", "worktree", "add", "-B", branch_name, str(worktree), base_ref],
+        cwd=config.repo_root,
+        timeout_seconds=120,
+    )
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or result["stdout"] or "Could not create git worktree.")
+
+    root_node_modules = config.repo_root / "node_modules"
+    worktree_node_modules = worktree / "node_modules"
+    if root_node_modules.exists() and not worktree_node_modules.exists():
+        worktree_node_modules.symlink_to(root_node_modules, target_is_directory=True)
+    if db_run_id is not None:
+        update_run(config, db_run_id, baseSha=base_sha)
+    return worktree, base_sha
+
+
+def field_value(payload: dict[str, Any], key: str) -> Any:
+    value = payload.get(key)
+    if isinstance(value, dict) and "value" in value:
+        return value.get("value")
+    return value
+
+
+def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: str | None, evidence_text: str | None) -> dict[str, Any] | None:
+    payload = payload if isinstance(payload, dict) else {}
+    entity_type = payload.get("entityType") or fallback_entity_type
+    if not isinstance(entity_type, str):
+        return None
+    expectation: dict[str, Any] = {"entityType": entity_type}
+    for key in ("name", "title", "description", "note", "sourceLabel", "targetName"):
+        value = field_value(payload, key)
+        if isinstance(value, str) and value.strip():
+            expectation["displayName"] = value.strip()[:120]
+            break
+    grade = field_value(payload, "grade")
+    if grade is not None:
+        expectation["grade"] = str(grade)
+    if evidence_text:
+        expectation["sourceTextContains"] = evidence_text.strip()[:160]
+    return expectation
+
+
+def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, Any]]:
+    with connect(config.database_url) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+              e.id::text,
+              e.source_kind,
+              e.source_id::text,
+              e.source_document_id::text,
+              e.source_page_id::text,
+              e.review_id::text,
+              e.parser_version,
+              e.component,
+              e.human_status,
+              e.severity,
+              e.finding_type,
+              e.entity_type,
+              e.evidence_text,
+              e.problem,
+              e.suggested_rule,
+              e.current_value_json,
+              e.suggested_value_json,
+              d.original_filename,
+              d.media_type,
+              p.page_number,
+              p.width,
+              p.height,
+              p.image_storage_path,
+              p.text_content,
+              p.artifact
+            FROM parser_gap_evidence e
+            JOIN source_documents d ON d.id = e.source_document_id
+            LEFT JOIN source_pages p ON p.id = e.source_page_id
+            WHERE e.cluster_id = %s
+            ORDER BY e.source_document_id, p.page_number NULLS LAST, e.created_at
+            """,
+            [run.cluster_id],
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> list[Path]:
+    evidence_rows = load_gap_evidence(config, run)
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in evidence_rows:
+        source_page_id = str(row.get("source_page_id") or "document")
+        key = (str(row["source_document_id"]), source_page_id)
+        fixture = grouped.setdefault(
+            key,
+            {
+                "id": f"{run.cluster_id}-{len(grouped) + 1}",
+                "parserGapClusterId": run.cluster_id,
+                "sourceDocumentId": str(row["source_document_id"]),
+                "sourcePageId": row.get("source_page_id"),
+                "parserVersion": row.get("parser_version") or run.parser_version_before or DETERMINISTIC_PARSER_VERSION,
+                "mediaType": row.get("media_type") or "application/pdf",
+                "originalFilename": row.get("original_filename") or "fixture.pdf",
+                "page": {
+                    "pageNumber": int(row.get("page_number") or 1),
+                    "width": row.get("width"),
+                    "height": row.get("height"),
+                    "imageStoragePath": row.get("image_storage_path"),
+                    "text": row.get("text_content") or "",
+                    "artifact": row.get("artifact") if isinstance(row.get("artifact"), dict) else {},
+                },
+                "expected": {
+                    "mustInclude": [],
+                    "mustNotInclude": [],
+                },
+                "evidence": [],
+            },
+        )
+        fixture["evidence"].append(
+            {
+                "id": row.get("id"),
+                "sourceKind": row.get("source_kind"),
+                "humanStatus": row.get("human_status"),
+                "severity": row.get("severity"),
+                "findingType": row.get("finding_type"),
+                "entityType": row.get("entity_type"),
+                "problem": row.get("problem"),
+                "suggestedRule": row.get("suggested_rule"),
+                "evidenceText": row.get("evidence_text"),
+            }
+        )
+        expectation = candidate_expectation(
+            row.get("suggested_value_json") if isinstance(row.get("suggested_value_json"), dict) else None,
+            row.get("entity_type") if isinstance(row.get("entity_type"), str) else None,
+            row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None,
+        )
+        if expectation is None:
+            continue
+        if row.get("human_status") in {"accepted", "useful", "implemented"}:
+            fixture["expected"]["mustInclude"].append(expectation)
+        elif row.get("human_status") in {"rejected", "ignored"}:
+            fixture["expected"]["mustNotInclude"].append(expectation)
+
+    fixture_dir = worktree / "workers" / "ingestion" / "evals" / "generated"
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for index, fixture in enumerate(grouped.values(), start=1):
+        path = fixture_dir / f"{run.cluster_id}-{index}.json"
+        path.write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        paths.append(path)
+    update_run(
+        config,
+        run.id,
+        status="fixtures_generated",
+        generatedTestPaths=[str(path.relative_to(worktree)) for path in paths],
+    )
+    return paths
+
+
+def eval_report_path(config: AutoPatchConfig, worktree: Path) -> Path:
+    config.work_dir.mkdir(parents=True, exist_ok=True)
+    return config.work_dir / f"{worktree.name}-eval-report.json"
+
+
+def verification_commands(config: AutoPatchConfig, worktree: Path, fixture_paths: list[Path]) -> list[tuple[str, list[str], dict[str, str] | None, int]]:
+    python_env = {"PYTHONPATH": str(worktree / "workers" / "ingestion" / "src")}
+    fixtures_arg = [str(path) for path in fixture_paths]
+    eval_output = eval_report_path(config, worktree)
+    commands: list[tuple[str, list[str], dict[str, str] | None, int]] = [
+        ("worker-tests", [config.python_executable, "-m", "unittest", "discover", "-s", "workers/ingestion/tests"], python_env, 300),
+        ("typecheck", ["npm", "run", "typecheck"], None, 600),
+        ("js-tests", ["npm", "test"], None, 600),
+        ("build", ["npm", "run", "build"], None, 900),
+    ]
+    if fixture_paths:
+        commands.append((
+            "parser-eval",
+            [
+                config.python_executable,
+                "-m",
+                "climbing_ingest_worker.eval_parser",
+                "--fixtures",
+                *fixtures_arg,
+                "--output",
+                str(eval_output),
+            ],
+            python_env,
+            300,
+        ))
+    return commands
+
+
+def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: list[Path], *, full: bool) -> dict[str, Any]:
+    commands = verification_commands(config, worktree, fixture_paths)
+    if not full:
+        commands = [command for command in commands if command[0] == "parser-eval"]
+    results = []
+    for name, args, env, timeout in commands:
+        result = run_command(args, cwd=worktree, env=env, timeout_seconds=timeout)
+        result["name"] = name
+        results.append(result)
+        if not result["ok"]:
+            break
+    return {
+        "ok": all(result["ok"] for result in results),
+        "commands": results,
+    }
+
+
+def read_eval_report(config: AutoPatchConfig, worktree: Path) -> dict[str, Any]:
+    path = eval_report_path(config, worktree)
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return {}
+
+
+def changed_files(worktree: Path) -> list[str]:
+    output = git_output(worktree, "status", "--short")
+    files: list[str] = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        files.append(line[3:].strip())
+    return files
+
+
+def allowed_changed_file(path: str) -> bool:
+    return path in LOW_RISK_ALLOWED_PATHS or path.startswith("workers/ingestion/evals/generated/")
+
+
+def enforce_allowed_changes(files: list[str]) -> None:
+    blocked = [path for path in files if not allowed_changed_file(path)]
+    if blocked:
+        raise RuntimeError(f"Patch touched disallowed path(s): {', '.join(blocked)}")
+
+
+def read_file_excerpt(worktree: Path, relative_path: str, *, max_chars: int = 18000) -> str:
+    path = worktree / relative_path
+    if not path.exists():
+        return ""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars // 2] + "\n\n...[snip]...\n\n" + text[-max_chars // 2 :]
+
+
+def parser_version_from_tree(worktree: Path) -> str:
+    path = worktree / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "parser_version.py"
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r"DETERMINISTIC_PARSER_VERSION\s*=\s*['\"]([^'\"]+)['\"]", text)
+    if not match:
+        raise RuntimeError("Could not read DETERMINISTIC_PARSER_VERSION from parser_version.py.")
+    return match.group(1)
+
+
+def enforce_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
+    next_version = parser_version_from_tree(worktree)
+    if "workers/ingestion/src/climbing_ingest_worker/candidates.py" in files and next_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+        raise RuntimeError("Generated parser patch changed candidates.py without bumping DETERMINISTIC_PARSER_VERSION.")
+    return next_version
+
+
+def shadow_report(baseline_eval: dict[str, Any], patched_eval: dict[str, Any], files: list[str]) -> dict[str, Any]:
+    return {
+        "mode": "generated-fixture-shadow",
+        "changedFiles": files,
+        "baseline": {
+            "ok": baseline_eval.get("ok"),
+            "fixtureCount": baseline_eval.get("fixtureCount"),
+            "totals": baseline_eval.get("totals"),
+            "entityTypes": baseline_eval.get("entityTypes"),
+        },
+        "patched": {
+            "ok": patched_eval.get("ok"),
+            "fixtureCount": patched_eval.get("fixtureCount"),
+            "totals": patched_eval.get("totals"),
+            "entityTypes": patched_eval.get("entityTypes"),
+        },
+    }
+
+
+def build_patch_prompt(run: PatchRun, fixture_paths: list[Path], worktree: Path, baseline_report: dict[str, Any]) -> str:
+    fixture_texts = []
+    for path in fixture_paths[:6]:
+        fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
+    candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py")
+    tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
+    return "\n\n".join(
+        [
+            "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
+            "Return a unified diff only. Do not include markdown fences or explanation.",
+            "Allowed files:",
+            "- workers/ingestion/src/climbing_ingest_worker/candidates.py",
+            "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
+            "- workers/ingestion/tests/test_candidates.py",
+            "- workers/ingestion/evals/generated/*.json",
+            "If candidates.py changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
+            "Do not touch DB schema, runtime settings, canonical promotion, dependencies, or unrelated files.",
+            f"Parser gap component: {run.component}",
+            f"Parser gap key: {run.gap_key}",
+            f"Parser gap summary: {run.summary}",
+            f"Risk level: {run.risk_level}",
+            "Baseline eval report:",
+            json.dumps(baseline_report, indent=2)[:12000],
+            "Generated fixtures:",
+            "\n\n--- fixture ---\n\n".join(fixture_texts),
+            "Current candidates.py:",
+            candidates_py,
+            "Current test_candidates.py:",
+            tests_py,
+        ]
+    )
+
+
+def extract_response_text(response: dict[str, Any]) -> str:
+    texts: list[str] = []
+    output = response.get("output")
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    texts.append(part["text"])
+    if isinstance(response.get("output_text"), str):
+        texts.append(response["output_text"])
+    return "\n".join(texts).strip()
+
+
+def synthesize_patch(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    run: PatchRun,
+    fixture_paths: list[Path],
+    worktree: Path,
+    baseline_report: dict[str, Any],
+) -> str:
+    if settings.provider != "openai":
+        raise RuntimeError(f"Unsupported autoPatch.provider={settings.provider!r}.")
+    api_key, model = load_openai_settings(config, settings)
+    if not api_key:
+        raise RuntimeError("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured.")
+
+    body = {
+        "model": model,
+        "input": [
+            {
+                "role": "developer",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": "You produce minimal unified diffs for deterministic parser fixes. Output only the diff.",
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": build_patch_prompt(run, fixture_paths, worktree, baseline_report),
+                    }
+                ],
+            },
+        ],
+        "store": False,
+    }
+    request = Request(
+        "https://api.openai.com/v1/responses",
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=180) as response:
+            parsed = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"OpenAI patch synthesis failed: {error.code} {error.reason}: {detail}") from error
+    except URLError as error:
+        raise RuntimeError(f"OpenAI patch synthesis unavailable: {error.reason}") from error
+
+    diff = extract_response_text(parsed)
+    if not diff.startswith("diff --git "):
+        raise RuntimeError("Patch synthesis did not return a unified git diff.")
+    return diff
+
+
+def apply_patch_diff(worktree: Path, diff: str) -> None:
+    patch_path = worktree / ".auto-patch.diff"
+    patch_path.write_text(diff, encoding="utf-8")
+    result = run_command(["git", "apply", "--whitespace=fix", str(patch_path)], cwd=worktree, timeout_seconds=60)
+    patch_path.unlink(missing_ok=True)
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or result["stdout"] or "Generated patch did not apply.")
+
+
+def commit_verified_changes(config: AutoPatchConfig, run: PatchRun, worktree: Path, files: list[str]) -> str:
+    enforce_allowed_changes(files)
+    for path in files:
+        result = run_command(["git", "add", path], cwd=worktree, timeout_seconds=60)
+        if not result["ok"]:
+            raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not stage {path}")
+    message = f"Improve parser for gap {run.cluster_id[:8]}"
+    result = run_command(["git", "commit", "-m", message], cwd=worktree, timeout_seconds=120)
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or result["stdout"] or "Could not commit auto patch.")
+    return git_output(worktree, "rev-parse", "HEAD")
+
+
+def maybe_open_pr(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    run: PatchRun,
+    worktree: Path,
+    verification: dict[str, Any],
+) -> tuple[str | None, bool]:
+    if not settings.open_pr:
+        return None, False
+    parser_version_after = parser_version_from_tree(worktree)
+    push = run_command(["git", "push", "-u", "origin", run.branch_name], cwd=worktree, timeout_seconds=180)
+    if not push["ok"]:
+        raise RuntimeError(push["stderr"] or push["stdout"] or "Could not push auto-patch branch.")
+    body = "\n".join(
+        [
+            f"Parser gap: `{run.cluster_id}`",
+            "",
+            run.summary,
+            "",
+            f"Risk level: `{run.risk_level}`",
+            f"Parser version before: `{run.parser_version_before}`",
+            f"Parser version after: `{parser_version_after}`",
+            "",
+            "Verification:",
+            "```json",
+            json.dumps({"ok": verification.get("ok")}, indent=2),
+            "```",
+        ]
+    )
+    create_args = [
+        "gh",
+        "pr",
+        "create",
+        "--base",
+        run.base_branch,
+        "--head",
+        run.branch_name,
+        "--title",
+        f"Improve parser for gap {run.cluster_id[:8]}",
+        "--body",
+        body,
+    ]
+    should_auto_merge = (
+        settings.auto_merge_enabled
+        and run.approved_for_auto_merge
+        and run.risk_level == "low"
+    )
+    if not should_auto_merge:
+        create_args.insert(3, "--draft")
+    result = run_command(
+        create_args,
+        cwd=worktree,
+        timeout_seconds=120,
+    )
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or result["stdout"] or "Could not open PR.")
+    pr_url = str(result["stdout"]).strip().splitlines()[-1]
+    if not should_auto_merge:
+        return pr_url, False
+
+    merge = run_command(
+        ["gh", "pr", "merge", pr_url, "--squash", "--delete-branch"],
+        cwd=worktree,
+        timeout_seconds=180,
+    )
+    if not merge["ok"]:
+        raise RuntimeError(merge["stderr"] or merge["stdout"] or "Could not auto-merge PR.")
+    return pr_url, True
+
+
+def merge_existing_pr(worktree: Path, pr_url: str) -> None:
+    ready = run_command(["gh", "pr", "ready", pr_url], cwd=worktree, timeout_seconds=60)
+    if not ready["ok"] and "already" not in str(ready["stderr"]).lower():
+        # `gh pr merge` returns a clearer error for non-mergeable PRs; readiness is best effort.
+        pass
+    merge = run_command(
+        ["gh", "pr", "merge", pr_url, "--squash", "--delete-branch"],
+        cwd=worktree,
+        timeout_seconds=180,
+    )
+    if not merge["ok"]:
+        raise RuntimeError(merge["stderr"] or merge["stdout"] or "Could not auto-merge PR.")
+
+
+def fixture_paths_in_worktree(worktree: Path, relative_paths: list[str]) -> list[Path]:
+    paths = [worktree / path for path in relative_paths if path]
+    return [path for path in paths if path.exists()]
+
+
+def process_rollback_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
+    if not run.commit_sha:
+        complete_run(config, run.id, "failed", errorMessage="Rollback requested but the patch run has no commit_sha.")
+        return
+
+    rollback_branch = f"auto/rollback/{run.cluster_id[:8]}/{run.id[:8]}"
+    worktree: Path | None = None
+    try:
+        worktree, _base_sha = prepare_worktree_for_branch(config, f"{run.id}-rollback", rollback_branch, run.base_branch)
+        revert = run_command(["git", "revert", "--no-edit", run.commit_sha], cwd=worktree, timeout_seconds=120)
+        if not revert["ok"]:
+            raise RuntimeError(revert["stderr"] or revert["stdout"] or "Could not revert auto-patch commit.")
+
+        files = changed_files(worktree)
+        verification = run_verification(config, worktree, fixture_paths_in_worktree(worktree, run.generated_test_paths), full=True)
+        if not verification["ok"]:
+            raise RuntimeError("Rollback failed verification.")
+
+        for path in files:
+            result = run_command(["git", "add", path], cwd=worktree, timeout_seconds=60)
+            if not result["ok"]:
+                raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not stage rollback file {path}")
+        commit = run_command(["git", "commit", "-m", f"Roll back parser patch {run.id[:8]}"], cwd=worktree, timeout_seconds=120)
+        if not commit["ok"]:
+            raise RuntimeError(commit["stderr"] or commit["stdout"] or "Could not commit rollback.")
+        rollback_sha = git_output(worktree, "rev-parse", "HEAD")
+
+        pr_url: str | None = None
+        if settings.open_pr:
+            push = run_command(["git", "push", "-u", "origin", rollback_branch], cwd=worktree, timeout_seconds=180)
+            if not push["ok"]:
+                raise RuntimeError(push["stderr"] or push["stdout"] or "Could not push rollback branch.")
+            body = f"Rollback for auto patch run `{run.id}`.\n\nOriginal commit: `{run.commit_sha}`"
+            create = run_command(
+                [
+                    "gh",
+                    "pr",
+                    "create",
+                    "--draft",
+                    "--base",
+                    run.base_branch,
+                    "--head",
+                    rollback_branch,
+                    "--title",
+                    f"Roll back parser patch {run.id[:8]}",
+                    "--body",
+                    body,
+                ],
+                cwd=worktree,
+                timeout_seconds=120,
+            )
+            if not create["ok"]:
+                raise RuntimeError(create["stderr"] or create["stdout"] or "Could not open rollback PR.")
+            pr_url = str(create["stdout"]).strip().splitlines()[-1]
+
+        complete_run(
+            config,
+            run.id,
+            "rolled_back",
+            rollbackCommitSha=rollback_sha,
+            rollbackReport={"verification": verification, "changedFiles": files, "branchName": rollback_branch, "prUrl": pr_url},
+            errorMessage=None,
+        )
+        mark_cluster_status(config, run.cluster_id, "superseded", pr_url=pr_url)
+    except Exception as error:
+        complete_run(config, run.id, "failed", errorMessage=str(error))
+    finally:
+        if worktree is not None and worktree.exists():
+            remove = run_command(["git", "worktree", "remove", "--force", str(worktree)], cwd=config.repo_root, timeout_seconds=120)
+            if not remove["ok"]:
+                shutil.rmtree(worktree, ignore_errors=True)
+
+
+def process_auto_merge_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
+    if not settings.auto_merge_enabled:
+        complete_run(config, run.id, "failed", errorMessage="Auto-merge was queued, but autoPatch.autoMergeEnabled is false.")
+        return
+    if run.risk_level != "low" or not run.approved_for_auto_merge:
+        complete_run(config, run.id, "failed", errorMessage="Auto-merge requires a low-risk run with explicit approval.")
+        return
+    if not run.commit_sha:
+        complete_run(config, run.id, "failed", errorMessage="Auto-merge requested but the patch run has no commit_sha.")
+        return
+
+    worktree: Path | None = None
+    try:
+        worktree, _base_sha = prepare_worktree_for_branch(
+            config,
+            f"{run.id}-auto-merge",
+            run.branch_name,
+            run.commit_sha,
+        )
+        fixture_paths = fixture_paths_in_worktree(worktree, run.generated_test_paths)
+        verification = run_verification(config, worktree, fixture_paths, full=True)
+        if not verification["ok"]:
+            raise RuntimeError("Auto-merge verification failed.")
+        files = changed_files(worktree)
+        if files:
+            raise RuntimeError(f"Auto-merge verification left uncommitted changes: {', '.join(files)}")
+
+        pr_url = run.pr_url
+        if pr_url:
+            merge_existing_pr(worktree, pr_url)
+            merged = True
+        else:
+            pr_url, merged = maybe_open_pr(config, settings, run, worktree, verification)
+        if not merged:
+            raise RuntimeError("Auto-merge did not merge a pull request.")
+
+        complete_run(
+            config,
+            run.id,
+            "merged",
+            prUrl=pr_url,
+            verificationReport={**load_run_json_field(config, run.id, "verification_report_json"), "autoMerge": verification},
+            evalReport=read_eval_report(config, worktree),
+            errorMessage=None,
+        )
+        mark_cluster_status(config, run.cluster_id, "merged", pr_url=pr_url)
+    except Exception as error:
+        complete_run(config, run.id, "failed", errorMessage=str(error))
+    finally:
+        if worktree is not None and worktree.exists():
+            remove = run_command(["git", "worktree", "remove", "--force", str(worktree)], cwd=config.repo_root, timeout_seconds=120)
+            if not remove["ok"]:
+                shutil.rmtree(worktree, ignore_errors=True)
+
+
+def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
+    worktree: Path | None = None
+    try:
+        worktree, _base_sha = prepare_worktree(config, run)
+        fixture_paths = export_fixtures(config, run, worktree)
+        if not fixture_paths:
+            complete_run(
+                config,
+                run.id,
+                "failed",
+                errorMessage="No parser-gap evidence rows were available to generate fixtures.",
+            )
+            mark_cluster_status(config, run.cluster_id, "eligible")
+            return
+
+        update_run(config, run.id, status="verifying")
+        baseline_report = run_verification(config, worktree, fixture_paths, full=False)
+        eval_report = read_eval_report(config, worktree)
+        update_run(
+            config,
+            run.id,
+            evalReport=eval_report,
+            verificationReport={"baseline": baseline_report},
+            changedFilePaths=changed_files(worktree),
+        )
+        if baseline_report["ok"]:
+            complete_run(
+                config,
+                run.id,
+                "verified",
+                parserVersionAfter=DETERMINISTIC_PARSER_VERSION,
+                errorMessage=None,
+            )
+            mark_cluster_status(config, run.cluster_id, "superseded")
+            return
+
+        if settings.provider == "disabled":
+            update_run(
+                config,
+                run.id,
+                status="patch_required",
+                errorMessage="Generated fixtures fail with the current parser. autoPatch.provider is disabled, so no code patch was synthesized.",
+            )
+            return
+
+        diff = synthesize_patch(config, settings, run, fixture_paths, worktree, baseline_report)
+        apply_patch_diff(worktree, diff)
+        files = changed_files(worktree)
+        enforce_allowed_changes(files)
+        parser_version_after = enforce_parser_version_bump(run, worktree, files)
+        update_run(config, run.id, status="patched", changedFilePaths=files)
+
+        verification = run_verification(config, worktree, fixture_paths, full=True)
+        patched_eval_report = read_eval_report(config, worktree)
+        shadow = shadow_report(eval_report, patched_eval_report, changed_files(worktree)) if settings.shadow_mode_enabled else {}
+        update_run(
+            config,
+            run.id,
+            testReport=verification,
+            evalReport=patched_eval_report,
+            verificationReport={"baseline": baseline_report, "patched": verification},
+            shadowReport=shadow,
+            changedFilePaths=changed_files(worktree),
+        )
+        if not verification["ok"]:
+            raise RuntimeError("Generated patch failed verification.")
+
+        commit_sha = commit_verified_changes(config, run, worktree, changed_files(worktree))
+        pr_url, merged = maybe_open_pr(config, settings, run, worktree, verification)
+        complete_run(
+            config,
+            run.id,
+            "merged" if merged else "pr_opened" if pr_url else "verified",
+            commitSha=commit_sha,
+            prUrl=pr_url,
+            parserVersionAfter=parser_version_after,
+            errorMessage=None,
+        )
+        mark_cluster_status(config, run.cluster_id, "merged" if merged else "pr_opened" if pr_url else "patching", pr_url=pr_url)
+    except Exception as error:
+        complete_run(config, run.id, "failed", errorMessage=str(error))
+        mark_cluster_status(config, run.cluster_id, "eligible")
+    finally:
+        if worktree is not None and worktree.exists():
+            remove = run_command(["git", "worktree", "remove", "--force", str(worktree)], cwd=config.repo_root, timeout_seconds=120)
+            if not remove["ok"]:
+                shutil.rmtree(worktree, ignore_errors=True)
+
+
+def run_loop(config: AutoPatchConfig) -> None:
+    while True:
+        settings = read_auto_patch_settings(config)
+        run = claim_next_run(config, settings)
+        if run is None:
+            if config.run_once:
+                return
+            time.sleep(settings.poll_interval_seconds)
+            continue
+        if run.status == "rollback_queued":
+            process_rollback_run(config, settings, run)
+        elif run.status == "auto_merge_queued":
+            process_auto_merge_run(config, settings, run)
+        else:
+            process_run(config, settings, run)
+        if config.run_once:
+            return
+
+
+def main() -> None:
+    run_loop(get_auto_patch_config())
+
+
+if __name__ == "__main__":
+    main()

@@ -3,6 +3,7 @@ import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { config } from "./config.js";
 import { closeDb } from "./db.js";
+import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
@@ -10,6 +11,7 @@ import { registerLlmUsageRoutes } from "./routes/llmUsage.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
+import { registerTailscaleRoutes } from "./routes/tailscale.js";
 
 const app = Fastify({
   logger: true
@@ -31,8 +33,10 @@ await registerCandidateRoutes(app);
 await registerExtractionRoutes(app);
 await registerRuntimeReviewRoutes(app);
 await registerParserGapRoutes(app);
+await registerAutoPatchRoutes(app);
 await registerRuntimeSettingsRoutes(app);
 await registerLlmUsageRoutes(app);
+await registerTailscaleRoutes(app);
 
 const shutdown = async () => {
   await app.close();

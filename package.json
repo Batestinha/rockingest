@@ -16,9 +16,12 @@
     "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build && npm --workspace @climbing-guide/web run build",
     "typecheck": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run typecheck && npm --workspace @climbing-guide/web run typecheck",
     "test": "npm --workspaces run test",
-    "test:worker": "PYTHONPATH=workers/ingestion/src python -m unittest discover -s workers/ingestion/tests",
+    "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
+    "eval:parser": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures workers/ingestion/evals/fixtures workers/ingestion/evals/generated --allow-empty",
+    "auto-patch:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.auto_patch",
+    "tailscale": "docker compose --profile tailscale up -d tailscale",
     "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint && npm --workspace @climbing-guide/web run lint",
-    "worker:dev": "PYTHONPATH=workers/ingestion/src python -m climbing_ingest_worker"
+    "worker:dev": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker"
   },
   "engines": {
     "node": ">=20",
