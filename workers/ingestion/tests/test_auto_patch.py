@@ -12,6 +12,8 @@ from climbing_ingest_worker.auto_patch import (
     candidate_expectation,
     enforce_parser_version_bump,
     eval_report_path,
+    git_apply_args,
+    git_apply_check_args,
     git_safe_directory_args,
     git_status_path,
     is_runtime_worktree_path,
@@ -97,6 +99,11 @@ class AutoPatchFixtureTest(unittest.TestCase):
             git_safe_directory_args(Path("/app")),
             ["git", "config", "--global", "--add", "safe.directory", "/app"],
         )
+
+    def test_git_apply_args_use_recount_for_model_generated_diffs(self) -> None:
+        patch = Path("/tmp/generated.diff")
+        self.assertEqual(git_apply_check_args(patch), ["git", "apply", "--recount", "--check", "/tmp/generated.diff"])
+        self.assertEqual(git_apply_args(patch), ["git", "apply", "--recount", "--whitespace=fix", "/tmp/generated.diff"])
 
     def test_git_status_path_returns_renamed_destination(self) -> None:
         self.assertEqual(

@@ -1126,14 +1126,22 @@ def apply_patch_diff(worktree: Path, diff: str) -> None:
     patch_path = worktree / ".auto-patch.diff"
     patch_path.write_text(diff, encoding="utf-8")
     try:
-        check = run_command(["git", "apply", "--check", str(patch_path)], cwd=worktree, timeout_seconds=60)
+        check = run_command(git_apply_check_args(patch_path), cwd=worktree, timeout_seconds=60)
         if not check["ok"]:
             raise RuntimeError(check["stderr"] or check["stdout"] or "Generated patch did not apply.")
-        result = run_command(["git", "apply", "--whitespace=fix", str(patch_path)], cwd=worktree, timeout_seconds=60)
+        result = run_command(git_apply_args(patch_path), cwd=worktree, timeout_seconds=60)
         if not result["ok"]:
             raise RuntimeError(result["stderr"] or result["stdout"] or "Generated patch did not apply.")
     finally:
         patch_path.unlink(missing_ok=True)
+
+
+def git_apply_check_args(patch_path: Path) -> list[str]:
+    return ["git", "apply", "--recount", "--check", str(patch_path)]
+
+
+def git_apply_args(patch_path: Path) -> list[str]:
+    return ["git", "apply", "--recount", "--whitespace=fix", str(patch_path)]
 
 
 def synthesize_and_apply_patch(
