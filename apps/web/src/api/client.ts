@@ -138,7 +138,9 @@ export interface RuntimeSettingsResponse {
     };
     autoPatch: {
       enabled: boolean;
+      autoQueueEligible: boolean;
       autoMergeEnabled: boolean;
+      autoApproveLowRisk: boolean;
       openPr: boolean;
       shadowModeEnabled: boolean;
       maxRunsPerDay: number;
@@ -370,6 +372,12 @@ export interface AutoPatchRun {
   shadowReport: unknown;
   rollbackReport: unknown;
   rollbackCommitSha?: string | null;
+  deploymentStatus: "not_requested" | "queued" | "running" | "deployed" | "failed";
+  deploymentRequestedAt?: string | null;
+  deploymentStartedAt?: string | null;
+  deploymentCompletedAt?: string | null;
+  deploymentCommitSha?: string | null;
+  deploymentReport: unknown;
   parserVersionBefore?: string | null;
   parserVersionAfter?: string | null;
   approvedForAutoMerge: boolean;

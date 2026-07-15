@@ -40,7 +40,9 @@ type SettingsFormValues = {
   llmEstimatedTextTaskCostEur: number;
   llmEstimatedImageTaskCostEur: number;
   autoPatchEnabled: boolean;
+  autoPatchAutoQueueEligible: boolean;
   autoPatchAutoMergeEnabled: boolean;
+  autoPatchAutoApproveLowRisk: boolean;
   autoPatchOpenPr: boolean;
   autoPatchShadowModeEnabled: boolean;
   autoPatchMaxRunsPerDay: number;
@@ -140,7 +142,9 @@ export function RuntimeSettings(): JSX.Element {
         llmEstimatedTextTaskCostEur: data.effective.worker.llmEstimatedTextTaskCostEur,
         llmEstimatedImageTaskCostEur: data.effective.worker.llmEstimatedImageTaskCostEur,
         autoPatchEnabled: data.effective.autoPatch.enabled,
+        autoPatchAutoQueueEligible: data.effective.autoPatch.autoQueueEligible,
         autoPatchAutoMergeEnabled: data.effective.autoPatch.autoMergeEnabled,
+        autoPatchAutoApproveLowRisk: data.effective.autoPatch.autoApproveLowRisk,
         autoPatchOpenPr: data.effective.autoPatch.openPr,
         autoPatchShadowModeEnabled: data.effective.autoPatch.shadowModeEnabled,
         autoPatchMaxRunsPerDay: data.effective.autoPatch.maxRunsPerDay,
@@ -239,7 +243,9 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "worker.llmEstimatedTextTaskCostEur", value: values.llmEstimatedTextTaskCostEur });
       await updateRuntimeSetting({ key: "worker.llmEstimatedImageTaskCostEur", value: values.llmEstimatedImageTaskCostEur });
       await updateRuntimeSetting({ key: "autoPatch.enabled", value: values.autoPatchEnabled });
+      await updateRuntimeSetting({ key: "autoPatch.autoQueueEligible", value: values.autoPatchAutoQueueEligible });
       await updateRuntimeSetting({ key: "autoPatch.autoMergeEnabled", value: values.autoPatchAutoMergeEnabled });
+      await updateRuntimeSetting({ key: "autoPatch.autoApproveLowRisk", value: values.autoPatchAutoApproveLowRisk });
       await updateRuntimeSetting({ key: "autoPatch.openPr", value: values.autoPatchOpenPr });
       await updateRuntimeSetting({ key: "autoPatch.shadowModeEnabled", value: values.autoPatchShadowModeEnabled });
       await updateRuntimeSetting({ key: "autoPatch.maxRunsPerDay", value: values.autoPatchMaxRunsPerDay });
@@ -373,6 +379,9 @@ export function RuntimeSettings(): JSX.Element {
               <Form.Item name="autoPatchEnabled" label="Worker enabled" valuePropName="checked">
                 <Switch />
               </Form.Item>
+              <Form.Item name="autoPatchAutoQueueEligible" label="Auto-queue eligible" valuePropName="checked">
+                <Switch />
+              </Form.Item>
               <Form.Item name="autoPatchProvider" label="Patch provider" rules={[{ required: true }]}>
                 <Select
                   options={[
@@ -406,6 +415,9 @@ export function RuntimeSettings(): JSX.Element {
                 <Switch />
               </Form.Item>
               <Form.Item name="autoPatchAutoMergeEnabled" label="Auto-merge" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="autoPatchAutoApproveLowRisk" label="Auto-approve low risk" valuePropName="checked">
                 <Switch />
               </Form.Item>
               <Form.Item name="autoPatchShadowModeEnabled" label="Shadow reports" valuePropName="checked">

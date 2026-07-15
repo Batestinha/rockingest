@@ -15,8 +15,10 @@ describe("runtime settings", () => {
     assert.equal(settings.worker.llmMaxSpendPerRunEur, 2);
     assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.5);
     assert.equal(settings.autoPatch.enabled, false);
+    assert.equal(settings.autoPatch.autoQueueEligible, false);
     assert.equal(settings.autoPatch.provider, "disabled");
     assert.equal(settings.autoPatch.autoMergeEnabled, false);
+    assert.equal(settings.autoPatch.autoApproveLowRisk, false);
     assert.equal(settings.autoPatch.allowedRiskLevel, "low");
     assert.equal(settings.autoPatch.baseBranch, "main");
   });
@@ -84,7 +86,9 @@ describe("runtime settings", () => {
   it("resolves DB-backed auto-patch rollout settings", () => {
     const settings = resolveRuntimeSettings({
       "autoPatch.enabled": "true",
+      "autoPatch.autoQueueEligible": "true",
       "autoPatch.autoMergeEnabled": true,
+      "autoPatch.autoApproveLowRisk": "1",
       "autoPatch.openPr": "1",
       "autoPatch.shadowModeEnabled": "false",
       "autoPatch.maxRunsPerDay": "7",
@@ -96,7 +100,9 @@ describe("runtime settings", () => {
     });
 
     assert.equal(settings.autoPatch.enabled, true);
+    assert.equal(settings.autoPatch.autoQueueEligible, true);
     assert.equal(settings.autoPatch.autoMergeEnabled, true);
+    assert.equal(settings.autoPatch.autoApproveLowRisk, true);
     assert.equal(settings.autoPatch.openPr, true);
     assert.equal(settings.autoPatch.shadowModeEnabled, false);
     assert.equal(settings.autoPatch.maxRunsPerDay, 7);
@@ -122,6 +128,8 @@ describe("runtime settings", () => {
       AUTO_PATCH_ALLOWED_RISK_LEVEL: "medium",
       AUTO_PATCH_MAX_RUNS_PER_DAY: "4",
       AUTO_PATCH_OPEN_PR: "true",
+      AUTO_PATCH_AUTO_QUEUE_ELIGIBLE: "true",
+      AUTO_PATCH_AUTO_APPROVE_LOW_RISK: "true",
       AUTO_PATCH_AUTO_MERGE_ENABLED: "false"
     });
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
@@ -138,6 +146,8 @@ describe("runtime settings", () => {
     assert.equal(values["autoPatch.allowedRiskLevel"], "medium");
     assert.equal(values["autoPatch.maxRunsPerDay"], 4);
     assert.equal(values["autoPatch.openPr"], true);
+    assert.equal(values["autoPatch.autoQueueEligible"], true);
+    assert.equal(values["autoPatch.autoApproveLowRisk"], true);
     assert.equal(values["autoPatch.autoMergeEnabled"], false);
     assert.equal(entries.find((entry) => entry.key === "llm.openai.apiKey")?.sensitivity, "secret");
   });

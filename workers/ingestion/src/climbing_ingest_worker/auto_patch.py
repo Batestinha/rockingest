@@ -23,6 +23,18 @@ LOW_RISK_ALLOWED_PATHS = {
     "workers/ingestion/tests/test_candidates.py",
 }
 RISK_RANK = {"low": 0, "medium": 1, "high": 2}
+ACTIVE_PATCH_STATUSES = [
+    "queued",
+    "claimed",
+    "fixtures_generated",
+    "verifying",
+    "patch_required",
+    "patched",
+    "verified",
+    "pr_opened",
+    "auto_merge_queued",
+    "rollback_queued",
+]
 
 
 @dataclass(frozen=True)
@@ -38,7 +50,9 @@ class AutoPatchConfig:
 @dataclass(frozen=True)
 class AutoPatchRuntimeSettings:
     enabled: bool = False
+    auto_queue_eligible: bool = False
     auto_merge_enabled: bool = False
+    auto_approve_low_risk: bool = False
     open_pr: bool = False
     shadow_mode_enabled: bool = True
     max_runs_per_day: int = 3
@@ -133,6 +147,23 @@ def _risk_allowed(risk_level: str, allowed_risk_level: str) -> bool:
     return RISK_RANK.get(risk_level, 99) <= RISK_RANK.get(allowed_risk_level, 0)
 
 
+def slug(value: str) -> str:
+    normalized = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return (normalized[:48] or "parser").strip("-") or "parser"
+
+
+def risk_level_for_parser_gap(component: str, gap_key: str, summary: str, severity: str) -> str:
+    text = f"{component} {gap_key} {summary}".lower()
+    safety_pattern = r"\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b"
+    if component == "note_parser" or re.search(safety_pattern, text):
+        return "high"
+    if component in {"normalizer", "topo_parser"}:
+        return "medium"
+    if component == "route_parser" and severity != "high":
+        return "low"
+    return "medium"
+
+
 def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSettings:
     try:
         with connect(config.database_url) as conn:
@@ -149,7 +180,9 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
 
     env_values: dict[str, Any] = {
         "autoPatch.enabled": os.environ.get("AUTO_PATCH_ENABLED"),
+        "autoPatch.autoQueueEligible": os.environ.get("AUTO_PATCH_AUTO_QUEUE_ELIGIBLE"),
         "autoPatch.autoMergeEnabled": os.environ.get("AUTO_PATCH_AUTO_MERGE_ENABLED"),
+        "autoPatch.autoApproveLowRisk": os.environ.get("AUTO_PATCH_AUTO_APPROVE_LOW_RISK"),
         "autoPatch.openPr": os.environ.get("AUTO_PATCH_OPEN_PR"),
         "autoPatch.shadowModeEnabled": os.environ.get("AUTO_PATCH_SHADOW_MODE_ENABLED"),
         "autoPatch.maxRunsPerDay": os.environ.get("AUTO_PATCH_MAX_RUNS_PER_DAY"),
@@ -159,7 +192,11 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
         "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
     }
-    values.update({key: value for key, value in env_values.items() if value is not None})
+    values.update({
+        key: value
+        for key, value in env_values.items()
+        if isinstance(value, str) and value.strip()
+    })
 
     allowed_risk = _setting_str(values, "autoPatch.allowedRiskLevel", "low")
     if allowed_risk not in RISK_RANK:
@@ -169,7 +206,9 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         provider = "disabled"
     return AutoPatchRuntimeSettings(
         enabled=_setting_bool(values, "autoPatch.enabled", False),
+        auto_queue_eligible=_setting_bool(values, "autoPatch.autoQueueEligible", False),
         auto_merge_enabled=_setting_bool(values, "autoPatch.autoMergeEnabled", False),
+        auto_approve_low_risk=_setting_bool(values, "autoPatch.autoApproveLowRisk", False),
         open_pr=_setting_bool(values, "autoPatch.openPr", False),
         shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
         max_runs_per_day=_setting_int(values, "autoPatch.maxRunsPerDay", 3),
@@ -214,6 +253,108 @@ def git_output(repo: Path, *args: str) -> str:
     if not result["ok"]:
         raise RuntimeError(result["stderr"] or result["stdout"] or f"git {' '.join(args)} failed")
     return str(result["stdout"]).strip()
+
+
+def claimed_runs_today(conn: Any) -> int:
+    row = conn.execute(
+        """
+        SELECT COUNT(*)::int AS count
+        FROM auto_patch_runs
+        WHERE started_at >= date_trunc('day', now())
+          AND status <> 'cancelled'
+        """
+    ).fetchone()
+    return int(row["count"] or 0)
+
+
+def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> str | None:
+    if not settings.enabled or not settings.auto_queue_eligible:
+        return None
+    if settings.max_runs_per_day <= 0:
+        return None
+
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            if claimed_runs_today(conn) >= settings.max_runs_per_day:
+                return None
+
+            rows = conn.execute(
+                """
+                SELECT
+                  c.id::text,
+                  c.component,
+                  c.gap_key,
+                  c.summary,
+                  c.parser_version,
+                  c.severity
+                FROM parser_gap_clusters c
+                WHERE c.status = 'eligible'
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM auto_patch_runs r
+                    WHERE r.cluster_id = c.id
+                      AND r.status = ANY(%s)
+                  )
+                ORDER BY
+                  c.updated_at ASC,
+                  c.created_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 25
+                """,
+                [ACTIVE_PATCH_STATUSES],
+            ).fetchall()
+
+            for row in rows:
+                risk_level = risk_level_for_parser_gap(
+                    str(row["component"]),
+                    str(row["gap_key"]),
+                    str(row["summary"]),
+                    str(row["severity"]),
+                )
+                if not _risk_allowed(risk_level, settings.allowed_risk_level):
+                    continue
+
+                cluster_id = str(row["id"])
+                branch_name = f"auto/parser-gap/{cluster_id[:8]}/{slug(str(row['component']))}"
+                approved_for_auto_merge = settings.auto_approve_low_risk and risk_level == "low"
+                inserted = conn.execute(
+                    """
+                    INSERT INTO auto_patch_runs (
+                      cluster_id,
+                      base_branch,
+                      branch_name,
+                      status,
+                      risk_level,
+                      trigger_reason,
+                      parser_version_before,
+                      approved_for_auto_merge
+                    )
+                    VALUES (%s, %s, %s, 'queued', %s, %s, %s, %s)
+                    RETURNING id::text
+                    """,
+                    [
+                        cluster_id,
+                        settings.base_branch,
+                        branch_name,
+                        risk_level,
+                        f"Autonomous flight queued eligible parser gap {cluster_id}.",
+                        row["parser_version"],
+                        approved_for_auto_merge,
+                    ],
+                ).fetchone()
+                conn.execute(
+                    """
+                    UPDATE parser_gap_clusters
+                    SET status = 'patching',
+                        branch_name = %s,
+                        updated_at = now()
+                    WHERE id = %s
+                    """,
+                    [branch_name, cluster_id],
+                )
+                return str(inserted["id"]) if inserted else None
+
+    return None
 
 
 def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> PatchRun | None:
@@ -265,15 +406,7 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
             if row is None:
                 return None
             if row["status"] == "queued":
-                claimed_today = conn.execute(
-                    """
-                    SELECT COUNT(*)::int AS count
-                    FROM auto_patch_runs
-                    WHERE started_at >= date_trunc('day', now())
-                      AND status <> 'cancelled'
-                    """
-                ).fetchone()
-                if int(claimed_today["count"] or 0) >= settings.max_runs_per_day:
+                if claimed_runs_today(conn) >= settings.max_runs_per_day:
                     return None
             conn.execute(
                 """
@@ -318,6 +451,12 @@ def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
         "shadowReport": "shadow_report_json",
         "rollbackReport": "rollback_report_json",
         "rollbackCommitSha": "rollback_commit_sha",
+        "deploymentStatus": "deployment_status",
+        "deploymentCommitSha": "deployment_commit_sha",
+        "deploymentReport": "deployment_report_json",
+        "deploymentRequestedAt": "deployment_requested_at",
+        "deploymentStartedAt": "deployment_started_at",
+        "deploymentCompletedAt": "deployment_completed_at",
         "parserVersionBefore": "parser_version_before",
         "parserVersionAfter": "parser_version_after",
         "approvedForAutoMerge": "approved_for_auto_merge",
@@ -336,6 +475,7 @@ def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
         "verification_report_json",
         "shadow_report_json",
         "rollback_report_json",
+        "deployment_report_json",
     }
     for key, value in fields.items():
         column = column_aliases.get(key, re.sub(r"(?<!^)([A-Z])", r"_\1", key).lower())
@@ -391,6 +531,44 @@ def mark_cluster_status(config: AutoPatchConfig, cluster_id: str, status: str, *
                 """,
                 [status, pr_url, cluster_id],
             )
+
+
+def request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_sha: str, pr_url: str | None) -> None:
+    if run.risk_level != "low":
+        return
+    report = {
+        "requestedBy": "auto_patch_worker",
+        "clusterId": run.cluster_id,
+        "branchName": run.branch_name,
+        "baseBranch": run.base_branch,
+        "prUrl": pr_url,
+        "sourceCommitSha": commit_sha,
+    }
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET deployment_status = 'queued',
+                    deployment_requested_at = now(),
+                    deployment_started_at = NULL,
+                    deployment_completed_at = NULL,
+                    deployment_commit_sha = %s,
+                    deployment_report_json = %s::jsonb,
+                    updated_at = now()
+                WHERE id = %s
+                  AND status = 'merged'
+                  AND risk_level = 'low'
+                """,
+                [commit_sha, json.dumps(report), run.id],
+            )
+
+
+def maybe_request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_sha: str, pr_url: str | None) -> None:
+    try:
+        request_deployment(config, run, commit_sha=commit_sha, pr_url=pr_url)
+    except Exception as error:
+        update_run(config, run.id, errorMessage=f"Deployment request failed: {error}")
 
 
 def load_openai_settings(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> tuple[str | None, str]:
@@ -1057,10 +1235,14 @@ def process_auto_merge_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSe
             run.id,
             "merged",
             prUrl=pr_url,
-            verificationReport={**load_run_json_field(config, run.id, "verification_report_json"), "autoMerge": verification},
+            verificationReport={
+                **load_run_json_field(config, run.id, "verification_report_json"),
+                "autoMerge": verification,
+            },
             evalReport=read_eval_report(config, worktree),
             errorMessage=None,
         )
+        maybe_request_deployment(config, run, commit_sha=run.commit_sha, pr_url=pr_url)
         mark_cluster_status(config, run.cluster_id, "merged", pr_url=pr_url)
     except Exception as error:
         complete_run(config, run.id, "failed", errorMessage=str(error))
@@ -1149,6 +1331,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             parserVersionAfter=parser_version_after,
             errorMessage=None,
         )
+        if merged:
+            maybe_request_deployment(config, run, commit_sha=commit_sha, pr_url=pr_url)
         mark_cluster_status(config, run.cluster_id, "merged" if merged else "pr_opened" if pr_url else "patching", pr_url=pr_url)
     except Exception as error:
         complete_run(config, run.id, "failed", errorMessage=str(error))
@@ -1164,6 +1348,10 @@ def run_loop(config: AutoPatchConfig) -> None:
     while True:
         settings = read_auto_patch_settings(config)
         run = claim_next_run(config, settings)
+        if run is None:
+            queued_run_id = auto_queue_next_eligible_run(config, settings)
+            if queued_run_id is not None:
+                run = claim_next_run(config, settings)
         if run is None:
             if config.run_once:
                 return

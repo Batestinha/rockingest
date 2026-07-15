@@ -227,6 +227,11 @@ function GapDetailPanel(props: {
                     {run.parserVersionBefore ? <Tag>{run.parserVersionBefore}</Tag> : null}
                     {run.parserVersionAfter ? <Tag>{run.parserVersionAfter}</Tag> : null}
                     {run.approvedForAutoMerge ? <Tag color="green">auto-merge approved</Tag> : null}
+                    {run.deploymentStatus !== "not_requested" ? (
+                      <Tag color={run.deploymentStatus === "deployed" ? "green" : run.deploymentStatus === "failed" ? "red" : "blue"}>
+                        deploy {run.deploymentStatus}
+                      </Tag>
+                    ) : null}
                     {run.prUrl ? <a href={run.prUrl}>PR</a> : null}
                   </Space>
                   {run.triggerReason ? <Text type="secondary">{run.triggerReason}</Text> : null}
@@ -248,6 +253,12 @@ function GapDetailPanel(props: {
                     <div>
                       <Text type="secondary">Shadow / rollback</Text>
                       <JsonBlock value={hasObjectFields(run.shadowReport) ? run.shadowReport : run.rollbackReport} />
+                    </div>
+                    <div>
+                      <Text type="secondary">Deployment</Text>
+                      <JsonBlock
+                        value={hasObjectFields(run.deploymentReport) ? run.deploymentReport : { status: run.deploymentStatus }}
+                      />
                     </div>
                   </div>
                   {run.errorMessage ? <Text type="danger">{run.errorMessage}</Text> : null}

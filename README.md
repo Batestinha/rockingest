@@ -70,6 +70,30 @@ Runtime review settings are DB-backed:
 - `worker.llmReviewMinCandidateConfidence`
 - `worker.llmReviewMinFindingSeverity`
 
+## Autonomous Flight
+
+The parser self-improvement loop can run without per-run operator clicks while preserving the review boundary for canonical data. Enable the `auto-patch` Compose profile, configure a patch provider, provide GitHub auth to the auto-patch environment when PRs or merges are enabled, then turn on:
+
+- `autoPatch.enabled`
+- `autoPatch.autoQueueEligible`
+- `autoPatch.openPr`
+- `autoPatch.autoMergeEnabled`
+- `autoPatch.autoApproveLowRisk`
+
+In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, synthesizes a narrowly scoped parser patch, runs verification, opens a PR, and auto-merges only low-risk verified patches when all gates pass. `autoPatch.maxRunsPerDay` and `autoPatch.allowedRiskLevel` remain the throttle and risk ceiling. Human intervention stays available through cancellation, rollback, and manual auto-merge approval actions.
+
+After a low-risk patch merges, the auto-patch worker queues a deployment in `auto_patch_runs`. Run `ops/auto-patch/deployer.py --once` from a trusted host environment, or install the timer units in `ops/auto-patch/systemd`, to fast-forward the base branch and rebuild the allowlisted Compose services. The deployer rebuilds `worker auto_patch` by default; override the rollout target with `AUTO_PATCH_DEPLOY_SERVICES`.
+
+```bash
+sudo cp ops/auto-patch/systemd/climbing-auto-patch-deployer.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now climbing-auto-patch-deployer.timer
+```
+
+The provided unit uses `.venv/bin/python`; adjust `ExecStart` if the host deployer uses a different Python environment.
+
+Autonomous flight does not auto-promote candidates into canonical records and does not auto-promote access or hazard notes. Those remain explicit review decisions.
+
 ## Local Development
 
 ```bash

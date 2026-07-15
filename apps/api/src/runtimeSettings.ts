@@ -46,7 +46,9 @@ export interface RuntimeSettings {
   };
   autoPatch: {
     enabled: boolean;
+    autoQueueEligible: boolean;
     autoMergeEnabled: boolean;
+    autoApproveLowRisk: boolean;
     openPr: boolean;
     shadowModeEnabled: boolean;
     maxRunsPerDay: number;
@@ -98,7 +100,9 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   },
   autoPatch: {
     enabled: false,
+    autoQueueEligible: false,
     autoMergeEnabled: false,
+    autoApproveLowRisk: false,
     openPr: false,
     shadowModeEnabled: true,
     maxRunsPerDay: 3,
@@ -298,7 +302,9 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
     },
     autoPatch: {
       enabled: settingBoolean(values, "autoPatch.enabled", DEFAULT_SETTINGS.autoPatch.enabled),
+      autoQueueEligible: settingBoolean(values, "autoPatch.autoQueueEligible", DEFAULT_SETTINGS.autoPatch.autoQueueEligible),
       autoMergeEnabled: settingBoolean(values, "autoPatch.autoMergeEnabled", DEFAULT_SETTINGS.autoPatch.autoMergeEnabled),
+      autoApproveLowRisk: settingBoolean(values, "autoPatch.autoApproveLowRisk", DEFAULT_SETTINGS.autoPatch.autoApproveLowRisk),
       openPr: settingBoolean(values, "autoPatch.openPr", DEFAULT_SETTINGS.autoPatch.openPr),
       shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", DEFAULT_SETTINGS.autoPatch.shadowModeEnabled),
       maxRunsPerDay: Math.max(0, Math.trunc(settingNumber(
@@ -396,7 +402,9 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "worker.llmRequestTimeoutSeconds": env.LLM_REQUEST_TIMEOUT_SECONDS,
     "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES,
     "autoPatch.enabled": env.AUTO_PATCH_ENABLED,
+    "autoPatch.autoQueueEligible": env.AUTO_PATCH_AUTO_QUEUE_ELIGIBLE,
     "autoPatch.autoMergeEnabled": env.AUTO_PATCH_AUTO_MERGE_ENABLED,
+    "autoPatch.autoApproveLowRisk": env.AUTO_PATCH_AUTO_APPROVE_LOW_RISK,
     "autoPatch.openPr": env.AUTO_PATCH_OPEN_PR,
     "autoPatch.shadowModeEnabled": env.AUTO_PATCH_SHADOW_MODE_ENABLED,
     "autoPatch.maxRunsPerDay": env.AUTO_PATCH_MAX_RUNS_PER_DAY,
@@ -452,7 +460,9 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
 
   for (const [envKey, settingKey, value, description] of [
     ["AUTO_PATCH_ENABLED", "autoPatch.enabled", resolved.autoPatch.enabled, "Whether the autonomous parser patch worker can claim queued patch runs."],
+    ["AUTO_PATCH_AUTO_QUEUE_ELIGIBLE", "autoPatch.autoQueueEligible", resolved.autoPatch.autoQueueEligible, "Whether the autonomous parser patch worker can queue eligible parser gaps without a manual click."],
     ["AUTO_PATCH_AUTO_MERGE_ENABLED", "autoPatch.autoMergeEnabled", resolved.autoPatch.autoMergeEnabled, "Whether low-risk approved patch runs can be auto-merged."],
+    ["AUTO_PATCH_AUTO_APPROVE_LOW_RISK", "autoPatch.autoApproveLowRisk", resolved.autoPatch.autoApproveLowRisk, "Whether autonomously queued low-risk parser patches are approved for auto-merge after verification."],
     ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", resolved.autoPatch.openPr, "Whether verified auto patches should open draft PRs."],
     ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", resolved.autoPatch.shadowModeEnabled, "Whether auto patch runs record baseline-vs-patched shadow diff reports."],
     ["AUTO_PATCH_MAX_RUNS_PER_DAY", "autoPatch.maxRunsPerDay", resolved.autoPatch.maxRunsPerDay, "Maximum auto patch runs claimed per day."],

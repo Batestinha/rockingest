@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy queued climbing-guide auto-patch merges
+Wants=docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/sidecar/climbing-guide-ingest
+EnvironmentFile=-/home/sidecar/climbing-guide-ingest/.env
+Environment=AUTO_PATCH_DEPLOY_REPO_ROOT=/home/sidecar/climbing-guide-ingest
+ExecStart=/home/sidecar/climbing-guide-ingest/.venv/bin/python /home/sidecar/climbing-guide-ingest/ops/auto-patch/deployer.py --once

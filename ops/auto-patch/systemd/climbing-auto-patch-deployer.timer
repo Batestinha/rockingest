@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll for climbing-guide auto-patch deployments
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=climbing-auto-patch-deployer.service
+
+[Install]
+WantedBy=timers.target

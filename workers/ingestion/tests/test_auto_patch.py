@@ -10,7 +10,9 @@ from climbing_ingest_worker.auto_patch import (
     candidate_expectation,
     enforce_parser_version_bump,
     eval_report_path,
+    risk_level_for_parser_gap,
     shadow_report,
+    slug,
 )
 
 
@@ -40,6 +42,31 @@ def write_parser_version(root: Path, version: str) -> None:
 
 
 class AutoPatchFixtureTest(unittest.TestCase):
+    def test_scores_route_parser_gaps_as_low_risk(self) -> None:
+        self.assertEqual(
+            risk_level_for_parser_gap(
+                "route_parser",
+                "finding:route_parser:missing_candidate:sport_route:missed table row",
+                "missing_candidate / sport_route: route table line missed",
+                "medium",
+            ),
+            "low",
+        )
+
+    def test_scores_safety_sensitive_gaps_as_high_risk(self) -> None:
+        self.assertEqual(
+            risk_level_for_parser_gap(
+                "route_parser",
+                "finding:route_parser:missing_candidate:access_note:restricted access missed",
+                "restricted access missed",
+                "medium",
+            ),
+            "high",
+        )
+
+    def test_slug_keeps_branch_component_names_stable(self) -> None:
+        self.assertEqual(slug("Route Parser / Tables"), "route-parser-tables")
+
     def test_builds_candidate_expectation_from_payload(self) -> None:
         expectation = candidate_expectation(
             {

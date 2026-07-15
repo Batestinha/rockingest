@@ -27,17 +27,20 @@ Already implemented:
 - Auto patch run lifecycle fields, metrics, rollback reports, and shadow reports.
 - Auto patch API routes for queueing, listing, cancellation, auto-merge approval, rollback, and metrics.
 - Parser fixture export and eval harness.
-- Isolated auto-patch worker using git worktrees, strict file allowlists, parser-version bump enforcement, verification gates, PR creation, low-risk auto-merge, and rollback processing.
-- Runtime controls for enabling the worker, provider selection, PR creation, auto-merge, risk level, daily run limits, base branch, poll interval, and shadow reports.
-- Parser Gaps UI controls for creating patch runs, viewing generated fixtures/changed files/reports, approving auto-merge, requesting rollback, and viewing patch-run metrics.
+- Isolated auto-patch worker using git worktrees, strict file allowlists, parser-version bump enforcement, verification gates, PR creation, low-risk auto-merge, deployment queueing, and rollback processing.
+- Runtime controls for enabling the worker, autonomous eligible-gap queueing, provider selection, PR creation, auto-merge, autonomous low-risk merge approval, risk level, daily run limits, base branch, poll interval, and shadow reports.
+- Parser Gaps UI controls for creating patch runs, viewing generated fixtures/changed files/reports, deployment reports, approving auto-merge, requesting rollback, and viewing patch-run metrics.
 
 Still intentionally operator-gated:
 
 - `autoPatch.enabled` defaults to `false`.
+- `autoPatch.autoQueueEligible` defaults to `false`.
 - `autoPatch.provider` defaults to `disabled`.
 - `autoPatch.autoMergeEnabled` defaults to `false`.
+- `autoPatch.autoApproveLowRisk` defaults to `false`.
 - PR creation and auto-merge require GitHub CLI authentication in the auto-patch environment.
 - OpenAI patch synthesis requires an OpenAI API key in runtime settings or `AUTO_PATCH_OPENAI_API_KEY`.
+- Deployment requires the separate host-side deployer; the code-writing worker does not get Docker socket access by default.
 
 ## Non-Negotiable Safety Boundaries
 
@@ -287,7 +290,9 @@ Auto-merge requires:
 - all gates passing
 - no disallowed files changed
 
-Start with `approved_for_auto_merge = false` globally. Enable it after the first several PR-only runs prove reliable.
+Start with `autoPatch.autoApproveLowRisk = false` globally. Enable it after the first several PR-only runs prove reliable.
+
+Deployment is a separate host-owned stage. When a low-risk run reaches `merged`, the auto-patch worker sets `deployment_status = 'queued'` and stores the source commit plus PR metadata. A host-side deployer claims queued deployments, verifies the worktree is clean, fast-forwards the configured base branch, and rebuilds only allowlisted Compose services.
 
 ## Phase 8: Parser Versioning And Rollout
 
@@ -328,7 +333,9 @@ Keep the UI honest: show "eligible for patch generation", not "fixed", until a p
 Add runtime settings:
 
 - `autoPatch.enabled`
+- `autoPatch.autoQueueEligible`
 - `autoPatch.autoMergeEnabled`
+- `autoPatch.autoApproveLowRisk`
 - `autoPatch.maxRunsPerDay`
 - `autoPatch.allowedRiskLevel`
 - `autoPatch.provider`
@@ -374,3 +381,5 @@ The first useful milestone should be PR-only autonomy:
 - Nothing auto-merges yet.
 
 That milestone proves the loop end to end while preserving human control over code entering the main branch.
+
+The autonomous-flight target is the same loop with `autoPatch.autoQueueEligible = true` and, after PR-only confidence is established, `autoPatch.autoApproveLowRisk = true` plus `autoPatch.autoMergeEnabled = true`. Human intervention remains available through cancel, rollback, and manual merge controls, but low-risk parser patches no longer require a per-run approval click.

@@ -25,6 +25,7 @@ COPY apps/api apps/api
 COPY apps/web apps/web
 COPY workers/ingestion workers/ingestion
 COPY db db
+COPY ops/auto-patch ops/auto-patch
 
 RUN python3 -m venv .venv \
   && .venv/bin/pip install --no-cache-dir ./workers/ingestion
