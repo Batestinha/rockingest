@@ -705,22 +705,54 @@ def field_value(payload: dict[str, Any], key: str) -> Any:
     return value
 
 
+EXAMPLE_GRADE_RE = r"(?:proj\.?s?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?|[1-9]\+?|V\+?|VIII|VII|VI|IV)"
+
+
+def quoted_segments(value: str) -> list[str]:
+    return [match.strip() for match in re.findall(r"[“\"]([^”\"]+)[”\"]", value) if match.strip()]
+
+
+def route_example_expectation(entity_type: str, evidence_text: str | None) -> dict[str, Any]:
+    if not evidence_text:
+        return {}
+    for segment in quoted_segments(evidence_text):
+        match = re.search(
+            rf"^\s*(?:\d{{1,3}}[\).:-]?\s+)?(?P<name>.+?)(?:\s+[—–-]\s+|\s+)(?P<grade>{EXAMPLE_GRADE_RE})(?=\s|[.,;:]|$)",
+            segment,
+            re.IGNORECASE,
+        )
+        if not match:
+            continue
+        name = re.sub(r"\s+CS$", "", match.group("name").strip(" -:;"), flags=re.IGNORECASE)
+        if not name:
+            continue
+        expectation: dict[str, Any] = {"displayName": name[:120]}
+        grade = match.group("grade").strip().rstrip(".")
+        if grade and not re.fullmatch(r"proj\.?s?", grade, re.IGNORECASE):
+            expectation["grade"] = grade
+        return expectation
+    return {}
+
+
 def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: str | None, evidence_text: str | None) -> dict[str, Any] | None:
     payload = payload if isinstance(payload, dict) else {}
     entity_type = payload.get("entityType") or fallback_entity_type
     if not isinstance(entity_type, str):
         return None
     expectation: dict[str, Any] = {"entityType": entity_type}
+    evidence_expectation = route_example_expectation(entity_type, evidence_text)
     for key in ("name", "title", "description", "note", "sourceLabel", "targetName"):
         value = field_value(payload, key)
         if isinstance(value, str) and value.strip():
             expectation["displayName"] = value.strip()[:120]
             break
+    if "displayName" not in expectation and evidence_expectation.get("displayName"):
+        expectation["displayName"] = evidence_expectation["displayName"]
     grade = field_value(payload, "grade")
     if grade is not None:
         expectation["grade"] = str(grade)
-    if evidence_text:
-        expectation["sourceTextContains"] = evidence_text.strip()[:160]
+    elif evidence_expectation.get("grade"):
+        expectation["grade"] = evidence_expectation["grade"]
     return expectation
 
 

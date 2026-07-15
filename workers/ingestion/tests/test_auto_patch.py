@@ -236,7 +236,38 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 "entityType": "sport_route",
                 "displayName": "Midnight Arete",
                 "grade": "6b+",
-                "sourceTextContains": "1 Midnight Arete 6b+",
+            },
+        )
+
+    def test_builds_candidate_expectation_from_quoted_evidence_row(self) -> None:
+        expectation = candidate_expectation(
+            {},
+            "sport_route",
+            "The rendered table lists named entries including \"Cardeal da Tapada — 6b Cs\".",
+        )
+
+        self.assertEqual(
+            expectation,
+            {
+                "entityType": "sport_route",
+                "displayName": "Cardeal da Tapada",
+                "grade": "6b",
+            },
+        )
+
+    def test_builds_candidate_expectation_from_cs_boulder_row(self) -> None:
+        expectation = candidate_expectation(
+            {},
+            "boulder_problem",
+            "The table contains the named row “22 Canzana CS V+ ** CS na fenda horizontal.”",
+        )
+
+        self.assertEqual(
+            expectation,
+            {
+                "entityType": "boulder_problem",
+                "displayName": "Canzana",
+                "grade": "V+",
             },
         )
 
