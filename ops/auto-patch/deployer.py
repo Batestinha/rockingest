@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import shlex
+import site
 import subprocess
 import time
 from dataclasses import dataclass
@@ -25,14 +26,26 @@ def config_from_env() -> DeployerConfig:
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required.")
+    repo_root = Path(os.environ.get("AUTO_PATCH_DEPLOY_REPO_ROOT", Path.cwd())).resolve()
+    add_repo_venv_to_path(repo_root)
     services = shlex.split(os.environ.get("AUTO_PATCH_DEPLOY_SERVICES", "worker auto_patch"))
     return DeployerConfig(
         database_url=database_url,
-        repo_root=Path(os.environ.get("AUTO_PATCH_DEPLOY_REPO_ROOT", Path.cwd())).resolve(),
+        repo_root=repo_root,
         compose_profile=os.environ.get("AUTO_PATCH_DEPLOY_PROFILE", "auto-patch"),
         services=services or ["worker", "auto_patch"],
         poll_interval_seconds=float(os.environ.get("AUTO_PATCH_DEPLOY_POLL_INTERVAL_SECONDS", "60")),
     )
+
+
+def add_repo_venv_to_path(repo_root: Path) -> None:
+    for lib_dir_name in ("lib64", "lib"):
+        lib_dir = repo_root / ".venv" / lib_dir_name
+        if not lib_dir.is_dir():
+            continue
+        for site_packages in sorted(lib_dir.glob("python*/site-packages")):
+            if site_packages.is_dir():
+                site.addsitedir(str(site_packages))
 
 
 def connect(database_url: str):
