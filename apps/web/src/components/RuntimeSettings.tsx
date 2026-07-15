@@ -42,6 +42,7 @@ type SettingsFormValues = {
   autoPatchEnabled: boolean;
   autoPatchAutoQueueEligible: boolean;
   autoPatchAutoMergeEnabled: boolean;
+  autoPatchLocalMergeEnabled: boolean;
   autoPatchAutoApproveLowRisk: boolean;
   autoPatchOpenPr: boolean;
   autoPatchShadowModeEnabled: boolean;
@@ -144,6 +145,7 @@ export function RuntimeSettings(): JSX.Element {
         autoPatchEnabled: data.effective.autoPatch.enabled,
         autoPatchAutoQueueEligible: data.effective.autoPatch.autoQueueEligible,
         autoPatchAutoMergeEnabled: data.effective.autoPatch.autoMergeEnabled,
+        autoPatchLocalMergeEnabled: data.effective.autoPatch.localMergeEnabled,
         autoPatchAutoApproveLowRisk: data.effective.autoPatch.autoApproveLowRisk,
         autoPatchOpenPr: data.effective.autoPatch.openPr,
         autoPatchShadowModeEnabled: data.effective.autoPatch.shadowModeEnabled,
@@ -245,6 +247,7 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "autoPatch.enabled", value: values.autoPatchEnabled });
       await updateRuntimeSetting({ key: "autoPatch.autoQueueEligible", value: values.autoPatchAutoQueueEligible });
       await updateRuntimeSetting({ key: "autoPatch.autoMergeEnabled", value: values.autoPatchAutoMergeEnabled });
+      await updateRuntimeSetting({ key: "autoPatch.localMergeEnabled", value: values.autoPatchLocalMergeEnabled });
       await updateRuntimeSetting({ key: "autoPatch.autoApproveLowRisk", value: values.autoPatchAutoApproveLowRisk });
       await updateRuntimeSetting({ key: "autoPatch.openPr", value: values.autoPatchOpenPr });
       await updateRuntimeSetting({ key: "autoPatch.shadowModeEnabled", value: values.autoPatchShadowModeEnabled });
@@ -412,6 +415,9 @@ export function RuntimeSettings(): JSX.Element {
                 <InputNumber min={1} max={3600} className="full-width" />
               </Form.Item>
               <Form.Item name="autoPatchOpenPr" label="Open PRs" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="autoPatchLocalMergeEnabled" label="Local merge" valuePropName="checked">
                 <Switch />
               </Form.Item>
               <Form.Item name="autoPatchAutoMergeEnabled" label="Auto-merge" valuePropName="checked">

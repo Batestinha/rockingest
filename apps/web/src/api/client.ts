@@ -140,6 +140,7 @@ export interface RuntimeSettingsResponse {
       enabled: boolean;
       autoQueueEligible: boolean;
       autoMergeEnabled: boolean;
+      localMergeEnabled: boolean;
       autoApproveLowRisk: boolean;
       openPr: boolean;
       shadowModeEnabled: boolean;

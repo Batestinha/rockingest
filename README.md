@@ -97,13 +97,14 @@ The parser self-improvement loop can run without per-run operator clicks while p
 - `autoPatch.autoQueueEligible`
 - `autoPatch.openPr`
 - `autoPatch.autoMergeEnabled`
+- `autoPatch.localMergeEnabled`
 - `autoPatch.autoApproveLowRisk`
 
-In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, synthesizes a narrowly scoped parser patch, runs verification, opens a PR, and auto-merges only low-risk verified patches when all gates pass. `autoPatch.maxRunsPerDay` and `autoPatch.allowedRiskLevel` remain the throttle and risk ceiling. Human intervention stays available through cancellation, rollback, and manual auto-merge approval actions.
+In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, synthesizes a narrowly scoped parser patch, and runs verification. With `autoPatch.openPr=true`, it opens a PR and auto-merges only low-risk verified patches when all gates pass. With `autoPatch.openPr=false` and `autoPatch.localMergeEnabled=true`, verified low-risk patches are handed to the trusted local deployer, which fast-forwards the configured local base branch and rebuilds the allowlisted services. `autoPatch.maxRunsPerDay` and `autoPatch.allowedRiskLevel` remain the throttle and risk ceiling. Human intervention stays available through cancellation, rollback, and manual auto-merge approval actions.
 
 For end-to-end autonomous parser improvement, enable a convergence campaign with `autoRunEnabled=true` and `autoAcceptFindings=true`, keep the API, ingestion worker, auto-patch worker, and deployer running, and set the runtime quotas to the intended ceiling. The campaign scheduler keeps queuing and evaluating fresh ingestion iterations until acceptance passes or `maxIterations` is exhausted. The LLM runtime reviewer decides whether an iteration meets the configured acceptance criteria; the auto-patch worker remains bounded by the configured patch provider, risk level, and daily run quota.
 
-After a low-risk patch merges, the auto-patch worker queues a deployment in `auto_patch_runs`. Run `ops/auto-patch/deployer.py --once` from a trusted host environment, or install the timer units in `ops/auto-patch/systemd`, to fast-forward the base branch and rebuild the allowlisted Compose services. The deployer rebuilds `worker auto_patch` by default; override the rollout target with `AUTO_PATCH_DEPLOY_SERVICES`.
+After a low-risk patch merges remotely, or after a low-risk local merge is queued, run `ops/auto-patch/deployer.py --once` from a trusted host environment, or install the timer units in `ops/auto-patch/systemd`, to fast-forward the base branch and rebuild the allowlisted Compose services. The deployer rebuilds `worker auto_patch` by default; override the rollout target with `AUTO_PATCH_DEPLOY_SERVICES`.
 
 ```bash
 sudo cp ops/auto-patch/systemd/climbing-auto-patch-deployer.* /etc/systemd/system/

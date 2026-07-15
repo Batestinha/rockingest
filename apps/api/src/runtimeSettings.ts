@@ -48,6 +48,7 @@ export interface RuntimeSettings {
     enabled: boolean;
     autoQueueEligible: boolean;
     autoMergeEnabled: boolean;
+    localMergeEnabled: boolean;
     autoApproveLowRisk: boolean;
     openPr: boolean;
     shadowModeEnabled: boolean;
@@ -102,6 +103,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     enabled: false,
     autoQueueEligible: false,
     autoMergeEnabled: false,
+    localMergeEnabled: false,
     autoApproveLowRisk: false,
     openPr: false,
     shadowModeEnabled: true,
@@ -304,6 +306,7 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       enabled: settingBoolean(values, "autoPatch.enabled", DEFAULT_SETTINGS.autoPatch.enabled),
       autoQueueEligible: settingBoolean(values, "autoPatch.autoQueueEligible", DEFAULT_SETTINGS.autoPatch.autoQueueEligible),
       autoMergeEnabled: settingBoolean(values, "autoPatch.autoMergeEnabled", DEFAULT_SETTINGS.autoPatch.autoMergeEnabled),
+      localMergeEnabled: settingBoolean(values, "autoPatch.localMergeEnabled", DEFAULT_SETTINGS.autoPatch.localMergeEnabled),
       autoApproveLowRisk: settingBoolean(values, "autoPatch.autoApproveLowRisk", DEFAULT_SETTINGS.autoPatch.autoApproveLowRisk),
       openPr: settingBoolean(values, "autoPatch.openPr", DEFAULT_SETTINGS.autoPatch.openPr),
       shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", DEFAULT_SETTINGS.autoPatch.shadowModeEnabled),
@@ -404,6 +407,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "autoPatch.enabled": env.AUTO_PATCH_ENABLED,
     "autoPatch.autoQueueEligible": env.AUTO_PATCH_AUTO_QUEUE_ELIGIBLE,
     "autoPatch.autoMergeEnabled": env.AUTO_PATCH_AUTO_MERGE_ENABLED,
+    "autoPatch.localMergeEnabled": env.AUTO_PATCH_LOCAL_MERGE_ENABLED,
     "autoPatch.autoApproveLowRisk": env.AUTO_PATCH_AUTO_APPROVE_LOW_RISK,
     "autoPatch.openPr": env.AUTO_PATCH_OPEN_PR,
     "autoPatch.shadowModeEnabled": env.AUTO_PATCH_SHADOW_MODE_ENABLED,
@@ -462,6 +466,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     ["AUTO_PATCH_ENABLED", "autoPatch.enabled", resolved.autoPatch.enabled, "Whether the autonomous parser patch worker can claim queued patch runs."],
     ["AUTO_PATCH_AUTO_QUEUE_ELIGIBLE", "autoPatch.autoQueueEligible", resolved.autoPatch.autoQueueEligible, "Whether the autonomous parser patch worker can queue eligible parser gaps without a manual click."],
     ["AUTO_PATCH_AUTO_MERGE_ENABLED", "autoPatch.autoMergeEnabled", resolved.autoPatch.autoMergeEnabled, "Whether low-risk approved patch runs can be auto-merged."],
+    ["AUTO_PATCH_LOCAL_MERGE_ENABLED", "autoPatch.localMergeEnabled", resolved.autoPatch.localMergeEnabled, "Whether low-risk approved patch runs can be merged directly into the local base branch by the deployer."],
     ["AUTO_PATCH_AUTO_APPROVE_LOW_RISK", "autoPatch.autoApproveLowRisk", resolved.autoPatch.autoApproveLowRisk, "Whether autonomously queued low-risk parser patches are approved for auto-merge after verification."],
     ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", resolved.autoPatch.openPr, "Whether verified auto patches should open draft PRs."],
     ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", resolved.autoPatch.shadowModeEnabled, "Whether auto patch runs record baseline-vs-patched shadow diff reports."],

@@ -52,6 +52,7 @@ class AutoPatchRuntimeSettings:
     enabled: bool = False
     auto_queue_eligible: bool = False
     auto_merge_enabled: bool = False
+    local_merge_enabled: bool = False
     auto_approve_low_risk: bool = False
     open_pr: bool = False
     shadow_mode_enabled: bool = True
@@ -182,6 +183,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         "autoPatch.enabled": os.environ.get("AUTO_PATCH_ENABLED"),
         "autoPatch.autoQueueEligible": os.environ.get("AUTO_PATCH_AUTO_QUEUE_ELIGIBLE"),
         "autoPatch.autoMergeEnabled": os.environ.get("AUTO_PATCH_AUTO_MERGE_ENABLED"),
+        "autoPatch.localMergeEnabled": os.environ.get("AUTO_PATCH_LOCAL_MERGE_ENABLED"),
         "autoPatch.autoApproveLowRisk": os.environ.get("AUTO_PATCH_AUTO_APPROVE_LOW_RISK"),
         "autoPatch.openPr": os.environ.get("AUTO_PATCH_OPEN_PR"),
         "autoPatch.shadowModeEnabled": os.environ.get("AUTO_PATCH_SHADOW_MODE_ENABLED"),
@@ -208,6 +210,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         enabled=_setting_bool(values, "autoPatch.enabled", False),
         auto_queue_eligible=_setting_bool(values, "autoPatch.autoQueueEligible", False),
         auto_merge_enabled=_setting_bool(values, "autoPatch.autoMergeEnabled", False),
+        local_merge_enabled=_setting_bool(values, "autoPatch.localMergeEnabled", False),
         auto_approve_low_risk=_setting_bool(values, "autoPatch.autoApproveLowRisk", False),
         open_pr=_setting_bool(values, "autoPatch.openPr", False),
         shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
@@ -217,6 +220,15 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         model=_setting_str(values, "autoPatch.model", "gpt-5.6"),
         base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
+    )
+
+
+def should_queue_local_merge(settings: AutoPatchRuntimeSettings, run: PatchRun) -> bool:
+    return (
+        settings.local_merge_enabled
+        and settings.auto_merge_enabled
+        and run.approved_for_auto_merge
+        and run.risk_level == "low"
     )
 
 
@@ -390,6 +402,7 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                   OR (
                     r.status = 'auto_merge_queued'
                     AND r.risk_level = 'low'
+                    AND NOT %s
                   )
                 ORDER BY
                   CASE r.status
@@ -401,7 +414,7 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
                 """,
-                [allowed_risks],
+                [allowed_risks, settings.local_merge_enabled],
             ).fetchone()
             if row is None:
                 return None
@@ -1322,18 +1335,49 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
 
         commit_sha = commit_verified_changes(config, run, worktree, changed_files(worktree))
         pr_url, merged = maybe_open_pr(config, settings, run, worktree, verification)
-        complete_run(
-            config,
-            run.id,
-            "merged" if merged else "pr_opened" if pr_url else "verified",
-            commitSha=commit_sha,
-            prUrl=pr_url,
-            parserVersionAfter=parser_version_after,
-            errorMessage=None,
-        )
         if merged:
+            complete_run(
+                config,
+                run.id,
+                "merged",
+                commitSha=commit_sha,
+                prUrl=pr_url,
+                parserVersionAfter=parser_version_after,
+                errorMessage=None,
+            )
             maybe_request_deployment(config, run, commit_sha=commit_sha, pr_url=pr_url)
-        mark_cluster_status(config, run.cluster_id, "merged" if merged else "pr_opened" if pr_url else "patching", pr_url=pr_url)
+            mark_cluster_status(config, run.cluster_id, "merged", pr_url=pr_url)
+        elif pr_url:
+            complete_run(
+                config,
+                run.id,
+                "pr_opened",
+                commitSha=commit_sha,
+                prUrl=pr_url,
+                parserVersionAfter=parser_version_after,
+                errorMessage=None,
+            )
+            mark_cluster_status(config, run.cluster_id, "pr_opened", pr_url=pr_url)
+        elif should_queue_local_merge(settings, run):
+            update_run(
+                config,
+                run.id,
+                status="auto_merge_queued",
+                commitSha=commit_sha,
+                parserVersionAfter=parser_version_after,
+                errorMessage=None,
+            )
+            mark_cluster_status(config, run.cluster_id, "patching")
+        else:
+            complete_run(
+                config,
+                run.id,
+                "verified",
+                commitSha=commit_sha,
+                parserVersionAfter=parser_version_after,
+                errorMessage=None,
+            )
+            mark_cluster_status(config, run.cluster_id, "patching")
     except Exception as error:
         complete_run(config, run.id, "failed", errorMessage=str(error))
         mark_cluster_status(config, run.cluster_id, "eligible")

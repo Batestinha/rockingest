@@ -42,6 +42,28 @@ def connect(database_url: str):
     return psycopg.connect(database_url, row_factory=dict_row)
 
 
+def setting_bool(value: Any, fallback: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.lower() in {"1", "true", "yes", "on"}
+    return fallback
+
+
+def local_merge_enabled(config: DeployerConfig) -> bool:
+    env_value = os.environ.get("AUTO_PATCH_LOCAL_MERGE_ENABLED")
+    if isinstance(env_value, str) and env_value.strip():
+        return setting_bool(env_value, False)
+    try:
+        with connect(config.database_url) as conn:
+            row = conn.execute(
+                "SELECT value_json FROM runtime_settings WHERE key = 'autoPatch.localMergeEnabled'"
+            ).fetchone()
+    except Exception:
+        return False
+    return setting_bool(row["value_json"] if row else None, False)
+
+
 def run_command(args: list[str], cwd: Path, timeout_seconds: int = 900) -> dict[str, Any]:
     started = time.time()
     completed = subprocess.run(
@@ -109,6 +131,50 @@ def claim_next_deployment(config: DeployerConfig) -> dict[str, Any] | None:
             return dict(row)
 
 
+def claim_next_local_merge(config: DeployerConfig) -> dict[str, Any] | None:
+    if not local_merge_enabled(config):
+        return None
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                SELECT
+                  id::text,
+                  cluster_id::text AS cluster_id,
+                  base_branch,
+                  branch_name,
+                  base_sha,
+                  commit_sha,
+                  pr_url,
+                  risk_level,
+                  status
+                FROM auto_patch_runs
+                WHERE status = 'auto_merge_queued'
+                  AND deployment_status IN ('not_requested', 'failed')
+                  AND risk_level = 'low'
+                  AND approved_for_auto_merge = true
+                  AND commit_sha IS NOT NULL
+                ORDER BY updated_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1
+                """
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET deployment_status = 'running',
+                    deployment_started_at = now(),
+                    deployment_completed_at = NULL,
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [row["id"]],
+            )
+            return dict(row)
+
+
 def update_deployment(config: DeployerConfig, run_id: str, status: str, report: dict[str, Any]) -> None:
     with connect(config.database_url) as conn:
         with conn.transaction():
@@ -122,6 +188,69 @@ def update_deployment(config: DeployerConfig, run_id: str, status: str, report: 
                 WHERE id = %s
                 """,
                 [status, json.dumps(report), run_id],
+            )
+
+
+def complete_local_merge(config: DeployerConfig, run: dict[str, Any], report: dict[str, Any]) -> None:
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET status = 'merged',
+                    completed_at = COALESCE(completed_at, now()),
+                    deployment_status = 'deployed',
+                    deployment_completed_at = now(),
+                    deployment_commit_sha = %s,
+                    deployment_report_json = %s::jsonb,
+                    error_message = NULL,
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [run["commit_sha"], json.dumps(report), run["id"]],
+            )
+            conn.execute(
+                """
+                UPDATE parser_gap_clusters
+                SET status = 'merged', updated_at = now()
+                WHERE id = %s
+                """,
+                [run["cluster_id"]],
+            )
+
+
+def fail_local_merge(config: DeployerConfig, run: dict[str, Any], error: Exception) -> None:
+    report = {
+        "ok": False,
+        "mode": "local_merge",
+        "runId": run["id"],
+        "clusterId": run.get("cluster_id"),
+        "error": str(error),
+    }
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET status = 'failed',
+                    completed_at = COALESCE(completed_at, now()),
+                    deployment_status = 'failed',
+                    deployment_completed_at = now(),
+                    deployment_report_json = %s::jsonb,
+                    error_message = %s,
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [json.dumps(report), str(error), run["id"]],
+            )
+            conn.execute(
+                """
+                UPDATE parser_gap_clusters
+                SET status = 'eligible', updated_at = now()
+                WHERE id = %s
+                  AND status = 'patching'
+                """,
+                [run.get("cluster_id")],
             )
 
 
@@ -176,7 +305,69 @@ def deploy_run(config: DeployerConfig, run: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def deploy_local_merge(config: DeployerConfig, run: dict[str, Any]) -> dict[str, Any]:
+    base_branch = str(run["base_branch"] or "main")
+    commit_sha = str(run["commit_sha"])
+    commands: list[dict[str, Any]] = []
+
+    dirty = git_output(config, "status", "--porcelain")
+    if dirty:
+        raise RuntimeError(f"Refusing to local-merge with a dirty git worktree:\n{dirty}")
+
+    current_branch = git_output(config, "rev-parse", "--abbrev-ref", "HEAD")
+    if current_branch != base_branch:
+        checkout = run_command(["git", "checkout", base_branch], cwd=config.repo_root, timeout_seconds=120)
+        commands.append(checkout)
+        require_ok(checkout)
+
+    before_sha = git_output(config, "rev-parse", "HEAD")
+    merge_base = git_output(config, "merge-base", "HEAD", commit_sha)
+    if merge_base != before_sha:
+        raise RuntimeError(
+            f"Refusing non-fast-forward local merge: base {before_sha} is not an ancestor of {commit_sha}."
+        )
+
+    merge = run_command(["git", "merge", "--ff-only", commit_sha], cwd=config.repo_root, timeout_seconds=180)
+    commands.append(merge)
+    require_ok(merge)
+
+    deployed_head = git_output(config, "rev-parse", "HEAD")
+    if deployed_head != commit_sha:
+        raise RuntimeError(f"Local merge ended at {deployed_head}, expected {commit_sha}.")
+
+    compose = run_command(
+        ["docker", "compose", "--profile", config.compose_profile, "up", "-d", "--build", *config.services],
+        cwd=config.repo_root,
+        timeout_seconds=1200,
+    )
+    commands.append(compose)
+    require_ok(compose)
+
+    return {
+        "ok": True,
+        "mode": "local_merge",
+        "runId": run["id"],
+        "clusterId": run["cluster_id"],
+        "baseBranch": base_branch,
+        "branchName": run.get("branch_name"),
+        "sourceCommitSha": commit_sha,
+        "deployedHeadSha": deployed_head,
+        "composeProfile": config.compose_profile,
+        "services": config.services,
+        "commands": commands,
+    }
+
+
 def process_once(config: DeployerConfig) -> bool:
+    local_merge = claim_next_local_merge(config)
+    if local_merge is not None:
+        try:
+            report = deploy_local_merge(config, local_merge)
+            complete_local_merge(config, local_merge, report)
+        except Exception as error:
+            fail_local_merge(config, local_merge, error)
+        return True
+
     run = claim_next_deployment(config)
     if run is None:
         return False

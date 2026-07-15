@@ -6,25 +6,32 @@ from tempfile import TemporaryDirectory
 
 from climbing_ingest_worker.auto_patch import (
     AutoPatchConfig,
+    AutoPatchRuntimeSettings,
     PatchRun,
     candidate_expectation,
     enforce_parser_version_bump,
     eval_report_path,
     risk_level_for_parser_gap,
     shadow_report,
+    should_queue_local_merge,
     slug,
 )
 
 
-def make_patch_run(parser_version_before: str = "worker-heuristic-v1") -> PatchRun:
+def make_patch_run(
+    parser_version_before: str = "worker-heuristic-v1",
+    *,
+    risk_level: str = "low",
+    approved_for_auto_merge: bool = False,
+) -> PatchRun:
     return PatchRun(
         id="11111111-1111-1111-1111-111111111111",
         cluster_id="22222222-2222-2222-2222-222222222222",
         base_branch="main",
         branch_name="auto/parser-gap/22222222/route-parser",
-        risk_level="low",
+        risk_level=risk_level,
         parser_version_before=parser_version_before,
-        approved_for_auto_merge=False,
+        approved_for_auto_merge=approved_for_auto_merge,
         status="queued",
         commit_sha=None,
         pr_url=None,
@@ -66,6 +73,24 @@ class AutoPatchFixtureTest(unittest.TestCase):
 
     def test_slug_keeps_branch_component_names_stable(self) -> None:
         self.assertEqual(slug("Route Parser / Tables"), "route-parser-tables")
+
+    def test_local_merge_requires_all_safety_gates(self) -> None:
+        settings = AutoPatchRuntimeSettings(
+            enabled=True,
+            auto_merge_enabled=True,
+            local_merge_enabled=True,
+            auto_approve_low_risk=True,
+        )
+
+        self.assertTrue(should_queue_local_merge(settings, make_patch_run(approved_for_auto_merge=True)))
+        self.assertFalse(should_queue_local_merge(settings, make_patch_run(risk_level="medium", approved_for_auto_merge=True)))
+        self.assertFalse(should_queue_local_merge(settings, make_patch_run(approved_for_auto_merge=False)))
+        self.assertFalse(
+            should_queue_local_merge(
+                AutoPatchRuntimeSettings(enabled=True, auto_merge_enabled=True, local_merge_enabled=False),
+                make_patch_run(approved_for_auto_merge=True),
+            )
+        )
 
     def test_builds_candidate_expectation_from_payload(self) -> None:
         expectation = candidate_expectation(
