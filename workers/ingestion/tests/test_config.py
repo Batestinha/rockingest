@@ -24,14 +24,21 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(resolve_worker_runtime_settings().automation_max_host_load_1m, 6)
         self.assertEqual(resolve_worker_runtime_settings().automation_min_available_memory_mb, 1024)
 
-    def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key(self) -> None:
+    def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key_when_unset(self) -> None:
         settings = resolve_worker_runtime_settings({
-            "worker.llmAssistMode": "disabled",
             "llm.openai.apiKey": "sk-test",
         })
 
         self.assertEqual(settings.llm_assist_mode, "selective")
         self.assertEqual(settings.llm_review_mode, "selective")
+
+    def test_runtime_settings_keep_explicit_disabled_assist_with_stored_api_key(self) -> None:
+        settings = resolve_worker_runtime_settings({
+            "worker.llmAssistMode": "disabled",
+            "llm.openai.apiKey": "sk-test",
+        })
+
+        self.assertEqual(settings.llm_assist_mode, "disabled")
 
     def test_runtime_settings_keep_explicit_disabled_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({

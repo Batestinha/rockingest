@@ -57,7 +57,7 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         "llm.gemini.apiKey",
         "llm.anthropic.apiKey",
     ))
-    if has_api_key and (mode is None or mode == "disabled"):
+    if has_api_key and mode is None:
         mode = "selective"
     review_setting = settings.get("worker.llmReviewMode")
     review_mode = _assist_mode(review_setting)
