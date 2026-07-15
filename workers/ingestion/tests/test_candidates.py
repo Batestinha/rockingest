@@ -77,6 +77,17 @@ class CandidateExtractionTest(unittest.TestCase):
         meia_lua = next(candidate for candidate in boulders if candidate["display_name"] == "Meia Lua")
         self.assertEqual(meia_lua["raw_payload"]["grade"]["value"], "IV")
 
+    def test_extracts_roman_plus_boulder_grade(self) -> None:
+        candidates = extract_candidates(
+            self.job,
+            self.page("SECTOR 2: ENDOMORFISMO\n22 Canzana CS V+ **** CS na fenda horizontal."),
+        )
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        canzana = next(candidate for candidate in boulders if candidate["display_name"] == "Canzana")
+        self.assertEqual(canzana["raw_payload"]["grade"]["value"], "V+")
+        self.assertEqual(canzana["raw_payload"]["sourceLabel"]["value"], "22")
+
     def test_extracts_sector_heading(self) -> None:
         candidates = extract_candidates(self.job, self.page("SECTOR 3: PORCO VOADOR"))
 
@@ -155,7 +166,17 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["entity_type"], "boulder_problem")
         self.assertEqual(candidates[0]["display_name"], "Unnamed boulder 6")
+        self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "??")
         self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "6")
+
+    def test_normalizes_redacted_boulder_project_names(self) -> None:
+        candidates = extract_candidates(self.job, self.page("Bloco da Prisao\n7 **** Proj."))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["entity_type"], "boulder_problem")
+        self.assertEqual(candidates[0]["display_name"], "Unnamed boulder 7")
+        self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "****")
+        self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "7")
 
     def test_preserves_project_status_without_normalizing_it_as_grade(self) -> None:
         candidates = extract_candidates(self.job, self.page("SECTOR 1: BIKINI\n14 Projecto Duro CS Proj. ****"))
@@ -165,6 +186,33 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(boulders[0]["display_name"], "Projecto Duro")
         self.assertNotIn("grade", boulders[0]["raw_payload"])
         self.assertIn("Project listed without a completed grade", boulders[0]["raw_payload"]["description"]["value"])
+
+    def test_extracts_letter_label_without_polluting_route_name(self) -> None:
+        candidates = extract_candidates(self.job, self.page("A Vive Bem sem namorada 7b"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["entity_type"], "sport_route")
+        self.assertEqual(candidates[0]["display_name"], "Vive Bem sem namorada")
+        self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "A")
+
+    def test_extracts_uncertain_sport_grade(self) -> None:
+        candidates = extract_candidates(self.job, self.page("57 Nogordio 8a? 4"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["display_name"], "Nogordio")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "8a?")
+        self.assertEqual(candidates[0]["raw_payload"]["protection"]["value"], "4 protection points")
+
+    def test_rejects_author_biographies_as_approach_notes(self) -> None:
+        text = "\n".join(
+            [
+                "Jose Carlos Sousa - Escalador desde 1982, frequentou a Escola de Alta Montanha de Benasque.",
+                "Ana Marisa Correia - Escaladora desde 1998, Licenciada em Ensino Basico e Educacao Fisica.",
+            ]
+        )
+        candidates = extract_candidates(self.job, self.page(text))
+
+        self.assertEqual(candidates, [])
 
 
 if __name__ == "__main__":

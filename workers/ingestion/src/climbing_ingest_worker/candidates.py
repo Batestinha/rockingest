@@ -7,8 +7,8 @@ from .db import IngestionJob
 from .parsers import PageArtifact
 
 
-FRENCH_SPORT_GRADE_RE = r"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?|[1-9]\+?)"
-FONT_GRADE_RE = r"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?|[1-9]\+?|VIII|VII|VI|IV|V)"
+FRENCH_SPORT_GRADE_RE = r"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?\??|[1-9]\+?)"
+FONT_GRADE_RE = r"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?\??|[1-9]\+?|(?:VIII|VII|VI|IV|V)\+?)"
 LENGTH_RE = r"(?P<length>\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)\b"
 
 
@@ -59,6 +59,10 @@ def has_letters(value: str, minimum: int = 3) -> bool:
     return len(re.findall(r"[^\W\d_]", value, re.UNICODE)) >= minimum
 
 
+def is_obscured_route_name(value: str) -> bool:
+    return bool(re.fullmatch(r"[\s?*∗./$%\"'_-]+", value))
+
+
 def normalize_grade(raw: str, *, boulder: bool) -> str:
     cleaned = raw.strip().replace(" ", "")
     return cleaned.upper() if boulder else cleaned.lower()
@@ -70,7 +74,7 @@ def is_project_grade(raw: str) -> bool:
 
 def page_has_boulder_context(text: str) -> bool:
     lowered = text.lower()
-    return any(keyword in lowered for keyword in ["bloco", "blocos", "boulder", "bloc", "cs ", "cs\n", "sit start", "assis"])
+    return any(keyword in lowered for keyword in ["bloco", "blocos", "boulder", "bloc", "sit start", "assis"]) or bool(re.search(r"\bcs\b", lowered))
 
 
 def make_route_candidate(
@@ -88,6 +92,9 @@ def make_route_candidate(
     source_label: str | None = None,
 ) -> dict[str, Any] | None:
     name = name.strip(" -:;")
+    raw_name = name
+    if entity_type == "boulder_problem" and source_label and is_obscured_route_name(name):
+        name = f"Unnamed boulder {source_label}"
     if not name or len(name) > 120 or not has_letters(name):
         return None
     if name.upper() in {"CS", "GPS", "N", "P"}:
@@ -98,7 +105,7 @@ def make_route_candidate(
     is_boulder = entity_type == "boulder_problem"
     payload: dict[str, Any] = {
         "entityType": entity_type,
-        "name": field(job, page, name, source_text, confidence),
+        "name": field(job, page, name, source_text, confidence, raw=raw_name if raw_name != name else None),
         "gradeSystem": "font_boulder" if is_boulder else "french_sport",
     }
     if grade and not is_project_grade(grade):
@@ -156,15 +163,15 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     if ROUTE_PROSE_RE.search(cleaned):
         return None
 
-    has_leading_number = bool(re.match(r"^\s*\d{1,3}[\).:-]?\s+", cleaned))
+    has_leading_label = bool(re.match(r"^\s*(?:\d{1,3}|[A-Z])[\).:-]?\s+", cleaned))
     numbered = re.sub(r"^\s*(?:\d+|[A-Z])[\).:-]\s*", "", cleaned)
     table_match = re.search(
-        rf"^\s*(?:(?P<number>\d{{1,3}})[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
+        rf"^\s*(?:(?P<label>\d{{1,3}}|[A-Z])[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
         cleaned,
         re.IGNORECASE,
     )
     if table_match and not re.search(r"\b(?:class|descri|cotação|cotacao|grau|prote)\b", cleaned, re.IGNORECASE):
-        route_number = table_match.groupdict().get("number")
+        route_number = table_match.groupdict().get("label")
         name = table_match.group("name").strip(" -:;")
         grade = table_match.group("grade")
         tail = table_match.groupdict().get("tail") or ""
@@ -176,11 +183,9 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         sit_start = bool(table_match.groupdict().get("sit"))
         is_boulder = boulder_context or sit_start
         source_label = route_number
-        if route_number and is_boulder and not has_letters(name) and re.fullmatch(r"[\s?*./$%\"'_-]+", name):
-            name = f"Unnamed boulder {route_number}"
-        if not has_leading_number and not is_boulder and re.fullmatch(r"[1-9]\+?", grade):
+        if not has_leading_label and not is_boulder and re.fullmatch(r"[1-9]\+?", grade):
             return None
-        if re.fullmatch(r"(?:VIII|VII|VI|IV|V)", grade, re.IGNORECASE) and not is_boulder:
+        if re.fullmatch(r"(?:VIII|VII|VI|IV|V)\+?", grade, re.IGNORECASE) and not is_boulder:
             return None
         protection = None
         if not is_boulder:
@@ -300,6 +305,12 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
     if len(cleaned) < 12:
         return None
     if ROUTE_TABLE_LINE_RE.search(cleaned):
+        return None
+    if re.search(
+        r"\b(?:quem\s+somos|escalador(?:a)?\s+desde|licenciad[oa]|sele[cç][aã]o\s+nacional|competiu|campe[aã]|instagram|youtube)\b",
+        lowered,
+        re.IGNORECASE,
+    ):
         return None
 
     access_keywords = ["access", "acesso", "closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]
