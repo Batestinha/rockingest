@@ -910,7 +910,7 @@ def changed_files(worktree: Path) -> list[str]:
 
 
 def git_status_path(line: str) -> str:
-    path = line[3:].strip()
+    path = line[3:].strip() if len(line) > 2 and line[2] == " " else line[2:].strip()
     if " -> " in path:
         return path.rsplit(" -> ", 1)[1].strip()
     return path

@@ -114,6 +114,12 @@ class AutoPatchFixtureTest(unittest.TestCase):
             "workers/ingestion/tests/test_candidates.py",
         )
 
+    def test_git_status_path_handles_compact_modified_line(self) -> None:
+        self.assertEqual(
+            git_status_path("M workers/ingestion/src/climbing_ingest_worker/candidates.py"),
+            "workers/ingestion/src/climbing_ingest_worker/candidates.py",
+        )
+
     def test_runtime_worktree_paths_ignore_node_modules_symlink(self) -> None:
         self.assertTrue(is_runtime_worktree_path("node_modules"))
         self.assertTrue(is_runtime_worktree_path("node_modules/.bin/tsx"))
