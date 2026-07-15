@@ -28,13 +28,21 @@ describe("runtime settings", () => {
     const settings = resolveRuntimeSettings({
       "llm.provider": "disabled",
       "llm.openai.apiKey": "sk-test",
-      "worker.llmAssistMode": "disabled",
-      "worker.llmReviewMode": "disabled"
+      "worker.llmAssistMode": "disabled"
     });
 
     assert.equal(settings.llm.provider, "openai");
     assert.equal(settings.worker.llmAssistMode, "selective");
     assert.equal(settings.worker.llmReviewMode, "selective");
+  });
+
+  it("keeps explicit disabled runtime review mode with an API key", () => {
+    const settings = resolveRuntimeSettings({
+      "llm.openai.apiKey": "sk-test",
+      "worker.llmReviewMode": "disabled"
+    });
+
+    assert.equal(settings.worker.llmReviewMode, "disabled");
   });
 
   it("keeps explicit all-pages runtime review mode with an API key", () => {

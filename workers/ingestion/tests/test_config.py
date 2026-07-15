@@ -24,12 +24,19 @@ class WorkerConfigTest(unittest.TestCase):
     def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmAssistMode": "disabled",
-            "worker.llmReviewMode": "disabled",
             "llm.openai.apiKey": "sk-test",
         })
 
         self.assertEqual(settings.llm_assist_mode, "selective")
         self.assertEqual(settings.llm_review_mode, "selective")
+
+    def test_runtime_settings_keep_explicit_disabled_review_with_stored_api_key(self) -> None:
+        settings = resolve_worker_runtime_settings({
+            "worker.llmReviewMode": "disabled",
+            "llm.openai.apiKey": "sk-test",
+        })
+
+        self.assertEqual(settings.llm_review_mode, "disabled")
 
     def test_runtime_settings_keep_explicit_all_pages(self) -> None:
         settings = resolve_worker_runtime_settings({

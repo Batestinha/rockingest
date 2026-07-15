@@ -1,0 +1,572 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Literal
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from .db import Database, IngestionJob
+from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
+from .parser_version import DETERMINISTIC_PARSER_VERSION
+from .parsers import PageArtifact
+
+DEFAULT_DATABASE_URL = "postgres://climbing:climbing@localhost:5432/climbing_guide_ingest"
+CODEX_REVIEW_PROVIDER = "codex-local"
+CODEX_REVIEW_MODEL = "codex-session"
+CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v1"
+
+ReviewMode = Literal["selective", "all_pages"]
+
+ALLOWED_FINDING_TYPES = {
+    "missing_candidate",
+    "normalization_error",
+    "wrong_candidate",
+    "citation_error",
+    "duplicate_candidate",
+    "context_gap",
+    "low_confidence",
+    "other",
+}
+ALLOWED_ENTITY_TYPES = {
+    "area",
+    "crag",
+    "sector",
+    "wall",
+    "sport_route",
+    "boulder_problem",
+    "multipitch_route",
+    "pitch",
+    "approach",
+    "parking",
+    "access_note",
+    "hazard_note",
+    "topo_image",
+}
+ALLOWED_SEVERITIES = {"low", "medium", "high"}
+
+
+def disable_runtime_review(database_url: str) -> None:
+    import psycopg
+
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                INSERT INTO runtime_settings (key, value_json, updated_at)
+                VALUES ('worker.llmReviewMode', %s, now())
+                ON CONFLICT (key) DO UPDATE
+                SET value_json = EXCLUDED.value_json,
+                    updated_at = now()
+                """,
+                [Jsonb("disabled")],
+            )
+
+
+def export_review_contexts(
+    database_url: str,
+    *,
+    campaign_id: str | None = None,
+    ingestion_run_id: str | None = None,
+    source_document_id: str | None = None,
+    limit: int = 20,
+    mode: ReviewMode = "selective",
+    include_reviewed: bool = False,
+) -> dict[str, Any]:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    selectors = [campaign_id, ingestion_run_id, source_document_id]
+    if sum(1 for selector in selectors if selector) != 1:
+        raise ValueError("Provide exactly one of campaign_id, ingestion_run_id, or source_document_id.")
+
+    contexts: list[dict[str, Any]] = []
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        page_rows = _load_page_rows(
+            conn,
+            campaign_id=campaign_id,
+            ingestion_run_id=ingestion_run_id,
+            source_document_id=source_document_id,
+            include_reviewed=include_reviewed,
+            limit=max(limit * 4, limit),
+        )
+        for row in page_rows:
+            if len(contexts) >= limit:
+                break
+            candidates = _load_candidates(conn, str(row["ingestion_run_id"]), str(row["source_page_id"]))
+            artifact = row["artifact"] if isinstance(row["artifact"], dict) else {}
+            page = PageArtifact(
+                page_number=int(row["page_number"]),
+                width=row.get("width"),
+                height=row.get("height"),
+                image_storage_path=row.get("image_storage_path"),
+                text_content=row.get("text_content"),
+                artifact=artifact,
+            )
+            decision = triage_page_for_runtime_review(
+                page,
+                candidates,
+                mode=mode,
+                min_candidate_confidence=0.82,
+                include_images=True,
+            )
+            if decision is None:
+                continue
+            job = IngestionJob(
+                run_id=str(row["ingestion_run_id"]),
+                source_document_id=str(row["source_document_id"]),
+                storage_path=str(row["storage_path"]),
+                media_type=str(row["media_type"]),
+                original_filename=str(row["original_filename"]),
+            )
+            request = build_runtime_review_request(
+                job=job,
+                page_id=str(row["source_page_id"]),
+                page=page,
+                deterministic_candidates=candidates,
+                reasons=decision.reasons,
+                include_image=decision.include_image,
+            )
+            contexts.append(
+                {
+                    "ingestionRunId": str(row["ingestion_run_id"]),
+                    "sourceDocumentId": str(row["source_document_id"]),
+                    "sourcePageId": str(row["source_page_id"]),
+                    "documentName": str(row["original_filename"]),
+                    "pageNumber": int(row["page_number"]),
+                    "existingReviewCount": int(row["existing_review_count"] or 0),
+                    "deterministicCandidateCount": len(candidates),
+                    **request,
+                }
+            )
+
+    return {
+        "schemaVersion": "codex-runtime-review-contexts-v1",
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "provider": CODEX_REVIEW_PROVIDER,
+        "model": CODEX_REVIEW_MODEL,
+        "promptVersion": CODEX_REVIEW_PROMPT_VERSION,
+        "instructions": (
+            "Create an import file with schemaVersion codex-runtime-review-import-v1 and a reviews array. "
+            "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and either result or "
+            "summary/findings/deterministicFeedback/warnings fields."
+        ),
+        "contexts": _jsonable(contexts),
+    }
+
+
+def import_reviews(database_url: str, payload: Any, *, replace: bool = True) -> list[str]:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    records = normalize_review_records(payload)
+    db = Database(database_url)
+    review_ids: list[str] = []
+
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        for record in records:
+            job = _load_job_for_review(conn, record)
+            source_page_id = str(record["sourcePageId"])
+            if replace:
+                with conn.transaction():
+                    conn.execute(
+                        """
+                        DELETE FROM llm_runtime_reviews
+                        WHERE ingestion_run_id = %s
+                          AND source_page_id = %s
+                          AND provider = %s
+                        """,
+                        [job.run_id, source_page_id, CODEX_REVIEW_PROVIDER],
+                    )
+            deterministic_candidate_count = record.get("deterministicCandidateCount")
+            if not isinstance(deterministic_candidate_count, int):
+                deterministic_candidate_count = _count_candidates(conn, job.run_id, source_page_id)
+
+            result = normalize_review_result(record)
+            review_id = db.write_runtime_review(
+                job=job,
+                source_page_id=source_page_id,
+                result=result,
+                deterministic_candidate_count=deterministic_candidate_count,
+                deterministic_parser_version=str(record.get("deterministicParserVersion") or DETERMINISTIC_PARSER_VERSION),
+            )
+            db.write_extraction_artifact(
+                job=job,
+                source_page_id=source_page_id,
+                artifact_type="llm_runtime_review",
+                extractor_name=f"manual:{CODEX_REVIEW_PROVIDER}",
+                extractor_version=str(result["promptVersion"]),
+                payload={
+                    "reviewId": review_id,
+                    "result": result,
+                    "source": "codex-runtime-review-import",
+                },
+                confidence=result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
+            )
+            review_ids.append(review_id)
+
+    return review_ids
+
+
+def normalize_review_records(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        records = payload
+    elif isinstance(payload, dict) and isinstance(payload.get("reviews"), list):
+        records = payload["reviews"]
+    elif isinstance(payload, dict):
+        records = [payload]
+    else:
+        raise ValueError("Review import payload must be a JSON object or array.")
+
+    normalized: list[dict[str, Any]] = []
+    for index, record in enumerate(records):
+        if not isinstance(record, dict):
+            raise ValueError(f"Review record {index + 1} must be a JSON object.")
+        for key in ("ingestionRunId", "sourceDocumentId", "sourcePageId"):
+            if not isinstance(record.get(key), str) or not record[key].strip():
+                raise ValueError(f"Review record {index + 1} is missing {key}.")
+        normalize_review_result(record)
+        normalized.append(record)
+    return normalized
+
+
+def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
+    if isinstance(record.get("result"), dict):
+        result = dict(record["result"])
+    else:
+        result = {
+            "summary": record.get("summary", {}),
+            "findings": record.get("findings", []),
+            "deterministicFeedback": record.get("deterministicFeedback", []),
+            "warnings": record.get("warnings", []),
+        }
+        if "confidence" in record:
+            result["confidence"] = record["confidence"]
+
+    result.setdefault("provider", CODEX_REVIEW_PROVIDER)
+    result.setdefault("model", CODEX_REVIEW_MODEL)
+    result.setdefault("promptVersion", CODEX_REVIEW_PROMPT_VERSION)
+    result.setdefault("summary", {})
+    result.setdefault("findings", [])
+    result.setdefault("deterministicFeedback", [])
+    result.setdefault("warnings", [])
+    validated = validate_runtime_review_result(result)
+    _validate_findings(validated.get("findings", []))
+    _validate_feedback(validated.get("deterministicFeedback", []))
+    return validated
+
+
+def _validate_findings(findings: Any) -> None:
+    for index, finding in enumerate(findings):
+        if not isinstance(finding, dict):
+            raise ValueError(f"Finding {index + 1} must be a JSON object.")
+        if finding.get("severity") not in ALLOWED_SEVERITIES:
+            raise ValueError(f"Finding {index + 1} has invalid severity.")
+        if finding.get("findingType") not in ALLOWED_FINDING_TYPES:
+            raise ValueError(f"Finding {index + 1} has invalid findingType.")
+        entity_type = finding.get("entityType")
+        if entity_type is not None and entity_type not in ALLOWED_ENTITY_TYPES:
+            raise ValueError(f"Finding {index + 1} has invalid entityType.")
+        if not isinstance(finding.get("evidenceText"), str) or not finding["evidenceText"].strip():
+            raise ValueError(f"Finding {index + 1} is missing evidenceText.")
+
+
+def _validate_feedback(items: Any) -> None:
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"Feedback item {index + 1} must be a JSON object.")
+        if item.get("severity", "medium") not in ALLOWED_SEVERITIES:
+            raise ValueError(f"Feedback item {index + 1} has invalid severity.")
+        for key in ("component", "problem", "suggestedRule"):
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                raise ValueError(f"Feedback item {index + 1} is missing {key}.")
+
+
+def _load_page_rows(
+    conn: Any,
+    *,
+    campaign_id: str | None,
+    ingestion_run_id: str | None,
+    source_document_id: str | None,
+    include_reviewed: bool,
+    limit: int,
+) -> Sequence[Mapping[str, Any]]:
+    reviewed_filter = "" if include_reviewed else "AND existing_review_count = 0"
+    params: list[Any]
+    if campaign_id:
+        params = [campaign_id, limit]
+        query = f"""
+            WITH pages AS (
+              SELECT
+                r.id::text AS ingestion_run_id,
+                d.id::text AS source_document_id,
+                p.id::text AS source_page_id,
+                d.original_filename,
+                d.media_type,
+                d.storage_path,
+                p.page_number,
+                p.width,
+                p.height,
+                p.image_storage_path,
+                p.text_content,
+                p.artifact,
+                COUNT(rr.id)::int AS existing_review_count
+              FROM training_campaign_documents cd
+              JOIN source_documents d ON d.id = cd.source_document_id
+              JOIN ingestion_runs r ON r.id = cd.latest_ingestion_run_id
+              JOIN source_pages p ON p.source_document_id = d.id
+              LEFT JOIN llm_runtime_reviews rr
+                ON rr.ingestion_run_id = r.id
+               AND rr.source_page_id = p.id
+               AND rr.status <> 'failed'
+              WHERE cd.campaign_id = %s
+              GROUP BY r.id, d.id, p.id
+            )
+            SELECT *
+            FROM pages
+            WHERE true {reviewed_filter}
+            ORDER BY original_filename ASC, page_number ASC
+            LIMIT %s
+        """
+    elif ingestion_run_id:
+        params = [ingestion_run_id, limit]
+        query = f"""
+            WITH pages AS (
+              SELECT
+                r.id::text AS ingestion_run_id,
+                d.id::text AS source_document_id,
+                p.id::text AS source_page_id,
+                d.original_filename,
+                d.media_type,
+                d.storage_path,
+                p.page_number,
+                p.width,
+                p.height,
+                p.image_storage_path,
+                p.text_content,
+                p.artifact,
+                COUNT(rr.id)::int AS existing_review_count
+              FROM ingestion_runs r
+              JOIN source_documents d ON d.id = r.source_document_id
+              JOIN source_pages p ON p.source_document_id = d.id
+              LEFT JOIN llm_runtime_reviews rr
+                ON rr.ingestion_run_id = r.id
+               AND rr.source_page_id = p.id
+               AND rr.status <> 'failed'
+              WHERE r.id = %s
+              GROUP BY r.id, d.id, p.id
+            )
+            SELECT *
+            FROM pages
+            WHERE true {reviewed_filter}
+            ORDER BY original_filename ASC, page_number ASC
+            LIMIT %s
+        """
+    else:
+        params = [source_document_id, limit]
+        query = f"""
+            WITH latest_run AS (
+              SELECT *
+              FROM ingestion_runs
+              WHERE source_document_id = %s
+              ORDER BY created_at DESC
+              LIMIT 1
+            ),
+            pages AS (
+              SELECT
+                r.id::text AS ingestion_run_id,
+                d.id::text AS source_document_id,
+                p.id::text AS source_page_id,
+                d.original_filename,
+                d.media_type,
+                d.storage_path,
+                p.page_number,
+                p.width,
+                p.height,
+                p.image_storage_path,
+                p.text_content,
+                p.artifact,
+                COUNT(rr.id)::int AS existing_review_count
+              FROM latest_run r
+              JOIN source_documents d ON d.id = r.source_document_id
+              JOIN source_pages p ON p.source_document_id = d.id
+              LEFT JOIN llm_runtime_reviews rr
+                ON rr.ingestion_run_id = r.id
+               AND rr.source_page_id = p.id
+               AND rr.status <> 'failed'
+              GROUP BY r.id, d.id, p.id
+            )
+            SELECT *
+            FROM pages
+            WHERE true {reviewed_filter}
+            ORDER BY original_filename ASC, page_number ASC
+            LIMIT %s
+        """
+
+    return conn.execute(query, params).fetchall()
+
+
+def _load_candidates(conn: Any, ingestion_run_id: str, source_page_id: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT
+          id::text,
+          entity_type::text,
+          display_name,
+          raw_payload,
+          normalized_payload,
+          source_citations,
+          confidence::float
+        FROM candidate_entities
+        WHERE ingestion_run_id = %s
+          AND source_page_id = %s
+        ORDER BY created_at ASC, id ASC
+        """,
+        [ingestion_run_id, source_page_id],
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _load_job_for_review(conn: Any, record: Mapping[str, Any]) -> IngestionJob:
+    row = conn.execute(
+        """
+        SELECT
+          r.id::text AS run_id,
+          d.id::text AS source_document_id,
+          d.storage_path,
+          d.media_type,
+          d.original_filename
+        FROM ingestion_runs r
+        JOIN source_documents d ON d.id = r.source_document_id
+        JOIN source_pages p ON p.source_document_id = d.id
+        WHERE r.id = %s
+          AND d.id = %s
+          AND p.id = %s
+        """,
+        [record["ingestionRunId"], record["sourceDocumentId"], record["sourcePageId"]],
+    ).fetchone()
+    if row is None:
+        raise ValueError(
+            "No ingestion run/page found for "
+            f"{record['ingestionRunId']} / {record['sourceDocumentId']} / {record['sourcePageId']}."
+        )
+    return IngestionJob(
+        run_id=str(row["run_id"]),
+        source_document_id=str(row["source_document_id"]),
+        storage_path=str(row["storage_path"]),
+        media_type=str(row["media_type"]),
+        original_filename=str(row["original_filename"]),
+    )
+
+
+def _count_candidates(conn: Any, ingestion_run_id: str, source_page_id: str) -> int:
+    row = conn.execute(
+        """
+        SELECT COUNT(*)::int AS count
+        FROM candidate_entities
+        WHERE ingestion_run_id = %s
+          AND source_page_id = %s
+        """,
+        [ingestion_run_id, source_page_id],
+    ).fetchone()
+    return int(row["count"] if row else 0)
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+def _load_json(path: str) -> Any:
+    if path == "-":
+        return json.load(sys.stdin)
+    with Path(path).open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _write_json(path: str | None, payload: Any) -> None:
+    encoded = json.dumps(_jsonable(payload), indent=2, sort_keys=True)
+    if path:
+        Path(path).write_text(encoded + "\n", encoding="utf-8")
+    else:
+        print(encoded)
+
+
+def _database_url(value: str | None) -> str:
+    return value or os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Export pages for Codex runtime review and import Codex-authored reviews.")
+    parser.add_argument("--database-url", help="Postgres DATABASE_URL. Defaults to DATABASE_URL or local Compose DB.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    disable_parser = subparsers.add_parser("disable-runtime-review", help="Disable worker runtime LLM review calls.")
+    disable_parser.set_defaults(func=_cmd_disable_runtime_review)
+
+    export_parser = subparsers.add_parser("export", help="Export page contexts that need a Codex runtime review.")
+    selector = export_parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument("--campaign-id")
+    selector.add_argument("--ingestion-run-id")
+    selector.add_argument("--source-document-id")
+    export_parser.add_argument("--limit", type=int, default=20)
+    export_parser.add_argument("--mode", choices=("selective", "all_pages"), default="selective")
+    export_parser.add_argument("--include-reviewed", action="store_true")
+    export_parser.add_argument("--output")
+    export_parser.set_defaults(func=_cmd_export)
+
+    import_parser = subparsers.add_parser("import", help="Import a Codex-authored runtime review JSON file.")
+    import_parser.add_argument("--file", required=True, help="JSON review file path, or - for stdin.")
+    import_parser.add_argument("--replace", action=argparse.BooleanOptionalAction, default=True)
+    import_parser.set_defaults(func=_cmd_import)
+
+    return parser
+
+
+def _cmd_disable_runtime_review(args: argparse.Namespace) -> None:
+    disable_runtime_review(_database_url(args.database_url))
+    print(json.dumps({"worker.llmReviewMode": "disabled"}, indent=2))
+
+
+def _cmd_export(args: argparse.Namespace) -> None:
+    payload = export_review_contexts(
+        _database_url(args.database_url),
+        campaign_id=args.campaign_id,
+        ingestion_run_id=args.ingestion_run_id,
+        source_document_id=args.source_document_id,
+        limit=args.limit,
+        mode=args.mode,
+        include_reviewed=args.include_reviewed,
+    )
+    _write_json(args.output, payload)
+
+
+def _cmd_import(args: argparse.Namespace) -> None:
+    review_ids = import_reviews(_database_url(args.database_url), _load_json(args.file), replace=args.replace)
+    print(json.dumps({"importedReviewIds": review_ids, "count": len(review_ids)}, indent=2))
+
+
+def main(argv: Iterable[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

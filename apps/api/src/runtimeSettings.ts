@@ -211,7 +211,7 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
     ? "selective"
     : assistModeSetting ?? DEFAULT_SETTINGS.worker.llmAssistMode;
   const reviewModeSetting = settingReviewMode(values, "worker.llmReviewMode");
-  const llmReviewMode = providerFromKeys !== "disabled" && (!reviewModeSetting || reviewModeSetting === "disabled")
+  const llmReviewMode = providerFromKeys !== "disabled" && !("worker.llmReviewMode" in values)
     ? "selective"
     : reviewModeSetting ?? DEFAULT_SETTINGS.worker.llmReviewMode;
   const openAiApiKey = settingString(values, "llm.openai.apiKey");

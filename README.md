@@ -52,7 +52,7 @@ To import values from an existing legacy `.env` into runtime settings:
 npm run config:import-env
 ```
 
-After import, edit runtime settings from the Settings tab or directly in `runtime_settings`. When an API key is configured and an old provider, assist-mode, or review-mode value is missing or `disabled`, the effective provider defaults to that key provider and the worker defaults to selective LLM assistance and selective runtime review.
+After import, edit runtime settings from the Settings tab or directly in `runtime_settings`. When an API key is configured and an old provider or assist-mode value is missing or `disabled`, the effective provider defaults to that key provider and the worker defaults to selective LLM assistance. Runtime review defaults to selective only when `worker.llmReviewMode` is missing; an explicit `disabled` value is honored.
 
 The review UI can ask the configured extractor for candidate repair suggestions. Stored page extraction is also available through `POST /api/source-pages/:id/extract`; by default this previews results and only writes candidates when `writeCandidates` is true.
 
@@ -69,6 +69,21 @@ Runtime review settings are DB-backed:
 - `worker.llmReviewIncludeImages`
 - `worker.llmReviewMinCandidateConfidence`
 - `worker.llmReviewMinFindingSeverity`
+
+For a temporary local Codex/manual review pass without runtime LLM review API calls, disable only the worker review mode:
+
+```bash
+PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review disable-runtime-review
+```
+
+Then export page contexts, review them locally, and import the authored findings back into the same runtime review tables used by the campaign evaluator and review UI:
+
+```bash
+PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review export --campaign-id <campaign-id> --limit 5 --output /tmp/codex-review-contexts.json
+PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review import --file /tmp/codex-review-results.json
+```
+
+Imported rows use provider `codex-local` and replace prior `codex-local` reviews for the same page by default. Existing API-backed review rows are left intact.
 
 ## Document Convergence Campaigns
 

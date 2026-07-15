@@ -55,8 +55,9 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
     ))
     if has_api_key and (mode is None or mode == "disabled"):
         mode = "selective"
-    review_mode = _assist_mode(settings.get("worker.llmReviewMode"))
-    if has_api_key and (review_mode is None or review_mode == "disabled"):
+    review_setting = settings.get("worker.llmReviewMode")
+    review_mode = _assist_mode(review_setting)
+    if has_api_key and review_setting is None:
         review_mode = "selective"
 
     return WorkerRuntimeSettings(
