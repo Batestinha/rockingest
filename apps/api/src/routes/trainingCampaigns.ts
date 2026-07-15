@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { QueryResult } from "pg";
+import type pg from "pg";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { loadRuntimeSettings } from "../runtimeSettings.js";
@@ -10,19 +10,69 @@ const ParamsSchema = z.object({ id: z.string().uuid() });
 const CreateCampaignBodySchema = z.object({
   name: z.string().trim().min(1).max(160),
   sourceDocumentIds: z.array(z.string().uuid()).min(1).max(100),
-  maxIterations: z.coerce.number().int().positive().max(50).default(5),
-  acceptanceCriteria: z.record(z.string(), z.unknown()).default({})
+  maxIterations: z.coerce.number().int().positive().default(5),
+  acceptanceCriteria: z.record(z.string(), z.unknown()).default({}),
+  autoRunEnabled: z.coerce.boolean().default(false),
+  autoAcceptFindings: z.coerce.boolean().default(false),
+  pollIntervalSeconds: z.coerce.number().int().positive().max(86400).default(60)
+});
+
+const UpdateAutonomyBodySchema = z.object({
+  autoRunEnabled: z.coerce.boolean().optional(),
+  autoAcceptFindings: z.coerce.boolean().optional(),
+  pollIntervalSeconds: z.coerce.number().int().positive().max(86400).optional()
+});
+
+const AdvanceAutonomousBodySchema = z.object({
+  limit: z.coerce.number().int().positive().max(25).default(5)
 });
 
 const criticalFindingTypes = ["missing_candidate", "wrong_candidate", "normalization_error", "citation_error"];
 const routeEntityTypes = ["sport_route", "boulder_problem", "multipitch_route", "pitch"];
+const activeIterationStatuses = ["queued", "processing"];
+const autonomousFeedbackComponents = ["route_parser", "normalizer"];
+const unsafeAutonomousEvidencePattern = /\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b/i;
 
-type QueryClient = {
-  query: <T extends Record<string, unknown> = Record<string, unknown>>(
-    statement: string,
-    values?: unknown[]
-  ) => Promise<QueryResult<T>>;
-};
+type QueryClient = Pick<pg.Pool | pg.PoolClient, "query">;
+
+class CampaignActionError extends Error {
+  constructor(
+    public readonly code: "not_found" | "active_iteration" | "max_iterations",
+    message: string,
+    public readonly details?: Record<string, unknown>
+  ) {
+    super(message);
+  }
+}
+
+interface IngestionRunRow extends Record<string, unknown> {
+  id: string;
+  status: string;
+}
+
+interface StartCampaignIterationResult {
+  campaign: Record<string, unknown> | null;
+  iterationId: string;
+  iterationNumber: number;
+  documentCount: number;
+  queuedRuns: number;
+  reusedActiveRuns: number;
+}
+
+export interface AutonomousEvidenceDecisionSummary {
+  acceptedFindings: number;
+  usefulFeedback: number;
+  refreshedParserGaps: boolean;
+}
+
+export interface AutonomousCampaignAdvanceResult {
+  campaignId: string;
+  action: string;
+  summary?: Record<string, unknown>;
+  autoAccepted?: AutonomousEvidenceDecisionSummary;
+  nextActionSeconds?: number;
+  error?: string;
+}
 
 export interface CampaignAcceptanceCriteria {
   requireAllPagesReviewed: boolean;
@@ -48,6 +98,35 @@ export interface DocumentAcceptanceResult {
   passed: boolean;
   duplicateCandidateRate: number;
   blockers: string[];
+}
+
+export function isAutonomousFindingEligible(input: {
+  findingType: string;
+  entityType?: string | null;
+  reason?: string | null;
+  evidenceText?: string | null;
+}): boolean {
+  if (!criticalFindingTypes.includes(input.findingType)) {
+    return false;
+  }
+  if (!routeEntityTypes.includes(input.entityType ?? "")) {
+    return false;
+  }
+  return !unsafeAutonomousEvidencePattern.test(`${input.reason ?? ""} ${input.evidenceText ?? ""}`);
+}
+
+export function isAutonomousFeedbackEligible(input: {
+  component: string;
+  problem?: string | null;
+  suggestedRule?: string | null;
+  evidenceText?: string | null;
+}): boolean {
+  if (!autonomousFeedbackComponents.includes(input.component)) {
+    return false;
+  }
+  return !unsafeAutonomousEvidencePattern.test(
+    `${input.problem ?? ""} ${input.suggestedRule ?? ""} ${input.evidenceText ?? ""}`
+  );
 }
 
 export const defaultAcceptanceCriteria: CampaignAcceptanceCriteria = {
@@ -138,7 +217,7 @@ export function evaluateDocumentAcceptance(
   };
 }
 
-async function queueIngestionRun(client: QueryClient, documentId: string, llmProvider: string): Promise<Record<string, unknown>> {
+async function queueIngestionRun(client: QueryClient, documentId: string, llmProvider: string): Promise<IngestionRunRow> {
   const run = await client.query(
     `
       INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
@@ -158,7 +237,132 @@ async function queueIngestionRun(client: QueryClient, documentId: string, llmPro
   if (!row) {
     throw new Error("Could not queue ingestion run.");
   }
-  return row;
+  return row as IngestionRunRow;
+}
+
+async function startCampaignIteration(
+  client: QueryClient,
+  campaignId: string
+): Promise<StartCampaignIterationResult> {
+  const campaign = await client.query<{
+    id: string;
+    status: string;
+    maxIterations: number;
+  }>(
+    `
+      SELECT id::text, status, max_iterations AS "maxIterations"
+      FROM training_campaigns
+      WHERE id = $1
+      FOR UPDATE
+    `,
+    [campaignId]
+  );
+  const campaignRow = campaign.rows[0];
+  if (!campaignRow) {
+    throw new CampaignActionError("not_found", "Training campaign not found.");
+  }
+
+  const active = await client.query<IngestionRunRow>(
+    `
+      SELECT id::text, status
+      FROM training_campaign_iterations
+      WHERE campaign_id = $1 AND status = ANY($2)
+      ORDER BY iteration_number DESC
+      LIMIT 1
+    `,
+    [campaignId, activeIterationStatuses]
+  );
+  if (active.rowCount) {
+    throw new CampaignActionError("active_iteration", "Campaign already has an active iteration.", {
+      iteration: active.rows[0]
+    });
+  }
+
+  const iterationCount = await client.query<{ count: number }>(
+    "SELECT COUNT(*)::int AS count FROM training_campaign_iterations WHERE campaign_id = $1",
+    [campaignId]
+  );
+  const nextIteration = Number(iterationCount.rows[0]?.count ?? 0) + 1;
+  if (nextIteration > Number(campaignRow.maxIterations)) {
+    throw new CampaignActionError("max_iterations", "Campaign has reached maxIterations.");
+  }
+
+  const iteration = await client.query<{ id: string }>(
+    `
+      INSERT INTO training_campaign_iterations (campaign_id, iteration_number, status)
+      VALUES ($1, $2, 'queued')
+      RETURNING id::text
+    `,
+    [campaignId, nextIteration]
+  );
+  const iterationId = iteration.rows[0]?.id;
+  if (!iterationId) {
+    throw new Error("Could not create training campaign iteration.");
+  }
+
+  const runtimeSettings = await loadRuntimeSettings(client);
+  const docs = await client.query<{ id: string }>(
+    "SELECT source_document_id::text AS id FROM training_campaign_documents WHERE campaign_id = $1 ORDER BY created_at ASC",
+    [campaignId]
+  );
+  let queuedRuns = 0;
+  let reusedActiveRuns = 0;
+
+  for (const doc of docs.rows) {
+    const documentId = String(doc.id);
+    const activeRun = await client.query<IngestionRunRow>(
+      `
+        SELECT id::text, status
+        FROM ingestion_runs
+        WHERE source_document_id = $1
+          AND status IN ('queued', 'processing')
+        ORDER BY created_at DESC
+        LIMIT 1
+      `,
+      [documentId]
+    );
+    const existingRun = activeRun.rows[0];
+    const run = existingRun ?? await queueIngestionRun(client, documentId, runtimeSettings.llm.provider);
+    if (existingRun) {
+      reusedActiveRuns += 1;
+    } else {
+      queuedRuns += 1;
+    }
+    const status = String(run.status) === "processing" ? "processing" : "queued";
+    await client.query("UPDATE source_documents SET status = $2, updated_at = now() WHERE id = $1", [documentId, status]);
+    await client.query(
+      `
+        UPDATE training_campaign_documents
+        SET status = $3,
+            latest_ingestion_run_id = $4,
+            updated_at = now()
+        WHERE campaign_id = $1 AND source_document_id = $2
+      `,
+      [campaignId, documentId, status, run.id]
+    );
+    await upsertMetric(client, campaignId, iterationId, documentId, String(run.id), status, {
+      passed: false,
+      blockers: [`ingestion run ${status}`]
+    });
+  }
+
+  await client.query(
+    `
+      UPDATE training_campaigns
+      SET status = 'running', current_iteration_id = $2, updated_at = now()
+      WHERE id = $1
+    `,
+    [campaignId, iterationId]
+  );
+  const detail = await loadCampaignDetails(client, campaignId);
+  return {
+    campaign: detail,
+    iterationId,
+    iterationNumber: nextIteration,
+    documentCount: docs.rows.length,
+    queuedRuns,
+    reusedActiveRuns
+  };
 }
 
 async function loadCampaignDetails(client: QueryClient, campaignId: string): Promise<Record<string, unknown> | null> {
@@ -171,6 +375,13 @@ async function loadCampaignDetails(client: QueryClient, campaignId: string): Pro
         max_iterations AS "maxIterations",
         acceptance_criteria_json AS "acceptanceCriteria",
         current_iteration_id::text AS "currentIterationId",
+        auto_run_enabled AS "autoRunEnabled",
+        auto_accept_findings AS "autoAcceptFindings",
+        poll_interval_seconds AS "pollIntervalSeconds",
+        next_action_at AS "nextActionAt",
+        last_autonomous_run_at AS "lastAutonomousRunAt",
+        autonomous_error AS "autonomousError",
+        autonomous_state_json AS "autonomousState",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM training_campaigns
@@ -466,7 +677,9 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     failedDocuments: 0,
     processingDocuments: 0,
     blockedDocuments: 0,
-    blockers: [] as string[]
+    blockers: [] as string[],
+    iterationStatus: "processing",
+    campaignStatus: "running"
   };
 
   for (const doc of docs.rows) {
@@ -528,6 +741,8 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     ? "failed"
     : "passed";
   const campaignStatus = iterationStatus === "passed" ? "passed" : iterationStatus === "blocked" ? "blocked" : "running";
+  summary.iterationStatus = iterationStatus;
+  summary.campaignStatus = campaignStatus;
 
   await client.query(
     `
@@ -550,6 +765,411 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
   return summary;
 }
 
+async function autoAcceptEligibleCampaignEvidence(
+  client: QueryClient,
+  campaignId: string
+): Promise<AutonomousEvidenceDecisionSummary> {
+  const findings = await client.query<{
+    id: string;
+    findingType: string;
+    entityType: string | null;
+    reason: string | null;
+    evidenceText: string | null;
+  }>(
+    `
+      SELECT
+        f.id::text,
+        f.finding_type AS "findingType",
+        f.entity_type AS "entityType",
+        f.reason,
+        f.evidence_text AS "evidenceText"
+      FROM llm_runtime_review_findings f
+      JOIN llm_runtime_reviews r ON r.id = f.review_id
+      JOIN training_campaigns c ON c.id = $1
+      JOIN training_campaign_metrics m
+        ON m.campaign_id = c.id
+       AND m.iteration_id = c.current_iteration_id
+       AND m.ingestion_run_id = r.ingestion_run_id
+      WHERE f.status = 'pending'
+    `,
+    [campaignId]
+  );
+  const findingIds = findings.rows
+    .filter((finding) => isAutonomousFindingEligible(finding))
+    .map((finding) => finding.id);
+  const acceptedFindings = findingIds.length
+    ? (await client.query(
+      `
+        UPDATE llm_runtime_review_findings
+        SET status = 'accepted',
+            accepted_at = now(),
+            rejected_at = NULL,
+            created_candidate_id = NULL,
+            updated_at = now()
+        WHERE id = ANY($1::uuid[])
+          AND status = 'pending'
+      `,
+      [findingIds]
+    )).rowCount ?? 0
+    : 0;
+
+  const feedback = await client.query<{
+    id: string;
+    component: string;
+    problem: string;
+    suggestedRule: string;
+    evidenceText: string | null;
+  }>(
+    `
+      SELECT
+        d.id::text,
+        d.component,
+        d.problem,
+        d.suggested_rule AS "suggestedRule",
+        d.evidence_text AS "evidenceText"
+      FROM deterministic_feedback_items d
+      JOIN llm_runtime_reviews r ON r.id = d.review_id
+      JOIN training_campaigns c ON c.id = $1
+      JOIN training_campaign_metrics m
+        ON m.campaign_id = c.id
+       AND m.iteration_id = c.current_iteration_id
+       AND m.ingestion_run_id = r.ingestion_run_id
+      WHERE d.status = 'pending'
+    `,
+    [campaignId]
+  );
+  const feedbackIds = feedback.rows
+    .filter((item) => isAutonomousFeedbackEligible(item))
+    .map((item) => item.id);
+  const usefulFeedback = feedbackIds.length
+    ? (await client.query(
+      `
+        UPDATE deterministic_feedback_items
+        SET status = 'useful', updated_at = now()
+        WHERE id = ANY($1::uuid[])
+          AND status = 'pending'
+      `,
+      [feedbackIds]
+    )).rowCount ?? 0
+    : 0;
+
+  if (acceptedFindings > 0 || usefulFeedback > 0) {
+    await refreshParserGapClusters(client);
+  }
+
+  return {
+    acceptedFindings,
+    usefulFeedback,
+    refreshedParserGaps: acceptedFindings > 0 || usefulFeedback > 0
+  };
+}
+
+function campaignActionStatusCode(error: CampaignActionError): number {
+  return error.code === "not_found" ? 404 : 409;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function updateAutonomousCheckpoint(
+  client: QueryClient,
+  campaignId: string,
+  input: {
+    action: string;
+    nextActionSeconds?: number;
+    error?: string | null;
+    state?: Record<string, unknown>;
+  }
+): Promise<void> {
+  const state = {
+    lastAction: input.action,
+    lastActionAt: new Date().toISOString(),
+    ...(input.state ?? {})
+  };
+  await client.query(
+    `
+      UPDATE training_campaigns
+      SET next_action_at = CASE
+            WHEN $2::int IS NULL THEN next_action_at
+            ELSE now() + ($2::int * interval '1 second')
+          END,
+          last_autonomous_run_at = now(),
+          autonomous_error = $3,
+          autonomous_state_json = autonomous_state_json || $4::jsonb,
+          updated_at = now()
+      WHERE id = $1
+    `,
+    [campaignId, input.nextActionSeconds ?? null, input.error ?? null, JSON.stringify(state)]
+  );
+}
+
+async function iterationCount(client: QueryClient, campaignId: string): Promise<number> {
+  const result = await client.query<{ count: number }>(
+    "SELECT COUNT(*)::int AS count FROM training_campaign_iterations WHERE campaign_id = $1",
+    [campaignId]
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
+async function advanceAutonomousCampaign(
+  client: QueryClient,
+  campaignId: string
+): Promise<AutonomousCampaignAdvanceResult> {
+  const campaign = await client.query<{
+    id: string;
+    status: string;
+    maxIterations: number;
+    currentIterationId: string | null;
+    autoRunEnabled: boolean;
+    autoAcceptFindings: boolean;
+    pollIntervalSeconds: number;
+  }>(
+    `
+      SELECT
+        id::text,
+        status,
+        max_iterations AS "maxIterations",
+        current_iteration_id::text AS "currentIterationId",
+        auto_run_enabled AS "autoRunEnabled",
+        auto_accept_findings AS "autoAcceptFindings",
+        poll_interval_seconds AS "pollIntervalSeconds"
+      FROM training_campaigns
+      WHERE id = $1
+      FOR UPDATE
+    `,
+    [campaignId]
+  );
+  const campaignRow = campaign.rows[0];
+  if (!campaignRow) {
+    return { campaignId, action: "missing", error: "Training campaign not found." };
+  }
+  if (!campaignRow.autoRunEnabled || ["passed", "cancelled"].includes(campaignRow.status)) {
+    await updateAutonomousCheckpoint(client, campaignId, { action: "idle" });
+    return { campaignId, action: "idle" };
+  }
+
+  const nextActionSeconds = Math.max(1, Number(campaignRow.pollIntervalSeconds));
+  if (!campaignRow.currentIterationId) {
+    const started = await startCampaignIteration(client, campaignId);
+    await updateAutonomousCheckpoint(client, campaignId, {
+      action: "queued_iteration",
+      nextActionSeconds,
+      state: {
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        queuedRuns: started.queuedRuns,
+        reusedActiveRuns: started.reusedActiveRuns
+      }
+    });
+    return {
+      campaignId,
+      action: "queued_iteration",
+      summary: {
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        documentCount: started.documentCount,
+        queuedRuns: started.queuedRuns,
+        reusedActiveRuns: started.reusedActiveRuns
+      },
+      nextActionSeconds
+    };
+  }
+
+  const iteration = await client.query<{
+    id: string;
+    status: string;
+    iterationNumber: number;
+  }>(
+    `
+      SELECT id::text, status, iteration_number AS "iterationNumber"
+      FROM training_campaign_iterations
+      WHERE id = $1
+      FOR UPDATE
+    `,
+    [campaignRow.currentIterationId]
+  );
+  const iterationRow = iteration.rows[0];
+  if (!iterationRow) {
+    const started = await startCampaignIteration(client, campaignId);
+    await updateAutonomousCheckpoint(client, campaignId, {
+      action: "recovered_missing_iteration",
+      nextActionSeconds,
+      state: { iterationId: started.iterationId, iterationNumber: started.iterationNumber }
+    });
+    return { campaignId, action: "recovered_missing_iteration", nextActionSeconds };
+  }
+
+  if (activeIterationStatuses.includes(iterationRow.status)) {
+    const summary = await evaluateCurrentIteration(client, campaignId);
+    const iterationStatus = String(summary.iterationStatus ?? "processing");
+    const shouldAcceptEvidence = campaignRow.autoAcceptFindings && ["failed", "blocked"].includes(iterationStatus);
+    const autoAccepted = shouldAcceptEvidence
+      ? await autoAcceptEligibleCampaignEvidence(client, campaignId)
+      : undefined;
+    await updateAutonomousCheckpoint(client, campaignId, {
+      action: `evaluated_${iterationStatus}`,
+      nextActionSeconds,
+      state: { summary, autoAccepted }
+    });
+    const result: AutonomousCampaignAdvanceResult = {
+      campaignId,
+      action: `evaluated_${iterationStatus}`,
+      summary,
+      nextActionSeconds
+    };
+    if (autoAccepted) {
+      result.autoAccepted = autoAccepted;
+    }
+    return result;
+  }
+
+  if (iterationRow.status === "passed") {
+    await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
+    return { campaignId, action: "passed" };
+  }
+
+  if (["failed", "blocked"].includes(iterationRow.status)) {
+    const autoAccepted = campaignRow.autoAcceptFindings
+      ? await autoAcceptEligibleCampaignEvidence(client, campaignId)
+      : undefined;
+    const count = await iterationCount(client, campaignId);
+    if (count >= Number(campaignRow.maxIterations)) {
+      const quotaError = "Campaign reached maxIterations quota.";
+      await client.query(
+        `
+          UPDATE training_campaigns
+          SET status = 'blocked',
+              auto_run_enabled = false,
+              autonomous_error = $2,
+              updated_at = now()
+          WHERE id = $1
+        `,
+        [campaignId, quotaError]
+      );
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: "quota_exhausted",
+        error: quotaError,
+        state: { iterationCount: count, maxIterations: campaignRow.maxIterations, autoAccepted }
+      });
+      const result: AutonomousCampaignAdvanceResult = { campaignId, action: "quota_exhausted", error: quotaError };
+      if (autoAccepted) {
+        result.autoAccepted = autoAccepted;
+      }
+      return result;
+    }
+
+    const started = await startCampaignIteration(client, campaignId);
+    await updateAutonomousCheckpoint(client, campaignId, {
+      action: "queued_next_iteration",
+      nextActionSeconds,
+      state: {
+        previousIterationId: iterationRow.id,
+        previousIterationStatus: iterationRow.status,
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        autoAccepted
+      }
+    });
+    const result: AutonomousCampaignAdvanceResult = {
+      campaignId,
+      action: "queued_next_iteration",
+      summary: {
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        documentCount: started.documentCount,
+        queuedRuns: started.queuedRuns,
+        reusedActiveRuns: started.reusedActiveRuns
+      },
+      nextActionSeconds
+    };
+    if (autoAccepted) {
+      result.autoAccepted = autoAccepted;
+    }
+    return result;
+  }
+
+  await updateAutonomousCheckpoint(client, campaignId, {
+    action: "unknown_iteration_state",
+    nextActionSeconds,
+    error: `Current iteration is ${iterationRow.status}.`
+  });
+  return {
+    campaignId,
+    action: "unknown_iteration_state",
+    nextActionSeconds,
+    error: `Current iteration is ${iterationRow.status}.`
+  };
+}
+
+export async function advanceAutonomousCampaignsOnce(limit = 5): Promise<AutonomousCampaignAdvanceResult[]> {
+  const safeLimit = Math.max(1, Math.min(25, Math.trunc(limit)));
+  const claimClient = await pool.connect();
+  let campaignIds: string[] = [];
+  try {
+    await claimClient.query("BEGIN");
+    const due = await claimClient.query<{ id: string }>(
+      `
+        WITH due AS (
+          SELECT id
+          FROM training_campaigns
+          WHERE auto_run_enabled = true
+            AND status NOT IN ('passed', 'cancelled')
+            AND next_action_at <= now()
+          ORDER BY next_action_at ASC, updated_at ASC
+          LIMIT $1
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE training_campaigns c
+        SET last_autonomous_run_at = now(),
+            next_action_at = now() + (c.poll_interval_seconds * interval '1 second'),
+            autonomous_error = NULL,
+            updated_at = now()
+        FROM due
+        WHERE c.id = due.id
+        RETURNING c.id::text AS id
+      `,
+      [safeLimit]
+    );
+    campaignIds = due.rows.map((row) => row.id);
+    await claimClient.query("COMMIT");
+  } catch (error) {
+    await claimClient.query("ROLLBACK");
+    throw error;
+  } finally {
+    claimClient.release();
+  }
+
+  const results: AutonomousCampaignAdvanceResult[] = [];
+  for (const campaignId of campaignIds) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await advanceAutonomousCampaign(client, campaignId);
+      await client.query("COMMIT");
+      results.push(result);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      const message = errorMessage(error);
+      await pool.query(
+        `
+          UPDATE training_campaigns
+          SET autonomous_error = $2,
+              next_action_at = now() + (GREATEST(poll_interval_seconds, 60) * interval '1 second'),
+              updated_at = now()
+          WHERE id = $1
+        `,
+        [campaignId, message]
+      );
+      results.push({ campaignId, action: "error", error: message });
+    } finally {
+      client.release();
+    }
+  }
+
+  return results;
+}
+
 export async function registerTrainingCampaignRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/training-campaigns", async () => {
     const result = await pool.query(
@@ -561,6 +1181,13 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
           c.max_iterations AS "maxIterations",
           c.acceptance_criteria_json AS "acceptanceCriteria",
           c.current_iteration_id::text AS "currentIterationId",
+          c.auto_run_enabled AS "autoRunEnabled",
+          c.auto_accept_findings AS "autoAcceptFindings",
+          c.poll_interval_seconds AS "pollIntervalSeconds",
+          c.next_action_at AS "nextActionAt",
+          c.last_autonomous_run_at AS "lastAutonomousRunAt",
+          c.autonomous_error AS "autonomousError",
+          c.autonomous_state_json AS "autonomousState",
           c.created_at AS "createdAt",
           c.updated_at AS "updatedAt",
           COUNT(cd.source_document_id)::int AS "documentCount"
@@ -592,11 +1219,26 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
 
       const campaign = await client.query(
         `
-          INSERT INTO training_campaigns (name, max_iterations, acceptance_criteria_json)
-          VALUES ($1, $2, $3::jsonb)
+          INSERT INTO training_campaigns (
+            name,
+            max_iterations,
+            acceptance_criteria_json,
+            auto_run_enabled,
+            auto_accept_findings,
+            poll_interval_seconds,
+            next_action_at
+          )
+          VALUES ($1, $2, $3::jsonb, $4, $5, $6, now())
           RETURNING id::text
         `,
-        [body.name, body.maxIterations, JSON.stringify(criteria)]
+        [
+          body.name,
+          body.maxIterations,
+          JSON.stringify(criteria),
+          body.autoRunEnabled,
+          body.autoAcceptFindings,
+          body.pollIntervalSeconds
+        ]
       );
       const campaignId = String(campaign.rows[0]?.id);
       for (const sourceDocumentId of body.sourceDocumentIds) {
@@ -616,12 +1258,47 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
     }
   });
 
-  app.get("/api/training-campaigns/:id", async (request, reply) => {
+  app.post("/api/training-campaigns/advance-autonomous", async (request) => {
+    const body = AdvanceAutonomousBodySchema.parse(request.body ?? {});
+    const results = await advanceAutonomousCampaignsOnce(body.limit);
+    return { results };
+  });
+
+  app.post("/api/training-campaigns/:id/autonomy", async (request, reply) => {
     const params = ParamsSchema.parse(request.params);
-    const detail = await loadCampaignDetails(pool, params.id);
-    if (!detail) {
+    const body = UpdateAutonomyBodySchema.parse(request.body);
+    const updates: string[] = [];
+    const values: unknown[] = [];
+    if (body.autoRunEnabled !== undefined) {
+      values.push(body.autoRunEnabled);
+      updates.push(`auto_run_enabled = $${values.length}`);
+    }
+    if (body.autoAcceptFindings !== undefined) {
+      values.push(body.autoAcceptFindings);
+      updates.push(`auto_accept_findings = $${values.length}`);
+    }
+    if (body.pollIntervalSeconds !== undefined) {
+      values.push(body.pollIntervalSeconds);
+      updates.push(`poll_interval_seconds = $${values.length}`);
+    }
+    if (!updates.length) {
+      return reply.code(400).send({ error: "Expected at least one autonomy setting." });
+    }
+    updates.push("next_action_at = now()", "autonomous_error = NULL", "updated_at = now()");
+    values.push(params.id);
+    const result = await pool.query(
+      `
+        UPDATE training_campaigns
+        SET ${updates.join(", ")}
+        WHERE id = $${values.length}
+        RETURNING id::text
+      `,
+      values
+    );
+    if (!result.rowCount) {
       return reply.code(404).send({ error: "Training campaign not found." });
     }
+    const detail = await loadCampaignDetails(pool, params.id);
     return { campaign: detail };
   });
 
@@ -630,108 +1307,27 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const campaign = await client.query(
-        `
-          SELECT id::text, status, max_iterations AS "maxIterations"
-          FROM training_campaigns
-          WHERE id = $1
-          FOR UPDATE
-        `,
-        [params.id]
-      );
-      const campaignRow = campaign.rows[0];
-      if (!campaignRow) {
-        await client.query("ROLLBACK");
-        return reply.code(404).send({ error: "Training campaign not found." });
-      }
-      const active = await client.query(
-        `
-          SELECT id::text, status
-          FROM training_campaign_iterations
-          WHERE campaign_id = $1 AND status IN ('queued', 'processing')
-          ORDER BY iteration_number DESC
-          LIMIT 1
-        `,
-        [params.id]
-      );
-      if (active.rowCount) {
-        await client.query("ROLLBACK");
-        return reply.code(409).send({ error: "Campaign already has an active iteration.", iteration: active.rows[0] });
-      }
-      const iterationCount = await client.query(
-        "SELECT COUNT(*)::int AS count FROM training_campaign_iterations WHERE campaign_id = $1",
-        [params.id]
-      );
-      const nextIteration = Number(iterationCount.rows[0]?.count ?? 0) + 1;
-      if (nextIteration > Number(campaignRow.maxIterations)) {
-        await client.query("ROLLBACK");
-        return reply.code(409).send({ error: "Campaign has reached maxIterations." });
-      }
-
-      const iteration = await client.query(
-        `
-          INSERT INTO training_campaign_iterations (campaign_id, iteration_number, status)
-          VALUES ($1, $2, 'queued')
-          RETURNING id::text
-        `,
-        [params.id, nextIteration]
-      );
-      const iterationId = String(iteration.rows[0]?.id);
-      const runtimeSettings = await loadRuntimeSettings(client);
-      const docs = await client.query(
-        "SELECT source_document_id::text AS id FROM training_campaign_documents WHERE campaign_id = $1 ORDER BY created_at ASC",
-        [params.id]
-      );
-
-      for (const doc of docs.rows) {
-        const documentId = String(doc.id);
-        const activeRun = await client.query(
-          `
-            SELECT id::text, status
-            FROM ingestion_runs
-            WHERE source_document_id = $1
-              AND status IN ('queued', 'processing')
-            ORDER BY created_at DESC
-            LIMIT 1
-          `,
-          [documentId]
-        );
-        const run = activeRun.rows[0] ?? await queueIngestionRun(client, documentId, runtimeSettings.llm.provider);
-        const status = String(run.status) === "processing" ? "processing" : "queued";
-        await client.query("UPDATE source_documents SET status = $2, updated_at = now() WHERE id = $1", [documentId, status]);
-        await client.query(
-          `
-            UPDATE training_campaign_documents
-            SET status = $3,
-                latest_ingestion_run_id = $4,
-                updated_at = now()
-            WHERE campaign_id = $1 AND source_document_id = $2
-          `,
-          [params.id, documentId, status, run.id]
-        );
-        await upsertMetric(client, params.id, iterationId, documentId, String(run.id), status, {
-          passed: false,
-          blockers: [`ingestion run ${status}`]
-        });
-      }
-
-      await client.query(
-        `
-          UPDATE training_campaigns
-          SET status = 'running', current_iteration_id = $2, updated_at = now()
-          WHERE id = $1
-        `,
-        [params.id, iterationId]
-      );
-      const detail = await loadCampaignDetails(client, params.id);
+      const result = await startCampaignIteration(client, params.id);
       await client.query("COMMIT");
-      return reply.code(201).send({ campaign: detail });
+      return reply.code(201).send({ campaign: result.campaign });
     } catch (error) {
       await client.query("ROLLBACK");
+      if (error instanceof CampaignActionError) {
+        return reply.code(campaignActionStatusCode(error)).send({ error: error.message, ...error.details });
+      }
       throw error;
     } finally {
       client.release();
     }
+  });
+
+  app.get("/api/training-campaigns/:id", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const detail = await loadCampaignDetails(pool, params.id);
+    if (!detail) {
+      return reply.code(404).send({ error: "Training campaign not found." });
+    }
+    return { campaign: detail };
   });
 
   app.post("/api/training-campaigns/:id/evaluate", async (request, reply) => {

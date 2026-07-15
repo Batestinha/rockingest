@@ -12,7 +12,7 @@ import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 import { registerTailscaleRoutes } from "./routes/tailscale.js";
-import { registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
+import { advanceAutonomousCampaignsOnce, registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
 
 const app = Fastify({
   logger: true
@@ -39,6 +39,57 @@ await registerRuntimeSettingsRoutes(app);
 await registerLlmUsageRoutes(app);
 await registerTailscaleRoutes(app);
 await registerTrainingCampaignRoutes(app);
+
+function envBoolean(value: string | undefined): boolean {
+  return ["1", "true", "yes", "on"].includes(String(value ?? "").toLowerCase());
+}
+
+function positiveIntegerEnv(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
+}
+
+let trainingCampaignAutonomyTimer: ReturnType<typeof setInterval> | undefined;
+let trainingCampaignAutonomyStartupTimer: ReturnType<typeof setTimeout> | undefined;
+let trainingCampaignAutonomyRunning = false;
+
+async function runTrainingCampaignAutonomy(): Promise<void> {
+  if (trainingCampaignAutonomyRunning) {
+    return;
+  }
+  trainingCampaignAutonomyRunning = true;
+  try {
+    const results = await advanceAutonomousCampaignsOnce();
+    if (results.length) {
+      app.log.info({ results }, "advanced autonomous training campaigns");
+    }
+  } catch (error) {
+    app.log.error({ err: error }, "autonomous training campaign advancement failed");
+  } finally {
+    trainingCampaignAutonomyRunning = false;
+  }
+}
+
+if (!envBoolean(process.env.TRAINING_CAMPAIGN_AUTONOMY_DISABLED)) {
+  const intervalMs = positiveIntegerEnv(process.env.TRAINING_CAMPAIGN_AUTONOMY_INTERVAL_SECONDS, 30) * 1000;
+  trainingCampaignAutonomyTimer = setInterval(() => {
+    void runTrainingCampaignAutonomy();
+  }, intervalMs);
+  trainingCampaignAutonomyTimer.unref?.();
+  trainingCampaignAutonomyStartupTimer = setTimeout(() => {
+    void runTrainingCampaignAutonomy();
+  }, 1000);
+  trainingCampaignAutonomyStartupTimer.unref?.();
+}
+
+app.addHook("onClose", async () => {
+  if (trainingCampaignAutonomyTimer) {
+    clearInterval(trainingCampaignAutonomyTimer);
+  }
+  if (trainingCampaignAutonomyStartupTimer) {
+    clearTimeout(trainingCampaignAutonomyStartupTimer);
+  }
+});
 
 const shutdown = async () => {
   await app.close();

@@ -6,6 +6,8 @@ process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide
 const {
   defaultAcceptanceCriteria,
   evaluateDocumentAcceptance,
+  isAutonomousFeedbackEligible,
+  isAutonomousFindingEligible,
   normalizeAcceptanceCriteria
 } = await import("./trainingCampaigns.js");
 
@@ -69,4 +71,29 @@ test("passes a clean reviewed document", () => {
   assert.equal(result.passed, true);
   assert.deepEqual(result.blockers, []);
   assert.equal(result.duplicateCandidateRate, 0.025);
+});
+
+test("only auto-accepts route parser findings for autonomous training evidence", () => {
+  assert.equal(isAutonomousFindingEligible({ findingType: "missing_candidate", entityType: "sport_route" }), true);
+  assert.equal(isAutonomousFindingEligible({ findingType: "normalization_error", entityType: "pitch" }), true);
+  assert.equal(isAutonomousFindingEligible({ findingType: "missing_candidate", entityType: "access_note" }), false);
+  assert.equal(isAutonomousFindingEligible({ findingType: "context_gap", entityType: "sport_route" }), false);
+  assert.equal(
+    isAutonomousFindingEligible({
+      findingType: "wrong_candidate",
+      entityType: "sport_route",
+      reason: "mentions a private access restriction"
+    }),
+    false
+  );
+});
+
+test("only auto-marks parser feedback useful when it stays outside access and hazard notes", () => {
+  assert.equal(isAutonomousFeedbackEligible({ component: "route_parser", problem: "missed grade", suggestedRule: "parse route rows" }), true);
+  assert.equal(isAutonomousFeedbackEligible({ component: "normalizer", problem: "grade typo", suggestedRule: "normalize French grades" }), true);
+  assert.equal(isAutonomousFeedbackEligible({ component: "note_parser", problem: "missed access note", suggestedRule: "capture access" }), false);
+  assert.equal(
+    isAutonomousFeedbackEligible({ component: "route_parser", problem: "closed sector", suggestedRule: "track closure warning" }),
+    false
+  );
 });

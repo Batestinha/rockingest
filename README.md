@@ -74,16 +74,20 @@ Runtime review settings are DB-backed:
 
 Document convergence campaigns make parser improvement explicit. A campaign selects one or more source documents, queues fresh ingestion runs, evaluates the latest runs against structured acceptance criteria, and records blockers until the documents pass or the campaign reaches its iteration limit.
 
-The first milestone is intentionally manual:
+Campaigns can be run manually or left autonomous:
 
 - `POST /api/documents/:id/reingest` queues a fresh run for an existing source document.
 - `POST /api/training-campaigns` creates a campaign over selected document IDs.
 - `POST /api/training-campaigns/:id/run-iteration` queues a fresh run for each campaign document.
 - `POST /api/training-campaigns/:id/evaluate` scores the current iteration and refreshes parser-gap clusters when it fails.
+- `POST /api/training-campaigns/:id/autonomy` toggles autonomous execution for a campaign with `autoRunEnabled`, `autoAcceptFindings`, and `pollIntervalSeconds`.
+- `POST /api/training-campaigns/advance-autonomous` advances due autonomous campaigns once for operations and smoke tests.
+
+The API process also advances due autonomous campaigns on a background interval. It is enabled by default, can be disabled with `TRAINING_CAMPAIGN_AUTONOMY_DISABLED=1`, and uses `TRAINING_CAMPAIGN_AUTONOMY_INTERVAL_SECONDS` for the process-level scheduler interval. Each campaign still controls its own `pollIntervalSeconds` and `maxIterations` quota.
 
 Default acceptance fails closed: every page must have a successful LLM runtime review, high-severity findings must be zero, medium critical findings such as missing candidates or wrong grades must be zero, duplicate rate must stay below the threshold, and detected route-table pages must have route candidates.
 
-This loop does not train the LLM. It turns repeated document failures into parser-gap evidence, fixtures, and deterministic parser patches.
+This loop does not train the LLM. It turns repeated document failures into parser-gap evidence, fixtures, and deterministic parser patches. When `autoAcceptFindings` is enabled, autonomous evidence acceptance is limited to route-parser and normalizer evidence from current campaign runs. Access notes, hazards, closures, and other safety-sensitive notes remain manual review surfaces.
 
 ## Autonomous Flight
 
@@ -96,6 +100,8 @@ The parser self-improvement loop can run without per-run operator clicks while p
 - `autoPatch.autoApproveLowRisk`
 
 In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, synthesizes a narrowly scoped parser patch, runs verification, opens a PR, and auto-merges only low-risk verified patches when all gates pass. `autoPatch.maxRunsPerDay` and `autoPatch.allowedRiskLevel` remain the throttle and risk ceiling. Human intervention stays available through cancellation, rollback, and manual auto-merge approval actions.
+
+For end-to-end autonomous parser improvement, enable a convergence campaign with `autoRunEnabled=true` and `autoAcceptFindings=true`, keep the API, ingestion worker, auto-patch worker, and deployer running, and set the runtime quotas to the intended ceiling. The campaign scheduler keeps queuing and evaluating fresh ingestion iterations until acceptance passes or `maxIterations` is exhausted. The LLM runtime reviewer decides whether an iteration meets the configured acceptance criteria; the auto-patch worker remains bounded by the configured patch provider, risk level, and daily run quota.
 
 After a low-risk patch merges, the auto-patch worker queues a deployment in `auto_patch_runs`. Run `ops/auto-patch/deployer.py --once` from a trusted host environment, or install the timer units in `ops/auto-patch/systemd`, to fast-forward the base branch and rebuild the allowlisted Compose services. The deployer rebuilds `worker auto_patch` by default; override the rollout target with `AUTO_PATCH_DEPLOY_SERVICES`.
 
