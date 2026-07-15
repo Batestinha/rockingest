@@ -307,7 +307,7 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
     if ROUTE_TABLE_LINE_RE.search(cleaned):
         return None
     if re.search(
-        r"\b(?:quem\s+somos|escalador(?:a)?\s+desde|licenciad[oa]|sele[cç][aã]o\s+nacional|competiu|campe[aã]|instagram|youtube)\b",
+        r"\b(?:quem\s+somos|escalador(?:a)?\s+desde\s*\d*|licenciad[oa]|sele[cç][aã]o\s+nacional|competiu|campe[aã]|instagram|youtube)\b",
         lowered,
         re.IGNORECASE,
     ):
@@ -390,6 +390,16 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
             continue
 
         route = extract_route_candidate(job, page, line, boulder_context=boulder_context)
+        if (
+            route
+            and route["entity_type"] in {"sport_route", "boulder_problem", "multipitch_route"}
+            and "sourceLabel" not in route.get("raw_payload", {})
+            and index + 1 < len(lines)
+            and re.fullmatch(r"\d{1,3}", lines[index + 1])
+        ):
+            relabeled_route = extract_route_candidate(job, page, f"{lines[index + 1]} {line}", boulder_context=boulder_context)
+            if relabeled_route:
+                route = relabeled_route
         if route:
             candidates[route["dedupe_key"]] = route
             continue

@@ -178,6 +178,17 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "****")
         self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "7")
 
+    def test_recovers_source_label_from_following_ocr_line(self) -> None:
+        candidates = extract_candidates(
+            self.job,
+            self.page("Bloco Preto\nHipertensao CS 7b+ **** CS na pinca\n12\ntravessia para a direita."),
+        )
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        self.assertEqual(len(boulders), 1)
+        self.assertEqual(boulders[0]["display_name"], "Hipertensao")
+        self.assertEqual(boulders[0]["raw_payload"]["sourceLabel"]["value"], "12")
+
     def test_preserves_project_status_without_normalizing_it_as_grade(self) -> None:
         candidates = extract_candidates(self.job, self.page("SECTOR 1: BIKINI\n14 Projecto Duro CS Proj. ****"))
         boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
@@ -206,7 +217,7 @@ class CandidateExtractionTest(unittest.TestCase):
     def test_rejects_author_biographies_as_approach_notes(self) -> None:
         text = "\n".join(
             [
-                "Jose Carlos Sousa - Escalador desde 1982, frequentou a Escola de Alta Montanha de Benasque.",
+                "Jose Carlos Sousa - Escalador desde1982, frequentou a Escola de Alta Montanha de Benasque.",
                 "Ana Marisa Correia - Escaladora desde 1998, Licenciada em Ensino Basico e Educacao Fisica.",
             ]
         )
