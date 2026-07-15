@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 from climbing_ingest_worker.auto_patch import (
     AutoPatchConfig,
     AutoPatchRuntimeSettings,
+    FileReplacement,
     PatchRun,
+    apply_file_replacements,
     build_patch_prompt,
     candidate_expectation,
     enforce_parser_version_bump,
@@ -18,6 +20,7 @@ from climbing_ingest_worker.auto_patch import (
     git_status_path,
     is_runtime_worktree_path,
     normalize_patch_diff,
+    parse_file_replacements,
     retryable_patch_synthesis_error,
     risk_level_for_parser_gap,
     shadow_report,
@@ -156,6 +159,41 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
     def test_only_patch_format_errors_are_retryable(self) -> None:
         self.assertTrue(retryable_patch_synthesis_error("Patch synthesis did not return a unified git diff."))
         self.assertFalse(retryable_patch_synthesis_error("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured."))
+
+    def test_parse_file_replacements_extracts_fenced_json(self) -> None:
+        replacements = parse_file_replacements(
+            """```json
+{"files":[{"path":"workers/ingestion/tests/test_candidates.py","content":"print('ok')\\n"}]}
+```"""
+        )
+
+        self.assertEqual(
+            replacements,
+            [FileReplacement(path="workers/ingestion/tests/test_candidates.py", content="print('ok')\n")],
+        )
+
+    def test_apply_file_replacements_rejects_disallowed_paths(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            with self.assertRaisesRegex(RuntimeError, "disallowed path"):
+                apply_file_replacements(
+                    Path(temp_dir),
+                    [FileReplacement(path="package.json", content="{}")],
+                )
+
+    def test_apply_file_replacements_writes_allowed_file(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            apply_file_replacements(
+                root,
+                [
+                    FileReplacement(
+                        path="workers/ingestion/tests/test_candidates.py",
+                        content="print('ok')\n",
+                    )
+                ],
+            )
+
+            self.assertEqual((root / "workers/ingestion/tests/test_candidates.py").read_text(encoding="utf-8"), "print('ok')\n")
 
     def test_local_merge_requires_all_safety_gates(self) -> None:
         settings = AutoPatchRuntimeSettings(

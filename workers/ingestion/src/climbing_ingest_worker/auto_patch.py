@@ -83,6 +83,12 @@ class PatchRun:
     summary: str
 
 
+@dataclass(frozen=True)
+class FileReplacement:
+    path: str
+    content: str
+
+
 def _env_bool(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)
     if value is None:
@@ -1016,6 +1022,52 @@ def build_patch_prompt(
     return "\n\n".join(sections)
 
 
+def build_file_replacement_prompt(
+    run: PatchRun,
+    fixture_paths: list[Path],
+    worktree: Path,
+    baseline_report: dict[str, Any],
+    *,
+    prior_patch_failure: str,
+) -> str:
+    fixture_texts = []
+    for path in fixture_paths[:6]:
+        fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
+    candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py")
+    parser_version_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/parser_version.py", max_chars=4000)
+    tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
+    return "\n\n".join(
+        [
+            "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
+            "Return strict JSON only. Do not include markdown fences or explanation.",
+            'JSON schema: {"files":[{"path":"relative/path.py","content":"full file content"}]}',
+            "Include only files that need to change. The content must be the complete replacement content for each file.",
+            "Allowed replacement files:",
+            "- workers/ingestion/src/climbing_ingest_worker/candidates.py",
+            "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
+            "- workers/ingestion/tests/test_candidates.py",
+            "If candidates.py changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
+            "Do not touch DB schema, runtime settings, canonical promotion, dependencies, generated fixtures, or unrelated files.",
+            f"Parser gap component: {run.component}",
+            f"Parser gap key: {run.gap_key}",
+            f"Parser gap summary: {run.summary}",
+            f"Risk level: {run.risk_level}",
+            "Prior unified-diff attempts failed:",
+            prior_patch_failure[:6000],
+            "Baseline eval report:",
+            json.dumps(baseline_report, indent=2)[:12000],
+            "Generated fixtures:",
+            "\n\n--- fixture ---\n\n".join(fixture_texts),
+            "Current parser_version.py:",
+            parser_version_py,
+            "Current candidates.py:",
+            candidates_py,
+            "Current test_candidates.py:",
+            tests_py,
+        ]
+    )
+
+
 def extract_response_text(response: dict[str, Any]) -> str:
     texts: list[str] = []
     output = response.get("output")
@@ -1050,6 +1102,34 @@ def normalize_patch_diff(text: str) -> str:
 
 def retryable_patch_synthesis_error(message: str) -> bool:
     return "did not return a unified git diff" in message
+
+
+def extract_json_object_text(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", stripped)
+        stripped = re.sub(r"\s*```$", "", stripped).strip()
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start < 0 or end < start:
+        raise RuntimeError("Patch synthesis fallback did not return a JSON object.")
+    return stripped[start : end + 1]
+
+
+def parse_file_replacements(text: str) -> list[FileReplacement]:
+    try:
+        payload = json.loads(extract_json_object_text(text))
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"Patch synthesis fallback returned invalid JSON: {error}") from error
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, list) or not files:
+        raise RuntimeError("Patch synthesis fallback returned no file replacements.")
+    replacements: list[FileReplacement] = []
+    for item in files:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not isinstance(item.get("content"), str):
+            raise RuntimeError("Patch synthesis fallback returned an invalid file replacement.")
+        replacements.append(FileReplacement(path=item["path"], content=item["content"]))
+    return replacements
 
 
 def synthesize_patch(
@@ -1122,6 +1202,73 @@ def synthesize_patch(
     return diff
 
 
+def synthesize_file_replacements(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    run: PatchRun,
+    fixture_paths: list[Path],
+    worktree: Path,
+    baseline_report: dict[str, Any],
+    *,
+    prior_patch_failure: str,
+) -> list[FileReplacement]:
+    if settings.provider != "openai":
+        raise RuntimeError(f"Unsupported autoPatch.provider={settings.provider!r}.")
+    api_key, model = load_openai_settings(config, settings)
+    if not api_key:
+        raise RuntimeError("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured.")
+
+    body = {
+        "model": model,
+        "input": [
+            {
+                "role": "developer",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": "You produce strict JSON full-file replacements for minimal deterministic parser fixes.",
+                    }
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": build_file_replacement_prompt(
+                            run,
+                            fixture_paths,
+                            worktree,
+                            baseline_report,
+                            prior_patch_failure=prior_patch_failure,
+                        ),
+                    }
+                ],
+            },
+        ],
+        "store": False,
+    }
+    request = Request(
+        "https://api.openai.com/v1/responses",
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=180) as response:
+            parsed = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"OpenAI patch synthesis fallback failed: {error.code} {error.reason}: {detail}") from error
+    except URLError as error:
+        raise RuntimeError(f"OpenAI patch synthesis fallback unavailable: {error.reason}") from error
+
+    return parse_file_replacements(extract_response_text(parsed))
+
+
 def apply_patch_diff(worktree: Path, diff: str) -> None:
     patch_path = worktree / ".auto-patch.diff"
     patch_path.write_text(diff, encoding="utf-8")
@@ -1142,6 +1289,21 @@ def git_apply_check_args(patch_path: Path) -> list[str]:
 
 def git_apply_args(patch_path: Path) -> list[str]:
     return ["git", "apply", "--recount", "--whitespace=fix", str(patch_path)]
+
+
+def validate_replacement_path(path: str) -> None:
+    parts = Path(path).parts
+    if Path(path).is_absolute() or ".." in parts or path not in LOW_RISK_ALLOWED_PATHS:
+        raise RuntimeError(f"Patch synthesis fallback touched disallowed path: {path}")
+
+
+def apply_file_replacements(worktree: Path, replacements: list[FileReplacement]) -> None:
+    for replacement in replacements:
+        validate_replacement_path(replacement.path)
+    for replacement in replacements:
+        target = worktree / replacement.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(replacement.content, encoding="utf-8")
 
 
 def synthesize_and_apply_patch(
@@ -1190,9 +1352,17 @@ def synthesize_and_apply_patch(
                     diff[:3000],
                 ]
             )
-    raise RuntimeError(
-        f"Generated patch did not apply after {PATCH_SYNTHESIS_MAX_ATTEMPTS} attempts. Last error: {last_error}"
+    replacements = synthesize_file_replacements(
+        config,
+        settings,
+        run,
+        fixture_paths,
+        worktree,
+        baseline_report,
+        prior_patch_failure=prior_patch_failure or str(last_error or "Generated diff attempts failed."),
     )
+    apply_file_replacements(worktree, replacements)
+    return "file replacements"
 
 
 def commit_verified_changes(config: AutoPatchConfig, run: PatchRun, worktree: Path, files: list[str]) -> str:
