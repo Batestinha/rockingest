@@ -1002,6 +1002,24 @@ def extract_response_text(response: dict[str, Any]) -> str:
     return "\n".join(texts).strip()
 
 
+def normalize_patch_diff(text: str) -> str:
+    diff_start = text.find("diff --git ")
+    if diff_start >= 0:
+        text = text[diff_start:]
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", stripped)
+        stripped = re.sub(r"\s*```$", "", stripped).strip()
+    fence_start = stripped.find("\n```")
+    if fence_start >= 0:
+        stripped = stripped[:fence_start].rstrip()
+    return stripped
+
+
+def retryable_patch_synthesis_error(message: str) -> bool:
+    return "did not return a unified git diff" in message
+
+
 def synthesize_patch(
     config: AutoPatchConfig,
     settings: AutoPatchRuntimeSettings,
@@ -1066,7 +1084,7 @@ def synthesize_patch(
     except URLError as error:
         raise RuntimeError(f"OpenAI patch synthesis unavailable: {error.reason}") from error
 
-    diff = extract_response_text(parsed)
+    diff = normalize_patch_diff(extract_response_text(parsed))
     if not diff.startswith("diff --git "):
         raise RuntimeError("Patch synthesis did not return a unified git diff.")
     return diff
@@ -1097,15 +1115,28 @@ def synthesize_and_apply_patch(
     prior_patch_failure: str | None = None
     last_error: str | None = None
     for attempt in range(1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
-        diff = synthesize_patch(
-            config,
-            settings,
-            run,
-            fixture_paths,
-            worktree,
-            baseline_report,
-            prior_patch_failure=prior_patch_failure,
-        )
+        try:
+            diff = synthesize_patch(
+                config,
+                settings,
+                run,
+                fixture_paths,
+                worktree,
+                baseline_report,
+                prior_patch_failure=prior_patch_failure,
+            )
+        except RuntimeError as error:
+            last_error = str(error)
+            if not retryable_patch_synthesis_error(last_error):
+                raise
+            prior_patch_failure = "\n\n".join(
+                [
+                    f"Attempt {attempt} failed with:",
+                    last_error[:3000],
+                    "The response did not contain a valid unified diff beginning with 'diff --git '.",
+                ]
+            )
+            continue
         try:
             apply_patch_diff(worktree, diff)
             return diff

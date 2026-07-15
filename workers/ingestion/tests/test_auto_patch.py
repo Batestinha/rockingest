@@ -15,6 +15,8 @@ from climbing_ingest_worker.auto_patch import (
     git_safe_directory_args,
     git_status_path,
     is_runtime_worktree_path,
+    normalize_patch_diff,
+    retryable_patch_synthesis_error,
     risk_level_for_parser_gap,
     shadow_report,
     should_queue_local_merge,
@@ -105,6 +107,26 @@ class AutoPatchFixtureTest(unittest.TestCase):
         self.assertTrue(is_runtime_worktree_path("node_modules"))
         self.assertTrue(is_runtime_worktree_path("node_modules/.bin/tsx"))
         self.assertFalse(is_runtime_worktree_path("workers/ingestion/evals/generated/example.json"))
+
+    def test_normalize_patch_diff_extracts_diff_from_markdown_response(self) -> None:
+        response = """Here is the patch:
+
+```diff
+diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
+--- a/workers/ingestion/tests/test_candidates.py
++++ b/workers/ingestion/tests/test_candidates.py
+@@ -1 +1 @@
+-old
++new
+```
+"""
+
+        self.assertTrue(normalize_patch_diff(response).startswith("diff --git "))
+        self.assertNotIn("```", normalize_patch_diff(response))
+
+    def test_only_patch_format_errors_are_retryable(self) -> None:
+        self.assertTrue(retryable_patch_synthesis_error("Patch synthesis did not return a unified git diff."))
+        self.assertFalse(retryable_patch_synthesis_error("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured."))
 
     def test_local_merge_requires_all_safety_gates(self) -> None:
         settings = AutoPatchRuntimeSettings(
