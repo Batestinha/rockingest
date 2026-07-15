@@ -189,6 +189,10 @@ export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
   };
 }
 
+export function jsonbParameter(value: unknown): string | null {
+  return value === undefined || value === null ? null : JSON.stringify(value);
+}
+
 export function evaluateClusterEligibility(input: {
   component: string;
   acceptedCount: number;
@@ -333,7 +337,7 @@ async function upsertEvidence(client: Queryable, evidence: ParserGapEvidence): P
         created_at,
         updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19, $20)
       ON CONFLICT (source_kind, source_id, parser_version) DO UPDATE
       SET
         cluster_id = EXCLUDED.cluster_id,
@@ -367,8 +371,8 @@ async function upsertEvidence(client: Queryable, evidence: ParserGapEvidence): P
       evidence.evidenceText ?? null,
       evidence.problem ?? null,
       evidence.suggestedRule ?? null,
-      evidence.currentValue ?? null,
-      evidence.suggestedValue ?? null,
+      jsonbParameter(evidence.currentValue),
+      jsonbParameter(evidence.suggestedValue),
       evidence.createdAt,
       evidence.updatedAt
     ]

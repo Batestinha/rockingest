@@ -482,7 +482,7 @@ async function collectCompletedRunMetrics(
   const reviews = await client.query(
     `
       SELECT
-        COUNT(DISTINCT source_page_id) FILTER (WHERE status = 'reviewed')::int AS "pagesReviewed",
+        COUNT(DISTINCT source_page_id) FILTER (WHERE status IN ('pending', 'reviewed'))::int AS "pagesReviewed",
         COUNT(*) FILTER (WHERE status = 'failed')::int AS "reviewFailures"
       FROM llm_runtime_reviews
       WHERE ingestion_run_id = $1

@@ -6,6 +6,7 @@ process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide
 const {
   buildParserGapEvidence,
   evaluateClusterEligibility,
+  jsonbParameter,
   normalizeGapText
 } = await import("./parserGaps.js");
 
@@ -68,4 +69,12 @@ test("uses stricter eligibility threshold for route parser clusters", () => {
     }).eligible,
     true
   );
+});
+
+test("serializes JSONB parameters including scalar strings", () => {
+  assert.equal(jsonbParameter(undefined), null);
+  assert.equal(jsonbParameter(null), null);
+  assert.equal(jsonbParameter("No status or suffix fields were recovered."), "\"No status or suffix fields were recovered.\"");
+  assert.equal(jsonbParameter(["Proj.", "Cs"]), "[\"Proj.\",\"Cs\"]");
+  assert.equal(jsonbParameter({ entityType: "sport_route" }), "{\"entityType\":\"sport_route\"}");
 });
