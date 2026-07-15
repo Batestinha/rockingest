@@ -634,6 +634,7 @@ def prepare_worktree_for_branch(
 ) -> tuple[Path, str]:
     ensure_git_safe_directory(config.repo_root)
     config.work_dir.mkdir(parents=True, exist_ok=True)
+    remove_existing_worktrees_for_branch(config.repo_root, branch_name)
     worktree = config.work_dir / worktree_id
     if worktree.exists():
         shutil.rmtree(worktree)
@@ -658,6 +659,37 @@ def prepare_worktree_for_branch(
     if db_run_id is not None:
         update_run(config, db_run_id, baseSha=base_sha)
     return worktree, base_sha
+
+
+def worktree_paths_for_branch_from_porcelain(output: str, branch_name: str) -> list[str]:
+    target = f"refs/heads/{branch_name}"
+    paths: list[str] = []
+    current_path: str | None = None
+    current_branch: str | None = None
+    for line in [*output.splitlines(), ""]:
+        if not line:
+            if current_path and current_branch == target:
+                paths.append(current_path)
+            current_path = None
+            current_branch = None
+            continue
+        if line.startswith("worktree "):
+            current_path = line.removeprefix("worktree ").strip()
+        elif line.startswith("branch "):
+            current_branch = line.removeprefix("branch ").strip()
+    return paths
+
+
+def remove_existing_worktrees_for_branch(repo: Path, branch_name: str) -> None:
+    list_result = run_command(["git", "worktree", "list", "--porcelain"], cwd=repo, timeout_seconds=60)
+    if not list_result["ok"]:
+        raise RuntimeError(list_result["stderr"] or list_result["stdout"] or "Could not list git worktrees.")
+    for path in worktree_paths_for_branch_from_porcelain(str(list_result["stdout"]), branch_name):
+        remove = run_command(["git", "worktree", "remove", "--force", path], cwd=repo, timeout_seconds=120)
+        if not remove["ok"]:
+            prune = run_command(["git", "worktree", "prune"], cwd=repo, timeout_seconds=120)
+            if not prune["ok"]:
+                raise RuntimeError(prune["stderr"] or prune["stdout"] or f"Could not prune stale worktree for {branch_name}.")
 
 
 def field_value(payload: dict[str, Any], key: str) -> Any:

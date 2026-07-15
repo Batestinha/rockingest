@@ -21,6 +21,7 @@ from climbing_ingest_worker.auto_patch import (
     shadow_report,
     should_queue_local_merge,
     slug,
+    worktree_paths_for_branch_from_porcelain,
 )
 
 
@@ -107,6 +108,27 @@ class AutoPatchFixtureTest(unittest.TestCase):
         self.assertTrue(is_runtime_worktree_path("node_modules"))
         self.assertTrue(is_runtime_worktree_path("node_modules/.bin/tsx"))
         self.assertFalse(is_runtime_worktree_path("workers/ingestion/evals/generated/example.json"))
+
+    def test_worktree_paths_for_branch_from_porcelain_filters_target_branch(self) -> None:
+        output = """
+worktree /repo
+HEAD abc
+branch refs/heads/main
+
+worktree /tmp/climbing-auto-patch/run-1
+HEAD def
+branch refs/heads/auto/parser-gap/c71a1cd5/route-parser
+prunable gitdir file points to non-existent location
+
+worktree /tmp/climbing-auto-patch/run-2
+HEAD ghi
+branch refs/heads/auto/parser-gap/other/route-parser
+"""
+
+        self.assertEqual(
+            worktree_paths_for_branch_from_porcelain(output, "auto/parser-gap/c71a1cd5/route-parser"),
+            ["/tmp/climbing-auto-patch/run-1"],
+        )
 
     def test_normalize_patch_diff_extracts_diff_from_markdown_response(self) -> None:
         response = """Here is the patch:
