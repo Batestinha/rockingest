@@ -117,6 +117,15 @@ The parser self-improvement loop can run without per-run operator clicks while p
 
 In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, synthesizes a narrowly scoped parser patch, and runs verification. With `autoPatch.openPr=true`, it opens a PR and auto-merges only low-risk verified patches when all gates pass. With `autoPatch.openPr=false` and `autoPatch.localMergeEnabled=true`, verified low-risk patches are handed to the trusted local deployer, which fast-forwards the configured local base branch and rebuilds the allowlisted services. `autoPatch.maxRunsPerDay` and `autoPatch.allowedRiskLevel` remain the throttle and risk ceiling. Human intervention stays available through cancellation, rollback, and manual auto-merge approval actions.
 
+Automation has a separate safety gate shared by the campaign scheduler, ingestion worker, and auto-patch worker:
+
+- `automation.safeModeEnabled`: pauses background autonomous work before it claims new work.
+- `automation.safeModeReason`: optional operator-visible reason for the pause.
+- `automation.maxHostLoad1m`: pauses autonomous work when one-minute host load is at or above this value. Set to `0` to disable the load gate.
+- `automation.minAvailableMemoryMb`: pauses autonomous work when available host memory is below this value. Set to `0` to disable the memory gate.
+
+The default pressure limits are `automation.maxHostLoad1m=6` and `automation.minAvailableMemoryMb=1024`. Manual review, inspection, settings changes, and explicit operator actions remain available while safe mode or host pressure gates are active.
+
 For end-to-end autonomous parser improvement, enable a convergence campaign with `autoRunEnabled=true` and `autoAcceptFindings=true`, keep the API, ingestion worker, auto-patch worker, and deployer running, and set the runtime quotas to the intended ceiling. The campaign scheduler keeps queuing and evaluating fresh ingestion iterations until acceptance passes or `maxIterations` is exhausted. The LLM runtime reviewer decides whether an iteration meets the configured acceptance criteria; the auto-patch worker remains bounded by the configured patch provider, risk level, and daily run quota.
 
 After a low-risk patch merges remotely, or after a low-risk local merge is queued, run `ops/auto-patch/deployer.py --once` from a trusted host environment, or install the timer units in `ops/auto-patch/systemd`, to fast-forward the base branch and rebuild the allowlisted Compose services. The deployer rebuilds `worker auto_patch` by default; override the rollout target with `AUTO_PATCH_DEPLOY_SERVICES`.
@@ -148,6 +157,8 @@ docker compose up --build
 ```
 
 Compose starts Postgres, API, web, worker, and the `console` proxy. The UI is available on `WEB_PORT` from `.env`, defaulting to <http://localhost:5174>. The API is still exposed directly on port 4100 for local tooling.
+
+The autonomous worker containers have conservative Compose caps by default: `WORKER_CPUS=1.0`, `WORKER_MEM_LIMIT=1536m`, `WORKER_MEMSWAP_LIMIT=2048m`, `AUTO_PATCH_CPUS=1.0`, `AUTO_PATCH_MEM_LIMIT=1536m`, and `AUTO_PATCH_MEMSWAP_LIMIT=2048m`. Override those environment variables only when the host has enough spare capacity.
 
 For private remote access through Tailscale:
 

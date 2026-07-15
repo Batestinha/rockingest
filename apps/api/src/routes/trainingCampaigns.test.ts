@@ -4,12 +4,14 @@ import test from "node:test";
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide_test";
 
 const {
+  automationPauseAdvanceResult,
   defaultAcceptanceCriteria,
   evaluateDocumentAcceptance,
   isAutonomousFeedbackEligible,
   isAutonomousFindingEligible,
   normalizeAcceptanceCriteria
 } = await import("./trainingCampaigns.js");
+const { resolveRuntimeSettings } = await import("../runtimeSettings.js");
 
 test("normalizes campaign acceptance criteria with safe defaults", () => {
   assert.deepEqual(normalizeAcceptanceCriteria({}), defaultAcceptanceCriteria);
@@ -96,4 +98,18 @@ test("only auto-marks parser feedback useful when it stays outside access and ha
     isAutonomousFeedbackEligible({ component: "route_parser", problem: "closed sector", suggestedRule: "track closure warning" }),
     false
   );
+});
+
+test("autonomous campaign advancement reports automation pause state", () => {
+  const result = automationPauseAdvanceResult(
+    resolveRuntimeSettings({
+      "automation.safeModeEnabled": true,
+      "automation.safeModeReason": "operator pause"
+    }),
+    { load1: 0.5, availableMemoryMb: 4096 }
+  );
+
+  assert.equal(result?.campaignId, "runtime-settings");
+  assert.equal(result?.action, "automation_paused");
+  assert.equal(result?.error, "Automation safe mode is enabled: operator pause");
 });

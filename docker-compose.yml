@@ -57,6 +57,10 @@ services:
       context: .
       dockerfile: workers/ingestion/Dockerfile
     restart: unless-stopped
+    cpus: "${WORKER_CPUS:-1.0}"
+    mem_limit: ${WORKER_MEM_LIMIT:-1536m}
+    memswap_limit: ${WORKER_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
     environment:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
@@ -75,6 +79,10 @@ services:
       dockerfile: workers/auto_patch/Dockerfile
     profiles: ["auto-patch"]
     restart: unless-stopped
+    cpus: "${AUTO_PATCH_CPUS:-1.0}"
+    mem_limit: ${AUTO_PATCH_MEM_LIMIT:-1536m}
+    memswap_limit: ${AUTO_PATCH_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
     environment:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       AUTO_PATCH_REPO_ROOT: /app
@@ -93,6 +101,10 @@ services:
       AUTO_PATCH_BASE_BRANCH: ${AUTO_PATCH_BASE_BRANCH:-}
       AUTO_PATCH_POLL_INTERVAL_SECONDS: ${AUTO_PATCH_POLL_INTERVAL_SECONDS:-}
       AUTO_PATCH_OPENAI_API_KEY: ${AUTO_PATCH_OPENAI_API_KEY:-}
+      AUTOMATION_SAFE_MODE_ENABLED: ${AUTOMATION_SAFE_MODE_ENABLED:-}
+      AUTOMATION_SAFE_MODE_REASON: ${AUTOMATION_SAFE_MODE_REASON:-}
+      AUTOMATION_MAX_HOST_LOAD_1M: ${AUTOMATION_MAX_HOST_LOAD_1M:-}
+      AUTOMATION_MIN_AVAILABLE_MEMORY_MB: ${AUTOMATION_MIN_AVAILABLE_MEMORY_MB:-}
       GH_TOKEN: ${GH_TOKEN:-}
     volumes:
       - ./.git:/app/.git:z

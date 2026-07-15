@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import type pg from "pg";
 import { z } from "zod";
+import { automationPauseReason, type HostPressure } from "../automationSafety.js";
 import { pool } from "../db.js";
-import { loadRuntimeSettings } from "../runtimeSettings.js";
+import { loadRuntimeSettings, type RuntimeSettings } from "../runtimeSettings.js";
 import { refreshParserGapClusters } from "./parserGaps.js";
 
 const ParamsSchema = z.object({ id: z.string().uuid() });
@@ -872,6 +873,26 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export function automationPauseAdvanceResult(
+  settings: RuntimeSettings,
+  pressure?: HostPressure
+): AutonomousCampaignAdvanceResult | null {
+  const reason = pressure ? automationPauseReason(settings, pressure) : automationPauseReason(settings);
+  return reason
+    ? {
+      campaignId: "runtime-settings",
+      action: "automation_paused",
+      error: reason,
+      nextActionSeconds: 60,
+      summary: {
+        safeModeEnabled: settings.automation.safeModeEnabled,
+        maxHostLoad1m: settings.automation.maxHostLoad1m,
+        minAvailableMemoryMb: settings.automation.minAvailableMemoryMb
+      }
+    }
+    : null;
+}
+
 async function updateAutonomousCheckpoint(
   client: QueryClient,
   campaignId: string,
@@ -1103,6 +1124,12 @@ async function advanceAutonomousCampaign(
 }
 
 export async function advanceAutonomousCampaignsOnce(limit = 5): Promise<AutonomousCampaignAdvanceResult[]> {
+  const runtimeSettings = await loadRuntimeSettings(pool);
+  const pauseResult = automationPauseAdvanceResult(runtimeSettings);
+  if (pauseResult) {
+    return [pauseResult];
+  }
+
   const safeLimit = Math.max(1, Math.min(25, Math.trunc(limit)));
   const claimClient = await pool.connect();
   let campaignIds: string[] = [];

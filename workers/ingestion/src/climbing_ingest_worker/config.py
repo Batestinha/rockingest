@@ -24,6 +24,10 @@ class WorkerConfig(BaseSettings):
 
 @dataclass(frozen=True)
 class WorkerRuntimeSettings:
+    automation_safe_mode_enabled: bool = False
+    automation_safe_mode_reason: str | None = None
+    automation_max_host_load_1m: float = 6.0
+    automation_min_available_memory_mb: int = 1024
     llm_monthly_budget_eur: float = 25.0
     llm_daily_budget_eur: float = 5.0
     llm_assist_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
@@ -61,6 +65,10 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         review_mode = "selective"
 
     return WorkerRuntimeSettings(
+        automation_safe_mode_enabled=_boolean(settings.get("automation.safeModeEnabled"), False),
+        automation_safe_mode_reason=_optional_string(settings.get("automation.safeModeReason")),
+        automation_max_host_load_1m=max(0, _number(settings.get("automation.maxHostLoad1m"), 6.0)),
+        automation_min_available_memory_mb=max(0, int(_number(settings.get("automation.minAvailableMemoryMb"), 1024))),
         llm_monthly_budget_eur=max(0, _number(settings.get("llm.monthlyBudgetEur"), 25.0)),
         llm_daily_budget_eur=max(0, _number(settings.get("llm.dailyBudgetEur"), 5.0)),
         llm_assist_mode=mode or "disabled",
@@ -107,6 +115,10 @@ def _number(value: Any, fallback: float) -> float:
     except (TypeError, ValueError):
         return fallback
     return parsed if parsed == parsed and parsed not in (float("inf"), float("-inf")) else fallback
+
+
+def _optional_string(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _boolean(value: Any, fallback: bool) -> bool:

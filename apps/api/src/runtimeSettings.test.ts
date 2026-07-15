@@ -12,6 +12,9 @@ describe("runtime settings", () => {
     assert.equal(settings.worker.llmReviewMode, "disabled");
     assert.equal(settings.llm.monthlyBudgetEur, 25);
     assert.equal(settings.llm.dailyBudgetEur, 5);
+    assert.equal(settings.automation.safeModeEnabled, false);
+    assert.equal(settings.automation.maxHostLoad1m, 6);
+    assert.equal(settings.automation.minAvailableMemoryMb, 1024);
     assert.equal(settings.worker.llmMaxSpendPerRunEur, 2);
     assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.5);
     assert.equal(settings.autoPatch.enabled, false);
@@ -124,9 +127,27 @@ describe("runtime settings", () => {
     assert.equal(settings.autoPatch.pollIntervalSeconds, 15);
   });
 
+  it("resolves DB-backed automation safety settings", () => {
+    const settings = resolveRuntimeSettings({
+      "automation.safeModeEnabled": "true",
+      "automation.safeModeReason": "operator maintenance",
+      "automation.maxHostLoad1m": "4.5",
+      "automation.minAvailableMemoryMb": "2048"
+    });
+
+    assert.equal(settings.automation.safeModeEnabled, true);
+    assert.equal(settings.automation.safeModeReason, "operator maintenance");
+    assert.equal(settings.automation.maxHostLoad1m, 4.5);
+    assert.equal(settings.automation.minAvailableMemoryMb, 2048);
+  });
+
   it("converts legacy env values into runtime settings", () => {
     const entries = runtimeSettingEntriesFromEnv({
       LLM_PROVIDER: "disabled",
+      AUTOMATION_SAFE_MODE_ENABLED: "true",
+      AUTOMATION_SAFE_MODE_REASON: "maintenance",
+      AUTOMATION_MAX_HOST_LOAD_1M: "5",
+      AUTOMATION_MIN_AVAILABLE_MEMORY_MB: "1536",
       LLM_ASSIST_MODE: "disabled",
       OPENAI_API_KEY: "sk-test",
       OPENAI_COST_CURRENCY: "eur",
@@ -147,6 +168,10 @@ describe("runtime settings", () => {
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
 
     assert.equal(values["llm.provider"], "openai");
+    assert.equal(values["automation.safeModeEnabled"], true);
+    assert.equal(values["automation.safeModeReason"], "maintenance");
+    assert.equal(values["automation.maxHostLoad1m"], 5);
+    assert.equal(values["automation.minAvailableMemoryMb"], 1536);
     assert.equal(values["worker.llmAssistMode"], "selective");
     assert.equal(values["worker.llmMaxPagesPerRun"], 8);
     assert.equal(values["worker.llmMaxTasksPerRun"], 12);

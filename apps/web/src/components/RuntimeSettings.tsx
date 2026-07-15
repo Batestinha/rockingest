@@ -1,5 +1,5 @@
 import { Button, Card, Descriptions, Form, Input, InputNumber, Select, Space, Switch, Tag, message } from "antd";
-import { ExternalLink, Network, RefreshCw, Save } from "lucide-react";
+import { ExternalLink, Network, RefreshCw, Save, ShieldAlert } from "lucide-react";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import {
@@ -13,6 +13,10 @@ import {
 } from "../api/client";
 
 type SettingsFormValues = {
+  automationSafeModeEnabled: boolean;
+  automationSafeModeReason?: string;
+  automationMaxHostLoad1m: number;
+  automationMinAvailableMemoryMb: number;
   provider: string;
   openAiModel: string;
   openAiApiKey?: string;
@@ -117,6 +121,10 @@ export function RuntimeSettings(): JSX.Element {
       const data = await fetchRuntimeSettings();
       setSettings(data);
       form.setFieldsValue({
+        automationSafeModeEnabled: data.effective.automation.safeModeEnabled,
+        automationSafeModeReason: data.effective.automation.safeModeReason ?? "",
+        automationMaxHostLoad1m: data.effective.automation.maxHostLoad1m,
+        automationMinAvailableMemoryMb: data.effective.automation.minAvailableMemoryMb,
         provider: data.effective.llm.provider,
         openAiModel: data.effective.llm.openAiModel,
         openAiCostCurrency: data.effective.llm.openAiPricing.currency,
@@ -194,6 +202,10 @@ export function RuntimeSettings(): JSX.Element {
   const save = async (values: SettingsFormValues) => {
     setSaving(true);
     try {
+      await updateRuntimeSetting({ key: "automation.safeModeEnabled", value: values.automationSafeModeEnabled });
+      await updateRuntimeSetting({ key: "automation.safeModeReason", value: values.automationSafeModeReason?.trim() ?? "" });
+      await updateRuntimeSetting({ key: "automation.maxHostLoad1m", value: values.automationMaxHostLoad1m });
+      await updateRuntimeSetting({ key: "automation.minAvailableMemoryMb", value: values.automationMinAvailableMemoryMb });
       await updateRuntimeSetting({ key: "llm.provider", value: values.provider });
       await updateRuntimeSetting({ key: "llm.openai.model", value: values.openAiModel || "gpt-5.6" });
       await updateRuntimeSetting({ key: "llm.openai.pricing.currency", value: values.openAiCostCurrency || "usd" });
@@ -272,7 +284,28 @@ export function RuntimeSettings(): JSX.Element {
     <Space direction="vertical" size="middle" className="full-width">
       <Card className="document-card" title="Runtime Settings" loading={loading}>
         <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
+          <div className="settings-section-heading">
+            <Space size="small" wrap>
+              <ShieldAlert size={15} />
+              <span>Automation Safety</span>
+              <Tag color={settings?.effective.automation.safeModeEnabled ? "red" : "green"}>
+                {settings?.effective.automation.safeModeEnabled ? "Paused" : "Active"}
+              </Tag>
+            </Space>
+          </div>
           <div className="settings-grid">
+            <Form.Item name="automationSafeModeEnabled" label="Safe mode" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="automationSafeModeReason" label="Safe mode reason">
+              <Input />
+            </Form.Item>
+            <Form.Item name="automationMaxHostLoad1m" label="Max 1m load" rules={[{ required: true }]}>
+              <InputNumber min={0} max={256} step={0.5} className="full-width" />
+            </Form.Item>
+            <Form.Item name="automationMinAvailableMemoryMb" label="Min available MB" rules={[{ required: true }]}>
+              <InputNumber min={0} step={128} className="full-width" />
+            </Form.Item>
             <Form.Item name="provider" label="Provider" rules={[{ required: true }]}>
               <Select
                 options={[

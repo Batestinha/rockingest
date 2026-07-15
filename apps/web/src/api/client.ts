@@ -102,6 +102,12 @@ export interface RuntimeSettingsResponse {
     updatedAt: string;
   }>;
   effective: {
+    automation: {
+      safeModeEnabled: boolean;
+      safeModeReason?: string;
+      maxHostLoad1m: number;
+      minAvailableMemoryMb: number;
+    };
     llm: {
       provider: string;
       openAiModel: string;

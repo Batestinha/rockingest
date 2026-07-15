@@ -15,6 +15,12 @@ export interface OpenAiPricingSettings {
 }
 
 export interface RuntimeSettings {
+  automation: {
+    safeModeEnabled: boolean;
+    safeModeReason?: string;
+    maxHostLoad1m: number;
+    minAvailableMemoryMb: number;
+  };
   llm: {
     provider: LlmProvider;
     openAiModel: string;
@@ -71,6 +77,11 @@ export interface RuntimeSettingEntry {
 type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
 
 const DEFAULT_SETTINGS: RuntimeSettings = {
+  automation: {
+    safeModeEnabled: false,
+    maxHostLoad1m: 6,
+    minAvailableMemoryMb: 1024
+  },
   llm: {
     provider: "disabled",
     openAiModel: "gpt-5.6",
@@ -229,8 +240,27 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
 
   const autoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider")
     ?? DEFAULT_SETTINGS.autoPatch.provider;
+  const automationSafeModeReason = settingString(values, "automation.safeModeReason");
 
   return {
+    automation: {
+      safeModeEnabled: settingBoolean(
+        values,
+        "automation.safeModeEnabled",
+        DEFAULT_SETTINGS.automation.safeModeEnabled
+      ),
+      ...(automationSafeModeReason ? { safeModeReason: automationSafeModeReason } : {}),
+      maxHostLoad1m: Math.max(0, settingNumber(
+        values,
+        "automation.maxHostLoad1m",
+        DEFAULT_SETTINGS.automation.maxHostLoad1m
+      )),
+      minAvailableMemoryMb: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "automation.minAvailableMemoryMb",
+        DEFAULT_SETTINGS.automation.minAvailableMemoryMb
+      )))
+    },
     llm: {
       provider,
       openAiModel: settingString(values, "llm.openai.model") ?? DEFAULT_SETTINGS.llm.openAiModel,
@@ -398,6 +428,10 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "llm.openai.apiKey": env.OPENAI_API_KEY,
     "llm.gemini.apiKey": env.GEMINI_API_KEY,
     "llm.anthropic.apiKey": env.ANTHROPIC_API_KEY,
+    "automation.safeModeEnabled": env.AUTOMATION_SAFE_MODE_ENABLED,
+    "automation.safeModeReason": env.AUTOMATION_SAFE_MODE_REASON,
+    "automation.maxHostLoad1m": env.AUTOMATION_MAX_HOST_LOAD_1M,
+    "automation.minAvailableMemoryMb": env.AUTOMATION_MIN_AVAILABLE_MEMORY_MB,
     "worker.llmAssistMode": env.LLM_ASSIST_MODE,
     "worker.llmMaxPagesPerRun": env.LLM_MAX_PAGES_PER_RUN,
     "worker.llmMaxTasksPerRun": env.LLM_MAX_TASKS_PER_RUN,
@@ -445,6 +479,16 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     const value = optionalString(env[envKey]);
     if (value) {
       entries.push({ key: settingKey, value, sensitivity: "secret", description });
+    }
+  }
+  for (const [envKey, settingKey, value, description] of [
+    ["AUTOMATION_SAFE_MODE_ENABLED", "automation.safeModeEnabled", resolved.automation.safeModeEnabled, "Whether background autonomous work should pause before claiming new work."],
+    ["AUTOMATION_SAFE_MODE_REASON", "automation.safeModeReason", resolved.automation.safeModeReason ?? "", "Operator-visible reason for automation safe mode."],
+    ["AUTOMATION_MAX_HOST_LOAD_1M", "automation.maxHostLoad1m", resolved.automation.maxHostLoad1m, "Maximum one-minute host load before autonomous work pauses. Set to 0 to disable."],
+    ["AUTOMATION_MIN_AVAILABLE_MEMORY_MB", "automation.minAvailableMemoryMb", resolved.automation.minAvailableMemoryMb, "Minimum available host memory in MB before autonomous work pauses. Set to 0 to disable."]
+  ] as const) {
+    if (env[envKey] !== undefined) {
+      entries.push({ key: settingKey, value, description });
     }
   }
   if (resolved.worker.llmAssistMode !== "disabled" || env.LLM_ASSIST_MODE !== undefined) {

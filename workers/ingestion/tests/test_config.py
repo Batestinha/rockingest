@@ -20,6 +20,9 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "disabled")
         self.assertEqual(resolve_worker_runtime_settings().llm_monthly_budget_eur, 25)
         self.assertEqual(resolve_worker_runtime_settings().llm_daily_budget_eur, 5)
+        self.assertFalse(resolve_worker_runtime_settings().automation_safe_mode_enabled)
+        self.assertEqual(resolve_worker_runtime_settings().automation_max_host_load_1m, 6)
+        self.assertEqual(resolve_worker_runtime_settings().automation_min_available_memory_mb, 1024)
 
     def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -73,6 +76,10 @@ class WorkerConfigTest(unittest.TestCase):
             "worker.llmMaxSpendPerImagePageEur": "0.12",
             "worker.llmEstimatedTextTaskCostEur": "0.02",
             "worker.llmEstimatedImageTaskCostEur": "0.08",
+            "automation.safeModeEnabled": "true",
+            "automation.safeModeReason": "maintenance",
+            "automation.maxHostLoad1m": "4.5",
+            "automation.minAvailableMemoryMb": "1536",
         })
 
         self.assertEqual(settings.llm_max_pages_per_run, 8)
@@ -92,6 +99,10 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(settings.llm_max_spend_per_image_page_eur, 0.12)
         self.assertEqual(settings.llm_estimated_text_task_cost_eur, 0.02)
         self.assertEqual(settings.llm_estimated_image_task_cost_eur, 0.08)
+        self.assertTrue(settings.automation_safe_mode_enabled)
+        self.assertEqual(settings.automation_safe_mode_reason, "maintenance")
+        self.assertEqual(settings.automation_max_host_load_1m, 4.5)
+        self.assertEqual(settings.automation_min_available_memory_mb, 1536)
 
 
 if __name__ == "__main__":

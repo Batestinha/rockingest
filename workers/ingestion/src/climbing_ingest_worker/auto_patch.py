@@ -14,6 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .config import WorkerConfig
+from .host_pressure import automation_pause_reason
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 
@@ -50,6 +51,10 @@ class AutoPatchConfig:
 
 @dataclass(frozen=True)
 class AutoPatchRuntimeSettings:
+    automation_safe_mode_enabled: bool = False
+    automation_safe_mode_reason: str | None = None
+    automation_max_host_load_1m: float = 6.0
+    automation_min_available_memory_mb: int = 1024
     enabled: bool = False
     auto_queue_eligible: bool = False
     auto_merge_enabled: bool = False
@@ -146,9 +151,22 @@ def _setting_float(values: dict[str, Any], key: str, fallback: float) -> float:
     return parsed if parsed > 0 else fallback
 
 
+def _setting_nonnegative_float(values: dict[str, Any], key: str, fallback: float) -> float:
+    try:
+        parsed = float(values.get(key))
+    except (TypeError, ValueError):
+        return fallback
+    return parsed if parsed >= 0 else fallback
+
+
 def _setting_str(values: dict[str, Any], key: str, fallback: str) -> str:
     value = values.get(key)
     return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
+def _setting_optional_str(values: dict[str, Any], key: str) -> str | None:
+    value = values.get(key)
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _risk_allowed(risk_level: str, allowed_risk_level: str) -> bool:
@@ -182,6 +200,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
                 SELECT key, value_json
                 FROM runtime_settings
                 WHERE key LIKE 'autoPatch.%'
+                   OR key LIKE 'automation.%'
                 """
             ).fetchall()
     except Exception:
@@ -202,6 +221,10 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         "autoPatch.model": os.environ.get("AUTO_PATCH_OPENAI_MODEL"),
         "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
         "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
+        "automation.safeModeEnabled": os.environ.get("AUTOMATION_SAFE_MODE_ENABLED"),
+        "automation.safeModeReason": os.environ.get("AUTOMATION_SAFE_MODE_REASON"),
+        "automation.maxHostLoad1m": os.environ.get("AUTOMATION_MAX_HOST_LOAD_1M"),
+        "automation.minAvailableMemoryMb": os.environ.get("AUTOMATION_MIN_AVAILABLE_MEMORY_MB"),
     }
     values.update({
         key: value
@@ -216,6 +239,10 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
     if provider not in {"disabled", "openai"}:
         provider = "disabled"
     return AutoPatchRuntimeSettings(
+        automation_safe_mode_enabled=_setting_bool(values, "automation.safeModeEnabled", False),
+        automation_safe_mode_reason=_setting_optional_str(values, "automation.safeModeReason"),
+        automation_max_host_load_1m=_setting_nonnegative_float(values, "automation.maxHostLoad1m", 6.0),
+        automation_min_available_memory_mb=_setting_int(values, "automation.minAvailableMemoryMb", 1024),
         enabled=_setting_bool(values, "autoPatch.enabled", False),
         auto_queue_eligible=_setting_bool(values, "autoPatch.autoQueueEligible", False),
         auto_merge_enabled=_setting_bool(values, "autoPatch.autoMergeEnabled", False),
@@ -1753,8 +1780,24 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
 
 
 def run_loop(config: AutoPatchConfig) -> None:
+    last_pause_reason: str | None = None
     while True:
         settings = read_auto_patch_settings(config)
+        pause_reason = automation_pause_reason(
+            safe_mode_enabled=settings.automation_safe_mode_enabled,
+            safe_mode_reason=settings.automation_safe_mode_reason,
+            max_host_load_1m=settings.automation_max_host_load_1m,
+            min_available_memory_mb=settings.automation_min_available_memory_mb,
+        )
+        if pause_reason:
+            if pause_reason != last_pause_reason:
+                print(f"Auto-patch automation paused: {pause_reason}", flush=True)
+                last_pause_reason = pause_reason
+            if config.run_once:
+                return
+            time.sleep(settings.poll_interval_seconds)
+            continue
+        last_pause_reason = None
         run = claim_next_run(config, settings)
         if run is None:
             queued_run_id = auto_queue_next_eligible_run(config, settings)

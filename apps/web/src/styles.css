@@ -185,6 +185,11 @@ body {
   gap: 0 16px;
 }
 
+.settings-section-heading {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+
 .settings-subcard {
   margin: 4px 0 16px;
 }

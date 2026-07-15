@@ -7,6 +7,7 @@ from pathlib import Path
 from .candidates import extract_candidates
 from .config import get_config
 from .db import Database, IngestionJob
+from .host_pressure import automation_pause_reason
 from .llm import (
     RuntimeReviewClient,
     StructuredExtractionClient,
@@ -490,9 +491,26 @@ def run_loop() -> None:
     config = get_config()
     db = Database(config.database_url)
     wait_for_schema(db, config.poll_interval_seconds, config.run_once)
+    last_pause_reason: str | None = None
 
     while True:
         try:
+            runtime_settings = db.read_worker_runtime_settings()
+            pause_reason = automation_pause_reason(
+                safe_mode_enabled=runtime_settings.automation_safe_mode_enabled,
+                safe_mode_reason=runtime_settings.automation_safe_mode_reason,
+                max_host_load_1m=runtime_settings.automation_max_host_load_1m,
+                min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
+            )
+            if pause_reason:
+                if pause_reason != last_pause_reason:
+                    logger.info("Worker automation paused: %s", pause_reason)
+                    last_pause_reason = pause_reason
+                if config.run_once:
+                    return
+                time.sleep(config.poll_interval_seconds)
+                continue
+            last_pause_reason = None
             job = db.claim_next_job()
         except Exception:
             logger.exception("Database is not ready; retrying")
