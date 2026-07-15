@@ -112,6 +112,9 @@ export function riskLevelForParserGap(input: {
   if (input.component === "normalizer" || input.component === "topo_parser") {
     return "medium";
   }
+  if (input.component === "route_parser" && input.gapKey.includes("route_table_candidate_detection")) {
+    return "low";
+  }
   if (input.component === "route_parser" && input.severity !== "high") {
     return "low";
   }

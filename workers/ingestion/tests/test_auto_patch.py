@@ -11,6 +11,7 @@ from climbing_ingest_worker.auto_patch import (
     candidate_expectation,
     enforce_parser_version_bump,
     eval_report_path,
+    git_safe_directory_args,
     risk_level_for_parser_gap,
     shadow_report,
     should_queue_local_merge,
@@ -60,6 +61,17 @@ class AutoPatchFixtureTest(unittest.TestCase):
             "low",
         )
 
+    def test_scores_route_table_candidate_detection_as_low_risk(self) -> None:
+        self.assertEqual(
+            risk_level_for_parser_gap(
+                "route_parser",
+                "finding:route_parser:route_table_candidate_detection",
+                "Route table rows with labels, names, grades, or project status should produce candidate rows.",
+                "high",
+            ),
+            "low",
+        )
+
     def test_scores_safety_sensitive_gaps_as_high_risk(self) -> None:
         self.assertEqual(
             risk_level_for_parser_gap(
@@ -73,6 +85,12 @@ class AutoPatchFixtureTest(unittest.TestCase):
 
     def test_slug_keeps_branch_component_names_stable(self) -> None:
         self.assertEqual(slug("Route Parser / Tables"), "route-parser-tables")
+
+    def test_git_safe_directory_args_targets_repo_root(self) -> None:
+        self.assertEqual(
+            git_safe_directory_args(Path("/app")),
+            ["git", "config", "--global", "--add", "safe.directory", "/app"],
+        )
 
     def test_local_merge_requires_all_safety_gates(self) -> None:
         settings = AutoPatchRuntimeSettings(

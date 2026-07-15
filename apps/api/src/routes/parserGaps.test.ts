@@ -39,8 +39,44 @@ test("builds route parser gap evidence from accepted findings", () => {
   assert.equal(evidence.component, "route_parser");
   assert.equal(
     evidence.gapKey,
-    "finding:route_parser:missing_candidate:sport_route:route table line missed"
+    "finding:route_parser:route_table_candidate_detection"
   );
+});
+
+test("buckets repeated route-table misses across route entity types", () => {
+  const now = new Date("2026-07-12T10:00:00Z");
+  const base = {
+    sourceKind: "runtime_review_finding",
+    sourceId: "11111111-1111-1111-1111-111111111111",
+    reviewId: "22222222-2222-2222-2222-222222222222",
+    sourceDocumentId: "33333333-3333-3333-3333-333333333333",
+    sourcePageId: "44444444-4444-4444-4444-444444444444",
+    parserVersion: "worker-heuristic-v1",
+    humanStatus: "accepted",
+    severity: "high",
+    findingType: "missing_candidate",
+    currentValue: null,
+    suggestedValue: null,
+    createdAt: now,
+    updatedAt: now
+  } as const;
+
+  const sportRoute = buildParserGapEvidence({
+    ...base,
+    entityType: "sport_route",
+    evidenceText: "The rendered table contains clear name/grade pairs.",
+    reason: "Zero candidates is incompatible with the numerous legible named and graded rows in the rendered image."
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+  const boulderProblem = buildParserGapEvidence({
+    ...base,
+    sourceId: "55555555-5555-5555-5555-555555555555",
+    entityType: "boulder_problem",
+    evidenceText: "The visible table contains numbered, named climbing entries with grades.",
+    reason: "The rendered table supplies number, name, and grade structure for many entries, but the deterministic output is empty."
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+
+  assert.equal(sportRoute.gapKey, "finding:route_parser:route_table_candidate_detection");
+  assert.equal(boulderProblem.gapKey, sportRoute.gapKey);
 });
 
 test("uses stricter eligibility threshold for route parser clusters", () => {
@@ -68,6 +104,25 @@ test("uses stricter eligibility threshold for route parser clusters", () => {
       sourceDocumentCount: 3
     }).eligible,
     true
+  );
+});
+
+test("allows route table candidate detection after repeated evidence across documents", () => {
+  assert.deepEqual(
+    evaluateClusterEligibility({
+      component: "route_parser",
+      gapKey: "finding:route_parser:route_table_candidate_detection",
+      acceptedCount: 6,
+      rejectedCount: 0,
+      sourceDocumentCount: 3
+    }),
+    {
+      eligible: true,
+      acceptedThreshold: 6,
+      sourceDocumentThreshold: 3,
+      maxRejected: 1,
+      reasons: []
+    }
   );
 });
 

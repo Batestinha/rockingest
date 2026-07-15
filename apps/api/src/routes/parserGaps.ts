@@ -89,6 +89,7 @@ interface ClusterStatsRow extends Record<string, unknown> {
   id: string;
   status: string;
   component: string;
+  gapKey: string;
   acceptedCount: number;
   rejectedCount: number;
   sourceDocumentCount: number;
@@ -109,6 +110,7 @@ export interface ClusterEligibility {
 
 const acceptedStatuses = new Set(["accepted", "useful", "implemented"]);
 const rejectedStatuses = new Set(["rejected", "ignored"]);
+const routeParserEntityTypes = new Set(["sport_route", "boulder_problem", "multipitch_route", "pitch"]);
 
 export function normalizeGapText(value: string | null | undefined, maxLength = 90): string {
   const normalized = String(value ?? "")
@@ -123,7 +125,7 @@ export function normalizeGapText(value: string | null | undefined, maxLength = 9
 
 function componentForFinding(row: FindingEvidenceRow): string {
   const entityType = row.entityType ?? "";
-  if (["sport_route", "boulder_problem", "multipitch_route", "pitch"].includes(entityType)) {
+  if (routeParserEntityTypes.has(entityType)) {
     return "route_parser";
   }
   if (["approach", "parking", "access_note", "hazard_note"].includes(entityType)) {
@@ -138,13 +140,85 @@ function componentForFinding(row: FindingEvidenceRow): string {
   return "deterministic_parser";
 }
 
+function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: string } | null {
+  if (!routeParserEntityTypes.has(row.entityType ?? "")) {
+    return null;
+  }
+
+  const text = `${row.findingType} ${row.entityType ?? ""} ${row.reason ?? ""} ${row.evidenceText ?? ""}`.toLowerCase();
+
+  if (row.findingType === "citation_error") {
+    return {
+      key: "citation_provenance",
+      summary: "Route candidate citations should retain page and spatial provenance."
+    };
+  }
+  if (/\b(fingerprint|accent|accented|diacritic|unicode|non-ascii)\b/.test(text)) {
+    return {
+      key: "fingerprint_diacritic_normalization",
+      summary: "Route fingerprints should preserve stable diacritic-folded base characters."
+    };
+  }
+  if (/\b(1ºl|2ºl|pitch|length|continuation|ordinal|blank label|blank number)\b/.test(text)) {
+    return {
+      key: "pitch_continuation_rows",
+      summary: "Route table continuation and pitch rows should preserve parent-child structure."
+    };
+  }
+  if (/\b(rotated|orientation|revers|vertical caption|caption|isolated fragments)\b/.test(text)) {
+    return {
+      key: "orientation_and_caption_rows",
+      summary: "Route parser should use oriented text and rendered-page cues for route rows and captions."
+    };
+  }
+  if (/\b(unknown|placeholder|unnamed|question mark|punctuation-only)\b/.test(text) || text.includes("?")) {
+    return {
+      key: "unknown_name_rows",
+      summary: "Route table rows with unknown-name markers should stay explicit instead of being dropped or renamed."
+    };
+  }
+  if (/\b(column|protections|protecc|cotacao|source-label|source label|numeric-only|terminal|blank cell|horizontally aligned)\b/.test(text)) {
+    return {
+      key: "table_column_alignment",
+      summary: "Route table parsing should preserve column boundaries for labels, names, grades, and protection values."
+    };
+  }
+  if (
+    row.findingType === "missing_candidate"
+    && /\b(table|row|numbered|name-grade|name and grade|rendered table|visible table|dropped|no candidates|empty)\b/.test(text)
+  ) {
+    return {
+      key: "route_table_candidate_detection",
+      summary: "Route table rows with labels, names, grades, or project status should produce candidate rows."
+    };
+  }
+  if (/\b(grade|proj|font|french|roman|slash|uncertainty|suffix|bare integer)\b/.test(text)) {
+    return {
+      key: "grade_token_normalization",
+      summary: "Route grade parsing should preserve project markers, suffixes, and ambiguous grade tokens safely."
+    };
+  }
+  if (/\b(table|row|numbered|name-grade|name and grade|rendered table|visible table|dropped|no candidates|empty)\b/.test(text)) {
+    return {
+      key: "route_table_candidate_detection",
+      summary: "Route table rows with labels, names, grades, or project status should produce candidate rows."
+    };
+  }
+
+  return null;
+}
+
 export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
   if (row.sourceKind === "runtime_review_finding") {
     const component = componentForFinding(row);
     const entityType = row.entityType ?? "unknown";
     const normalizedReason = normalizeGapText(row.reason ?? row.evidenceText);
-    const gapKey = ["finding", component, row.findingType, entityType, normalizedReason].join(":");
-    const summary = `${row.findingType}${row.entityType ? ` / ${row.entityType}` : ""}: ${row.reason ?? row.evidenceText}`.slice(0, 240);
+    const bucket = component === "route_parser" ? routeParserBucket(row) : null;
+    const gapKey = bucket
+      ? ["finding", component, bucket.key].join(":")
+      : ["finding", component, row.findingType, entityType, normalizedReason].join(":");
+    const summary = bucket?.summary
+      ?? `${row.findingType}${row.entityType ? ` / ${row.entityType}` : ""}: ${row.reason ?? row.evidenceText}`.slice(0, 240);
     return {
       sourceKind: row.sourceKind,
       sourceId: row.sourceId,
@@ -195,13 +269,15 @@ export function jsonbParameter(value: unknown): string | null {
 
 export function evaluateClusterEligibility(input: {
   component: string;
+  gapKey?: string;
   acceptedCount: number;
   rejectedCount: number;
   sourceDocumentCount: number;
 }): ClusterEligibility {
   const isRouteParser = input.component === "route_parser";
+  const isRouteTableCandidateDetection = isRouteParser && String(input.gapKey ?? "").includes("route_table_candidate_detection");
   const isNormalizer = input.component === "normalizer" || input.component.includes("normalization");
-  const acceptedThreshold = isRouteParser ? 12 : isNormalizer ? 5 : 8;
+  const acceptedThreshold = isRouteTableCandidateDetection ? 6 : isRouteParser ? 12 : isNormalizer ? 5 : 8;
   const sourceDocumentThreshold = isNormalizer ? 2 : 3;
   const maxRejected = 1;
   const reasons: string[] = [];
@@ -388,6 +464,7 @@ async function refreshClusterStats(client: Queryable): Promise<number> {
         c.id::text AS id,
         c.status,
         c.component,
+        c.gap_key AS "gapKey",
         COUNT(e.id) FILTER (WHERE e.human_status = ANY($1))::int AS "acceptedCount",
         COUNT(e.id) FILTER (WHERE e.human_status = ANY($2))::int AS "rejectedCount",
         COUNT(DISTINCT e.source_document_id)::int AS "sourceDocumentCount",
@@ -409,8 +486,9 @@ async function refreshClusterStats(client: Queryable): Promise<number> {
 
   for (const row of stats.rows) {
     const eligibility = evaluateClusterEligibility(row);
+    const hasEvidence = row.findingCount + row.feedbackCount > 0;
     const nextStatus = ["collecting", "eligible"].includes(row.status)
-      ? eligibility.eligible ? "eligible" : "collecting"
+      ? !hasEvidence ? "superseded" : eligibility.eligible ? "eligible" : "collecting"
       : row.status;
     await client.query(
       `

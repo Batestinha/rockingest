@@ -160,6 +160,8 @@ def risk_level_for_parser_gap(component: str, gap_key: str, summary: str, severi
         return "high"
     if component in {"normalizer", "topo_parser"}:
         return "medium"
+    if component == "route_parser" and "route_table_candidate_detection" in gap_key:
+        return "low"
     if component == "route_parser" and severity != "high":
         return "low"
     return "medium"
@@ -265,6 +267,16 @@ def git_output(repo: Path, *args: str) -> str:
     if not result["ok"]:
         raise RuntimeError(result["stderr"] or result["stdout"] or f"git {' '.join(args)} failed")
     return str(result["stdout"]).strip()
+
+
+def git_safe_directory_args(repo: Path) -> list[str]:
+    return ["git", "config", "--global", "--add", "safe.directory", str(repo)]
+
+
+def ensure_git_safe_directory(repo: Path) -> None:
+    result = run_command(git_safe_directory_args(repo), cwd=Path("/"), timeout_seconds=60)
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not mark {repo} as a safe git directory.")
 
 
 def claimed_runs_today(conn: Any) -> int:
@@ -619,6 +631,7 @@ def prepare_worktree_for_branch(
     *,
     db_run_id: str | None = None,
 ) -> tuple[Path, str]:
+    ensure_git_safe_directory(config.repo_root)
     config.work_dir.mkdir(parents=True, exist_ok=True)
     worktree = config.work_dir / worktree_id
     if worktree.exists():
