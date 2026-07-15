@@ -12,6 +12,7 @@ import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 import { registerTailscaleRoutes } from "./routes/tailscale.js";
+import { registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
 
 const app = Fastify({
   logger: true
@@ -37,6 +38,7 @@ await registerAutoPatchRoutes(app);
 await registerRuntimeSettingsRoutes(app);
 await registerLlmUsageRoutes(app);
 await registerTailscaleRoutes(app);
+await registerTrainingCampaignRoutes(app);
 
 const shutdown = async () => {
   await app.close();

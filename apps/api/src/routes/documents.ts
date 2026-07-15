@@ -8,6 +8,12 @@ import { config } from "../config.js";
 import { pool } from "../db.js";
 import { loadRuntimeSettings } from "../runtimeSettings.js";
 
+const DocumentParamsSchema = z.object({ id: z.string().uuid() });
+
+type QueryClient = {
+  query: (statement: string, values?: unknown[]) => Promise<{ rowCount: number | null; rows: Record<string, unknown>[] }>;
+};
+
 function safeFilename(filename: string): string {
   return path.basename(filename).replace(/[^a-zA-Z0-9._-]+/g, "_");
 }
@@ -24,6 +30,30 @@ function imageContentType(storagePath: string): string {
     default:
       return "application/octet-stream";
   }
+}
+
+async function createQueuedIngestionRun(client: QueryClient, documentId: string, llmProvider: string): Promise<Record<string, unknown>> {
+  const runResult = await client.query(
+    `
+      INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
+      VALUES ($1, 'queued', $2)
+      RETURNING id, status, created_at AS "createdAt"
+    `,
+    [
+      documentId,
+      {
+        strategy: "auto",
+        candidates: ["docling", "pdfplumber", "ocrmypdf", "tesseract", "paddleocr"],
+        llmProvider
+      }
+    ]
+  );
+
+  const run = runResult.rows[0];
+  if (!run) {
+    throw new Error("Could not queue ingestion run.");
+  }
+  return run;
 }
 
 export async function registerDocumentRoutes(app: FastifyInstance): Promise<void> {
@@ -139,7 +169,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       );
 
       const documentId = documentResult.rows[0].id as string;
-      const runResult = await client.query(
+      const ingestionRun = await client.query(
         `
           INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
           VALUES ($1, 'queued', $2)
@@ -156,7 +186,83 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       );
 
       await client.query("COMMIT");
-      return reply.code(201).send({ document: documentResult.rows[0], ingestionRun: runResult.rows[0] });
+      return reply.code(201).send({ document: documentResult.rows[0], ingestionRun: ingestionRun.rows[0] });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/api/documents/:id/reingest", async (request, reply) => {
+    const params = DocumentParamsSchema.parse(request.params);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const documentResult = await client.query(
+        `
+          SELECT
+            id,
+            original_filename AS "originalFilename",
+            media_type AS "mediaType",
+            sha256,
+            source_rights AS "sourceRights",
+            status,
+            metadata,
+            created_at AS "createdAt",
+            updated_at AS "updatedAt"
+          FROM source_documents
+          WHERE id = $1
+          FOR UPDATE
+        `,
+        [params.id]
+      );
+      const document = documentResult.rows[0];
+      if (!document) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({ error: "Source document not found." });
+      }
+
+      const activeRun = await client.query(
+        `
+          SELECT id, status
+          FROM ingestion_runs
+          WHERE source_document_id = $1
+            AND status IN ('queued', 'processing')
+          ORDER BY created_at DESC
+          LIMIT 1
+        `,
+        [params.id]
+      );
+      if (activeRun.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ error: "Document already has an active ingestion run.", ingestionRun: activeRun.rows[0] });
+      }
+
+      const runtimeSettings = await loadRuntimeSettings(client);
+      const ingestionRun = await createQueuedIngestionRun(client, params.id, runtimeSettings.llm.provider);
+      const updatedDocument = await client.query(
+        `
+          UPDATE source_documents
+          SET status = 'queued', updated_at = now()
+          WHERE id = $1
+          RETURNING
+            id,
+            original_filename AS "originalFilename",
+            media_type AS "mediaType",
+            sha256,
+            source_rights AS "sourceRights",
+            status,
+            metadata,
+            created_at AS "createdAt",
+            updated_at AS "updatedAt"
+        `,
+        [params.id]
+      );
+
+      await client.query("COMMIT");
+      return reply.code(201).send({ document: updatedDocument.rows[0], ingestionRun });
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -166,8 +272,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
   });
 
   app.get("/api/documents/:id/pages", async (request) => {
-    const ParamsSchema = z.object({ id: z.string().uuid() });
-    const params = ParamsSchema.parse(request.params);
+    const params = DocumentParamsSchema.parse(request.params);
     const result = await pool.query(
       `
         SELECT

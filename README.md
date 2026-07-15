@@ -70,6 +70,21 @@ Runtime review settings are DB-backed:
 - `worker.llmReviewMinCandidateConfidence`
 - `worker.llmReviewMinFindingSeverity`
 
+## Document Convergence Campaigns
+
+Document convergence campaigns make parser improvement explicit. A campaign selects one or more source documents, queues fresh ingestion runs, evaluates the latest runs against structured acceptance criteria, and records blockers until the documents pass or the campaign reaches its iteration limit.
+
+The first milestone is intentionally manual:
+
+- `POST /api/documents/:id/reingest` queues a fresh run for an existing source document.
+- `POST /api/training-campaigns` creates a campaign over selected document IDs.
+- `POST /api/training-campaigns/:id/run-iteration` queues a fresh run for each campaign document.
+- `POST /api/training-campaigns/:id/evaluate` scores the current iteration and refreshes parser-gap clusters when it fails.
+
+Default acceptance fails closed: every page must have a successful LLM runtime review, high-severity findings must be zero, medium critical findings such as missing candidates or wrong grades must be zero, duplicate rate must stay below the threshold, and detected route-table pages must have route candidates.
+
+This loop does not train the LLM. It turns repeated document failures into parser-gap evidence, fixtures, and deterministic parser patches.
+
 ## Autonomous Flight
 
 The parser self-improvement loop can run without per-run operator clicks while preserving the review boundary for canonical data. Enable the `auto-patch` Compose profile, configure a patch provider, provide GitHub auth to the auto-patch environment when PRs or merges are enabled, then turn on:
