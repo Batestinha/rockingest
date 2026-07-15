@@ -8,10 +8,13 @@ from climbing_ingest_worker.auto_patch import (
     AutoPatchConfig,
     AutoPatchRuntimeSettings,
     PatchRun,
+    build_patch_prompt,
     candidate_expectation,
     enforce_parser_version_bump,
     eval_report_path,
     git_safe_directory_args,
+    git_status_path,
+    is_runtime_worktree_path,
     risk_level_for_parser_gap,
     shadow_report,
     should_queue_local_merge,
@@ -91,6 +94,17 @@ class AutoPatchFixtureTest(unittest.TestCase):
             git_safe_directory_args(Path("/app")),
             ["git", "config", "--global", "--add", "safe.directory", "/app"],
         )
+
+    def test_git_status_path_returns_renamed_destination(self) -> None:
+        self.assertEqual(
+            git_status_path("R  old/path.py -> workers/ingestion/tests/test_candidates.py"),
+            "workers/ingestion/tests/test_candidates.py",
+        )
+
+    def test_runtime_worktree_paths_ignore_node_modules_symlink(self) -> None:
+        self.assertTrue(is_runtime_worktree_path("node_modules"))
+        self.assertTrue(is_runtime_worktree_path("node_modules/.bin/tsx"))
+        self.assertFalse(is_runtime_worktree_path("workers/ingestion/evals/generated/example.json"))
 
     def test_local_merge_requires_all_safety_gates(self) -> None:
         settings = AutoPatchRuntimeSettings(
@@ -175,6 +189,20 @@ class AutoPatchFixtureTest(unittest.TestCase):
             )
 
             self.assertEqual(eval_report_path(config, worktree), work_dir / "run-1-eval-report.json")
+
+    def test_patch_prompt_includes_prior_apply_error_for_retry(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            prompt = build_patch_prompt(
+                make_patch_run(),
+                [],
+                root,
+                {"ok": False},
+                prior_patch_failure="error: corrupt patch at line 23",
+            )
+
+        self.assertIn("Previous generated diff failed git apply validation", prompt)
+        self.assertIn("error: corrupt patch at line 23", prompt)
 
     def test_shadow_report_keeps_baseline_and_patched_summaries(self) -> None:
         report = shadow_report(

@@ -35,6 +35,7 @@ ACTIVE_PATCH_STATUSES = [
     "auto_merge_queued",
     "rollback_queued",
 ]
+PATCH_SYNTHESIS_MAX_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -864,8 +865,21 @@ def changed_files(worktree: Path) -> list[str]:
     for line in output.splitlines():
         if not line.strip():
             continue
-        files.append(line[3:].strip())
+        path = git_status_path(line)
+        if path and not is_runtime_worktree_path(path):
+            files.append(path)
     return files
+
+
+def git_status_path(line: str) -> str:
+    path = line[3:].strip()
+    if " -> " in path:
+        return path.rsplit(" -> ", 1)[1].strip()
+    return path
+
+
+def is_runtime_worktree_path(path: str) -> bool:
+    return path == "node_modules" or path.startswith("node_modules/")
 
 
 def allowed_changed_file(path: str) -> bool:
@@ -923,37 +937,51 @@ def shadow_report(baseline_eval: dict[str, Any], patched_eval: dict[str, Any], f
     }
 
 
-def build_patch_prompt(run: PatchRun, fixture_paths: list[Path], worktree: Path, baseline_report: dict[str, Any]) -> str:
+def build_patch_prompt(
+    run: PatchRun,
+    fixture_paths: list[Path],
+    worktree: Path,
+    baseline_report: dict[str, Any],
+    *,
+    prior_patch_failure: str | None = None,
+) -> str:
     fixture_texts = []
     for path in fixture_paths[:6]:
         fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
     candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py")
     tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
-    return "\n\n".join(
-        [
-            "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
-            "Return a unified diff only. Do not include markdown fences or explanation.",
-            "Allowed files:",
-            "- workers/ingestion/src/climbing_ingest_worker/candidates.py",
-            "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
-            "- workers/ingestion/tests/test_candidates.py",
-            "- workers/ingestion/evals/generated/*.json",
-            "If candidates.py changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
-            "Do not touch DB schema, runtime settings, canonical promotion, dependencies, or unrelated files.",
-            f"Parser gap component: {run.component}",
-            f"Parser gap key: {run.gap_key}",
-            f"Parser gap summary: {run.summary}",
-            f"Risk level: {run.risk_level}",
-            "Baseline eval report:",
-            json.dumps(baseline_report, indent=2)[:12000],
-            "Generated fixtures:",
-            "\n\n--- fixture ---\n\n".join(fixture_texts),
-            "Current candidates.py:",
-            candidates_py,
-            "Current test_candidates.py:",
-            tests_py,
-        ]
-    )
+    sections = [
+        "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
+        "Return a unified diff only. Do not include markdown fences or explanation.",
+        "Allowed files:",
+        "- workers/ingestion/src/climbing_ingest_worker/candidates.py",
+        "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
+        "- workers/ingestion/tests/test_candidates.py",
+        "- workers/ingestion/evals/generated/*.json",
+        "If candidates.py changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
+        "Do not touch DB schema, runtime settings, canonical promotion, dependencies, or unrelated files.",
+        f"Parser gap component: {run.component}",
+        f"Parser gap key: {run.gap_key}",
+        f"Parser gap summary: {run.summary}",
+        f"Risk level: {run.risk_level}",
+        "Baseline eval report:",
+        json.dumps(baseline_report, indent=2)[:12000],
+        "Generated fixtures:",
+        "\n\n--- fixture ---\n\n".join(fixture_texts),
+        "Current candidates.py:",
+        candidates_py,
+        "Current test_candidates.py:",
+        tests_py,
+    ]
+    if prior_patch_failure:
+        sections.extend(
+            [
+                "Previous generated diff failed git apply validation:",
+                prior_patch_failure[:6000],
+                "Return a corrected unified diff that applies cleanly to the current files.",
+            ]
+        )
+    return "\n\n".join(sections)
 
 
 def extract_response_text(response: dict[str, Any]) -> str:
@@ -981,6 +1009,8 @@ def synthesize_patch(
     fixture_paths: list[Path],
     worktree: Path,
     baseline_report: dict[str, Any],
+    *,
+    prior_patch_failure: str | None = None,
 ) -> str:
     if settings.provider != "openai":
         raise RuntimeError(f"Unsupported autoPatch.provider={settings.provider!r}.")
@@ -1005,7 +1035,13 @@ def synthesize_patch(
                 "content": [
                     {
                         "type": "input_text",
-                        "text": build_patch_prompt(run, fixture_paths, worktree, baseline_report),
+                        "text": build_patch_prompt(
+                            run,
+                            fixture_paths,
+                            worktree,
+                            baseline_report,
+                            prior_patch_failure=prior_patch_failure,
+                        ),
                     }
                 ],
             },
@@ -1039,10 +1075,53 @@ def synthesize_patch(
 def apply_patch_diff(worktree: Path, diff: str) -> None:
     patch_path = worktree / ".auto-patch.diff"
     patch_path.write_text(diff, encoding="utf-8")
-    result = run_command(["git", "apply", "--whitespace=fix", str(patch_path)], cwd=worktree, timeout_seconds=60)
-    patch_path.unlink(missing_ok=True)
-    if not result["ok"]:
-        raise RuntimeError(result["stderr"] or result["stdout"] or "Generated patch did not apply.")
+    try:
+        check = run_command(["git", "apply", "--check", str(patch_path)], cwd=worktree, timeout_seconds=60)
+        if not check["ok"]:
+            raise RuntimeError(check["stderr"] or check["stdout"] or "Generated patch did not apply.")
+        result = run_command(["git", "apply", "--whitespace=fix", str(patch_path)], cwd=worktree, timeout_seconds=60)
+        if not result["ok"]:
+            raise RuntimeError(result["stderr"] or result["stdout"] or "Generated patch did not apply.")
+    finally:
+        patch_path.unlink(missing_ok=True)
+
+
+def synthesize_and_apply_patch(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    run: PatchRun,
+    fixture_paths: list[Path],
+    worktree: Path,
+    baseline_report: dict[str, Any],
+) -> str:
+    prior_patch_failure: str | None = None
+    last_error: str | None = None
+    for attempt in range(1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
+        diff = synthesize_patch(
+            config,
+            settings,
+            run,
+            fixture_paths,
+            worktree,
+            baseline_report,
+            prior_patch_failure=prior_patch_failure,
+        )
+        try:
+            apply_patch_diff(worktree, diff)
+            return diff
+        except RuntimeError as error:
+            last_error = str(error)
+            prior_patch_failure = "\n\n".join(
+                [
+                    f"Attempt {attempt} failed with:",
+                    last_error[:3000],
+                    "Generated diff excerpt:",
+                    diff[:3000],
+                ]
+            )
+    raise RuntimeError(
+        f"Generated patch did not apply after {PATCH_SYNTHESIS_MAX_ATTEMPTS} attempts. Last error: {last_error}"
+    )
 
 
 def commit_verified_changes(config: AutoPatchConfig, run: PatchRun, worktree: Path, files: list[str]) -> str:
@@ -1324,8 +1403,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             )
             return
 
-        diff = synthesize_patch(config, settings, run, fixture_paths, worktree, baseline_report)
-        apply_patch_diff(worktree, diff)
+        synthesize_and_apply_patch(config, settings, run, fixture_paths, worktree, baseline_report)
         files = changed_files(worktree)
         enforce_allowed_changes(files)
         parser_version_after = enforce_parser_version_bump(run, worktree, files)
