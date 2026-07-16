@@ -11,7 +11,7 @@ from .parsers import PageArtifact, normalize_bbox
 
 
 EXTRACTOR_NAME = "img2table-tesseract-rendered-page"
-EXTRACTOR_VERSION = "0.1.1"
+EXTRACTOR_VERSION = "0.1.2"
 GRADE_TOKEN_RE = re.compile(
     r"\b(?:proj\.?|[1-9][abcABC](?:\+)?(?:/[1-9]?[abcABC]?(?:\+)?)?\??|[1-9]\+?|VIII|VII|VI|IV|V)\b",
     re.IGNORECASE,
@@ -139,43 +139,163 @@ def _clean_recovered_grade_text(value: str) -> str:
     return _clean_text(value).replace(" ", "").strip(".,;:()[]{}|")
 
 
-def _recover_empty_grade_cell_text(image: Any, bbox: dict[str, float]) -> str:
-    if not bbox or not bbox.get("width") or not bbox.get("height"):
+def _component_bbox(points: list[tuple[int, int]]) -> dict[str, Any]:
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return {
+        "points": points,
+        "count": len(points),
+        "x1": min(xs),
+        "y1": min(ys),
+        "x2": max(xs) + 1,
+        "y2": max(ys) + 1,
+        "width": max(xs) - min(xs) + 1,
+        "height": max(ys) - min(ys) + 1,
+    }
+
+
+def _dark_components(crop: Any, *, threshold: int = 140, min_pixels: int = 10) -> list[dict[str, Any]]:
+    width, height = crop.size
+    pixels = crop.convert("L").load()
+    seen: set[tuple[int, int]] = set()
+    components: list[dict[str, Any]] = []
+    for y in range(height):
+        for x in range(width):
+            if (x, y) in seen or pixels[x, y] >= threshold:
+                continue
+            stack = [(x, y)]
+            seen.add((x, y))
+            points: list[tuple[int, int]] = []
+            while stack:
+                current_x, current_y = stack.pop()
+                points.append((current_x, current_y))
+                for delta_x, delta_y in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                    next_x = current_x + delta_x
+                    next_y = current_y + delta_y
+                    if not (0 <= next_x < width and 0 <= next_y < height):
+                        continue
+                    if (next_x, next_y) in seen or pixels[next_x, next_y] >= threshold:
+                        continue
+                    seen.add((next_x, next_y))
+                    stack.append((next_x, next_y))
+            if len(points) >= min_pixels:
+                components.append(_component_bbox(points))
+    return sorted(components, key=lambda component: int(component["count"]), reverse=True)
+
+
+def _component_top_bottom_delta(component: dict[str, Any]) -> float:
+    points = component["points"]
+    min_y = int(component["y1"])
+    max_y = int(component["y2"]) - 1
+    sample_height = max(2, min(5, int(component["height"]) // 3 or 1))
+    top_points = [point for point in points if point[1] < min_y + sample_height]
+    bottom_points = [point for point in points if point[1] > max_y - sample_height]
+    if not top_points or not bottom_points:
+        return 0
+    top_average = sum(point[0] for point in top_points) / len(top_points)
+    bottom_average = sum(point[0] for point in bottom_points) / len(bottom_points)
+    return top_average - bottom_average
+
+
+def _vertical_overlap_ratio(left: dict[str, Any], right: dict[str, Any]) -> float:
+    overlap = max(0, min(int(left["y2"]), int(right["y2"])) - max(int(left["y1"]), int(right["y1"])))
+    shorter_height = max(1, min(int(left["height"]), int(right["height"])))
+    return overlap / shorter_height
+
+
+def _recover_source_font_grade_glyph(crop: Any) -> str:
+    width, height = crop.size
+    if width <= 0 or height <= 0:
         return ""
-    try:
-        import pytesseract
-    except ImportError:  # pragma: no cover - depends on runtime image OCR installation
+    components = [
+        component
+        for component in _dark_components(crop)
+        if int(component["height"]) >= max(10, int(height * 0.6))
+        and int(component["width"]) <= max(12, int(width * 0.22))
+    ]
+    if len(components) != 2:
         return ""
 
+    left, right = sorted(components, key=lambda component: int(component["x1"]))
+    gap = int(right["x1"]) - int(left["x2"])
+    if gap < 2 or gap > max(24, int(width * 0.25)):
+        return ""
+    if _vertical_overlap_ratio(left, right) < 0.72:
+        return ""
+
+    left_delta = _component_top_bottom_delta(left)
+    right_delta = _component_top_bottom_delta(right)
+    if left_delta >= 3 and abs(right_delta) <= 1.5:
+        return "/1"
+    return ""
+
+
+def _crop_box_from_bbox(image: Any, bbox: dict[str, float], *, pad_x: int = 0, pad_y: int = 0) -> tuple[int, int, int, int]:
     width, height = image.size
     left = int(float(bbox.get("x") or 0) * width)
     top = int(float(bbox.get("y") or 0) * height)
     right = int((float(bbox.get("x") or 0) + float(bbox.get("width") or 0)) * width)
     bottom = int((float(bbox.get("y") or 0) + float(bbox.get("height") or 0)) * height)
-    pad_x = max(2, int((right - left) * 0.25))
-    pad_y = max(2, int((bottom - top) * 0.6))
-    crop_box = (
+    return (
         max(0, left - pad_x),
         max(0, top - pad_y),
         min(width, right + pad_x),
         min(height, bottom + pad_y),
     )
-    if crop_box[2] <= crop_box[0] or crop_box[3] <= crop_box[1]:
-        return ""
 
+
+def _inner_grade_cell_crop(image: Any, bbox: dict[str, float]) -> Any | None:
+    crop_box = _crop_box_from_bbox(image, bbox)
+    if crop_box[2] <= crop_box[0] or crop_box[3] <= crop_box[1]:
+        return None
     crop = image.crop(crop_box)
-    for psm in (7, 10):
-        text = pytesseract.image_to_string(
-            crop,
-            config=(
-                f"--psm {psm} "
-                "-c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+$/%"
-            ),
-        )
-        cleaned = _clean_recovered_grade_text(text)
-        if RECOVERED_GRADE_CELL_RE.fullmatch(cleaned):
-            return cleaned
-    return ""
+    width, height = crop.size
+    margin_x = min(max(3, int(width * 0.04)), max(3, width // 6))
+    margin_y = min(max(3, int(height * 0.12)), max(3, height // 4))
+    inner_box = (margin_x, margin_y, max(margin_x, width - margin_x), max(margin_y, height - margin_y))
+    if inner_box[2] <= inner_box[0] or inner_box[3] <= inner_box[1]:
+        return None
+    return crop.crop(inner_box)
+
+
+def _recover_empty_grade_cell_text(image: Any, bbox: dict[str, float]) -> tuple[str, str]:
+    if not bbox or not bbox.get("width") or not bbox.get("height"):
+        return "", ""
+    try:
+        import pytesseract
+    except ImportError:  # pragma: no cover - depends on runtime image OCR installation
+        pytesseract = None
+
+    crop_box = _crop_box_from_bbox(image, bbox)
+    if crop_box[2] <= crop_box[0] or crop_box[3] <= crop_box[1]:
+        return "", ""
+    left, top, right, bottom = crop_box
+    pad_x = max(2, int((right - left) * 0.25))
+    pad_y = max(2, int((bottom - top) * 0.6))
+    ocr_crop_box = _crop_box_from_bbox(image, bbox, pad_x=pad_x, pad_y=pad_y)
+    if pytesseract is not None:
+        crop = image.crop(ocr_crop_box)
+        for psm in (7, 10):
+            try:
+                text = pytesseract.image_to_string(
+                    crop,
+                    config=(
+                        f"--psm {psm} "
+                        "-c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+$/%"
+                    ),
+                )
+            except Exception:  # pragma: no cover - depends on local Tesseract binary availability
+                break
+            cleaned = _clean_recovered_grade_text(text)
+            if RECOVERED_GRADE_CELL_RE.fullmatch(cleaned):
+                return cleaned, "tesseract-grade-cell-crop"
+
+    inner_crop = _inner_grade_cell_crop(image, bbox)
+    if inner_crop is not None:
+        source_font_grade = _recover_source_font_grade_glyph(inner_crop)
+        if source_font_grade:
+            return source_font_grade, "source-font-grade-cell-template"
+    return "", ""
 
 
 def _table_confidence(rows: list[dict[str, Any]]) -> float | None:
@@ -229,8 +349,9 @@ def _table_rows(table: Any, *, width: int, height: int, rendered_image: Any | No
             text = _clean_text(getattr(raw_cell, "value", ""))
             bbox = _bbox_dict(getattr(raw_cell, "bbox", None), width=width, height=height)
             recovered = ""
+            recovered_by = ""
             if not text and rendered_image is not None and _is_likely_grade_column(column_index, column_count):
-                recovered = _recover_empty_grade_cell_text(rendered_image, bbox)
+                recovered, recovered_by = _recover_empty_grade_cell_text(rendered_image, bbox)
                 text = recovered
             cell_payload: dict[str, Any] = {
                 "columnIndex": column_index,
@@ -239,7 +360,7 @@ def _table_rows(table: Any, *, width: int, height: int, rendered_image: Any | No
             }
             if recovered:
                 cell_payload["recoveredText"] = recovered
-                cell_payload["recoveredBy"] = "tesseract-grade-cell-crop"
+                cell_payload["recoveredBy"] = recovered_by or "rendered-grade-cell-recovery"
             confidence = _cell_confidence(raw_cell)
             if confidence is not None:
                 cell_payload["confidence"] = confidence

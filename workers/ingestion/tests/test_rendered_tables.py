@@ -6,6 +6,8 @@ from climbing_ingest_worker.parsers import PageArtifact
 from climbing_ingest_worker.rendered_tables import (
     RECOVERED_GRADE_CELL_RE,
     _clean_recovered_grade_text,
+    _recover_empty_grade_cell_text,
+    _recover_source_font_grade_glyph,
     _is_likely_grade_column,
     rendered_table_is_plausible,
     should_extract_rendered_tables,
@@ -119,6 +121,40 @@ class RenderedTableExtractionTest(unittest.TestCase):
         self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("Al")))
         self.assertFalse(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("Bikini")))
         self.assertFalse(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("aT")))
+
+    def test_recovers_source_font_slash_one_shape_from_empty_grade_cell(self) -> None:
+        from PIL import Image, ImageDraw
+
+        crop = Image.new("L", (120, 32), "white")
+        draw = ImageDraw.Draw(crop)
+        draw.line((54, 6, 46, 27), fill="black", width=2)
+        draw.line((66, 6, 66, 27), fill="black", width=2)
+
+        self.assertEqual(_recover_source_font_grade_glyph(crop), "/1")
+
+    def test_rejects_two_vertical_strokes_as_source_font_grade(self) -> None:
+        from PIL import Image, ImageDraw
+
+        crop = Image.new("L", (120, 32), "white")
+        draw = ImageDraw.Draw(crop)
+        draw.line((50, 6, 50, 27), fill="black", width=2)
+        draw.line((66, 6, 66, 27), fill="black", width=2)
+
+        self.assertEqual(_recover_source_font_grade_glyph(crop), "")
+
+    def test_empty_grade_cell_recovery_records_source_font_template_method(self) -> None:
+        from PIL import Image, ImageDraw
+
+        image = Image.new("L", (140, 44), "white")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 139, 43), outline="black", width=2)
+        draw.line((70, 12, 62, 33), fill="black", width=2)
+        draw.line((82, 12, 82, 33), fill="black", width=2)
+
+        recovered, recovered_by = _recover_empty_grade_cell_text(image, {"x": 0, "y": 0, "width": 1, "height": 1})
+
+        self.assertEqual(recovered, "/1")
+        self.assertEqual(recovered_by, "source-font-grade-cell-template")
 
 
 if __name__ == "__main__":
