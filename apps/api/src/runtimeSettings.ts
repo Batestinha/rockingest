@@ -49,6 +49,10 @@ export interface RuntimeSettings {
     llmMaxSpendPerImagePageEur: number;
     llmEstimatedTextTaskCostEur: number;
     llmEstimatedImageTaskCostEur: number;
+    renderedTableExtractionEnabled: boolean;
+    renderedTableMaxPagesPerRun: number;
+    renderedTableMaxRotationsPerPage: number;
+    renderedTableSparseTextLineThreshold: number;
   };
   autoPatch: {
     enabled: boolean;
@@ -108,7 +112,11 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     llmMaxSpendPerTextPageEur: 0.03,
     llmMaxSpendPerImagePageEur: 0.10,
     llmEstimatedTextTaskCostEur: 0.03,
-    llmEstimatedImageTaskCostEur: 0.10
+    llmEstimatedImageTaskCostEur: 0.10,
+    renderedTableExtractionEnabled: true,
+    renderedTableMaxPagesPerRun: 8,
+    renderedTableMaxRotationsPerPage: 4,
+    renderedTableSparseTextLineThreshold: 24
   },
   autoPatch: {
     enabled: false,
@@ -330,7 +338,27 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       llmEstimatedTextTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedTextTaskCostEur")
         ?? DEFAULT_SETTINGS.worker.llmEstimatedTextTaskCostEur,
       llmEstimatedImageTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedImageTaskCostEur")
-        ?? DEFAULT_SETTINGS.worker.llmEstimatedImageTaskCostEur
+        ?? DEFAULT_SETTINGS.worker.llmEstimatedImageTaskCostEur,
+      renderedTableExtractionEnabled: settingBoolean(
+        values,
+        "worker.renderedTableExtractionEnabled",
+        DEFAULT_SETTINGS.worker.renderedTableExtractionEnabled
+      ),
+      renderedTableMaxPagesPerRun: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "worker.renderedTableMaxPagesPerRun",
+        DEFAULT_SETTINGS.worker.renderedTableMaxPagesPerRun
+      ))),
+      renderedTableMaxRotationsPerPage: Math.min(4, Math.max(1, Math.trunc(settingNumber(
+        values,
+        "worker.renderedTableMaxRotationsPerPage",
+        DEFAULT_SETTINGS.worker.renderedTableMaxRotationsPerPage
+      )))),
+      renderedTableSparseTextLineThreshold: Math.max(0, Math.trunc(settingNumber(
+        values,
+        "worker.renderedTableSparseTextLineThreshold",
+        DEFAULT_SETTINGS.worker.renderedTableSparseTextLineThreshold
+      )))
     },
     autoPatch: {
       enabled: settingBoolean(values, "autoPatch.enabled", DEFAULT_SETTINGS.autoPatch.enabled),
@@ -438,6 +466,10 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "worker.llmMinDeterministicConfidence": env.LLM_MIN_DETERMINISTIC_CONFIDENCE,
     "worker.llmRequestTimeoutSeconds": env.LLM_REQUEST_TIMEOUT_SECONDS,
     "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES,
+    "worker.renderedTableExtractionEnabled": env.RENDERED_TABLE_EXTRACTION_ENABLED,
+    "worker.renderedTableMaxPagesPerRun": env.RENDERED_TABLE_MAX_PAGES_PER_RUN,
+    "worker.renderedTableMaxRotationsPerPage": env.RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE,
+    "worker.renderedTableSparseTextLineThreshold": env.RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD,
     "autoPatch.enabled": env.AUTO_PATCH_ENABLED,
     "autoPatch.autoQueueEligible": env.AUTO_PATCH_AUTO_QUEUE_ELIGIBLE,
     "autoPatch.autoMergeEnabled": env.AUTO_PATCH_AUTO_MERGE_ENABLED,
@@ -499,7 +531,11 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     ["LLM_MAX_TASKS_PER_RUN", "worker.llmMaxTasksPerRun", resolved.worker.llmMaxTasksPerRun, "Maximum structured extraction tasks per ingestion run sent for LLM assistance."],
     ["LLM_MIN_DETERMINISTIC_CONFIDENCE", "worker.llmMinDeterministicConfidence", resolved.worker.llmMinDeterministicConfidence, "Minimum deterministic confidence before LLM triage is considered low-confidence."],
     ["LLM_REQUEST_TIMEOUT_SECONDS", "worker.llmRequestTimeoutSeconds", resolved.worker.llmRequestTimeoutSeconds, "Worker timeout for structured extraction requests."],
-    ["LLM_INCLUDE_IMAGES", "worker.llmIncludeImages", resolved.worker.llmIncludeImages, "Whether worker LLM requests include page images when available."]
+    ["LLM_INCLUDE_IMAGES", "worker.llmIncludeImages", resolved.worker.llmIncludeImages, "Whether worker LLM requests include page images when available."],
+    ["RENDERED_TABLE_EXTRACTION_ENABLED", "worker.renderedTableExtractionEnabled", resolved.worker.renderedTableExtractionEnabled, "Whether the worker runs local rendered-page table extraction."],
+    ["RENDERED_TABLE_MAX_PAGES_PER_RUN", "worker.renderedTableMaxPagesPerRun", resolved.worker.renderedTableMaxPagesPerRun, "Maximum pages per ingestion run that may invoke rendered-page table OCR."],
+    ["RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE", "worker.renderedTableMaxRotationsPerPage", resolved.worker.renderedTableMaxRotationsPerPage, "Maximum rendered page orientations to try per page."],
+    ["RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD", "worker.renderedTableSparseTextLineThreshold", resolved.worker.renderedTableSparseTextLineThreshold, "Sparse text threshold for rendered-page table extraction."]
   ] as const) {
     if (env[envKey] !== undefined) {
       entries.push({ key: settingKey, value, description });

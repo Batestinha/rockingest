@@ -23,6 +23,10 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertFalse(resolve_worker_runtime_settings().automation_safe_mode_enabled)
         self.assertEqual(resolve_worker_runtime_settings().automation_max_host_load_1m, 6)
         self.assertEqual(resolve_worker_runtime_settings().automation_min_available_memory_mb, 1024)
+        self.assertTrue(resolve_worker_runtime_settings().rendered_table_extraction_enabled)
+        self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_pages_per_run, 8)
+        self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_rotations_per_page, 4)
+        self.assertEqual(resolve_worker_runtime_settings().rendered_table_sparse_text_line_threshold, 24)
 
     def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key_when_unset(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -83,6 +87,10 @@ class WorkerConfigTest(unittest.TestCase):
             "worker.llmMaxSpendPerImagePageEur": "0.12",
             "worker.llmEstimatedTextTaskCostEur": "0.02",
             "worker.llmEstimatedImageTaskCostEur": "0.08",
+            "worker.renderedTableExtractionEnabled": "false",
+            "worker.renderedTableMaxPagesPerRun": "3",
+            "worker.renderedTableMaxRotationsPerPage": "9",
+            "worker.renderedTableSparseTextLineThreshold": "12",
             "automation.safeModeEnabled": "true",
             "automation.safeModeReason": "maintenance",
             "automation.maxHostLoad1m": "4.5",
@@ -106,6 +114,10 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(settings.llm_max_spend_per_image_page_eur, 0.12)
         self.assertEqual(settings.llm_estimated_text_task_cost_eur, 0.02)
         self.assertEqual(settings.llm_estimated_image_task_cost_eur, 0.08)
+        self.assertFalse(settings.rendered_table_extraction_enabled)
+        self.assertEqual(settings.rendered_table_max_pages_per_run, 3)
+        self.assertEqual(settings.rendered_table_max_rotations_per_page, 4)
+        self.assertEqual(settings.rendered_table_sparse_text_line_threshold, 12)
         self.assertTrue(settings.automation_safe_mode_enabled)
         self.assertEqual(settings.automation_safe_mode_reason, "maintenance")
         self.assertEqual(settings.automation_max_host_load_1m, 4.5)

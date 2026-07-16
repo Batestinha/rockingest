@@ -43,6 +43,10 @@ type SettingsFormValues = {
   llmMaxSpendPerImagePageEur: number;
   llmEstimatedTextTaskCostEur: number;
   llmEstimatedImageTaskCostEur: number;
+  renderedTableExtractionEnabled: boolean;
+  renderedTableMaxPagesPerRun: number;
+  renderedTableMaxRotationsPerPage: number;
+  renderedTableSparseTextLineThreshold: number;
   autoPatchEnabled: boolean;
   autoPatchAutoQueueEligible: boolean;
   autoPatchAutoMergeEnabled: boolean;
@@ -150,6 +154,10 @@ export function RuntimeSettings(): JSX.Element {
         llmMaxSpendPerImagePageEur: data.effective.worker.llmMaxSpendPerImagePageEur,
         llmEstimatedTextTaskCostEur: data.effective.worker.llmEstimatedTextTaskCostEur,
         llmEstimatedImageTaskCostEur: data.effective.worker.llmEstimatedImageTaskCostEur,
+        renderedTableExtractionEnabled: data.effective.worker.renderedTableExtractionEnabled,
+        renderedTableMaxPagesPerRun: data.effective.worker.renderedTableMaxPagesPerRun,
+        renderedTableMaxRotationsPerPage: data.effective.worker.renderedTableMaxRotationsPerPage,
+        renderedTableSparseTextLineThreshold: data.effective.worker.renderedTableSparseTextLineThreshold,
         autoPatchEnabled: data.effective.autoPatch.enabled,
         autoPatchAutoQueueEligible: data.effective.autoPatch.autoQueueEligible,
         autoPatchAutoMergeEnabled: data.effective.autoPatch.autoMergeEnabled,
@@ -256,6 +264,13 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "worker.llmMaxSpendPerImagePageEur", value: values.llmMaxSpendPerImagePageEur });
       await updateRuntimeSetting({ key: "worker.llmEstimatedTextTaskCostEur", value: values.llmEstimatedTextTaskCostEur });
       await updateRuntimeSetting({ key: "worker.llmEstimatedImageTaskCostEur", value: values.llmEstimatedImageTaskCostEur });
+      await updateRuntimeSetting({ key: "worker.renderedTableExtractionEnabled", value: values.renderedTableExtractionEnabled });
+      await updateRuntimeSetting({ key: "worker.renderedTableMaxPagesPerRun", value: values.renderedTableMaxPagesPerRun });
+      await updateRuntimeSetting({ key: "worker.renderedTableMaxRotationsPerPage", value: values.renderedTableMaxRotationsPerPage });
+      await updateRuntimeSetting({
+        key: "worker.renderedTableSparseTextLineThreshold",
+        value: values.renderedTableSparseTextLineThreshold
+      });
       await updateRuntimeSetting({ key: "autoPatch.enabled", value: values.autoPatchEnabled });
       await updateRuntimeSetting({ key: "autoPatch.autoQueueEligible", value: values.autoPatchAutoQueueEligible });
       await updateRuntimeSetting({ key: "autoPatch.autoMergeEnabled", value: values.autoPatchAutoMergeEnabled });
@@ -410,6 +425,22 @@ export function RuntimeSettings(): JSX.Element {
               <InputNumber min={0} step={0.01} className="full-width" />
             </Form.Item>
           </div>
+          <Card size="small" title="Rendered Tables" className="settings-subcard">
+            <div className="settings-grid">
+              <Form.Item name="renderedTableExtractionEnabled" label="Extractor enabled" valuePropName="checked">
+                <Switch />
+              </Form.Item>
+              <Form.Item name="renderedTableMaxPagesPerRun" label="Max pages/run" rules={[{ required: true }]}>
+                <InputNumber min={0} max={500} className="full-width" />
+              </Form.Item>
+              <Form.Item name="renderedTableMaxRotationsPerPage" label="Max rotations/page" rules={[{ required: true }]}>
+                <InputNumber min={1} max={4} className="full-width" />
+              </Form.Item>
+              <Form.Item name="renderedTableSparseTextLineThreshold" label="Sparse text line threshold" rules={[{ required: true }]}>
+                <InputNumber min={0} max={300} className="full-width" />
+              </Form.Item>
+            </div>
+          </Card>
           <Card size="small" title="Auto Patch" className="settings-subcard">
             <div className="settings-grid">
               <Form.Item name="autoPatchEnabled" label="Worker enabled" valuePropName="checked">

@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+import re
+import tempfile
+import unicodedata
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from .parsers import PageArtifact, normalize_bbox
+
+
+EXTRACTOR_NAME = "img2table-tesseract-rendered-page"
+EXTRACTOR_VERSION = "0.1.0"
+GRADE_TOKEN_RE = re.compile(
+    r"\b(?:proj\.?|[1-9][abcABC](?:\+)?(?:/[1-9]?[abcABC]?(?:\+)?)?\??|[1-9]\+?|VIII|VII|VI|IV|V)\b",
+    re.IGNORECASE,
+)
+NUMBERED_LABEL_RE = re.compile(r"^\s*(?:\d{1,3}|[A-Z])[\).:-]?\s+\S+", re.MULTILINE)
+TABLE_HEADER_TERMS = ("nome", "grau", "cotacao", "cotacao", "class", "descri", "sector", "setor", "bloco")
+REVERSED_COMMON_TERMS = (
+    "blocos",
+    "bloco",
+    "sector",
+    "setor",
+    "nome",
+    "grau",
+    "croqui",
+    "vias",
+    "cavalo",
+)
+ROTATIONS = (0, 90, 180, 270)
+
+
+def _search_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    ascii_text = "".join(character for character in normalized if not unicodedata.combining(character))
+    return ascii_text.lower()
+
+
+def _table_header_hit_count(text: str) -> int:
+    searchable = _search_text(text)
+    return sum(1 for term in TABLE_HEADER_TERMS if re.search(rf"\b{re.escape(term)}\b", searchable))
+
+
+def _has_reversed_common_terms(text: str) -> bool:
+    searchable = _search_text(text)
+    hits = sum(1 for term in REVERSED_COMMON_TERMS if term[::-1] in searchable)
+    return hits >= 2
+
+
+def should_extract_rendered_tables(
+    page: PageArtifact,
+    deterministic_candidates: list[dict[str, Any]],
+    *,
+    sparse_text_line_threshold: int,
+) -> bool:
+    if not page.image_storage_path:
+        return False
+
+    text = page.text_content or ""
+    route_candidate_count = sum(
+        1
+        for candidate in deterministic_candidates
+        if candidate.get("entity_type") in {"sport_route", "boulder_problem", "multipitch_route"}
+    )
+    line_count = len([line for line in text.splitlines() if line.strip()])
+    numbered_label_count = len(NUMBERED_LABEL_RE.findall(text))
+    grade_token_count = len(GRADE_TOKEN_RE.findall(text))
+    header_hits = _table_header_hit_count(text)
+    reversed_text = _has_reversed_common_terms(text)
+    sparse_text = line_count <= sparse_text_line_threshold
+    existing_tables = page.artifact.get("tables") if isinstance(page.artifact, dict) else None
+
+    if isinstance(existing_tables, list) and existing_tables:
+        return False
+    if reversed_text:
+        return True
+    if route_candidate_count:
+        return False
+    return sparse_text or header_hits >= 2 or numbered_label_count >= 8 or grade_token_count >= 4
+
+
+def _clean_text(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "").replace("\n", " ")).strip()
+
+
+def _bbox_dict(bbox: Any, *, width: int, height: int) -> dict[str, float]:
+    try:
+        x1 = float(bbox.x1)
+        y1 = float(bbox.y1)
+        x2 = float(bbox.x2)
+        y2 = float(bbox.y2)
+    except (AttributeError, TypeError, ValueError):
+        return {"x": 0, "y": 0, "width": 0, "height": 0}
+    return normalize_bbox(x1, y1, x2 - x1, y2 - y1, width, height)
+
+
+def _row_bbox(cells: list[dict[str, Any]]) -> dict[str, float]:
+    boxes = [cell.get("boundingBox") for cell in cells if isinstance(cell.get("boundingBox"), dict)]
+    if not boxes:
+        return {"x": 0, "y": 0, "width": 0, "height": 0}
+
+    left = min(float(box.get("x") or 0) for box in boxes)
+    top = min(float(box.get("y") or 0) for box in boxes)
+    right = max(float(box.get("x") or 0) + float(box.get("width") or 0) for box in boxes)
+    bottom = max(float(box.get("y") or 0) + float(box.get("height") or 0) for box in boxes)
+    return {
+        "x": max(0, min(1, left)),
+        "y": max(0, min(1, top)),
+        "width": max(0, min(1, right - left)),
+        "height": max(0, min(1, bottom - top)),
+    }
+
+
+def _cell_confidence(cell: Any) -> float | None:
+    confidence = getattr(cell, "confidence", None)
+    if isinstance(confidence, int | float) and not isinstance(confidence, bool):
+        return max(0, min(1, float(confidence) / 100 if confidence > 1 else float(confidence)))
+    return None
+
+
+def _table_confidence(rows: list[dict[str, Any]]) -> float | None:
+    values: list[float] = []
+    for row in rows:
+        for cell in row.get("cells", []):
+            confidence = cell.get("confidence") if isinstance(cell, dict) else None
+            if isinstance(confidence, int | float) and not isinstance(confidence, bool):
+                values.append(float(confidence))
+    return sum(values) / len(values) if values else None
+
+
+def _table_score(rows: list[dict[str, Any]]) -> int:
+    text = "\n".join(_clean_text(row.get("text")) for row in rows)
+    grade_count = len(GRADE_TOKEN_RE.findall(text))
+    numbered_count = len(NUMBERED_LABEL_RE.findall(text))
+    header_hits = _table_header_hit_count(text)
+    populated_rows = sum(1 for row in rows if _clean_text(row.get("text")))
+    multi_cell_rows = sum(1 for row in rows if len([cell for cell in row.get("cells", []) if _clean_text(cell.get("text"))]) >= 3)
+    return grade_count * 2 + numbered_count + header_hits + min(populated_rows, 6) + min(multi_cell_rows, 6)
+
+
+def _table_rows(table: Any, *, width: int, height: int) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    content = getattr(table, "content", None)
+    if not hasattr(content, "values"):
+        return rows
+
+    for row_index, raw_row in enumerate(content.values()):
+        cells: list[dict[str, Any]] = []
+        for column_index, raw_cell in enumerate(raw_row):
+            text = _clean_text(getattr(raw_cell, "value", ""))
+            bbox = _bbox_dict(getattr(raw_cell, "bbox", None), width=width, height=height)
+            cell_payload: dict[str, Any] = {
+                "columnIndex": column_index,
+                "text": text,
+                "boundingBox": bbox,
+            }
+            confidence = _cell_confidence(raw_cell)
+            if confidence is not None:
+                cell_payload["confidence"] = confidence
+            cells.append(cell_payload)
+
+        row_text = " ".join(cell["text"] for cell in cells if cell["text"])
+        rows.append(
+            {
+                "rowIndex": row_index,
+                "text": row_text,
+                "boundingBox": _row_bbox(cells),
+                "cells": cells,
+            }
+        )
+
+    return rows
+
+
+def _extract_orientation(image_path: Path, *, orientation_degrees: int) -> tuple[list[dict[str, Any]], list[str]]:
+    from img2table.document import Image as TableImage
+    from img2table.ocr import TesseractOCR
+    from PIL import Image as PILImage
+
+    warnings: list[str] = []
+    with PILImage.open(image_path) as image:
+        rendered = image.convert("RGB")
+        if orientation_degrees:
+            rendered = rendered.rotate(-orientation_degrees, expand=True)
+        width, height = rendered.size
+
+        with tempfile.TemporaryDirectory(prefix="rendered-table-") as temp_dir:
+            rotated_path = Path(temp_dir) / "page.png"
+            rendered.save(rotated_path)
+
+            last_error: Exception | None = None
+            extracted: list[Any] = []
+            for language in ("por+eng", "eng"):
+                try:
+                    ocr = TesseractOCR(n_threads=1, lang=language, psm=11)
+                    document = TableImage(rotated_path, detect_rotation=False)
+                    extracted = document.extract_tables(
+                        ocr=ocr,
+                        implicit_rows=False,
+                        implicit_columns=False,
+                        borderless_tables=False,
+                        min_confidence=40,
+                        max_workers=1,
+                    )
+                    break
+                except Exception as error:  # pragma: no cover - depends on local Tesseract/img2table installation
+                    last_error = error
+                    extracted = []
+            else:
+                warnings.append(f"img2table extraction failed at {orientation_degrees} degrees: {last_error}")
+
+    tables: list[dict[str, Any]] = []
+    for table_index, table in enumerate(extracted):
+        rows = _table_rows(table, width=width, height=height)
+        score = _table_score(rows)
+        if score < 2:
+            continue
+
+        table_key = f"{image_path.stem}-rot-{orientation_degrees}-table-{table_index}"
+        confidence = _table_confidence(rows)
+        payload: dict[str, Any] = {
+            "kind": "rendered_table",
+            "renderedTableKey": table_key,
+            "extractor": EXTRACTOR_NAME,
+            "extractorVersion": EXTRACTOR_VERSION,
+            "orientationDegrees": orientation_degrees,
+            "tableIndex": table_index,
+            "coordinateSpace": "rendered_page_after_orientation",
+            "boundingBox": _bbox_dict(getattr(table, "bbox", None), width=width, height=height),
+            "rows": rows,
+            "score": score,
+            "warnings": [],
+        }
+        title = _clean_text(getattr(table, "title", ""))
+        if title:
+            payload["title"] = title
+        if confidence is not None:
+            payload["confidence"] = confidence
+        tables.append(payload)
+
+    return tables, warnings
+
+
+def extract_rendered_tables(
+    page: PageArtifact,
+    *,
+    max_rotations_per_page: int,
+) -> dict[str, Any]:
+    if not page.image_storage_path:
+        return {
+            "tables": [],
+            "attempted": False,
+            "warnings": ["Page has no rendered image path."],
+            "extractor": EXTRACTOR_NAME,
+            "extractorVersion": EXTRACTOR_VERSION,
+        }
+
+    image_path = Path(page.image_storage_path)
+    if not image_path.exists():
+        return {
+            "tables": [],
+            "attempted": False,
+            "warnings": [f"Rendered page image does not exist: {image_path}"],
+            "extractor": EXTRACTOR_NAME,
+            "extractorVersion": EXTRACTOR_VERSION,
+        }
+
+    orientation_results: list[dict[str, Any]] = []
+    rotations = ROTATIONS[: max(1, min(4, max_rotations_per_page))]
+    for orientation_degrees in rotations:
+        try:
+            tables, warnings = _extract_orientation(image_path, orientation_degrees=orientation_degrees)
+        except ImportError as error:
+            return {
+                "tables": [],
+                "attempted": False,
+                "warnings": [f"img2table is not installed: {error}"],
+                "extractor": EXTRACTOR_NAME,
+                "extractorVersion": EXTRACTOR_VERSION,
+            }
+        except Exception as error:  # pragma: no cover - depends on image/OCR runtime details
+            tables = []
+            warnings = [f"Rendered table extraction failed at {orientation_degrees} degrees: {error}"]
+
+        orientation_results.append(
+            {
+                "orientationDegrees": orientation_degrees,
+                "tables": tables,
+                "score": sum(int(table.get("score") or 0) for table in tables),
+                "rowCount": sum(len(table.get("rows", [])) for table in tables),
+                "warnings": warnings,
+            }
+        )
+
+    selected = max(
+        orientation_results,
+        key=lambda item: (int(item["score"]), int(item["rowCount"]), 1 if item["orientationDegrees"] == 0 else 0),
+        default={"orientationDegrees": 0, "tables": [], "score": 0, "rowCount": 0, "warnings": []},
+    )
+    warnings = [warning for result in orientation_results for warning in result.get("warnings", []) if isinstance(warning, str)]
+    return {
+        "tables": selected.get("tables", []),
+        "attempted": True,
+        "selectedOrientationDegrees": selected.get("orientationDegrees", 0),
+        "orientationScores": [
+            {
+                "orientationDegrees": result["orientationDegrees"],
+                "score": result["score"],
+                "rowCount": result["rowCount"],
+                "tableCount": len(result["tables"]),
+            }
+            for result in orientation_results
+        ],
+        "warnings": warnings,
+        "extractor": EXTRACTOR_NAME,
+        "extractorVersion": EXTRACTOR_VERSION,
+    }
+
+
+def with_rendered_tables(page: PageArtifact, extraction: dict[str, Any]) -> PageArtifact:
+    artifact = dict(page.artifact)
+    existing_tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+    tables = extraction.get("tables") if isinstance(extraction.get("tables"), list) else []
+    warnings = list(artifact.get("warnings") if isinstance(artifact.get("warnings"), list) else [])
+    warnings.extend(warning for warning in extraction.get("warnings", []) if isinstance(warning, str))
+
+    artifact["tables"] = [*existing_tables, *tables]
+    artifact["renderedTableExtraction"] = {
+        "attempted": bool(extraction.get("attempted")),
+        "extractor": extraction.get("extractor") or EXTRACTOR_NAME,
+        "extractorVersion": extraction.get("extractorVersion") or EXTRACTOR_VERSION,
+        "selectedOrientationDegrees": extraction.get("selectedOrientationDegrees"),
+        "orientationScores": extraction.get("orientationScores", []),
+        "tableCount": len(tables),
+    }
+    if warnings:
+        artifact["warnings"] = warnings
+
+    confidence_values = [
+        float(table["confidence"])
+        for table in tables
+        if isinstance(table.get("confidence"), int | float) and not isinstance(table.get("confidence"), bool)
+    ]
+    if confidence_values:
+        artifact["renderedTableExtraction"]["confidence"] = sum(confidence_values) / len(confidence_values)
+
+    return replace(page, artifact=artifact)

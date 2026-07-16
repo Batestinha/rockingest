@@ -63,7 +63,29 @@ const candidateSelect = `
       'pageNumber', p.page_number,
       'imageUrl', CASE WHEN p.image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || p.id || '/image' END,
       'textPreview', left(COALESCE(p.text_content, ''), 2000),
-      'artifact', p.artifact
+      'artifact', p.artifact,
+      'renderedTables', COALESCE((
+        SELECT json_agg(
+          json_build_object(
+            'id', rpt.id,
+            'renderedTableKey', rpt.rendered_table_key,
+            'extractorName', rpt.extractor_name,
+            'extractorVersion', rpt.extractor_version,
+            'orientationDegrees', rpt.orientation_degrees,
+            'tableIndex', rpt.table_index,
+            'boundingBox', rpt.bbox_json,
+            'rows', rpt.rows_json,
+            'payload', rpt.payload_json,
+            'warnings', rpt.warnings,
+            'confidence', rpt.confidence::float,
+            'createdAt', rpt.created_at
+          )
+          ORDER BY rpt.table_index ASC
+        )
+        FROM rendered_page_tables rpt
+        WHERE rpt.source_page_id = p.id
+          AND rpt.ingestion_run_id = c.ingestion_run_id
+      ), '[]'::json)
     ) END AS "sourcePage",
     COALESCE(
       json_agg(

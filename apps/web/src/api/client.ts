@@ -25,6 +25,35 @@ export interface SourceDocument {
   }>;
 }
 
+export interface RenderedTableCell {
+  columnIndex: number;
+  text: string;
+  boundingBox?: Record<string, unknown>;
+  confidence?: number | null;
+}
+
+export interface RenderedTableRow {
+  rowIndex: number;
+  text: string;
+  boundingBox?: Record<string, unknown>;
+  cells: RenderedTableCell[];
+}
+
+export interface RenderedPageTable {
+  id?: string;
+  renderedTableKey?: string;
+  extractorName?: string;
+  extractorVersion?: string | null;
+  orientationDegrees?: number | null;
+  tableIndex?: number | null;
+  boundingBox?: Record<string, unknown>;
+  rows: RenderedTableRow[];
+  payload?: unknown;
+  warnings?: string[];
+  confidence?: number | null;
+  createdAt?: string;
+}
+
 export interface SourcePage {
   id: string;
   sourceDocumentId: string;
@@ -38,8 +67,10 @@ export interface SourcePage {
     mode?: string;
     confidence?: number;
     textBlocks?: unknown[];
+    tables?: RenderedPageTable[];
     warnings?: string[];
   };
+  renderedTables?: RenderedPageTable[];
   createdAt: string;
 }
 
@@ -68,6 +99,7 @@ export interface CandidateEntity {
     imageUrl?: string | null;
     textPreview: string;
     artifact: SourcePage["artifact"];
+    renderedTables?: RenderedPageTable[];
   } | null;
   reviewDecisions: Array<{
     id: string;
@@ -141,6 +173,10 @@ export interface RuntimeSettingsResponse {
       llmMaxSpendPerImagePageEur: number;
       llmEstimatedTextTaskCostEur: number;
       llmEstimatedImageTaskCostEur: number;
+      renderedTableExtractionEnabled: boolean;
+      renderedTableMaxPagesPerRun: number;
+      renderedTableMaxRotationsPerPage: number;
+      renderedTableSparseTextLineThreshold: number;
     };
     autoPatch: {
       enabled: boolean;

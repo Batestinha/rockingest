@@ -17,6 +17,10 @@ describe("runtime settings", () => {
     assert.equal(settings.automation.minAvailableMemoryMb, 1024);
     assert.equal(settings.worker.llmMaxSpendPerRunEur, 2);
     assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.5);
+    assert.equal(settings.worker.renderedTableExtractionEnabled, true);
+    assert.equal(settings.worker.renderedTableMaxPagesPerRun, 8);
+    assert.equal(settings.worker.renderedTableMaxRotationsPerPage, 4);
+    assert.equal(settings.worker.renderedTableSparseTextLineThreshold, 24);
     assert.equal(settings.autoPatch.enabled, false);
     assert.equal(settings.autoPatch.autoQueueEligible, false);
     assert.equal(settings.autoPatch.provider, "disabled");
@@ -95,6 +99,20 @@ describe("runtime settings", () => {
     assert.equal(settings.worker.llmEstimatedImageTaskCostEur, 0.08);
   });
 
+  it("resolves DB-backed rendered table extraction settings", () => {
+    const settings = resolveRuntimeSettings({
+      "worker.renderedTableExtractionEnabled": "false",
+      "worker.renderedTableMaxPagesPerRun": "3",
+      "worker.renderedTableMaxRotationsPerPage": "9",
+      "worker.renderedTableSparseTextLineThreshold": "12"
+    });
+
+    assert.equal(settings.worker.renderedTableExtractionEnabled, false);
+    assert.equal(settings.worker.renderedTableMaxPagesPerRun, 3);
+    assert.equal(settings.worker.renderedTableMaxRotationsPerPage, 4);
+    assert.equal(settings.worker.renderedTableSparseTextLineThreshold, 12);
+  });
+
   it("resolves DB-backed auto-patch rollout settings", () => {
     const settings = resolveRuntimeSettings({
       "autoPatch.enabled": "true",
@@ -155,6 +173,10 @@ describe("runtime settings", () => {
       OPENAI_OUTPUT_COST_PER_1M: "10",
       LLM_MAX_PAGES_PER_RUN: "8",
       LLM_MAX_TASKS_PER_RUN: "12",
+      RENDERED_TABLE_EXTRACTION_ENABLED: "true",
+      RENDERED_TABLE_MAX_PAGES_PER_RUN: "4",
+      RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE: "2",
+      RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD: "10",
       AUTO_PATCH_ENABLED: "true",
       AUTO_PATCH_PROVIDER: "openai",
       AUTO_PATCH_ALLOWED_RISK_LEVEL: "medium",
@@ -175,6 +197,10 @@ describe("runtime settings", () => {
     assert.equal(values["worker.llmAssistMode"], "selective");
     assert.equal(values["worker.llmMaxPagesPerRun"], 8);
     assert.equal(values["worker.llmMaxTasksPerRun"], 12);
+    assert.equal(values["worker.renderedTableExtractionEnabled"], true);
+    assert.equal(values["worker.renderedTableMaxPagesPerRun"], 4);
+    assert.equal(values["worker.renderedTableMaxRotationsPerPage"], 2);
+    assert.equal(values["worker.renderedTableSparseTextLineThreshold"], 10);
     assert.equal(values["llm.openai.pricing.currency"], "eur");
     assert.equal(values["llm.openai.pricing.inputCostPerMillionTokens"], 2.5);
     assert.equal(values["llm.openai.pricing.outputCostPerMillionTokens"], 10);

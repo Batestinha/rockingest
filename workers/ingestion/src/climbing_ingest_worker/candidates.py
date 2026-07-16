@@ -81,6 +81,140 @@ def page_has_boulder_context(text: str) -> bool:
     return any(keyword in lowered for keyword in ["bloco", "blocos", "boulder", "bloc", "sit start", "assis"]) or bool(re.search(r"\bcs\b", lowered))
 
 
+def _table_cell_text(cell: Any) -> str:
+    if not isinstance(cell, dict):
+        return ""
+    return re.sub(r"\s+", " ", str(cell.get("text") or "").replace("\n", " ")).strip()
+
+
+def _table_row_text(row: dict[str, Any]) -> str:
+    text = str(row.get("text") or "").strip()
+    if text:
+        return re.sub(r"\s+", " ", text)
+    cells = row.get("cells") if isinstance(row.get("cells"), list) else []
+    return " ".join(text for text in (_table_cell_text(cell) for cell in cells) if text)
+
+
+def _table_row_values(row: dict[str, Any]) -> list[str]:
+    cells = row.get("cells") if isinstance(row.get("cells"), list) else []
+    values = [_table_cell_text(cell) for cell in cells]
+    return values if any(values) else [_table_row_text(row)]
+
+
+def _is_table_header(values: list[str]) -> bool:
+    text = " ".join(values).lower()
+    return bool(re.search(r"\b(?:n[.ºo]*|nome|name|grau|grade|cotação|cotacao|class)\b", text)) and not GRADE_TOKEN_IN_TEXT_RE.search(text)
+
+
+GRADE_TOKEN_IN_TEXT_RE = re.compile(FONT_GRADE_RE, re.IGNORECASE)
+
+
+def _normalize_table_label(value: str) -> str | None:
+    match = re.fullmatch(r"\s*(?P<label>\d{1,3}|[A-Z])[\).:-]?\s*", value)
+    return match.group("label") if match else None
+
+
+def _grade_from_table_cell(value: str) -> tuple[str | None, bool]:
+    cleaned = value.replace("∗", "*")
+    tokens = [token.strip(" ,;:()[]{}") for token in cleaned.split() if token.strip(" ,;:()[]{}*")]
+    sit_start = any(token.upper() == "CS" for token in tokens)
+    for token in tokens:
+        if re.fullmatch(FONT_GRADE_RE, token, re.IGNORECASE):
+            return token, sit_start
+    if re.fullmatch(FONT_GRADE_RE, cleaned.strip(" *"), re.IGNORECASE):
+        return cleaned.strip(" *"), sit_start
+    return None, sit_start
+
+
+def _clean_table_name(value: str) -> str:
+    value = re.sub(r"\bCS\b", " ", value, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", value).strip(" -:;")
+
+
+def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
+    values = _table_row_values(row)
+    if _is_table_header(values):
+        return []
+
+    groups: list[dict[str, Any]] = []
+    index = 0
+    while index < len(values):
+        current = values[index]
+        label = _normalize_table_label(current)
+        if not current or label is None:
+            index += 1
+            continue
+
+        grade_index: int | None = None
+        grade: str | None = None
+        sit_start = False
+        search_end = min(len(values), index + 6)
+        for candidate_index in range(index + 1, search_end):
+            candidate_grade, candidate_sit = _grade_from_table_cell(values[candidate_index])
+            if candidate_grade:
+                grade_index = candidate_index
+                grade = candidate_grade
+                sit_start = candidate_sit
+                break
+            sit_start = sit_start or candidate_sit
+
+        if grade_index is None or grade is None:
+            index += 1
+            continue
+
+        name_values = values[index + 1 : grade_index]
+        sit_start = sit_start or any(re.fullmatch(r"\s*CS\s*", value, re.IGNORECASE) for value in name_values)
+        name = _clean_table_name(" ".join(name_values))
+        if not name and is_project_grade(grade):
+            name = "?"
+        if name:
+            groups.append(
+                {
+                    "label": label,
+                    "name": name,
+                    "grade": grade,
+                    "sitStart": sit_start,
+                    "sourceText": _table_row_text(row),
+                }
+            )
+        index = grade_index + 1
+
+    if groups:
+        return groups
+
+    row_text = _table_row_text(row)
+    if row_text:
+        return [{"line": row_text, "sourceText": row_text}]
+    return []
+
+
+def _table_provenance(table: dict[str, Any], row: dict[str, Any], row_index: int) -> dict[str, Any]:
+    provenance: dict[str, Any] = {
+        "extractionKind": "rendered_table",
+        "renderedTableKey": table.get("renderedTableKey"),
+        "renderedTableRowIndex": row.get("rowIndex", row_index),
+        "orientationDegrees": table.get("orientationDegrees"),
+        "extractor": table.get("extractor"),
+        "extractorVersion": table.get("extractorVersion"),
+    }
+    if isinstance(row.get("boundingBox"), dict):
+        provenance["boundingBox"] = row["boundingBox"]
+    return {key: value for key, value in provenance.items() if value is not None}
+
+
+def _with_table_provenance(candidate: dict[str, Any], provenance: dict[str, Any]) -> dict[str, Any]:
+    for citation_item in candidate.get("source_citations", []):
+        if isinstance(citation_item, dict):
+            citation_item.update(provenance)
+    normalized_payload = dict(candidate.get("normalized_payload") or {})
+    normalized_payload["extractionSubsource"] = "rendered_table"
+    normalized_payload["renderedTableKey"] = provenance.get("renderedTableKey")
+    normalized_payload["renderedTableRowIndex"] = provenance.get("renderedTableRowIndex")
+    normalized_payload["orientationDegrees"] = provenance.get("orientationDegrees")
+    candidate["normalized_payload"] = normalized_payload
+    return candidate
+
+
 def make_route_candidate(
     job: IngestionJob,
     page: PageArtifact,
@@ -259,7 +393,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         name = sport_match.group("name").strip(" -:;")
         length = normalize_length(sport_match.groupdict().get("length"))
         protection = sport_match.groupdict().get("protection")
-        if not has_leading_number and re.fullmatch(r"[1-9]\+?", sport_match.group("grade")):
+        if not has_leading_label and re.fullmatch(r"[1-9]\+?", sport_match.group("grade")):
             return None
         return make_route_candidate(
             job,
@@ -275,6 +409,62 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         )
 
     return None
+
+
+def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, boulder_context: bool) -> list[dict[str, Any]]:
+    tables = page.artifact.get("tables") if isinstance(page.artifact, dict) else None
+    if not isinstance(tables, list):
+        return []
+
+    candidates: list[dict[str, Any]] = []
+    table_text = "\n".join(
+        _table_row_text(row)
+        for table in tables
+        if isinstance(table, dict)
+        for row in table.get("rows", [])
+        if isinstance(row, dict)
+    )
+    table_boulder_context = boulder_context or page_has_boulder_context(table_text)
+
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+        for row_index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                continue
+            provenance = _table_provenance(table, row, row_index)
+            for group in _table_row_groups(row):
+                source_text = str(group.get("sourceText") or _table_row_text(row))
+                if isinstance(group.get("line"), str):
+                    candidate = extract_route_candidate(
+                        job,
+                        page,
+                        group["line"],
+                        boulder_context=table_boulder_context,
+                    )
+                else:
+                    grade = str(group.get("grade") or "")
+                    sit_start = bool(group.get("sitStart"))
+                    is_boulder = (
+                        table_boulder_context
+                        or sit_start
+                        or bool(re.fullmatch(r"(?:VIII|VII|VI|IV|V)\+?", grade, re.IGNORECASE))
+                    )
+                    candidate = make_route_candidate(
+                        job,
+                        page,
+                        entity_type="boulder_problem" if is_boulder else "sport_route",
+                        name=str(group.get("name") or ""),
+                        grade=grade,
+                        source_text=source_text,
+                        confidence=0.7 if is_boulder else 0.66,
+                        source_label=str(group.get("label")) if group.get("label") is not None else None,
+                    )
+                if candidate:
+                    candidates.append(_with_table_provenance(candidate, provenance))
+
+    return candidates
 
 
 def extract_multipitch_candidate(job: IngestionJob, page: PageArtifact, lines: list[str], start_index: int) -> dict[str, Any] | None:
@@ -430,6 +620,11 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         note = extract_note_candidate(job, page, line)
         if note:
             candidates[note["dedupe_key"]] = note
+
+    for route in extract_rendered_table_candidates(job, page, boulder_context=boulder_context):
+        existing = candidates.get(route["dedupe_key"])
+        if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
+            candidates[route["dedupe_key"]] = route
 
     for candidate in candidates.values():
         candidate.pop("dedupe_key", None)

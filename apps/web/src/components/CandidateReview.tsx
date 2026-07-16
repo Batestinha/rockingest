@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   apiUrl,
   type CandidateEntity,
+  type RenderedPageTable,
+  type RenderedTableRow,
   type StructuredExtractionResult,
   fetchCandidates,
   repairCandidate,
@@ -291,12 +293,99 @@ function citationPreview(citation: unknown, index: number): JSX.Element | null {
   const text = typeof citation.sourceText === "string" ? citation.sourceText : null;
   const page = typeof citation.pageNumber === "number" ? `p.${citation.pageNumber}` : "source";
   const confidence = typeof citation.confidence === "number" ? ` ${Math.round(citation.confidence * 100)}%` : "";
+  const table = typeof citation.renderedTableKey === "string" ? " table" : "";
   return (
     <Tag key={`${page}-${index}`} className="citation-tag">
       {page}
+      {table}
       {confidence}
       {text ? `: ${text.slice(0, 90)}` : ""}
     </Tag>
+  );
+}
+
+function renderedTableKey(table: RenderedPageTable): string {
+  if (typeof table.renderedTableKey === "string") {
+    return table.renderedTableKey;
+  }
+  const payload = isRecord(table.payload) ? table.payload : null;
+  return typeof payload?.renderedTableKey === "string" ? payload.renderedTableKey : `table-${table.tableIndex ?? 0}`;
+}
+
+function pageRenderedTables(candidate: CandidateEntity): RenderedPageTable[] {
+  const sourcePage = candidate.sourcePage;
+  if (!sourcePage) {
+    return [];
+  }
+  if (Array.isArray(sourcePage.renderedTables) && sourcePage.renderedTables.length) {
+    return sourcePage.renderedTables;
+  }
+  return Array.isArray(sourcePage.artifact.tables) ? sourcePage.artifact.tables : [];
+}
+
+function renderedTableReferences(candidate: CandidateEntity): Array<{ key: string; rowIndex?: number }> {
+  return candidate.sourceCitations
+    .filter(isRecord)
+    .flatMap((citation) => {
+      const key = typeof citation.renderedTableKey === "string" ? citation.renderedTableKey : "";
+      const rowIndex = typeof citation.renderedTableRowIndex === "number" ? citation.renderedTableRowIndex : undefined;
+      if (!key) {
+        return [];
+      }
+      return rowIndex === undefined ? [{ key }] : [{ key, rowIndex }];
+    });
+}
+
+function renderedRowMatches(row: RenderedTableRow, tableKey: string, references: Array<{ key: string; rowIndex?: number }>): boolean {
+  return references.some((reference) => reference.key === tableKey && reference.rowIndex === row.rowIndex);
+}
+
+function RenderedTableProvenance(props: { candidate: CandidateEntity }): JSX.Element | null {
+  const tables = pageRenderedTables(props.candidate);
+  if (!tables.length) {
+    return null;
+  }
+
+  const references = renderedTableReferences(props.candidate);
+  return (
+    <div className="rendered-table-panel">
+      <div className="payload-section-heading">
+        <Text strong>Rendered table provenance</Text>
+        <Tag>{tables.length} table{tables.length === 1 ? "" : "s"}</Tag>
+      </div>
+      {tables.map((table) => {
+        const key = renderedTableKey(table);
+        const rows = Array.isArray(table.rows) ? table.rows : [];
+        return (
+          <div className="rendered-table-block" key={table.id ?? key}>
+            <Space size="small" wrap>
+              <Tag>Table {table.tableIndex ?? 0}</Tag>
+              {typeof table.orientationDegrees === "number" ? <Tag>{table.orientationDegrees} deg</Tag> : null}
+              {typeof table.confidence === "number" ? <Tag color={confidenceColor(table.confidence)}>{Math.round(table.confidence * 100)}%</Tag> : null}
+              <Text type="secondary" copyable>{key}</Text>
+            </Space>
+            <div className="rendered-table-rows">
+              {rows.slice(0, 14).map((row) => {
+                const cells = Array.isArray(row.cells) ? row.cells.filter((cell) => cell.text.trim()) : [];
+                const matched = renderedRowMatches(row, key, references);
+                return (
+                  <div className={`rendered-table-row${matched ? " matched" : ""}`} key={row.rowIndex}>
+                    <Tag>{row.rowIndex + 1}</Tag>
+                    <div className="rendered-table-cells">
+                      {cells.length ? cells.map((cell) => (
+                        <span className="rendered-table-cell" key={`${row.rowIndex}-${cell.columnIndex}`}>
+                          {cell.text}
+                        </span>
+                      )) : <span className="rendered-table-cell muted">{row.text || "Empty row"}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -619,6 +708,8 @@ function CandidateCard(props: {
         {candidate.sourceCitations.length ? (
           <Space wrap>{candidate.sourceCitations.map((citation, index) => citationPreview(citation, index))}</Space>
         ) : null}
+
+        <RenderedTableProvenance candidate={candidate} />
 
         {warnings.length ? <Alert type="warning" showIcon message={warnings.join(" ")} /> : null}
 

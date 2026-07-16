@@ -179,6 +179,71 @@ body {
   background: #ffffff;
 }
 
+.rendered-table-panel {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #fbfcfc;
+}
+
+.rendered-table-block {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.rendered-table-rows {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.rendered-table-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 6px;
+  border: 1px solid #e4ebe8;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.rendered-table-row.matched {
+  border-color: #2a7a68;
+  background: #f3faf7;
+}
+
+.rendered-table-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rendered-table-cell {
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #eef3f1;
+  color: #26332f;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.rendered-table-cell.muted {
+  color: #6c7a75;
+}
+
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(220px, 1fr));

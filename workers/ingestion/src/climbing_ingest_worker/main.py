@@ -23,6 +23,7 @@ from .llm import (
 from .llm_budget import LlmBudgetDecision, LlmBudgetTracker
 from .parsers import parse_document
 from .parser_version import DETERMINISTIC_PARSER_VERSION
+from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
 
 logger = logging.getLogger("climbing_ingest_worker")
 
@@ -63,6 +64,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
     llm_pages_used = 0
     llm_tasks_used = 0
     llm_review_pages_used = 0
+    rendered_table_pages_used = 0
     llm_provider_failure_count = 0
     llm_provider_blocked_reason: str | None = None
 
@@ -79,6 +81,50 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
+        preliminary_candidates = extract_candidates(job, artifact)
+        if (
+            runtime_settings.rendered_table_extraction_enabled
+            and should_extract_rendered_tables(
+                artifact,
+                preliminary_candidates,
+                sparse_text_line_threshold=runtime_settings.rendered_table_sparse_text_line_threshold,
+            )
+        ):
+            if rendered_table_pages_used >= runtime_settings.rendered_table_max_pages_per_run:
+                artifact = with_rendered_tables(
+                    artifact,
+                    {
+                        "attempted": False,
+                        "tables": [],
+                        "warnings": ["worker.renderedTableMaxPagesPerRun reached; rendered table extraction skipped."],
+                    },
+                )
+            else:
+                rendered_table_pause_reason = automation_pause_reason(
+                    safe_mode_enabled=runtime_settings.automation_safe_mode_enabled,
+                    safe_mode_reason=runtime_settings.automation_safe_mode_reason,
+                    max_host_load_1m=runtime_settings.automation_max_host_load_1m,
+                    min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
+                )
+                if rendered_table_pause_reason:
+                    artifact = with_rendered_tables(
+                        artifact,
+                        {
+                            "attempted": False,
+                            "tables": [],
+                            "warnings": [f"Rendered table extraction skipped: {rendered_table_pause_reason}"],
+                        },
+                    )
+                else:
+                    artifact = with_rendered_tables(
+                        artifact,
+                        extract_rendered_tables(
+                            artifact,
+                            max_rotations_per_page=runtime_settings.rendered_table_max_rotations_per_page,
+                        ),
+                    )
+                    rendered_table_pages_used += 1
+
         page_id = db.write_page_artifact(
             job=job,
             page_number=artifact.page_number,

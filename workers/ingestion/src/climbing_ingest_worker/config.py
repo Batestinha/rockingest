@@ -47,6 +47,10 @@ class WorkerRuntimeSettings:
     llm_max_spend_per_image_page_eur: float = 0.10
     llm_estimated_text_task_cost_eur: float = 0.03
     llm_estimated_image_task_cost_eur: float = 0.10
+    rendered_table_extraction_enabled: bool = True
+    rendered_table_max_pages_per_run: int = 8
+    rendered_table_max_rotations_per_page: int = 4
+    rendered_table_sparse_text_line_threshold: int = 24
 
 
 def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> WorkerRuntimeSettings:
@@ -94,6 +98,10 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         llm_max_spend_per_image_page_eur=max(0, _number(settings.get("worker.llmMaxSpendPerImagePageEur"), 0.10)),
         llm_estimated_text_task_cost_eur=max(0, _number(settings.get("worker.llmEstimatedTextTaskCostEur"), 0.03)),
         llm_estimated_image_task_cost_eur=max(0, _number(settings.get("worker.llmEstimatedImageTaskCostEur"), 0.10)),
+        rendered_table_extraction_enabled=_boolean(settings.get("worker.renderedTableExtractionEnabled"), True),
+        rendered_table_max_pages_per_run=max(0, int(_number(settings.get("worker.renderedTableMaxPagesPerRun"), 8))),
+        rendered_table_max_rotations_per_page=max(1, min(4, int(_number(settings.get("worker.renderedTableMaxRotationsPerPage"), 4)))),
+        rendered_table_sparse_text_line_threshold=max(0, int(_number(settings.get("worker.renderedTableSparseTextLineThreshold"), 24))),
     )
 
 

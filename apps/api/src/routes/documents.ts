@@ -284,6 +284,27 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
           CASE WHEN image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || id || '/image' END AS "imageUrl",
           left(COALESCE(text_content, ''), 2000) AS "textPreview",
           artifact,
+          COALESCE((
+            SELECT json_agg(
+              json_build_object(
+                'id', rpt.id,
+                'renderedTableKey', rpt.rendered_table_key,
+                'extractorName', rpt.extractor_name,
+                'extractorVersion', rpt.extractor_version,
+                'orientationDegrees', rpt.orientation_degrees,
+                'tableIndex', rpt.table_index,
+                'boundingBox', rpt.bbox_json,
+                'rows', rpt.rows_json,
+                'payload', rpt.payload_json,
+                'warnings', rpt.warnings,
+                'confidence', rpt.confidence::float,
+                'createdAt', rpt.created_at
+              )
+              ORDER BY rpt.created_at DESC, rpt.table_index ASC
+            )
+            FROM rendered_page_tables rpt
+            WHERE rpt.source_page_id = source_pages.id
+          ), '[]'::json) AS "renderedTables",
           created_at AS "createdAt"
         FROM source_pages
         WHERE source_document_id = $1

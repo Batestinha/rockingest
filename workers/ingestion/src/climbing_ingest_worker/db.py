@@ -230,6 +230,71 @@ class Database:
                     ],
                 )
 
+                tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+                if tables:
+                    conn.execute(
+                        """
+                        DELETE FROM rendered_page_tables
+                        WHERE ingestion_run_id = %s
+                          AND source_page_id = %s
+                        """,
+                        [job.run_id, page_id],
+                    )
+                for table_index, table_payload in enumerate(tables):
+                    if not isinstance(table_payload, dict):
+                        continue
+                    rows = table_payload.get("rows") if isinstance(table_payload.get("rows"), list) else []
+                    warnings = table_payload.get("warnings") if isinstance(table_payload.get("warnings"), list) else []
+                    rendered_table_key = _safe_string(table_payload.get("renderedTableKey")) or f"page-{page_number}-table-{table_index}"
+                    conn.execute(
+                        """
+                        INSERT INTO rendered_page_tables (
+                          ingestion_run_id,
+                          source_document_id,
+                          source_page_id,
+                          page_number,
+                          rendered_table_key,
+                          extractor_name,
+                          extractor_version,
+                          orientation_degrees,
+                          table_index,
+                          bbox_json,
+                          rows_json,
+                          payload_json,
+                          warnings,
+                          confidence
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (ingestion_run_id, source_page_id, rendered_table_key) DO UPDATE
+                        SET
+                          extractor_name = EXCLUDED.extractor_name,
+                          extractor_version = EXCLUDED.extractor_version,
+                          orientation_degrees = EXCLUDED.orientation_degrees,
+                          table_index = EXCLUDED.table_index,
+                          bbox_json = EXCLUDED.bbox_json,
+                          rows_json = EXCLUDED.rows_json,
+                          payload_json = EXCLUDED.payload_json,
+                          warnings = EXCLUDED.warnings,
+                          confidence = EXCLUDED.confidence
+                        """,
+                        [
+                            job.run_id,
+                            job.source_document_id,
+                            page_id,
+                            page_number,
+                            rendered_table_key,
+                            _safe_string(table_payload.get("extractor")) or "unknown-rendered-table-extractor",
+                            _safe_string(table_payload.get("extractorVersion")),
+                            int(table_payload.get("orientationDegrees") or 0),
+                            int(table_payload.get("tableIndex") or table_index),
+                            Jsonb(table_payload.get("boundingBox") if isinstance(table_payload.get("boundingBox"), dict) else {}),
+                            Jsonb(rows),
+                            Jsonb(table_payload),
+                            Jsonb(warnings),
+                            _safe_number(table_payload.get("confidence")),
+                        ],
+                    )
+
                 return page_id
 
     def write_extraction_artifact(

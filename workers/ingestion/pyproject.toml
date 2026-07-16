@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Ingestion worker for personal climbing guide PDFs and images"
 requires-python = ">=3.12"
 dependencies = [
+  "img2table>=2.0.0",
   "pdf2image>=1.17",
   "pdfplumber>=0.11",
   "pydantic>=2.10",

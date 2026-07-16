@@ -17,14 +17,14 @@ class CandidateExtractionTest(unittest.TestCase):
             original_filename="fixture.pdf",
         )
 
-    def page(self, text: str) -> PageArtifact:
+    def page(self, text: str, *, artifact: dict | None = None) -> PageArtifact:
         return PageArtifact(
             page_number=1,
             width=1000,
             height=1400,
             image_storage_path=None,
             text_content=text,
-            artifact={},
+            artifact=artifact or {},
         )
 
     def test_extracts_sport_route(self) -> None:
@@ -225,6 +225,70 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["display_name"], "Nogordio")
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "8a?")
         self.assertEqual(candidates[0]["raw_payload"]["protection"]["value"], "4 protection points")
+
+    def test_extracts_unlabeled_single_digit_sport_grade_without_name_error(self) -> None:
+        candidates = extract_candidates(self.job, self.page("Walk 5"))
+
+        self.assertEqual(candidates, [])
+
+    def test_extracts_boulders_from_rendered_table_artifact(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0001-rot-90-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 90,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 0,
+                            "text": "No Nome Grau No Nome Grau",
+                            "cells": [
+                                {"columnIndex": 0, "text": "No"},
+                                {"columnIndex": 1, "text": "Nome"},
+                                {"columnIndex": 2, "text": "Grau"},
+                                {"columnIndex": 3, "text": "No"},
+                                {"columnIndex": 4, "text": "Nome"},
+                                {"columnIndex": 5, "text": "Grau"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 1,
+                            "text": "1 Sakana 6b 2 Ponto Morto 7a/a+",
+                            "boundingBox": {"x": 0.1, "y": 0.2, "width": 0.8, "height": 0.03},
+                            "cells": [
+                                {"columnIndex": 0, "text": "1"},
+                                {"columnIndex": 1, "text": "Sakana"},
+                                {"columnIndex": 2, "text": "6b"},
+                                {"columnIndex": 3, "text": "2"},
+                                {"columnIndex": 4, "text": "Ponto Morto"},
+                                {"columnIndex": 5, "text": "7a/a+"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 2,
+                            "text": "3 **** Proj.",
+                            "cells": [
+                                {"columnIndex": 0, "text": "3"},
+                                {"columnIndex": 1, "text": "****"},
+                                {"columnIndex": 2, "text": "Proj."},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DO CAVALO", artifact=artifact))
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        self.assertEqual([candidate["display_name"] for candidate in boulders], ["Sakana", "Ponto Morto", "Unnamed boulder 3"])
+        self.assertEqual(boulders[0]["raw_payload"]["sourceLabel"]["value"], "1")
+        self.assertEqual(boulders[0]["raw_payload"]["grade"]["value"], "6B")
+        self.assertEqual(boulders[0]["source_citations"][0]["renderedTableKey"], "page-0001-rot-90-table-0")
+        self.assertEqual(boulders[0]["source_citations"][0]["renderedTableRowIndex"], 1)
+        self.assertEqual(boulders[0]["source_citations"][0]["orientationDegrees"], 90)
+        self.assertEqual(boulders[0]["normalized_payload"]["extractionSubsource"], "rendered_table")
 
     def test_separates_glued_pitch_marker_from_route_name(self) -> None:
         candidates = extract_candidates(self.job, self.page("37 Poseidon1ºL. 6b"))
