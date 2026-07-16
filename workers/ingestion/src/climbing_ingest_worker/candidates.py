@@ -110,8 +110,33 @@ GRADE_TOKEN_IN_TEXT_RE = re.compile(FONT_GRADE_RE, re.IGNORECASE)
 
 
 def _normalize_table_label(value: str) -> str | None:
-    match = re.fullmatch(r"\s*(?P<label>\d{1,3}|[A-Z])[\).:-]?\s*", value)
+    cleaned = value.replace("None", " ").strip()
+    match = re.match(r"\s*(?P<label>\d{1,3}|[A-Z])[\).:-]?(?:\s|$)", cleaned)
     return match.group("label") if match else None
+
+
+def _normalize_ocr_grade_token(value: str) -> str | None:
+    token = value.strip(" ,;:()[]{}*")
+    token = re.sub(r"\bCS\b", "", token, flags=re.IGNORECASE).strip(" ,;:()[]{}*")
+    token = token.replace("∗", "*")
+    token = re.sub(r"(?i)^pro[).]?$", "Proj.", token)
+    token = re.sub(r"(?i)^projs?\.?$", "Proj.", token)
+    token = re.sub(r"(?i)^proj$", "Proj.", token)
+    token = re.sub(r"(?i)cs$", "", token).strip(" ,;:()[]{}*")
+    if re.fullmatch(FONT_GRADE_RE, token, re.IGNORECASE):
+        return token
+
+    compact = token.lower().replace(" ", "").replace("ç", "c")
+    compact = compact.replace("(", "").replace(")", "")
+    if re.fullmatch(r"t[aocbe]t?\+?", compact):
+        letter = compact[1]
+        if letter in {"o", "e"}:
+            letter = "c"
+        if letter in {"a", "b", "c"}:
+            return f"7{letter}{'+' if '+' in compact else ''}"
+    if re.fullmatch(r"v{1,3}\+?", compact, re.IGNORECASE):
+        return compact.upper()
+    return None
 
 
 def _grade_from_table_cell(value: str) -> tuple[str | None, bool]:
@@ -119,22 +144,83 @@ def _grade_from_table_cell(value: str) -> tuple[str | None, bool]:
     tokens = [token.strip(" ,;:()[]{}") for token in cleaned.split() if token.strip(" ,;:()[]{}*")]
     sit_start = any(token.upper() == "CS" for token in tokens)
     for token in tokens:
-        if re.fullmatch(FONT_GRADE_RE, token, re.IGNORECASE):
-            return token, sit_start
-    if re.fullmatch(FONT_GRADE_RE, cleaned.strip(" *"), re.IGNORECASE):
-        return cleaned.strip(" *"), sit_start
+        grade = _normalize_ocr_grade_token(token)
+        if grade:
+            return grade, sit_start
+    grade = _normalize_ocr_grade_token(cleaned.strip(" *"))
+    if grade:
+        return grade, sit_start
     return None, sit_start
 
 
 def _clean_table_name(value: str) -> str:
     value = re.sub(r"\bCS\b", " ", value, flags=re.IGNORECASE)
+    value = re.sub(r"\bNone\b", " ", value, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", value).strip(" -:;")
+
+
+def _label_from_row_index(row: dict[str, Any], fallback: str | None = None) -> str | None:
+    try:
+        row_index = int(row.get("rowIndex"))
+    except (TypeError, ValueError):
+        return fallback
+    return str(row_index) if row_index > 0 else fallback
+
+
+def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
+    values = _table_row_values(row)
+    groups: list[dict[str, Any]] = []
+
+    if len(values) >= 6:
+        chunk_specs = [(0, 1, 2), (3, 4, 5)]
+    elif len(values) >= 4:
+        chunk_specs = [(None, 0, 1), (None, 2, 3)]
+    elif len(values) >= 3:
+        chunk_specs = [(0, 1, 2)]
+    elif len(values) >= 2:
+        chunk_specs = [(None, 0, 1)]
+    else:
+        return groups
+
+    for label_index, name_index, grade_index in chunk_specs:
+        if name_index >= len(values) or grade_index >= len(values):
+            continue
+        raw_label = values[label_index] if label_index is not None and label_index < len(values) else ""
+        label = _normalize_table_label(raw_label)
+        if label_index == 0 and not label and len(values) >= 6 and _normalize_table_label(values[3]):
+            label = _label_from_row_index(row)
+
+        name = _clean_table_name(values[name_index])
+        grade, sit_start = _grade_from_table_cell(values[grade_index])
+        raw_grade_text = values[grade_index].strip()
+        if not name and (label or grade or is_project_grade(raw_grade_text)):
+            name = "?"
+        if not name and not label:
+            continue
+        if not grade and not is_project_grade(raw_grade_text) and not label:
+            continue
+
+        groups.append(
+            {
+                "label": label,
+                "name": name,
+                "grade": grade or (raw_grade_text if is_project_grade(raw_grade_text) else None),
+                "sitStart": sit_start,
+                "sourceText": _table_row_text(row),
+            }
+        )
+
+    return groups
 
 
 def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
     values = _table_row_values(row)
     if _is_table_header(values):
         return []
+
+    chunk_groups = _table_chunk_groups(row)
+    if chunk_groups:
+        return chunk_groups
 
     groups: list[dict[str, Any]] = []
     index = 0
@@ -270,6 +356,207 @@ def make_route_candidate(
         "confidence": confidence,
         "dedupe_key": candidate_key(entity_type, name, page.page_number),
     }
+
+
+def _bbox_float(bbox: dict[str, Any], key: str) -> float | None:
+    try:
+        return float(bbox.get(key))
+    except (TypeError, ValueError):
+        return None
+
+
+def _word_bbox(word: dict[str, Any]) -> dict[str, float] | None:
+    bbox = word.get("boundingBox")
+    if not isinstance(bbox, dict):
+        return None
+    x = _bbox_float(bbox, "x")
+    y = _bbox_float(bbox, "y")
+    width = _bbox_float(bbox, "width")
+    height = _bbox_float(bbox, "height")
+    if x is None or y is None or width is None or height is None:
+        return None
+    return {"x": x, "y": y, "width": width, "height": height}
+
+
+def _pdf_text_words(page: PageArtifact) -> list[dict[str, Any]]:
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    text_blocks = artifact.get("textBlocks") if isinstance(artifact.get("textBlocks"), list) else []
+    words: list[dict[str, Any]] = []
+    for block in text_blocks:
+        if not isinstance(block, dict) or not isinstance(block.get("words"), list):
+            continue
+        for word in block["words"]:
+            if not isinstance(word, dict):
+                continue
+            text = str(word.get("text") or "").strip()
+            bbox = _word_bbox(word)
+            if not text or bbox is None:
+                continue
+            words.append(
+                {
+                    "text": text,
+                    "boundingBox": bbox,
+                    "upright": word.get("upright"),
+                    "direction": word.get("direction"),
+                }
+            )
+    return words
+
+
+def _reverse_pdf_word_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value[::-1]).strip()
+
+
+def _is_vertical_reversed_pdf_word(word: dict[str, Any]) -> bool:
+    return word.get("upright") is False or str(word.get("direction") or "").lower() in {"ttb", "btt"}
+
+
+def _word_center_x(word: dict[str, Any]) -> float:
+    bbox = word["boundingBox"]
+    return float(bbox["x"]) + float(bbox["width"]) / 2
+
+
+def _word_top(word: dict[str, Any]) -> float:
+    return float(word["boundingBox"]["y"])
+
+
+def _word_bottom(word: dict[str, Any]) -> float:
+    bbox = word["boundingBox"]
+    return float(bbox["y"]) + float(bbox["height"])
+
+
+def _merge_word_bboxes(words: list[dict[str, Any]]) -> dict[str, float] | None:
+    boxes = [word.get("boundingBox") for word in words if isinstance(word.get("boundingBox"), dict)]
+    if not boxes:
+        return None
+    left = min(float(box.get("x") or 0) for box in boxes)
+    top = min(float(box.get("y") or 0) for box in boxes)
+    right = max(float(box.get("x") or 0) + float(box.get("width") or 0) for box in boxes)
+    bottom = max(float(box.get("y") or 0) + float(box.get("height") or 0) for box in boxes)
+    return {
+        "x": max(0, min(1, left)),
+        "y": max(0, min(1, top)),
+        "width": max(0, min(1, right - left)),
+        "height": max(0, min(1, bottom - top)),
+    }
+
+
+def _group_pdf_words_by_x(words: list[dict[str, Any]], *, tolerance: float = 0.012) -> list[list[dict[str, Any]]]:
+    groups: list[dict[str, Any]] = []
+    for word in sorted(words, key=_word_center_x):
+        center_x = _word_center_x(word)
+        match = next((group for group in groups if abs(float(group["centerX"]) - center_x) <= tolerance), None)
+        if match is None:
+            groups.append({"centerX": center_x, "words": [word]})
+            continue
+        match["words"].append(word)
+        match["centerX"] = sum(_word_center_x(item) for item in match["words"]) / len(match["words"])
+    return [group["words"] for group in groups]
+
+
+def _reversed_pdf_column_group(column_words: list[dict[str, Any]]) -> dict[str, Any] | None:
+    labeled_words = [
+        (word, _reverse_pdf_word_text(str(word.get("text") or "")))
+        for word in column_words
+        if _word_top(word) >= 0.74 and _normalize_table_label(_reverse_pdf_word_text(str(word.get("text") or "")))
+    ]
+    if not labeled_words:
+        return None
+    label_word, label_text = max(labeled_words, key=lambda item: _word_top(item[0]))
+    label = _normalize_table_label(label_text)
+    if label is None:
+        return None
+    label_top = _word_top(label_word)
+
+    grade_options: list[tuple[dict[str, Any], str]] = []
+    for word in column_words:
+        top = _word_top(word)
+        if top < 0.5 or top >= label_top - 0.08:
+            continue
+        grade = _normalize_ocr_grade_token(_reverse_pdf_word_text(str(word.get("text") or "")))
+        if grade:
+            grade_options.append((word, grade))
+    if not grade_options:
+        return None
+    grade_word, grade = max(grade_options, key=lambda item: _word_top(item[0]))
+    grade_top = _word_top(grade_word)
+
+    name_words: list[tuple[dict[str, Any], str]] = []
+    for word in column_words:
+        top = _word_top(word)
+        if top <= grade_top + 0.04 or top >= label_top - 0.005:
+            continue
+        text = _clean_table_name(_reverse_pdf_word_text(str(word.get("text") or "")))
+        if not has_letters(text):
+            continue
+        if re.fullmatch(r"(?i)(?:nome|grau|class|descricao|descrição)", text):
+            continue
+        name_words.append((word, text))
+
+    name = " ".join(text for _, text in sorted(name_words, key=lambda item: _word_top(item[0]), reverse=True))
+    if not name and is_project_grade(grade):
+        name = "?"
+    if not name:
+        return None
+
+    source_text = f"{label} {name} {grade}"
+    evidence_words = [label_word, grade_word, *(word for word, _ in name_words)]
+    return {
+        "label": label,
+        "name": name,
+        "grade": grade,
+        "sourceText": source_text,
+        "boundingBox": _merge_word_bboxes(evidence_words),
+        "columnX": round(_word_center_x(label_word), 4),
+    }
+
+
+def _with_reversed_pdf_table_provenance(candidate: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
+    provenance: dict[str, Any] = {
+        "extractionKind": "reversed_pdf_text_table",
+        "pdfTextColumnX": group.get("columnX"),
+    }
+    if isinstance(group.get("boundingBox"), dict):
+        provenance["boundingBox"] = group["boundingBox"]
+    for citation_item in candidate.get("source_citations", []):
+        if isinstance(citation_item, dict):
+            citation_item.update(provenance)
+    normalized_payload = dict(candidate.get("normalized_payload") or {})
+    normalized_payload["extractionSubsource"] = "reversed_pdf_text_table"
+    normalized_payload["pdfTextColumnX"] = group.get("columnX")
+    candidate["normalized_payload"] = normalized_payload
+    return candidate
+
+
+def extract_reversed_pdf_table_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
+    words = [word for word in _pdf_text_words(page) if _is_vertical_reversed_pdf_word(word)]
+    if len(words) < 12:
+        return []
+
+    groups: list[dict[str, Any]] = []
+    for column_words in _group_pdf_words_by_x(words):
+        group = _reversed_pdf_column_group(column_words)
+        if group:
+            groups.append(group)
+
+    if len(groups) < 3:
+        return []
+
+    candidates: list[dict[str, Any]] = []
+    for group in groups:
+        candidate = make_route_candidate(
+            job,
+            page,
+            entity_type="boulder_problem",
+            name=str(group.get("name") or ""),
+            grade=str(group.get("grade") or ""),
+            source_text=str(group.get("sourceText") or ""),
+            confidence=0.68,
+            source_label=str(group.get("label")) if group.get("label") is not None else None,
+        )
+        if candidate:
+            candidates.append(_with_reversed_pdf_table_provenance(candidate, group))
+    return candidates
 
 
 def extract_sector_candidate(job: IngestionJob, page: PageArtifact, line: str) -> dict[str, Any] | None:
@@ -622,6 +909,11 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
             candidates[note["dedupe_key"]] = note
 
     for route in extract_rendered_table_candidates(job, page, boulder_context=boulder_context):
+        existing = candidates.get(route["dedupe_key"])
+        if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
+            candidates[route["dedupe_key"]] = route
+
+    for route in extract_reversed_pdf_table_candidates(job, page):
         existing = candidates.get(route["dedupe_key"])
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
             candidates[route["dedupe_key"]] = route

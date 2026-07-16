@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from climbing_ingest_worker.parsers import PageArtifact
-from climbing_ingest_worker.rendered_tables import should_extract_rendered_tables, with_rendered_tables
+from climbing_ingest_worker.rendered_tables import rendered_table_is_plausible, should_extract_rendered_tables, with_rendered_tables
 
 
 class RenderedTableExtractionTest(unittest.TestCase):
@@ -57,6 +57,43 @@ class RenderedTableExtractionTest(unittest.TestCase):
         self.assertEqual(page.artifact["renderedTableExtraction"]["selectedOrientationDegrees"], 90)
         self.assertEqual(page.artifact["renderedTableExtraction"]["confidence"], 0.84)
         self.assertIn("minor OCR warning", page.artifact["warnings"])
+
+    def test_rejects_repeated_long_cell_ocr_noise(self) -> None:
+        noisy_text = "E be po Y A ae Lo 4 1 io q a Pg Ge pia Ras fed me ney A se hs"
+        self.assertFalse(
+            rendered_table_is_plausible(
+                [
+                    {
+                        "rowIndex": 0,
+                        "text": " ".join([noisy_text] * 6),
+                        "cells": [{"text": noisy_text} for _ in range(6)],
+                    },
+                    {
+                        "rowIndex": 1,
+                        "text": "ae VA " + " ".join([noisy_text] * 5),
+                        "cells": [{"text": "ae VA"}, *({"text": noisy_text} for _ in range(5))],
+                    },
+                ]
+            )
+        )
+
+    def test_accepts_structured_rendered_table_rows(self) -> None:
+        self.assertTrue(
+            rendered_table_is_plausible(
+                [
+                    {
+                        "rowIndex": 0,
+                        "text": "No Nome Grau No Nome Grau",
+                        "cells": [{"text": "No"}, {"text": "Nome"}, {"text": "Grau"}, {"text": "No"}, {"text": "Nome"}, {"text": "Grau"}],
+                    },
+                    {
+                        "rowIndex": 1,
+                        "text": "1 Sakana 6b 2 Ponto Morto 7a/a+",
+                        "cells": [{"text": "1"}, {"text": "Sakana"}, {"text": "6b"}, {"text": "2"}, {"text": "Ponto Morto"}, {"text": "7a/a+"}],
+                    },
+                ]
+            )
+        )
 
 
 if __name__ == "__main__":

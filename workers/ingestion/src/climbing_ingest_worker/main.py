@@ -26,6 +26,7 @@ from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
 
 logger = logging.getLogger("climbing_ingest_worker")
+RENDERED_TABLE_PRESSURE_WAIT_SECONDS = 90.0
 
 
 def budget_artifact_payload(decision: LlmBudgetDecision, *, reasons: tuple[str, ...]) -> dict[str, object]:
@@ -40,6 +41,37 @@ def budget_artifact_payload(decision: LlmBudgetDecision, *, reasons: tuple[str, 
         "projectedDayEur": decision.projected_day_eur,
         "projectedMonthEur": decision.projected_month_eur,
     }
+
+
+def wait_for_rendered_table_capacity(runtime_settings: object, poll_interval_seconds: float) -> str | None:
+    if getattr(runtime_settings, "automation_safe_mode_enabled"):
+        return automation_pause_reason(
+            safe_mode_enabled=runtime_settings.automation_safe_mode_enabled,
+            safe_mode_reason=runtime_settings.automation_safe_mode_reason,
+            max_host_load_1m=runtime_settings.automation_max_host_load_1m,
+            min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
+        )
+
+    deadline = time.monotonic() + RENDERED_TABLE_PRESSURE_WAIT_SECONDS
+    reason = automation_pause_reason(
+        safe_mode_enabled=runtime_settings.automation_safe_mode_enabled,
+        safe_mode_reason=runtime_settings.automation_safe_mode_reason,
+        max_host_load_1m=runtime_settings.automation_max_host_load_1m,
+        min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
+    )
+    logged = False
+    while reason and time.monotonic() < deadline:
+        if not logged:
+            logger.info("Rendered table extraction waiting for host capacity: %s", reason)
+            logged = True
+        time.sleep(max(1.0, min(poll_interval_seconds, deadline - time.monotonic())))
+        reason = automation_pause_reason(
+            safe_mode_enabled=runtime_settings.automation_safe_mode_enabled,
+            safe_mode_reason=runtime_settings.automation_safe_mode_reason,
+            max_host_load_1m=runtime_settings.automation_max_host_load_1m,
+            min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
+        )
+    return reason
 
 
 def process_job(db: Database, job: IngestionJob) -> None:
@@ -100,12 +132,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     },
                 )
             else:
-                rendered_table_pause_reason = automation_pause_reason(
-                    safe_mode_enabled=runtime_settings.automation_safe_mode_enabled,
-                    safe_mode_reason=runtime_settings.automation_safe_mode_reason,
-                    max_host_load_1m=runtime_settings.automation_max_host_load_1m,
-                    min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
-                )
+                rendered_table_pause_reason = wait_for_rendered_table_capacity(runtime_settings, config.poll_interval_seconds)
                 if rendered_table_pause_reason:
                     artifact = with_rendered_tables(
                         artifact,

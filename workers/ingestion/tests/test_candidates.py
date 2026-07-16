@@ -290,6 +290,175 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(boulders[0]["source_citations"][0]["orientationDegrees"], 90)
         self.assertEqual(boulders[0]["normalized_payload"]["extractionSubsource"], "rendered_table")
 
+    def test_extracts_noisy_two_column_rendered_table_rows(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0005-rot-0-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 0,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 0,
+                            "text": "Nome Grau Nome Grau",
+                            "cells": [
+                                {"columnIndex": 0, "text": ""},
+                                {"columnIndex": 1, "text": "Nome"},
+                                {"columnIndex": 2, "text": "Grau"},
+                                {"columnIndex": 3, "text": ""},
+                                {"columnIndex": 4, "text": "Nome"},
+                                {"columnIndex": 5, "text": "Grau"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 1,
+                            "text": "Placa do Gigante Proj 24 Calo do amor 6a+",
+                            "cells": [
+                                {"columnIndex": 0, "text": ""},
+                                {"columnIndex": 1, "text": "Placa do Gigante"},
+                                {"columnIndex": 2, "text": "Proj"},
+                                {"columnIndex": 3, "text": "24"},
+                                {"columnIndex": 4, "text": "Calo do amor"},
+                                {"columnIndex": 5, "text": "6a+"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 16,
+                            "text": "Rei Ubu Ta Cs 39 Bicho-do-mato Tat+ Cs",
+                            "cells": [
+                                {"columnIndex": 0, "text": ""},
+                                {"columnIndex": 1, "text": "Rei Ubu"},
+                                {"columnIndex": 2, "text": "Ta Cs"},
+                                {"columnIndex": 3, "text": "39"},
+                                {"columnIndex": 4, "text": "Bicho-do-mato"},
+                                {"columnIndex": 5, "text": "Tat+ Cs"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 20,
+                            "text": "20 Concha 6c/7a+Cs 43 La Serpent 7%",
+                            "cells": [
+                                {"columnIndex": 0, "text": "20"},
+                                {"columnIndex": 1, "text": "Concha"},
+                                {"columnIndex": 2, "text": "6c/7a+Cs"},
+                                {"columnIndex": 3, "text": "43"},
+                                {"columnIndex": 4, "text": "La Serpent"},
+                                {"columnIndex": 5, "text": "7%"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DO GIGANTE", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
+
+        self.assertIn("Placa do Gigante", by_name)
+        self.assertIn("Calo do amor", by_name)
+        self.assertIn("Rei Ubu", by_name)
+        self.assertIn("Bicho-do-mato", by_name)
+        self.assertIn("Concha", by_name)
+        self.assertIn("La Serpent", by_name)
+        self.assertEqual(by_name["Placa do Gigante"]["raw_payload"]["sourceLabel"]["value"], "1")
+        self.assertEqual(by_name["Bicho-do-mato"]["raw_payload"]["sourceLabel"]["value"], "39")
+        self.assertEqual(by_name["Rei Ubu"]["raw_payload"]["grade"]["value"], "7A")
+        self.assertEqual(by_name["Bicho-do-mato"]["raw_payload"]["grade"]["value"], "7A+")
+        self.assertNotIn("grade", by_name["La Serpent"]["raw_payload"])
+
+    def test_extracts_unlabeled_rendered_table_name_grade_pairs(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0006-rot-0-table-1",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 0,
+                    "tableIndex": 1,
+                    "rows": [
+                        {
+                            "rowIndex": 0,
+                            "text": "Nome Grau Nome Grau",
+                            "cells": [
+                                {"columnIndex": 0, "text": "Nome"},
+                                {"columnIndex": 1, "text": "Grau"},
+                                {"columnIndex": 2, "text": "Nome"},
+                                {"columnIndex": 3, "text": "Grau"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 3,
+                            "text": "Biaresta Ta Cs Banho de Cobra Tat",
+                            "cells": [
+                                {"columnIndex": 0, "text": "Biaresta"},
+                                {"columnIndex": 1, "text": "Ta Cs"},
+                                {"columnIndex": 2, "text": "Banho de Cobra"},
+                                {"columnIndex": 3, "text": "Tat"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 4,
+                            "text": "Filo Impossível Ta Cs Perigo Eminente Tb+",
+                            "cells": [
+                                {"columnIndex": 0, "text": "Filo Impossível"},
+                                {"columnIndex": 1, "text": "Ta Cs"},
+                                {"columnIndex": 2, "text": "Perigo Eminente"},
+                                {"columnIndex": 3, "text": "Tb+"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DA PRISAO", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
+
+        self.assertEqual(by_name["Biaresta"]["raw_payload"]["grade"]["value"], "7A")
+        self.assertEqual(by_name["Banho de Cobra"]["raw_payload"]["grade"]["value"], "7A")
+        self.assertEqual(by_name["Perigo Eminente"]["raw_payload"]["grade"]["value"], "7B+")
+
+    def test_extracts_boulders_from_reversed_vertical_pdf_words(self) -> None:
+        def vertical_word(text: str, x: float, y: float) -> dict:
+            return {
+                "text": text[::-1],
+                "boundingBox": {"x": x, "y": y, "width": 0.006, "height": 0.02},
+                "upright": False,
+                "direction": "ttb",
+            }
+
+        artifact = {
+            "textBlocks": [
+                {
+                    "kind": "pdf_text_line",
+                    "text": "reversed vertical table words",
+                    "words": [
+                        vertical_word("1", 0.10, 0.87),
+                        vertical_word("6b", 0.10, 0.66),
+                        vertical_word("Sakana", 0.10, 0.81),
+                        vertical_word("2", 0.13, 0.87),
+                        vertical_word("7a/a+", 0.13, 0.66),
+                        vertical_word("Morto", 0.13, 0.79),
+                        vertical_word("Ponto", 0.13, 0.82),
+                        vertical_word("4", 0.16, 0.87),
+                        vertical_word("7c+", 0.16, 0.66),
+                        vertical_word("Mata", 0.16, 0.79),
+                        vertical_word("Cavalo", 0.16, 0.82),
+                        vertical_word("10", 0.19, 0.87),
+                        vertical_word("Proj.", 0.19, 0.66),
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("OTCET OD OLAVAC\nemoN\nuarG", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
+
+        self.assertEqual(by_name["Sakana"]["raw_payload"]["grade"]["value"], "6B")
+        self.assertEqual(by_name["Ponto Morto"]["raw_payload"]["sourceLabel"]["value"], "2")
+        self.assertEqual(by_name["Cavalo Mata"]["raw_payload"]["grade"]["value"], "7C+")
+        self.assertEqual(by_name["Unnamed boulder 10"]["raw_payload"]["sourceLabel"]["value"], "10")
+        self.assertEqual(by_name["Sakana"]["normalized_payload"]["extractionSubsource"], "reversed_pdf_text_table")
+
     def test_separates_glued_pitch_marker_from_route_name(self) -> None:
         candidates = extract_candidates(self.job, self.page("37 Poseidon1ºL. 6b"))
 

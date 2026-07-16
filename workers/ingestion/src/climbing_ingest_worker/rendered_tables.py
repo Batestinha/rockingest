@@ -140,6 +140,24 @@ def _table_score(rows: list[dict[str, Any]]) -> int:
     return grade_count * 2 + numbered_count + header_hits + min(populated_rows, 6) + min(multi_cell_rows, 6)
 
 
+def rendered_table_is_plausible(rows: list[dict[str, Any]]) -> bool:
+    plausible_rows = 0
+    for row in rows:
+        cells = row.get("cells") if isinstance(row.get("cells"), list) else []
+        cell_texts = [_clean_text(cell.get("text")) for cell in cells if isinstance(cell, dict)]
+        populated = [text for text in cell_texts if text]
+        short_values = [text for text in populated if len(text) <= 80]
+        header_hits = _table_header_hit_count(" ".join(short_values))
+        has_grade = any(GRADE_TOKEN_RE.search(text) for text in short_values if len(text) <= 24)
+        has_label = any(re.fullmatch(r"(?:\d{1,3}|[A-Z])[\).:-]?", text.strip()) for text in short_values)
+        has_name_cell = any(len(re.findall(r"[^\W\d_]", text, re.UNICODE)) >= 3 for text in short_values)
+
+        if len(short_values) >= 2 and len(set(short_values)) >= 2 and (header_hits or has_grade or (has_label and has_name_cell)):
+            plausible_rows += 1
+
+    return plausible_rows >= 2
+
+
 def _table_rows(table: Any, *, width: int, height: int) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     content = getattr(table, "content", None)
@@ -214,6 +232,8 @@ def _extract_orientation(image_path: Path, *, orientation_degrees: int) -> tuple
     tables: list[dict[str, Any]] = []
     for table_index, table in enumerate(extracted):
         rows = _table_rows(table, width=width, height=height)
+        if not rendered_table_is_plausible(rows):
+            continue
         score = _table_score(rows)
         if score < 2:
             continue

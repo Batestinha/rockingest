@@ -148,6 +148,10 @@ def group_pdf_words(words: list[dict[str, Any]], page_width: float, page_height:
                 "text": text,
                 "x0": float(word.get("x0", 0)),
                 "x1": float(word.get("x1", 0)),
+                "top": top,
+                "bottom": float(word.get("bottom", top)),
+                "upright": bool(word.get("upright", True)),
+                "direction": word.get("direction"),
             }
         )
         matching_line["left"] = min(matching_line["left"], float(word.get("x0", 0)))
@@ -170,6 +174,22 @@ def group_pdf_words(words: list[dict[str, Any]], page_width: float, page_height:
                     page_height,
                 ),
                 "confidence": 0.98,
+                "words": [
+                    {
+                        "text": word["text"],
+                        "boundingBox": normalize_bbox(
+                            word["x0"],
+                            word["top"],
+                            word["x1"] - word["x0"],
+                            word["bottom"] - word["top"],
+                            page_width,
+                            page_height,
+                        ),
+                        "upright": word["upright"],
+                        "direction": word["direction"],
+                    }
+                    for word in line["words"]
+                ],
             }
         )
 
