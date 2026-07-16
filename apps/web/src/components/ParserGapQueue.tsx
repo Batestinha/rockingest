@@ -17,8 +17,14 @@ import {
   type ParserGapEvidenceItem,
   type ParserGapListItem
 } from "../api/client";
+import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
+const parserGapAutoRefreshSeconds = 10;
+
+interface RefreshOptions {
+  silent?: boolean;
+}
 
 const statusOptions = [
   { label: "Eligible", value: "eligible" },
@@ -316,7 +322,8 @@ function GapDetailPanel(props: {
   );
 }
 
-export function ParserGapQueue(): JSX.Element {
+export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
+  const active = props.active ?? true;
   const [status, setStatus] = useState("eligible");
   const [query, setQuery] = useState("");
   const [gaps, setGaps] = useState<ParserGapListItem[]>([]);
@@ -327,39 +334,65 @@ export function ParserGapQueue(): JSX.Element {
   const [refreshingClusters, setRefreshingClusters] = useState(false);
   const [patchBusy, setPatchBusy] = useState(false);
   const [metrics, setMetrics] = useState<AutoPatchMetrics | null>(null);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
-  const refreshList = useCallback(async () => {
-    setLoading(true);
+  const refreshList = useCallback(async (options: RefreshOptions = {}) => {
+    const silent = options.silent === true;
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const items = await fetchParserGaps({ status });
       setGaps(items);
       setSelectedId((current) => current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null);
+      setLastUpdatedAt(new Date());
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not load parser gaps");
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load parser gaps");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [status]);
 
-  const refreshDetail = useCallback(async () => {
+  const refreshDetail = useCallback(async (options: RefreshOptions = {}) => {
     if (!selectedId) {
       setDetail(null);
       return;
     }
-    setDetailLoading(true);
+    const silent = options.silent === true;
+    if (!silent) {
+      setDetailLoading(true);
+    }
     try {
       setDetail(await fetchParserGap(selectedId));
+      setLastUpdatedAt(new Date());
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not load parser gap");
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load parser gap");
+      }
     } finally {
-      setDetailLoading(false);
+      if (!silent) {
+        setDetailLoading(false);
+      }
     }
   }, [selectedId]);
 
-  const refreshAll = useCallback(async () => {
-    await refreshList();
-    await refreshDetail();
-    setMetrics(await fetchAutoPatchMetrics());
+  const refreshAll = useCallback(async (options: RefreshOptions = {}) => {
+    const silent = options.silent === true;
+    await refreshList(options);
+    await refreshDetail(options);
+    try {
+      setMetrics(await fetchAutoPatchMetrics());
+      setLastUpdatedAt(new Date());
+    } catch (error) {
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load auto-patch metrics");
+      }
+    }
   }, [refreshDetail, refreshList]);
 
   const runClusterRefresh = async () => {
@@ -439,8 +472,19 @@ export function ParserGapQueue(): JSX.Element {
   }, [refreshDetail]);
 
   useEffect(() => {
-    fetchAutoPatchMetrics().then(setMetrics).catch(() => undefined);
+    fetchAutoPatchMetrics().then((nextMetrics) => {
+      setMetrics(nextMetrics);
+      setLastUpdatedAt(new Date());
+    }).catch(() => undefined);
   }, []);
+
+  const autoRefreshPaused = loading || detailLoading || refreshingClusters || patchBusy;
+  useAutoRefresh({
+    enabled: active && autoRefreshEnabled,
+    intervalMs: parserGapAutoRefreshSeconds * 1000,
+    onRefresh: () => refreshAll({ silent: true }),
+    paused: autoRefreshPaused
+  });
 
   const filteredGaps = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -467,6 +511,14 @@ export function ParserGapQueue(): JSX.Element {
           <Button icon={<RefreshCw size={16} />} onClick={() => void refreshAll()} loading={loading || detailLoading}>
             Refresh
           </Button>
+          <AutoRefreshControl
+            enabled={autoRefreshEnabled}
+            intervalSeconds={parserGapAutoRefreshSeconds}
+            lastUpdatedAt={lastUpdatedAt}
+            onEnabledChange={setAutoRefreshEnabled}
+            paused={autoRefreshPaused}
+            pausedReason="busy"
+          />
           <Button icon={<GitBranch size={16} />} onClick={() => void runClusterRefresh()} loading={refreshingClusters}>
             Recluster
           </Button>

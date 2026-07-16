@@ -131,6 +131,15 @@ body {
   width: min(320px, 100%);
 }
 
+.auto-refresh-control {
+  min-height: 32px;
+  align-items: center;
+}
+
+.auto-refresh-control .ant-typography {
+  white-space: nowrap;
+}
+
 .candidate-payload-editor {
   width: 100%;
   padding: 12px;

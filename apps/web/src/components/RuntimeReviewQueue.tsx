@@ -13,8 +13,14 @@ import {
   type RuntimeReviewFinding,
   type RuntimeReviewListItem
 } from "../api/client";
+import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
+const runtimeReviewAutoRefreshSeconds = 10;
+
+interface RefreshOptions {
+  silent?: boolean;
+}
 
 const statusOptions = [
   { label: "Pending", value: "pending" },
@@ -290,7 +296,8 @@ function RuntimeReviewDetailPanel(props: {
   );
 }
 
-export function RuntimeReviewQueue(): JSX.Element {
+export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
+  const active = props.active ?? true;
   const [status, setStatus] = useState("pending");
   const [query, setQuery] = useState("");
   const [reviews, setReviews] = useState<RuntimeReviewListItem[]>([]);
@@ -298,38 +305,56 @@ export function RuntimeReviewQueue(): JSX.Element {
   const [detail, setDetail] = useState<RuntimeReviewDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
-  const refreshList = useCallback(async () => {
-    setLoading(true);
+  const refreshList = useCallback(async (options: RefreshOptions = {}) => {
+    const silent = options.silent === true;
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const items = await fetchRuntimeReviews({ status });
       setReviews(items);
       setSelectedId((current) => current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null);
+      setLastUpdatedAt(new Date());
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not load runtime reviews");
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load runtime reviews");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [status]);
 
-  const refreshDetail = useCallback(async () => {
+  const refreshDetail = useCallback(async (options: RefreshOptions = {}) => {
     if (!selectedId) {
       setDetail(null);
       return;
     }
-    setDetailLoading(true);
+    const silent = options.silent === true;
+    if (!silent) {
+      setDetailLoading(true);
+    }
     try {
       setDetail(await fetchRuntimeReview(selectedId));
+      setLastUpdatedAt(new Date());
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not load runtime review");
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load runtime review");
+      }
     } finally {
-      setDetailLoading(false);
+      if (!silent) {
+        setDetailLoading(false);
+      }
     }
   }, [selectedId]);
 
-  const refreshAll = useCallback(async () => {
-    await refreshList();
-    await refreshDetail();
+  const refreshAll = useCallback(async (options: RefreshOptions = {}) => {
+    await refreshList(options);
+    await refreshDetail(options);
   }, [refreshDetail, refreshList]);
 
   useEffect(() => {
@@ -339,6 +364,14 @@ export function RuntimeReviewQueue(): JSX.Element {
   useEffect(() => {
     void refreshDetail();
   }, [refreshDetail]);
+
+  const autoRefreshPaused = loading || detailLoading;
+  useAutoRefresh({
+    enabled: active && autoRefreshEnabled,
+    intervalMs: runtimeReviewAutoRefreshSeconds * 1000,
+    onRefresh: () => refreshAll({ silent: true }),
+    paused: autoRefreshPaused
+  });
 
   const filteredReviews = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -365,6 +398,14 @@ export function RuntimeReviewQueue(): JSX.Element {
           <Button icon={<RefreshCw size={16} />} onClick={() => void refreshAll()} loading={loading || detailLoading}>
             Refresh
           </Button>
+          <AutoRefreshControl
+            enabled={autoRefreshEnabled}
+            intervalSeconds={runtimeReviewAutoRefreshSeconds}
+            lastUpdatedAt={lastUpdatedAt}
+            onEnabledChange={setAutoRefreshEnabled}
+            paused={autoRefreshPaused}
+            pausedReason="loading"
+          />
         </Space>
       </Card>
 
@@ -399,7 +440,7 @@ export function RuntimeReviewQueue(): JSX.Element {
             />
           )}
         </div>
-        <RuntimeReviewDetailPanel detail={detail} loading={detailLoading} onChanged={refreshAll} />
+        <RuntimeReviewDetailPanel detail={detail} loading={detailLoading} onChanged={() => refreshAll()} />
       </div>
     </Space>
   );

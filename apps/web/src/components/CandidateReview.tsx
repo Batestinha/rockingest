@@ -12,12 +12,18 @@ import {
   repairCandidate,
   reviewCandidate
 } from "../api/client";
+import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
 const { TextArea } = Input;
+const candidateAutoRefreshSeconds = 15;
 
 type PayloadRecord = Record<string, unknown>;
 type FieldKind = "text" | "textarea" | "number" | "select" | "switch";
+
+interface RefreshOptions {
+  silent?: boolean;
+}
 
 interface FieldConfig {
   key: string;
@@ -606,17 +612,29 @@ function CandidateCard(props: {
   candidate: CandidateEntity;
   reviewerName: string;
   reviewerEmail: string;
+  onEditingChange: (candidateId: string, editing: boolean) => void;
   onReviewed: () => Promise<void>;
 }): JSX.Element {
-  const { candidate, reviewerName, reviewerEmail, onReviewed } = props;
+  const { candidate, reviewerName, reviewerEmail, onEditingChange, onReviewed } = props;
   const [notes, setNotes] = useState("");
   const [draftPayload, setDraftPayload] = useState<PayloadRecord>(() => normalizePayload(candidate.rawPayload, candidate.entityType));
   const [busyDecision, setBusyDecision] = useState<ReviewDecision | "repair" | null>(null);
   const [repairResult, setRepairResult] = useState<StructuredExtractionResult | null>(null);
 
   useEffect(() => {
+    setNotes("");
     setDraftPayload(normalizePayload(candidate.rawPayload, candidate.entityType));
-  }, [candidate.id, candidate.rawPayload, candidate.entityType]);
+    onEditingChange(candidate.id, false);
+
+    return () => {
+      onEditingChange(candidate.id, false);
+    };
+  }, [candidate.id, candidate.rawPayload, candidate.entityType, onEditingChange]);
+
+  const updateDraftPayload = useCallback((payload: PayloadRecord) => {
+    setDraftPayload(payload);
+    onEditingChange(candidate.id, true);
+  }, [candidate.id, onEditingChange]);
 
   const decide = async (decision: ReviewDecision) => {
     const warnings = decision === "edited" ? requiredPayloadWarnings(draftPayload) : [];
@@ -635,6 +653,8 @@ function CandidateCard(props: {
         ...(decision === "edited" ? { editedPayload: draftPayload } : {}),
         ...(notes ? { notes } : {})
       });
+      setNotes("");
+      onEditingChange(candidate.id, false);
       await onReviewed();
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not save review decision");
@@ -650,6 +670,7 @@ function CandidateCard(props: {
       setRepairResult(result);
       if (result.candidates[0]) {
         setDraftPayload(normalizePayload(result.candidates[0], candidate.entityType));
+        onEditingChange(candidate.id, true);
       }
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not run repair extraction");
@@ -713,10 +734,13 @@ function CandidateCard(props: {
 
         {warnings.length ? <Alert type="warning" showIcon message={warnings.join(" ")} /> : null}
 
-        <CandidatePayloadEditor payload={draftPayload} onChange={setDraftPayload} />
+        <CandidatePayloadEditor payload={draftPayload} onChange={updateDraftPayload} />
         <TextArea
           value={notes}
-          onChange={(event) => setNotes(event.target.value)}
+          onChange={(event) => {
+            setNotes(event.target.value);
+            onEditingChange(candidate.id, true);
+          }}
           placeholder="Review notes"
           autoSize={{ minRows: 2, maxRows: 5 }}
         />
@@ -761,7 +785,8 @@ function CandidateCard(props: {
   );
 }
 
-export function CandidateReview(): JSX.Element {
+export function CandidateReview(props: { active?: boolean }): JSX.Element {
+  const active = props.active ?? true;
   const [reviewerName, setReviewerName] = useState("Local reviewer");
   const [reviewerEmail, setReviewerEmail] = useState("");
   const [reviewState, setReviewState] = useState("pending");
@@ -770,27 +795,62 @@ export function CandidateReview(): JSX.Element {
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CandidateEntity[]>([]);
   const [loading, setLoading] = useState(false);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const [dirtyCandidateIds, setDirtyCandidateIds] = useState<Set<string>>(() => new Set());
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const markCandidateEditing = useCallback((candidateId: string, editing: boolean) => {
+    setDirtyCandidateIds((current) => {
+      const next = new Set(current);
+      if (editing) {
+        next.add(candidateId);
+      } else {
+        next.delete(candidateId);
+      }
+      return next;
+    });
+  }, []);
+
+  const refresh = useCallback(async (options: RefreshOptions = {}) => {
+    const silent = options.silent === true;
+    if (!silent) {
+      setLoading(true);
+    }
     try {
-      setCandidates(
-        await fetchCandidates({
-          state: reviewState,
-          ...(entityType === "all" ? {} : { type: entityType }),
-          ...(extractionSource === "all" ? {} : { extractionSource })
-        })
-      );
+      const nextCandidates = await fetchCandidates({
+        state: reviewState,
+        ...(entityType === "all" ? {} : { type: entityType }),
+        ...(extractionSource === "all" ? {} : { extractionSource })
+      });
+      setCandidates(nextCandidates);
+      setDirtyCandidateIds((current) => {
+        const candidateIds = new Set(nextCandidates.map((candidate) => candidate.id));
+        return new Set([...current].filter((candidateId) => candidateIds.has(candidateId)));
+      });
+      setLastUpdatedAt(new Date());
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not load candidates");
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load candidates");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [entityType, extractionSource, reviewState]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const hasUnsavedEdits = dirtyCandidateIds.size > 0;
+  const autoRefreshPaused = loading || hasUnsavedEdits;
+  useAutoRefresh({
+    enabled: active && autoRefreshEnabled,
+    intervalMs: candidateAutoRefreshSeconds * 1000,
+    onRefresh: () => refresh({ silent: true }),
+    paused: autoRefreshPaused
+  });
 
   const filteredCandidates = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -834,9 +894,17 @@ export function CandidateReview(): JSX.Element {
             onChange={setExtractionSource}
             className="filter-select"
           />
-          <Button icon={<RefreshCw size={16} />} onClick={refresh} loading={loading}>
+          <Button icon={<RefreshCw size={16} />} onClick={() => void refresh()} loading={loading}>
             Refresh
           </Button>
+          <AutoRefreshControl
+            enabled={autoRefreshEnabled}
+            intervalSeconds={candidateAutoRefreshSeconds}
+            lastUpdatedAt={lastUpdatedAt}
+            onEnabledChange={setAutoRefreshEnabled}
+            paused={autoRefreshPaused}
+            pausedReason={hasUnsavedEdits ? "unsaved edits" : "loading"}
+          />
         </Space>
       </Card>
 
@@ -852,6 +920,7 @@ export function CandidateReview(): JSX.Element {
                 candidate={candidate}
                 reviewerName={reviewerName}
                 reviewerEmail={reviewerEmail}
+                onEditingChange={markCandidateEditing}
                 onReviewed={refresh}
               />
             </List.Item>

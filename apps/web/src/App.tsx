@@ -1,6 +1,7 @@
 import { Layout, Tabs, Typography } from "antd";
 import { BrainCircuit, Database, FileText, GitBranch, ListChecks, Settings } from "lucide-react";
 import type { JSX } from "react";
+import { useState } from "react";
 import { CandidateReview } from "./components/CandidateReview";
 import { DocumentUpload } from "./components/DocumentUpload";
 import { RuntimeSettings } from "./components/RuntimeSettings";
@@ -12,6 +13,8 @@ const { Header, Content } = Layout;
 const { Text, Title } = Typography;
 
 export function App(): JSX.Element {
+  const [activeTab, setActiveTab] = useState("documents");
+
   return (
     <Layout className="app-shell">
       <Header className="app-header">
@@ -24,7 +27,8 @@ export function App(): JSX.Element {
       </Header>
       <Content className="app-content">
         <Tabs
-          defaultActiveKey="documents"
+          activeKey={activeTab}
+          onChange={setActiveTab}
           items={[
             {
               key: "documents",
@@ -34,7 +38,7 @@ export function App(): JSX.Element {
                   Documents
                 </span>
               ),
-              children: <DocumentUpload />
+              children: <DocumentUpload active={activeTab === "documents"} />
             },
             {
               key: "review",
@@ -44,7 +48,7 @@ export function App(): JSX.Element {
                   Review
                 </span>
               ),
-              children: <CandidateReview />
+              children: <CandidateReview active={activeTab === "review"} />
             },
             {
               key: "llm-review",
@@ -54,7 +58,7 @@ export function App(): JSX.Element {
                   LLM Review
                 </span>
               ),
-              children: <RuntimeReviewQueue />
+              children: <RuntimeReviewQueue active={activeTab === "llm-review"} />
             },
             {
               key: "parser-gaps",
@@ -64,7 +68,7 @@ export function App(): JSX.Element {
                   Parser Gaps
                 </span>
               ),
-              children: <ParserGapQueue />
+              children: <ParserGapQueue active={activeTab === "parser-gaps"} />
             },
             {
               key: "canonical",

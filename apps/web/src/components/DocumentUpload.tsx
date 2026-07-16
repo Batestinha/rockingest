@@ -11,8 +11,14 @@ import {
   fetchDocuments,
   uploadDocument
 } from "../api/client";
+import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
+const documentAutoRefreshSeconds = 10;
+
+interface RefreshOptions {
+  silent?: boolean;
+}
 
 function latestRunStatus(document: SourceDocument): string {
   return document.ingestionRuns[0]?.status ?? "no run";
@@ -30,34 +36,61 @@ function documentSearchText(document: SourceDocument): string {
   ].join(" ").toLowerCase();
 }
 
-export function DocumentUpload(): JSX.Element {
+export function DocumentUpload(props: { active?: boolean }): JSX.Element {
+  const active = props.active ?? true;
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [selectedDocument, setSelectedDocument] = useState<SourceDocument | null>(null);
   const [query, setQuery] = useState("");
   const [pages, setPages] = useState<SourcePage[]>([]);
   const [loading, setLoading] = useState(false);
   const [pageLoading, setPageLoading] = useState(false);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      setDocuments(await fetchDocuments());
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not load documents");
-    } finally {
-      setLoading(false);
+  const refresh = useCallback(async (options: RefreshOptions = {}) => {
+    const silent = options.silent === true;
+    if (!silent) {
+      setLoading(true);
     }
-  }, []);
+    try {
+      const nextDocuments = await fetchDocuments();
+      setDocuments(nextDocuments);
+      setSelectedDocument((current) => (
+        current ? nextDocuments.find((document) => document.id === current.id) ?? current : current
+      ));
+      if (selectedDocument?.id) {
+        setPages(await fetchDocumentPages(selectedDocument.id));
+      }
+      setLastUpdatedAt(new Date());
+    } catch (error) {
+      if (!silent) {
+        message.error(error instanceof Error ? error.message : "Could not load documents");
+      }
+    } finally {
+      if (!silent) {
+        setLoading(false);
+      }
+    }
+  }, [selectedDocument?.id]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const autoRefreshPaused = loading || pageLoading;
+  useAutoRefresh({
+    enabled: active && autoRefreshEnabled,
+    intervalMs: documentAutoRefreshSeconds * 1000,
+    onRefresh: () => refresh({ silent: true }),
+    paused: autoRefreshPaused
+  });
 
   const loadPages = async (document: SourceDocument) => {
     setSelectedDocument(document);
     setPageLoading(true);
     try {
       setPages(await fetchDocumentPages(document.id));
+      setLastUpdatedAt(new Date());
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load document pages");
     } finally {
@@ -99,9 +132,17 @@ export function DocumentUpload(): JSX.Element {
               Upload guide
             </Button>
           </Upload>
-          <Button icon={<RefreshCw size={16} />} onClick={refresh} loading={loading}>
+          <Button icon={<RefreshCw size={16} />} onClick={() => void refresh()} loading={loading}>
             Refresh
           </Button>
+          <AutoRefreshControl
+            enabled={autoRefreshEnabled}
+            intervalSeconds={documentAutoRefreshSeconds}
+            lastUpdatedAt={lastUpdatedAt}
+            onEnabledChange={setAutoRefreshEnabled}
+            paused={autoRefreshPaused}
+            pausedReason="loading"
+          />
           <Input
             aria-label="Search guides"
             value={query}
