@@ -30,6 +30,7 @@ const AdvanceAutonomousBodySchema = z.object({
 
 const criticalFindingTypes = ["missing_candidate", "wrong_candidate", "normalization_error", "citation_error"];
 const routeEntityTypes = ["sport_route", "boulder_problem", "multipitch_route", "pitch"];
+const routeEntityTypeSet = new Set(routeEntityTypes);
 const activeIterationStatuses = ["queued", "processing"];
 const autonomousFeedbackComponents = ["route_parser", "normalizer"];
 const unsafeAutonomousEvidencePattern = /\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b/i;
@@ -78,27 +79,48 @@ export interface AutonomousCampaignAdvanceResult {
 export interface CampaignAcceptanceCriteria {
   requireAllPagesReviewed: boolean;
   maxReviewFailures: number;
+  maxReviewPassFailures: number;
   maxHighFindings: number;
   maxMediumCriticalFindings: number;
   maxDuplicateCandidateRate: number;
   requireRouteCandidatesOnRouteTablePages: boolean;
+  maxQualityFailures: number;
+  maxSuspectCandidateRate: number;
 }
 
 export interface DocumentAcceptanceInput {
   pagesTotal: number;
   pagesReviewed: number;
   reviewFailures: number;
+  reviewPassFailures: number;
   highFindings: number;
   mediumCriticalFindings: number;
   totalCandidateCount: number;
   duplicateCandidateCount: number;
   routeTablePagesWithoutRoutes: number;
+  qualityFailureCount: number;
+  suspectCandidateCount: number;
 }
 
 export interface DocumentAcceptanceResult {
   passed: boolean;
   duplicateCandidateRate: number;
+  suspectCandidateRate: number;
   blockers: string[];
+}
+
+export type CandidateQualitySeverity = "warning" | "failure";
+
+export interface CandidateQualityFlag {
+  code: string;
+  severity: CandidateQualitySeverity;
+  candidateId?: string;
+  sourcePageId?: string | null;
+  pageNumber?: number | null;
+  entityType?: string;
+  displayName?: string | null;
+  evidence?: string | null;
+  reason: string;
 }
 
 export function isAutonomousFindingEligible(input: {
@@ -133,10 +155,13 @@ export function isAutonomousFeedbackEligible(input: {
 export const defaultAcceptanceCriteria: CampaignAcceptanceCriteria = {
   requireAllPagesReviewed: true,
   maxReviewFailures: 0,
+  maxReviewPassFailures: 0,
   maxHighFindings: 0,
   maxMediumCriticalFindings: 0,
   maxDuplicateCandidateRate: 0.05,
-  requireRouteCandidatesOnRouteTablePages: true
+  requireRouteCandidatesOnRouteTablePages: true,
+  maxQualityFailures: 0,
+  maxSuspectCandidateRate: 0.1
 };
 
 function nonnegativeInteger(value: unknown, fallback: number): number {
@@ -164,6 +189,7 @@ export function normalizeAcceptanceCriteria(value: unknown): CampaignAcceptanceC
   return {
     requireAllPagesReviewed: booleanSetting(record.requireAllPagesReviewed, defaultAcceptanceCriteria.requireAllPagesReviewed),
     maxReviewFailures: nonnegativeInteger(record.maxReviewFailures, defaultAcceptanceCriteria.maxReviewFailures),
+    maxReviewPassFailures: nonnegativeInteger(record.maxReviewPassFailures, defaultAcceptanceCriteria.maxReviewPassFailures),
     maxHighFindings: nonnegativeInteger(record.maxHighFindings, defaultAcceptanceCriteria.maxHighFindings),
     maxMediumCriticalFindings: nonnegativeInteger(
       record.maxMediumCriticalFindings,
@@ -176,8 +202,212 @@ export function normalizeAcceptanceCriteria(value: unknown): CampaignAcceptanceC
     requireRouteCandidatesOnRouteTablePages: booleanSetting(
       record.requireRouteCandidatesOnRouteTablePages,
       defaultAcceptanceCriteria.requireRouteCandidatesOnRouteTablePages
-    )
+    ),
+    maxQualityFailures: nonnegativeInteger(record.maxQualityFailures, defaultAcceptanceCriteria.maxQualityFailures),
+    maxSuspectCandidateRate: nonnegativeNumber(record.maxSuspectCandidateRate, defaultAcceptanceCriteria.maxSuspectCandidateRate)
   };
+}
+
+export interface CandidateQualityInput {
+  id?: string;
+  sourcePageId?: string | null;
+  pageNumber?: number | null;
+  entityType: string;
+  displayName?: string | null;
+  rawPayload?: unknown;
+  normalizedPayload?: unknown;
+  sourceCitations?: unknown;
+  confidence?: number | null;
+}
+
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function fieldRecord(payload: Record<string, unknown> | null, key: string): Record<string, unknown> | null {
+  return recordValue(payload?.[key]);
+}
+
+function fieldText(payload: Record<string, unknown> | null, key: string, property: "value" | "raw" = "value"): string {
+  const field = fieldRecord(payload, key);
+  const value = field?.[property];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function collectCitationSourceTexts(value: unknown, results: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectCitationSourceTexts(item, results);
+    }
+    return results;
+  }
+  const record = recordValue(value);
+  if (!record) {
+    return results;
+  }
+  const sourceText = record.sourceText;
+  if (typeof sourceText === "string" && sourceText.trim()) {
+    results.push(sourceText.trim());
+  }
+  const citation = recordValue(record.citation);
+  if (citation) {
+    collectCitationSourceTexts(citation, results);
+  }
+  for (const child of Object.values(record)) {
+    if (child !== citation) {
+      collectCitationSourceTexts(child, results);
+    }
+  }
+  return results;
+}
+
+function candidateEvidenceText(payload: Record<string, unknown> | null, sourceCitations: unknown): string {
+  const texts = [...collectCitationSourceTexts(payload), ...collectCitationSourceTexts(sourceCitations)];
+  return texts.find((text) => text.trim()) ?? "";
+}
+
+function displayNameForQuality(candidate: CandidateQualityInput, payload: Record<string, unknown> | null): string {
+  return candidate.displayName?.trim() || fieldText(payload, "name") || fieldText(payload, "title") || fieldText(payload, "description") || "";
+}
+
+function isRecognizedClimbingGrade(value: string): boolean {
+  const normalized = value
+    .trim()
+    .replace(/\.$/, "")
+    .replace(/\?$/, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  if (/^proj(?:\.|s\.)?$/.test(normalized)) {
+    return true;
+  }
+  const fullGrade = "(?:[1-9][abc](?:\\+)?|[1-9]\\+?|iv|v\\+?|vi|vii|viii)";
+  const slashSuffixGrade = "(?:[1-9][abc](?:\\+)?|[abc](?:\\+)?|[1-9]\\+?|iv|v\\+?|vi|vii|viii)";
+  return new RegExp(`^${fullGrade}(?:\\/${slashSuffixGrade})?(?:\\s*cs)?$`, "i").test(normalized);
+}
+
+function isProjectLike(displayName: string, payload: Record<string, unknown> | null): boolean {
+  const text = [
+    displayName,
+    fieldText(payload, "name"),
+    fieldText(payload, "name", "raw"),
+    fieldText(payload, "grade"),
+    fieldText(payload, "grade", "raw"),
+    fieldText(payload, "description"),
+    fieldText(payload, "description", "raw")
+  ].join(" ");
+  return /\bproj(?:\.|s\.)?\b/i.test(text);
+}
+
+function isPlaceholderName(displayName: string, payload: Record<string, unknown> | null): boolean {
+  const values = [displayName, fieldText(payload, "name"), fieldText(payload, "name", "raw")].map((value) => value.trim()).filter(Boolean);
+  return /^unnamed\b/i.test(displayName) || values.some((value) => /^(?:\?+|\*{2,}|none|null|ok(?:\s+ok)?(?:\s+kk)?)$/i.test(value));
+}
+
+function qualityFlag(
+  candidate: CandidateQualityInput,
+  code: string,
+  severity: CandidateQualitySeverity,
+  reason: string,
+  evidence?: string | null
+): CandidateQualityFlag {
+  const flag: CandidateQualityFlag = {
+    code,
+    severity,
+    reason,
+    entityType: candidate.entityType,
+    displayName: candidate.displayName ?? null
+  };
+  if (candidate.id) {
+    flag.candidateId = candidate.id;
+  }
+  if (candidate.sourcePageId !== undefined) {
+    flag.sourcePageId = candidate.sourcePageId;
+  }
+  if (candidate.pageNumber !== undefined) {
+    flag.pageNumber = candidate.pageNumber;
+  }
+  if (evidence !== undefined) {
+    flag.evidence = evidence;
+  }
+  return flag;
+}
+
+export function assessCandidateQuality(candidate: CandidateQualityInput): CandidateQualityFlag[] {
+  const payload = recordValue(candidate.rawPayload);
+  const displayName = displayNameForQuality(candidate, payload);
+  const grade = fieldText(payload, "grade") || fieldText(payload, "grade", "raw");
+  const evidence = candidateEvidenceText(payload, candidate.sourceCitations);
+  const flags: CandidateQualityFlag[] = [];
+  const isRouteCandidate = routeEntityTypeSet.has(candidate.entityType);
+
+  if (!isRouteCandidate) {
+    return flags;
+  }
+
+  if (/\b(?:caminhad|walk|minutes?|minutos?|parking|gps|acesso|access|estrada|carro|rotunda|trailhead)\b/i.test(evidence)) {
+    flags.push(qualityFlag(
+      candidate,
+      "route_from_access_or_approach_prose",
+      "failure",
+      "Route-like candidate appears to come from access, parking, or approach prose rather than a route table.",
+      evidence
+    ));
+  }
+
+  if (/^proj\.?$/i.test(displayName) && /^[1-9]$/.test(grade)) {
+    flags.push(qualityFlag(
+      candidate,
+      "project_grade_from_protection_count",
+      "failure",
+      "Project row has a bare numeric grade that is likely a protection/count column value.",
+      evidence
+    ));
+  }
+
+  if (grade && !isRecognizedClimbingGrade(grade)) {
+    flags.push(qualityFlag(
+      candidate,
+      "malformed_grade",
+      "failure",
+      `Grade ${JSON.stringify(grade)} is not a recognized climbing grade token.`,
+      evidence
+    ));
+  }
+
+  if (!grade && !isProjectLike(displayName, payload) && !isPlaceholderName(displayName, payload)) {
+    flags.push(qualityFlag(
+      candidate,
+      "missing_grade_non_project",
+      "failure",
+      "Route/problem candidate has no grade and is not marked as a project or placeholder row.",
+      evidence
+    ));
+  }
+
+  if (isPlaceholderName(displayName, payload)) {
+    flags.push(qualityFlag(
+      candidate,
+      "placeholder_or_unnamed_candidate",
+      "warning",
+      "Candidate name is unnamed, placeholder, or OCR filler and needs manual review.",
+      evidence
+    ));
+  }
+
+  if (/\b(?:ok\s+ok|kk|none|null)\b/i.test(displayName) || /(?:\$1|\/1|%|""|"\)|\bT[ab]t\+?\b|\b[GT]a\+\b|\bTb\+\b|\bPro\)\b|\bKK\b)/i.test(evidence)) {
+    flags.push(qualityFlag(
+      candidate,
+      "malformed_ocr_candidate",
+      "failure",
+      "Candidate contains OCR artifacts or malformed source tokens.",
+      evidence
+    ));
+  }
+
+  return flags;
 }
 
 export function evaluateDocumentAcceptance(
@@ -188,6 +418,9 @@ export function evaluateDocumentAcceptance(
   const duplicateCandidateRate = input.totalCandidateCount > 0
     ? input.duplicateCandidateCount / input.totalCandidateCount
     : 0;
+  const suspectCandidateRate = input.totalCandidateCount > 0
+    ? input.suspectCandidateCount / input.totalCandidateCount
+    : 0;
 
   if (input.pagesTotal <= 0) {
     blockers.push("document produced no pages");
@@ -197,6 +430,9 @@ export function evaluateDocumentAcceptance(
   }
   if (input.reviewFailures > criteria.maxReviewFailures) {
     blockers.push(`${input.reviewFailures} runtime review failure(s)`);
+  }
+  if (input.reviewPassFailures > criteria.maxReviewPassFailures) {
+    blockers.push(`${input.reviewPassFailures} runtime review pass recommendation/checklist failure(s)`);
   }
   if (input.highFindings > criteria.maxHighFindings) {
     blockers.push(`${input.highFindings} high-severity finding(s)`);
@@ -210,10 +446,17 @@ export function evaluateDocumentAcceptance(
   if (criteria.requireRouteCandidatesOnRouteTablePages && input.routeTablePagesWithoutRoutes > 0) {
     blockers.push(`${input.routeTablePagesWithoutRoutes} route-table page(s) with no route candidates`);
   }
+  if (input.qualityFailureCount > criteria.maxQualityFailures) {
+    blockers.push(`${input.qualityFailureCount} deterministic quality gate failure(s)`);
+  }
+  if (suspectCandidateRate > criteria.maxSuspectCandidateRate) {
+    blockers.push(`suspect candidate rate ${suspectCandidateRate.toFixed(3)} exceeds ${criteria.maxSuspectCandidateRate}`);
+  }
 
   return {
     passed: blockers.length === 0,
     duplicateCandidateRate,
+    suspectCandidateRate,
     blockers
   };
 }
@@ -484,7 +727,25 @@ async function collectCompletedRunMetrics(
     `
       SELECT
         COUNT(DISTINCT source_page_id) FILTER (WHERE status IN ('pending', 'reviewed'))::int AS "pagesReviewed",
-        COUNT(*) FILTER (WHERE status = 'failed')::int AS "reviewFailures"
+        COUNT(*) FILTER (WHERE status = 'failed')::int AS "reviewFailures",
+        COUNT(DISTINCT source_page_id) FILTER (
+          WHERE status IN ('pending', 'reviewed')
+            AND (
+              COALESCE(summary_json->>'passRecommendation', 'pass_with_manual_review') <> 'pass'
+              OR COALESCE(summary_json #>> '{checklist,checkedEveryCandidate}', 'false') <> 'true'
+              OR CASE
+                WHEN COALESCE(summary_json #>> '{candidateAudit,suspectCandidateCount}', '0') ~ '^[0-9]+$'
+                THEN (summary_json #>> '{candidateAudit,suspectCandidateCount}')::int
+                ELSE 0
+              END > 0
+              OR CASE
+                WHEN COALESCE(summary_json #>> '{candidateAudit,rejectedCandidateCount}', '0') ~ '^[0-9]+$'
+                THEN (summary_json #>> '{candidateAudit,rejectedCandidateCount}')::int
+                ELSE 0
+              END > 0
+              OR jsonb_array_length(COALESCE(summary_json->'mustReviewCandidateIds', '[]'::jsonb)) > 0
+            )
+        )::int AS "reviewPassFailures"
       FROM llm_runtime_reviews
       WHERE ingestion_run_id = $1
     `,
@@ -553,15 +814,46 @@ async function collectCompletedRunMetrics(
     [documentId, ingestionRunId, routeEntityTypes]
   );
 
+  const qualityRows = await client.query<CandidateQualityInput>(
+    `
+      SELECT
+        c.id::text AS id,
+        c.source_page_id::text AS "sourcePageId",
+        p.page_number AS "pageNumber",
+        c.entity_type::text AS "entityType",
+        c.display_name AS "displayName",
+        c.raw_payload AS "rawPayload",
+        c.normalized_payload AS "normalizedPayload",
+        c.source_citations AS "sourceCitations",
+        c.confidence::float AS confidence
+      FROM candidate_entities c
+      LEFT JOIN source_pages p ON p.id = c.source_page_id
+      WHERE c.ingestion_run_id = $1
+    `,
+    [ingestionRunId]
+  );
+  const qualityFlags = qualityRows.rows.flatMap((row) => assessCandidateQuality(row));
+  const suspectCandidateIds = new Set(
+    qualityFlags.map((flag) => flag.candidateId ?? `${flag.sourcePageId ?? "unknown"}:${flag.displayName ?? "unknown"}`)
+  );
+  const qualityFailureCount = qualityFlags.filter((flag) => flag.severity === "failure").length;
+  const qualityFlagCounts = qualityFlags.reduce<Record<string, number>>((counts, flag) => {
+    counts[flag.code] = (counts[flag.code] ?? 0) + 1;
+    return counts;
+  }, {});
+
   const input: DocumentAcceptanceInput = {
     pagesTotal: Number(pages.rows[0]?.count ?? 0),
     pagesReviewed: Number(reviews.rows[0]?.pagesReviewed ?? 0),
     reviewFailures: Number(reviews.rows[0]?.reviewFailures ?? 0),
+    reviewPassFailures: Number(reviews.rows[0]?.reviewPassFailures ?? 0),
     highFindings: Number(findings.rows[0]?.highFindings ?? 0),
     mediumCriticalFindings: Number(findings.rows[0]?.mediumCriticalFindings ?? 0),
     totalCandidateCount: Number(candidates.rows[0]?.totalCandidateCount ?? 0),
     duplicateCandidateCount: Number(duplicates.rows[0]?.count ?? 0),
-    routeTablePagesWithoutRoutes: Number(emptyRouteTables.rows[0]?.count ?? 0)
+    routeTablePagesWithoutRoutes: Number(emptyRouteTables.rows[0]?.count ?? 0),
+    qualityFailureCount,
+    suspectCandidateCount: suspectCandidateIds.size
   };
   const result = evaluateDocumentAcceptance(input, criteria);
 
@@ -570,6 +862,10 @@ async function collectCompletedRunMetrics(
     routeCandidateCount: Number(candidates.rows[0]?.routeCandidateCount ?? 0),
     passed: result.passed,
     duplicateCandidateRate: result.duplicateCandidateRate,
+    suspectCandidateRate: result.suspectCandidateRate,
+    qualityFlagCounts,
+    qualityFlags: qualityFlags.slice(0, 200),
+    qualityFlagsTruncated: qualityFlags.length > 200,
     blockers: result.blockers,
     criteria
   };

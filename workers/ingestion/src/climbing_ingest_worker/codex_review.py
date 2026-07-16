@@ -51,6 +51,37 @@ ALLOWED_ENTITY_TYPES = {
     "topo_image",
 }
 ALLOWED_SEVERITIES = {"low", "medium", "high"}
+ALLOWED_PASS_RECOMMENDATIONS = {"pass", "pass_with_manual_review", "fail"}
+
+
+def _default_candidate_audit(record: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any]:
+    deterministic_count = record.get("deterministicCandidateCount")
+    if not isinstance(deterministic_count, int) or deterministic_count < 0:
+        deterministic_count = 0
+    finding_count = len(result.get("findings", [])) if isinstance(result.get("findings"), list) else 0
+    return {
+        "deterministicCandidateCount": deterministic_count,
+        "reviewedCandidateCount": deterministic_count,
+        "acceptedCandidateCount": max(0, deterministic_count - finding_count),
+        "suspectCandidateCount": finding_count,
+        "rejectedCandidateCount": 0,
+        "notes": [],
+    }
+
+
+def _default_review_checklist(result: Mapping[str, Any]) -> dict[str, Any]:
+    pass_recommendation = result.get("passRecommendation")
+    checked = pass_recommendation == "pass"
+    return {
+        "checkedEveryCandidate": checked,
+        "checkedPageImage": checked,
+        "checkedFalsePositiveRoutes": checked,
+        "checkedWrongGrades": checked,
+        "checkedMalformedOcr": checked,
+        "checkedMissingRows": checked,
+        "checkedPlaceholderRows": checked,
+        "notes": ["Legacy Codex import did not include the expanded review checklist."],
+    }
 
 
 def disable_runtime_review(database_url: str) -> None:
@@ -257,6 +288,14 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
     result.setdefault("findings", [])
     result.setdefault("deterministicFeedback", [])
     result.setdefault("warnings", [])
+    if result.get("passRecommendation") not in ALLOWED_PASS_RECOMMENDATIONS:
+        result["passRecommendation"] = "fail" if result["findings"] else "pass_with_manual_review"
+    if not isinstance(result.get("candidateAudit"), dict):
+        result["candidateAudit"] = _default_candidate_audit(record, result)
+    if not isinstance(result.get("mustReviewCandidateIds"), list):
+        result["mustReviewCandidateIds"] = []
+    if not isinstance(result.get("checklist"), dict):
+        result["checklist"] = _default_review_checklist(result)
     validated = validate_runtime_review_result(result)
     _validate_findings(validated.get("findings", []))
     _validate_feedback(validated.get("deterministicFeedback", []))

@@ -133,15 +133,25 @@ const sourceCitationJsonSchema = {
 export const openAiRuntimeReviewJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["summary", "findings", "deterministicFeedback", "warnings"],
+  required: [
+    "summary",
+    "findings",
+    "deterministicFeedback",
+    "passRecommendation",
+    "candidateAudit",
+    "mustReviewCandidateIds",
+    "checklist",
+    "warnings"
+  ],
   properties: {
     summary: {
       type: "object",
       additionalProperties: false,
-      required: ["didWell", "likelyWrong"],
+      required: ["didWell", "likelyWrong", "pageRole", "overallAssessment"],
       properties: {
         didWell: { type: "array", items: { type: "string" } },
         likelyWrong: { type: "array", items: { type: "string" } },
+        pageRole: { type: "string" },
         overallAssessment: { type: "string" }
       }
     },
@@ -190,13 +200,59 @@ export const openAiRuntimeReviewJsonSchema = {
         }
       }
     },
+    passRecommendation: { enum: ["pass", "pass_with_manual_review", "fail"] },
+    candidateAudit: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "deterministicCandidateCount",
+        "reviewedCandidateCount",
+        "acceptedCandidateCount",
+        "suspectCandidateCount",
+        "rejectedCandidateCount",
+        "notes"
+      ],
+      properties: {
+        deterministicCandidateCount: { type: "number", minimum: 0 },
+        reviewedCandidateCount: { type: "number", minimum: 0 },
+        acceptedCandidateCount: { type: "number", minimum: 0 },
+        suspectCandidateCount: { type: "number", minimum: 0 },
+        rejectedCandidateCount: { type: "number", minimum: 0 },
+        notes: { type: "array", items: { type: "string" } }
+      }
+    },
+    mustReviewCandidateIds: { type: "array", items: { type: "string" } },
+    checklist: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "checkedEveryCandidate",
+        "checkedPageImage",
+        "checkedFalsePositiveRoutes",
+        "checkedWrongGrades",
+        "checkedMalformedOcr",
+        "checkedMissingRows",
+        "checkedPlaceholderRows",
+        "notes"
+      ],
+      properties: {
+        checkedEveryCandidate: { type: "boolean" },
+        checkedPageImage: { type: "boolean" },
+        checkedFalsePositiveRoutes: { type: "boolean" },
+        checkedWrongGrades: { type: "boolean" },
+        checkedMalformedOcr: { type: "boolean" },
+        checkedMissingRows: { type: "boolean" },
+        checkedPlaceholderRows: { type: "boolean" },
+        notes: { type: "array", items: { type: "string" } }
+      }
+    },
     confidence: { type: "number", minimum: 0, maximum: 1 },
     warnings: { type: "array", items: { type: "string" } }
   }
 };
 
 function runtimeReviewPrompt(request: RuntimeReviewRequest): string {
-  const deterministicCandidates = request.deterministicCandidates.slice(0, 30).map((candidate) => ({
+  const deterministicCandidates = request.deterministicCandidates.map((candidate) => ({
     id: candidate.id,
     entityType: candidate.entityType,
     displayName: candidate.displayName,
@@ -209,13 +265,17 @@ function runtimeReviewPrompt(request: RuntimeReviewRequest): string {
   return [
     "Review the deterministic climbing-guide extraction for this source page.",
     "Assess what the deterministic path did well, what it likely missed or normalized incorrectly, and what parser rules would improve it.",
+    "Be adversarial: a page must not pass just because candidates exist. Look for prose falsely parsed as routes, project rows with protection counts parsed as grades, malformed OCR names, placeholder/unnamed inflation, missing grades, and missing table rows.",
+    "Audit every deterministic candidate listed. If you cannot inspect every candidate, set passRecommendation to pass_with_manual_review and set checklist.checkedEveryCandidate=false.",
+    "Use passRecommendation=pass only when every listed candidate is plausible, required fields are present, OCR/table parsing looks clean, and no manual correction is needed. Use fail for high-confidence parser defects. Use pass_with_manual_review for uncertain or low-confidence pages.",
     "Do not create canonical records. Do not invent facts that are not supported by the source text or visible page image.",
     "Every finding must include evidenceText from the source or a concise description of the visual evidence.",
     "Only include suggestedValue when it is a valid candidate-payload-v1 object and is supported by evidence.",
     "Use deterministicFeedback for repeatable parser improvements, not one-off data fixes.",
     `Source context: sourceDocumentId=${request.sourceDocumentId}, sourcePageId=${request.sourcePageId}, page=${request.pageNumber}, deterministicParserVersion=${request.deterministicParserVersion}`,
     request.reviewReasons.length ? `Review reasons:\n${request.reviewReasons.map((reason) => `- ${reason}`).join("\n")}` : null,
-    `Deterministic candidates:\n${JSON.stringify(deterministicCandidates, null, 2)}`,
+    `Deterministic candidate count: ${deterministicCandidates.length}`,
+    `Deterministic candidates, complete list:\n${JSON.stringify(deterministicCandidates, null, 2)}`,
     request.pageArtifact ? `Page artifact:\n${JSON.stringify(request.pageArtifact, null, 2).slice(0, 6000)}` : null,
     request.text ? `Page text:\n${request.text}` : "No page text was available."
   ]

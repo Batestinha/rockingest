@@ -401,7 +401,7 @@ def build_runtime_review_request(
             "normalizedPayload": candidate.get("normalized_payload"),
             "sourceCitations": candidate.get("source_citations") or [],
         }
-        for candidate in deterministic_candidates[:30]
+        for candidate in deterministic_candidates
     ]
     request: dict[str, Any] = {
         "schemaVersion": "runtime-review-v1",

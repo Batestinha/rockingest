@@ -31,6 +31,29 @@ def _safe_string(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+def _safe_review_pass_recommendation(value: Any) -> str:
+    return value if value in {"pass", "pass_with_manual_review", "fail"} else "pass_with_manual_review"
+
+
+def _nonnegative_int_from_mapping(mapping: Any, key: str) -> int:
+    if not isinstance(mapping, dict):
+        return 0
+    value = mapping.get(key)
+    return int(value) if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _runtime_review_summary_payload(result: dict[str, Any], pass_recommendation: str) -> dict[str, Any]:
+    summary = dict(result.get("summary") if isinstance(result.get("summary"), dict) else {})
+    candidate_audit = result.get("candidateAudit") if isinstance(result.get("candidateAudit"), dict) else {}
+    checklist = result.get("checklist") if isinstance(result.get("checklist"), dict) else {}
+    must_review_candidate_ids = result.get("mustReviewCandidateIds") if isinstance(result.get("mustReviewCandidateIds"), list) else []
+    summary["passRecommendation"] = pass_recommendation
+    summary["candidateAudit"] = candidate_audit
+    summary["mustReviewCandidateIds"] = [value for value in must_review_candidate_ids if isinstance(value, str)]
+    summary["checklist"] = checklist
+    return summary
+
+
 class Database:
     def __init__(self, database_url: str):
         self.database_url = database_url
@@ -430,7 +453,20 @@ class Database:
 
         findings = [finding for finding in result.get("findings", []) if isinstance(finding, dict)]
         feedback_items = [item for item in result.get("deterministicFeedback", []) if isinstance(item, dict)]
-        status = "pending" if findings or feedback_items else "reviewed"
+        pass_recommendation = _safe_review_pass_recommendation(result.get("passRecommendation"))
+        candidate_audit = result.get("candidateAudit") if isinstance(result.get("candidateAudit"), dict) else {}
+        checklist = result.get("checklist") if isinstance(result.get("checklist"), dict) else {}
+        must_review_candidate_ids = result.get("mustReviewCandidateIds") if isinstance(result.get("mustReviewCandidateIds"), list) else []
+        review_requires_operator = (
+            pass_recommendation != "pass"
+            or bool(findings)
+            or bool(feedback_items)
+            or bool(must_review_candidate_ids)
+            or _nonnegative_int_from_mapping(candidate_audit, "suspectCandidateCount") > 0
+            or _nonnegative_int_from_mapping(candidate_audit, "rejectedCandidateCount") > 0
+            or checklist.get("checkedEveryCandidate") is not True
+        )
+        status = "pending" if review_requires_operator else "reviewed"
 
         with self.connect() as conn:
             with conn.transaction():
@@ -462,7 +498,7 @@ class Database:
                         str(result.get("promptVersion", "unknown")),
                         deterministic_parser_version,
                         status,
-                        Jsonb(result.get("summary") if isinstance(result.get("summary"), dict) else {}),
+                        Jsonb(_runtime_review_summary_payload(result, pass_recommendation)),
                         deterministic_candidate_count,
                         result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
                         Jsonb(result.get("warnings") if isinstance(result.get("warnings"), list) else []),

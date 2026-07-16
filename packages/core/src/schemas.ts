@@ -248,6 +248,28 @@ export const RuntimeReviewFindingSchema = z.object({
   reason: z.string().optional()
 });
 
+export const RuntimeReviewPassRecommendationSchema = z.enum(["pass", "pass_with_manual_review", "fail"]);
+
+export const RuntimeReviewCandidateAuditSchema = z.object({
+  deterministicCandidateCount: z.number().int().nonnegative().default(0),
+  reviewedCandidateCount: z.number().int().nonnegative().default(0),
+  acceptedCandidateCount: z.number().int().nonnegative().default(0),
+  suspectCandidateCount: z.number().int().nonnegative().default(0),
+  rejectedCandidateCount: z.number().int().nonnegative().default(0),
+  notes: z.array(z.string()).default([])
+});
+
+export const RuntimeReviewChecklistSchema = z.object({
+  checkedEveryCandidate: z.boolean().default(false),
+  checkedPageImage: z.boolean().default(false),
+  checkedFalsePositiveRoutes: z.boolean().default(false),
+  checkedWrongGrades: z.boolean().default(false),
+  checkedMalformedOcr: z.boolean().default(false),
+  checkedMissingRows: z.boolean().default(false),
+  checkedPlaceholderRows: z.boolean().default(false),
+  notes: z.array(z.string()).default([])
+});
+
 export const RuntimeReviewFeedbackSchema = z.object({
   component: z.string().min(1),
   problem: z.string().min(1),
@@ -268,6 +290,26 @@ export const RuntimeReviewResultSchema = z.object({
   }).default({ didWell: [], likelyWrong: [] }),
   findings: z.array(RuntimeReviewFindingSchema).default([]),
   deterministicFeedback: z.array(RuntimeReviewFeedbackSchema).default([]),
+  passRecommendation: RuntimeReviewPassRecommendationSchema.default("pass_with_manual_review"),
+  candidateAudit: RuntimeReviewCandidateAuditSchema.default({
+    deterministicCandidateCount: 0,
+    reviewedCandidateCount: 0,
+    acceptedCandidateCount: 0,
+    suspectCandidateCount: 0,
+    rejectedCandidateCount: 0,
+    notes: []
+  }),
+  mustReviewCandidateIds: z.array(z.string().uuid()).default([]),
+  checklist: RuntimeReviewChecklistSchema.default({
+    checkedEveryCandidate: false,
+    checkedPageImage: false,
+    checkedFalsePositiveRoutes: false,
+    checkedWrongGrades: false,
+    checkedMalformedOcr: false,
+    checkedMissingRows: false,
+    checkedPlaceholderRows: false,
+    notes: []
+  }),
   confidence: z.number().min(0).max(1).optional(),
   usage: LlmUsageMetadataSchema.optional(),
   warnings: z.array(z.string()).default([])
@@ -288,5 +330,8 @@ export type RuntimeReviewFindingType = z.infer<typeof RuntimeReviewFindingTypeSc
 export type RuntimeReviewDeterministicCandidate = z.infer<typeof RuntimeReviewDeterministicCandidateSchema>;
 export type RuntimeReviewRequest = z.infer<typeof RuntimeReviewRequestSchema>;
 export type RuntimeReviewFinding = z.infer<typeof RuntimeReviewFindingSchema>;
+export type RuntimeReviewPassRecommendation = z.infer<typeof RuntimeReviewPassRecommendationSchema>;
+export type RuntimeReviewCandidateAudit = z.infer<typeof RuntimeReviewCandidateAuditSchema>;
+export type RuntimeReviewChecklist = z.infer<typeof RuntimeReviewChecklistSchema>;
 export type RuntimeReviewFeedback = z.infer<typeof RuntimeReviewFeedbackSchema>;
 export type RuntimeReviewResult = z.infer<typeof RuntimeReviewResultSchema>;

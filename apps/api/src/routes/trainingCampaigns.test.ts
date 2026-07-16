@@ -4,6 +4,7 @@ import test from "node:test";
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide_test";
 
 const {
+  assessCandidateQuality,
   automationPauseAdvanceResult,
   defaultAcceptanceCriteria,
   evaluateDocumentAcceptance,
@@ -19,18 +20,24 @@ test("normalizes campaign acceptance criteria with safe defaults", () => {
     normalizeAcceptanceCriteria({
       requireAllPagesReviewed: "false",
       maxReviewFailures: "2",
+      maxReviewPassFailures: "1",
       maxHighFindings: "1",
       maxMediumCriticalFindings: 3,
       maxDuplicateCandidateRate: "0.2",
-      requireRouteCandidatesOnRouteTablePages: "0"
+      requireRouteCandidatesOnRouteTablePages: "0",
+      maxQualityFailures: "4",
+      maxSuspectCandidateRate: "0.3"
     }),
     {
       requireAllPagesReviewed: false,
       maxReviewFailures: 2,
+      maxReviewPassFailures: 1,
       maxHighFindings: 1,
       maxMediumCriticalFindings: 3,
       maxDuplicateCandidateRate: 0.2,
-      requireRouteCandidatesOnRouteTablePages: false
+      requireRouteCandidatesOnRouteTablePages: false,
+      maxQualityFailures: 4,
+      maxSuspectCandidateRate: 0.3
     }
   );
 });
@@ -40,21 +47,27 @@ test("fails closed when review coverage or critical findings are present", () =>
     pagesTotal: 7,
     pagesReviewed: 5,
     reviewFailures: 1,
+    reviewPassFailures: 1,
     highFindings: 2,
     mediumCriticalFindings: 1,
     totalCandidateCount: 20,
     duplicateCandidateCount: 3,
-    routeTablePagesWithoutRoutes: 1
+    routeTablePagesWithoutRoutes: 1,
+    qualityFailureCount: 2,
+    suspectCandidateCount: 4
   });
 
   assert.equal(result.passed, false);
   assert.deepEqual(result.blockers, [
     "2 page(s) missing LLM runtime review",
     "1 runtime review failure(s)",
+    "1 runtime review pass recommendation/checklist failure(s)",
     "2 high-severity finding(s)",
     "1 medium critical finding(s)",
     "duplicate candidate rate 0.150 exceeds 0.05",
-    "1 route-table page(s) with no route candidates"
+    "1 route-table page(s) with no route candidates",
+    "2 deterministic quality gate failure(s)",
+    "suspect candidate rate 0.200 exceeds 0.1"
   ]);
 });
 
@@ -63,16 +76,65 @@ test("passes a clean reviewed document", () => {
     pagesTotal: 4,
     pagesReviewed: 4,
     reviewFailures: 0,
+    reviewPassFailures: 0,
     highFindings: 0,
     mediumCriticalFindings: 0,
     totalCandidateCount: 40,
     duplicateCandidateCount: 1,
-    routeTablePagesWithoutRoutes: 0
+    routeTablePagesWithoutRoutes: 0,
+    qualityFailureCount: 0,
+    suspectCandidateCount: 1
   });
 
   assert.equal(result.passed, true);
   assert.deepEqual(result.blockers, []);
   assert.equal(result.duplicateCandidateRate, 0.025);
+  assert.equal(result.suspectCandidateRate, 0.025);
+});
+
+test("flags route candidates extracted from access prose", () => {
+  const flags = assessCandidateQuality({
+    id: "11111111-1111-4111-8111-111111111111",
+    entityType: "sport_route",
+    displayName: "caminhadadura cercade",
+    rawPayload: {
+      entityType: "sport_route",
+      name: { value: "caminhadadura cercade", citation: { sourceText: "A caminhadadura cercade 5 minutos." } },
+      grade: { value: "5", citation: { sourceText: "A caminhadadura cercade 5 minutos." } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.code === "route_from_access_or_approach_prose" && flag.severity === "failure"), true);
+});
+
+test("flags project rows that use protection counts as grades", () => {
+  const flags = assessCandidateQuality({
+    id: "22222222-2222-4222-8222-222222222222",
+    entityType: "sport_route",
+    displayName: "Proj.",
+    rawPayload: {
+      entityType: "sport_route",
+      name: { value: "Proj.", citation: { sourceText: "11 Proj. 6" } },
+      grade: { value: "6", citation: { sourceText: "11 Proj. 6" } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.code === "project_grade_from_protection_count" && flag.severity === "failure"), true);
+});
+
+test("flags malformed OCR candidates and placeholders", () => {
+  const flags = assessCandidateQuality({
+    id: "33333333-3333-4333-8333-333333333333",
+    entityType: "boulder_problem",
+    displayName: "ok ok KK",
+    rawPayload: {
+      entityType: "boulder_problem",
+      name: { value: "ok ok KK", citation: { sourceText: "Cunilingus $1 34 ok ok KK $1" } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.code === "malformed_ocr_candidate" && flag.severity === "failure"), true);
+  assert.equal(flags.some((flag) => flag.code === "placeholder_or_unnamed_candidate" && flag.severity === "warning"), true);
 });
 
 test("only auto-accepts route parser findings for autonomous training evidence", () => {
