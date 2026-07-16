@@ -226,6 +226,13 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "8a?")
         self.assertEqual(candidates[0]["raw_payload"]["protection"]["value"], "4 protection points")
 
+    def test_separates_glued_pitch_marker_from_route_name(self) -> None:
+        candidates = extract_candidates(self.job, self.page("37 Poseidon1ºL. 6b"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["display_name"], "Poseidon 1ºL.")
+        self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "Poseidon1ºL.")
+
     def test_rejects_author_biographies_as_approach_notes(self) -> None:
         text = "\n".join(
             [

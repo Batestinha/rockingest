@@ -63,6 +63,10 @@ def is_obscured_route_name(value: str) -> bool:
     return bool(re.fullmatch(r"[\s?*∗./$%\"'_-]+", value))
 
 
+def normalize_route_name_text(value: str) -> str:
+    return re.sub(r"(?<=[^\W\d_])(?=\d+(?:º)?L\.?$)", " ", value, flags=re.IGNORECASE)
+
+
 def normalize_grade(raw: str, *, boulder: bool) -> str:
     cleaned = raw.strip().replace(" ", "")
     return cleaned.upper() if boulder else cleaned.lower()
@@ -93,6 +97,7 @@ def make_route_candidate(
 ) -> dict[str, Any] | None:
     name = name.strip(" -:;")
     raw_name = name
+    name = normalize_route_name_text(name)
     if entity_type == "boulder_problem" and source_label and is_obscured_route_name(name):
         name = f"Unnamed boulder {source_label}"
     if not name or len(name) > 120 or not has_letters(name):
