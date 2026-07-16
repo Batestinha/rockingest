@@ -114,6 +114,7 @@ export type CandidateQualitySeverity = "warning" | "failure";
 export interface CandidateQualityFlag {
   code: string;
   severity: CandidateQualitySeverity;
+  countsAsParserSuspect?: boolean;
   candidateId?: string;
   sourcePageId?: string | null;
   pageNumber?: number | null;
@@ -306,16 +307,26 @@ function isPlaceholderName(displayName: string, payload: Record<string, unknown>
   return /^unnamed\b/i.test(displayName) || values.some((value) => /^(?:\?+|\*{2,}|none|null|ok(?:\s+ok)?(?:\s+kk)?)$/i.test(value));
 }
 
+function isSourcePlaceholderCandidate(normalizedPayload: Record<string, unknown> | null): boolean {
+  return normalizedPayload?.sourceNameState === "source_placeholder";
+}
+
+function hasUnresolvedSourceGradeGlyph(evidence: string): boolean {
+  return /(?:^|\s)(?:\$1%?|\$l%?|\/1%?|\/l%?|A%|Al)(?:\s|$)/i.test(evidence);
+}
+
 function qualityFlag(
   candidate: CandidateQualityInput,
   code: string,
   severity: CandidateQualitySeverity,
   reason: string,
-  evidence?: string | null
+  evidence?: string | null,
+  options?: { countsAsParserSuspect?: boolean }
 ): CandidateQualityFlag {
   const flag: CandidateQualityFlag = {
     code,
     severity,
+    ...(options?.countsAsParserSuspect === false ? { countsAsParserSuspect: false } : {}),
     reason,
     entityType: candidate.entityType,
     displayName: candidate.displayName ?? null
@@ -337,11 +348,19 @@ function qualityFlag(
 
 export function assessCandidateQuality(candidate: CandidateQualityInput): CandidateQualityFlag[] {
   const payload = recordValue(candidate.rawPayload);
+  const normalizedPayload = recordValue(candidate.normalizedPayload);
   const displayName = displayNameForQuality(candidate, payload);
   const grade = fieldText(payload, "grade") || fieldText(payload, "grade", "raw");
   const evidence = candidateEvidenceText(payload, candidate.sourceCitations);
   const flags: CandidateQualityFlag[] = [];
   const isRouteCandidate = routeEntityTypeSet.has(candidate.entityType);
+  const placeholderName = isPlaceholderName(displayName, payload);
+  const sourcePlaceholder = isSourcePlaceholderCandidate(normalizedPayload);
+  const renderedTableCandidate = normalizedPayload?.extractionSubsource === "rendered_table";
+  const unresolvedSourceGradeGlyph = !grade && !placeholderName && (hasUnresolvedSourceGradeGlyph(evidence) || renderedTableCandidate);
+  const normalizedSourceFontGradeGlyph = Boolean(
+    grade && renderedTableCandidate && isRecognizedClimbingGrade(grade) && hasUnresolvedSourceGradeGlyph(evidence)
+  );
 
   if (!isRouteCandidate) {
     return flags;
@@ -377,27 +396,35 @@ export function assessCandidateQuality(candidate: CandidateQualityInput): Candid
     ));
   }
 
-  if (!grade && !isProjectLike(displayName, payload) && !isPlaceholderName(displayName, payload)) {
+  if (!grade && !isProjectLike(displayName, payload) && !placeholderName) {
     flags.push(qualityFlag(
       candidate,
-      "missing_grade_non_project",
-      "failure",
-      "Route/problem candidate has no grade and is not marked as a project or placeholder row.",
+      unresolvedSourceGradeGlyph ? "unresolved_source_grade_glyph" : "missing_grade_non_project",
+      unresolvedSourceGradeGlyph ? "warning" : "failure",
+      unresolvedSourceGradeGlyph
+        ? "Route/problem candidate has an unresolved rendered-table grade that needs manual review."
+        : "Route/problem candidate has no grade and is not marked as a project or placeholder row.",
       evidence
     ));
   }
 
-  if (isPlaceholderName(displayName, payload)) {
+  if (placeholderName) {
     flags.push(qualityFlag(
       candidate,
-      "placeholder_or_unnamed_candidate",
+      sourcePlaceholder ? "source_placeholder_candidate" : "placeholder_or_unnamed_candidate",
       "warning",
-      "Candidate name is unnamed, placeholder, or OCR filler and needs manual review.",
-      evidence
+      sourcePlaceholder
+        ? "Candidate name is explicitly placeholder/redacted in the source and needs manual review before promotion."
+        : "Candidate name is unnamed, placeholder, or OCR filler and needs manual review.",
+      evidence,
+      sourcePlaceholder ? { countsAsParserSuspect: false } : undefined
     ));
   }
 
-  if (/\b(?:ok\s+ok|kk|none|null)\b/i.test(displayName) || /(?:\$1|\/1|%|""|"\)|\bT[ab]t\+?\b|\b[GT]a\+\b|\bTb\+\b|\bPro\)\b|\bKK\b)/i.test(evidence)) {
+  if (
+    /\b(?:ok\s+ok|kk|none|null)\b/i.test(displayName)
+    || (!unresolvedSourceGradeGlyph && !normalizedSourceFontGradeGlyph && /(?:\$1|\/1|A%|""|"\)|\bPro\)\b|\bKK\b)/i.test(evidence))
+  ) {
     flags.push(qualityFlag(
       candidate,
       "malformed_ocr_candidate",
@@ -834,7 +861,9 @@ async function collectCompletedRunMetrics(
   );
   const qualityFlags = qualityRows.rows.flatMap((row) => assessCandidateQuality(row));
   const suspectCandidateIds = new Set(
-    qualityFlags.map((flag) => flag.candidateId ?? `${flag.sourcePageId ?? "unknown"}:${flag.displayName ?? "unknown"}`)
+    qualityFlags
+      .filter((flag) => flag.countsAsParserSuspect !== false)
+      .map((flag) => flag.candidateId ?? `${flag.sourcePageId ?? "unknown"}:${flag.displayName ?? "unknown"}`)
   );
   const qualityFailureCount = qualityFlags.filter((flag) => flag.severity === "failure").length;
   const qualityFlagCounts = qualityFlags.reduce<Record<string, number>>((counts, flag) => {
@@ -1664,6 +1693,11 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
         return reply.code(404).send({ error: "Training campaign not found." });
       }
       const summary = await evaluateCurrentIteration(client, params.id);
+      const iterationStatus = String(summary.iterationStatus ?? "processing");
+      await updateAutonomousCheckpoint(client, params.id, {
+        action: `evaluated_${iterationStatus}`,
+        state: { summary }
+      });
       const detail = await loadCampaignDetails(client, params.id);
       await client.query("COMMIT");
       return { campaign: detail, summary };

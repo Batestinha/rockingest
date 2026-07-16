@@ -11,9 +11,14 @@ from .parsers import PageArtifact, normalize_bbox
 
 
 EXTRACTOR_NAME = "img2table-tesseract-rendered-page"
-EXTRACTOR_VERSION = "0.1.0"
+EXTRACTOR_VERSION = "0.1.1"
 GRADE_TOKEN_RE = re.compile(
     r"\b(?:proj\.?|[1-9][abcABC](?:\+)?(?:/[1-9]?[abcABC]?(?:\+)?)?\??|[1-9]\+?|VIII|VII|VI|IV|V)\b",
+    re.IGNORECASE,
+)
+RECOVERED_GRADE_CELL_RE = re.compile(
+    r"(?:proj\.?|[1-9][abcABC](?:\+)?(?:/[1-9]?[abcABC]?(?:\+)?)?\??|[1-9]\+?|[1-9]%|"
+    r"[Tt][aocbe](?:t|\+)?|[Gg][abc]\+?|[Tt]v|Vv|VIII|VII|VI|IV|V\+?|[$/]1%?|A%|Al)(?:Cs)?",
     re.IGNORECASE,
 )
 NUMBERED_LABEL_RE = re.compile(r"^\s*(?:\d{1,3}|[A-Z])[\).:-]?\s+\S+", re.MULTILINE)
@@ -120,6 +125,59 @@ def _cell_confidence(cell: Any) -> float | None:
     return None
 
 
+def _is_likely_grade_column(column_index: int, column_count: int) -> bool:
+    if column_count >= 6:
+        return column_index in {2, 5}
+    if column_count >= 4:
+        return column_index in {1, 3}
+    if column_count >= 3:
+        return column_index == 2
+    return column_index == 1
+
+
+def _clean_recovered_grade_text(value: str) -> str:
+    return _clean_text(value).replace(" ", "").strip(".,;:()[]{}|")
+
+
+def _recover_empty_grade_cell_text(image: Any, bbox: dict[str, float]) -> str:
+    if not bbox or not bbox.get("width") or not bbox.get("height"):
+        return ""
+    try:
+        import pytesseract
+    except ImportError:  # pragma: no cover - depends on runtime image OCR installation
+        return ""
+
+    width, height = image.size
+    left = int(float(bbox.get("x") or 0) * width)
+    top = int(float(bbox.get("y") or 0) * height)
+    right = int((float(bbox.get("x") or 0) + float(bbox.get("width") or 0)) * width)
+    bottom = int((float(bbox.get("y") or 0) + float(bbox.get("height") or 0)) * height)
+    pad_x = max(2, int((right - left) * 0.25))
+    pad_y = max(2, int((bottom - top) * 0.6))
+    crop_box = (
+        max(0, left - pad_x),
+        max(0, top - pad_y),
+        min(width, right + pad_x),
+        min(height, bottom + pad_y),
+    )
+    if crop_box[2] <= crop_box[0] or crop_box[3] <= crop_box[1]:
+        return ""
+
+    crop = image.crop(crop_box)
+    for psm in (7, 10):
+        text = pytesseract.image_to_string(
+            crop,
+            config=(
+                f"--psm {psm} "
+                "-c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+$/%"
+            ),
+        )
+        cleaned = _clean_recovered_grade_text(text)
+        if RECOVERED_GRADE_CELL_RE.fullmatch(cleaned):
+            return cleaned
+    return ""
+
+
 def _table_confidence(rows: list[dict[str, Any]]) -> float | None:
     values: list[float] = []
     for row in rows:
@@ -158,7 +216,7 @@ def rendered_table_is_plausible(rows: list[dict[str, Any]]) -> bool:
     return plausible_rows >= 2
 
 
-def _table_rows(table: Any, *, width: int, height: int) -> list[dict[str, Any]]:
+def _table_rows(table: Any, *, width: int, height: int, rendered_image: Any | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     content = getattr(table, "content", None)
     if not hasattr(content, "values"):
@@ -166,14 +224,22 @@ def _table_rows(table: Any, *, width: int, height: int) -> list[dict[str, Any]]:
 
     for row_index, raw_row in enumerate(content.values()):
         cells: list[dict[str, Any]] = []
+        column_count = len(raw_row)
         for column_index, raw_cell in enumerate(raw_row):
             text = _clean_text(getattr(raw_cell, "value", ""))
             bbox = _bbox_dict(getattr(raw_cell, "bbox", None), width=width, height=height)
+            recovered = ""
+            if not text and rendered_image is not None and _is_likely_grade_column(column_index, column_count):
+                recovered = _recover_empty_grade_cell_text(rendered_image, bbox)
+                text = recovered
             cell_payload: dict[str, Any] = {
                 "columnIndex": column_index,
                 "text": text,
                 "boundingBox": bbox,
             }
+            if recovered:
+                cell_payload["recoveredText"] = recovered
+                cell_payload["recoveredBy"] = "tesseract-grade-cell-crop"
             confidence = _cell_confidence(raw_cell)
             if confidence is not None:
                 cell_payload["confidence"] = confidence
@@ -231,7 +297,7 @@ def _extract_orientation(image_path: Path, *, orientation_degrees: int) -> tuple
 
     tables: list[dict[str, Any]] = []
     for table_index, table in enumerate(extracted):
-        rows = _table_rows(table, width=width, height=height)
+        rows = _table_rows(table, width=width, height=height, rendered_image=rendered)
         if not rendered_table_is_plausible(rows):
             continue
         score = _table_score(rows)

@@ -45,7 +45,7 @@ def candidate_key(entity_type: str, name: str, page_number: int) -> str:
 
 ROUTE_PROSE_RE = re.compile(
     r"^\s*(?:material|dificuldade|difficulty|gps|rock climbing guides|class\.|nome\s+grau)\b|"
-    r"\b(?:caminhada|acesso|estrada|trilho|trilhos|parar o carro|cerca de \d+)\b",
+    r"\b(?:caminhad(?:a|adura)?|acesso|estrada|trilho|trilhos|parar o carro|cerca\s*de\s*\d+|cercade\s*\d+|minutos?)\b",
     re.IGNORECASE,
 )
 
@@ -115,6 +115,16 @@ def _normalize_table_label(value: str) -> str | None:
     return match.group("label") if match else None
 
 
+def _ocr_font_grade_letter(value: str) -> str | None:
+    if value == "a":
+        return "a"
+    if value in {"b", "o"}:
+        return "b"
+    if value in {"c", "e"}:
+        return "c"
+    return None
+
+
 def _normalize_ocr_grade_token(value: str) -> str | None:
     token = value.strip(" ,;:()[]{}*")
     token = re.sub(r"\bCS\b", "", token, flags=re.IGNORECASE).strip(" ,;:()[]{}*")
@@ -123,29 +133,82 @@ def _normalize_ocr_grade_token(value: str) -> str | None:
     token = re.sub(r"(?i)^projs?\.?$", "Proj.", token)
     token = re.sub(r"(?i)^proj$", "Proj.", token)
     token = re.sub(r"(?i)cs$", "", token).strip(" ,;:()[]{}*")
+    if re.fullmatch(r"v{2}", token, re.IGNORECASE):
+        return "V"
+    percent_match = re.fullmatch(r"(?P<number>[1-9])%", token)
+    if percent_match:
+        return f"{percent_match.group('number')}b"
     if re.fullmatch(FONT_GRADE_RE, token, re.IGNORECASE):
         return token
 
     compact = token.lower().replace(" ", "").replace("ç", "c")
     compact = compact.replace("(", "").replace(")", "")
-    if re.fullmatch(r"t[aocbe]t?\+?", compact):
-        letter = compact[1]
-        if letter in {"o", "e"}:
-            letter = "c"
-        if letter in {"a", "b", "c"}:
-            return f"7{letter}{'+' if '+' in compact else ''}"
+    source_font_glyph = compact.replace("l", "1")
+    if source_font_glyph in {"$1", "$1%"}:
+        return "6a+" if source_font_glyph.endswith("%") else "6a"
+    if source_font_glyph in {"/1", "/1%", "a1", "a%"}:
+        return "7a+" if source_font_glyph.endswith("%") else "7a"
+    if compact == "tv":
+        return "V"
+    if "/" in compact:
+        parts = compact.split("/")
+        normalized_parts = [_normalize_ocr_grade_token(part) for part in parts]
+        if normalized_parts and all(normalized_parts):
+            return "/".join(normalized_parts)
+    prefixed_match = re.fullmatch(r"7t(?P<letter>[aocbe])(?P<plus>\+?)", compact)
+    if prefixed_match:
+        letter = _ocr_font_grade_letter(prefixed_match.group("letter"))
+        if letter:
+            return f"7{letter}{prefixed_match.group('plus')}"
+    six_match = re.fullmatch(r"g(?P<letter>[abc])(?P<plus>\+?)", compact)
+    if six_match:
+        return f"6{six_match.group('letter')}{six_match.group('plus')}"
+    t_match = re.fullmatch(r"t(?P<letter>[aocbe])(?P<tail>t)?(?P<plus>\+?)", compact)
+    if t_match:
+        letter = _ocr_font_grade_letter(t_match.group("letter"))
+        if letter:
+            plus = "+" if t_match.group("plus") or t_match.group("tail") else ""
+            return f"7{letter}{plus}"
     if re.fullmatch(r"v{1,3}\+?", compact, re.IGNORECASE):
         return compact.upper()
     return None
 
 
-def _grade_from_table_cell(value: str) -> tuple[str | None, bool]:
+def _grade_items_from_table_cell(value: str) -> list[dict[str, Any]]:
     cleaned = value.replace("∗", "*")
     tokens = [token.strip(" ,;:()[]{}") for token in cleaned.split() if token.strip(" ,;:()[]{}*")]
-    sit_start = any(token.upper() == "CS" for token in tokens)
-    for token in tokens:
+    items: list[dict[str, Any]] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.upper() == "CS":
+            index += 1
+            continue
+        sit_start = index + 1 < len(tokens) and tokens[index + 1].upper() == "CS"
+        raw = f"{token} CS" if sit_start else token
         grade = _normalize_ocr_grade_token(token)
-        if grade:
+        if grade or is_project_grade(token):
+            items.append(
+                {
+                    "raw": raw,
+                    "grade": grade or token,
+                    "sitStart": sit_start,
+                }
+            )
+            index += 2 if sit_start else 1
+            continue
+        items.append({"raw": raw, "grade": None, "sitStart": sit_start})
+        index += 2 if sit_start else 1
+    return items
+
+
+def _grade_from_table_cell(value: str) -> tuple[str | None, bool]:
+    cleaned = value.replace("∗", "*")
+    items = _grade_items_from_table_cell(value)
+    sit_start = any(bool(item.get("sitStart")) for item in items)
+    for item in items:
+        grade = item.get("grade")
+        if isinstance(grade, str) and grade:
             return grade, sit_start
     grade = _normalize_ocr_grade_token(cleaned.strip(" *"))
     if grade:
@@ -156,7 +219,61 @@ def _grade_from_table_cell(value: str) -> tuple[str | None, bool]:
 def _clean_table_name(value: str) -> str:
     value = re.sub(r"\bCS\b", " ", value, flags=re.IGNORECASE)
     value = re.sub(r"\bNone\b", " ", value, flags=re.IGNORECASE)
-    return re.sub(r"\s+", " ", value).strip(" -:;")
+    cleaned = re.sub(r"\s+", " ", value).strip(" -:;")
+    if cleaned.count("(") > cleaned.count(")"):
+        cleaned = f"{cleaned})"
+    return cleaned
+
+
+def _is_placeholder_table_name(value: str) -> bool:
+    cleaned = _clean_table_name(value)
+    if re.fullmatch(r"(?:\?+|\*{2,}|ok(?:\s+ok)?(?:\s+kk)?|eo|ny|none|null)", cleaned, re.IGNORECASE):
+        return True
+    stripped = re.sub(r"(?:\beo\b|\bny\b|\$1%?|/1%?|/l%?|A%|Al|\s)+", "", cleaned, flags=re.IGNORECASE)
+    return not stripped
+
+
+def _is_unresolved_grade_glyph(value: str) -> bool:
+    return bool(re.fullmatch(r"(?:\$1%?|\$l%?|/1%?|/l%?|A%|Al)", value.strip(), re.IGNORECASE))
+
+
+def _group_source_text(label: str | None, name: str, raw_grade_text: str) -> str:
+    return re.sub(r"\s+", " ", " ".join(part for part in [label or "", name, raw_grade_text] if part)).strip()
+
+
+def _split_repeated_initial_name(value: str) -> list[str] | None:
+    words = value.split()
+    if len(words) < 3:
+        return None
+    initial = re.escape(words[0])
+    match = re.search(rf"\s+({initial})\b", value[len(words[0]) :], re.IGNORECASE)
+    if not match:
+        return None
+    split_index = len(words[0]) + match.start()
+    return [value[:split_index].strip(), value[split_index:].strip()]
+
+
+def _split_two_capitalized_names(value: str) -> list[str] | None:
+    matches = list(re.finditer(r"\s+(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ][^\s()]+\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][^\s()]+)", value))
+    for match in matches:
+        prefix = value[: match.start()].strip()
+        suffix = value[match.end() :].strip()
+        if len(prefix.split()) >= 2 and len(suffix.split()) >= 2:
+            return [prefix, suffix]
+    return None
+
+
+def _split_table_name_for_grade_count(value: str, grade_count: int) -> list[str]:
+    name = _clean_table_name(value)
+    if grade_count <= 1 or not name:
+        return [name] if name else []
+    repeated = _split_repeated_initial_name(name)
+    if repeated and len(repeated) == grade_count:
+        return repeated
+    capitalized = _split_two_capitalized_names(name)
+    if capitalized and len(capitalized) == grade_count:
+        return capitalized
+    return [name]
 
 
 def _label_from_row_index(row: dict[str, Any], fallback: str | None = None) -> str | None:
@@ -165,6 +282,54 @@ def _label_from_row_index(row: dict[str, Any], fallback: str | None = None) -> s
     except (TypeError, ValueError):
         return fallback
     return str(row_index) if row_index > 0 else fallback
+
+
+def _groups_from_table_chunk(
+    row: dict[str, Any],
+    *,
+    label: str | None,
+    name_text: str,
+    raw_grade_text: str,
+) -> list[dict[str, Any]]:
+    grade_items = _grade_items_from_table_cell(raw_grade_text)
+    meaningful_grade_items = [item for item in grade_items if item.get("grade") or item.get("raw")]
+    grade_count = max(1, len(meaningful_grade_items))
+    names = _split_table_name_for_grade_count(name_text, grade_count)
+    if len(names) == 1 and grade_count > 1:
+        meaningful_grade_items = meaningful_grade_items[:1]
+
+    groups: list[dict[str, Any]] = []
+    for index, name in enumerate(names):
+        grade_item = meaningful_grade_items[index] if index < len(meaningful_grade_items) else None
+        grade = grade_item.get("grade") if isinstance(grade_item, dict) else None
+        raw_grade = str(grade_item.get("raw") or "") if isinstance(grade_item, dict) else raw_grade_text.strip()
+        sit_start = bool(grade_item.get("sitStart")) if isinstance(grade_item, dict) else False
+        project_grade = raw_grade if is_project_grade(raw_grade) else None
+        raw_grade_for_source = raw_grade or raw_grade_text.strip()
+
+        placeholder_name = _is_placeholder_table_name(name)
+        if placeholder_name and not project_grade:
+            continue
+        if not name and project_grade:
+            name = "?"
+        if not name:
+            continue
+        if not grade and not project_grade and placeholder_name:
+            continue
+        if not grade and not project_grade and not label and not _is_unresolved_grade_glyph(raw_grade_for_source):
+            continue
+
+        groups.append(
+            {
+                "label": label,
+                "name": name,
+                "grade": grade or project_grade,
+                "sitStart": sit_start,
+                "sourceText": _group_source_text(label, name, raw_grade_for_source),
+            }
+        )
+
+    return groups
 
 
 def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -193,22 +358,20 @@ def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
         name = _clean_table_name(values[name_index])
         grade, sit_start = _grade_from_table_cell(values[grade_index])
         raw_grade_text = values[grade_index].strip()
-        if not name and (label or grade or is_project_grade(raw_grade_text)):
+        if not name and is_project_grade(raw_grade_text):
             name = "?"
+        elif not name:
+            continue
+        if _is_placeholder_table_name(name) and not is_project_grade(raw_grade_text):
+            continue
         if not name and not label:
             continue
-        if not grade and not is_project_grade(raw_grade_text) and not label:
+        if not grade and not is_project_grade(raw_grade_text) and not label and not _is_unresolved_grade_glyph(raw_grade_text):
             continue
 
-        groups.append(
-            {
-                "label": label,
-                "name": name,
-                "grade": grade or (raw_grade_text if is_project_grade(raw_grade_text) else None),
-                "sitStart": sit_start,
-                "sourceText": _table_row_text(row),
-            }
-        )
+        split_groups = _groups_from_table_chunk(row, label=label, name_text=name, raw_grade_text=raw_grade_text)
+        if split_groups:
+            groups.extend(split_groups)
 
     return groups
 
@@ -254,6 +417,9 @@ def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
         if not name and is_project_grade(grade):
             name = "?"
         if name:
+            if _is_placeholder_table_name(name) and not is_project_grade(grade):
+                index = grade_index + 1
+                continue
             groups.append(
                 {
                     "label": label,
@@ -267,6 +433,9 @@ def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
 
     if groups:
         return groups
+
+    if len(values) >= 3 and len([value for value in values if value]) >= 3:
+        return []
 
     row_text = _table_row_text(row)
     if row_text:
@@ -317,9 +486,11 @@ def make_route_candidate(
 ) -> dict[str, Any] | None:
     name = name.strip(" -:;")
     raw_name = name
+    source_name_state: str | None = None
     name = normalize_route_name_text(name)
     if entity_type == "boulder_problem" and source_label and is_obscured_route_name(name):
         name = f"Unnamed boulder {source_label}"
+        source_name_state = "source_placeholder"
     if not name or len(name) > 120 or not has_letters(name):
         return None
     if name.upper() in {"CS", "GPS", "N", "P"}:
@@ -344,14 +515,18 @@ def make_route_candidate(
     if protection:
         payload["protection"] = field(job, page, protection.strip(), source_text, 0.55)
 
+    normalized_payload = {
+        "gradeSystem": "font_boulder" if is_boulder else "french_sport",
+        "lengthMeters": length,
+    }
+    if source_name_state:
+        normalized_payload["sourceNameState"] = source_name_state
+
     return {
         "entity_type": entity_type,
         "display_name": name,
         "raw_payload": payload,
-        "normalized_payload": {
-            "gradeSystem": "font_boulder" if is_boulder else "french_sport",
-            "lengthMeters": length,
-        },
+        "normalized_payload": normalized_payload,
         "source_citations": [citation(job, page, source_text, confidence)],
         "confidence": confidence,
         "dedupe_key": candidate_key(entity_type, name, page.page_number),
@@ -618,6 +793,8 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         route_number = table_match.groupdict().get("label")
         name = table_match.group("name").strip(" -:;")
         grade = table_match.group("grade")
+        if is_project_grade(name) and re.fullmatch(r"[1-9]", grade):
+            return None
         tail = table_match.groupdict().get("tail") or ""
         length_match = re.search(LENGTH_RE, tail, re.IGNORECASE)
         length = normalize_length(length_match.group("length") if length_match else None)

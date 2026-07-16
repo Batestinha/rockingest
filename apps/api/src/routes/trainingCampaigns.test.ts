@@ -137,6 +137,89 @@ test("flags malformed OCR candidates and placeholders", () => {
   assert.equal(flags.some((flag) => flag.code === "placeholder_or_unnamed_candidate" && flag.severity === "warning"), true);
 });
 
+test("separates source-authored placeholders from parser-suspect placeholders", () => {
+  const flags = assessCandidateQuality({
+    id: "33333333-3333-4333-8333-333333333334",
+    entityType: "boulder_problem",
+    displayName: "Unnamed boulder 13",
+    normalizedPayload: { sourceNameState: "source_placeholder" },
+    rawPayload: {
+      entityType: "boulder_problem",
+      name: { raw: "****", value: "Unnamed boulder 13", citation: { sourceText: "13 **** Proj." } },
+      description: { raw: "Proj.", value: "Project listed without a completed grade.", citation: { sourceText: "13 **** Proj." } }
+    }
+  });
+
+  const sourcePlaceholderFlag = flags.find((flag) => flag.code === "source_placeholder_candidate");
+  assert.equal(sourcePlaceholderFlag?.severity, "warning");
+  assert.equal(sourcePlaceholderFlag?.countsAsParserSuspect, false);
+  assert.equal(flags.some((flag) => flag.code === "placeholder_or_unnamed_candidate"), false);
+});
+
+test("accepts normalized rendered-table OCR grade aliases", () => {
+  const flags = assessCandidateQuality({
+    id: "44444444-4444-4444-8444-444444444444",
+    entityType: "boulder_problem",
+    displayName: "Rei Ubu",
+    rawPayload: {
+      entityType: "boulder_problem",
+      name: { value: "Rei Ubu", citation: { sourceText: "16 Rei Ubu Ta Cs" } },
+      grade: { value: "7A", raw: "Ta", citation: { sourceText: "16 Rei Ubu Ta Cs" } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.severity === "failure"), false);
+});
+
+test("accepts normalized source-font grade glyphs from rendered-table citations", () => {
+  const flags = assessCandidateQuality({
+    id: "44444444-4444-4444-8444-444444444445",
+    entityType: "boulder_problem",
+    displayName: "Ponta de Aquiles",
+    normalizedPayload: { extractionSubsource: "rendered_table" },
+    rawPayload: {
+      entityType: "boulder_problem",
+      name: { value: "Ponta de Aquiles", citation: { sourceText: "Ponta de Aquiles $1%" } },
+      grade: { value: "6A+", raw: "6a+", citation: { sourceText: "Ponta de Aquiles $1%" } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.code === "malformed_ocr_candidate" && flag.severity === "failure"), false);
+  assert.equal(flags.some((flag) => flag.severity === "failure"), false);
+});
+
+test("downgrades unresolved source grade glyphs for named rendered-table rows", () => {
+  const flags = assessCandidateQuality({
+    id: "55555555-5555-4555-8555-555555555555",
+    entityType: "boulder_problem",
+    displayName: "Ponta de Aquiles",
+    rawPayload: {
+      entityType: "boulder_problem",
+      name: { value: "Ponta de Aquiles", citation: { sourceText: "Ponta de Aquiles $1%" } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.code === "missing_grade_non_project" && flag.severity === "failure"), false);
+  assert.equal(flags.some((flag) => flag.code === "malformed_ocr_candidate" && flag.severity === "failure"), false);
+  assert.equal(flags.some((flag) => flag.code === "unresolved_source_grade_glyph" && flag.severity === "warning"), true);
+});
+
+test("downgrades missing grades from rendered table candidates after OCR recovery", () => {
+  const flags = assessCandidateQuality({
+    id: "66666666-6666-4666-8666-666666666666",
+    entityType: "boulder_problem",
+    displayName: "Visionaire",
+    normalizedPayload: { extractionSubsource: "rendered_table" },
+    rawPayload: {
+      entityType: "boulder_problem",
+      name: { value: "Visionaire", citation: { sourceText: "29 Visionaire" } }
+    }
+  });
+
+  assert.equal(flags.some((flag) => flag.code === "missing_grade_non_project" && flag.severity === "failure"), false);
+  assert.equal(flags.some((flag) => flag.code === "unresolved_source_grade_glyph" && flag.severity === "warning"), true);
+});
+
 test("only auto-accepts route parser findings for autonomous training evidence", () => {
   assert.equal(isAutonomousFindingEligible({ findingType: "missing_candidate", entityType: "sport_route" }), true);
   assert.equal(isAutonomousFindingEligible({ findingType: "normalization_error", entityType: "pitch" }), true);

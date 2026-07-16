@@ -3,7 +3,14 @@ from __future__ import annotations
 import unittest
 
 from climbing_ingest_worker.parsers import PageArtifact
-from climbing_ingest_worker.rendered_tables import rendered_table_is_plausible, should_extract_rendered_tables, with_rendered_tables
+from climbing_ingest_worker.rendered_tables import (
+    RECOVERED_GRADE_CELL_RE,
+    _clean_recovered_grade_text,
+    _is_likely_grade_column,
+    rendered_table_is_plausible,
+    should_extract_rendered_tables,
+    with_rendered_tables,
+)
 
 
 class RenderedTableExtractionTest(unittest.TestCase):
@@ -94,6 +101,24 @@ class RenderedTableExtractionTest(unittest.TestCase):
                 ]
             )
         )
+
+    def test_identifies_grade_columns_for_cell_crop_recovery(self) -> None:
+        self.assertTrue(_is_likely_grade_column(2, 6))
+        self.assertTrue(_is_likely_grade_column(5, 6))
+        self.assertTrue(_is_likely_grade_column(1, 4))
+        self.assertTrue(_is_likely_grade_column(3, 4))
+        self.assertFalse(_is_likely_grade_column(1, 6))
+        self.assertFalse(_is_likely_grade_column(4, 6))
+
+    def test_recovered_grade_cell_filter_accepts_only_grade_like_tokens(self) -> None:
+        self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text(" Vv\n")))
+        self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("Tv")))
+        self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("7b+ Cs")))
+        self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("$1%")))
+        self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("/1")))
+        self.assertTrue(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("Al")))
+        self.assertFalse(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("Bikini")))
+        self.assertFalse(RECOVERED_GRADE_CELL_RE.fullmatch(_clean_recovered_grade_text("aT")))
 
 
 if __name__ == "__main__":

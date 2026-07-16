@@ -150,6 +150,7 @@ class CandidateExtractionTest(unittest.TestCase):
         text = "\n".join(
             [
                 "A caminhada dura cerca de 5 minutos.",
+                "A caminhadadura cercade 5 minutos.",
                 "Material: 12 expresses, entaladores, friends ate ao L5.",
                 "Walk 5",
             ]
@@ -168,6 +169,7 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["display_name"], "Unnamed boulder 6")
         self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "??")
         self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "6")
+        self.assertEqual(candidates[0]["normalized_payload"]["sourceNameState"], "source_placeholder")
 
     def test_normalizes_redacted_boulder_project_names(self) -> None:
         candidates = extract_candidates(self.job, self.page("Bloco da Prisao\n7 **** Proj."))
@@ -177,6 +179,7 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["display_name"], "Unnamed boulder 7")
         self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "****")
         self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "7")
+        self.assertEqual(candidates[0]["normalized_payload"]["sourceNameState"], "source_placeholder")
 
     def test_recovers_source_label_from_following_ocr_line(self) -> None:
         candidates = extract_candidates(
@@ -198,6 +201,11 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertNotIn("grade", boulders[0]["raw_payload"])
         self.assertIn("Project listed without a completed grade", boulders[0]["raw_payload"]["description"]["value"])
 
+    def test_rejects_project_rows_with_count_as_route_grade(self) -> None:
+        candidates = extract_candidates(self.job, self.page("11 Proj. 6"))
+
+        self.assertEqual(candidates, [])
+
     def test_extracts_unnamed_project_only_boulder_rows(self) -> None:
         candidates = extract_candidates(
             self.job,
@@ -208,6 +216,8 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual([candidate["display_name"] for candidate in boulders], ["Unnamed boulder 8", "Unnamed boulder 10"])
         self.assertEqual(boulders[0]["raw_payload"]["sourceLabel"]["value"], "8")
         self.assertEqual(boulders[1]["raw_payload"]["sourceLabel"]["value"], "10")
+        self.assertEqual(boulders[0]["normalized_payload"]["sourceNameState"], "source_placeholder")
+        self.assertEqual(boulders[1]["normalized_payload"]["sourceNameState"], "source_placeholder")
         self.assertNotIn("grade", boulders[0]["raw_payload"])
 
     def test_extracts_letter_label_without_polluting_route_name(self) -> None:
@@ -365,7 +375,56 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(by_name["Bicho-do-mato"]["raw_payload"]["sourceLabel"]["value"], "39")
         self.assertEqual(by_name["Rei Ubu"]["raw_payload"]["grade"]["value"], "7A")
         self.assertEqual(by_name["Bicho-do-mato"]["raw_payload"]["grade"]["value"], "7A+")
-        self.assertNotIn("grade", by_name["La Serpent"]["raw_payload"])
+        self.assertEqual(by_name["La Serpent"]["raw_payload"]["grade"]["value"], "7B")
+
+    def test_normalizes_source_font_grade_glyphs_from_rendered_tables(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0008-rot-0-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.1",
+                    "orientationDegrees": 0,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 6,
+                            "text": "32 Paraolimpico A%",
+                            "cells": [
+                                {"columnIndex": 3, "text": "32"},
+                                {"columnIndex": 4, "text": "Paraolimpico"},
+                                {"columnIndex": 5, "text": "A%"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 8,
+                            "text": "Cunilingus $1",
+                            "cells": [
+                                {"columnIndex": 0, "text": ""},
+                                {"columnIndex": 1, "text": "Cunilingus"},
+                                {"columnIndex": 2, "text": "$1"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 18,
+                            "text": "Ponta de Aquiles $1%",
+                            "cells": [
+                                {"columnIndex": 3, "text": ""},
+                                {"columnIndex": 4, "text": "Ponta de Aquiles"},
+                                {"columnIndex": 5, "text": "$1%"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DA TAPADA", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
+
+        self.assertEqual(by_name["Paraolimpico"]["raw_payload"]["grade"]["value"], "7A+")
+        self.assertEqual(by_name["Cunilingus"]["raw_payload"]["grade"]["value"], "6A")
+        self.assertEqual(by_name["Ponta de Aquiles"]["raw_payload"]["grade"]["value"], "6A+")
+        self.assertIn("$1%", by_name["Ponta de Aquiles"]["source_citations"][0]["sourceText"])
 
     def test_extracts_unlabeled_rendered_table_name_grade_pairs(self) -> None:
         artifact = {
@@ -415,8 +474,183 @@ class CandidateExtractionTest(unittest.TestCase):
         by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
 
         self.assertEqual(by_name["Biaresta"]["raw_payload"]["grade"]["value"], "7A")
-        self.assertEqual(by_name["Banho de Cobra"]["raw_payload"]["grade"]["value"], "7A")
+        self.assertEqual(by_name["Banho de Cobra"]["raw_payload"]["grade"]["value"], "7A+")
         self.assertEqual(by_name["Perigo Eminente"]["raw_payload"]["grade"]["value"], "7B+")
+
+    def test_splits_merged_rendered_table_names_with_multiple_grades(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0008-rot-0-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 0,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 1,
+                            "text": "Cardeal da Tapada 6b Cs 27 Arca de Noé Arca de Dragão (saída no 28 7b Cs 7b+ Cs",
+                            "cells": [
+                                {"columnIndex": 0, "text": ""},
+                                {"columnIndex": 1, "text": "Cardeal da Tapada"},
+                                {"columnIndex": 2, "text": "6b Cs"},
+                                {"columnIndex": 3, "text": "27"},
+                                {"columnIndex": 4, "text": "Arca de Noé Arca de Dragão (saída no 28"},
+                                {"columnIndex": 5, "text": "7b Cs 7b+ Cs"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 12,
+                            "text": "12 Marés Vivas Éden Traverse (desde dentro) 6C+ Cs 6C+ Cs",
+                            "cells": [
+                                {"columnIndex": 0, "text": "12"},
+                                {"columnIndex": 1, "text": "Marés Vivas Éden Traverse (desde dentro)"},
+                                {"columnIndex": 2, "text": "6C+ Cs 6C+ Cs"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 13,
+                            "text": "39 Planador (saida pela esq.) Planador à Morte (saída pela dir Al Te",
+                            "cells": [
+                                {"columnIndex": 0, "text": ""},
+                                {"columnIndex": 1, "text": ""},
+                                {"columnIndex": 2, "text": ""},
+                                {"columnIndex": 3, "text": "39"},
+                                {"columnIndex": 4, "text": "Planador (saida pela esq.) Planador à Morte (saída pela dir"},
+                                {"columnIndex": 5, "text": "Al Te"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DA TAPADA", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
+
+        self.assertEqual(by_name["Arca de Noé"]["raw_payload"]["grade"]["value"], "7B")
+        self.assertEqual(by_name["Arca de Dragão (saída no 28)"]["raw_payload"]["grade"]["value"], "7B+")
+        self.assertEqual(by_name["Marés Vivas"]["raw_payload"]["grade"]["value"], "6C+")
+        self.assertEqual(by_name["Éden Traverse (desde dentro)"]["raw_payload"]["grade"]["value"], "6C+")
+        self.assertIn("Planador (saida pela esq.)", by_name)
+        self.assertEqual(by_name["Planador (saida pela esq.)"]["raw_payload"]["grade"]["value"], "7A")
+        self.assertEqual(by_name["Planador à Morte (saída pela dir)"]["raw_payload"]["grade"]["value"], "7C")
+
+    def test_skips_non_project_placeholder_rendered_table_rows(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0008-rot-0-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 0,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 18,
+                            "text": "18 **** V+ 44 Ponta de Aquiles $1%",
+                            "cells": [
+                                {"columnIndex": 0, "text": "18"},
+                                {"columnIndex": 1, "text": "****"},
+                                {"columnIndex": 2, "text": "V+"},
+                                {"columnIndex": 3, "text": ""},
+                                {"columnIndex": 4, "text": "Ponta de Aquiles"},
+                                {"columnIndex": 5, "text": "$1%"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 19,
+                            "text": "13 **** Proj.",
+                            "cells": [
+                                {"columnIndex": 0, "text": "13"},
+                                {"columnIndex": 1, "text": "****"},
+                                {"columnIndex": 2, "text": "Proj."},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DA TAPADA", artifact=artifact))
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+        by_name = {candidate["display_name"]: candidate for candidate in boulders}
+
+        self.assertNotIn("Unnamed boulder 18", by_name)
+        self.assertIn("Ponta de Aquiles", by_name)
+        self.assertEqual(by_name["Ponta de Aquiles"]["raw_payload"]["grade"]["value"], "6A+")
+        self.assertIn("Unnamed boulder 13", by_name)
+        self.assertEqual(by_name["Unnamed boulder 13"]["normalized_payload"]["sourceNameState"], "source_placeholder")
+
+    def test_rejects_rendered_sector_and_access_table_as_routes(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0001-rot-90-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 90,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 1,
+                            "text": "SECTOR: Bikini Endomorfismo Porco Voador Preto e Branco",
+                            "cells": [
+                                {"columnIndex": 0, "text": "SECTOR:"},
+                                {"columnIndex": 1, "text": "Bikini"},
+                                {"columnIndex": 2, "text": "Endomorfismo"},
+                                {"columnIndex": 3, "text": "Porco Voador"},
+                                {"columnIndex": 4, "text": "Preto e Branco"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 2,
+                            "text": "ACESSO: A partir de Cascais",
+                            "cells": [
+                                {"columnIndex": 0, "text": "ACESSO:"},
+                                {"columnIndex": 1, "text": "A partir de Cascais"},
+                                {"columnIndex": 2, "text": "A partir de Cascais"},
+                                {"columnIndex": 3, "text": "A partir de Cascais"},
+                                {"columnIndex": 4, "text": "A partir de Cascais"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCOS DA BAIA DO MEXILHOEIRO", artifact=artifact))
+        route_types = {candidate["entity_type"] for candidate in candidates}
+
+        self.assertNotIn("sport_route", route_types)
+        self.assertNotIn("boulder_problem", route_types)
+
+    def test_skips_rendered_table_fallback_names_made_only_of_ocr_filler(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0008-rot-0-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.1",
+                    "orientationDegrees": 0,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 21,
+                            "text": "21 eo $1 ny Vv",
+                            "cells": [
+                                {"columnIndex": 0, "text": "21"},
+                                {"columnIndex": 1, "text": "eo"},
+                                {"columnIndex": 2, "text": "$1"},
+                                {"columnIndex": 3, "text": "ny"},
+                                {"columnIndex": 4, "text": ""},
+                                {"columnIndex": 5, "text": "Vv"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DA TAPADA", artifact=artifact))
+
+        self.assertEqual(candidates, [])
 
     def test_extracts_boulders_from_reversed_vertical_pdf_words(self) -> None:
         def vertical_word(text: str, x: float, y: float) -> dict:
