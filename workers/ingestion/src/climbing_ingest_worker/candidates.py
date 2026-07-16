@@ -165,6 +165,24 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
 
     has_leading_label = bool(re.match(r"^\s*(?:\d{1,3}|[A-Z])[\).:-]?\s+", cleaned))
     numbered = re.sub(r"^\s*(?:\d+|[A-Z])[\).:-]\s*", "", cleaned)
+    project_only_match = re.search(
+        r"^\s*(?P<label>\d{1,3})[\).:-]?\s+(?:(?P<sit>CS)\s+)?(?P<grade>proj\.?)(?=\s|$)(?P<tail>.*)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if project_only_match and boulder_context:
+        route_number = project_only_match.group("label")
+        return make_route_candidate(
+            job,
+            page,
+            entity_type="boulder_problem",
+            name="?",
+            grade=project_only_match.group("grade"),
+            source_text=cleaned,
+            confidence=0.68,
+            source_label=route_number,
+        )
+
     table_match = re.search(
         rf"^\s*(?:(?P<label>\d{{1,3}}|[A-Z])[\).:-]?\s+)?(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?P<grade>{FONT_GRADE_RE})(?=\s|$)(?P<tail>.*)$",
         cleaned,

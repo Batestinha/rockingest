@@ -198,6 +198,18 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertNotIn("grade", boulders[0]["raw_payload"])
         self.assertIn("Project listed without a completed grade", boulders[0]["raw_payload"]["description"]["value"])
 
+    def test_extracts_unnamed_project_only_boulder_rows(self) -> None:
+        candidates = extract_candidates(
+            self.job,
+            self.page("SECTOR 2: ENDOMORFISMO\n8 Proj. Arranque sobre o bloco.\n10 CS Proj. Extraprumo."),
+        )
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        self.assertEqual([candidate["display_name"] for candidate in boulders], ["Unnamed boulder 8", "Unnamed boulder 10"])
+        self.assertEqual(boulders[0]["raw_payload"]["sourceLabel"]["value"], "8")
+        self.assertEqual(boulders[1]["raw_payload"]["sourceLabel"]["value"], "10")
+        self.assertNotIn("grade", boulders[0]["raw_payload"])
+
     def test_extracts_letter_label_without_polluting_route_name(self) -> None:
         candidates = extract_candidates(self.job, self.page("A Vive Bem sem namorada 7b"))
 
