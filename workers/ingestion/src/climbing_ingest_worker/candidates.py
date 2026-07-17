@@ -132,6 +132,10 @@ def _normalize_table_label(value: str) -> str | None:
     return match.group("label") if match else None
 
 
+def _is_project_placeholder_route_name(value: str) -> bool:
+    return bool(re.fullmatch(r"proj\.?", value.strip(), re.IGNORECASE))
+
+
 def _ocr_font_grade_letter(value: str) -> str | None:
     if value == "a":
         return "a"
@@ -1294,6 +1298,81 @@ def _apply_route_safety_warnings(candidate: dict[str, Any]) -> None:
     normalized_payload["safetyWarnings"] = _append_unique(existing_warnings, warnings)
 
 
+def _project_placeholder_name_from_table_row(row: dict[str, Any]) -> tuple[str, str] | None:
+    cells = row.get("cells") if isinstance(row.get("cells"), list) else []
+    label: str | None = None
+    raw_name: str | None = None
+
+    for cell in cells:
+        if not isinstance(cell, dict):
+            continue
+        text = _table_cell_text(cell)
+        if not text:
+            continue
+        column_index = cell.get("columnIndex")
+        if column_index == 0:
+            label = _normalize_table_label(text)
+        elif column_index == 1 and _is_project_placeholder_route_name(text):
+            raw_name = text
+
+    if label and raw_name:
+        return label, raw_name
+
+    values = _table_row_values(row)
+    if len(values) < 2:
+        return None
+    fallback_label = _normalize_table_label(values[0])
+    if fallback_label and _is_project_placeholder_route_name(values[1]):
+        return fallback_label, values[1].strip()
+    return None
+
+
+def extract_project_placeholder_boulder_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+    candidates: list[dict[str, Any]] = []
+
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            placeholder = _project_placeholder_name_from_table_row(row)
+            if placeholder is None:
+                continue
+            source_text = _table_row_full_text(row)
+            if not ROUTE_SAFETY_WARNING_RE.search(source_text):
+                continue
+
+            label, raw_name = placeholder
+            display_name = raw_name.rstrip(".")
+            confidence = 0.76
+            raw_payload = {
+                "name": field(job, page, display_name, source_text, confidence, raw=raw_name),
+                "sourceLabel": field(job, page, label, source_text, confidence),
+                "gradeSystem": "font_boulder",
+            }
+            candidates.append(
+                {
+                    "entity_type": "boulder_problem",
+                    "display_name": display_name,
+                    "raw_payload": raw_payload,
+                    "normalized_payload": {
+                        "name": display_name,
+                        "safetyWarnings": ["EXPO"],
+                        "extractionSubsource": "rendered_table_project_placeholder",
+                    },
+                    "source_citations": [citation(job, page, source_text, confidence)],
+                    "confidence": confidence,
+                    "dedupe_key": candidate_key("boulder_problem", display_name, page.page_number),
+                }
+            )
+
+    return candidates
+
+
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -1339,6 +1418,20 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         existing = candidates.get(route["dedupe_key"])
         if existing is None or (route.get("confidence") or 0) > (existing.get("confidence") or 0):
             candidates[route["dedupe_key"]] = route
+
+    for route in extract_project_placeholder_boulder_candidates(job, page):
+        existing = candidates.get(route["dedupe_key"])
+        if existing is None:
+            candidates[route["dedupe_key"]] = route
+            continue
+        source_citations = existing.setdefault("source_citations", [])
+        if isinstance(source_citations, list):
+            existing_source_texts = {
+                value.get("sourceText") for value in source_citations if isinstance(value, dict)
+            }
+            for citation_value in route["source_citations"]:
+                if citation_value["sourceText"] not in existing_source_texts:
+                    source_citations.append(citation_value)
 
     for candidate in candidates.values():
         _apply_boulder_table_grade_from_provenance(job, page, candidate)

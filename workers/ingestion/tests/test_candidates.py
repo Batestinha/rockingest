@@ -746,6 +746,40 @@ class CandidateExtractionTest(unittest.TestCase):
             )
         )
 
+    def test_preserves_project_placeholder_name_with_expo_from_rendered_table(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "docling-page-3-table-0",
+                    "extractor": "docling",
+                    "rows": [
+                        {
+                            "rowIndex": 10,
+                            "text": "8 Proj. EXPO",
+                            "cells": [
+                                {"columnIndex": 0, "text": "8"},
+                                {"columnIndex": 1, "text": "Proj."},
+                                {"columnIndex": 4, "text": "EXPO"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("SECTOR 2: ENDOMORFISMO", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"}
+
+        proj = by_name["Proj"]
+        self.assertNotIn("grade", proj["raw_payload"])
+        self.assertEqual(proj["raw_payload"]["sourceLabel"]["value"], "8")
+        self.assertEqual(proj["normalized_payload"]["safetyWarnings"], ["EXPO"])
+        self.assertTrue(
+            any(
+                isinstance(citation.get("sourceText"), str) and "8 Proj. EXPO" in citation["sourceText"]
+                for citation in proj["source_citations"]
+            )
+        )
+
     def test_rejects_author_biographies_as_approach_notes(self) -> None:
         text = "\n".join(
             [
