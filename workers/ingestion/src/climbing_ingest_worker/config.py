@@ -8,10 +8,6 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def _configured(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
-
-
 class WorkerConfig(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -55,18 +51,8 @@ class WorkerRuntimeSettings:
 
 def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> WorkerRuntimeSettings:
     settings = values or {}
-    mode = _assist_mode(settings.get("worker.llmAssistMode"))
-    has_api_key = any(_configured(settings.get(key)) for key in (
-        "llm.openai.apiKey",
-        "llm.gemini.apiKey",
-        "llm.anthropic.apiKey",
-    ))
-    if has_api_key and mode is None:
-        mode = "selective"
-    review_setting = settings.get("worker.llmReviewMode")
-    review_mode = _assist_mode(review_setting)
-    if has_api_key and review_setting is None:
-        review_mode = "selective"
+    mode = "disabled"
+    review_mode = "disabled"
 
     return WorkerRuntimeSettings(
         automation_safe_mode_enabled=_boolean(settings.get("automation.safeModeEnabled"), False),
@@ -75,7 +61,7 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         automation_min_available_memory_mb=max(0, int(_number(settings.get("automation.minAvailableMemoryMb"), 1024))),
         llm_monthly_budget_eur=max(0, _number(settings.get("llm.monthlyBudgetEur"), 25.0)),
         llm_daily_budget_eur=max(0, _number(settings.get("llm.dailyBudgetEur"), 5.0)),
-        llm_assist_mode=mode or "disabled",
+        llm_assist_mode=mode,
         llm_max_pages_per_run=max(0, int(_number(settings.get("worker.llmMaxPagesPerRun"), 20))),
         llm_max_tasks_per_run=max(0, int(_number(settings.get("worker.llmMaxTasksPerRun"), 12))),
         llm_min_deterministic_confidence=min(
@@ -84,7 +70,7 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         ),
         llm_request_timeout_seconds=max(1, _number(settings.get("worker.llmRequestTimeoutSeconds"), 120.0)),
         llm_include_images=_boolean(settings.get("worker.llmIncludeImages"), True),
-        llm_review_mode=review_mode or "disabled",
+        llm_review_mode=review_mode,
         llm_review_max_pages_per_run=max(0, int(_number(settings.get("worker.llmReviewMaxPagesPerRun"), 10))),
         llm_review_include_images=_boolean(settings.get("worker.llmReviewIncludeImages"), True),
         llm_review_min_candidate_confidence=min(
@@ -103,12 +89,6 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
         rendered_table_max_rotations_per_page=max(1, min(4, int(_number(settings.get("worker.renderedTableMaxRotationsPerPage"), 4)))),
         rendered_table_sparse_text_line_threshold=max(0, int(_number(settings.get("worker.renderedTableSparseTextLineThreshold"), 24))),
     )
-
-
-def _assist_mode(value: Any) -> Literal["disabled", "selective", "all_pages"] | None:
-    if value in ("disabled", "selective", "all_pages"):
-        return value
-    return None
 
 
 def _severity(value: Any, fallback: Literal["low", "medium", "high"]) -> Literal["low", "medium", "high"]:

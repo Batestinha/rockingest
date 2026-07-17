@@ -31,16 +31,16 @@ describe("runtime settings", () => {
     assert.equal(settings.autoPatch.baseBranch, "main");
   });
 
-  it("uses stored API keys to default provider, worker assist, and runtime review", () => {
+  it("does not use stored API keys to default provider, worker assist, or runtime review", () => {
     const settings = resolveRuntimeSettings({
       "llm.provider": "disabled",
       "llm.openai.apiKey": "sk-test",
       "worker.llmAssistMode": "disabled"
     });
 
-    assert.equal(settings.llm.provider, "openai");
-    assert.equal(settings.worker.llmAssistMode, "selective");
-    assert.equal(settings.worker.llmReviewMode, "selective");
+    assert.equal(settings.llm.provider, "disabled");
+    assert.equal(settings.worker.llmAssistMode, "disabled");
+    assert.equal(settings.worker.llmReviewMode, "disabled");
   });
 
   it("keeps explicit disabled runtime review mode with an API key", () => {
@@ -52,13 +52,13 @@ describe("runtime settings", () => {
     assert.equal(settings.worker.llmReviewMode, "disabled");
   });
 
-  it("keeps explicit all-pages runtime review mode with an API key", () => {
+  it("ignores explicit all-pages runtime review mode with an API key", () => {
     const settings = resolveRuntimeSettings({
       "llm.openai.apiKey": "sk-test",
       "worker.llmReviewMode": "all_pages"
     });
 
-    assert.equal(settings.worker.llmReviewMode, "all_pages");
+    assert.equal(settings.worker.llmReviewMode, "disabled");
   });
 
   it("resolves DB-backed OpenAI pricing settings", () => {
@@ -139,7 +139,7 @@ describe("runtime settings", () => {
     assert.equal(settings.autoPatch.shadowModeEnabled, false);
     assert.equal(settings.autoPatch.maxRunsPerDay, 7);
     assert.equal(settings.autoPatch.allowedRiskLevel, "medium");
-    assert.equal(settings.autoPatch.provider, "openai");
+    assert.equal(settings.autoPatch.provider, "codex_local");
     assert.equal(settings.autoPatch.model, "gpt-5.6-codex");
     assert.equal(settings.autoPatch.baseBranch, "develop");
     assert.equal(settings.autoPatch.pollIntervalSeconds, 15);
@@ -189,12 +189,12 @@ describe("runtime settings", () => {
     });
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
 
-    assert.equal(values["llm.provider"], "openai");
+    assert.equal(values["llm.provider"], "disabled");
     assert.equal(values["automation.safeModeEnabled"], true);
     assert.equal(values["automation.safeModeReason"], "maintenance");
     assert.equal(values["automation.maxHostLoad1m"], 5);
     assert.equal(values["automation.minAvailableMemoryMb"], 1536);
-    assert.equal(values["worker.llmAssistMode"], "selective");
+    assert.equal(values["worker.llmAssistMode"], "disabled");
     assert.equal(values["worker.llmMaxPagesPerRun"], 8);
     assert.equal(values["worker.llmMaxTasksPerRun"], 12);
     assert.equal(values["worker.renderedTableExtractionEnabled"], true);
@@ -205,7 +205,7 @@ describe("runtime settings", () => {
     assert.equal(values["llm.openai.pricing.inputCostPerMillionTokens"], 2.5);
     assert.equal(values["llm.openai.pricing.outputCostPerMillionTokens"], 10);
     assert.equal(values["autoPatch.enabled"], true);
-    assert.equal(values["autoPatch.provider"], "openai");
+    assert.equal(values["autoPatch.provider"], "codex_local");
     assert.equal(values["autoPatch.allowedRiskLevel"], "medium");
     assert.equal(values["autoPatch.maxRunsPerDay"], 4);
     assert.equal(values["autoPatch.openPr"], true);
@@ -213,6 +213,6 @@ describe("runtime settings", () => {
     assert.equal(values["autoPatch.autoApproveLowRisk"], true);
     assert.equal(values["autoPatch.localMergeEnabled"], true);
     assert.equal(values["autoPatch.autoMergeEnabled"], false);
-    assert.equal(entries.find((entry) => entry.key === "llm.openai.apiKey")?.sensitivity, "secret");
+    assert.equal(entries.some((entry) => entry.key === "llm.openai.apiKey"), false);
   });
 });

@@ -1,12 +1,12 @@
 import { Alert, Button, Card, Empty, Image, Input, List, Select, Space, Tag, Typography, message } from "antd";
 import { Check, RefreshCw, Search, ThumbsUp, Wrench, X } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   acceptRuntimeReviewFinding,
   apiUrl,
   fetchRuntimeReview,
-  fetchRuntimeReviews,
+  fetchRuntimeReviewsPage,
   rejectRuntimeReviewFinding,
   updateDeterministicFeedbackStatus,
   type RuntimeReviewDetail,
@@ -17,9 +17,16 @@ import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
 const runtimeReviewAutoRefreshSeconds = 10;
+const runtimeReviewPageSize = 25;
 
 interface RefreshOptions {
   silent?: boolean;
+}
+
+interface PageState {
+  current: number;
+  pageSize: number;
+  total: number;
 }
 
 const statusOptions = [
@@ -301,6 +308,7 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
   const [status, setStatus] = useState("pending");
   const [query, setQuery] = useState("");
   const [reviews, setReviews] = useState<RuntimeReviewListItem[]>([]);
+  const [reviewPage, setReviewPage] = useState<PageState>({ current: 1, pageSize: runtimeReviewPageSize, total: 0 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<RuntimeReviewDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -314,8 +322,15 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
       setLoading(true);
     }
     try {
-      const items = await fetchRuntimeReviews({ status });
+      const result = await fetchRuntimeReviewsPage({
+        status,
+        ...(query.trim() ? { q: query.trim() } : {}),
+        limit: reviewPage.pageSize,
+        offset: (reviewPage.current - 1) * reviewPage.pageSize
+      });
+      const items = result.reviews;
       setReviews(items);
+      setReviewPage((current) => ({ ...current, total: result.pagination.total }));
       setSelectedId((current) => current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null);
       setLastUpdatedAt(new Date());
     } catch (error) {
@@ -327,7 +342,7 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
         setLoading(false);
       }
     }
-  }, [status]);
+  }, [query, reviewPage.current, reviewPage.pageSize, status]);
 
   const refreshDetail = useCallback(async (options: RefreshOptions = {}) => {
     if (!selectedId) {
@@ -362,6 +377,10 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
   }, [refreshList]);
 
   useEffect(() => {
+    setReviewPage((current) => current.current === 1 ? current : { ...current, current: 1 });
+  }, [query, status]);
+
+  useEffect(() => {
     void refreshDetail();
   }, [refreshDetail]);
 
@@ -372,14 +391,6 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
     onRefresh: () => refreshAll({ silent: true }),
     paused: autoRefreshPaused
   });
-
-  const filteredReviews = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) {
-      return reviews;
-    }
-    return reviews.filter((review) => reviewSearchText(review).includes(needle));
-  }, [query, reviews]);
 
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -411,12 +422,22 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
 
       <div className="runtime-review-grid">
         <div>
-          {filteredReviews.length === 0 ? (
-            <Empty description={reviews.length ? "No runtime reviews match the current search" : "No runtime reviews match the current filter"} />
+          {reviews.length === 0 ? (
+            <Empty description="No runtime reviews match the current filter" />
           ) : (
             <List
               loading={loading}
-              dataSource={filteredReviews}
+              dataSource={reviews}
+              pagination={{
+                current: reviewPage.current,
+                pageSize: reviewPage.pageSize,
+                total: reviewPage.total,
+                showSizeChanger: true,
+                pageSizeOptions: [10, 25, 50, 100],
+                onChange: (page, pageSize) => {
+                  setReviewPage({ current: page, pageSize, total: reviewPage.total });
+                }
+              }}
               renderItem={(review) => (
                 <List.Item>
                   <button

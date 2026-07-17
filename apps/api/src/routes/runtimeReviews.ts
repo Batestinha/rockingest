@@ -163,7 +163,9 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
   app.get("/api/runtime-reviews", async (request) => {
     const QuerySchema = z.object({
       status: z.enum(["all", "pending", "reviewed", "failed"]).default("pending"),
-      limit: z.coerce.number().int().positive().max(200).default(50)
+      q: z.string().trim().max(200).optional(),
+      limit: z.coerce.number().int().positive().max(200).default(25),
+      offset: z.coerce.number().int().nonnegative().default(0)
     });
     const query = QuerySchema.parse(request.query);
     const params: unknown[] = [];
@@ -172,8 +174,33 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
       params.push(query.status);
       where.push(`r.status = $${params.length}`);
     }
+    if (query.q) {
+      params.push(`%${query.q}%`);
+      where.push(`(
+        r.id::text ILIKE $${params.length}
+        OR r.provider ILIKE $${params.length}
+        OR COALESCE(r.model, '') ILIKE $${params.length}
+        OR r.prompt_version ILIKE $${params.length}
+        OR r.deterministic_parser_version ILIKE $${params.length}
+        OR d.original_filename ILIKE $${params.length}
+        OR d.id::text ILIKE $${params.length}
+        OR COALESCE(r.summary->>'overallAssessment', '') ILIKE $${params.length}
+      )`);
+    }
+    const countParams = [...params];
+    const countResult = await pool.query(
+      `
+        SELECT COUNT(*)::int AS total
+        FROM llm_runtime_reviews r
+        JOIN source_documents d ON d.id = r.source_document_id
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      `,
+      countParams
+    );
     params.push(query.limit);
     const limitParam = `$${params.length}`;
+    params.push(query.offset);
+    const offsetParam = `$${params.length}`;
 
     const result = await pool.query(
       `
@@ -182,11 +209,19 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
         ${reviewGroupBy()}
         ORDER BY r.created_at DESC
         LIMIT ${limitParam}
+        OFFSET ${offsetParam}
       `,
       params
     );
 
-    return { reviews: result.rows };
+    return {
+      reviews: result.rows,
+      pagination: {
+        limit: query.limit,
+        offset: query.offset,
+        total: Number(countResult.rows[0]?.total ?? 0)
+      }
+    };
   });
 
   app.get("/api/runtime-reviews/:id", async (request, reply) => {

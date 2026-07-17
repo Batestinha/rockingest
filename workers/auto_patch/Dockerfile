@@ -19,6 +19,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 
 RUN npm install
+RUN npm install -g @openai/codex@0.144.5
 
 COPY packages/core packages/core
 COPY apps/api apps/api

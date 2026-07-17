@@ -24,6 +24,10 @@ const UpdateAutonomyBodySchema = z.object({
   pollIntervalSeconds: z.coerce.number().int().positive().max(86400).optional()
 });
 
+const AbortCampaignBodySchema = z.object({
+  reason: z.string().trim().max(1000).optional()
+});
+
 const AdvanceAutonomousBodySchema = z.object({
   limit: z.coerce.number().int().positive().max(25).default(5)
 });
@@ -31,9 +35,24 @@ const AdvanceAutonomousBodySchema = z.object({
 const criticalFindingTypes = ["missing_candidate", "wrong_candidate", "normalization_error", "citation_error"];
 const routeEntityTypes = ["sport_route", "boulder_problem", "multipitch_route", "pitch"];
 const routeEntityTypeSet = new Set(routeEntityTypes);
-const activeIterationStatuses = ["queued", "processing"];
+const activeIterationStatuses = ["queued", "processing", "awaiting_codex"];
+const parserPatchRunActiveStatuses = [
+  "queued",
+  "claimed",
+  "fixtures_generated",
+  "verifying",
+  "patch_required",
+  "patched",
+  "verified",
+  "pr_opened",
+  "auto_merge_queued",
+  "rollback_queued"
+];
 const autonomousFeedbackComponents = ["route_parser", "normalizer"];
 const unsafeAutonomousEvidencePattern = /\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b/i;
+const codexCandidateFeedbackProvider = "codex-candidate-feedback";
+const codexCandidateFeedbackPromptVersion = "codex-candidate-decisions-v1";
+const fallbackDeterministicParserVersion = "worker-heuristic-v3";
 
 type QueryClient = Pick<pg.Pool | pg.PoolClient, "query">;
 
@@ -76,6 +95,18 @@ export interface AutonomousCampaignAdvanceResult {
   error?: string;
 }
 
+export interface ParserPatchGateStatus {
+  ready: boolean;
+  feedbackCount: number;
+  clusterCount: number;
+  patchRunCount: number;
+  activePatchRunCount: number;
+  deployedPatchRunCount: number;
+  failedPatchRunCount: number;
+  deployedParserVersion?: string | null;
+  reason?: string;
+}
+
 export interface CampaignAcceptanceCriteria {
   requireAllPagesReviewed: boolean;
   maxReviewFailures: number;
@@ -100,10 +131,13 @@ export interface DocumentAcceptanceInput {
   routeTablePagesWithoutRoutes: number;
   qualityFailureCount: number;
   suspectCandidateCount: number;
+  unreviewedParserClaimCount: number;
+  untrustedParserClaimCount: number;
 }
 
 export interface DocumentAcceptanceResult {
   passed: boolean;
+  awaitingCodex: boolean;
   duplicateCandidateRate: number;
   suspectCandidateRate: number;
   blockers: string[];
@@ -122,6 +156,114 @@ export interface CandidateQualityFlag {
   displayName?: string | null;
   evidence?: string | null;
   reason: string;
+}
+
+export interface CodexParserFeedback {
+  component: string;
+  severity: "low" | "medium" | "high";
+  problem: string;
+  suggestedRule: string;
+  evidenceText: string;
+}
+
+export function codexParserFeedbackForDecision(input: {
+  proposalId: string;
+  status: string;
+  appliedDecision: string;
+  entityType: string;
+  displayName?: string | null;
+  rationale?: string | null;
+}): CodexParserFeedback | null {
+  if (input.status === "proposed" && input.appliedDecision === "approved") {
+    return null;
+  }
+  if (input.status === "applied" && input.appliedDecision === "approved") {
+    return null;
+  }
+
+  const label = input.displayName?.trim() || "unnamed parser claim";
+  const entityLabel = `${input.entityType} ${label}`;
+  const component = routeEntityTypeSet.has(input.entityType)
+    ? "route_parser"
+    : ["approach", "parking", "access_note", "hazard_note"].includes(input.entityType)
+    ? "note_parser"
+    : input.entityType === "topo_image"
+    ? "topo_parser"
+    : "deterministic_parser";
+  const severeOutcome = input.status === "blocked" || input.status === "refused" || input.appliedDecision === "rejected";
+  const severity: CodexParserFeedback["severity"] = component === "route_parser"
+    ? "medium"
+    : severeOutcome
+    ? "high"
+    : "medium";
+  const reason = input.rationale?.trim() || "Codex did not accept the parser claim as final truth.";
+  const evidenceText = `Codex proposal ${input.proposalId} (${input.status}/${input.appliedDecision}) for ${entityLabel}: ${reason}`;
+
+  if (input.appliedDecision === "edited") {
+    return {
+      component,
+      severity,
+      problem: `Codex corrected parser output for ${entityLabel}.`,
+      suggestedRule: "Adjust deterministic extraction so the source evidence yields the Codex edited candidate without post-processing.",
+      evidenceText
+    };
+  }
+  if (input.appliedDecision === "rejected") {
+    return {
+      component,
+      severity,
+      problem: `Codex rejected false-positive parser output for ${entityLabel}.`,
+      suggestedRule: "Tighten deterministic extraction so non-route text, malformed OCR, and unsupported rows are not emitted as candidates.",
+      evidenceText
+    };
+  }
+  if (input.appliedDecision === "needs_more_context") {
+    return {
+      component,
+      severity,
+      problem: `Codex could not verify parser output for ${entityLabel}.`,
+      suggestedRule: "Preserve enough page, table, citation, and visual provenance for Codex to verify each emitted candidate.",
+      evidenceText
+    };
+  }
+
+  return {
+    component,
+    severity,
+    problem: `Codex did not trust parser output for ${entityLabel}.`,
+    suggestedRule: "Revise deterministic extraction so emitted parser claims match source evidence before campaign acceptance.",
+    evidenceText
+  };
+}
+
+export function summarizeParserPatchGate(input: {
+  feedbackCount: number;
+  clusterCount: number;
+  patchRunCount: number;
+  activePatchRunCount: number;
+  deployedPatchRunCount: number;
+  failedPatchRunCount: number;
+  deployedParserVersion?: string | null;
+}): ParserPatchGateStatus {
+  if (input.feedbackCount <= 0) {
+    return { ...input, ready: true, reason: "No Codex parser feedback requires a patch." };
+  }
+  if (input.deployedPatchRunCount > 0 && input.deployedParserVersion) {
+    return { ...input, ready: true, reason: `Parser patch deployed as ${input.deployedParserVersion}.` };
+  }
+  if (input.clusterCount <= 0) {
+    return { ...input, ready: false, reason: "Waiting for Codex parser feedback to become parser-gap evidence." };
+  }
+  if (input.patchRunCount <= 0) {
+    return { ...input, ready: false, reason: "Waiting for an auto-patch run to be queued for Codex parser feedback." };
+  }
+  if (input.activePatchRunCount > 0) {
+    return { ...input, ready: false, reason: "Waiting for active parser patch work to deploy." };
+  }
+  if (input.failedPatchRunCount > 0) {
+    return { ...input, ready: false, reason: "Parser patch work failed and needs intervention before the campaign can retry." };
+  }
+  return { ...input, ready: false, reason: "Waiting for parser patch deployment before the campaign can retry." };
 }
 
 export function isAutonomousFindingEligible(input: {
@@ -479,9 +621,20 @@ export function evaluateDocumentAcceptance(
   if (suspectCandidateRate > criteria.maxSuspectCandidateRate) {
     blockers.push(`suspect candidate rate ${suspectCandidateRate.toFixed(3)} exceeds ${criteria.maxSuspectCandidateRate}`);
   }
+  if (input.unreviewedParserClaimCount > 0) {
+    blockers.push(`${input.unreviewedParserClaimCount} parser claim(s) awaiting Codex verification`);
+  }
+  const reviewedButUntrustedCount = Math.max(0, input.untrustedParserClaimCount - input.unreviewedParserClaimCount);
+  if (reviewedButUntrustedCount > 0) {
+    blockers.push(`${reviewedButUntrustedCount} parser claim(s) Codex did not mark trustworthy`);
+  }
 
   return {
     passed: blockers.length === 0,
+    awaitingCodex: (
+      (criteria.requireAllPagesReviewed && input.pagesReviewed < input.pagesTotal)
+      || input.unreviewedParserClaimCount > 0
+    ),
     duplicateCandidateRate,
     suspectCandidateRate,
     blockers
@@ -509,6 +662,71 @@ async function queueIngestionRun(client: QueryClient, documentId: string, llmPro
     throw new Error("Could not queue ingestion run.");
   }
   return row as IngestionRunRow;
+}
+
+async function parserPatchGateForIteration(
+  client: QueryClient,
+  iterationId: string
+): Promise<ParserPatchGateStatus> {
+  const result = await client.query<{
+    feedbackCount: number;
+    clusterCount: number;
+    patchRunCount: number;
+    activePatchRunCount: number;
+    deployedPatchRunCount: number;
+    failedPatchRunCount: number;
+    deployedParserVersion: string | null;
+  }>(
+    `
+      WITH codex_feedback AS (
+        SELECT DISTINCT d.id
+        FROM training_campaign_metrics m
+        JOIN llm_runtime_reviews r ON r.ingestion_run_id = m.ingestion_run_id
+        JOIN deterministic_feedback_items d ON d.review_id = r.id
+        WHERE m.iteration_id = $1
+          AND r.provider = $2
+          AND d.status IN ('useful', 'implemented')
+      ),
+      feedback_clusters AS (
+        SELECT DISTINCT e.cluster_id
+        FROM parser_gap_evidence e
+        JOIN codex_feedback f ON f.id = e.source_id
+        WHERE e.source_kind = 'deterministic_feedback'
+      ),
+      patch_runs AS (
+        SELECT r.*
+        FROM auto_patch_runs r
+        JOIN feedback_clusters c ON c.cluster_id = r.cluster_id
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM codex_feedback) AS "feedbackCount",
+        (SELECT COUNT(*)::int FROM feedback_clusters) AS "clusterCount",
+        (SELECT COUNT(*)::int FROM patch_runs) AS "patchRunCount",
+        (SELECT COUNT(*)::int FROM patch_runs WHERE status = ANY($3::text[])) AS "activePatchRunCount",
+        (SELECT COUNT(*)::int FROM patch_runs WHERE deployment_status = 'deployed' AND parser_version_after IS NOT NULL AND parser_version_after IS DISTINCT FROM parser_version_before) AS "deployedPatchRunCount",
+        (SELECT COUNT(*)::int FROM patch_runs WHERE status = 'failed' OR deployment_status = 'failed') AS "failedPatchRunCount",
+        (
+          SELECT parser_version_after
+          FROM patch_runs
+          WHERE deployment_status = 'deployed'
+            AND parser_version_after IS NOT NULL
+            AND parser_version_after IS DISTINCT FROM parser_version_before
+          ORDER BY deployment_completed_at DESC NULLS LAST, updated_at DESC
+          LIMIT 1
+        ) AS "deployedParserVersion"
+    `,
+    [iterationId, codexCandidateFeedbackProvider, parserPatchRunActiveStatuses]
+  );
+  const row = result.rows[0];
+  return summarizeParserPatchGate({
+    feedbackCount: Number(row?.feedbackCount ?? 0),
+    clusterCount: Number(row?.clusterCount ?? 0),
+    patchRunCount: Number(row?.patchRunCount ?? 0),
+    activePatchRunCount: Number(row?.activePatchRunCount ?? 0),
+    deployedPatchRunCount: Number(row?.deployedPatchRunCount ?? 0),
+    failedPatchRunCount: Number(row?.failedPatchRunCount ?? 0),
+    deployedParserVersion: typeof row?.deployedParserVersion === "string" ? row.deployedParserVersion : null
+  });
 }
 
 async function startCampaignIteration(
@@ -547,6 +765,26 @@ async function startCampaignIteration(
     throw new CampaignActionError("active_iteration", "Campaign already has an active iteration.", {
       iteration: active.rows[0]
     });
+  }
+  const awaitingParserPatch = await client.query<{ id: string }>(
+    `
+      SELECT id::text
+      FROM training_campaign_iterations
+      WHERE campaign_id = $1
+        AND status = 'awaiting_parser_patch'
+      ORDER BY iteration_number DESC
+      LIMIT 1
+    `,
+    [campaignId]
+  );
+  const awaitingParserPatchId = awaitingParserPatch.rows[0]?.id;
+  if (awaitingParserPatchId) {
+    const gate = await parserPatchGateForIteration(client, awaitingParserPatchId);
+    if (!gate.ready) {
+      throw new CampaignActionError("active_iteration", "Campaign is waiting for a deployed parser patch before another iteration can start.", {
+        parserPatchGate: gate
+      });
+    }
   }
 
   const iterationCount = await client.query<{ count: number }>(
@@ -740,12 +978,202 @@ async function loadCampaignDetails(client: QueryClient, campaignId: string): Pro
   return { ...row, documents: documents.rows, iterations: iterations.rows, metrics: metrics.rows };
 }
 
+async function loadOrCreateCodexFeedbackReview(input: {
+  client: QueryClient;
+  ingestionRunId: string;
+  sourceDocumentId: string;
+  sourcePageId: string | null;
+  parserVersion: string;
+}): Promise<string> {
+  const existing = await input.client.query<{ id: string }>(
+    `
+      SELECT id::text
+      FROM llm_runtime_reviews
+      WHERE ingestion_run_id = $1
+        AND source_document_id = $2
+        AND source_page_id IS NOT DISTINCT FROM $3::uuid
+        AND provider = $4
+        AND prompt_version = $5
+      ORDER BY created_at ASC
+      LIMIT 1
+    `,
+    [
+      input.ingestionRunId,
+      input.sourceDocumentId,
+      input.sourcePageId,
+      codexCandidateFeedbackProvider,
+      codexCandidateFeedbackPromptVersion
+    ]
+  );
+  const existingId = existing.rows[0]?.id;
+  if (existingId) {
+    return existingId;
+  }
+
+  const inserted = await input.client.query<{ id: string }>(
+    `
+      INSERT INTO llm_runtime_reviews (
+        ingestion_run_id,
+        source_document_id,
+        source_page_id,
+        provider,
+        model,
+        prompt_version,
+        deterministic_parser_version,
+        status,
+        summary_json,
+        deterministic_candidate_count,
+        confidence,
+        warnings
+      )
+      VALUES ($1, $2, $3, $4, NULL, $5, $6, 'reviewed', $7::jsonb, 0, 1, '[]'::jsonb)
+      RETURNING id::text
+    `,
+    [
+      input.ingestionRunId,
+      input.sourceDocumentId,
+      input.sourcePageId,
+      codexCandidateFeedbackProvider,
+      codexCandidateFeedbackPromptVersion,
+      input.parserVersion,
+      JSON.stringify({
+        source: "codex_candidate_decision_proposals",
+        passRecommendation: "pass_with_manual_review",
+        checklist: { checkedEveryCandidate: true }
+      })
+    ]
+  );
+  const insertedId = inserted.rows[0]?.id;
+  if (!insertedId) {
+    throw new Error("Could not create Codex candidate feedback review.");
+  }
+  return insertedId;
+}
+
+async function syncCodexCandidateFeedbackForRun(
+  client: QueryClient,
+  ingestionRunId: string
+): Promise<{ insertedCount: number; totalCount: number }> {
+  const proposals = await client.query<{
+    proposalId: string;
+    status: string;
+    appliedDecision: string;
+    sourceDocumentId: string;
+    sourcePageId: string | null;
+    entityType: string;
+    displayName: string | null;
+    rationale: string | null;
+    parserVersion: string | null;
+  }>(
+    `
+      WITH latest_proposal AS (
+        SELECT DISTINCT ON (p.candidate_entity_id)
+          p.id::text AS "proposalId",
+          p.candidate_entity_id,
+          p.status,
+          p.applied_decision AS "appliedDecision",
+          p.rationale
+        FROM codex_candidate_decision_proposals p
+        JOIN candidate_entities c ON c.id = p.candidate_entity_id
+        WHERE c.ingestion_run_id = $1
+        ORDER BY p.candidate_entity_id, p.created_at DESC
+      )
+      SELECT
+        latest_proposal."proposalId",
+        latest_proposal.status,
+        latest_proposal."appliedDecision",
+        latest_proposal.rationale,
+        c.source_document_id::text AS "sourceDocumentId",
+        c.source_page_id::text AS "sourcePageId",
+        c.entity_type::text AS "entityType",
+        c.display_name AS "displayName",
+        COALESCE(
+          c.normalized_payload->>'parserVersion',
+          c.normalized_payload->>'extractor',
+          c.raw_payload->>'parserVersion',
+          c.raw_payload->>'extractor',
+          $2
+        ) AS "parserVersion"
+      FROM latest_proposal
+      JOIN candidate_entities c ON c.id = latest_proposal.candidate_entity_id
+      WHERE NOT (
+        latest_proposal.status IN ('proposed', 'applied')
+        AND latest_proposal."appliedDecision" = 'approved'
+      )
+    `,
+    [ingestionRunId, fallbackDeterministicParserVersion]
+  );
+
+  let insertedCount = 0;
+  for (const proposal of proposals.rows) {
+    const feedback = codexParserFeedbackForDecision(proposal);
+    if (!feedback) {
+      continue;
+    }
+    const reviewId = await loadOrCreateCodexFeedbackReview({
+      client,
+      ingestionRunId,
+      sourceDocumentId: proposal.sourceDocumentId,
+      sourcePageId: proposal.sourcePageId,
+      parserVersion: proposal.parserVersion ?? fallbackDeterministicParserVersion
+    });
+    const inserted = await client.query(
+      `
+        INSERT INTO deterministic_feedback_items (
+          review_id,
+          component,
+          problem,
+          suggested_rule,
+          evidence_text,
+          severity,
+          evidence_count,
+          status
+        )
+        SELECT $1, $2, $3, $4, $5, $6, 1, 'useful'
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM deterministic_feedback_items
+          WHERE review_id = $1
+            AND evidence_text = $5
+        )
+      `,
+      [
+        reviewId,
+        feedback.component,
+        feedback.problem,
+        feedback.suggestedRule,
+        feedback.evidenceText,
+        feedback.severity
+      ]
+    );
+    insertedCount += inserted.rowCount ?? 0;
+  }
+
+  const total = await client.query<{ count: number }>(
+    `
+      SELECT COUNT(*)::int AS count
+      FROM deterministic_feedback_items d
+      JOIN llm_runtime_reviews r ON r.id = d.review_id
+      WHERE r.ingestion_run_id = $1
+        AND r.provider = $2
+        AND d.status IN ('useful', 'implemented')
+    `,
+    [ingestionRunId, codexCandidateFeedbackProvider]
+  );
+
+  return {
+    insertedCount,
+    totalCount: Number(total.rows[0]?.count ?? 0)
+  };
+}
+
 async function collectCompletedRunMetrics(
   client: QueryClient,
   documentId: string,
   ingestionRunId: string,
   criteria: CampaignAcceptanceCriteria
 ): Promise<Record<string, unknown>> {
+  const codexFeedback = await syncCodexCandidateFeedbackForRun(client, ingestionRunId);
   const pages = await client.query(
     "SELECT COUNT(*)::int AS count FROM source_pages WHERE source_document_id = $1",
     [documentId]
@@ -775,8 +1203,9 @@ async function collectCompletedRunMetrics(
         )::int AS "reviewPassFailures"
       FROM llm_runtime_reviews
       WHERE ingestion_run_id = $1
+        AND provider <> $2
     `,
-    [ingestionRunId]
+    [ingestionRunId, codexCandidateFeedbackProvider]
   );
   const findings = await client.query(
     `
@@ -870,6 +1299,66 @@ async function collectCompletedRunMetrics(
     counts[flag.code] = (counts[flag.code] ?? 0) + 1;
     return counts;
   }, {});
+  const codexTrust = await client.query(
+    `
+      WITH latest_proposal AS (
+        SELECT DISTINCT ON (p.candidate_entity_id)
+          p.candidate_entity_id,
+          p.status,
+          p.applied_decision
+        FROM codex_candidate_decision_proposals p
+        JOIN candidate_entities c ON c.id = p.candidate_entity_id
+        WHERE c.ingestion_run_id = $1
+        ORDER BY p.candidate_entity_id, p.created_at DESC
+      ),
+      claim_trust AS (
+        SELECT
+          c.id,
+          latest_proposal.status,
+          latest_proposal.applied_decision,
+          (
+            c.review_state IN ('approved', 'edited')
+            OR COALESCE((
+              latest_proposal.status IN ('proposed', 'applied')
+              AND latest_proposal.applied_decision IN ('approved', 'edited')
+            ), false)
+          ) AS codex_trusted,
+          (
+            c.review_state IN ('approved', 'edited')
+            OR COALESCE(latest_proposal.status IN ('proposed', 'applied', 'refused', 'blocked'), false)
+          ) AS codex_reviewed
+        FROM candidate_entities c
+        LEFT JOIN latest_proposal ON latest_proposal.candidate_entity_id = c.id
+        WHERE c.ingestion_run_id = $1
+      )
+      SELECT
+        COUNT(*)::int AS "parserClaimCount",
+        COUNT(*) FILTER (WHERE codex_reviewed)::int AS "codexReviewedClaimCount",
+        COUNT(*) FILTER (WHERE codex_trusted)::int AS "codexTrustedClaimCount",
+        COUNT(*) FILTER (WHERE NOT codex_reviewed)::int AS "unreviewedParserClaimCount",
+        COUNT(*) FILTER (WHERE NOT codex_trusted)::int AS "untrustedParserClaimCount",
+        COUNT(*) FILTER (WHERE status = 'proposed' AND applied_decision IN ('approved', 'edited'))::int AS "codexProposedCount",
+        COUNT(*) FILTER (WHERE status = 'applied' AND applied_decision IN ('approved', 'edited'))::int AS "codexAppliedCount",
+        COUNT(*) FILTER (WHERE status IN ('proposed', 'applied') AND applied_decision = 'rejected')::int AS "codexRejectedCount",
+        COUNT(*) FILTER (WHERE status IN ('proposed', 'applied') AND applied_decision = 'needs_more_context')::int AS "codexNeedsContextCount",
+        COUNT(*) FILTER (WHERE status = 'refused')::int AS "codexRefusedCount",
+        COUNT(*) FILTER (WHERE status = 'blocked')::int AS "codexBlockedCount"
+      FROM claim_trust
+    `,
+    [ingestionRunId]
+  );
+  const codexTrustRow = codexTrust.rows[0] ?? {};
+  const parserVersion = await client.query<{ parserVersion: string }>(
+    `
+      SELECT deterministic_parser_version AS "parserVersion"
+      FROM llm_runtime_reviews
+      WHERE ingestion_run_id = $1
+        AND provider <> $2
+      ORDER BY updated_at DESC
+      LIMIT 1
+    `,
+    [ingestionRunId, codexCandidateFeedbackProvider]
+  );
 
   const input: DocumentAcceptanceInput = {
     pagesTotal: Number(pages.rows[0]?.count ?? 0),
@@ -882,7 +1371,9 @@ async function collectCompletedRunMetrics(
     duplicateCandidateCount: Number(duplicates.rows[0]?.count ?? 0),
     routeTablePagesWithoutRoutes: Number(emptyRouteTables.rows[0]?.count ?? 0),
     qualityFailureCount,
-    suspectCandidateCount: suspectCandidateIds.size
+    suspectCandidateCount: suspectCandidateIds.size,
+    unreviewedParserClaimCount: Number(codexTrustRow.unreviewedParserClaimCount ?? 0),
+    untrustedParserClaimCount: Number(codexTrustRow.untrustedParserClaimCount ?? 0)
   };
   const result = evaluateDocumentAcceptance(input, criteria);
 
@@ -895,6 +1386,19 @@ async function collectCompletedRunMetrics(
     qualityFlagCounts,
     qualityFlags: qualityFlags.slice(0, 200),
     qualityFlagsTruncated: qualityFlags.length > 200,
+    awaitingCodex: result.awaitingCodex,
+    parserClaimCount: Number(codexTrustRow.parserClaimCount ?? 0),
+    codexReviewedClaimCount: Number(codexTrustRow.codexReviewedClaimCount ?? 0),
+    codexTrustedClaimCount: Number(codexTrustRow.codexTrustedClaimCount ?? 0),
+    codexProposedCount: Number(codexTrustRow.codexProposedCount ?? 0),
+    codexAppliedCount: Number(codexTrustRow.codexAppliedCount ?? 0),
+    codexRejectedCount: Number(codexTrustRow.codexRejectedCount ?? 0),
+    codexNeedsContextCount: Number(codexTrustRow.codexNeedsContextCount ?? 0),
+    codexRefusedCount: Number(codexTrustRow.codexRefusedCount ?? 0),
+    codexBlockedCount: Number(codexTrustRow.codexBlockedCount ?? 0),
+    codexFeedbackItems: codexFeedback.totalCount,
+    codexFeedbackItemsInserted: codexFeedback.insertedCount,
+    parserVersion: parserVersion.rows[0]?.parserVersion ?? null,
     blockers: result.blockers,
     criteria
   };
@@ -1002,7 +1506,12 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     passedDocuments: 0,
     failedDocuments: 0,
     processingDocuments: 0,
+    awaitingCodexDocuments: 0,
+    awaitingParserPatchDocuments: 0,
     blockedDocuments: 0,
+    codexFeedbackItems: 0,
+    codexFeedbackItemsInserted: 0,
+    parserVersions: [] as string[],
     blockers: [] as string[],
     iterationStatus: "processing",
     campaignStatus: "running"
@@ -1039,9 +1548,26 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     }
 
     const metrics = await collectCompletedRunMetrics(client, documentId, runId, criteria);
-    const status = metrics.passed ? "passed" : "failed";
+    summary.codexFeedbackItems += Number(metrics.codexFeedbackItems ?? 0);
+    summary.codexFeedbackItemsInserted += Number(metrics.codexFeedbackItemsInserted ?? 0);
+    if (typeof metrics.parserVersion === "string" && metrics.parserVersion && !summary.parserVersions.includes(metrics.parserVersion)) {
+      summary.parserVersions.push(metrics.parserVersion);
+    }
+    const status = metrics.passed
+      ? "passed"
+      : metrics.awaitingCodex
+      ? "awaiting_codex"
+      : Number(metrics.codexFeedbackItems ?? 0) > 0
+      ? "awaiting_parser_patch"
+      : "failed";
     if (metrics.passed) {
       summary.passedDocuments += 1;
+    } else if (metrics.awaitingCodex) {
+      summary.awaitingCodexDocuments += 1;
+      summary.blockers.push(`${documentId}: ${(metrics.blockers as string[]).join("; ")}`);
+    } else if (status === "awaiting_parser_patch") {
+      summary.awaitingParserPatchDocuments += 1;
+      summary.blockers.push(`${documentId}: ${(metrics.blockers as string[]).join("; ")}; waiting for parser patch deployment`);
     } else {
       summary.failedDocuments += 1;
       summary.blockers.push(`${documentId}: ${(metrics.blockers as string[]).join("; ")}`);
@@ -1061,6 +1587,10 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
 
   const iterationStatus = summary.processingDocuments > 0
     ? "processing"
+    : summary.awaitingCodexDocuments > 0
+    ? "awaiting_codex"
+    : summary.awaitingParserPatchDocuments > 0
+    ? "awaiting_parser_patch"
     : summary.blockedDocuments > 0
     ? "blocked"
     : summary.failedDocuments > 0
@@ -1074,18 +1604,19 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     `
       UPDATE training_campaign_iterations
       SET status = $2,
-          completed_at = CASE WHEN $2 IN ('passed', 'failed', 'blocked') THEN now() ELSE completed_at END,
+          parser_version = COALESCE($4, parser_version),
+          completed_at = CASE WHEN $2 IN ('passed', 'failed', 'blocked', 'awaiting_parser_patch') THEN now() ELSE completed_at END,
           summary_json = $3::jsonb,
           updated_at = now()
       WHERE id = $1
     `,
-    [campaignRow.currentIterationId, iterationStatus, JSON.stringify(summary)]
+    [campaignRow.currentIterationId, iterationStatus, JSON.stringify(summary), summary.parserVersions[0] ?? null]
   );
   await client.query(
     "UPDATE training_campaigns SET status = $2, updated_at = now() WHERE id = $1",
     [campaignId, campaignStatus]
   );
-  if (iterationStatus === "failed" || iterationStatus === "blocked") {
+  if (iterationStatus === "failed" || iterationStatus === "blocked" || summary.codexFeedbackItemsInserted > 0) {
     await refreshParserGapClusters(client);
   }
   return summary;
@@ -1375,6 +1906,70 @@ async function advanceAutonomousCampaign(
     return { campaignId, action: "passed" };
   }
 
+  if (iterationRow.status === "awaiting_parser_patch") {
+    const gate = await parserPatchGateForIteration(client, iterationRow.id);
+    if (!gate.ready) {
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: "awaiting_parser_patch",
+        nextActionSeconds,
+        state: { parserPatchGate: gate, iterationId: iterationRow.id, iterationNumber: iterationRow.iterationNumber }
+      });
+      return {
+        campaignId,
+        action: "awaiting_parser_patch",
+        summary: { parserPatchGate: gate, iterationId: iterationRow.id, iterationNumber: iterationRow.iterationNumber },
+        nextActionSeconds
+      };
+    }
+    const count = await iterationCount(client, campaignId);
+    if (count >= Number(campaignRow.maxIterations)) {
+      const quotaError = "Campaign reached maxIterations quota.";
+      await client.query(
+        `
+          UPDATE training_campaigns
+          SET status = 'blocked',
+              auto_run_enabled = false,
+              autonomous_error = $2,
+              updated_at = now()
+          WHERE id = $1
+        `,
+        [campaignId, quotaError]
+      );
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: "quota_exhausted",
+        error: quotaError,
+        state: { iterationCount: count, maxIterations: campaignRow.maxIterations, parserPatchGate: gate }
+      });
+      return { campaignId, action: "quota_exhausted", error: quotaError };
+    }
+
+    const started = await startCampaignIteration(client, campaignId);
+    await updateAutonomousCheckpoint(client, campaignId, {
+      action: "queued_next_iteration_after_parser_patch",
+      nextActionSeconds,
+      state: {
+        previousIterationId: iterationRow.id,
+        previousIterationStatus: iterationRow.status,
+        parserPatchGate: gate,
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber
+      }
+    });
+    return {
+      campaignId,
+      action: "queued_next_iteration_after_parser_patch",
+      summary: {
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        documentCount: started.documentCount,
+        queuedRuns: started.queuedRuns,
+        reusedActiveRuns: started.reusedActiveRuns,
+        parserPatchGate: gate
+      },
+      nextActionSeconds
+    };
+  }
+
   if (["failed", "blocked"].includes(iterationRow.status)) {
     const autoAccepted = campaignRow.autoAcceptFindings
       ? await autoAcceptEligibleCampaignEvidence(client, campaignId)
@@ -1523,7 +2118,42 @@ export async function advanceAutonomousCampaignsOnce(limit = 5): Promise<Autonom
 }
 
 export async function registerTrainingCampaignRoutes(app: FastifyInstance): Promise<void> {
-  app.get("/api/training-campaigns", async () => {
+  app.get("/api/training-campaigns", async (request) => {
+    const QuerySchema = z.object({
+      q: z.string().trim().max(200).optional(),
+      status: z.enum(["all", "draft", "running", "passed", "failed", "blocked", "cancelled"]).default("all"),
+      limit: z.coerce.number().int().positive().max(200).default(25),
+      offset: z.coerce.number().int().nonnegative().default(0)
+    });
+    const query = QuerySchema.parse(request.query);
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (query.status !== "all") {
+      params.push(query.status);
+      where.push(`c.status = $${params.length}`);
+    }
+    if (query.q) {
+      params.push(`%${query.q}%`);
+      where.push(`(
+        c.id::text ILIKE $${params.length}
+        OR c.name ILIKE $${params.length}
+        OR c.status ILIKE $${params.length}
+      )`);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const countParams = [...params];
+    const countResult = await pool.query(
+      `
+        SELECT COUNT(*)::int AS total
+        FROM training_campaigns c
+        ${whereSql}
+      `,
+      countParams
+    );
+    params.push(query.limit);
+    const limitParam = `$${params.length}`;
+    params.push(query.offset);
+    const offsetParam = `$${params.length}`;
     const result = await pool.query(
       `
         SELECT
@@ -1545,11 +2175,22 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
           COUNT(cd.source_document_id)::int AS "documentCount"
         FROM training_campaigns c
         LEFT JOIN training_campaign_documents cd ON cd.campaign_id = c.id
+        ${whereSql}
         GROUP BY c.id
         ORDER BY c.updated_at DESC
-      `
+        LIMIT ${limitParam}
+        OFFSET ${offsetParam}
+      `,
+      params
     );
-    return { campaigns: result.rows };
+    return {
+      campaigns: result.rows,
+      pagination: {
+        limit: query.limit,
+        offset: query.offset,
+        total: Number(countResult.rows[0]?.total ?? 0)
+      }
+    };
   });
 
   app.post("/api/training-campaigns", async (request, reply) => {
@@ -1614,6 +2255,71 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
     const body = AdvanceAutonomousBodySchema.parse(request.body ?? {});
     const results = await advanceAutonomousCampaignsOnce(body.limit);
     return { results };
+  });
+
+  app.post("/api/training-campaigns/:id/start", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const result = await pool.query(
+      `
+        UPDATE training_campaigns
+        SET status = 'running',
+            auto_run_enabled = true,
+            next_action_at = now(),
+            autonomous_error = NULL,
+            updated_at = now()
+        WHERE id = $1
+          AND status NOT IN ('passed', 'cancelled')
+        RETURNING id::text
+      `,
+      [params.id]
+    );
+    if (!result.rowCount) {
+      return reply.code(404).send({ error: "Training campaign not found or cannot be started." });
+    }
+    const detail = await loadCampaignDetails(pool, params.id);
+    return { campaign: detail };
+  });
+
+  app.post("/api/training-campaigns/:id/pause", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const result = await pool.query(
+      `
+        UPDATE training_campaigns
+        SET auto_run_enabled = false,
+            autonomous_error = NULL,
+            updated_at = now()
+        WHERE id = $1
+        RETURNING id::text
+      `,
+      [params.id]
+    );
+    if (!result.rowCount) {
+      return reply.code(404).send({ error: "Training campaign not found." });
+    }
+    const detail = await loadCampaignDetails(pool, params.id);
+    return { campaign: detail };
+  });
+
+  app.post("/api/training-campaigns/:id/abort", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const body = AbortCampaignBodySchema.parse(request.body ?? {});
+    const result = await pool.query(
+      `
+        UPDATE training_campaigns
+        SET status = 'cancelled',
+            auto_run_enabled = false,
+            autonomous_error = $2,
+            updated_at = now()
+        WHERE id = $1
+        RETURNING id::text
+      `,
+      [params.id, body.reason ?? "Campaign aborted."]
+    );
+    if (!result.rowCount) {
+      return reply.code(404).send({ error: "Training campaign not found." });
+    }
+    const detail = await loadCampaignDetails(pool, params.id);
+    return { campaign: detail };
   });
 
   app.post("/api/training-campaigns/:id/autonomy", async (request, reply) => {

@@ -98,16 +98,20 @@ services:
       AUTO_PATCH_ALLOWED_RISK_LEVEL: ${AUTO_PATCH_ALLOWED_RISK_LEVEL:-}
       AUTO_PATCH_PROVIDER: ${AUTO_PATCH_PROVIDER:-}
       AUTO_PATCH_OPENAI_MODEL: ${AUTO_PATCH_OPENAI_MODEL:-}
+      AUTO_PATCH_CODEX_COMMAND: ${AUTO_PATCH_CODEX_COMMAND:-codex}
+      AUTO_PATCH_CODEX_TIMEOUT_SECONDS: ${AUTO_PATCH_CODEX_TIMEOUT_SECONDS:-900}
       AUTO_PATCH_BASE_BRANCH: ${AUTO_PATCH_BASE_BRANCH:-}
       AUTO_PATCH_POLL_INTERVAL_SECONDS: ${AUTO_PATCH_POLL_INTERVAL_SECONDS:-}
-      AUTO_PATCH_OPENAI_API_KEY: ${AUTO_PATCH_OPENAI_API_KEY:-}
       AUTOMATION_SAFE_MODE_ENABLED: ${AUTOMATION_SAFE_MODE_ENABLED:-}
       AUTOMATION_SAFE_MODE_REASON: ${AUTOMATION_SAFE_MODE_REASON:-}
       AUTOMATION_MAX_HOST_LOAD_1M: ${AUTOMATION_MAX_HOST_LOAD_1M:-}
       AUTOMATION_MIN_AVAILABLE_MEMORY_MB: ${AUTOMATION_MIN_AVAILABLE_MEMORY_MB:-}
+      CODEX_HOME: /root/.codex
       GH_TOKEN: ${GH_TOKEN:-}
     volumes:
       - ./.git:/app/.git:z
+      - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json:/root/.codex/auth.json:ro,z
+      - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/config.toml:/root/.codex/config.toml:ro,z
       - auto-patch-work:/tmp/climbing-auto-patch
     depends_on:
       db:
@@ -117,7 +121,6 @@ services:
 
   tailscale:
     image: tailscale/tailscale:latest
-    profiles: ["tailscale"]
     hostname: ${TAILSCALE_HOSTNAME:-climbing-guide-ingest}
     entrypoint: ["/bin/sh", "/usr/local/bin/tailscale-start.sh"]
     environment:

@@ -12,6 +12,7 @@ from climbing_ingest_worker.auto_patch import (
     apply_file_replacements,
     build_patch_prompt,
     candidate_expectation,
+    codex_exec_args,
     enforce_parser_version_bump,
     eval_report_path,
     git_apply_args,
@@ -26,6 +27,7 @@ from climbing_ingest_worker.auto_patch import (
     shadow_report,
     should_queue_local_merge,
     slug,
+    synthesize_patch,
     worktree_paths_for_branch_from_porcelain,
 )
 
@@ -164,7 +166,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
 
     def test_only_patch_format_errors_are_retryable(self) -> None:
         self.assertTrue(retryable_patch_synthesis_error("Patch synthesis did not return a unified git diff."))
-        self.assertFalse(retryable_patch_synthesis_error("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured."))
+        self.assertFalse(retryable_patch_synthesis_error("Direct auto-patch model calls are disabled."))
 
     def test_parse_file_replacements_extracts_fenced_json(self) -> None:
         replacements = parse_file_replacements(
@@ -310,11 +312,92 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 repo_root=root,
                 work_dir=work_dir,
                 run_once=True,
-                openai_api_key=None,
                 python_executable="python",
+                codex_command=["codex"],
+                codex_timeout_seconds=60,
             )
 
             self.assertEqual(eval_report_path(config, worktree), work_dir / "run-1-eval-report.json")
+
+    def test_codex_exec_args_use_read_only_noninteractive_mode(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config = AutoPatchConfig(
+                database_url="postgres://user:pass@localhost:5432/test",
+                repo_root=root,
+                work_dir=root / "work",
+                run_once=True,
+                python_executable="python",
+                codex_command=["codex"],
+                codex_timeout_seconds=60,
+            )
+            output = root / "codex-output.txt"
+
+            args = codex_exec_args(
+                config,
+                AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
+                root,
+                output,
+            )
+
+        self.assertEqual(args[:2], ["codex", "exec"])
+        self.assertIn("--sandbox", args)
+        self.assertIn("read-only", args)
+        self.assertIn("--ask-for-approval", args)
+        self.assertIn("never", args)
+        self.assertIn("--ephemeral", args)
+        self.assertIn("-m", args)
+        self.assertIn("gpt-test", args)
+        self.assertEqual(args[-1], "-")
+
+    def test_synthesize_patch_invokes_codex_command(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            script = root / "fake-codex"
+            script.write_text(
+                """#!/bin/sh
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--output-last-message" ]; then
+    shift
+    out="$1"
+  fi
+  shift || true
+done
+cat >/dev/null
+cat > "$out" <<'EOF'
+diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
+--- a/workers/ingestion/tests/test_candidates.py
++++ b/workers/ingestion/tests/test_candidates.py
+@@ -1 +1 @@
+-old
++new
+EOF
+""",
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            config = AutoPatchConfig(
+                database_url="postgres://user:pass@localhost:5432/test",
+                repo_root=root,
+                work_dir=root / "work",
+                run_once=True,
+                python_executable="python",
+                codex_command=[str(script)],
+                codex_timeout_seconds=60,
+            )
+
+            diff = synthesize_patch(
+                config,
+                AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
+                make_patch_run(),
+                [],
+                root,
+                {"ok": False},
+            )
+
+        self.assertTrue(diff.startswith("diff --git "))
+        self.assertIn("+new", diff)
 
     def test_patch_prompt_includes_prior_apply_error_for_retry(self) -> None:
         with TemporaryDirectory() as temp_dir:

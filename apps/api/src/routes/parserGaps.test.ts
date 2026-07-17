@@ -127,6 +127,25 @@ test("allows route table candidate detection after repeated evidence across docu
   );
 });
 
+test("allows Codex candidate feedback to become patch-eligible immediately", () => {
+  assert.deepEqual(
+    evaluateClusterEligibility({
+      component: "route_parser",
+      gapKey: "feedback:route_parser:codex corrected parser output:adjust deterministic extraction",
+      acceptedCount: 1,
+      rejectedCount: 0,
+      sourceDocumentCount: 1
+    }),
+    {
+      eligible: true,
+      acceptedThreshold: 1,
+      sourceDocumentThreshold: 1,
+      maxRejected: 1,
+      reasons: []
+    }
+  );
+});
+
 test("serializes JSONB parameters including scalar strings", () => {
   assert.equal(jsonbParameter(undefined), null);
   assert.equal(jsonbParameter(null), null);

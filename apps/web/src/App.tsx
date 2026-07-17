@@ -1,8 +1,11 @@
-import { Layout, Tabs, Typography } from "antd";
-import { BrainCircuit, Database, FileText, GitBranch, ListChecks, Settings } from "lucide-react";
+import { Button, Layout, Space, Tabs, Tag, Typography } from "antd";
+import { BrainCircuit, Database, ExternalLink, FileText, GitBranch, ListChecks, Play, Settings, ShieldCheck } from "lucide-react";
 import type { JSX } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { fetchTailscaleStatus, type TailscaleStatusResponse } from "./api/client";
+import { CampaignConsole } from "./components/CampaignConsole";
 import { CandidateReview } from "./components/CandidateReview";
+import { CodexAutomation } from "./components/CodexAutomation";
 import { DocumentUpload } from "./components/DocumentUpload";
 import { RuntimeSettings } from "./components/RuntimeSettings";
 import { RuntimeReviewQueue } from "./components/RuntimeReviewQueue";
@@ -12,8 +15,46 @@ import "./styles.css";
 const { Header, Content } = Layout;
 const { Text, Title } = Typography;
 
+function tailscaleColor(state: TailscaleStatusResponse["state"] | undefined): string {
+  switch (state) {
+    case "connected":
+      return "green";
+    case "needs_login":
+      return "gold";
+    case "starting":
+      return "purple";
+    case "error":
+      return "red";
+    default:
+      return "default";
+  }
+}
+
 export function App(): JSX.Element {
   const [activeTab, setActiveTab] = useState("documents");
+  const [tailscale, setTailscale] = useState<TailscaleStatusResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const status = await fetchTailscaleStatus();
+        if (!cancelled) {
+          setTailscale(status);
+        }
+      } catch {
+        if (!cancelled) {
+          setTailscale(null);
+        }
+      }
+    };
+    void load();
+    const interval = window.setInterval(() => void load(), 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, []);
 
   return (
     <Layout className="app-shell">
@@ -22,8 +63,16 @@ export function App(): JSX.Element {
           <Title level={3} className="app-title">
             Climbing Guide Ingest
           </Title>
-          <Text className="app-subtitle">Personal-use guide normalization and review</Text>
+          <Text className="app-subtitle">Codex-local guide ingestion and promotion</Text>
         </div>
+        <Space wrap className="header-status">
+          <Tag color={tailscaleColor(tailscale?.state)}>Tailscale {tailscale?.state ?? "unknown"}</Tag>
+          {tailscale?.tailscaleUrl ? (
+            <Button size="small" icon={<ExternalLink size={14} />} href={tailscale.tailscaleUrl} target="_blank" rel="noreferrer">
+              Open
+            </Button>
+          ) : null}
+        </Space>
       </Header>
       <Content className="app-content">
         <Tabs
@@ -41,11 +90,31 @@ export function App(): JSX.Element {
               children: <DocumentUpload active={activeTab === "documents"} />
             },
             {
+              key: "campaigns",
+              label: (
+                <span className="tab-label">
+                  <Play size={16} />
+                  Campaigns
+                </span>
+              ),
+              children: <CampaignConsole active={activeTab === "campaigns"} />
+            },
+            {
+              key: "codex",
+              label: (
+                <span className="tab-label">
+                  <ShieldCheck size={16} />
+                  Codex Automation
+                </span>
+              ),
+              children: <CodexAutomation active={activeTab === "codex"} />
+            },
+            {
               key: "review",
               label: (
                 <span className="tab-label">
                   <ListChecks size={16} />
-                  Review
+                  Parser Claims
                 </span>
               ),
               children: <CandidateReview active={activeTab === "review"} />
@@ -55,7 +124,7 @@ export function App(): JSX.Element {
               label: (
                 <span className="tab-label">
                   <BrainCircuit size={16} />
-                  LLM Review
+                  Runtime Reviews
                 </span>
               ),
               children: <RuntimeReviewQueue active={activeTab === "llm-review"} />

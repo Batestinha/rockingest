@@ -231,7 +231,9 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
     const QuerySchema = z.object({
       status: z.union([PatchRunStatusSchema, z.literal("all")]).default("all"),
       clusterId: z.string().uuid().optional(),
-      limit: z.coerce.number().int().positive().max(200).default(50)
+      q: z.string().trim().max(200).optional(),
+      limit: z.coerce.number().int().positive().max(200).default(25),
+      offset: z.coerce.number().int().nonnegative().default(0)
     });
     const query = QuerySchema.parse(request.query);
     const params: unknown[] = [];
@@ -244,18 +246,50 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
       params.push(query.clusterId);
       where.push(`r.cluster_id = $${params.length}`);
     }
+    if (query.q) {
+      params.push(`%${query.q}%`);
+      where.push(`(
+        r.id::text ILIKE $${params.length}
+        OR r.status ILIKE $${params.length}
+        OR r.branch_name ILIKE $${params.length}
+        OR COALESCE(r.pr_url, '') ILIKE $${params.length}
+        OR COALESCE(g.summary, '') ILIKE $${params.length}
+      )`);
+    }
+    const countParams = [...params];
+    const countResult = await pool.query(
+      `
+        SELECT COUNT(*)::int AS total
+        FROM auto_patch_runs r
+        JOIN parser_gap_clusters g ON g.id = r.cluster_id
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      `,
+      countParams
+    );
     params.push(query.limit);
+    const limitParam = `$${params.length}`;
+    params.push(query.offset);
+    const offsetParam = `$${params.length}`;
 
     const result = await pool.query(
       `
         ${patchRunSelect}
+        ${query.q ? "JOIN parser_gap_clusters g ON g.id = r.cluster_id" : ""}
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY r.created_at DESC
-        LIMIT $${params.length}
+        LIMIT ${limitParam}
+        OFFSET ${offsetParam}
       `,
       params
     );
-    return { runs: result.rows };
+    return {
+      runs: result.rows,
+      pagination: {
+        limit: query.limit,
+        offset: query.offset,
+        total: Number(countResult.rows[0]?.total ?? 0)
+      }
+    };
   });
 
   app.get("/api/auto-patch-runs/metrics", async () => {

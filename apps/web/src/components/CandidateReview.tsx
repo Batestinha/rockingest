@@ -1,15 +1,13 @@
 import { Alert, Button, Card, Empty, Image, Input, InputNumber, List, Select, Space, Switch, Tag, Typography, message } from "antd";
-import { Check, HelpCircle, Pencil, RefreshCw, Search, WandSparkles, X } from "lucide-react";
+import { Check, HelpCircle, Pencil, RefreshCw, Search, X } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   apiUrl,
   type CandidateEntity,
   type RenderedPageTable,
   type RenderedTableRow,
-  type StructuredExtractionResult,
-  fetchCandidates,
-  repairCandidate,
+  fetchCandidatesPage,
   reviewCandidate
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
@@ -17,12 +15,19 @@ import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 const { Text } = Typography;
 const { TextArea } = Input;
 const candidateAutoRefreshSeconds = 15;
+const candidatePageSize = 25;
 
 type PayloadRecord = Record<string, unknown>;
 type FieldKind = "text" | "textarea" | "number" | "select" | "switch";
 
 interface RefreshOptions {
   silent?: boolean;
+}
+
+interface PageState {
+  current: number;
+  pageSize: number;
+  total: number;
 }
 
 interface FieldConfig {
@@ -63,8 +68,8 @@ const candidateTypeOptions = typeOptions.filter((option) => option.value !== "al
 
 const sourceOptions = [
   { label: "All sources", value: "all" },
-  { label: "Deterministic", value: "deterministic" },
-  { label: "LLM assisted", value: "llm_assisted" },
+  { label: "Parser claims", value: "deterministic" },
+  { label: "Codex artifacts", value: "llm_assisted" },
   { label: "Unknown", value: "unknown" }
 ];
 
@@ -402,9 +407,9 @@ function normalizedPayloadRecord(candidate: CandidateEntity): PayloadRecord {
 function extractionSourceLabel(source: string): string {
   switch (source) {
     case "deterministic":
-      return "Deterministic";
+      return "Parser claim";
     case "llm_assisted":
-      return "LLM assisted";
+      return "Codex artifact";
     default:
       return "Unknown source";
   }
@@ -618,8 +623,7 @@ function CandidateCard(props: {
   const { candidate, reviewerName, reviewerEmail, onEditingChange, onReviewed } = props;
   const [notes, setNotes] = useState("");
   const [draftPayload, setDraftPayload] = useState<PayloadRecord>(() => normalizePayload(candidate.rawPayload, candidate.entityType));
-  const [busyDecision, setBusyDecision] = useState<ReviewDecision | "repair" | null>(null);
-  const [repairResult, setRepairResult] = useState<StructuredExtractionResult | null>(null);
+  const [busyDecision, setBusyDecision] = useState<ReviewDecision | null>(null);
 
   useEffect(() => {
     setNotes("");
@@ -663,22 +667,6 @@ function CandidateCard(props: {
     }
   };
 
-  const repair = async () => {
-    setBusyDecision("repair");
-    try {
-      const result = await repairCandidate({ candidateId: candidate.id });
-      setRepairResult(result);
-      if (result.candidates[0]) {
-        setDraftPayload(normalizePayload(result.candidates[0], candidate.entityType));
-        onEditingChange(candidate.id, true);
-      }
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : "Could not run repair extraction");
-    } finally {
-      setBusyDecision(null);
-    }
-  };
-
   const latestDecision = candidate.reviewDecisions[0];
   const metadata = normalizedPayloadRecord(candidate);
   const extractionSource = typeof metadata.extractionSource === "string" ? metadata.extractionSource : "unknown";
@@ -694,9 +682,10 @@ function CandidateCard(props: {
           <Space wrap>
             <Tag>{candidate.entityType}</Tag>
             <Tag color={extractionSourceColor(extractionSource)}>{extractionSourceLabel(extractionSource)}</Tag>
-            <Tag color={confidenceColor(candidate.confidence)}>
-              {candidate.confidence == null ? "confidence unknown" : `${Math.round(candidate.confidence * 100)}%`}
+            <Tag>
+              {candidate.confidence == null ? "parser score unknown" : `Parser score ${Math.round(candidate.confidence * 100)}%`}
             </Tag>
+            <Tag color="gold">unverified parser claim</Tag>
             {provider ? <Tag>{model ? `${provider} / ${model}` : provider}</Tag> : null}
             {task ? <Tag>{task}</Tag> : null}
             <Text strong>{candidate.displayName ?? "Unnamed candidate"}</Text>
@@ -726,6 +715,12 @@ function CandidateCard(props: {
           </div>
         ) : null}
 
+        <Alert
+          type="warning"
+          showIcon
+          message="Parser output is not trusted as candidate truth. Codex must verify the source and produce the final candidate proposal before anything can enter the canonical DB."
+        />
+
         {candidate.sourceCitations.length ? (
           <Space wrap>{candidate.sourceCitations.map((citation, index) => citationPreview(citation, index))}</Space>
         ) : null}
@@ -734,7 +729,7 @@ function CandidateCard(props: {
 
         {warnings.length ? <Alert type="warning" showIcon message={warnings.join(" ")} /> : null}
 
-        <CandidatePayloadEditor payload={draftPayload} onChange={updateDraftPayload} />
+        <pre className="payload-preview">{JSON.stringify(draftPayload, null, 2)}</pre>
         <TextArea
           value={notes}
           onChange={(event) => {
@@ -745,39 +740,12 @@ function CandidateCard(props: {
           autoSize={{ minRows: 2, maxRows: 5 }}
         />
 
-        {repairResult ? (
-          <Alert
-            type={repairResult.candidates.length ? "success" : "warning"}
-            showIcon
-            message={`${repairResult.provider}${repairResult.model ? ` / ${repairResult.model}` : ""}`}
-            description={
-              repairResult.warnings.length
-                ? repairResult.warnings.join(" ")
-                : `${repairResult.candidates.length} candidate suggestion(s) applied to the form`
-            }
-          />
-        ) : null}
-
         <Space wrap>
-          <Button
-            type="primary"
-            icon={<Check size={16} />}
-            onClick={() => void decide("approved")}
-            loading={busyDecision === "approved"}
-          >
-            Approve
-          </Button>
-          <Button icon={<Pencil size={16} />} onClick={() => void decide("edited")} loading={busyDecision === "edited"}>
-            Save edit
-          </Button>
           <Button icon={<HelpCircle size={16} />} onClick={() => void decide("needs_more_context")} loading={busyDecision === "needs_more_context"}>
-            Needs context
+            Needs Codex review
           </Button>
           <Button danger icon={<X size={16} />} onClick={() => void decide("rejected")} loading={busyDecision === "rejected"}>
-            Reject
-          </Button>
-          <Button icon={<WandSparkles size={16} />} onClick={() => void repair()} loading={busyDecision === "repair"}>
-            LLM suggestion
+            Reject parser claim
           </Button>
         </Space>
       </Space>
@@ -794,6 +762,7 @@ export function CandidateReview(props: { active?: boolean }): JSX.Element {
   const [extractionSource, setExtractionSource] = useState("all");
   const [query, setQuery] = useState("");
   const [candidates, setCandidates] = useState<CandidateEntity[]>([]);
+  const [candidatePage, setCandidatePage] = useState<PageState>({ current: 1, pageSize: candidatePageSize, total: 0 });
   const [loading, setLoading] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
@@ -817,12 +786,17 @@ export function CandidateReview(props: { active?: boolean }): JSX.Element {
       setLoading(true);
     }
     try {
-      const nextCandidates = await fetchCandidates({
+      const result = await fetchCandidatesPage({
         state: reviewState,
         ...(entityType === "all" ? {} : { type: entityType }),
-        ...(extractionSource === "all" ? {} : { extractionSource })
+        ...(extractionSource === "all" ? {} : { extractionSource }),
+        ...(query.trim() ? { q: query.trim() } : {}),
+        limit: candidatePage.pageSize,
+        offset: (candidatePage.current - 1) * candidatePage.pageSize
       });
+      const nextCandidates = result.candidates;
       setCandidates(nextCandidates);
+      setCandidatePage((current) => ({ ...current, total: result.pagination.total }));
       setDirtyCandidateIds((current) => {
         const candidateIds = new Set(nextCandidates.map((candidate) => candidate.id));
         return new Set([...current].filter((candidateId) => candidateIds.has(candidateId)));
@@ -837,11 +811,15 @@ export function CandidateReview(props: { active?: boolean }): JSX.Element {
         setLoading(false);
       }
     }
-  }, [entityType, extractionSource, reviewState]);
+  }, [candidatePage.current, candidatePage.pageSize, entityType, extractionSource, query, reviewState]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    setCandidatePage((current) => current.current === 1 ? current : { ...current, current: 1 });
+  }, [entityType, extractionSource, query, reviewState]);
 
   const hasUnsavedEdits = dirtyCandidateIds.size > 0;
   const autoRefreshPaused = loading || hasUnsavedEdits;
@@ -851,14 +829,6 @@ export function CandidateReview(props: { active?: boolean }): JSX.Element {
     onRefresh: () => refresh({ silent: true }),
     paused: autoRefreshPaused
   });
-
-  const filteredCandidates = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) {
-      return candidates;
-    }
-    return candidates.filter((candidate) => searchTextForCandidate(candidate).includes(needle));
-  }, [candidates, query]);
 
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -908,12 +878,22 @@ export function CandidateReview(props: { active?: boolean }): JSX.Element {
         </Space>
       </Card>
 
-      {filteredCandidates.length === 0 ? (
-        <Empty description={candidates.length ? "No candidates match the current search" : "No candidates match the current filters"} />
+      {candidates.length === 0 ? (
+        <Empty description="No candidates match the current filters" />
       ) : (
         <List
           loading={loading}
-          dataSource={filteredCandidates}
+          dataSource={candidates}
+          pagination={{
+            current: candidatePage.current,
+            pageSize: candidatePage.pageSize,
+            total: candidatePage.total,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 25, 50, 100],
+            onChange: (page, pageSize) => {
+              setCandidatePage({ current: page, pageSize, total: candidatePage.total });
+            }
+          }}
           renderItem={(candidate) => (
             <List.Item>
               <CandidateCard

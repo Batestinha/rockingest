@@ -28,13 +28,13 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_rotations_per_page, 4)
         self.assertEqual(resolve_worker_runtime_settings().rendered_table_sparse_text_line_threshold, 24)
 
-    def test_runtime_settings_enable_selective_assist_and_review_with_stored_api_key_when_unset(self) -> None:
+    def test_runtime_settings_do_not_enable_assist_or_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
             "llm.openai.apiKey": "sk-test",
         })
 
-        self.assertEqual(settings.llm_assist_mode, "selective")
-        self.assertEqual(settings.llm_review_mode, "selective")
+        self.assertEqual(settings.llm_assist_mode, "disabled")
+        self.assertEqual(settings.llm_review_mode, "disabled")
 
     def test_runtime_settings_keep_explicit_disabled_assist_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -52,21 +52,21 @@ class WorkerConfigTest(unittest.TestCase):
 
         self.assertEqual(settings.llm_review_mode, "disabled")
 
-    def test_runtime_settings_keep_explicit_all_pages(self) -> None:
+    def test_runtime_settings_ignore_explicit_all_pages(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmAssistMode": "all_pages",
             "llm.openai.apiKey": "sk-test",
         })
 
-        self.assertEqual(settings.llm_assist_mode, "all_pages")
+        self.assertEqual(settings.llm_assist_mode, "disabled")
 
-    def test_runtime_settings_keep_explicit_all_pages_review(self) -> None:
+    def test_runtime_settings_ignore_explicit_all_pages_review(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmReviewMode": "all_pages",
             "llm.openai.apiKey": "sk-test",
         })
 
-        self.assertEqual(settings.llm_review_mode, "all_pages")
+        self.assertEqual(settings.llm_review_mode, "disabled")
 
     def test_runtime_settings_apply_numeric_limits(self) -> None:
         settings = resolve_worker_runtime_settings({

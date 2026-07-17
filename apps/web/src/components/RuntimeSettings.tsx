@@ -214,7 +214,7 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "automation.safeModeReason", value: values.automationSafeModeReason?.trim() ?? "" });
       await updateRuntimeSetting({ key: "automation.maxHostLoad1m", value: values.automationMaxHostLoad1m });
       await updateRuntimeSetting({ key: "automation.minAvailableMemoryMb", value: values.automationMinAvailableMemoryMb });
-      await updateRuntimeSetting({ key: "llm.provider", value: values.provider });
+      await updateRuntimeSetting({ key: "llm.provider", value: "disabled" });
       await updateRuntimeSetting({ key: "llm.openai.model", value: values.openAiModel || "gpt-5.6" });
       await updateRuntimeSetting({ key: "llm.openai.pricing.currency", value: values.openAiCostCurrency || "usd" });
       await updateRuntimeSetting({
@@ -231,14 +231,7 @@ export function RuntimeSettings(): JSX.Element {
       });
       await updateRuntimeSetting({ key: "llm.monthlyBudgetEur", value: values.monthlyBudgetEur });
       await updateRuntimeSetting({ key: "llm.dailyBudgetEur", value: values.dailyBudgetEur });
-      if (values.openAiApiKey?.trim()) {
-        await updateRuntimeSetting({
-          key: "llm.openai.apiKey",
-          value: values.openAiApiKey.trim(),
-          sensitivity: "secret"
-        });
-      }
-      await updateRuntimeSetting({ key: "worker.llmAssistMode", value: values.llmAssistMode });
+      await updateRuntimeSetting({ key: "worker.llmAssistMode", value: "disabled" });
       await updateRuntimeSetting({ key: "worker.llmMaxPagesPerRun", value: values.llmMaxPagesPerRun });
       await updateRuntimeSetting({ key: "worker.llmMaxTasksPerRun", value: values.llmMaxTasksPerRun });
       await updateRuntimeSetting({
@@ -247,7 +240,7 @@ export function RuntimeSettings(): JSX.Element {
       });
       await updateRuntimeSetting({ key: "worker.llmRequestTimeoutSeconds", value: values.llmRequestTimeoutSeconds });
       await updateRuntimeSetting({ key: "worker.llmIncludeImages", value: values.llmIncludeImages });
-      await updateRuntimeSetting({ key: "worker.llmReviewMode", value: values.llmReviewMode });
+      await updateRuntimeSetting({ key: "worker.llmReviewMode", value: "disabled" });
       await updateRuntimeSetting({ key: "worker.llmReviewMaxPagesPerRun", value: values.llmReviewMaxPagesPerRun });
       await updateRuntimeSetting({ key: "worker.llmReviewIncludeImages", value: values.llmReviewIncludeImages });
       await updateRuntimeSetting({
@@ -281,11 +274,10 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "autoPatch.maxRunsPerDay", value: values.autoPatchMaxRunsPerDay });
       await updateRuntimeSetting({ key: "autoPatch.allowedRiskLevel", value: values.autoPatchAllowedRiskLevel });
       await updateRuntimeSetting({ key: "autoPatch.provider", value: values.autoPatchProvider });
-      await updateRuntimeSetting({ key: "autoPatch.model", value: values.autoPatchModel || values.openAiModel || "gpt-5.6" });
+      await updateRuntimeSetting({ key: "autoPatch.model", value: values.autoPatchModel || "codex-local" });
       await updateRuntimeSetting({ key: "autoPatch.baseBranch", value: values.autoPatchBaseBranch || "main" });
       await updateRuntimeSetting({ key: "autoPatch.pollIntervalSeconds", value: values.autoPatchPollIntervalSeconds });
       message.success("Settings saved");
-      form.setFieldValue("openAiApiKey", undefined);
       await load();
       await loadUsage();
     } catch (error) {
@@ -321,23 +313,13 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="automationMinAvailableMemoryMb" label="Min available MB" rules={[{ required: true }]}>
               <InputNumber min={0} step={128} className="full-width" />
             </Form.Item>
-            <Form.Item name="provider" label="Provider" rules={[{ required: true }]}>
-              <Select
-                options={[
-                  { label: "Disabled", value: "disabled" },
-                  { label: "OpenAI", value: "openai" },
-                  { label: "Gemini", value: "gemini" },
-                  { label: "Anthropic", value: "anthropic" }
-                ]}
-              />
+            <Form.Item label="Provider">
+              <Tag>Codex-local artifacts only</Tag>
             </Form.Item>
-            <Form.Item name="openAiModel" label="OpenAI model">
-              <Input />
+            <Form.Item name="openAiModel" label="Legacy usage model label">
+              <Input disabled />
             </Form.Item>
-            <Form.Item name="openAiApiKey" label="OpenAI API key">
-              <Input.Password placeholder={hasSecret(settings, "llm.openai.apiKey") ? "Configured" : ""} />
-            </Form.Item>
-            <Form.Item name="openAiCostCurrency" label="Cost currency" rules={[{ required: true }]}>
+            <Form.Item name="openAiCostCurrency" label="Usage currency" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
             <Form.Item name="openAiInputCostPerMillionTokens" label="Input / 1M tokens">
@@ -355,14 +337,8 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="dailyBudgetEur" label="Daily budget EUR" rules={[{ required: true }]}>
               <InputNumber min={0} step={0.5} className="full-width" />
             </Form.Item>
-            <Form.Item name="llmAssistMode" label="Worker assist" rules={[{ required: true }]}>
-              <Select
-                options={[
-                  { label: "Disabled", value: "disabled" },
-                  { label: "Selective", value: "selective" },
-                  { label: "All pages", value: "all_pages" }
-                ]}
-              />
+            <Form.Item label="Worker model calls">
+              <Tag>Disabled</Tag>
             </Form.Item>
             <Form.Item name="llmMaxPagesPerRun" label="Max pages" rules={[{ required: true }]}>
               <InputNumber min={0} max={500} className="full-width" />
@@ -370,7 +346,7 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="llmMaxTasksPerRun" label="Max tasks" rules={[{ required: true }]}>
               <InputNumber min={0} max={500} className="full-width" />
             </Form.Item>
-            <Form.Item name="llmMinDeterministicConfidence" label="Min confidence" rules={[{ required: true }]}>
+            <Form.Item name="llmMinDeterministicConfidence" label="Legacy parser score threshold" rules={[{ required: true }]}>
               <InputNumber min={0} max={1} step={0.01} className="full-width" />
             </Form.Item>
             <Form.Item name="llmRequestTimeoutSeconds" label="Timeout seconds" rules={[{ required: true }]}>
@@ -379,19 +355,13 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="llmIncludeImages" label="Include images" valuePropName="checked">
               <Switch />
             </Form.Item>
-            <Form.Item name="llmReviewMode" label="Runtime review" rules={[{ required: true }]}>
-              <Select
-                options={[
-                  { label: "Disabled", value: "disabled" },
-                  { label: "Selective", value: "selective" },
-                  { label: "All pages", value: "all_pages" }
-                ]}
-              />
+            <Form.Item label="Runtime model review">
+              <Tag>Disabled</Tag>
             </Form.Item>
             <Form.Item name="llmReviewMaxPagesPerRun" label="Review max pages" rules={[{ required: true }]}>
               <InputNumber min={0} max={500} className="full-width" />
             </Form.Item>
-            <Form.Item name="llmReviewMinCandidateConfidence" label="Review min confidence" rules={[{ required: true }]}>
+            <Form.Item name="llmReviewMinCandidateConfidence" label="Legacy review score threshold" rules={[{ required: true }]}>
               <InputNumber min={0} max={1} step={0.01} className="full-width" />
             </Form.Item>
             <Form.Item name="llmReviewMinFindingSeverity" label="Review severity" rules={[{ required: true }]}>
@@ -453,11 +423,11 @@ export function RuntimeSettings(): JSX.Element {
                 <Select
                   options={[
                     { label: "Disabled", value: "disabled" },
-                    { label: "OpenAI", value: "openai" }
+                    { label: "Codex local", value: "codex_local" }
                   ]}
                 />
               </Form.Item>
-              <Form.Item name="autoPatchModel" label="Patch model">
+              <Form.Item name="autoPatchModel" label="Patch model label">
                 <Input />
               </Form.Item>
               <Form.Item name="autoPatchBaseBranch" label="Base branch" rules={[{ required: true }]}>

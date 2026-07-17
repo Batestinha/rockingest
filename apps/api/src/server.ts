@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { closeDb } from "./db.js";
 import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
+import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
 import { registerLlmUsageRoutes } from "./routes/llmUsage.js";
@@ -31,6 +32,7 @@ app.get("/health", async () => ({ ok: true }));
 
 await registerDocumentRoutes(app);
 await registerCandidateRoutes(app);
+await registerCodexDecisionRoutes(app);
 await registerExtractionRoutes(app);
 await registerRuntimeReviewRoutes(app);
 await registerParserGapRoutes(app);

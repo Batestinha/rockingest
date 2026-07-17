@@ -8,6 +8,7 @@ import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
 import { PromotionBlockedError, promoteCandidate } from "../promotion/candidates.js";
+import { findOrCreateReviewer } from "../reviewers.js";
 import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const ReviewBodySchema = z.object({
@@ -131,61 +132,12 @@ function inferRepairTask(entityType: string): StructuredExtractionRequest["task"
   }
 }
 
-type QueryClient = {
-  query: (statement: string, values?: unknown[]) => Promise<{ rowCount: number | null; rows: Record<string, unknown>[] }>;
-};
-
 function requireRow(rows: Record<string, unknown>[]): Record<string, unknown> {
   const row = rows[0];
   if (!row) {
     throw new Error("Expected database row was not returned.");
   }
   return row;
-}
-
-async function findOrCreateReviewer(
-  client: QueryClient,
-  input: { reviewerName: string; reviewerEmail?: string }
-): Promise<Record<string, unknown>> {
-  if (input.reviewerEmail) {
-    const existing = await client.query(
-      `
-        SELECT id, display_name AS "displayName", email
-        FROM reviewers
-        WHERE lower(email) = lower($1)
-        ORDER BY created_at ASC
-        LIMIT 1
-      `,
-      [input.reviewerEmail]
-    );
-    if (existing.rowCount) {
-      return requireRow(existing.rows);
-    }
-  } else {
-    const existing = await client.query(
-      `
-        SELECT id, display_name AS "displayName", email
-        FROM reviewers
-        WHERE lower(display_name) = lower($1) AND email IS NULL
-        ORDER BY created_at ASC
-        LIMIT 1
-      `,
-      [input.reviewerName]
-    );
-    if (existing.rowCount) {
-      return requireRow(existing.rows);
-    }
-  }
-
-  const reviewer = await client.query(
-    `
-      INSERT INTO reviewers (display_name, email)
-      VALUES ($1, $2)
-      RETURNING id, display_name AS "displayName", email
-    `,
-    [input.reviewerName, input.reviewerEmail ?? null]
-  );
-  return requireRow(reviewer.rows);
 }
 
 export async function registerCandidateRoutes(app: FastifyInstance): Promise<void> {
@@ -195,7 +147,9 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       type: CandidateEntityTypeSchema.optional(),
       extractionSource: z.enum(["all", "deterministic", "llm_assisted", "unknown"]).default("all"),
       documentId: z.string().uuid().optional(),
-      limit: z.coerce.number().int().positive().max(200).default(50)
+      q: z.string().trim().max(200).optional(),
+      limit: z.coerce.number().int().positive().max(200).default(25),
+      offset: z.coerce.number().int().nonnegative().default(0)
     });
     const query = QuerySchema.parse(request.query);
 
@@ -217,8 +171,33 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       params.push(query.documentId);
       where.push(`c.source_document_id = $${params.length}`);
     }
+    if (query.q) {
+      params.push(`%${query.q}%`);
+      where.push(`(
+        c.id::text ILIKE $${params.length}
+        OR c.display_name ILIKE $${params.length}
+        OR c.entity_type::text ILIKE $${params.length}
+        OR c.review_state ILIKE $${params.length}
+        OR c.source_document_id::text ILIKE $${params.length}
+        OR d.original_filename ILIKE $${params.length}
+        OR COALESCE(c.normalized_payload->>'name', '') ILIKE $${params.length}
+        OR COALESCE(c.raw_payload->>'name', '') ILIKE $${params.length}
+      )`);
+    }
+    const countParams = [...params];
+    const countResult = await pool.query(
+      `
+        SELECT COUNT(*)::int AS total
+        FROM candidate_entities c
+        JOIN source_documents d ON d.id = c.source_document_id
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      `,
+      countParams
+    );
     params.push(query.limit);
     const limitParam = `$${params.length}`;
+    params.push(query.offset);
+    const offsetParam = `$${params.length}`;
 
     const result = await pool.query(
       `
@@ -227,11 +206,19 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
         ${candidateGroupBy()}
         ORDER BY c.created_at ASC
         LIMIT ${limitParam}
+        OFFSET ${offsetParam}
       `,
       params
     );
 
-    return { candidates: result.rows };
+    return {
+      candidates: result.rows,
+      pagination: {
+        limit: query.limit,
+        offset: query.offset,
+        total: Number(countResult.rows[0]?.total ?? 0)
+      }
+    };
   });
 
   app.get("/api/candidates/:id", async (request, reply) => {
@@ -257,6 +244,11 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     const ParamsSchema = z.object({ id: z.string().uuid() });
     const params = ParamsSchema.parse(request.params);
     const body = ReviewBodySchema.parse(request.body);
+    if (["approved", "edited", "merged"].includes(body.decision)) {
+      return reply.code(409).send({
+        error: "Direct candidate promotion is disabled. Parser output is an untrusted claim; import a Codex candidate proposal and approve it in Final Stamp."
+      });
+    }
     const editedPayload = body.editedPayload === undefined ? null : CandidatePayloadSchema.parse(body.editedPayload);
 
     const client = await pool.connect();

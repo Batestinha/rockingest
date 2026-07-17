@@ -4,14 +4,13 @@ import json
 import os
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
@@ -45,8 +44,9 @@ class AutoPatchConfig:
     repo_root: Path
     work_dir: Path
     run_once: bool
-    openai_api_key: str | None
     python_executable: str
+    codex_command: list[str]
+    codex_timeout_seconds: int
 
 
 @dataclass(frozen=True)
@@ -65,7 +65,7 @@ class AutoPatchRuntimeSettings:
     max_runs_per_day: int = 3
     allowed_risk_level: str = "low"
     provider: str = "disabled"
-    model: str = "gpt-5.6"
+    model: str = "codex-local"
     base_branch: str = "main"
     poll_interval_seconds: float = 10.0
 
@@ -109,13 +109,15 @@ def _default_python(repo_root: Path) -> str:
 def get_auto_patch_config() -> AutoPatchConfig:
     worker_config = WorkerConfig()
     repo_root = Path(os.environ.get("AUTO_PATCH_REPO_ROOT", Path.cwd())).resolve()
+    codex_command = shlex.split(os.environ.get("AUTO_PATCH_CODEX_COMMAND", "codex")) or ["codex"]
     return AutoPatchConfig(
         database_url=worker_config.database_url,
         repo_root=repo_root,
         work_dir=Path(os.environ.get("AUTO_PATCH_WORKDIR", "/tmp/climbing-auto-patch")).resolve(),
         run_once=_env_bool("AUTO_PATCH_RUN_ONCE"),
-        openai_api_key=os.environ.get("AUTO_PATCH_OPENAI_API_KEY"),
         python_executable=os.environ.get("AUTO_PATCH_PYTHON", _default_python(repo_root)),
+        codex_command=codex_command,
+        codex_timeout_seconds=max(60, int(os.environ.get("AUTO_PATCH_CODEX_TIMEOUT_SECONDS", "900"))),
     )
 
 
@@ -218,7 +220,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         "autoPatch.maxRunsPerDay": os.environ.get("AUTO_PATCH_MAX_RUNS_PER_DAY"),
         "autoPatch.allowedRiskLevel": os.environ.get("AUTO_PATCH_ALLOWED_RISK_LEVEL"),
         "autoPatch.provider": os.environ.get("AUTO_PATCH_PROVIDER"),
-        "autoPatch.model": os.environ.get("AUTO_PATCH_OPENAI_MODEL"),
+        "autoPatch.model": os.environ.get("AUTO_PATCH_OPENAI_MODEL") or os.environ.get("AUTO_PATCH_MODEL"),
         "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
         "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
         "automation.safeModeEnabled": os.environ.get("AUTOMATION_SAFE_MODE_ENABLED"),
@@ -236,7 +238,9 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
     if allowed_risk not in RISK_RANK:
         allowed_risk = "low"
     provider = _setting_str(values, "autoPatch.provider", "disabled")
-    if provider not in {"disabled", "openai"}:
+    if provider == "openai":
+        provider = "codex_local"
+    if provider not in {"disabled", "codex_local"}:
         provider = "disabled"
     return AutoPatchRuntimeSettings(
         automation_safe_mode_enabled=_setting_bool(values, "automation.safeModeEnabled", False),
@@ -253,7 +257,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         max_runs_per_day=_setting_int(values, "autoPatch.maxRunsPerDay", 3),
         allowed_risk_level=allowed_risk,
         provider=provider,
-        model=_setting_str(values, "autoPatch.model", "gpt-5.6"),
+        model=_setting_str(values, "autoPatch.model", "codex-local"),
         base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
     )
@@ -274,6 +278,7 @@ def run_command(
     cwd: Path,
     timeout_seconds: int = 300,
     env: dict[str, str] | None = None,
+    input_text: str | None = None,
 ) -> dict[str, Any]:
     started = time.time()
     completed = subprocess.run(
@@ -281,6 +286,7 @@ def run_command(
         cwd=cwd,
         env={**os.environ, **(env or {})},
         text=True,
+        input=input_text,
         capture_output=True,
         timeout=timeout_seconds,
         check=False,
@@ -628,29 +634,6 @@ def maybe_request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_s
         request_deployment(config, run, commit_sha=commit_sha, pr_url=pr_url)
     except Exception as error:
         update_run(config, run.id, errorMessage=f"Deployment request failed: {error}")
-
-
-def load_openai_settings(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> tuple[str | None, str]:
-    api_key = config.openai_api_key
-    model = settings.model
-    if api_key:
-        return api_key, model
-    with connect(config.database_url) as conn:
-        rows = conn.execute(
-            """
-            SELECT key, value_json
-            FROM runtime_settings
-            WHERE key IN ('llm.openai.apiKey', 'llm.openai.model')
-            """
-        ).fetchall()
-    values = {str(row["key"]): row["value_json"] for row in rows}
-    db_key = values.get("llm.openai.apiKey")
-    db_model = values.get("llm.openai.model")
-    if isinstance(db_key, str) and db_key.strip():
-        api_key = db_key.strip()
-    if isinstance(db_model, str) and db_model.strip():
-        model = db_model.strip()
-    return api_key, model
 
 
 def prepare_worktree(config: AutoPatchConfig, run: PatchRun) -> tuple[Path, str]:
@@ -1163,6 +1146,68 @@ def retryable_patch_synthesis_error(message: str) -> bool:
     return "did not return a unified git diff" in message
 
 
+def codex_output_path(config: AutoPatchConfig, run: PatchRun, artifact_name: str) -> Path:
+    config.work_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^a-z0-9_.-]+", "-", artifact_name.lower()).strip("-") or "output"
+    return config.work_dir / f"{run.id}-{safe_name}.txt"
+
+
+def codex_exec_args(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    worktree: Path,
+    output_path: Path,
+) -> list[str]:
+    args = [
+        *config.codex_command,
+        "exec",
+        "--sandbox",
+        "read-only",
+        "--ask-for-approval",
+        "never",
+        "--ephemeral",
+        "-C",
+        str(worktree),
+        "--output-last-message",
+        str(output_path),
+    ]
+    if settings.model:
+        args.extend(["-m", settings.model])
+    args.append("-")
+    return args
+
+
+def run_codex_exec(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    run: PatchRun,
+    worktree: Path,
+    prompt: str,
+    *,
+    artifact_name: str,
+) -> str:
+    output_path = codex_output_path(config, run, artifact_name)
+    output_path.unlink(missing_ok=True)
+    result = run_command(
+        codex_exec_args(config, settings, worktree, output_path),
+        cwd=worktree,
+        timeout_seconds=config.codex_timeout_seconds,
+        input_text=prompt,
+    )
+    if not result["ok"]:
+        raise RuntimeError(
+            "Codex-local patch synthesis failed: "
+            + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
+        )
+    if output_path.exists():
+        text = output_path.read_text(encoding="utf-8", errors="replace")
+    else:
+        text = str(result.get("stdout") or "")
+    if not text.strip():
+        raise RuntimeError("Codex-local patch synthesis returned an empty response.")
+    return text.strip()
+
+
 def extract_json_object_text(text: str) -> str:
     stripped = text.strip()
     if stripped.startswith("```"):
@@ -1201,63 +1246,26 @@ def synthesize_patch(
     *,
     prior_patch_failure: str | None = None,
 ) -> str:
-    if settings.provider != "openai":
-        raise RuntimeError(f"Unsupported autoPatch.provider={settings.provider!r}.")
-    api_key, model = load_openai_settings(config, settings)
-    if not api_key:
-        raise RuntimeError("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured.")
-
-    body = {
-        "model": model,
-        "input": [
-            {
-                "role": "developer",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": "You produce minimal unified diffs for deterministic parser fixes. Output only the diff.",
-                    }
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": build_patch_prompt(
-                            run,
-                            fixture_paths,
-                            worktree,
-                            baseline_report,
-                            prior_patch_failure=prior_patch_failure,
-                        ),
-                    }
-                ],
-            },
-        ],
-        "store": False,
-    }
-    request = Request(
-        "https://api.openai.com/v1/responses",
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    if settings.provider != "codex_local":
+        raise RuntimeError("Direct auto-patch model calls are disabled.")
+    prompt = build_patch_prompt(
+        run,
+        fixture_paths,
+        worktree,
+        baseline_report,
+        prior_patch_failure=prior_patch_failure,
     )
-    try:
-        with urlopen(request, timeout=180) as response:
-            parsed = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"OpenAI patch synthesis failed: {error.code} {error.reason}: {detail}") from error
-    except URLError as error:
-        raise RuntimeError(f"OpenAI patch synthesis unavailable: {error.reason}") from error
-
-    diff = normalize_patch_diff(extract_response_text(parsed))
+    response_text = run_codex_exec(
+        config,
+        settings,
+        run,
+        worktree,
+        prompt,
+        artifact_name="codex-diff",
+    )
+    diff = normalize_patch_diff(response_text)
     if not diff.startswith("diff --git "):
-        raise RuntimeError("Patch synthesis did not return a unified git diff.")
+        raise RuntimeError("Codex-local patch synthesis did not return a unified git diff.")
     return diff
 
 
@@ -1271,61 +1279,24 @@ def synthesize_file_replacements(
     *,
     prior_patch_failure: str,
 ) -> list[FileReplacement]:
-    if settings.provider != "openai":
-        raise RuntimeError(f"Unsupported autoPatch.provider={settings.provider!r}.")
-    api_key, model = load_openai_settings(config, settings)
-    if not api_key:
-        raise RuntimeError("AUTO_PATCH_PROVIDER=openai but no OpenAI API key is configured.")
-
-    body = {
-        "model": model,
-        "input": [
-            {
-                "role": "developer",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": "You produce strict JSON full-file replacements for minimal deterministic parser fixes.",
-                    }
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": build_file_replacement_prompt(
-                            run,
-                            fixture_paths,
-                            worktree,
-                            baseline_report,
-                            prior_patch_failure=prior_patch_failure,
-                        ),
-                    }
-                ],
-            },
-        ],
-        "store": False,
-    }
-    request = Request(
-        "https://api.openai.com/v1/responses",
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    if settings.provider != "codex_local":
+        raise RuntimeError("Direct auto-patch model calls are disabled.")
+    prompt = build_file_replacement_prompt(
+        run,
+        fixture_paths,
+        worktree,
+        baseline_report,
+        prior_patch_failure=prior_patch_failure,
     )
-    try:
-        with urlopen(request, timeout=180) as response:
-            parsed = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"OpenAI patch synthesis fallback failed: {error.code} {error.reason}: {detail}") from error
-    except URLError as error:
-        raise RuntimeError(f"OpenAI patch synthesis fallback unavailable: {error.reason}") from error
-
-    return parse_file_replacements(extract_response_text(parsed))
+    response_text = run_codex_exec(
+        config,
+        settings,
+        run,
+        worktree,
+        prompt,
+        artifact_name="codex-file-replacements",
+    )
+    return parse_file_replacements(response_text)
 
 
 def apply_patch_diff(worktree: Path, diff: str) -> None:
@@ -1422,6 +1393,36 @@ def synthesize_and_apply_patch(
     )
     apply_file_replacements(worktree, replacements)
     return "file replacements"
+
+
+def codex_patch_context(
+    run: PatchRun,
+    fixture_paths: list[Path],
+    worktree: Path,
+    baseline_report: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schemaVersion": "codex-parser-patch-context-v1",
+        "provider": "codex-local",
+        "instructions": (
+            "Use local Codex to produce a minimal parser patch. Change only low-risk allowed parser files, "
+            "bump the deterministic parser version when parser code changes, and run the generated fixtures "
+            "before importing or committing the patch."
+        ),
+        "run": {
+            "id": run.id,
+            "clusterId": run.cluster_id,
+            "component": run.component,
+            "gapKey": run.gap_key,
+            "summary": run.summary,
+            "riskLevel": run.risk_level,
+            "parserVersionBefore": run.parser_version_before,
+        },
+        "allowedPaths": sorted(LOW_RISK_ALLOWED_PATHS),
+        "fixturePaths": [str(path.relative_to(worktree)) if path.is_relative_to(worktree) else str(path) for path in fixture_paths],
+        "baselineReport": baseline_report,
+        "prompt": build_patch_prompt(run, fixture_paths, worktree, baseline_report),
+    }
 
 
 def commit_verified_changes(config: AutoPatchConfig, run: PatchRun, worktree: Path, files: list[str]) -> str:

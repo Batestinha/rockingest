@@ -1,0 +1,1033 @@
+import { CandidatePayloadSchema, type CandidatePayload } from "@climbing-guide/core";
+import { z } from "zod";
+import { PromotionBlockedError, promoteCandidate } from "./promotion/candidates.js";
+import { findOrCreateReviewer, type QueryClient } from "./reviewers.js";
+
+const CodexReviewDecisionSchema = z.enum(["approved", "edited", "rejected", "needs_more_context"]);
+const CodexRiskClassSchema = z.enum(["low", "medium", "high"]);
+
+export const CodexCandidateDecisionSchema = z.object({
+  candidateId: z.string().uuid(),
+  decision: CodexReviewDecisionSchema,
+  editedPayload: z.unknown().optional(),
+  rationale: z.string().min(1).max(4000),
+  checkedCitations: z.boolean().default(false),
+  riskClass: CodexRiskClassSchema.default("medium"),
+  requiresHuman: z.boolean().default(false),
+  confidence: z.number().min(0).max(1).optional()
+}).superRefine((decision, context) => {
+  if (decision.decision === "edited" && decision.editedPayload === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["editedPayload"],
+      message: "editedPayload is required for edited Codex decisions."
+    });
+  }
+});
+
+export const CodexCandidateDecisionImportSchema = z.object({
+  schemaVersion: z.literal("codex-candidate-decisions-v1").default("codex-candidate-decisions-v1"),
+  reviewerName: z.string().min(1).default("Codex autonomous reviewer"),
+  reviewerEmail: z.string().email().optional(),
+  decisions: z.array(CodexCandidateDecisionSchema).min(1).max(200)
+});
+
+export const CodexCandidateReviewContextQuerySchema = z.object({
+  state: z.enum(["pending", "needs_more_context", "all"]).default("pending"),
+  type: z.string().optional(),
+  documentId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().positive().max(200).default(50)
+});
+
+export type CodexCandidateDecision = z.infer<typeof CodexCandidateDecisionSchema>;
+export type CodexCandidateDecisionImport = z.infer<typeof CodexCandidateDecisionImportSchema>;
+type ReviewDecision = z.infer<typeof CodexReviewDecisionSchema>;
+
+export interface DbClient extends QueryClient {
+  release: () => void;
+}
+
+export interface DbPool {
+  connect: () => Promise<DbClient>;
+}
+
+export interface CandidateDecisionContext {
+  id: string;
+  sourceDocumentId: string;
+  sourcePageId: string | null;
+  entityType: string;
+  rawPayload: unknown;
+  sourceCitations: unknown[];
+  confidence: number | null;
+  reviewState: string;
+  pageWarnings: string[];
+}
+
+export interface CodexCandidateDecisionEvaluation {
+  allowed: boolean;
+  appliedDecision: ReviewDecision;
+  blockReasons: string[];
+}
+
+export interface CodexCandidateDecisionResult {
+  candidateId: string;
+  status: "proposed" | "applied" | "blocked" | "skipped" | "failed";
+  requestedDecision: ReviewDecision;
+  appliedDecision?: ReviewDecision;
+  proposalId?: string;
+  decisionId?: string;
+  promotion?: {
+    canonicalTable: string;
+    canonicalId: string;
+    promoted: boolean;
+  } | null;
+  blockReasons: string[];
+  error?: string;
+}
+
+export interface CodexCandidateDecisionImportResult {
+  schemaVersion: "codex-candidate-decisions-result-v1";
+  importedAt: string;
+  results: CodexCandidateDecisionResult[];
+}
+
+export const CodexCandidateProposalQuerySchema = z.object({
+  status: z.enum(["proposed", "applied", "refused", "blocked", "all"]).default("proposed"),
+  q: z.string().trim().max(200).optional(),
+  limit: z.coerce.number().int().positive().max(200).default(25),
+  offset: z.coerce.number().int().nonnegative().default(0)
+});
+
+export const CodexCandidateProposalFinalizeSchema = z.object({
+  action: z.enum(["approve", "refuse"]),
+  reviewerName: z.string().min(1).default("Local reviewer"),
+  reviewerEmail: z.string().email().optional(),
+  refusalAction: z.enum(["abort", "send_back_to_campaign"]).optional(),
+  refusalPrompt: z.string().max(4000).optional()
+}).superRefine((value, context) => {
+  if (value.action === "refuse" && !value.refusalAction) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["refusalAction"],
+      message: "refusalAction is required when refusing a Codex proposal."
+    });
+  }
+});
+
+export interface CodexCandidateReviewContextExport {
+  schemaVersion: "codex-candidate-review-contexts-v1";
+  generatedAt: string;
+  instructions: string;
+  safetyPolicy: {
+    autoPromotableEntityTypes: string[];
+    blockedEntityTypes: string[];
+    minCodexDecisionConfidence: number;
+    parserCandidateConfidence: "non_authoritative";
+  };
+  decisionSchema: {
+    schemaVersion: "codex-candidate-decisions-v1";
+    decisions: Array<{
+      candidateId: string;
+      decision: "approved | edited | rejected | needs_more_context";
+      editedPayload: "required only for edited";
+      rationale: string;
+      checkedCitations: boolean;
+      riskClass: "low | medium | high";
+      requiresHuman: boolean;
+      confidence: "0..1 optional";
+    }>;
+  };
+  candidates: Record<string, unknown>[];
+}
+
+const AUTO_PROMOTABLE_ENTITY_TYPES = new Set([
+  "area",
+  "crag",
+  "sector",
+  "wall",
+  "sport_route",
+  "boulder_problem",
+  "multipitch_route",
+  "pitch",
+  "approach",
+  "parking"
+]);
+const BLOCKED_ENTITY_TYPES = new Set(["access_note", "hazard_note", "topo_image"]);
+const MIN_CODEX_DECISION_CONFIDENCE = 0.75;
+
+export async function exportCodexCandidateReviewContexts(
+  client: QueryClient,
+  input: unknown = {}
+): Promise<CodexCandidateReviewContextExport> {
+  const query = CodexCandidateReviewContextQuerySchema.parse(input);
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (query.state !== "all") {
+    params.push(query.state);
+    where.push(`c.review_state = $${params.length}`);
+  }
+  if (query.type) {
+    params.push(query.type);
+    where.push(`c.entity_type = $${params.length}`);
+  }
+  if (query.documentId) {
+    params.push(query.documentId);
+    where.push(`c.source_document_id = $${params.length}`);
+  }
+  params.push(query.limit);
+  const limitParam = `$${params.length}`;
+
+  const result = await client.query(
+    `
+      SELECT
+        c.id,
+        c.ingestion_run_id AS "ingestionRunId",
+        c.source_document_id AS "sourceDocumentId",
+        c.source_page_id AS "sourcePageId",
+        c.entity_type AS "entityType",
+        c.display_name AS "displayName",
+        c.raw_payload AS "rawPayload",
+        c.normalized_payload AS "normalizedPayload",
+        c.source_citations AS "sourceCitations",
+        c.confidence::float AS confidence,
+        c.review_state AS "reviewState",
+        c.created_at AS "createdAt",
+        json_build_object(
+          'id', d.id,
+          'originalFilename', d.original_filename,
+          'mediaType', d.media_type,
+          'status', d.status
+        ) AS "sourceDocument",
+        CASE WHEN p.id IS NULL THEN NULL ELSE json_build_object(
+          'id', p.id,
+          'pageNumber', p.page_number,
+          'imageStoragePath', p.image_storage_path,
+          'textContent', left(COALESCE(p.text_content, ''), 20000),
+          'artifact', p.artifact,
+          'warnings', COALESCE(p.artifact->'warnings', '[]'::jsonb),
+          'renderedTables', COALESCE((
+            SELECT json_agg(
+              json_build_object(
+                'id', rpt.id,
+                'renderedTableKey', rpt.rendered_table_key,
+                'extractorName', rpt.extractor_name,
+                'extractorVersion', rpt.extractor_version,
+                'orientationDegrees', rpt.orientation_degrees,
+                'tableIndex', rpt.table_index,
+                'boundingBox', rpt.bbox_json,
+                'rows', rpt.rows_json,
+                'warnings', rpt.warnings,
+                'confidence', rpt.confidence::float
+              )
+              ORDER BY rpt.table_index ASC
+            )
+            FROM rendered_page_tables rpt
+            WHERE rpt.source_page_id = p.id
+              AND rpt.ingestion_run_id = c.ingestion_run_id
+          ), '[]'::json)
+        ) END AS "sourcePage"
+      FROM candidate_entities c
+      JOIN source_documents d ON d.id = c.source_document_id
+      LEFT JOIN source_pages p ON p.id = c.source_page_id
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY c.created_at ASC
+      LIMIT ${limitParam}
+    `,
+    params
+  );
+
+  return {
+    schemaVersion: "codex-candidate-review-contexts-v1",
+    generatedAt: new Date().toISOString(),
+    instructions: [
+      "Review each candidate and return JSON with schemaVersion codex-candidate-decisions-v1.",
+      "Treat parser output as untrusted claims, not truth. Parser confidence values are non-authoritative heuristic scores.",
+      "Verify every promoted field against source page text, images, citations, and rendered table evidence.",
+      "Use approved only when the parser payload already exactly matches the source evidence.",
+      "Use edited with editedPayload when Codex can produce the corrected final candidate from the source evidence.",
+      "Use needs_more_context for access notes, hazard notes, topo images, safety-sensitive text, missing citations, source warnings, corrupted extraction, unreadable tables, or ambiguity.",
+      "Use rejected for clear false positives."
+    ].join(" "),
+    safetyPolicy: {
+      autoPromotableEntityTypes: [...AUTO_PROMOTABLE_ENTITY_TYPES].sort(),
+      blockedEntityTypes: [...BLOCKED_ENTITY_TYPES].sort(),
+      minCodexDecisionConfidence: MIN_CODEX_DECISION_CONFIDENCE,
+      parserCandidateConfidence: "non_authoritative"
+    },
+    decisionSchema: {
+      schemaVersion: "codex-candidate-decisions-v1",
+      decisions: [
+        {
+          candidateId: "candidate uuid",
+          decision: "approved | edited | rejected | needs_more_context",
+          editedPayload: "required only for edited",
+          rationale: "short source-grounded reason",
+          checkedCitations: true,
+          riskClass: "low | medium | high",
+          requiresHuman: false,
+          confidence: "0..1 optional"
+        }
+      ]
+    },
+    candidates: result.rows
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function citationHasEvidence(value: unknown): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    (typeof value.sourcePageId === "string" && value.sourcePageId.length > 0)
+    || (typeof value.pageNumber === "number" && Number.isFinite(value.pageNumber))
+    || (typeof value.sourceText === "string" && value.sourceText.trim().length > 0)
+  );
+}
+
+function payloadHasCitation(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(payloadHasCitation);
+  }
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (citationHasEvidence(value.citation)) {
+    return true;
+  }
+  return Object.entries(value).some(([key, child]) => key !== "citation" && payloadHasCitation(child));
+}
+
+function candidateHasEvidence(candidate: CandidateDecisionContext, payload: CandidatePayload): boolean {
+  return (
+    candidate.sourcePageId !== null
+    && (
+      candidate.sourceCitations.some(citationHasEvidence)
+      || payloadHasCitation(payload)
+    )
+  );
+}
+
+function normalizedWarnings(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function decisionNotes(input: {
+  decision: CodexCandidateDecision;
+  appliedDecision: ReviewDecision;
+  blockReasons: string[];
+}): string {
+  const lines = [
+    "Codex autonomous candidate decision.",
+    `Requested decision: ${input.decision.decision}`,
+    `Applied decision: ${input.appliedDecision}`,
+    `Risk class: ${input.decision.riskClass}`,
+    `Checked citations: ${input.decision.checkedCitations ? "yes" : "no"}`,
+    input.decision.confidence === undefined ? null : `Codex confidence: ${input.decision.confidence}`,
+    `Rationale: ${input.decision.rationale}`
+  ].filter((line): line is string => line !== null);
+
+  if (input.blockReasons.length) {
+    lines.push(`Automation block reasons: ${input.blockReasons.join("; ")}`);
+  }
+
+  return lines.join("\n");
+}
+
+export function evaluateCodexCandidateDecision(input: {
+  candidate: CandidateDecisionContext;
+  decision: CodexCandidateDecision;
+  payload?: CandidatePayload;
+}): CodexCandidateDecisionEvaluation {
+  const blockReasons: string[] = [];
+  const requested = input.decision.decision;
+
+  if (requested === "rejected" || requested === "needs_more_context") {
+    return { allowed: true, appliedDecision: requested, blockReasons };
+  }
+
+  const payload = input.payload;
+  if (!payload) {
+    blockReasons.push("Approved or edited Codex decisions require a schema-valid candidate payload.");
+  }
+
+  const payloadEntityType = payload?.entityType ?? input.candidate.entityType;
+  if (input.candidate.entityType !== payloadEntityType) {
+    blockReasons.push("Entity type changes require manual review.");
+  }
+  if (BLOCKED_ENTITY_TYPES.has(input.candidate.entityType) || BLOCKED_ENTITY_TYPES.has(payloadEntityType)) {
+    blockReasons.push("Safety-sensitive notes and topo images are not auto-promoted by Codex.");
+  }
+  if (!AUTO_PROMOTABLE_ENTITY_TYPES.has(payloadEntityType)) {
+    blockReasons.push(`Entity type ${payloadEntityType} is not in the Codex auto-promotion allowlist.`);
+  }
+  if (input.decision.requiresHuman) {
+    blockReasons.push("Codex marked this decision as requiring human review.");
+  }
+  if (input.decision.riskClass !== "low") {
+    blockReasons.push("Only low-risk Codex decisions can auto-promote candidates.");
+  }
+  if (!input.decision.checkedCitations) {
+    blockReasons.push("Codex did not assert that citations were checked.");
+  }
+  if (input.decision.confidence !== undefined && input.decision.confidence < MIN_CODEX_DECISION_CONFIDENCE) {
+    blockReasons.push(`Codex decision confidence is below ${MIN_CODEX_DECISION_CONFIDENCE}.`);
+  }
+  if (payload && !candidateHasEvidence(input.candidate, payload)) {
+    blockReasons.push("Candidate lacks page-level citation evidence.");
+  }
+  if (input.candidate.pageWarnings.length) {
+    blockReasons.push("Source page has extraction warnings.");
+  }
+
+  return {
+    allowed: blockReasons.length === 0,
+    appliedDecision: blockReasons.length === 0 ? requested : "needs_more_context",
+    blockReasons
+  };
+}
+
+async function loadCandidateForDecision(client: QueryClient, candidateId: string): Promise<CandidateDecisionContext | null> {
+  const result = await client.query(
+    `
+      SELECT
+        c.id,
+        c.source_document_id AS "sourceDocumentId",
+        c.source_page_id AS "sourcePageId",
+        c.entity_type AS "entityType",
+        c.raw_payload AS "rawPayload",
+        c.source_citations AS "sourceCitations",
+        c.confidence::float AS confidence,
+        c.review_state AS "reviewState",
+        COALESCE(p.artifact->'warnings', '[]'::jsonb) AS "pageWarnings"
+      FROM candidate_entities c
+      LEFT JOIN source_pages p ON p.id = c.source_page_id
+      WHERE c.id = $1
+      FOR UPDATE OF c
+    `,
+    [candidateId]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    return null;
+  }
+
+  return {
+    id: row.id as string,
+    sourceDocumentId: row.sourceDocumentId as string,
+    sourcePageId: (row.sourcePageId as string | null) ?? null,
+    entityType: row.entityType as string,
+    rawPayload: row.rawPayload,
+    sourceCitations: Array.isArray(row.sourceCitations) ? row.sourceCitations : [],
+    confidence: typeof row.confidence === "number" ? row.confidence : null,
+    reviewState: typeof row.reviewState === "string" ? row.reviewState : "unknown",
+    pageWarnings: normalizedWarnings(row.pageWarnings)
+  };
+}
+
+async function recordCodexDecision(input: {
+  client: QueryClient;
+  reviewerId: string;
+  candidate: CandidateDecisionContext;
+  decision: CodexCandidateDecision;
+  appliedDecision: ReviewDecision;
+  editedPayload: CandidatePayload | null;
+  promotion: { canonicalTable: string; canonicalId: string } | null;
+  blockReasons: string[];
+}): Promise<string> {
+  const result = await input.client.query(
+    `
+      INSERT INTO review_decisions (
+        candidate_entity_id,
+        reviewer_id,
+        decision,
+        edited_payload,
+        canonical_table,
+        canonical_id,
+        notes
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      RETURNING id
+    `,
+    [
+      input.candidate.id,
+      input.reviewerId,
+      input.appliedDecision,
+      input.editedPayload,
+      input.promotion?.canonicalTable ?? null,
+      input.promotion?.canonicalId ?? null,
+      decisionNotes({
+        decision: input.decision,
+        appliedDecision: input.appliedDecision,
+        blockReasons: input.blockReasons
+      })
+    ]
+  );
+  const decisionId = result.rows[0]?.id;
+  if (typeof decisionId !== "string") {
+    throw new Error("Codex decision insert did not return an id.");
+  }
+
+  await input.client.query(
+    `
+      UPDATE candidate_entities
+      SET review_state = $2, updated_at = now()
+      WHERE id = $1
+    `,
+    [input.candidate.id, input.appliedDecision]
+  );
+
+  return decisionId;
+}
+
+export async function applyCodexCandidateDecisionInTransaction(input: {
+  client: QueryClient;
+  decision: CodexCandidateDecision;
+  reviewerName: string;
+  reviewerEmail?: string;
+  allowedReviewStates?: string[];
+}): Promise<CodexCandidateDecisionResult> {
+  const candidate = await loadCandidateForDecision(input.client, input.decision.candidateId);
+  if (!candidate) {
+    return {
+      candidateId: input.decision.candidateId,
+      status: "failed",
+      requestedDecision: input.decision.decision,
+      blockReasons: [],
+      error: "Candidate not found."
+    };
+  }
+
+  const allowedReviewStates = input.allowedReviewStates ?? ["pending"];
+  if (!allowedReviewStates.includes(candidate.reviewState)) {
+    return {
+      candidateId: candidate.id,
+      status: "skipped",
+      requestedDecision: input.decision.decision,
+      blockReasons: [`Candidate review_state is ${candidate.reviewState}, not ${allowedReviewStates.join(" or ")}.`]
+    };
+  }
+
+  const payload = input.decision.decision === "edited"
+    ? CandidatePayloadSchema.parse(input.decision.editedPayload)
+    : input.decision.decision === "approved"
+    ? CandidatePayloadSchema.parse(candidate.rawPayload)
+    : undefined;
+  const evaluation = evaluateCodexCandidateDecision({
+    candidate,
+    decision: input.decision,
+    ...(payload ? { payload } : {})
+  });
+  const reviewer = await findOrCreateReviewer(input.client, {
+    reviewerName: input.reviewerName,
+    ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {})
+  });
+  const reviewerId = reviewer.id as string;
+  let promotion: { canonicalTable: string; canonicalId: string; promoted: boolean } | null = null;
+  let appliedDecision = evaluation.appliedDecision;
+  const blockReasons = [...evaluation.blockReasons];
+
+  if (appliedDecision === "approved" || appliedDecision === "edited") {
+    await input.client.query("SAVEPOINT codex_candidate_promotion");
+    try {
+      promotion = await promoteCandidate(input.client, {
+        id: candidate.id,
+        sourceDocumentId: candidate.sourceDocumentId,
+        sourcePageId: candidate.sourcePageId,
+        entityType: candidate.entityType,
+        payload: payload as CandidatePayload,
+        sourceCitations: candidate.sourceCitations
+      });
+      await input.client.query("RELEASE SAVEPOINT codex_candidate_promotion");
+    } catch (error) {
+      await input.client.query("ROLLBACK TO SAVEPOINT codex_candidate_promotion");
+      await input.client.query("RELEASE SAVEPOINT codex_candidate_promotion");
+      if (!(error instanceof PromotionBlockedError)) {
+        throw error;
+      }
+      appliedDecision = "needs_more_context";
+      promotion = null;
+      blockReasons.push(error.message);
+    }
+  }
+
+  const decisionId = await recordCodexDecision({
+    client: input.client,
+    reviewerId,
+    candidate,
+    decision: input.decision,
+    appliedDecision,
+    editedPayload: appliedDecision === "edited" ? payload as CandidatePayload : null,
+    promotion,
+    blockReasons
+  });
+
+  return {
+    candidateId: candidate.id,
+    status: blockReasons.length ? "blocked" : "applied",
+    requestedDecision: input.decision.decision,
+    appliedDecision,
+    decisionId,
+    promotion,
+    blockReasons
+  };
+}
+
+async function insertCodexCandidateProposal(input: {
+  client: QueryClient;
+  candidate: CandidateDecisionContext;
+  decision: CodexCandidateDecision;
+  appliedDecision: ReviewDecision;
+  editedPayload: CandidatePayload | null;
+  status: "proposed" | "blocked";
+  reviewerName: string;
+  reviewerEmail?: string;
+  blockReasons: string[];
+}): Promise<string> {
+  const result = await input.client.query(
+    `
+      INSERT INTO codex_candidate_decision_proposals (
+        candidate_entity_id,
+        status,
+        requested_decision,
+        applied_decision,
+        proposed_decision_json,
+        edited_payload,
+        rationale,
+        checked_citations,
+        risk_class,
+        requires_human,
+        confidence,
+        safety_report_json,
+        reviewer_name,
+        reviewer_email
+      )
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12::jsonb, $13, $14)
+      RETURNING id::text
+    `,
+    [
+      input.candidate.id,
+      input.status,
+      input.decision.decision,
+      input.appliedDecision,
+      JSON.stringify(input.decision),
+      input.editedPayload ? JSON.stringify(input.editedPayload) : null,
+      input.decision.rationale,
+      input.decision.checkedCitations,
+      input.decision.riskClass,
+      input.decision.requiresHuman,
+      input.decision.confidence ?? null,
+      JSON.stringify({ blockReasons: input.blockReasons }),
+      input.reviewerName,
+      input.reviewerEmail ?? null
+    ]
+  );
+  const proposalId = result.rows[0]?.id;
+  if (typeof proposalId !== "string") {
+    throw new Error("Codex candidate proposal insert did not return an id.");
+  }
+  return proposalId;
+}
+
+export async function stageCodexCandidateDecisionInTransaction(input: {
+  client: QueryClient;
+  decision: CodexCandidateDecision;
+  reviewerName: string;
+  reviewerEmail?: string;
+}): Promise<CodexCandidateDecisionResult> {
+  const candidate = await loadCandidateForDecision(input.client, input.decision.candidateId);
+  if (!candidate) {
+    return {
+      candidateId: input.decision.candidateId,
+      status: "failed",
+      requestedDecision: input.decision.decision,
+      blockReasons: [],
+      error: "Candidate not found."
+    };
+  }
+
+  if (!["pending", "needs_more_context"].includes(candidate.reviewState)) {
+    return {
+      candidateId: candidate.id,
+      status: "skipped",
+      requestedDecision: input.decision.decision,
+      blockReasons: [`Candidate review_state is ${candidate.reviewState}, not pending or needs_more_context.`]
+    };
+  }
+
+  const payload = input.decision.decision === "edited"
+    ? CandidatePayloadSchema.parse(input.decision.editedPayload)
+    : input.decision.decision === "approved"
+    ? CandidatePayloadSchema.parse(candidate.rawPayload)
+    : undefined;
+  const evaluation = evaluateCodexCandidateDecision({
+    candidate,
+    decision: input.decision,
+    ...(payload ? { payload } : {})
+  });
+  const proposalStatus = evaluation.allowed ? "proposed" : "blocked";
+  const proposalId = await insertCodexCandidateProposal({
+    client: input.client,
+    candidate,
+    decision: input.decision,
+    appliedDecision: evaluation.appliedDecision,
+    editedPayload: payload ?? null,
+    status: proposalStatus,
+    reviewerName: input.reviewerName,
+    ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
+    blockReasons: evaluation.blockReasons
+  });
+
+  await input.client.query(
+    `
+      UPDATE candidate_entities
+      SET review_state = $2, updated_at = now()
+      WHERE id = $1
+    `,
+    [candidate.id, proposalStatus === "proposed" ? "codex_proposed" : "needs_more_context"]
+  );
+
+  return {
+    candidateId: candidate.id,
+    status: proposalStatus,
+    requestedDecision: input.decision.decision,
+    appliedDecision: evaluation.appliedDecision,
+    proposalId,
+    promotion: null,
+    blockReasons: evaluation.blockReasons
+  };
+}
+
+export async function applyCodexCandidateDecisionImport(
+  db: DbPool,
+  input: unknown
+): Promise<CodexCandidateDecisionImportResult> {
+  const parsed = CodexCandidateDecisionImportSchema.parse(input);
+  const results: CodexCandidateDecisionResult[] = [];
+
+  for (const decision of parsed.decisions) {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await stageCodexCandidateDecisionInTransaction({
+        client,
+        decision,
+        reviewerName: parsed.reviewerName,
+        ...(parsed.reviewerEmail ? { reviewerEmail: parsed.reviewerEmail } : {})
+      });
+      await client.query("COMMIT");
+      results.push(result);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      results.push({
+        candidateId: decision.candidateId,
+        status: "failed",
+        requestedDecision: decision.decision,
+        blockReasons: [],
+        error: error instanceof Error ? error.message : "Unknown Codex decision import error."
+      });
+    } finally {
+      client.release();
+    }
+  }
+
+  return {
+    schemaVersion: "codex-candidate-decisions-result-v1",
+    importedAt: new Date().toISOString(),
+    results
+  };
+}
+
+export async function listCodexCandidateDecisionProposals(
+  client: QueryClient,
+  input: unknown = {}
+): Promise<Record<string, unknown>> {
+  const query = CodexCandidateProposalQuerySchema.parse(input);
+  const params: unknown[] = [];
+  const where: string[] = [];
+  if (query.status !== "all") {
+    params.push(query.status);
+    where.push(`p.status = $${params.length}`);
+  }
+  if (query.q) {
+    params.push(`%${query.q}%`);
+    where.push(`(
+      p.rationale ILIKE $${params.length}
+      OR p.candidate_entity_id::text ILIKE $${params.length}
+      OR c.display_name ILIKE $${params.length}
+      OR c.entity_type::text ILIKE $${params.length}
+      OR d.original_filename ILIKE $${params.length}
+    )`);
+  }
+  const countParams = [...params];
+  const countResult = await client.query(
+    `
+      SELECT COUNT(*)::int AS total
+      FROM codex_candidate_decision_proposals p
+      JOIN candidate_entities c ON c.id = p.candidate_entity_id
+      JOIN source_documents d ON d.id = c.source_document_id
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    `,
+    countParams
+  );
+  params.push(query.limit);
+  const limitParam = `$${params.length}`;
+  params.push(query.offset);
+  const offsetParam = `$${params.length}`;
+
+  const result = await client.query(
+    `
+      SELECT
+        p.id::text,
+        p.candidate_entity_id::text AS "candidateId",
+        p.status,
+        p.requested_decision AS "requestedDecision",
+        p.applied_decision AS "appliedDecision",
+        p.proposed_decision_json AS "proposedDecision",
+        p.edited_payload AS "editedPayload",
+        p.rationale,
+        p.checked_citations AS "checkedCitations",
+        p.risk_class AS "riskClass",
+        p.requires_human AS "requiresHuman",
+        p.confidence::float,
+        p.safety_report_json AS "safetyReport",
+        p.reviewer_name AS "reviewerName",
+        p.reviewer_email AS "reviewerEmail",
+        p.refusal_action AS "refusalAction",
+        p.refusal_prompt AS "refusalPrompt",
+        p.created_at AS "createdAt",
+        p.finalized_at AS "finalizedAt",
+        json_build_object(
+          'id', c.id,
+          'sourceDocumentId', c.source_document_id,
+          'sourcePageId', c.source_page_id,
+          'entityType', c.entity_type,
+          'displayName', c.display_name,
+          'rawPayload', c.raw_payload,
+          'normalizedPayload', c.normalized_payload,
+          'sourceCitations', c.source_citations,
+          'confidence', c.confidence::float,
+          'reviewState', c.review_state,
+          'sourceDocument', json_build_object(
+            'id', d.id,
+            'originalFilename', d.original_filename,
+            'mediaType', d.media_type,
+            'status', d.status
+          ),
+          'sourcePage', CASE WHEN sp.id IS NULL THEN NULL ELSE json_build_object(
+            'id', sp.id,
+            'pageNumber', sp.page_number,
+            'imageUrl', CASE WHEN sp.image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || sp.id || '/image' END,
+            'textPreview', left(COALESCE(sp.text_content, ''), 2000),
+            'artifact', sp.artifact
+          ) END
+        ) AS candidate
+      FROM codex_candidate_decision_proposals p
+      JOIN candidate_entities c ON c.id = p.candidate_entity_id
+      JOIN source_documents d ON d.id = c.source_document_id
+      LEFT JOIN source_pages sp ON sp.id = c.source_page_id
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY p.created_at ASC
+      LIMIT ${limitParam}
+      OFFSET ${offsetParam}
+    `,
+    params
+  );
+
+  return {
+    proposals: result.rows,
+    pagination: {
+      limit: query.limit,
+      offset: query.offset,
+      total: Number(countResult.rows[0]?.total ?? 0)
+    }
+  };
+}
+
+async function loadCodexCandidateProposalForUpdate(client: QueryClient, proposalId: string): Promise<{
+  id: string;
+  candidateId: string;
+  status: string;
+  proposedDecision: unknown;
+  reviewerName: string;
+  reviewerEmail: string | null;
+} | null> {
+  const result = await client.query(
+    `
+      SELECT
+        id::text,
+        candidate_entity_id::text AS "candidateId",
+        status,
+        proposed_decision_json AS "proposedDecision",
+        reviewer_name AS "reviewerName",
+        reviewer_email AS "reviewerEmail"
+      FROM codex_candidate_decision_proposals
+      WHERE id = $1
+      FOR UPDATE
+    `,
+    [proposalId]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    id: row.id as string,
+    candidateId: row.candidateId as string,
+    status: row.status as string,
+    proposedDecision: row.proposedDecision,
+    reviewerName: row.reviewerName as string,
+    reviewerEmail: (row.reviewerEmail as string | null) ?? null
+  };
+}
+
+function refusalNotes(input: {
+  action: "abort" | "send_back_to_campaign";
+  prompt?: string;
+}): string {
+  return [
+    "Codex candidate proposal refused during final stamp.",
+    `Refusal action: ${input.action}`,
+    input.prompt?.trim() ? `Campaign prompt: ${input.prompt.trim()}` : null
+  ].filter((line): line is string => line !== null).join("\n");
+}
+
+export async function finalizeCodexCandidateDecisionProposalInTransaction(input: {
+  client: QueryClient;
+  proposalId: string;
+  body: unknown;
+}): Promise<Record<string, unknown>> {
+  const body = CodexCandidateProposalFinalizeSchema.parse(input.body);
+  const proposal = await loadCodexCandidateProposalForUpdate(input.client, input.proposalId);
+  if (!proposal) {
+    throw new Error("Codex candidate proposal not found.");
+  }
+  if (proposal.status !== "proposed") {
+    throw new Error(`Codex candidate proposal is ${proposal.status}, not proposed.`);
+  }
+
+  const reviewer = await findOrCreateReviewer(input.client, {
+    reviewerName: body.reviewerName,
+    ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
+  });
+  const reviewerId = reviewer.id as string;
+
+  if (body.action === "approve") {
+    const decision = CodexCandidateDecisionSchema.parse(proposal.proposedDecision);
+    const result = await applyCodexCandidateDecisionInTransaction({
+      client: input.client,
+      decision,
+      reviewerName: body.reviewerName,
+      ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {}),
+      allowedReviewStates: ["pending", "needs_more_context", "codex_proposed"]
+    });
+    if (result.status !== "applied" && result.status !== "blocked") {
+      throw new Error(result.error ?? (result.blockReasons.join("; ") || "Codex proposal could not be applied."));
+    }
+    await input.client.query(
+      `
+        UPDATE codex_candidate_decision_proposals
+        SET status = $2,
+            final_reviewer_id = $3,
+            final_decision_id = $4,
+            safety_report_json = safety_report_json || $5::jsonb,
+            finalized_at = now()
+        WHERE id = $1
+      `,
+      [
+        input.proposalId,
+        result.status === "applied" ? "applied" : "blocked",
+        reviewerId,
+        result.decisionId ?? null,
+        JSON.stringify({ finalizerBlockReasons: result.blockReasons })
+      ]
+    );
+    return { proposalId: input.proposalId, action: "approve", result };
+  }
+
+  const refusalAction = body.refusalAction ?? "send_back_to_campaign";
+  const appliedDecision: ReviewDecision = refusalAction === "abort" ? "rejected" : "needs_more_context";
+  const decision = await input.client.query(
+    `
+      INSERT INTO review_decisions (
+        candidate_entity_id,
+        reviewer_id,
+        decision,
+        notes
+      )
+      VALUES ($1, $2, $3, $4)
+      RETURNING id::text
+    `,
+    [
+      proposal.candidateId,
+      reviewerId,
+      appliedDecision,
+      refusalNotes({
+        action: refusalAction,
+        ...(body.refusalPrompt ? { prompt: body.refusalPrompt } : {})
+      })
+    ]
+  );
+  const decisionId = decision.rows[0]?.id as string | undefined;
+  await input.client.query(
+    `
+      UPDATE candidate_entities
+      SET review_state = $2, updated_at = now()
+      WHERE id = $1
+    `,
+    [proposal.candidateId, appliedDecision]
+  );
+  await input.client.query(
+    `
+      UPDATE codex_candidate_decision_proposals
+      SET status = 'refused',
+          final_reviewer_id = $2,
+          final_decision_id = $3,
+          refusal_action = $4,
+          refusal_prompt = $5,
+          finalized_at = now()
+      WHERE id = $1
+    `,
+    [
+      input.proposalId,
+      reviewerId,
+      decisionId ?? null,
+      refusalAction,
+      body.refusalPrompt?.trim() || null
+    ]
+  );
+
+  return {
+    proposalId: input.proposalId,
+    action: "refuse",
+    refusalAction,
+    decisionId,
+    appliedDecision
+  };
+}
+
+export async function finalizeCodexCandidateDecisionProposal(
+  db: DbPool,
+  proposalId: string,
+  body: unknown
+): Promise<Record<string, unknown>> {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await finalizeCodexCandidateDecisionProposalInTransaction({ client, proposalId, body });
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}

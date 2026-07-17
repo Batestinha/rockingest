@@ -12,6 +12,12 @@ export function apiUrl(path: string): string {
   return `${API_BASE_URL}${path}`;
 }
 
+export interface PaginationMeta {
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 export interface SourceDocument {
   id: string;
   originalFilename: string;
@@ -19,6 +25,9 @@ export interface SourceDocument {
   sha256: string;
   sourceRights: string;
   status: string;
+  metadata?: Record<string, unknown>;
+  originalAvailable: boolean;
+  originalDeletedAt?: string | null;
   pageCount: number;
   candidateCount: number;
   createdAt: string;
@@ -82,6 +91,16 @@ export interface SourcePage {
   createdAt: string;
 }
 
+export interface PaginatedSourceDocuments {
+  documents: SourceDocument[];
+  pagination: PaginationMeta;
+}
+
+export interface PaginatedSourcePages {
+  pages: SourcePage[];
+  pagination: PaginationMeta;
+}
+
 export interface CandidateEntity {
   id: string;
   sourceDocumentId: string;
@@ -121,6 +140,34 @@ export interface CandidateEntity {
       email?: string | null;
     } | null;
   }>;
+}
+
+export interface CodexCandidateDecisionProposal {
+  id: string;
+  candidateId: string;
+  status: string;
+  requestedDecision: string;
+  appliedDecision: string;
+  proposedDecision: unknown;
+  editedPayload?: unknown;
+  rationale: string;
+  checkedCitations: boolean;
+  riskClass: string;
+  requiresHuman: boolean;
+  confidence?: number | null;
+  safetyReport: unknown;
+  reviewerName: string;
+  reviewerEmail?: string | null;
+  refusalAction?: string | null;
+  refusalPrompt?: string | null;
+  createdAt: string;
+  finalizedAt?: string | null;
+  candidate: CandidateEntity;
+}
+
+export interface PaginatedCodexCandidateDecisionProposals {
+  proposals: CodexCandidateDecisionProposal[];
+  pagination: PaginationMeta;
 }
 
 export interface StructuredExtractionResult {
@@ -457,19 +504,118 @@ export interface AutoPatchMetrics {
   byRisk: Array<{ riskLevel: string; count: number }>;
 }
 
+export interface CodexImportSummary {
+  schemaVersion: string;
+  importedAt: string;
+  results: Array<{
+    candidateId?: string;
+    campaignId?: string;
+    status: string;
+    requestedDecision?: string;
+    appliedDecision?: string;
+    decisionId?: string;
+    proposalId?: string;
+    blockReasons?: string[];
+    error?: string;
+  }>;
+}
+
 export interface ParserGapDetail {
   gap: ParserGapListItem;
   evidence: ParserGapEvidenceItem[];
   patchRuns: AutoPatchRun[];
 }
 
+export interface TrainingCampaignMetric {
+  id?: string;
+  campaignId?: string;
+  iterationId?: string;
+  sourceDocumentId: string;
+  ingestionRunId?: string | null;
+  status: string;
+  pagesTotal: number;
+  pagesReviewed: number;
+  reviewFailures: number;
+  highFindings: number;
+  mediumCriticalFindings: number;
+  totalCandidateCount: number;
+  routeCandidateCount: number;
+  duplicateCandidateCount: number;
+  routeTablePagesWithoutRoutes: number;
+  passed: boolean;
+  metrics?: Record<string, unknown>;
+  awaitingCodex?: boolean;
+  parserClaimCount?: number;
+  codexReviewedClaimCount?: number;
+  codexTrustedClaimCount?: number;
+  codexProposedCount?: number;
+  codexAppliedCount?: number;
+  codexRejectedCount?: number;
+  codexNeedsContextCount?: number;
+  codexRefusedCount?: number;
+  codexBlockedCount?: number;
+  codexFeedbackItems?: number;
+  codexFeedbackItemsInserted?: number;
+  unreviewedParserClaimCount?: number;
+  untrustedParserClaimCount?: number;
+  parserVersion?: string | null;
+  originalFilename?: string;
+}
+
+export interface TrainingCampaignDocument {
+  sourceDocumentId: string;
+  status: string;
+  latestIngestionRunId?: string | null;
+  latestMetrics?: Record<string, unknown>;
+  originalFilename: string;
+  mediaType: string;
+  documentStatus: string;
+}
+
+export interface TrainingCampaign {
+  id: string;
+  name: string;
+  status: string;
+  maxIterations: number;
+  acceptanceCriteria: Record<string, unknown>;
+  currentIterationId?: string | null;
+  autoRunEnabled: boolean;
+  autoAcceptFindings: boolean;
+  pollIntervalSeconds: number;
+  nextActionAt?: string | null;
+  lastAutonomousRunAt?: string | null;
+  autonomousError?: string | null;
+  autonomousState?: Record<string, unknown>;
+  documentCount: number;
+  documents?: TrainingCampaignDocument[];
+  iterations?: Array<{
+    id: string;
+    campaignId: string;
+    iterationNumber: number;
+    status: string;
+    parserVersion?: string | null;
+    summary?: Record<string, unknown>;
+    startedAt?: string | null;
+    completedAt?: string | null;
+  }>;
+  metrics?: TrainingCampaignMetric[];
+}
+
 export function parserGapsPath(input: {
   status?: string;
+  q?: string;
   limit?: number;
+  offset?: number;
 } = {}): string {
   const params = new URLSearchParams({ status: input.status ?? "eligible" });
+  if (input.q) {
+    params.set("q", input.q);
+  }
   if (input.limit) {
     params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
   }
   return `/api/parser-gaps?${params.toString()}`;
 }
@@ -488,13 +634,56 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export async function fetchDocuments(): Promise<SourceDocument[]> {
-  const body = await requestJson<{ documents: SourceDocument[] }>("/api/documents");
+function paginationParams(input: { q?: string; limit?: number; offset?: number } = {}): URLSearchParams {
+  const params = new URLSearchParams();
+  if (input.q) {
+    params.set("q", input.q);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
+  }
+  return params;
+}
+
+export async function fetchDocumentsPage(input: {
+  q?: string;
+  runStatus?: "all" | "active" | "queued" | "processing" | "completed" | "failed" | "no_run";
+  limit?: number;
+  offset?: number;
+} = {}): Promise<PaginatedSourceDocuments> {
+  const params = paginationParams(input);
+  if (input.runStatus) {
+    params.set("runStatus", input.runStatus);
+  }
+  return requestJson(`/api/documents?${params.toString()}`);
+}
+
+export async function fetchDocuments(input: {
+  q?: string;
+  runStatus?: "all" | "active" | "queued" | "processing" | "completed" | "failed" | "no_run";
+  limit?: number;
+  offset?: number;
+} = {}): Promise<SourceDocument[]> {
+  const body = await fetchDocumentsPage(input);
   return body.documents;
 }
 
-export async function fetchDocumentPages(documentId: string): Promise<SourcePage[]> {
-  const body = await requestJson<{ pages: SourcePage[] }>(`/api/documents/${documentId}/pages`);
+export async function fetchDocumentPagesPage(documentId: string, input: {
+  limit?: number;
+  offset?: number;
+} = {}): Promise<PaginatedSourcePages> {
+  const params = paginationParams(input);
+  return requestJson(`/api/documents/${documentId}/pages?${params.toString()}`);
+}
+
+export async function fetchDocumentPages(documentId: string, input: {
+  limit?: number;
+  offset?: number;
+} = {}): Promise<SourcePage[]> {
+  const body = await fetchDocumentPagesPage(documentId, input);
   return body.pages;
 }
 
@@ -507,12 +696,25 @@ export async function uploadDocument(file: File): Promise<void> {
   });
 }
 
+export async function deleteDocument(input: {
+  documentId: string;
+  mode: "original_only" | "document_and_ingestion_data";
+}): Promise<Record<string, unknown>> {
+  return requestJson(`/api/documents/${input.documentId}`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: input.mode })
+  });
+}
+
 export async function fetchCandidates(input: {
   state?: string;
   type?: string;
   extractionSource?: string;
   documentId?: string;
+  q?: string;
   limit?: number;
+  offset?: number;
 } = {}): Promise<CandidateEntity[]> {
   const params = new URLSearchParams({
     state: input.state ?? "pending"
@@ -526,14 +728,130 @@ export async function fetchCandidates(input: {
   if (input.documentId) {
     params.set("documentId", input.documentId);
   }
+  if (input.q) {
+    params.set("q", input.q);
+  }
   if (input.limit) {
     params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
   }
 
   const body = await requestJson<{ candidates: CandidateEntity[] }>(
     `/api/candidates?${params.toString()}`
   );
   return body.candidates;
+}
+
+export async function fetchCandidatesPage(input: {
+  state?: string;
+  type?: string;
+  extractionSource?: string;
+  documentId?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ candidates: CandidateEntity[]; pagination: PaginationMeta }> {
+  const params = new URLSearchParams({
+    state: input.state ?? "pending"
+  });
+  if (input.type) {
+    params.set("type", input.type);
+  }
+  if (input.extractionSource) {
+    params.set("extractionSource", input.extractionSource);
+  }
+  if (input.documentId) {
+    params.set("documentId", input.documentId);
+  }
+  if (input.q) {
+    params.set("q", input.q);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
+  }
+  return requestJson(`/api/candidates?${params.toString()}`);
+}
+
+export async function fetchCodexCandidateReviewContexts(input: {
+  state?: string;
+  type?: string;
+  documentId?: string;
+  limit?: number;
+} = {}): Promise<Record<string, unknown>> {
+  const params = new URLSearchParams({ state: input.state ?? "pending" });
+  if (input.type) {
+    params.set("type", input.type);
+  }
+  if (input.documentId) {
+    params.set("documentId", input.documentId);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  return requestJson(`/api/codex/candidate-review-contexts?${params.toString()}`);
+}
+
+export async function importCodexCandidateDecisions(payload: unknown): Promise<CodexImportSummary> {
+  return requestJson("/api/codex/candidate-decisions/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchCodexCandidateDecisionProposals(input: {
+  status?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<CodexCandidateDecisionProposal[]> {
+  const body = await fetchCodexCandidateDecisionProposalsPage(input);
+  return body.proposals;
+}
+
+export async function fetchCodexCandidateDecisionProposalsPage(input: {
+  status?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<PaginatedCodexCandidateDecisionProposals> {
+  const params = new URLSearchParams({ status: input.status ?? "proposed" });
+  if (input.q) {
+    params.set("q", input.q);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
+  }
+  return requestJson(`/api/codex/candidate-decision-proposals?${params.toString()}`);
+}
+
+export async function finalizeCodexCandidateDecisionProposal(input: {
+  proposalId: string;
+  action: "approve" | "refuse";
+  reviewerName: string;
+  reviewerEmail?: string;
+  refusalAction?: "abort" | "send_back_to_campaign";
+  refusalPrompt?: string;
+}): Promise<Record<string, unknown>> {
+  return requestJson(`/api/codex/candidate-decision-proposals/${input.proposalId}/finalize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: input.action,
+      reviewerName: input.reviewerName,
+      reviewerEmail: input.reviewerEmail,
+      refusalAction: input.refusalAction,
+      refusalPrompt: input.refusalPrompt
+    })
+  });
 }
 
 export async function reviewCandidate(input: {
@@ -632,14 +950,31 @@ export async function fetchLlmUsageSummary(): Promise<LlmUsageSummaryResponse> {
 
 export async function fetchRuntimeReviews(input: {
   status?: string;
+  q?: string;
   limit?: number;
+  offset?: number;
 } = {}): Promise<RuntimeReviewListItem[]> {
+  const body = await fetchRuntimeReviewsPage(input);
+  return body.reviews;
+}
+
+export async function fetchRuntimeReviewsPage(input: {
+  status?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ reviews: RuntimeReviewListItem[]; pagination: PaginationMeta }> {
   const params = new URLSearchParams({ status: input.status ?? "pending" });
+  if (input.q) {
+    params.set("q", input.q);
+  }
   if (input.limit) {
     params.set("limit", String(input.limit));
   }
-  const body = await requestJson<{ reviews: RuntimeReviewListItem[] }>(`/api/runtime-reviews?${params.toString()}`);
-  return body.reviews;
+  if (input.offset) {
+    params.set("offset", String(input.offset));
+  }
+  return requestJson(`/api/runtime-reviews?${params.toString()}`);
 }
 
 export async function fetchRuntimeReview(reviewId: string): Promise<RuntimeReviewDetail> {
@@ -674,10 +1009,21 @@ export async function updateDeterministicFeedbackStatus(input: {
 
 export async function fetchParserGaps(input: {
   status?: string;
+  q?: string;
   limit?: number;
 } = {}): Promise<ParserGapListItem[]> {
-  const body = await requestJson<{ gaps: ParserGapListItem[] }>(parserGapsPath(input));
+  const body = await fetchParserGapsPage(input);
   return body.gaps;
+}
+
+export async function fetchParserGapsPage(input: {
+  status?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ gaps: ParserGapListItem[]; pagination: PaginationMeta }> {
+  const body = await requestJson<{ gaps: ParserGapListItem[]; pagination: PaginationMeta }>(parserGapsPath(input));
+  return body;
 }
 
 export async function fetchParserGap(gapId: string): Promise<ParserGapDetail> {
@@ -739,4 +1085,142 @@ export async function requestAutoPatchRollback(runId: string): Promise<AutoPatch
 
 export async function fetchAutoPatchMetrics(): Promise<AutoPatchMetrics> {
   return requestJson("/api/auto-patch-runs/metrics");
+}
+
+export async function fetchAutoPatchRuns(input: {
+  status?: string;
+  clusterId?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<AutoPatchRun[]> {
+  const body = await fetchAutoPatchRunsPage(input);
+  return body.runs;
+}
+
+export async function fetchAutoPatchRunsPage(input: {
+  status?: string;
+  clusterId?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ runs: AutoPatchRun[]; pagination: PaginationMeta }> {
+  const params = new URLSearchParams({ status: input.status ?? "all" });
+  if (input.clusterId) {
+    params.set("clusterId", input.clusterId);
+  }
+  if (input.q) {
+    params.set("q", input.q);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
+  }
+  return requestJson(`/api/auto-patch-runs?${params.toString()}`);
+}
+
+export async function fetchCodexAcceptanceCriteriaContexts(input: {
+  campaignId?: string;
+  limit?: number;
+} = {}): Promise<Record<string, unknown>> {
+  const params = new URLSearchParams();
+  if (input.campaignId) {
+    params.set("campaignId", input.campaignId);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const query = params.toString();
+  return requestJson(`/api/codex/acceptance-criteria-contexts${query ? `?${query}` : ""}`);
+}
+
+export async function importCodexAcceptanceCriteriaProposals(payload: unknown): Promise<CodexImportSummary> {
+  return requestJson("/api/codex/acceptance-criteria/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchTrainingCampaigns(input: {
+  q?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<TrainingCampaign[]> {
+  const body = await fetchTrainingCampaignsPage(input);
+  return body.campaigns;
+}
+
+export async function fetchTrainingCampaignsPage(input: {
+  q?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<{ campaigns: TrainingCampaign[]; pagination: PaginationMeta }> {
+  const params = new URLSearchParams({ status: input.status ?? "all" });
+  if (input.q) {
+    params.set("q", input.q);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  if (input.offset) {
+    params.set("offset", String(input.offset));
+  }
+  return requestJson(`/api/training-campaigns?${params.toString()}`);
+}
+
+export async function fetchTrainingCampaign(campaignId: string): Promise<TrainingCampaign> {
+  const body = await requestJson<{ campaign: TrainingCampaign }>(`/api/training-campaigns/${campaignId}`);
+  return body.campaign;
+}
+
+export async function createTrainingCampaign(input: {
+  name: string;
+  sourceDocumentIds: string[];
+  maxIterations: number;
+  autoRunEnabled: boolean;
+  autoAcceptFindings: boolean;
+  pollIntervalSeconds: number;
+}): Promise<TrainingCampaign> {
+  const body = await requestJson<{ campaign: TrainingCampaign }>("/api/training-campaigns", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: input.name,
+      sourceDocumentIds: input.sourceDocumentIds,
+      maxIterations: input.maxIterations,
+      autoRunEnabled: input.autoRunEnabled,
+      autoAcceptFindings: input.autoAcceptFindings,
+      pollIntervalSeconds: input.pollIntervalSeconds,
+      acceptanceCriteria: {}
+    })
+  });
+  return body.campaign;
+}
+
+export async function startTrainingCampaign(campaignId: string): Promise<TrainingCampaign> {
+  const body = await requestJson<{ campaign: TrainingCampaign }>(`/api/training-campaigns/${campaignId}/start`, {
+    method: "POST"
+  });
+  return body.campaign;
+}
+
+export async function pauseTrainingCampaign(campaignId: string): Promise<TrainingCampaign> {
+  const body = await requestJson<{ campaign: TrainingCampaign }>(`/api/training-campaigns/${campaignId}/pause`, {
+    method: "POST"
+  });
+  return body.campaign;
+}
+
+export async function abortTrainingCampaign(campaignId: string, reason?: string): Promise<TrainingCampaign> {
+  const body = await requestJson<{ campaign: TrainingCampaign }>(`/api/training-campaigns/${campaignId}/abort`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason })
+  });
+  return body.campaign;
 }

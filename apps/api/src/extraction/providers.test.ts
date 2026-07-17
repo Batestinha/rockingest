@@ -63,7 +63,7 @@ describe("structured extraction providers", () => {
     assert.ok(extractor instanceof DisabledStructuredExtractor);
   });
 
-  it("creates a not-configured OpenAI extractor when the DB setting has no key", () => {
+  it("creates a disabled extractor even when a legacy provider setting is OpenAI", () => {
     const extractor = createStructuredExtractor({
       provider: "openai",
       openAiModel: "gpt-5.6",
@@ -72,7 +72,7 @@ describe("structured extraction providers", () => {
       dailyBudgetEur: 5
     });
 
-    assert.ok(extractor instanceof ProviderNotConfiguredExtractor);
+    assert.ok(extractor instanceof DisabledStructuredExtractor);
   });
 
   it("salvages valid candidates when one LLM candidate is schema-invalid", () => {

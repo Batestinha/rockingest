@@ -295,9 +295,11 @@ export function evaluateClusterEligibility(input: {
 }): ClusterEligibility {
   const isRouteParser = input.component === "route_parser";
   const isRouteTableCandidateDetection = isRouteParser && String(input.gapKey ?? "").includes("route_table_candidate_detection");
+  const isCodexCandidateFeedback = String(input.gapKey ?? "").startsWith("feedback:")
+    && String(input.gapKey ?? "").includes("codex");
   const isNormalizer = input.component === "normalizer" || input.component.includes("normalization");
-  const acceptedThreshold = isRouteTableCandidateDetection ? 6 : isRouteParser ? 12 : isNormalizer ? 5 : 8;
-  const sourceDocumentThreshold = isNormalizer ? 2 : 3;
+  const acceptedThreshold = isCodexCandidateFeedback ? 1 : isRouteTableCandidateDetection ? 6 : isRouteParser ? 12 : isNormalizer ? 5 : 8;
+  const sourceDocumentThreshold = isCodexCandidateFeedback ? 1 : isNormalizer ? 2 : 3;
   const maxRejected = 1;
   const reasons: string[] = [];
 
@@ -633,7 +635,9 @@ export async function registerParserGapRoutes(app: FastifyInstance): Promise<voi
   app.get("/api/parser-gaps", async (request) => {
     const QuerySchema = z.object({
       status: z.union([ParserGapStatusSchema, z.literal("all")]).default("eligible"),
-      limit: z.coerce.number().int().positive().max(200).default(50)
+      q: z.string().trim().max(200).optional(),
+      limit: z.coerce.number().int().positive().max(200).default(25),
+      offset: z.coerce.number().int().nonnegative().default(0)
     });
     const query = QuerySchema.parse(request.query);
     const params: unknown[] = [];
@@ -642,7 +646,29 @@ export async function registerParserGapRoutes(app: FastifyInstance): Promise<voi
       params.push(query.status);
       where.push(`status = $${params.length}`);
     }
+    if (query.q) {
+      params.push(`%${query.q}%`);
+      where.push(`(
+        summary ILIKE $${params.length}
+        OR gap_key ILIKE $${params.length}
+        OR component ILIKE $${params.length}
+        OR parser_version ILIKE $${params.length}
+        OR severity ILIKE $${params.length}
+      )`);
+    }
+    const countParams = [...params];
+    const countResult = await pool.query(
+      `
+        SELECT COUNT(*)::int AS total
+        FROM parser_gap_clusters
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      `,
+      countParams
+    );
     params.push(query.limit);
+    const limitParam = `$${params.length}`;
+    params.push(query.offset);
+    const offsetParam = `$${params.length}`;
 
     const result = await pool.query(
       `
@@ -672,12 +698,20 @@ export async function registerParserGapRoutes(app: FastifyInstance): Promise<voi
           CASE status WHEN 'eligible' THEN 0 WHEN 'collecting' THEN 1 ELSE 2 END,
           accepted_count DESC,
           updated_at DESC
-        LIMIT $${params.length}
+        LIMIT ${limitParam}
+        OFFSET ${offsetParam}
       `,
       params
     );
 
-    return { gaps: result.rows };
+    return {
+      gaps: result.rows,
+      pagination: {
+        limit: query.limit,
+        offset: query.offset,
+        total: Number(countResult.rows[0]?.total ?? 0)
+      }
+    };
   });
 
   app.get("/api/parser-gaps/:id", async (request, reply) => {

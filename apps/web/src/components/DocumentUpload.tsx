@@ -1,27 +1,87 @@
-import { Button, Card, Collapse, Empty, Image, Input, List, Space, Tag, Typography, Upload, message } from "antd";
+import {
+  Alert,
+  Button,
+  Card,
+  Collapse,
+  Empty,
+  Image,
+  Input,
+  List,
+  Modal,
+  Pagination,
+  Progress,
+  Radio,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+  Upload,
+  message
+} from "antd";
 import type { UploadRequestOption } from "rc-upload/lib/interface";
-import { Eye, FileUp, RefreshCw, Search } from "lucide-react";
+import { Eye, FileUp, RefreshCw, Search, Trash2 } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   apiUrl,
   type SourceDocument,
   type SourcePage,
-  fetchDocumentPages,
+  deleteDocument,
+  fetchDocumentPagesPage,
   fetchDocuments,
+  fetchDocumentsPage,
   uploadDocument
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
 const documentAutoRefreshSeconds = 10;
+const documentPageSize = 25;
+const pagePreviewPageSize = 25;
 
 interface RefreshOptions {
   silent?: boolean;
 }
 
+interface PageState {
+  current: number;
+  pageSize: number;
+  total: number;
+}
+
 function latestRunStatus(document: SourceDocument): string {
   return document.ingestionRuns[0]?.status ?? "no run";
+}
+
+function documentProgress(document: SourceDocument): number {
+  const status = latestRunStatus(document);
+  if (status === "completed") {
+    return 100;
+  }
+  if (status === "failed") {
+    return 100;
+  }
+  if (status === "queued") {
+    return 5;
+  }
+  if (status === "processing") {
+    return Math.min(95, Math.max(20, 20 + Math.min(document.pageCount, 40) * 1.8));
+  }
+  return document.pageCount || document.candidateCount ? 100 : 0;
+}
+
+function progressStatus(document: SourceDocument): "normal" | "active" | "success" | "exception" {
+  const status = latestRunStatus(document);
+  if (status === "completed") {
+    return "success";
+  }
+  if (status === "failed") {
+    return "exception";
+  }
+  if (status === "queued" || status === "processing") {
+    return "active";
+  }
+  return "normal";
 }
 
 function documentSearchText(document: SourceDocument): string {
@@ -36,14 +96,24 @@ function documentSearchText(document: SourceDocument): string {
   ].join(" ").toLowerCase();
 }
 
+function isDocumentActive(document: SourceDocument): boolean {
+  return ["queued", "processing"].includes(latestRunStatus(document));
+}
+
 export function DocumentUpload(props: { active?: boolean }): JSX.Element {
   const active = props.active ?? true;
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
+  const [queueDocuments, setQueueDocuments] = useState<SourceDocument[]>([]);
   const [selectedDocument, setSelectedDocument] = useState<SourceDocument | null>(null);
   const [query, setQuery] = useState("");
   const [pages, setPages] = useState<SourcePage[]>([]);
+  const [documentPage, setDocumentPage] = useState<PageState>({ current: 1, pageSize: documentPageSize, total: 0 });
+  const [pagePreviewPage, setPagePreviewPage] = useState<PageState>({ current: 1, pageSize: pagePreviewPageSize, total: 0 });
   const [loading, setLoading] = useState(false);
   const [pageLoading, setPageLoading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SourceDocument | null>(null);
+  const [deleteMode, setDeleteMode] = useState<"original_only" | "document_and_ingestion_data">("original_only");
+  const [deleting, setDeleting] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
 
@@ -53,13 +123,31 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
       setLoading(true);
     }
     try {
-      const nextDocuments = await fetchDocuments();
-      setDocuments(nextDocuments);
+      const [documentResult, activeQueue] = await Promise.all([
+        fetchDocumentsPage({
+          ...(query.trim() ? { q: query.trim() } : {}),
+          limit: documentPage.pageSize,
+          offset: (documentPage.current - 1) * documentPage.pageSize
+        }),
+        fetchDocuments({ runStatus: "active", limit: 200 })
+      ]);
+      const nextDocuments = documentResult.documents;
+      setDocuments(documentResult.documents);
+      setDocumentPage((current) => ({
+        ...current,
+        total: documentResult.pagination.total
+      }));
+      setQueueDocuments(activeQueue);
       setSelectedDocument((current) => (
         current ? nextDocuments.find((document) => document.id === current.id) ?? current : current
       ));
       if (selectedDocument?.id) {
-        setPages(await fetchDocumentPages(selectedDocument.id));
+        const pageResult = await fetchDocumentPagesPage(selectedDocument.id, {
+          limit: pagePreviewPage.pageSize,
+          offset: (pagePreviewPage.current - 1) * pagePreviewPage.pageSize
+        });
+        setPages(pageResult.pages);
+        setPagePreviewPage((current) => ({ ...current, total: pageResult.pagination.total }));
       }
       setLastUpdatedAt(new Date());
     } catch (error) {
@@ -71,11 +159,15 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
         setLoading(false);
       }
     }
-  }, [selectedDocument?.id]);
+  }, [documentPage.current, documentPage.pageSize, pagePreviewPage.current, pagePreviewPage.pageSize, query, selectedDocument?.id]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    setDocumentPage((current) => current.current === 1 ? current : { ...current, current: 1 });
+  }, [query]);
 
   const autoRefreshPaused = loading || pageLoading;
   useAutoRefresh({
@@ -85,16 +177,50 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
     paused: autoRefreshPaused
   });
 
-  const loadPages = async (document: SourceDocument) => {
+  const loadPages = async (
+    document: SourceDocument,
+    page = 1,
+    pageSize = pagePreviewPage.pageSize
+  ) => {
     setSelectedDocument(document);
     setPageLoading(true);
     try {
-      setPages(await fetchDocumentPages(document.id));
+      const pageResult = await fetchDocumentPagesPage(document.id, {
+        limit: pageSize,
+        offset: (page - 1) * pageSize
+      });
+      setPages(pageResult.pages);
+      setPagePreviewPage({
+        current: page,
+        pageSize,
+        total: pageResult.pagination.total
+      });
       setLastUpdatedAt(new Date());
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load document pages");
     } finally {
       setPageLoading(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteDocument({ documentId: deleteTarget.id, mode: deleteMode });
+      message.success(deleteMode === "original_only" ? "Original file deleted" : "Document and ingestion data deleted");
+      if (selectedDocument?.id === deleteTarget.id && deleteMode === "document_and_ingestion_data") {
+        setSelectedDocument(null);
+        setPages([]);
+      }
+      setDeleteTarget(null);
+      await refresh();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not delete document");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -115,13 +241,9 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
     }
   };
 
-  const filteredDocuments = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) {
-      return documents;
-    }
-    return documents.filter((document) => documentSearchText(document).includes(needle));
-  }, [documents, query]);
+  const overallQueueProgress = queueDocuments.length
+    ? Math.round(queueDocuments.reduce((sum, document) => sum + documentProgress(document), 0) / queueDocuments.length)
+    : 100;
 
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -155,12 +277,58 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
         </Space>
       </Card>
 
-      {filteredDocuments.length === 0 ? (
-        <Empty description={documents.length ? "No guides match the current search" : "No guides uploaded yet"} />
+      <Card
+        title="Ingestion Queue"
+        size="small"
+        className="document-card"
+        extra={<Tag>{queueDocuments.length} active</Tag>}
+      >
+        <Space direction="vertical" size="small" className="full-width">
+          <Progress percent={overallQueueProgress} status={queueDocuments.length ? "active" : "success"} />
+          {queueDocuments.length ? (
+            <List
+              size="small"
+              dataSource={queueDocuments}
+              renderItem={(document) => (
+                <List.Item>
+                  <Space direction="vertical" size={4} className="full-width">
+                    <Space wrap>
+                      <Text strong>{document.originalFilename}</Text>
+                      <Tag>{latestRunStatus(document)}</Tag>
+                      <Tag>{document.pageCount} pages</Tag>
+                      <Tag>{document.candidateCount} candidates</Tag>
+                    </Space>
+                    <Progress
+                      percent={Math.round(documentProgress(document))}
+                      status={progressStatus(document)}
+                      size="small"
+                    />
+                  </Space>
+                </List.Item>
+              )}
+            />
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No active ingestion runs" />
+          )}
+        </Space>
+      </Card>
+
+      {documents.length === 0 ? (
+        <Empty description={documentPage.total ? "No guides match the current page" : "No guides uploaded yet"} />
       ) : (
         <List
           loading={loading}
-          dataSource={filteredDocuments}
+          dataSource={documents}
+          pagination={{
+            current: documentPage.current,
+            pageSize: documentPage.pageSize,
+            total: documentPage.total,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 25, 50, 100],
+            onChange: (page, pageSize) => {
+              setDocumentPage({ current: page, pageSize, total: documentPage.total });
+            }
+          }}
           renderItem={(document) => (
             <List.Item>
               <Card className="document-card" size="small">
@@ -172,14 +340,38 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
                     <Tag>{latestRunStatus(document)}</Tag>
                     <Tag>{document.pageCount} pages</Tag>
                     <Tag>{document.candidateCount} candidates</Tag>
+                    {!document.originalAvailable ? <Tag color="orange">Original deleted</Tag> : null}
                   </Space>
                   <Text type="secondary" copyable>
                     {document.id}
                   </Text>
                   <Text type="secondary">SHA-256: {document.sha256}</Text>
-                  <Button size="small" icon={<Eye size={15} />} onClick={() => void loadPages(document)}>
-                    View pages
-                  </Button>
+                  <Progress
+                    percent={Math.round(documentProgress(document))}
+                    status={progressStatus(document)}
+                    size="small"
+                  />
+                  <Space wrap>
+                    <Button size="small" icon={<Eye size={15} />} onClick={() => void loadPages(document)}>
+                      View pages
+                    </Button>
+                    <Tooltip title={isDocumentActive(document) ? "Active ingestion runs must finish or be aborted before deletion" : undefined}>
+                      <span>
+                        <Button
+                          size="small"
+                          danger
+                          icon={<Trash2 size={15} />}
+                          disabled={isDocumentActive(document)}
+                          onClick={() => {
+                            setDeleteTarget(document);
+                            setDeleteMode("original_only");
+                          }}
+                        >
+                          Delete
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  </Space>
                 </Space>
               </Card>
             </List.Item>
@@ -190,6 +382,7 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
       {selectedDocument ? (
         <Card
           title={`Pages: ${selectedDocument.originalFilename}`}
+          extra={<Tag>{pagePreviewPage.total} pages</Tag>}
           size="small"
           loading={pageLoading}
           className="document-card"
@@ -228,8 +421,56 @@ export function DocumentUpload(props: { active?: boolean }): JSX.Element {
               }))}
             />
           )}
+          {pagePreviewPage.total > pagePreviewPage.pageSize ? (
+            <Pagination
+              className="list-pagination"
+              current={pagePreviewPage.current}
+              pageSize={pagePreviewPage.pageSize}
+              total={pagePreviewPage.total}
+              showSizeChanger
+              pageSizeOptions={[10, 25, 50, 100]}
+              onChange={(page, pageSize) => void loadPages(selectedDocument, page, pageSize)}
+            />
+          ) : null}
         </Card>
       ) : null}
+
+      <Modal
+        title={deleteTarget ? `Delete ${deleteTarget.originalFilename}` : "Delete document"}
+        open={deleteTarget !== null}
+        okText={deleteMode === "original_only" ? "Delete original" : "Delete document data"}
+        okButtonProps={{ danger: true }}
+        confirmLoading={deleting}
+        onOk={() => void confirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      >
+        <Space direction="vertical" size="middle" className="full-width">
+          <Alert
+            type="warning"
+            showIcon
+            message="Deletion is permanent for stored files."
+          />
+          <Radio.Group
+            value={deleteMode}
+            onChange={(event) => setDeleteMode(event.target.value as "original_only" | "document_and_ingestion_data")}
+          >
+            <Space direction="vertical" size="middle">
+              <Radio value="original_only">
+                <Space direction="vertical" size={0}>
+                  <Text>Delete the original file</Text>
+                  <Text type="secondary">Keep extracted pages, candidates, reviews, campaigns, and Codex proposals.</Text>
+                </Space>
+              </Radio>
+              <Radio value="document_and_ingestion_data">
+                <Space direction="vertical" size={0}>
+                  <Text>Delete document and ingestion data</Text>
+                  <Text type="secondary">Remove the source document, derived source data, runs, candidates, and review evidence.</Text>
+                </Space>
+              </Radio>
+            </Space>
+          </Radio.Group>
+        </Space>
+      </Modal>
     </Space>
   );
 }

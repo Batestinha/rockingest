@@ -3,7 +3,7 @@ import type pg from "pg";
 export type LlmProvider = "disabled" | "openai" | "gemini" | "anthropic";
 export type LlmAssistMode = "disabled" | "selective" | "all_pages";
 export type LlmReviewMode = "disabled" | "selective" | "all_pages";
-export type AutoPatchProvider = "disabled" | "openai";
+export type AutoPatchProvider = "disabled" | "codex_local";
 export type AutoPatchRiskLevel = "low" | "medium" | "high";
 export type RuntimeSettingSensitivity = "plain" | "secret";
 
@@ -147,23 +147,6 @@ function settingString(values: Record<string, unknown>, key: string): string | u
   return optionalString(values[key]);
 }
 
-function settingProvider(values: Record<string, unknown>, key: string): LlmProvider | undefined {
-  const value = settingString(values, key);
-  return value === "disabled" || value === "openai" || value === "gemini" || value === "anthropic"
-    ? value
-    : undefined;
-}
-
-function settingAssistMode(values: Record<string, unknown>, key: string): LlmAssistMode | undefined {
-  const value = settingString(values, key);
-  return value === "disabled" || value === "selective" || value === "all_pages" ? value : undefined;
-}
-
-function settingReviewMode(values: Record<string, unknown>, key: string): LlmReviewMode | undefined {
-  const value = settingString(values, key);
-  return value === "disabled" || value === "selective" || value === "all_pages" ? value : undefined;
-}
-
 function settingSeverity(values: Record<string, unknown>, key: string, fallback: "low" | "medium" | "high"): "low" | "medium" | "high" {
   const value = settingString(values, key);
   return value === "low" || value === "medium" || value === "high" ? value : fallback;
@@ -171,7 +154,10 @@ function settingSeverity(values: Record<string, unknown>, key: string, fallback:
 
 function settingAutoPatchProvider(values: Record<string, unknown>, key: string): AutoPatchProvider | undefined {
   const value = settingString(values, key);
-  return value === "disabled" || value === "openai" ? value : undefined;
+  if (value === "openai" || value === "codex_local") {
+    return "codex_local";
+  }
+  return value === "disabled" ? value : undefined;
 }
 
 function settingRiskLevel(values: Record<string, unknown>, key: string, fallback: AutoPatchRiskLevel): AutoPatchRiskLevel {
@@ -205,34 +191,10 @@ function settingBoolean(values: Record<string, unknown>, key: string, fallback: 
   return fallback;
 }
 
-function derivedProvider(values: Record<string, unknown>): LlmProvider {
-  if (configured(values["llm.openai.apiKey"])) {
-    return "openai";
-  }
-  if (configured(values["llm.gemini.apiKey"])) {
-    return "gemini";
-  }
-  if (configured(values["llm.anthropic.apiKey"])) {
-    return "anthropic";
-  }
-  return "disabled";
-}
-
 export function resolveRuntimeSettings(values: Record<string, unknown> = {}): RuntimeSettings {
-  const providerSetting = settingProvider(values, "llm.provider");
-  const providerFromKeys = derivedProvider(values);
-  const provider = providerFromKeys !== "disabled" && (!providerSetting || providerSetting === "disabled")
-    ? providerFromKeys
-    : providerSetting ?? DEFAULT_SETTINGS.llm.provider;
-
-  const assistModeSetting = settingAssistMode(values, "worker.llmAssistMode");
-  const llmAssistMode = providerFromKeys !== "disabled" && (!assistModeSetting || assistModeSetting === "disabled")
-    ? "selective"
-    : assistModeSetting ?? DEFAULT_SETTINGS.worker.llmAssistMode;
-  const reviewModeSetting = settingReviewMode(values, "worker.llmReviewMode");
-  const llmReviewMode = providerFromKeys !== "disabled" && !("worker.llmReviewMode" in values)
-    ? "selective"
-    : reviewModeSetting ?? DEFAULT_SETTINGS.worker.llmReviewMode;
+  const provider = DEFAULT_SETTINGS.llm.provider;
+  const llmAssistMode = DEFAULT_SETTINGS.worker.llmAssistMode;
+  const llmReviewMode = DEFAULT_SETTINGS.worker.llmReviewMode;
   const openAiApiKey = settingString(values, "llm.openai.apiKey");
   const geminiApiKey = settingString(values, "llm.gemini.apiKey");
   const anthropicApiKey = settingString(values, "llm.anthropic.apiKey");
@@ -487,7 +449,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
   const resolved = resolveRuntimeSettings(rawValues);
   const entries: RuntimeSettingEntry[] = [];
 
-  if (resolved.llm.provider !== "disabled" || env.LLM_PROVIDER !== undefined) {
+  if (env.LLM_PROVIDER !== undefined) {
     entries.push({ key: "llm.provider", value: resolved.llm.provider, description: "Structured extraction provider." });
   }
   if (env.OPENAI_MODEL !== undefined) {
@@ -503,16 +465,9 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
       entries.push({ key: settingKey, value, description });
     }
   }
-  for (const [envKey, settingKey, description] of [
-    ["OPENAI_API_KEY", "llm.openai.apiKey", "OpenAI API key for structured extraction."],
-    ["GEMINI_API_KEY", "llm.gemini.apiKey", "Gemini API key for structured extraction."],
-    ["ANTHROPIC_API_KEY", "llm.anthropic.apiKey", "Anthropic API key for structured extraction."]
-  ] as const) {
-    const value = optionalString(env[envKey]);
-    if (value) {
-      entries.push({ key: settingKey, value, sensitivity: "secret", description });
-    }
-  }
+  // Provider keys are intentionally not imported. Codex automation uses local
+  // import/export artifacts, so runtime settings must not reactivate direct
+  // model API calls from legacy environment variables.
   for (const [envKey, settingKey, value, description] of [
     ["AUTOMATION_SAFE_MODE_ENABLED", "automation.safeModeEnabled", resolved.automation.safeModeEnabled, "Whether background autonomous work should pause before claiming new work."],
     ["AUTOMATION_SAFE_MODE_REASON", "automation.safeModeReason", resolved.automation.safeModeReason ?? "", "Operator-visible reason for automation safe mode."],
@@ -523,7 +478,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
       entries.push({ key: settingKey, value, description });
     }
   }
-  if (resolved.worker.llmAssistMode !== "disabled" || env.LLM_ASSIST_MODE !== undefined) {
+  if (env.LLM_ASSIST_MODE !== undefined) {
     entries.push({ key: "worker.llmAssistMode", value: resolved.worker.llmAssistMode, description: "Worker LLM assistance mode." });
   }
   for (const [envKey, settingKey, value, description] of [
@@ -553,7 +508,7 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     ["AUTO_PATCH_MAX_RUNS_PER_DAY", "autoPatch.maxRunsPerDay", resolved.autoPatch.maxRunsPerDay, "Maximum auto patch runs claimed per day."],
     ["AUTO_PATCH_ALLOWED_RISK_LEVEL", "autoPatch.allowedRiskLevel", resolved.autoPatch.allowedRiskLevel, "Maximum patch-run risk level the worker may claim."],
     ["AUTO_PATCH_PROVIDER", "autoPatch.provider", resolved.autoPatch.provider, "Patch synthesis provider."],
-    ["AUTO_PATCH_OPENAI_MODEL", "autoPatch.model", resolved.autoPatch.model, "OpenAI model for patch synthesis."],
+    ["AUTO_PATCH_OPENAI_MODEL", "autoPatch.model", resolved.autoPatch.model, "Legacy model label retained for Codex-local patch artifacts."],
     ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", resolved.autoPatch.baseBranch, "Default base branch for generated parser patches."],
     ["AUTO_PATCH_POLL_INTERVAL_SECONDS", "autoPatch.pollIntervalSeconds", resolved.autoPatch.pollIntervalSeconds, "Auto patch worker polling interval."]
   ] as const) {

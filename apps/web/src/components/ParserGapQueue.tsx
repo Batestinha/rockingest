@@ -1,14 +1,14 @@
 import { Alert, Button, Card, Empty, Input, List, Select, Space, Tag, Typography, message } from "antd";
 import { Check, GitBranch, Plus, RefreshCw, Search, ShieldAlert, X } from "lucide-react";
 import type { JSX } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   approveAutoPatchRunAutoMerge,
   cancelAutoPatchRun,
   createParserGapPatchRun,
   fetchAutoPatchMetrics,
   fetchParserGap,
-  fetchParserGaps,
+  fetchParserGapsPage,
   requestAutoPatchRollback,
   refreshParserGaps,
   updateParserGapStatus,
@@ -23,9 +23,16 @@ import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
 const { Text } = Typography;
 const parserGapAutoRefreshSeconds = 10;
+const parserGapPageSize = 25;
 
 interface RefreshOptions {
   silent?: boolean;
+}
+
+interface PageState {
+  current: number;
+  pageSize: number;
+  total: number;
 }
 
 const statusOptions = [
@@ -367,6 +374,7 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
   const [status, setStatus] = useState("eligible");
   const [query, setQuery] = useState("");
   const [gaps, setGaps] = useState<ParserGapListItem[]>([]);
+  const [gapPage, setGapPage] = useState<PageState>({ current: 1, pageSize: parserGapPageSize, total: 0 });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ParserGapDetail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -384,8 +392,15 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
       setLoading(true);
     }
     try {
-      const items = await fetchParserGaps({ status });
+      const result = await fetchParserGapsPage({
+        status,
+        ...(query.trim() ? { q: query.trim() } : {}),
+        limit: gapPage.pageSize,
+        offset: (gapPage.current - 1) * gapPage.pageSize
+      });
+      const items = result.gaps;
       setGaps(items);
+      setGapPage((current) => ({ ...current, total: result.pagination.total }));
       setSelectedId((current) => current && items.some((item) => item.id === current) ? current : items[0]?.id ?? null);
       setLastUpdatedAt(new Date());
     } catch (error) {
@@ -397,7 +412,7 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
         setLoading(false);
       }
     }
-  }, [status]);
+  }, [gapPage.current, gapPage.pageSize, query, status]);
 
   const refreshDetail = useCallback(async (options: RefreshOptions = {}) => {
     if (!selectedId) {
@@ -525,6 +540,10 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
   }, [refreshList]);
 
   useEffect(() => {
+    setGapPage((current) => current.current === 1 ? current : { ...current, current: 1 });
+  }, [query, status]);
+
+  useEffect(() => {
     void refreshDetail();
   }, [refreshDetail]);
 
@@ -542,14 +561,6 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
     onRefresh: () => refreshAll({ silent: true }),
     paused: autoRefreshPaused
   });
-
-  const filteredGaps = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) {
-      return gaps;
-    }
-    return gaps.filter((gap) => gapSearchText(gap).includes(needle));
-  }, [gaps, query]);
 
   return (
     <Space direction="vertical" size="middle" className="full-width">
@@ -596,12 +607,22 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
 
       <div className="parser-gap-grid">
         <div>
-          {filteredGaps.length === 0 ? (
-            <Empty description={gaps.length ? "No parser gaps match the current search" : "No parser gaps match the current filter"} />
+          {gaps.length === 0 ? (
+            <Empty description="No parser gaps match the current filter" />
           ) : (
             <List
               loading={loading}
-              dataSource={filteredGaps}
+              dataSource={gaps}
+              pagination={{
+                current: gapPage.current,
+                pageSize: gapPage.pageSize,
+                total: gapPage.total,
+                showSizeChanger: true,
+                pageSizeOptions: [10, 25, 50, 100],
+                onChange: (page, pageSize) => {
+                  setGapPage({ current: page, pageSize, total: gapPage.total });
+                }
+              }}
               renderItem={(gap) => (
                 <List.Item>
                   <button

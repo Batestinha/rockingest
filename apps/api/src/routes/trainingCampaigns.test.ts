@@ -6,11 +6,13 @@ process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide
 const {
   assessCandidateQuality,
   automationPauseAdvanceResult,
+  codexParserFeedbackForDecision,
   defaultAcceptanceCriteria,
   evaluateDocumentAcceptance,
   isAutonomousFeedbackEligible,
   isAutonomousFindingEligible,
-  normalizeAcceptanceCriteria
+  normalizeAcceptanceCriteria,
+  summarizeParserPatchGate
 } = await import("./trainingCampaigns.js");
 const { resolveRuntimeSettings } = await import("../runtimeSettings.js");
 
@@ -54,10 +56,13 @@ test("fails closed when review coverage or critical findings are present", () =>
     duplicateCandidateCount: 3,
     routeTablePagesWithoutRoutes: 1,
     qualityFailureCount: 2,
-    suspectCandidateCount: 4
+    suspectCandidateCount: 4,
+    unreviewedParserClaimCount: 3,
+    untrustedParserClaimCount: 5
   });
 
   assert.equal(result.passed, false);
+  assert.equal(result.awaitingCodex, true);
   assert.deepEqual(result.blockers, [
     "2 page(s) missing LLM runtime review",
     "1 runtime review failure(s)",
@@ -67,7 +72,9 @@ test("fails closed when review coverage or critical findings are present", () =>
     "duplicate candidate rate 0.150 exceeds 0.05",
     "1 route-table page(s) with no route candidates",
     "2 deterministic quality gate failure(s)",
-    "suspect candidate rate 0.200 exceeds 0.1"
+    "suspect candidate rate 0.200 exceeds 0.1",
+    "3 parser claim(s) awaiting Codex verification",
+    "2 parser claim(s) Codex did not mark trustworthy"
   ]);
 });
 
@@ -83,13 +90,128 @@ test("passes a clean reviewed document", () => {
     duplicateCandidateCount: 1,
     routeTablePagesWithoutRoutes: 0,
     qualityFailureCount: 0,
-    suspectCandidateCount: 1
+    suspectCandidateCount: 1,
+    unreviewedParserClaimCount: 0,
+    untrustedParserClaimCount: 0
   });
 
   assert.equal(result.passed, true);
+  assert.equal(result.awaitingCodex, false);
   assert.deepEqual(result.blockers, []);
   assert.equal(result.duplicateCandidateRate, 0.025);
   assert.equal(result.suspectCandidateRate, 0.025);
+});
+
+test("waits for Codex before failing documents with unreviewed parser claims", () => {
+  const result = evaluateDocumentAcceptance({
+    pagesTotal: 1,
+    pagesReviewed: 1,
+    reviewFailures: 0,
+    reviewPassFailures: 0,
+    highFindings: 0,
+    mediumCriticalFindings: 0,
+    totalCandidateCount: 3,
+    duplicateCandidateCount: 0,
+    routeTablePagesWithoutRoutes: 0,
+    qualityFailureCount: 0,
+    suspectCandidateCount: 0,
+    unreviewedParserClaimCount: 3,
+    untrustedParserClaimCount: 3
+  });
+
+  assert.equal(result.passed, false);
+  assert.equal(result.awaitingCodex, true);
+  assert.deepEqual(result.blockers, ["3 parser claim(s) awaiting Codex verification"]);
+});
+
+test("fails documents when Codex reviewed parser claims but did not trust them", () => {
+  const result = evaluateDocumentAcceptance({
+    pagesTotal: 1,
+    pagesReviewed: 1,
+    reviewFailures: 0,
+    reviewPassFailures: 0,
+    highFindings: 0,
+    mediumCriticalFindings: 0,
+    totalCandidateCount: 3,
+    duplicateCandidateCount: 0,
+    routeTablePagesWithoutRoutes: 0,
+    qualityFailureCount: 0,
+    suspectCandidateCount: 0,
+    unreviewedParserClaimCount: 0,
+    untrustedParserClaimCount: 2
+  });
+
+  assert.equal(result.passed, false);
+  assert.equal(result.awaitingCodex, false);
+  assert.deepEqual(result.blockers, ["2 parser claim(s) Codex did not mark trustworthy"]);
+});
+
+test("turns Codex edited route decisions into parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "11111111-1111-4111-8111-111111111111",
+    status: "proposed",
+    appliedDecision: "edited",
+    entityType: "sport_route",
+    displayName: "O Yoda de Camarate",
+    rationale: "Codex corrected the route grade and protection from the source table."
+  });
+
+  assert.equal(feedback?.component, "route_parser");
+  assert.equal(feedback?.severity, "medium");
+  assert.match(feedback?.problem ?? "", /Codex corrected parser output/);
+  assert.match(feedback?.evidenceText ?? "", /11111111-1111-4111-8111-111111111111/);
+});
+
+test("turns Codex rejected route decisions into low-risk-eligible parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "22222222-2222-4222-8222-222222222222",
+    status: "applied",
+    appliedDecision: "rejected",
+    entityType: "boulder_problem",
+    displayName: "rotated OCR junk",
+    rationale: "The parser emitted a false positive from reversed OCR text."
+  });
+
+  assert.equal(feedback?.component, "route_parser");
+  assert.equal(feedback?.severity, "medium");
+  assert.match(feedback?.suggestedRule ?? "", /not emitted as candidates/);
+});
+
+test("keeps campaign waiting until parser patch deployment completes", () => {
+  assert.deepEqual(
+    summarizeParserPatchGate({
+      feedbackCount: 2,
+      clusterCount: 1,
+      patchRunCount: 1,
+      activePatchRunCount: 1,
+      deployedPatchRunCount: 0,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null
+    }),
+    {
+      ready: false,
+      feedbackCount: 2,
+      clusterCount: 1,
+      patchRunCount: 1,
+      activePatchRunCount: 1,
+      deployedPatchRunCount: 0,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null,
+      reason: "Waiting for active parser patch work to deploy."
+    }
+  );
+  assert.equal(
+    summarizeParserPatchGate({
+      feedbackCount: 2,
+      clusterCount: 1,
+      patchRunCount: 1,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 1,
+      failedPatchRunCount: 0,
+      deployedParserVersion: "worker-heuristic-v4"
+    }).ready,
+    true
+  );
 });
 
 test("flags route candidates extracted from access prose", () => {

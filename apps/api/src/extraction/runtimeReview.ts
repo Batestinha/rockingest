@@ -5,10 +5,7 @@ import {
   type RuntimeReviewRequest,
   type RuntimeReviewResult
 } from "@climbing-guide/core";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import type { OpenAiPricingSettings, RuntimeSettings } from "../runtimeSettings.js";
-import { openAiUsageMetadata } from "./usage.js";
+import type { RuntimeSettings } from "../runtimeSettings.js";
 
 export interface RuntimeReviewer {
   review(request: RuntimeReviewRequest): Promise<RuntimeReviewResult>;
@@ -50,25 +47,6 @@ export class ProviderNotConfiguredRuntimeReviewer implements RuntimeReviewer {
       warnings: [`${this.providerName} runtime review is selected but not implemented/configured yet.`]
     });
   }
-}
-
-function fileContentType(filePath: string): string {
-  switch (path.extname(filePath).toLowerCase()) {
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".webp":
-      return "image/webp";
-    case ".png":
-      return "image/png";
-    default:
-      return "application/octet-stream";
-  }
-}
-
-async function imageDataUrl(filePath: string): Promise<string> {
-  const bytes = await readFile(filePath);
-  return `data:${fileContentType(filePath)};base64,${bytes.toString("base64")}`;
 }
 
 function extractResponseText(response: unknown): string | null {
@@ -283,102 +261,11 @@ function runtimeReviewPrompt(request: RuntimeReviewRequest): string {
     .join("\n\n");
 }
 
-export class OpenAiRuntimeReviewer implements RuntimeReviewer {
-  constructor(
-    private readonly apiKey: string,
-    private readonly model: string,
-    private readonly pricing: OpenAiPricingSettings
-  ) {}
-
-  async review(request: RuntimeReviewRequest): Promise<RuntimeReviewResult> {
-    const parsedRequest = RuntimeReviewRequestSchema.parse(request);
-    const userContent: Array<Record<string, unknown>> = [
-      {
-        type: "input_text",
-        text: runtimeReviewPrompt(parsedRequest)
-      }
-    ];
-
-    if (parsedRequest.imageStoragePath) {
-      userContent.push({
-        type: "input_image",
-        image_url: await imageDataUrl(parsedRequest.imageStoragePath),
-        detail: "auto"
-      });
-    }
-
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: this.model,
-        input: [
-          {
-            role: "developer",
-            content: [
-              {
-                type: "input_text",
-                text: "You are a conservative reviewer for deterministic climbing guide extraction. Return structured critiques with citations and parser feedback only."
-              }
-            ]
-          },
-          {
-            role: "user",
-            content: userContent
-          }
-        ],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "climbing_runtime_review",
-            strict: false,
-            schema: openAiRuntimeReviewJsonSchema
-          }
-        },
-        store: false
-      })
-    });
-
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`OpenAI runtime review failed: ${response.status} ${response.statusText}: ${body}`);
-    }
-
-    const rawResponse = (await response.json()) as unknown;
-    const text = extractResponseText(rawResponse);
-    if (!text) {
-      throw new Error("OpenAI runtime review response did not contain output text.");
-    }
-
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("OpenAI runtime review response was not a JSON object.");
-    }
-    const usage = openAiUsageMetadata({ response: rawResponse, configuredModel: this.model, pricing: this.pricing });
-
-    return RuntimeReviewResultSchema.parse({
-      provider: "openai",
-      model: this.model,
-      promptVersion: "climbing-runtime-review-v1",
-      ...(usage ? { usage } : {}),
-      ...(parsed as Record<string, unknown>)
-    });
-  }
-}
-
 export function createRuntimeReviewer(settings: RuntimeSettings["llm"]): RuntimeReviewer {
   switch (settings.provider) {
     case "openai":
-      if (!settings.openAiApiKey) {
-        return new ProviderNotConfiguredRuntimeReviewer("openai");
-      }
-      return new OpenAiRuntimeReviewer(settings.openAiApiKey, settings.openAiModel, settings.openAiPricing);
     case "gemini":
     case "anthropic":
-      return new ProviderNotConfiguredRuntimeReviewer(settings.provider);
     case "disabled":
     default:
       return new DisabledRuntimeReviewer();

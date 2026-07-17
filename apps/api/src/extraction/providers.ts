@@ -7,10 +7,7 @@ import {
   type StructuredExtractionRequest,
   type StructuredExtractionResult
 } from "@climbing-guide/core";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import type { OpenAiPricingSettings, RuntimeSettings } from "../runtimeSettings.js";
-import { openAiUsageMetadata } from "./usage.js";
+import type { RuntimeSettings } from "../runtimeSettings.js";
 
 export interface StructuredExtractor {
   extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult>;
@@ -40,25 +37,6 @@ export class ProviderNotConfiguredExtractor implements StructuredExtractor {
       warnings: [`${this.providerName} adapter is selected but not implemented/configured yet.`]
     });
   }
-}
-
-function fileContentType(filePath: string): string {
-  switch (path.extname(filePath).toLowerCase()) {
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".webp":
-      return "image/webp";
-    case ".png":
-      return "image/png";
-    default:
-      return "application/octet-stream";
-  }
-}
-
-async function imageDataUrl(filePath: string): Promise<string> {
-  const bytes = await readFile(filePath);
-  return `data:${fileContentType(filePath)};base64,${bytes.toString("base64")}`;
 }
 
 const fieldStringSchema = {
@@ -357,98 +335,11 @@ export function salvageStructuredExtractionResult(input: {
   });
 }
 
-export class OpenAiStructuredExtractor implements StructuredExtractor {
-  constructor(
-    private readonly apiKey: string,
-    private readonly model: string,
-    private readonly pricing: OpenAiPricingSettings
-  ) {}
-
-  async extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult> {
-    const parsedRequest = StructuredExtractionRequestSchema.parse(request);
-    const userContent: Array<Record<string, unknown>> = [
-      {
-        type: "input_text",
-        text: extractionPrompt(parsedRequest)
-      }
-    ];
-
-    if (parsedRequest.imageStoragePath) {
-      userContent.push({
-        type: "input_image",
-        image_url: await imageDataUrl(parsedRequest.imageStoragePath),
-        detail: "auto"
-      });
-    }
-
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: this.model,
-        input: [
-          {
-            role: "developer",
-            content: [
-              {
-                type: "input_text",
-                text: "You convert noisy climbing guide page artifacts into conservative, reviewable structured candidate data."
-              }
-            ]
-          },
-          {
-            role: "user",
-            content: userContent
-          }
-        ],
-        text: {
-          format: {
-            type: "json_schema",
-            name: "climbing_candidate_extraction",
-            strict: false,
-            schema: openAiExtractionJsonSchema
-          }
-        },
-        store: false
-      })
-    });
-
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`OpenAI extraction failed: ${response.status} ${response.statusText}: ${body}`);
-    }
-
-    const rawResponse = (await response.json()) as unknown;
-    const text = extractResponseText(rawResponse);
-    if (!text) {
-      throw new Error("OpenAI extraction response did not contain output text.");
-    }
-
-    const parsed = JSON.parse(text) as unknown;
-    const usage = openAiUsageMetadata({ response: rawResponse, configuredModel: this.model, pricing: this.pricing });
-    return salvageStructuredExtractionResult({
-      provider: "openai",
-      model: this.model,
-      promptVersion: promptVersionForTask(parsedRequest.task),
-      parsed,
-      ...(usage ? { usage } : {})
-    });
-  }
-}
-
 export function createStructuredExtractor(settings: RuntimeSettings["llm"]): StructuredExtractor {
   switch (settings.provider) {
     case "openai":
-      if (!settings.openAiApiKey) {
-        return new ProviderNotConfiguredExtractor("openai");
-      }
-      return new OpenAiStructuredExtractor(settings.openAiApiKey, settings.openAiModel, settings.openAiPricing);
     case "gemini":
     case "anthropic":
-      return new ProviderNotConfiguredExtractor(settings.provider);
     case "disabled":
     default:
       return new DisabledStructuredExtractor();

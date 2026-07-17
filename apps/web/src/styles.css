@@ -18,6 +18,10 @@ body {
   padding: 18px 28px;
   background: #12352f;
   color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 .app-title {
@@ -28,6 +32,10 @@ body {
 
 .app-subtitle {
   color: rgba(255, 255, 255, 0.78);
+}
+
+.header-status {
+  justify-content: flex-end;
 }
 
 .app-content {
@@ -300,6 +308,14 @@ body {
   align-items: start;
 }
 
+.codex-grid,
+.campaign-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(280px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
 .review-list-button {
   width: 100%;
   min-height: 96px;
@@ -359,9 +375,23 @@ body {
   color: #5f6f69;
 }
 
+.list-pagination {
+  margin-top: 12px;
+}
+
+.campaign-search {
+  margin-bottom: 12px;
+}
+
 @media (max-width: 640px) {
   .app-header {
     padding: 16px;
+    display: block;
+  }
+
+  .header-status {
+    margin-top: 10px;
+    justify-content: flex-start;
   }
 
   .app-content {
@@ -399,6 +429,8 @@ body {
 
   .runtime-review-grid,
   .parser-gap-grid,
+  .codex-grid,
+  .campaign-grid,
   .review-comparison-grid,
   .usage-row {
     grid-template-columns: 1fr;
