@@ -168,6 +168,10 @@ docker compose --profile tailscale up -d tailscale
 
 Set `TAILSCALE_AUTHKEY` for unattended login, or follow the login URL printed by the Tailscale container. `TAILSCALE_HOSTNAME` controls the machine name advertised to the tailnet.
 
+## Operations
+
+Use `docs/OPERATIONS.md` for deploy, health-check, safe-mode, parser-gap closure, backup/restore, and v1 release checklist procedures.
+
 ## Quality Bar
 
 - Raw source files are immutable.

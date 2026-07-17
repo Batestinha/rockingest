@@ -1,4 +1,12 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? "http://localhost:4100" : "");
+type ViteImportMeta = ImportMeta & {
+  env?: {
+    VITE_API_BASE_URL?: string;
+    DEV?: boolean;
+  };
+};
+
+const viteEnv = (import.meta as ViteImportMeta).env;
+const API_BASE_URL = viteEnv?.VITE_API_BASE_URL ?? (viteEnv?.DEV ? "http://localhost:4100" : "");
 
 export function apiUrl(path: string): string {
   return `${API_BASE_URL}${path}`;
@@ -350,6 +358,8 @@ export interface ParserGapEligibility {
   reasons: string[];
 }
 
+export type ParserGapManualStatus = "collecting" | "eligible" | "merged" | "rejected" | "superseded";
+
 export interface ParserGapListItem {
   id: string;
   status: string;
@@ -451,6 +461,21 @@ export interface ParserGapDetail {
   gap: ParserGapListItem;
   evidence: ParserGapEvidenceItem[];
   patchRuns: AutoPatchRun[];
+}
+
+export function parserGapsPath(input: {
+  status?: string;
+  limit?: number;
+} = {}): string {
+  const params = new URLSearchParams({ status: input.status ?? "eligible" });
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  return `/api/parser-gaps?${params.toString()}`;
+}
+
+export function parserGapStatusPath(gapId: string): string {
+  return `/api/parser-gaps/${encodeURIComponent(gapId)}/status`;
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -651,11 +676,7 @@ export async function fetchParserGaps(input: {
   status?: string;
   limit?: number;
 } = {}): Promise<ParserGapListItem[]> {
-  const params = new URLSearchParams({ status: input.status ?? "eligible" });
-  if (input.limit) {
-    params.set("limit", String(input.limit));
-  }
-  const body = await requestJson<{ gaps: ParserGapListItem[] }>(`/api/parser-gaps?${params.toString()}`);
+  const body = await requestJson<{ gaps: ParserGapListItem[] }>(parserGapsPath(input));
   return body.gaps;
 }
 
@@ -665,6 +686,18 @@ export async function fetchParserGap(gapId: string): Promise<ParserGapDetail> {
 
 export async function refreshParserGaps(): Promise<{ evidenceRows: number; clustersUpdated: number }> {
   return requestJson("/api/parser-gaps/refresh", { method: "POST" });
+}
+
+export async function updateParserGapStatus(input: {
+  gapId: string;
+  status: ParserGapManualStatus;
+}): Promise<ParserGapListItem> {
+  const body = await requestJson<{ gap: ParserGapListItem }>(parserGapStatusPath(input.gapId), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status: input.status })
+  });
+  return body.gap;
 }
 
 export async function createParserGapPatchRun(input: {

@@ -5,6 +5,7 @@ process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide
 
 const {
   buildParserGapEvidence,
+  canManuallySetParserGapStatus,
   evaluateClusterEligibility,
   jsonbParameter,
   normalizeGapText
@@ -132,4 +133,29 @@ test("serializes JSONB parameters including scalar strings", () => {
   assert.equal(jsonbParameter("No status or suffix fields were recovered."), "\"No status or suffix fields were recovered.\"");
   assert.equal(jsonbParameter(["Proj.", "Cs"]), "[\"Proj.\",\"Cs\"]");
   assert.equal(jsonbParameter({ entityType: "sport_route" }), "{\"entityType\":\"sport_route\"}");
+});
+
+test("allows manual terminal status updates for stale parser gaps", () => {
+  assert.deepEqual(
+    canManuallySetParserGapStatus({ currentStatus: "eligible", nextStatus: "superseded" }),
+    { allowed: true }
+  );
+  assert.deepEqual(
+    canManuallySetParserGapStatus({ currentStatus: "collecting", nextStatus: "rejected" }),
+    { allowed: true }
+  );
+});
+
+test("blocks manual parser gap transitions during active patch work", () => {
+  assert.deepEqual(
+    canManuallySetParserGapStatus({ currentStatus: "patching", nextStatus: "superseded" }),
+    {
+      allowed: false,
+      reason: "Parser gap is patching; finish or cancel its patch run before changing status."
+    }
+  );
+  assert.equal(
+    canManuallySetParserGapStatus({ currentStatus: "eligible", nextStatus: "patching" }).allowed,
+    false
+  );
 });

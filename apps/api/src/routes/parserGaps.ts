@@ -12,7 +12,9 @@ const ParserGapStatusSchema = z.enum([
   "rejected",
   "superseded"
 ]);
+const ManualParserGapStatusSchema = z.enum(["collecting", "eligible", "merged", "rejected", "superseded"]);
 const ParamsSchema = z.object({ id: z.string().uuid() });
+const UpdateParserGapStatusBodySchema = z.object({ status: ManualParserGapStatusSchema });
 
 type Queryable = {
   query<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -111,6 +113,23 @@ export interface ClusterEligibility {
 const acceptedStatuses = new Set(["accepted", "useful", "implemented"]);
 const rejectedStatuses = new Set(["rejected", "ignored"]);
 const routeParserEntityTypes = new Set(["sport_route", "boulder_problem", "multipitch_route", "pitch"]);
+const manuallyLockedStatuses = new Set(["patching", "pr_opened"]);
+
+export function canManuallySetParserGapStatus(input: {
+  currentStatus: string;
+  nextStatus: string;
+}): { allowed: boolean; reason?: string } {
+  if (!ManualParserGapStatusSchema.safeParse(input.nextStatus).success) {
+    return { allowed: false, reason: `Status ${input.nextStatus} cannot be set manually.` };
+  }
+  if (manuallyLockedStatuses.has(input.currentStatus)) {
+    return {
+      allowed: false,
+      reason: `Parser gap is ${input.currentStatus}; finish or cancel its patch run before changing status.`
+    };
+  }
+  return { allowed: true };
+}
 
 export function normalizeGapText(value: string | null | undefined, maxLength = 90): string {
   const normalized = String(value ?? "")
@@ -561,6 +580,55 @@ export async function refreshParserGapClusters(client: Queryable = pool): Promis
 
 export async function registerParserGapRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/parser-gaps/refresh", async () => refreshParserGapClusters());
+
+  app.post("/api/parser-gaps/:id/status", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const body = UpdateParserGapStatusBodySchema.parse(request.body ?? {});
+    const current = await pool.query<{ status: string }>(
+      "SELECT status FROM parser_gap_clusters WHERE id = $1",
+      [params.id]
+    );
+    const row = current.rows[0];
+    if (!row) {
+      return reply.code(404).send({ error: "Parser gap cluster not found." });
+    }
+
+    const decision = canManuallySetParserGapStatus({ currentStatus: row.status, nextStatus: body.status });
+    if (!decision.allowed) {
+      return reply.code(409).send({ error: decision.reason });
+    }
+
+    const result = await pool.query(
+      `
+        UPDATE parser_gap_clusters
+        SET status = $2, updated_at = now()
+        WHERE id = $1
+        RETURNING
+          id::text,
+          status,
+          component,
+          gap_key AS "gapKey",
+          summary,
+          parser_version AS "parserVersion",
+          severity,
+          accepted_count AS "acceptedCount",
+          rejected_count AS "rejectedCount",
+          source_document_count AS "sourceDocumentCount",
+          finding_count AS "findingCount",
+          feedback_count AS "feedbackCount",
+          eligibility_json AS eligibility,
+          branch_name AS "branchName",
+          pr_url AS "prUrl",
+          first_seen_at AS "firstSeenAt",
+          last_seen_at AS "lastSeenAt",
+          created_at AS "createdAt",
+          updated_at AS "updatedAt"
+      `,
+      [params.id, body.status]
+    );
+
+    return { gap: result.rows[0] };
+  });
 
   app.get("/api/parser-gaps", async (request) => {
     const QuerySchema = z.object({

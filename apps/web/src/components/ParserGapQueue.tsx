@@ -11,11 +11,13 @@ import {
   fetchParserGaps,
   requestAutoPatchRollback,
   refreshParserGaps,
+  updateParserGapStatus,
   type AutoPatchMetrics,
   type AutoPatchRun,
   type ParserGapDetail,
   type ParserGapEvidenceItem,
-  type ParserGapListItem
+  type ParserGapListItem,
+  type ParserGapManualStatus
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
 
@@ -171,14 +173,27 @@ function GapDetailPanel(props: {
   onCancelPatchRun: (runId: string) => Promise<void>;
   onApproveAutoMerge: (runId: string) => Promise<void>;
   onRequestRollback: (runId: string) => Promise<void>;
+  onUpdateStatus: (status: ParserGapManualStatus) => Promise<void>;
   patchBusy: boolean;
+  statusBusy: boolean;
 }): JSX.Element {
-  const { detail, loading, onCreatePatchRun, onCancelPatchRun, onApproveAutoMerge, onRequestRollback, patchBusy } = props;
+  const {
+    detail,
+    loading,
+    onCreatePatchRun,
+    onCancelPatchRun,
+    onApproveAutoMerge,
+    onRequestRollback,
+    onUpdateStatus,
+    patchBusy,
+    statusBusy
+  } = props;
   if (!detail) {
     return <Empty description="No parser gap selected" />;
   }
 
   const { gap, evidence, patchRuns } = detail;
+  const statusLocked = ["patching", "pr_opened"].includes(gap.status);
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card className="document-card" loading={loading} title={gap.summary}>
@@ -213,6 +228,31 @@ function GapDetailPanel(props: {
               disabled={gap.status !== "eligible"}
             >
               Create Patch Run
+            </Button>
+            <Button
+              icon={<Check size={16} />}
+              onClick={() => void onUpdateStatus("merged")}
+              loading={statusBusy}
+              disabled={statusLocked || gap.status === "merged"}
+            >
+              Mark Merged
+            </Button>
+            <Button
+              icon={<RefreshCw size={16} />}
+              onClick={() => void onUpdateStatus("superseded")}
+              loading={statusBusy}
+              disabled={statusLocked || gap.status === "superseded"}
+            >
+              Supersede
+            </Button>
+            <Button
+              danger
+              icon={<X size={16} />}
+              onClick={() => void onUpdateStatus("rejected")}
+              loading={statusBusy}
+              disabled={statusLocked || gap.status === "rejected"}
+            >
+              Reject
             </Button>
           </Space>
         </Space>
@@ -333,6 +373,7 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
   const [detailLoading, setDetailLoading] = useState(false);
   const [refreshingClusters, setRefreshingClusters] = useState(false);
   const [patchBusy, setPatchBusy] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
   const [metrics, setMetrics] = useState<AutoPatchMetrics | null>(null);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
@@ -463,6 +504,22 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
     }
   };
 
+  const updateGapStatus = async (nextStatus: ParserGapManualStatus) => {
+    if (!detail) {
+      return;
+    }
+    setStatusBusy(true);
+    try {
+      await updateParserGapStatus({ gapId: detail.gap.id, status: nextStatus });
+      message.success(`Parser gap marked ${nextStatus}`);
+      await refreshAll();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "Could not update parser gap status");
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
@@ -478,7 +535,7 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
     }).catch(() => undefined);
   }, []);
 
-  const autoRefreshPaused = loading || detailLoading || refreshingClusters || patchBusy;
+  const autoRefreshPaused = loading || detailLoading || refreshingClusters || patchBusy || statusBusy;
   useAutoRefresh({
     enabled: active && autoRefreshEnabled,
     intervalMs: parserGapAutoRefreshSeconds * 1000,
@@ -576,7 +633,9 @@ export function ParserGapQueue(props: { active?: boolean }): JSX.Element {
           onCancelPatchRun={cancelPatchRun}
           onApproveAutoMerge={approveAutoMerge}
           onRequestRollback={requestRollback}
+          onUpdateStatus={updateGapStatus}
           patchBusy={patchBusy}
+          statusBusy={statusBusy}
         />
       </div>
     </Space>
