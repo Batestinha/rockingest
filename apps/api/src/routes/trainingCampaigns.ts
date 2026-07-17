@@ -58,7 +58,7 @@ type QueryClient = Pick<pg.Pool | pg.PoolClient, "query">;
 
 class CampaignActionError extends Error {
   constructor(
-    public readonly code: "not_found" | "active_iteration" | "max_iterations",
+    public readonly code: "not_found" | "active_iteration" | "max_iterations" | "queue_complete",
     message: string,
     public readonly details?: Record<string, unknown>
   ) {
@@ -76,6 +76,7 @@ interface StartCampaignIterationResult {
   iterationId: string;
   iterationNumber: number;
   documentCount: number;
+  activeDocumentId: string;
   queuedRuns: number;
   reusedActiveRuns: number;
 }
@@ -664,6 +665,35 @@ async function queueIngestionRun(client: QueryClient, documentId: string, llmPro
   return row as IngestionRunRow;
 }
 
+async function allCampaignDocumentsPassed(client: QueryClient, campaignId: string): Promise<boolean> {
+  const result = await client.query<{ count: number }>(
+    `
+      SELECT COUNT(*)::int AS count
+      FROM training_campaign_documents
+      WHERE campaign_id = $1
+        AND status <> 'passed'
+    `,
+    [campaignId]
+  );
+  return Number(result.rows[0]?.count ?? 0) === 0;
+}
+
+async function loadNextCampaignDocument(client: QueryClient, campaignId: string): Promise<{ id: string; status: string } | null> {
+  const docs = await client.query<{ id: string; status: string }>(
+    `
+      SELECT source_document_id::text AS id, status
+      FROM training_campaign_documents
+      WHERE campaign_id = $1
+        AND status <> 'passed'
+      ORDER BY created_at ASC
+      LIMIT 1
+      FOR UPDATE
+    `,
+    [campaignId]
+  );
+  return docs.rows[0] ?? null;
+}
+
 async function parserPatchGateForIteration(
   client: QueryClient,
   iterationId: string
@@ -787,6 +817,11 @@ async function startCampaignIteration(
     }
   }
 
+  const doc = await loadNextCampaignDocument(client, campaignId);
+  if (!doc) {
+    throw new CampaignActionError("queue_complete", "Campaign document queue is already complete.");
+  }
+
   const iterationCount = await client.query<{ count: number }>(
     "SELECT COUNT(*)::int AS count FROM training_campaign_iterations WHERE campaign_id = $1",
     [campaignId]
@@ -810,50 +845,39 @@ async function startCampaignIteration(
   }
 
   const runtimeSettings = await loadRuntimeSettings(client);
-  const docs = await client.query<{ id: string }>(
-    "SELECT source_document_id::text AS id FROM training_campaign_documents WHERE campaign_id = $1 ORDER BY created_at ASC",
-    [campaignId]
+  const documentId = String(doc.id);
+  const activeRun = await client.query<IngestionRunRow>(
+    `
+      SELECT id::text, status
+      FROM ingestion_runs
+      WHERE source_document_id = $1
+        AND status IN ('queued', 'processing')
+      ORDER BY created_at DESC
+      LIMIT 1
+    `,
+    [documentId]
   );
-  let queuedRuns = 0;
-  let reusedActiveRuns = 0;
-
-  for (const doc of docs.rows) {
-    const documentId = String(doc.id);
-    const activeRun = await client.query<IngestionRunRow>(
-      `
-        SELECT id::text, status
-        FROM ingestion_runs
-        WHERE source_document_id = $1
-          AND status IN ('queued', 'processing')
-        ORDER BY created_at DESC
-        LIMIT 1
-      `,
-      [documentId]
-    );
-    const existingRun = activeRun.rows[0];
-    const run = existingRun ?? await queueIngestionRun(client, documentId, runtimeSettings.llm.provider);
-    if (existingRun) {
-      reusedActiveRuns += 1;
-    } else {
-      queuedRuns += 1;
-    }
-    const status = String(run.status) === "processing" ? "processing" : "queued";
-    await client.query("UPDATE source_documents SET status = $2, updated_at = now() WHERE id = $1", [documentId, status]);
-    await client.query(
-      `
-        UPDATE training_campaign_documents
-        SET status = $3,
-            latest_ingestion_run_id = $4,
-            updated_at = now()
-        WHERE campaign_id = $1 AND source_document_id = $2
-      `,
-      [campaignId, documentId, status, run.id]
-    );
-    await upsertMetric(client, campaignId, iterationId, documentId, String(run.id), status, {
-      passed: false,
-      blockers: [`ingestion run ${status}`]
-    });
-  }
+  const existingRun = activeRun.rows[0];
+  const run = existingRun ?? await queueIngestionRun(client, documentId, runtimeSettings.llm.provider);
+  const queuedRuns = existingRun ? 0 : 1;
+  const reusedActiveRuns = existingRun ? 1 : 0;
+  const status = String(run.status) === "processing" ? "processing" : "queued";
+  await client.query("UPDATE source_documents SET status = $2, updated_at = now() WHERE id = $1", [documentId, status]);
+  await client.query(
+    `
+      UPDATE training_campaign_documents
+      SET status = $3,
+          latest_ingestion_run_id = $4,
+          updated_at = now()
+      WHERE campaign_id = $1 AND source_document_id = $2
+    `,
+    [campaignId, documentId, status, run.id]
+  );
+  await upsertMetric(client, campaignId, iterationId, documentId, String(run.id), status, {
+    passed: false,
+    activeDocument: true,
+    blockers: [`ingestion run ${status}`]
+  });
 
   await client.query(
     `
@@ -868,7 +892,8 @@ async function startCampaignIteration(
     campaign: detail,
     iterationId,
     iterationNumber: nextIteration,
-    documentCount: docs.rows.length,
+    documentCount: 1,
+    activeDocumentId: documentId,
     queuedRuns,
     reusedActiveRuns
   };
@@ -1492,13 +1517,18 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
       SELECT
         cd.source_document_id::text AS "sourceDocumentId",
         cd.latest_ingestion_run_id::text AS "latestIngestionRunId",
+        m.ingestion_run_id::text AS "metricIngestionRunId",
         r.status AS "runStatus"
-      FROM training_campaign_documents cd
-      LEFT JOIN ingestion_runs r ON r.id = cd.latest_ingestion_run_id
-      WHERE cd.campaign_id = $1
-      ORDER BY cd.created_at ASC
+      FROM training_campaign_metrics m
+      JOIN training_campaign_documents cd
+        ON cd.campaign_id = m.campaign_id
+       AND cd.source_document_id = m.source_document_id
+      LEFT JOIN ingestion_runs r ON r.id = COALESCE(m.ingestion_run_id, cd.latest_ingestion_run_id)
+      WHERE m.campaign_id = $1
+        AND m.iteration_id = $2
+      ORDER BY m.created_at ASC
     `,
-    [campaignId]
+    [campaignId, campaignRow.currentIterationId]
   );
 
   const summary = {
@@ -1519,7 +1549,11 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
 
   for (const doc of docs.rows) {
     const documentId = String(doc.sourceDocumentId);
-    const runId = doc.latestIngestionRunId ? String(doc.latestIngestionRunId) : null;
+    const runId = doc.metricIngestionRunId
+      ? String(doc.metricIngestionRunId)
+      : doc.latestIngestionRunId
+      ? String(doc.latestIngestionRunId)
+      : null;
     const runStatus = String(doc.runStatus ?? "missing");
     if (!runId || runStatus === "queued" || runStatus === "processing") {
       const status = runStatus === "processing" ? "processing" : "queued";
@@ -1596,7 +1630,14 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     : summary.failedDocuments > 0
     ? "failed"
     : "passed";
-  const campaignStatus = iterationStatus === "passed" ? "passed" : iterationStatus === "blocked" ? "blocked" : "running";
+  const campaignQueuePassed = iterationStatus === "passed"
+    ? await allCampaignDocumentsPassed(client, campaignId)
+    : false;
+  const campaignStatus = iterationStatus === "passed" && campaignQueuePassed
+    ? "passed"
+    : iterationStatus === "blocked"
+    ? "blocked"
+    : "running";
   summary.iterationStatus = iterationStatus;
   summary.campaignStatus = campaignStatus;
 
@@ -1828,6 +1869,11 @@ async function advanceAutonomousCampaign(
 
   const nextActionSeconds = Math.max(1, Number(campaignRow.pollIntervalSeconds));
   if (!campaignRow.currentIterationId) {
+    if (await allCampaignDocumentsPassed(client, campaignId)) {
+      await client.query("UPDATE training_campaigns SET status = 'passed', updated_at = now() WHERE id = $1", [campaignId]);
+      await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
+      return { campaignId, action: "passed" };
+    }
     const started = await startCampaignIteration(client, campaignId);
     await updateAutonomousCheckpoint(client, campaignId, {
       action: "queued_iteration",
@@ -1835,6 +1881,7 @@ async function advanceAutonomousCampaign(
       state: {
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
         queuedRuns: started.queuedRuns,
         reusedActiveRuns: started.reusedActiveRuns
       }
@@ -1845,6 +1892,7 @@ async function advanceAutonomousCampaign(
       summary: {
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
         documentCount: started.documentCount,
         queuedRuns: started.queuedRuns,
         reusedActiveRuns: started.reusedActiveRuns
@@ -1868,11 +1916,16 @@ async function advanceAutonomousCampaign(
   );
   const iterationRow = iteration.rows[0];
   if (!iterationRow) {
+    if (await allCampaignDocumentsPassed(client, campaignId)) {
+      await client.query("UPDATE training_campaigns SET status = 'passed', updated_at = now() WHERE id = $1", [campaignId]);
+      await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
+      return { campaignId, action: "passed" };
+    }
     const started = await startCampaignIteration(client, campaignId);
     await updateAutonomousCheckpoint(client, campaignId, {
       action: "recovered_missing_iteration",
       nextActionSeconds,
-      state: { iterationId: started.iterationId, iterationNumber: started.iterationNumber }
+      state: { iterationId: started.iterationId, iterationNumber: started.iterationNumber, activeDocumentId: started.activeDocumentId }
     });
     return { campaignId, action: "recovered_missing_iteration", nextActionSeconds };
   }
@@ -1902,8 +1955,57 @@ async function advanceAutonomousCampaign(
   }
 
   if (iterationRow.status === "passed") {
-    await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
-    return { campaignId, action: "passed" };
+    if (await allCampaignDocumentsPassed(client, campaignId)) {
+      await client.query("UPDATE training_campaigns SET status = 'passed', updated_at = now() WHERE id = $1", [campaignId]);
+      await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
+      return { campaignId, action: "passed" };
+    }
+    const count = await iterationCount(client, campaignId);
+    if (count >= Number(campaignRow.maxIterations)) {
+      const quotaError = "Campaign reached maxIterations quota.";
+      await client.query(
+        `
+          UPDATE training_campaigns
+          SET status = 'blocked',
+              auto_run_enabled = false,
+              autonomous_error = $2,
+              updated_at = now()
+          WHERE id = $1
+        `,
+        [campaignId, quotaError]
+      );
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: "quota_exhausted",
+        error: quotaError,
+        state: { iterationCount: count, maxIterations: campaignRow.maxIterations }
+      });
+      return { campaignId, action: "quota_exhausted", error: quotaError };
+    }
+    const started = await startCampaignIteration(client, campaignId);
+    await updateAutonomousCheckpoint(client, campaignId, {
+      action: "queued_next_document",
+      nextActionSeconds,
+      state: {
+        previousIterationId: iterationRow.id,
+        previousIterationStatus: iterationRow.status,
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId
+      }
+    });
+    return {
+      campaignId,
+      action: "queued_next_document",
+      summary: {
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
+        documentCount: started.documentCount,
+        queuedRuns: started.queuedRuns,
+        reusedActiveRuns: started.reusedActiveRuns
+      },
+      nextActionSeconds
+    };
   }
 
   if (iterationRow.status === "awaiting_parser_patch") {
@@ -1952,7 +2054,8 @@ async function advanceAutonomousCampaign(
         previousIterationStatus: iterationRow.status,
         parserPatchGate: gate,
         iterationId: started.iterationId,
-        iterationNumber: started.iterationNumber
+        iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId
       }
     });
     return {
@@ -1961,6 +2064,7 @@ async function advanceAutonomousCampaign(
       summary: {
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
         documentCount: started.documentCount,
         queuedRuns: started.queuedRuns,
         reusedActiveRuns: started.reusedActiveRuns,
@@ -2009,6 +2113,7 @@ async function advanceAutonomousCampaign(
         previousIterationStatus: iterationRow.status,
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
         autoAccepted
       }
     });
@@ -2018,6 +2123,7 @@ async function advanceAutonomousCampaign(
       summary: {
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
         documentCount: started.documentCount,
         queuedRuns: started.queuedRuns,
         reusedActiveRuns: started.reusedActiveRuns

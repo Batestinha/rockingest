@@ -119,6 +119,61 @@ services:
       api:
         condition: service_started
 
+  codex_runtime_review:
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+    profiles: ["auto-patch"]
+    restart: unless-stopped
+    cpus: "${CODEX_REVIEW_CPUS:-1.0}"
+    mem_limit: ${CODEX_REVIEW_MEM_LIMIT:-1536m}
+    memswap_limit: ${CODEX_REVIEW_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
+    environment:
+      DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      CODEX_HOME: /root/.codex
+      CODEX_REVIEW_COMMAND: ${CODEX_REVIEW_COMMAND:-codex}
+      CODEX_REVIEW_MODEL: ${CODEX_REVIEW_MODEL:-}
+      CODEX_REVIEW_MODE: ${CODEX_REVIEW_MODE:-all_pages}
+      CODEX_REVIEW_LIMIT: ${CODEX_REVIEW_LIMIT:-5}
+      CODEX_REVIEW_TIMEOUT_SECONDS: ${CODEX_REVIEW_TIMEOUT_SECONDS:-900}
+      CODEX_REVIEW_POLL_INTERVAL_SECONDS: ${CODEX_REVIEW_POLL_INTERVAL_SECONDS:-20}
+    volumes:
+      - ./storage:/app/storage:ro,z
+      - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json:/root/.codex/auth.json:ro,z
+      - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/config.toml:/root/.codex/config.toml:ro,z
+    command: ["/app/.venv/bin/python", "-m", "climbing_ingest_worker.codex_review", "auto"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  codex_candidate_review:
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+    profiles: ["auto-patch"]
+    restart: unless-stopped
+    cpus: "${CODEX_CANDIDATE_AUTOMATION_CPUS:-1.0}"
+    mem_limit: ${CODEX_CANDIDATE_AUTOMATION_MEM_LIMIT:-1536m}
+    memswap_limit: ${CODEX_CANDIDATE_AUTOMATION_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
+    environment:
+      DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
+      CODEX_HOME: /root/.codex
+      CODEX_CANDIDATE_AUTOMATION_COMMAND: ${CODEX_CANDIDATE_AUTOMATION_COMMAND:-codex}
+      CODEX_CANDIDATE_AUTOMATION_MODEL: ${CODEX_CANDIDATE_AUTOMATION_MODEL:-}
+      CODEX_CANDIDATE_AUTOMATION_LIMIT: ${CODEX_CANDIDATE_AUTOMATION_LIMIT:-25}
+      CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS:-900}
+      CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS:-20}
+    volumes:
+      - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json:/root/.codex/auth.json:ro,z
+      - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/config.toml:/root/.codex/config.toml:ro,z
+    command: ["node", "apps/api/dist/run-codex-candidate-automation.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+
   tailscale:
     image: tailscale/tailscale:latest
     hostname: ${TAILSCALE_HOSTNAME:-climbing-guide-ingest}

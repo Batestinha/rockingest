@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "config:import-env": "tsx src/import-env-config.ts",
+    "codex:candidates:auto": "tsx src/run-codex-candidate-automation.ts",
     "codex:candidates:export": "tsx src/export-codex-candidate-contexts.ts",
     "codex:candidates:import": "tsx src/import-codex-candidate-decisions.ts",
     "codex:criteria:export": "tsx src/export-codex-acceptance-criteria-contexts.ts",

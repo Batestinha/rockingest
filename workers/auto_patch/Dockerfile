@@ -28,6 +28,10 @@ COPY workers/ingestion workers/ingestion
 COPY db db
 COPY ops/auto-patch ops/auto-patch
 
+RUN rm -f packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo \
+  && npm --workspace @climbing-guide/core run build \
+  && npm --workspace @climbing-guide/api run build
+
 RUN python3 -m venv .venv \
   && .venv/bin/pip install --no-cache-dir ./workers/ingestion
 

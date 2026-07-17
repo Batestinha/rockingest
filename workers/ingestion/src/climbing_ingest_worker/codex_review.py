@@ -3,7 +3,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shlex
+import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -551,6 +556,200 @@ def _database_url(value: str | None) -> str:
     return value or os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    try:
+        value = int(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value >= minimum else default
+
+
+def _codex_command() -> list[str]:
+    raw = os.environ.get("CODEX_REVIEW_COMMAND") or os.environ.get("AUTO_PATCH_CODEX_COMMAND") or "codex"
+    return shlex.split(raw) or ["codex"]
+
+
+def _codex_model() -> str:
+    return (
+        os.environ.get("CODEX_REVIEW_MODEL")
+        or os.environ.get("AUTO_PATCH_OPENAI_MODEL")
+        or os.environ.get("AUTO_PATCH_MODEL")
+        or "codex-local"
+    )
+
+
+def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        row = conn.execute(
+            """
+            SELECT
+              c.id::text AS campaign_id,
+              i.id::text AS iteration_id,
+              m.ingestion_run_id::text AS ingestion_run_id,
+              d.id::text AS source_document_id,
+              d.original_filename
+            FROM training_campaigns c
+            JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
+            JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
+            JOIN source_documents d ON d.id = m.source_document_id
+            WHERE c.status = 'running'
+              AND c.auto_run_enabled = true
+              AND i.status = 'awaiting_codex'
+              AND m.ingestion_run_id IS NOT NULL
+              AND EXISTS (
+                SELECT 1
+                FROM source_pages p
+                WHERE p.source_document_id = d.id
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM llm_runtime_reviews rr
+                    WHERE rr.ingestion_run_id = m.ingestion_run_id
+                      AND rr.source_page_id = p.id
+                      AND rr.status <> 'failed'
+                  )
+              )
+            ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.created_at ASC
+            LIMIT 1
+            """
+        ).fetchone()
+    return {str(key): str(value) for key, value in dict(row).items()} if row else None
+
+
+def _extract_json_object_text(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", stripped)
+        stripped = re.sub(r"\s*```$", "", stripped).strip()
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start < 0 or end < start:
+        raise RuntimeError("Codex runtime review response did not contain a JSON object.")
+    return stripped[start : end + 1]
+
+
+def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
+    return "\n".join(
+        [
+            "You are Codex running as the local runtime reviewer for a climbing guide ingestion campaign.",
+            "The deterministic parser is untrusted. Parser confidence values are non-authoritative and must not be used as truth.",
+            "Review every context against the source page text, page artifact, rendered table evidence, image path when present, and deterministic candidates.",
+            "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
+            "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
+            "For result, include provider codex-local, model codex-session, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
+            "Use passRecommendation pass only when every parser claim on the page is source-grounded and no parser change is needed.",
+            "If the page has parser mistakes, add findings and deterministicFeedback with concrete evidenceText and suggestedRule.",
+            "If evidence is ambiguous, fail closed with pass_with_manual_review or fail.",
+            "",
+            "Context JSON:",
+            json.dumps(_jsonable(context), indent=2, sort_keys=True),
+        ]
+    )
+
+
+def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = None) -> str:
+    cwd = cwd or Path.cwd()
+    command = _codex_command()
+    model = _codex_model()
+    with tempfile.TemporaryDirectory(prefix="codex-runtime-review-") as temp_dir:
+        output_path = Path(temp_dir) / "last-message.txt"
+        args = [
+            *command,
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--ask-for-approval",
+            "never",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "-C",
+            str(cwd),
+            "--output-last-message",
+            str(output_path),
+        ]
+        if model:
+            args.extend(["-m", model])
+        args.append("-")
+        completed = subprocess.run(
+            args,
+            cwd=cwd,
+            input=prompt,
+            text=True,
+            capture_output=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(completed.stderr or completed.stdout or f"codex exec exited with {completed.returncode}")
+        text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else completed.stdout
+        if not text.strip():
+            raise RuntimeError("Codex runtime review returned an empty response.")
+        return text.strip()
+
+
+def auto_review_once(
+    database_url: str,
+    *,
+    limit: int,
+    timeout_seconds: int,
+    mode: ReviewMode = "all_pages",
+) -> dict[str, Any]:
+    document = _active_runtime_review_document(database_url)
+    if not document:
+        return {"action": "idle"}
+    context = export_review_contexts(
+        database_url,
+        ingestion_run_id=document["ingestion_run_id"],
+        limit=limit,
+        mode=mode,
+        include_reviewed=False,
+    )
+    if not context["contexts"]:
+        return {"action": "idle", "document": document}
+    response_text = _run_codex_exec(_runtime_review_prompt(context), timeout_seconds=timeout_seconds)
+    payload = json.loads(_extract_json_object_text(response_text))
+    review_ids = import_reviews(database_url, payload, replace=True)
+    return {
+        "action": "reviewed_pages",
+        "document": document,
+        "contextCount": len(context["contexts"]),
+        "importedReviewIds": review_ids,
+        "count": len(review_ids),
+    }
+
+
+def auto_review_loop(
+    database_url: str,
+    *,
+    limit: int,
+    poll_interval_seconds: int,
+    timeout_seconds: int,
+    run_once: bool,
+    mode: ReviewMode,
+) -> None:
+    while True:
+        if _env_bool("CODEX_REVIEW_DISABLED"):
+            print(json.dumps({"action": "disabled"}), flush=True)
+            return
+        try:
+            result = auto_review_once(database_url, limit=limit, timeout_seconds=timeout_seconds, mode=mode)
+            print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
+        except Exception as error:
+            print(json.dumps({"action": "error", "error": str(error)}), file=sys.stderr, flush=True)
+        if run_once:
+            return
+        time.sleep(poll_interval_seconds)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Export pages for Codex runtime review and import Codex-authored reviews.")
     parser.add_argument("--database-url", help="Postgres DATABASE_URL. Defaults to DATABASE_URL or local Compose DB.")
@@ -574,6 +773,14 @@ def build_parser() -> argparse.ArgumentParser:
     import_parser.add_argument("--file", required=True, help="JSON review file path, or - for stdin.")
     import_parser.add_argument("--replace", action=argparse.BooleanOptionalAction, default=True)
     import_parser.set_defaults(func=_cmd_import)
+
+    auto_parser = subparsers.add_parser("auto", help="Continuously run local Codex runtime review for active campaign documents.")
+    auto_parser.add_argument("--limit", type=int, default=_env_int("CODEX_REVIEW_LIMIT", 5, 1))
+    auto_parser.add_argument("--poll-interval-seconds", type=int, default=_env_int("CODEX_REVIEW_POLL_INTERVAL_SECONDS", 20, 1))
+    auto_parser.add_argument("--timeout-seconds", type=int, default=_env_int("CODEX_REVIEW_TIMEOUT_SECONDS", 900, 60))
+    auto_parser.add_argument("--run-once", action=argparse.BooleanOptionalAction, default=_env_bool("CODEX_REVIEW_RUN_ONCE"))
+    auto_parser.add_argument("--mode", choices=("selective", "all_pages"), default=os.environ.get("CODEX_REVIEW_MODE", "all_pages"))
+    auto_parser.set_defaults(func=_cmd_auto)
 
     return parser
 
@@ -599,6 +806,17 @@ def _cmd_export(args: argparse.Namespace) -> None:
 def _cmd_import(args: argparse.Namespace) -> None:
     review_ids = import_reviews(_database_url(args.database_url), _load_json(args.file), replace=args.replace)
     print(json.dumps({"importedReviewIds": review_ids, "count": len(review_ids)}, indent=2))
+
+
+def _cmd_auto(args: argparse.Namespace) -> None:
+    auto_review_loop(
+        _database_url(args.database_url),
+        limit=max(1, args.limit),
+        poll_interval_seconds=max(1, args.poll_interval_seconds),
+        timeout_seconds=max(60, args.timeout_seconds),
+        run_once=bool(args.run_once),
+        mode=args.mode,
+    )
 
 
 def main(argv: Iterable[str] | None = None) -> None:
