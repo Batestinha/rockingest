@@ -273,6 +273,24 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             },
         )
 
+    def test_builds_candidate_expectation_from_codex_feedback_with_safety_warning(self) -> None:
+        expectation = candidate_expectation(
+            {},
+            None,
+            "Codex proposal 123 (proposed/needs_more_context) for boulder_problem Fight Simulater: "
+            "Citation matches source label 4, name Fight Simulater, and grade 6c, but the cited source text includes EXPO!.",
+        )
+
+        self.assertEqual(
+            expectation,
+            {
+                "entityType": "boulder_problem",
+                "displayName": "Fight Simulater",
+                "grade": "6c",
+                "normalizedPayloadContains": {"safetyWarnings": ["EXPO"]},
+            },
+        )
+
     def test_returns_none_without_entity_type(self) -> None:
         self.assertIsNone(candidate_expectation({}, None, "route text"))
 
@@ -340,7 +358,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 output,
             )
 
-        self.assertEqual(args[:2], ["codex", "exec"])
+        self.assertEqual(args[:4], ["codex", "--ask-for-approval", "never", "exec"])
         self.assertIn("--sandbox", args)
         self.assertIn("read-only", args)
         self.assertIn("--ask-for-approval", args)

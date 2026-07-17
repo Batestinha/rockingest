@@ -86,6 +86,10 @@ REVERSED_COMMON_TERMS = (
     "praia",
     "cavalo",
 )
+MAX_RUNTIME_REVIEW_TEXT_CHARS = 12000
+MAX_RUNTIME_REVIEW_TABLES = 4
+MAX_RUNTIME_REVIEW_TABLE_ROWS = 80
+MAX_RUNTIME_REVIEW_ROW_TEXT_CHARS = 700
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,83 @@ def _numeric(value: Any) -> float | None:
 
 def _candidate_confidence(candidate: dict[str, Any]) -> float | None:
     return _numeric(candidate.get("confidence"))
+
+
+def _truncate_text(value: Any, max_chars: int) -> str:
+    text = value if isinstance(value, str) else ""
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars].rstrip() + "\n[truncated]"
+
+
+def _compact_cells_text(cells: Any) -> str:
+    if not isinstance(cells, list):
+        return ""
+    values = [
+        str(cell.get("text")).strip()
+        for cell in cells
+        if isinstance(cell, dict) and str(cell.get("text") or "").strip()
+    ]
+    return " | ".join(values)
+
+
+def _compact_table_rows(rows: Any) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        return []
+    compacted: list[dict[str, Any]] = []
+    for row in rows[:MAX_RUNTIME_REVIEW_TABLE_ROWS]:
+        if not isinstance(row, dict):
+            continue
+        text = row.get("text") if isinstance(row.get("text"), str) else _compact_cells_text(row.get("cells"))
+        compacted.append(
+            {
+                "rowIndex": row.get("rowIndex"),
+                "text": _truncate_text(text, MAX_RUNTIME_REVIEW_ROW_TEXT_CHARS),
+            }
+        )
+    return compacted
+
+
+def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
+    if not isinstance(artifact, dict):
+        return {}
+
+    compacted: dict[str, Any] = {}
+    for key in ("confidence", "mode", "parser", "mediaType", "warnings"):
+        if key in artifact:
+            compacted[key] = artifact[key]
+
+    rendered = artifact.get("renderedTableExtraction")
+    if isinstance(rendered, dict):
+        compacted["renderedTableExtraction"] = {
+            key: rendered.get(key)
+            for key in (
+                "attempted",
+                "extractor",
+                "extractorVersion",
+                "selectedOrientationDegrees",
+                "tableCount",
+                "confidence",
+            )
+            if key in rendered
+        }
+
+    tables = artifact.get("tables")
+    if isinstance(tables, list):
+        compacted["tables"] = [
+            {
+                "renderedTableKey": table.get("renderedTableKey"),
+                "orientationDegrees": table.get("orientationDegrees"),
+                "tableIndex": table.get("tableIndex"),
+                "title": table.get("title"),
+                "warnings": table.get("warnings") if isinstance(table.get("warnings"), list) else [],
+                "rows": _compact_table_rows(table.get("rows")),
+            }
+            for table in tables[:MAX_RUNTIME_REVIEW_TABLES]
+            if isinstance(table, dict)
+        ]
+
+    return compacted
 
 
 def llm_provider_circuit_reason(error_message: str, *, consecutive_failures: int) -> str | None:
@@ -409,8 +490,8 @@ def build_runtime_review_request(
         "sourceDocumentId": job.source_document_id,
         "sourcePageId": page_id,
         "pageNumber": page.page_number,
-        "text": page.text_content or "",
-        "pageArtifact": page.artifact,
+        "text": _truncate_text(page.text_content or "", MAX_RUNTIME_REVIEW_TEXT_CHARS),
+        "pageArtifact": compact_runtime_review_artifact(page.artifact),
         "deterministicCandidates": candidate_summary,
         "reviewReasons": list(reasons),
     }

@@ -154,6 +154,107 @@ const AUTO_PROMOTABLE_ENTITY_TYPES = new Set([
 ]);
 const BLOCKED_ENTITY_TYPES = new Set(["access_note", "hazard_note", "topo_image"]);
 const MIN_CODEX_DECISION_CONFIDENCE = 0.75;
+const MAX_CANDIDATE_CONTEXT_TEXT_CHARS = 8000;
+const MAX_CANDIDATE_CONTEXT_TABLES = 3;
+const MAX_CANDIDATE_CONTEXT_TABLE_ROWS = 60;
+const MAX_CANDIDATE_CONTEXT_ROW_TEXT_CHARS = 600;
+
+function truncateText(value: unknown, maxChars: number): string {
+  const text = typeof value === "string" ? value : "";
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return `${text.slice(0, maxChars).trimEnd()}\n[truncated]`;
+}
+
+function compactCellsText(cells: unknown): string {
+  if (!Array.isArray(cells)) {
+    return "";
+  }
+  return cells
+    .filter(isRecord)
+    .map((cell) => typeof cell.text === "string" ? cell.text.trim() : "")
+    .filter(Boolean)
+    .join(" | ");
+}
+
+function compactTableRows(rows: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  return rows
+    .filter(isRecord)
+    .slice(0, MAX_CANDIDATE_CONTEXT_TABLE_ROWS)
+    .map((row) => {
+      const text = typeof row.text === "string" && row.text.trim()
+        ? row.text
+        : compactCellsText(row.cells);
+      return {
+        rowIndex: row.rowIndex,
+        text: truncateText(text, MAX_CANDIDATE_CONTEXT_ROW_TEXT_CHARS)
+      };
+    });
+}
+
+function compactRenderedTables(tables: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(tables)) {
+    return [];
+  }
+  return tables
+    .filter(isRecord)
+    .slice(0, MAX_CANDIDATE_CONTEXT_TABLES)
+    .map((table) => ({
+      id: table.id,
+      renderedTableKey: table.renderedTableKey,
+      extractorName: table.extractorName,
+      extractorVersion: table.extractorVersion,
+      orientationDegrees: table.orientationDegrees,
+      tableIndex: table.tableIndex,
+      warnings: Array.isArray(table.warnings) ? table.warnings : [],
+      confidence: table.confidence,
+      rows: compactTableRows(table.rows)
+    }));
+}
+
+function compactPageArtifact(artifact: unknown): Record<string, unknown> {
+  if (!isRecord(artifact)) {
+    return {};
+  }
+  const rendered = isRecord(artifact.renderedTableExtraction) ? artifact.renderedTableExtraction : null;
+  return {
+    confidence: artifact.confidence,
+    mode: artifact.mode,
+    parser: artifact.parser,
+    mediaType: artifact.mediaType,
+    warnings: Array.isArray(artifact.warnings) ? artifact.warnings : [],
+    renderedTableExtraction: rendered
+      ? {
+          attempted: rendered.attempted,
+          extractor: rendered.extractor,
+          extractorVersion: rendered.extractorVersion,
+          selectedOrientationDegrees: rendered.selectedOrientationDegrees,
+          tableCount: rendered.tableCount,
+          confidence: rendered.confidence
+        }
+      : undefined,
+    tables: compactRenderedTables(artifact.tables)
+  };
+}
+
+function compactSourcePage(page: unknown): unknown {
+  if (!isRecord(page)) {
+    return page;
+  }
+  return {
+    id: page.id,
+    pageNumber: page.pageNumber,
+    imageStoragePath: page.imageStoragePath,
+    textContent: truncateText(page.textContent, MAX_CANDIDATE_CONTEXT_TEXT_CHARS),
+    warnings: Array.isArray(page.warnings) ? page.warnings : [],
+    pageArtifact: compactPageArtifact(page.artifact),
+    renderedTables: compactRenderedTables(page.renderedTables)
+  };
+}
 
 export async function exportCodexCandidateReviewContexts(
   client: QueryClient,
@@ -246,7 +347,9 @@ export async function exportCodexCandidateReviewContexts(
       "Verify every promoted field against source page text, images, citations, and rendered table evidence.",
       "Use approved only when the parser payload already exactly matches the source evidence.",
       "Use edited with editedPayload when Codex can produce the corrected final candidate from the source evidence.",
-      "Use needs_more_context for access notes, hazard notes, topo images, safety-sensitive text, missing citations, source warnings, corrupted extraction, unreadable tables, or ambiguity.",
+      "For route or boulder candidates, do not reject an otherwise exact route fact solely because the same source row contains EXPO or another warning when normalizedPayload.safetyWarnings preserves that warning for explicit review; in that case use approved with medium riskClass.",
+      "Derived placeholder names such as Unnamed boulder 10 are acceptable only when the source citation contains a placeholder name and normalizedPayload.sourceNameState is source_placeholder.",
+      "Use needs_more_context for access notes, hazard notes, topo images, safety-sensitive text that is not structurally preserved, missing citations, source warnings that disappear from the parser payload/provenance, corrupted extraction, unreadable tables, or ambiguity.",
       "Use rejected for clear false positives."
     ].join(" "),
     safetyPolicy: {
@@ -270,7 +373,10 @@ export async function exportCodexCandidateReviewContexts(
         }
       ]
     },
-    candidates: result.rows
+    candidates: result.rows.map((row) => ({
+      ...row,
+      sourcePage: compactSourcePage(row.sourcePage)
+    }))
   };
 }
 
@@ -339,6 +445,13 @@ function decisionNotes(input: {
   }
 
   return lines.join("\n");
+}
+
+function errorSummary(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return "Unknown error.";
 }
 
 export function evaluateCodexCandidateDecision(input: {
@@ -662,17 +775,35 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
     };
   }
 
-  const payload = input.decision.decision === "edited"
-    ? CandidatePayloadSchema.parse(input.decision.editedPayload)
-    : input.decision.decision === "approved"
-    ? CandidatePayloadSchema.parse(candidate.rawPayload)
-    : undefined;
+  let payload: CandidatePayload | undefined;
+  const importBlockReasons: string[] = [];
+  try {
+    payload = input.decision.decision === "edited"
+      ? CandidatePayloadSchema.parse(input.decision.editedPayload)
+      : input.decision.decision === "approved"
+      ? CandidatePayloadSchema.parse(candidate.rawPayload)
+      : undefined;
+  } catch (error) {
+    importBlockReasons.push(
+      input.decision.decision === "edited"
+        ? `Codex edited payload failed candidate schema validation: ${errorSummary(error)}`
+        : `Candidate payload failed schema validation: ${errorSummary(error)}`
+    );
+  }
   const evaluation = evaluateCodexCandidateDecision({
     candidate,
-    decision: input.decision,
+    decision: importBlockReasons.length
+      ? {
+          ...input.decision,
+          decision: "needs_more_context",
+          requiresHuman: true,
+          riskClass: "high"
+        }
+      : input.decision,
     ...(payload ? { payload } : {})
   });
-  const proposalStatus = evaluation.allowed ? "proposed" : "blocked";
+  const blockReasons = [...importBlockReasons, ...evaluation.blockReasons];
+  const proposalStatus = evaluation.allowed && !importBlockReasons.length ? "proposed" : "blocked";
   const proposalId = await insertCodexCandidateProposal({
     client: input.client,
     candidate,
@@ -682,7 +813,7 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
     status: proposalStatus,
     reviewerName: input.reviewerName,
     ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
-    blockReasons: evaluation.blockReasons
+    blockReasons
   });
 
   await input.client.query(
@@ -701,7 +832,7 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
     appliedDecision: evaluation.appliedDecision,
     proposalId,
     promotion: null,
-    blockReasons: evaluation.blockReasons
+    blockReasons
   };
 }
 

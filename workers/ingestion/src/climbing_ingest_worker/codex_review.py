@@ -293,6 +293,18 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
     result.setdefault("findings", [])
     result.setdefault("deterministicFeedback", [])
     result.setdefault("warnings", [])
+    if not isinstance(result.get("summary"), dict):
+        summary_text = str(result.get("summary") or "").strip()
+        result["summary"] = {"overallAssessment": summary_text} if summary_text else {}
+    if not isinstance(result.get("findings"), list):
+        result["findings"] = []
+    if not isinstance(result.get("deterministicFeedback"), list):
+        result["deterministicFeedback"] = []
+    if not isinstance(result.get("warnings"), list):
+        warning_text = str(result.get("warnings") or "").strip()
+        result["warnings"] = [warning_text] if warning_text else []
+    result["findings"] = _normalize_findings(result["findings"])
+    result["deterministicFeedback"] = _normalize_feedback_items(result["deterministicFeedback"])
     if result.get("passRecommendation") not in ALLOWED_PASS_RECOMMENDATIONS:
         result["passRecommendation"] = "fail" if result["findings"] else "pass_with_manual_review"
     if not isinstance(result.get("candidateAudit"), dict):
@@ -305,6 +317,74 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
     _validate_findings(validated.get("findings", []))
     _validate_feedback(validated.get("deterministicFeedback", []))
     return validated
+
+
+def _first_text(*values: Any, fallback: str) -> str:
+    for value in values:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return fallback
+
+
+def _normalize_findings(findings: Any) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    if not isinstance(findings, list):
+        return normalized
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        item = dict(finding)
+        if item.get("severity") not in ALLOWED_SEVERITIES:
+            item["severity"] = "medium"
+        finding_type = item.get("findingType") or item.get("type")
+        item["findingType"] = finding_type if finding_type in ALLOWED_FINDING_TYPES else "context_gap"
+        if item.get("entityType") is not None and item.get("entityType") not in ALLOWED_ENTITY_TYPES:
+            item.pop("entityType", None)
+        item["evidenceText"] = _first_text(
+            item.get("evidenceText"),
+            item.get("evidence"),
+            item.get("sourceText"),
+            item.get("description"),
+            item.get("summary"),
+            fallback="Codex reported a parser issue without source evidence text.",
+        )
+        normalized.append(item)
+    return normalized
+
+
+def _normalize_feedback_items(items: Any) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    if not isinstance(items, list):
+        return normalized
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        feedback = dict(item)
+        if feedback.get("severity") not in ALLOWED_SEVERITIES:
+            feedback["severity"] = "medium"
+        feedback["component"] = _first_text(
+            feedback.get("component"),
+            feedback.get("parserComponent"),
+            feedback.get("area"),
+            fallback="runtime_review",
+        )
+        feedback["problem"] = _first_text(
+            feedback.get("problem"),
+            feedback.get("issue"),
+            feedback.get("reason"),
+            feedback.get("evidenceText"),
+            feedback.get("summary"),
+            fallback="Codex flagged parser output as untrustworthy.",
+        )
+        feedback["suggestedRule"] = _first_text(
+            feedback.get("suggestedRule"),
+            feedback.get("suggestion"),
+            feedback.get("recommendation"),
+            feedback.get("fix"),
+            fallback="Review the source evidence and add or adjust a parser rule before retrying this document.",
+        )
+        normalized.append(feedback)
+    return normalized
 
 
 def _validate_findings(findings: Any) -> None:
@@ -345,7 +425,7 @@ def _load_page_rows(
     reviewed_filter = "" if include_reviewed else "AND existing_review_count = 0"
     params: list[Any]
     if campaign_id:
-        params = [campaign_id, limit]
+        params = [CODEX_REVIEW_PROVIDER, campaign_id, limit]
         query = f"""
             WITH pages AS (
               SELECT
@@ -369,6 +449,7 @@ def _load_page_rows(
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
+               AND rr.provider = %s
                AND rr.status <> 'failed'
               WHERE cd.campaign_id = %s
               GROUP BY r.id, d.id, p.id
@@ -380,7 +461,7 @@ def _load_page_rows(
             LIMIT %s
         """
     elif ingestion_run_id:
-        params = [ingestion_run_id, limit]
+        params = [CODEX_REVIEW_PROVIDER, ingestion_run_id, limit]
         query = f"""
             WITH pages AS (
               SELECT
@@ -403,6 +484,7 @@ def _load_page_rows(
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
+               AND rr.provider = %s
                AND rr.status <> 'failed'
               WHERE r.id = %s
               GROUP BY r.id, d.id, p.id
@@ -414,7 +496,7 @@ def _load_page_rows(
             LIMIT %s
         """
     else:
-        params = [source_document_id, limit]
+        params = [source_document_id, CODEX_REVIEW_PROVIDER, limit]
         query = f"""
             WITH latest_run AS (
               SELECT *
@@ -444,6 +526,7 @@ def _load_page_rows(
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
+               AND rr.provider = %s
                AND rr.status <> 'failed'
               GROUP BY r.id, d.id, p.id
             )
@@ -581,7 +664,7 @@ def _codex_model() -> str:
         os.environ.get("CODEX_REVIEW_MODEL")
         or os.environ.get("AUTO_PATCH_OPENAI_MODEL")
         or os.environ.get("AUTO_PATCH_MODEL")
-        or "codex-local"
+        or ""
     )
 
 
@@ -615,12 +698,14 @@ def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
                     FROM llm_runtime_reviews rr
                     WHERE rr.ingestion_run_id = m.ingestion_run_id
                       AND rr.source_page_id = p.id
+                      AND rr.provider = %s
                       AND rr.status <> 'failed'
                   )
               )
             ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.created_at ASC
             LIMIT 1
-            """
+            """,
+            [CODEX_REVIEW_PROVIDER],
         ).fetchone()
     return {str(key): str(value) for key, value in dict(row).items()} if row else None
 
@@ -646,6 +731,8 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
             "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
             "For result, include provider codex-local, model codex-session, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
+            "Each finding must include severity, findingType, evidenceText, and optional entityType.",
+            "Each deterministicFeedback item must include severity, component, problem, and suggestedRule.",
             "Use passRecommendation pass only when every parser claim on the page is source-grounded and no parser change is needed.",
             "If the page has parser mistakes, add findings and deterministicFeedback with concrete evidenceText and suggestedRule.",
             "If evidence is ambiguous, fail closed with pass_with_manual_review or fail.",
@@ -664,11 +751,11 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
         output_path = Path(temp_dir) / "last-message.txt"
         args = [
             *command,
+            "--ask-for-approval",
+            "never",
             "exec",
             "--sandbox",
             "read-only",
-            "--ask-for-approval",
-            "never",
             "--ephemeral",
             "--skip-git-repo-check",
             "-C",
@@ -689,7 +776,10 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
             check=False,
         )
         if completed.returncode != 0:
-            raise RuntimeError(completed.stderr or completed.stdout or f"codex exec exited with {completed.returncode}")
+            details = completed.stderr or completed.stdout or f"codex exec exited with {completed.returncode}"
+            if len(details) > 4000:
+                details = "[truncated]\n" + details[-4000:]
+            raise RuntimeError(details)
         text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else completed.stdout
         if not text.strip():
             raise RuntimeError("Codex runtime review returned an empty response.")

@@ -24,6 +24,42 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["model"], CODEX_REVIEW_MODEL)
         self.assertEqual(result["promptVersion"], CODEX_REVIEW_PROMPT_VERSION)
 
+    def test_normalize_review_result_coerces_sparse_codex_output(self) -> None:
+        result = normalize_review_result({
+            "result": {
+                "summary": "Page needs manual review.",
+                "warnings": "Codex returned a compact review.",
+            },
+        })
+
+        self.assertEqual(result["summary"]["overallAssessment"], "Page needs manual review.")
+        self.assertEqual(result["warnings"], ["Codex returned a compact review."])
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["deterministicFeedback"], [])
+
+    def test_normalize_review_result_coerces_sparse_feedback_items(self) -> None:
+        result = normalize_review_result({
+            "result": {
+                "summary": {},
+                "findings": [
+                    {
+                        "type": "other",
+                        "description": "Parser missed a row.",
+                    }
+                ],
+                "deterministicFeedback": [
+                    {
+                        "problem": "Table orientation caused bad extraction.",
+                    }
+                ],
+            },
+        })
+
+        self.assertEqual(result["findings"][0]["findingType"], "other")
+        self.assertEqual(result["findings"][0]["evidenceText"], "Parser missed a row.")
+        self.assertEqual(result["deterministicFeedback"][0]["component"], "runtime_review")
+        self.assertIn("parser rule", result["deterministicFeedback"][0]["suggestedRule"])
+
     def test_normalize_review_records_requires_page_identity(self) -> None:
         with self.assertRaisesRegex(ValueError, "sourcePageId"):
             normalize_review_records({
@@ -35,21 +71,22 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                 "warnings": [],
             })
 
-    def test_normalize_review_result_validates_finding_shape(self) -> None:
-        with self.assertRaisesRegex(ValueError, "invalid findingType"):
-            normalize_review_result({
-                "summary": {},
-                "findings": [
-                    {
-                        "severity": "medium",
-                        "findingType": "unsupported",
-                        "entityType": "sport_route",
-                        "evidenceText": "Route table row was skipped.",
-                    }
-                ],
-                "deterministicFeedback": [],
-                "warnings": [],
-            })
+    def test_normalize_review_result_coerces_invalid_finding_type(self) -> None:
+        result = normalize_review_result({
+            "summary": {},
+            "findings": [
+                {
+                    "severity": "medium",
+                    "findingType": "unsupported",
+                    "entityType": "sport_route",
+                    "evidenceText": "Route table row was skipped.",
+                }
+            ],
+            "deterministicFeedback": [],
+            "warnings": [],
+        })
+
+        self.assertEqual(result["findings"][0]["findingType"], "context_gap")
 
 
 if __name__ == "__main__":

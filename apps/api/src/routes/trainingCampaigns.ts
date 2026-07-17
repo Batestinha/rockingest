@@ -167,10 +167,41 @@ export interface CodexParserFeedback {
   evidenceText: string;
 }
 
+const autoPromotionRiskBlockReason = "Only low-risk Codex decisions can auto-promote candidates.";
+
+function safetyReportBlockReasons(value: unknown): string[] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return [];
+  }
+  const blockReasons = (value as { blockReasons?: unknown }).blockReasons;
+  return Array.isArray(blockReasons)
+    ? blockReasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+}
+
+function codexRequestedApprovalBlockedOnlyByPromotionRisk(input: {
+  status: string;
+  requestedDecision?: string | null;
+  checkedCitations?: boolean | null;
+  safetyReport?: unknown;
+}): boolean {
+  if (input.status !== "blocked" || !["approved", "edited"].includes(input.requestedDecision ?? "")) {
+    return false;
+  }
+  if (input.checkedCitations !== true) {
+    return false;
+  }
+  const blockReasons = safetyReportBlockReasons(input.safetyReport);
+  return blockReasons.length > 0 && blockReasons.every((reason) => reason === autoPromotionRiskBlockReason);
+}
+
 export function codexParserFeedbackForDecision(input: {
   proposalId: string;
   status: string;
+  requestedDecision?: string | null;
   appliedDecision: string;
+  checkedCitations?: boolean | null;
+  safetyReport?: unknown;
   entityType: string;
   displayName?: string | null;
   rationale?: string | null;
@@ -179,6 +210,9 @@ export function codexParserFeedbackForDecision(input: {
     return null;
   }
   if (input.status === "applied" && input.appliedDecision === "approved") {
+    return null;
+  }
+  if (codexRequestedApprovalBlockedOnlyByPromotionRisk(input)) {
     return null;
   }
 
@@ -1082,7 +1116,10 @@ async function syncCodexCandidateFeedbackForRun(
   const proposals = await client.query<{
     proposalId: string;
     status: string;
+    requestedDecision: string;
     appliedDecision: string;
+    checkedCitations: boolean;
+    safetyReport: unknown;
     sourceDocumentId: string;
     sourcePageId: string | null;
     entityType: string;
@@ -1096,7 +1133,10 @@ async function syncCodexCandidateFeedbackForRun(
           p.id::text AS "proposalId",
           p.candidate_entity_id,
           p.status,
+          p.requested_decision AS "requestedDecision",
           p.applied_decision AS "appliedDecision",
+          p.checked_citations AS "checkedCitations",
+          p.safety_report_json AS "safetyReport",
           p.rationale
         FROM codex_candidate_decision_proposals p
         JOIN candidate_entities c ON c.id = p.candidate_entity_id
@@ -1330,7 +1370,10 @@ async function collectCompletedRunMetrics(
         SELECT DISTINCT ON (p.candidate_entity_id)
           p.candidate_entity_id,
           p.status,
-          p.applied_decision
+          p.requested_decision,
+          p.applied_decision,
+          p.checked_citations,
+          p.safety_report_json
         FROM codex_candidate_decision_proposals p
         JOIN candidate_entities c ON c.id = p.candidate_entity_id
         WHERE c.ingestion_run_id = $1
@@ -1346,6 +1389,18 @@ async function collectCompletedRunMetrics(
             OR COALESCE((
               latest_proposal.status IN ('proposed', 'applied')
               AND latest_proposal.applied_decision IN ('approved', 'edited')
+            ), false)
+            OR COALESCE((
+              latest_proposal.status = 'blocked'
+              AND latest_proposal.requested_decision IN ('approved', 'edited')
+              AND latest_proposal.checked_citations IS TRUE
+              AND jsonb_typeof(latest_proposal.safety_report_json->'blockReasons') = 'array'
+              AND jsonb_array_length(latest_proposal.safety_report_json->'blockReasons') > 0
+              AND NOT EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements_text(latest_proposal.safety_report_json->'blockReasons') AS block_reason(value)
+                WHERE block_reason.value <> 'Only low-risk Codex decisions can auto-promote candidates.'
+              )
             ), false)
           ) AS codex_trusted,
           (

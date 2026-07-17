@@ -19,7 +19,7 @@ interface CodexCandidateAutomationConfig {
   pollIntervalSeconds: number;
   limit: number;
   timeoutSeconds: number;
-  model: string;
+  model: string | undefined;
   command: string[];
 }
 
@@ -31,6 +31,11 @@ function envBool(name: string, fallback = false): boolean {
 function envInt(name: string, fallback: number, minimum: number): number {
   const parsed = Number.parseInt(process.env[name] ?? "", 10);
   return Number.isFinite(parsed) && parsed >= minimum ? parsed : fallback;
+}
+
+function envString(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value ? value : undefined;
 }
 
 function commandFromEnv(): string[] {
@@ -47,10 +52,9 @@ function loadConfig(): CodexCandidateAutomationConfig {
     pollIntervalSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS", 20, 1),
     limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 25, 1), 100),
     timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60),
-    model: process.env.CODEX_CANDIDATE_AUTOMATION_MODEL
-      ?? process.env.AUTO_PATCH_OPENAI_MODEL
-      ?? process.env.AUTO_PATCH_MODEL
-      ?? "codex-local",
+    model: envString("CODEX_CANDIDATE_AUTOMATION_MODEL")
+      ?? envString("AUTO_PATCH_OPENAI_MODEL")
+      ?? envString("AUTO_PATCH_MODEL"),
     command: commandFromEnv()
   };
 }
@@ -70,6 +74,10 @@ export function extractJsonObjectText(text: string): string {
     throw new Error("Codex response did not contain a JSON object.");
   }
   return stripped.slice(start, end + 1);
+}
+
+function tailText(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `[truncated]\n${text.slice(-maxChars)}`;
 }
 
 async function activeCandidateDocument(): Promise<ActiveCandidateDocument | null> {
@@ -128,11 +136,11 @@ async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: stri
     const commandPrefixArgs = config.command.slice(1);
     const args = [
       ...commandPrefixArgs,
+      "--ask-for-approval",
+      "never",
       "exec",
       "--sandbox",
       "read-only",
-      "--ask-for-approval",
-      "never",
       "--ephemeral",
       "--skip-git-repo-check",
       "-C",
@@ -149,9 +157,19 @@ async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: stri
       const child = spawn(command, args, { cwd: process.cwd(), stdio: ["pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
-      const timeout = setTimeout(() => {
+      let settled = false;
+      let timeout: NodeJS.Timeout;
+      const finish = (callback: () => void) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timeout);
+        callback();
+      };
+      timeout = setTimeout(() => {
         child.kill("SIGTERM");
-        reject(new Error(`Codex candidate automation timed out after ${config.timeoutSeconds} seconds.`));
+        finish(() => reject(new Error(`Codex candidate automation timed out after ${config.timeoutSeconds} seconds.`)));
       }, config.timeoutSeconds * 1000);
       child.stdout.setEncoding("utf-8");
       child.stderr.setEncoding("utf-8");
@@ -162,18 +180,29 @@ async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: stri
         stderr += chunk;
       });
       child.on("error", (error) => {
-        clearTimeout(timeout);
-        reject(error);
+        finish(() => reject(error));
+      });
+      child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code === "EPIPE") {
+          return;
+        }
+        finish(() => reject(error));
       });
       child.on("close", (code) => {
-        clearTimeout(timeout);
-        resolve({ code, stdout, stderr });
+        finish(() => resolve({ code, stdout, stderr }));
       });
-      child.stdin.end(prompt);
+      try {
+        child.stdin.end(prompt);
+      } catch (error) {
+        const code = error instanceof Error && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
+        if (code !== "EPIPE") {
+          finish(() => reject(error));
+        }
+      }
     });
 
     if (result.code !== 0) {
-      throw new Error(result.stderr || result.stdout || `codex exec exited with ${result.code}`);
+      throw new Error(tailText(result.stderr || result.stdout || `codex exec exited with ${result.code}`, 4000));
     }
     const output = (await readFile(outputPath, "utf-8")).trim() || result.stdout.trim();
     if (!output) {

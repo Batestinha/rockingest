@@ -177,6 +177,22 @@ test("turns Codex rejected route decisions into low-risk-eligible parser feedbac
   assert.match(feedback?.suggestedRule ?? "", /not emitted as candidates/);
 });
 
+test("does not turn promotion-risk-only Codex approvals into parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "33333333-3333-4333-8333-333333333333",
+    status: "blocked",
+    requestedDecision: "approved",
+    appliedDecision: "needs_more_context",
+    checkedCitations: true,
+    safetyReport: { blockReasons: ["Only low-risk Codex decisions can auto-promote candidates."] },
+    entityType: "boulder_problem",
+    displayName: "Porco Voador",
+    rationale: "Codex verified the route fields, but the source line includes safety-sensitive EXPO text."
+  });
+
+  assert.equal(feedback, null);
+});
+
 test("keeps campaign waiting until parser patch deployment completes", () => {
   assert.deepEqual(
     summarizeParserPatchGate({

@@ -50,6 +50,21 @@ def _normal(value: Any) -> str:
     return " ".join(str(value or "").lower().split())
 
 
+def _contains_expected(actual: Any, expected: Any) -> bool:
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict):
+            return False
+        return all(key in actual and _contains_expected(actual.get(key), value) for key, value in expected.items())
+    if isinstance(expected, list):
+        if not isinstance(actual, list):
+            return False
+        for expected_item in expected:
+            if not any(_contains_expected(actual_item, expected_item) for actual_item in actual):
+                return False
+        return True
+    return _normal(actual) == _normal(expected)
+
+
 def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
     entity_type = expectation.get("entityType")
     if entity_type is not None and candidate.get("entity_type") != entity_type:
@@ -74,6 +89,12 @@ def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
             if isinstance(citation, dict)
         )
         if _normal(source_text) not in _normal(haystack):
+            return False
+
+    normalized_payload_contains = expectation.get("normalizedPayloadContains")
+    if normalized_payload_contains is not None:
+        normalized_payload = candidate.get("normalized_payload")
+        if not _contains_expected(normalized_payload, normalized_payload_contains):
             return False
 
     return True

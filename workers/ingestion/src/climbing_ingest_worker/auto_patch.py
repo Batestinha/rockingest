@@ -65,7 +65,7 @@ class AutoPatchRuntimeSettings:
     max_runs_per_day: int = 3
     allowed_risk_level: str = "low"
     provider: str = "disabled"
-    model: str = "codex-local"
+    model: str = ""
     base_branch: str = "main"
     poll_interval_seconds: float = 10.0
 
@@ -257,7 +257,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         max_runs_per_day=_setting_int(values, "autoPatch.maxRunsPerDay", 3),
         allowed_risk_level=allowed_risk,
         provider=provider,
-        model=_setting_str(values, "autoPatch.model", "codex-local"),
+        model=_setting_str(values, "autoPatch.model", ""),
         base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
     )
@@ -744,9 +744,44 @@ def route_example_expectation(entity_type: str, evidence_text: str | None) -> di
     return {}
 
 
+def feedback_claim_expectation(evidence_text: str | None) -> dict[str, Any]:
+    if not evidence_text:
+        return {}
+    match = re.search(
+        r"\bfor\s+(?P<entity>[a-z_]+)\s+(?P<label>[^:]+):",
+        evidence_text,
+        re.IGNORECASE,
+    )
+    if not match:
+        return {}
+    label = match.group("label").strip(" .")
+    if not label or label.lower() == "unnamed parser claim":
+        return {}
+    expectation: dict[str, Any] = {
+        "entityType": match.group("entity").lower(),
+        "displayName": label[:120],
+    }
+    grade_match = re.search(r"\bgrade\s+[\"']?(?P<grade>[0-9][abc](?:\+)?|V\+?|IV|VI|VII|VIII)[\"']?", evidence_text, re.IGNORECASE)
+    if grade_match:
+        expectation["grade"] = grade_match.group("grade")
+    return expectation
+
+
+def safety_provenance_expectation(evidence_text: str | None) -> dict[str, Any]:
+    if not evidence_text:
+        return {}
+    warnings: list[str] = []
+    if re.search(r"\bEXPO!?\b", evidence_text, re.IGNORECASE):
+        warnings.append("EXPO")
+    if not warnings:
+        return {}
+    return {"normalizedPayloadContains": {"safetyWarnings": warnings}}
+
+
 def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: str | None, evidence_text: str | None) -> dict[str, Any] | None:
     payload = payload if isinstance(payload, dict) else {}
-    entity_type = payload.get("entityType") or fallback_entity_type
+    feedback_expectation = feedback_claim_expectation(evidence_text)
+    entity_type = payload.get("entityType") or fallback_entity_type or feedback_expectation.get("entityType")
     if not isinstance(entity_type, str):
         return None
     expectation: dict[str, Any] = {"entityType": entity_type}
@@ -758,11 +793,16 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
             break
     if "displayName" not in expectation and evidence_expectation.get("displayName"):
         expectation["displayName"] = evidence_expectation["displayName"]
+    if "displayName" not in expectation and feedback_expectation.get("displayName"):
+        expectation["displayName"] = feedback_expectation["displayName"]
     grade = field_value(payload, "grade")
     if grade is not None:
         expectation["grade"] = str(grade)
     elif evidence_expectation.get("grade"):
         expectation["grade"] = evidence_expectation["grade"]
+    elif feedback_expectation.get("grade"):
+        expectation["grade"] = feedback_expectation["grade"]
+    expectation.update(safety_provenance_expectation(evidence_text))
     return expectation
 
 
@@ -1160,11 +1200,11 @@ def codex_exec_args(
 ) -> list[str]:
     args = [
         *config.codex_command,
+        "--ask-for-approval",
+        "never",
         "exec",
         "--sandbox",
         "read-only",
-        "--ask-for-approval",
-        "never",
         "--ephemeral",
         "-C",
         str(worktree),
