@@ -1115,15 +1115,22 @@ def build_file_replacement_prompt(
     fixture_texts = []
     for path in fixture_paths[:6]:
         fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
-    candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py")
+    candidates_py = read_file_excerpt(
+        worktree,
+        "workers/ingestion/src/climbing_ingest_worker/candidates.py",
+        max_chars=120000,
+    )
     parser_version_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/parser_version.py", max_chars=4000)
-    tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
+    tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=120000)
     return "\n\n".join(
         [
             "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
             "Return strict JSON only. Do not include markdown fences or explanation.",
             'JSON schema: {"files":[{"path":"relative/path.py","content":"full file content"}]}',
             "Include only files that need to change. The content must be the complete replacement content for each file.",
+            "The full current contents of each replaceable file are provided below; preserve all unrelated functions, tests, and behavior exactly.",
+            "Do not rewrite candidates.py from memory, remove existing parser capabilities, or delete existing tests.",
+            "All existing worker tests must continue to pass after these replacements.",
             "Allowed replacement files:",
             "- workers/ingestion/src/climbing_ingest_worker/candidates.py",
             "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
@@ -1179,6 +1186,8 @@ def normalize_patch_diff(text: str) -> str:
     fence_start = stripped.find("\n```")
     if fence_start >= 0:
         stripped = stripped[:fence_start].rstrip()
+    if stripped and not stripped.endswith("\n"):
+        stripped += "\n"
     return stripped
 
 

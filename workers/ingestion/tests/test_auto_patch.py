@@ -10,6 +10,7 @@ from climbing_ingest_worker.auto_patch import (
     FileReplacement,
     PatchRun,
     apply_file_replacements,
+    build_file_replacement_prompt,
     build_patch_prompt,
     candidate_expectation,
     codex_exec_args,
@@ -164,6 +165,16 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         self.assertTrue(normalize_patch_diff(response).startswith("diff --git "))
         self.assertNotIn("```", normalize_patch_diff(response))
 
+    def test_normalize_patch_diff_preserves_trailing_newline_for_git_apply(self) -> None:
+        response = """diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
+--- a/workers/ingestion/tests/test_candidates.py
++++ b/workers/ingestion/tests/test_candidates.py
+@@ -1 +1 @@
+-old
++new"""
+
+        self.assertTrue(normalize_patch_diff(response).endswith("\n"))
+
     def test_only_patch_format_errors_are_retryable(self) -> None:
         self.assertTrue(retryable_patch_synthesis_error("Patch synthesis did not return a unified git diff."))
         self.assertFalse(retryable_patch_synthesis_error("Direct auto-patch model calls are disabled."))
@@ -202,6 +213,31 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             )
 
             self.assertEqual((root / "workers/ingestion/tests/test_candidates.py").read_text(encoding="utf-8"), "print('ok')\n")
+
+    def test_file_replacement_prompt_uses_full_file_context_and_preservation_guardrails(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            candidates_path = root / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "candidates.py"
+            tests_path = root / "workers" / "ingestion" / "tests" / "test_candidates.py"
+            parser_version_path = root / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "parser_version.py"
+            candidates_path.parent.mkdir(parents=True, exist_ok=True)
+            tests_path.parent.mkdir(parents=True, exist_ok=True)
+            parser_version_path.parent.mkdir(parents=True, exist_ok=True)
+            candidates_path.write_text("def existing_parser_behavior():\n    return 'preserve me'\n", encoding="utf-8")
+            tests_path.write_text("def test_existing_parser_behavior():\n    assert True\n", encoding="utf-8")
+            parser_version_path.write_text('DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v3"\n', encoding="utf-8")
+
+            prompt = build_file_replacement_prompt(
+                make_patch_run(),
+                [],
+                root,
+                {"ok": False},
+                prior_patch_failure="corrupt patch",
+            )
+
+        self.assertIn("preserve all unrelated functions, tests, and behavior exactly", prompt)
+        self.assertIn("def existing_parser_behavior", prompt)
+        self.assertIn("def test_existing_parser_behavior", prompt)
 
     def test_local_merge_requires_all_safety_gates(self) -> None:
         settings = AutoPatchRuntimeSettings(
