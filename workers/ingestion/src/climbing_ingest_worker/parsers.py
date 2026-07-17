@@ -43,266 +43,458 @@ def page_image_path(storage_dir: Path, source_document_id: str, page_number: int
     return page_dir / f"page-{page_number:04d}.png"
 
 
-def ocr_image(image: Any, *, page_width: int, page_height: int) -> tuple[str, list[dict[str, Any]], float | None]:
-    import pytesseract
-    from pytesseract import Output
+def _clean_text(value: Any) -> str:
+    return " ".join(str(value or "").replace("\n", " ").split())
 
-    data = pytesseract.image_to_data(image, output_type=Output.DICT)
-    line_map: dict[tuple[int, int, int], dict[str, Any]] = {}
 
-    for index, raw_text in enumerate(data.get("text", [])):
-        text = str(raw_text).strip()
-        if not text:
-            continue
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
-        try:
-            confidence = float(data["conf"][index])
-        except (TypeError, ValueError):
-            confidence = -1
 
-        left = int(data["left"][index])
-        top = int(data["top"][index])
-        width = int(data["width"][index])
-        height = int(data["height"][index])
-        key = (
-            int(data["block_num"][index]),
-            int(data["par_num"][index]),
-            int(data["line_num"][index]),
-        )
+def _obj_value(value: Any, key: str, default: Any = None) -> Any:
+    if isinstance(value, dict):
+        return value.get(key, default)
+    return getattr(value, key, default)
 
-        entry = line_map.setdefault(
-            key,
+
+def _page_number_from_item(item: Any) -> int:
+    provenance = _obj_value(item, "prov", [])
+    if isinstance(provenance, list) and provenance:
+        page_no = _number(_obj_value(provenance[0], "page_no"))
+        if page_no is not None and page_no >= 1:
+            return int(page_no)
+    return 1
+
+
+def _page_size(page: Any) -> tuple[int | None, int | None]:
+    size = _obj_value(page, "size")
+    width = _number(_obj_value(size, "width"))
+    height = _number(_obj_value(size, "height"))
+    return (
+        int(round(width)) if width is not None and width > 0 else None,
+        int(round(height)) if height is not None and height > 0 else None,
+    )
+
+
+def _bbox_from_docling(value: Any, *, page_width: int | None, page_height: int | None) -> dict[str, float] | None:
+    if page_width is None or page_height is None:
+        return None
+
+    left = _number(_obj_value(value, "l"))
+    top = _number(_obj_value(value, "t"))
+    right = _number(_obj_value(value, "r"))
+    bottom = _number(_obj_value(value, "b"))
+    if left is None or top is None or right is None or bottom is None:
+        return None
+
+    origin = str(_obj_value(value, "coord_origin", "TOPLEFT")).upper()
+    if "BOTTOMLEFT" in origin:
+        top, bottom = page_height - bottom, page_height - top
+
+    return normalize_bbox(left, top, right - left, bottom - top, page_width, page_height)
+
+
+def _item_bbox(item: Any, *, page_width: int | None, page_height: int | None) -> dict[str, float] | None:
+    provenance = _obj_value(item, "prov", [])
+    if not isinstance(provenance, list) or not provenance:
+        return None
+    return _bbox_from_docling(_obj_value(provenance[0], "bbox"), page_width=page_width, page_height=page_height)
+
+
+def _row_bbox(cells: list[dict[str, Any]]) -> dict[str, float] | None:
+    boxes = [cell.get("boundingBox") for cell in cells if isinstance(cell.get("boundingBox"), dict)]
+    if not boxes:
+        return None
+    left = min(float(box.get("x") or 0) for box in boxes)
+    top = min(float(box.get("y") or 0) for box in boxes)
+    right = max(float(box.get("x") or 0) + float(box.get("width") or 0) for box in boxes)
+    bottom = max(float(box.get("y") or 0) + float(box.get("height") or 0) for box in boxes)
+    return {
+        "x": max(0, min(1, left)),
+        "y": max(0, min(1, top)),
+        "width": max(0, min(1, right - left)),
+        "height": max(0, min(1, bottom - top)),
+    }
+
+
+def _table_cell_text(cell: Any) -> str:
+    for key in ("text", "content", "value"):
+        text = _clean_text(_obj_value(cell, key))
+        if text:
+            return text
+    return ""
+
+
+def _table_cell_bbox(cell: Any, *, page_width: int | None, page_height: int | None) -> dict[str, float] | None:
+    return _bbox_from_docling(_obj_value(cell, "bbox"), page_width=page_width, page_height=page_height)
+
+
+def _table_cells(item: Any) -> list[Any]:
+    data = _obj_value(item, "data")
+    cells = _obj_value(data, "table_cells")
+    if isinstance(cells, list):
+        return cells
+    cells = _obj_value(data, "grid")
+    if isinstance(cells, list):
+        flattened: list[Any] = []
+        for row in cells:
+            if isinstance(row, list):
+                flattened.extend(row)
+        return flattened
+    return []
+
+
+def _cell_index(cell: Any, *keys: str) -> int | None:
+    for key in keys:
+        value = _number(_obj_value(cell, key))
+        if value is not None and value >= 0:
+            return int(value)
+    return None
+
+
+def _table_rows_from_cells(item: Any, *, page_width: int | None, page_height: int | None) -> list[dict[str, Any]]:
+    rows: dict[int, list[dict[str, Any]]] = {}
+    for index, cell in enumerate(_table_cells(item)):
+        text = _table_cell_text(cell)
+        row_index = _cell_index(cell, "start_row_offset_idx", "row", "row_index")
+        column_index = _cell_index(cell, "start_col_offset_idx", "col", "column_index")
+        if row_index is None:
+            row_index = index
+        if column_index is None:
+            column_index = 0
+        normalized_cell: dict[str, Any] = {
+            "rowIndex": row_index,
+            "columnIndex": column_index,
+            "text": text,
+        }
+        bbox = _table_cell_bbox(cell, page_width=page_width, page_height=page_height)
+        if bbox is not None:
+            normalized_cell["boundingBox"] = bbox
+        rows.setdefault(row_index, []).append(normalized_cell)
+
+    normalized_rows: list[dict[str, Any]] = []
+    for row_index in sorted(rows):
+        cells = sorted(rows[row_index], key=lambda cell: int(cell.get("columnIndex") or 0))
+        row_text = " ".join(cell["text"] for cell in cells if cell.get("text"))
+        row: dict[str, Any] = {
+            "rowIndex": row_index,
+            "text": row_text,
+            "cells": cells,
+        }
+        bbox = _row_bbox(cells)
+        if bbox is not None:
+            row["boundingBox"] = bbox
+        normalized_rows.append(row)
+    return normalized_rows
+
+
+def _dataframe_rows(item: Any, document: Any) -> list[dict[str, Any]]:
+    try:
+        dataframe = item.export_to_dataframe(doc=document)
+    except Exception:
+        return []
+
+    try:
+        values = dataframe.fillna("").astype(str).values.tolist()
+    except Exception:
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for row_index, values_row in enumerate(values):
+        cells = [
             {
-                "kind": "ocr_line",
-                "words": [],
-                "confidences": [],
-                "left": left,
-                "top": top,
-                "right": left + width,
-                "bottom": top + height,
-            },
-        )
-        entry["words"].append(text)
-        if confidence >= 0:
-            entry["confidences"].append(confidence / 100)
-        entry["left"] = min(entry["left"], left)
-        entry["top"] = min(entry["top"], top)
-        entry["right"] = max(entry["right"], left + width)
-        entry["bottom"] = max(entry["bottom"], top + height)
-
-    text_blocks: list[dict[str, Any]] = []
-    confidence_values: list[float] = []
-    for entry in line_map.values():
-        confidence = (
-            sum(entry["confidences"]) / len(entry["confidences"])
-            if entry["confidences"]
-            else None
-        )
-        if confidence is not None:
-            confidence_values.append(confidence)
-
-        text_blocks.append(
+                "rowIndex": row_index,
+                "columnIndex": column_index,
+                "text": _clean_text(value),
+            }
+            for column_index, value in enumerate(values_row)
+        ]
+        rows.append(
             {
-                "kind": "ocr_line",
-                "text": " ".join(entry["words"]),
-                "boundingBox": normalize_bbox(
-                    entry["left"],
-                    entry["top"],
-                    entry["right"] - entry["left"],
-                    entry["bottom"] - entry["top"],
-                    page_width,
-                    page_height,
-                ),
-                "confidence": confidence,
+                "rowIndex": row_index,
+                "text": " ".join(cell["text"] for cell in cells if cell["text"]),
+                "cells": cells,
             }
         )
-
-    text_blocks.sort(key=lambda block: (block["boundingBox"]["y"], block["boundingBox"]["x"]))
-    text_content = "\n".join(block["text"] for block in text_blocks)
-    average_confidence = sum(confidence_values) / len(confidence_values) if confidence_values else None
-    return text_content, text_blocks, average_confidence
+    return rows
 
 
-def group_pdf_words(words: list[dict[str, Any]], page_width: float, page_height: float) -> list[dict[str, Any]]:
-    lines: list[dict[str, Any]] = []
-    for word in words:
-        text = str(word.get("text", "")).strip()
-        if not text:
-            continue
-
-        top = float(word.get("top", 0))
-        matching_line = next((line for line in lines if abs(line["top"] - top) <= 3), None)
-        if matching_line is None:
-            matching_line = {
-                "kind": "pdf_text_line",
-                "words": [],
-                "top": top,
-                "left": float(word.get("x0", 0)),
-                "right": float(word.get("x1", 0)),
-                "bottom": float(word.get("bottom", top)),
-            }
-            lines.append(matching_line)
-
-        matching_line["words"].append(
-            {
-                "text": text,
-                "x0": float(word.get("x0", 0)),
-                "x1": float(word.get("x1", 0)),
-                "top": top,
-                "bottom": float(word.get("bottom", top)),
-                "upright": bool(word.get("upright", True)),
-                "direction": word.get("direction"),
-            }
-        )
-        matching_line["left"] = min(matching_line["left"], float(word.get("x0", 0)))
-        matching_line["right"] = max(matching_line["right"], float(word.get("x1", 0)))
-        matching_line["bottom"] = max(matching_line["bottom"], float(word.get("bottom", top)))
-
-    text_blocks: list[dict[str, Any]] = []
-    for line in lines:
-        line["words"].sort(key=lambda word: word["x0"])
-        text_blocks.append(
-            {
-                "kind": "pdf_text_line",
-                "text": " ".join(word["text"] for word in line["words"]),
-                "boundingBox": normalize_bbox(
-                    line["left"],
-                    line["top"],
-                    line["right"] - line["left"],
-                    line["bottom"] - line["top"],
-                    page_width,
-                    page_height,
-                ),
-                "confidence": 0.98,
-                "words": [
-                    {
-                        "text": word["text"],
-                        "boundingBox": normalize_bbox(
-                            word["x0"],
-                            word["top"],
-                            word["x1"] - word["x0"],
-                            word["bottom"] - word["top"],
-                            page_width,
-                            page_height,
-                        ),
-                        "upright": word["upright"],
-                        "direction": word["direction"],
-                    }
-                    for word in line["words"]
-                ],
-            }
-        )
-
-    text_blocks.sort(key=lambda block: (block["boundingBox"]["y"], block["boundingBox"]["x"]))
-    return text_blocks
+def _exported_document(document: Any) -> dict[str, Any]:
+    try:
+        exported = document.export_to_dict()
+    except Exception:
+        return {}
+    return exported if isinstance(exported, dict) else {}
 
 
-class ImageMetadataParser:
-    name = "image-tesseract"
+def _exported_markdown(document: Any) -> str | None:
+    try:
+        markdown = document.export_to_markdown()
+    except Exception:
+        return None
+    return markdown if isinstance(markdown, str) else None
+
+
+def _docling_error_summary(errors: Any) -> list[str]:
+    if not isinstance(errors, list):
+        return []
+    warnings: list[str] = []
+    for error in errors:
+        message = _clean_text(_obj_value(error, "message") or error)
+        if message:
+            warnings.append(message)
+    return warnings
+
+
+class DoclingParser:
+    name = "docling"
+    supported_suffixes = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
 
     def can_parse(self, media_type: str, path: Path) -> bool:
-        return media_type.startswith("image/")
+        return (
+            media_type == "application/pdf"
+            or media_type.startswith("image/")
+            or path.suffix.lower() in self.supported_suffixes
+        )
+
+    def _converter(self) -> Any:
+        try:
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+            from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
+
+            pipeline_options = PdfPipelineOptions()
+            pipeline_options.do_ocr = True
+            pipeline_options.do_table_structure = True
+            pipeline_options.generate_page_images = True
+            pipeline_options.generate_picture_images = True
+            pipeline_options.images_scale = 2.0
+            if hasattr(pipeline_options, "table_structure_options"):
+                pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
+            try:
+                from docling.datamodel.pipeline_options import TesseractCliOcrOptions
+
+                pipeline_options.ocr_options = TesseractCliOcrOptions(lang=["eng", "por"])
+            except Exception:
+                pass
+
+            format_options: dict[Any, Any] = {}
+            allowed_formats: list[Any] = []
+            pdf_format = getattr(InputFormat, "PDF", None)
+            image_format = getattr(InputFormat, "IMAGE", None)
+            if pdf_format is not None:
+                allowed_formats.append(pdf_format)
+                format_options[pdf_format] = PdfFormatOption(pipeline_options=pipeline_options)
+            if image_format is not None:
+                allowed_formats.append(image_format)
+                format_options[image_format] = ImageFormatOption(pipeline_options=pipeline_options)
+            return DocumentConverter(allowed_formats=allowed_formats or None, format_options=format_options or None)
+        except ModuleNotFoundError as error:
+            raise RuntimeError("Docling is required for ingestion. Install workers/ingestion with the docling dependency.") from error
+        except Exception:
+            from docling.document_converter import DocumentConverter
+
+            return DocumentConverter()
+
+    def _page_items(self, document: Any) -> dict[int, Any]:
+        pages = _obj_value(document, "pages", {})
+        if isinstance(pages, dict):
+            indexed: dict[int, Any] = {}
+            for page_no, page in pages.items():
+                try:
+                    normalized_page_no = int(page_no)
+                except (TypeError, ValueError):
+                    continue
+                if normalized_page_no >= 1:
+                    indexed[normalized_page_no] = page
+            return indexed
+        if isinstance(pages, list):
+            indexed: dict[int, Any] = {}
+            for index, page in enumerate(pages, start=1):
+                page_no = _number(_obj_value(page, "page_no"))
+                indexed[int(page_no) if page_no else index] = page
+            return indexed
+        return {1: None}
+
+    def _save_page_image(
+        self,
+        page: Any,
+        *,
+        storage_dir: Path,
+        source_document_id: str,
+        page_number: int,
+    ) -> tuple[str | None, int | None, int | None]:
+        image = _obj_value(page, "image")
+        pil_image = _obj_value(image, "pil_image")
+        if pil_image is None:
+            return None, None, None
+
+        rendered_path = page_image_path(storage_dir, source_document_id, page_number)
+        pil_image.save(rendered_path, format="PNG")
+        width, height = getattr(pil_image, "size", (None, None))
+        return str(rendered_path), int(width) if width else None, int(height) if height else None
+
+    def _docling_version(self) -> str | None:
+        try:
+            import docling
+        except Exception:
+            return None
+        version = getattr(docling, "__version__", None)
+        return str(version) if version else None
+
+    def _item_metadata(self, item: Any, level: int) -> dict[str, Any]:
+        metadata: dict[str, Any] = {
+            "doclingType": type(item).__name__,
+            "level": level,
+        }
+        label = _obj_value(item, "label")
+        if label is not None:
+            metadata["label"] = str(label)
+        self_ref = _obj_value(item, "self_ref")
+        if isinstance(self_ref, str):
+            metadata["selfRef"] = self_ref
+        return metadata
+
+    def _collect_items(self, document: Any) -> tuple[dict[int, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
+        text_blocks_by_page: dict[int, list[dict[str, Any]]] = {}
+        tables_by_page: dict[int, list[dict[str, Any]]] = {}
+        page_sizes = {page_no: _page_size(page) for page_no, page in self._page_items(document).items()}
+
+        try:
+            iterator = document.iterate_items()
+        except Exception:
+            iterator = []
+
+        for item, level in iterator:
+            page_number = _page_number_from_item(item)
+            page_width, page_height = page_sizes.get(page_number, (None, None))
+            type_name = type(item).__name__
+
+            if type_name == "TableItem" or _table_cells(item):
+                rows = _table_rows_from_cells(item, page_width=page_width, page_height=page_height)
+                if not rows:
+                    rows = _dataframe_rows(item, document)
+                table_text = "\n".join(row["text"] for row in rows if row.get("text"))
+                table_index = len(tables_by_page.setdefault(page_number, []))
+                table: dict[str, Any] = {
+                    "kind": "docling_table",
+                    "renderedTableKey": f"docling-page-{page_number}-table-{table_index}",
+                    "extractor": self.name,
+                    "extractorVersion": self._docling_version(),
+                    "tableIndex": table_index,
+                    "rows": rows,
+                    "text": table_text,
+                    "confidence": 0.86 if rows else 0.35,
+                    **self._item_metadata(item, level),
+                }
+                bbox = _item_bbox(item, page_width=page_width, page_height=page_height)
+                if bbox is not None:
+                    table["boundingBox"] = bbox
+                tables_by_page[page_number].append(table)
+                continue
+
+            text = _clean_text(_obj_value(item, "text"))
+            if not text:
+                continue
+            block: dict[str, Any] = {
+                "kind": "docling_text",
+                "text": text,
+                "confidence": 0.9,
+                **self._item_metadata(item, level),
+            }
+            bbox = _item_bbox(item, page_width=page_width, page_height=page_height)
+            if bbox is not None:
+                block["boundingBox"] = bbox
+            text_blocks_by_page.setdefault(page_number, []).append(block)
+
+        for blocks in text_blocks_by_page.values():
+            blocks.sort(key=lambda block: (block.get("boundingBox", {}).get("y", 0), block.get("boundingBox", {}).get("x", 0)))
+
+        return text_blocks_by_page, tables_by_page
 
     def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
-        from PIL import Image, ImageOps
+        converter = self._converter()
+        result = converter.convert(path)
+        document = getattr(result, "document", None)
+        if document is None:
+            raise RuntimeError("Docling conversion did not return a document.")
 
-        with Image.open(path) as image:
-            image = ImageOps.exif_transpose(image).convert("RGB")
-            width, height = image.size
-            text_content, text_blocks, ocr_confidence = ocr_image(image, page_width=width, page_height=height)
-            return [
+        exported = _exported_document(document)
+        markdown = _exported_markdown(document)
+        warnings = _docling_error_summary(getattr(result, "errors", []))
+        status = getattr(result, "status", None)
+        page_items = self._page_items(document)
+        text_blocks_by_page, tables_by_page = self._collect_items(document)
+        page_numbers = sorted(set(page_items) | set(text_blocks_by_page) | set(tables_by_page) or {1})
+
+        artifacts: list[PageArtifact] = []
+        for page_number in page_numbers:
+            page = page_items.get(page_number)
+            width, height = _page_size(page)
+            image_storage_path, image_width, image_height = self._save_page_image(
+                page,
+                storage_dir=storage_dir,
+                source_document_id=source_document_id,
+                page_number=page_number,
+            )
+            if image_storage_path is None and media_type.startswith("image/") and page_number == 1:
+                image_storage_path = str(path)
+            width = width or image_width
+            height = height or image_height
+
+            text_blocks = text_blocks_by_page.get(page_number, [])
+            tables = tables_by_page.get(page_number, [])
+            text_content = "\n".join(block["text"] for block in text_blocks if block.get("text"))
+            if not text_content and markdown and page_number == 1:
+                text_content = markdown
+                text_blocks = [
+                    {
+                        "kind": "docling_markdown",
+                        "text": markdown,
+                        "confidence": 0.65,
+                    }
+                ]
+
+            image_regions = [
+                {
+                    "kind": "docling_page_image",
+                    "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1},
+                }
+            ] if image_storage_path else []
+
+            artifacts.append(
                 PageArtifact(
-                    page_number=1,
+                    page_number=page_number,
                     width=width,
                     height=height,
-                    image_storage_path=str(path),
-                    text_content=text_content,
+                    image_storage_path=image_storage_path,
+                    text_content=text_content or None,
                     artifact={
                         "parser": self.name,
+                        "mode": "docling_document",
                         "mediaType": media_type,
                         "regions": [],
                         "textBlocks": text_blocks,
-                        "tables": [],
-                        "imageRegions": [
-                            {
-                                "kind": "source_image",
-                                "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1},
-                            }
-                        ],
-                        "confidence": ocr_confidence if ocr_confidence is not None else 0.35,
+                        "tables": tables,
+                        "imageRegions": image_regions,
+                        "warnings": warnings,
+                        "confidence": 0.9 if text_blocks or tables else 0.3,
+                        "docling": {
+                            "version": self._docling_version(),
+                            "status": str(status) if status is not None else None,
+                            "pageCount": len(page_numbers),
+                            "exportKeys": sorted(exported.keys()),
+                        },
                     },
                 )
-            ]
-
-
-class PdfTextAndOcrParser:
-    name = "pdfplumber-tesseract"
-
-    def can_parse(self, media_type: str, path: Path) -> bool:
-        return media_type == "application/pdf" or path.suffix.lower() == ".pdf"
-
-    def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
-        import pdfplumber
-        from pdf2image import convert_from_path
-
-        artifacts: list[PageArtifact] = []
-        with pdfplumber.open(path) as pdf:
-            rendered_pages = convert_from_path(path, dpi=180, fmt="png")
-            for index, page in enumerate(pdf.pages):
-                page_number = index + 1
-                page_width = float(page.width)
-                page_height = float(page.height)
-                rendered_image = rendered_pages[index].convert("RGB") if index < len(rendered_pages) else None
-                rendered_path = page_image_path(storage_dir, source_document_id, page_number)
-                if rendered_image is not None:
-                    rendered_image.save(rendered_path)
-
-                warnings: list[str] = []
-                words = page.extract_words() or []
-                text_blocks = group_pdf_words(words, page_width, page_height)
-                text_content = "\n".join(block["text"] for block in text_blocks)
-                extractor_mode = "pdf_text"
-                confidence = 0.95 if text_blocks else 0.35
-
-                if not text_blocks and rendered_image is not None:
-                    text_content, text_blocks, ocr_confidence = ocr_image(
-                        rendered_image,
-                        page_width=rendered_image.width,
-                        page_height=rendered_image.height,
-                    )
-                    extractor_mode = "ocr_rendered_page"
-                    confidence = ocr_confidence if ocr_confidence is not None else 0.35
-
-                if rendered_image is None:
-                    warnings.append("Could not render PDF page image with Poppler.")
-
-                artifacts.append(
-                    PageArtifact(
-                        page_number=page_number,
-                        width=int(rendered_image.width) if rendered_image else int(page_width),
-                        height=int(rendered_image.height) if rendered_image else int(page_height),
-                        image_storage_path=str(rendered_path) if rendered_image else None,
-                        text_content=text_content,
-                        artifact={
-                            "parser": self.name,
-                            "mode": extractor_mode,
-                            "mediaType": media_type,
-                            "regions": [],
-                            "textBlocks": text_blocks,
-                            "tables": [],
-                            "imageRegions": [
-                                {
-                                    "kind": "rendered_page",
-                                    "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1},
-                                }
-                            ]
-                            if rendered_image
-                            else [],
-                            "warnings": warnings,
-                            "confidence": confidence,
-                        },
-                    )
-                )
+            )
 
         return artifacts
 
@@ -337,10 +529,10 @@ class FallbackParser:
 
 def default_parsers() -> list[DocumentParser]:
     return [
-        ImageMetadataParser(),
-        PdfTextAndOcrParser(),
+        DoclingParser(),
         FallbackParser(),
     ]
+
 
 def parse_document(media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
     for parser in default_parsers():
