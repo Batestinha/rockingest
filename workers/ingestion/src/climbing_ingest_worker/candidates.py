@@ -54,6 +54,8 @@ ROUTE_TABLE_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
+ROUTE_SAFETY_WARNING_RE = re.compile(r"\bEXPO\b!?", re.IGNORECASE)
+
 
 def has_letters(value: str, minimum: int = 3) -> bool:
     return len(re.findall(r"[^\W\d_]", value, re.UNICODE)) >= minimum
@@ -1049,6 +1051,74 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
     return None
 
 
+def _safety_warnings_from_text(value: str) -> list[str]:
+    warnings: list[str] = []
+    for match in ROUTE_SAFETY_WARNING_RE.finditer(value):
+        warning = match.group(0).rstrip("!").upper()
+        if warning not in warnings:
+            warnings.append(warning)
+    return warnings
+
+
+def _citation_source_texts(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        texts: list[str] = []
+        citation_value = value.get("citation")
+        if isinstance(citation_value, dict) and isinstance(
+            citation_value.get("sourceText"), str
+        ):
+            texts.append(citation_value["sourceText"])
+        for child in value.values():
+            texts.extend(_citation_source_texts(child))
+        return texts
+    if isinstance(value, list):
+        texts = []
+        for child in value:
+            texts.extend(_citation_source_texts(child))
+        return texts
+    return []
+
+
+def _append_unique(values: list[str], additions: list[str]) -> list[str]:
+    merged = list(values)
+    for value in additions:
+        if value not in merged:
+            merged.append(value)
+    return merged
+
+
+def _apply_route_safety_warnings(candidate: dict[str, Any]) -> None:
+    if candidate.get("entity_type") not in {
+        "sport_route",
+        "boulder_problem",
+        "multipitch_route",
+    }:
+        return
+
+    source_texts: list[str] = []
+    for citation_value in candidate.get("source_citations") or []:
+        if isinstance(citation_value, dict) and isinstance(
+            citation_value.get("sourceText"), str
+        ):
+            source_texts.append(citation_value["sourceText"])
+    source_texts.extend(_citation_source_texts(candidate.get("raw_payload")))
+
+    warnings: list[str] = []
+    for source_text in source_texts:
+        warnings = _append_unique(warnings, _safety_warnings_from_text(source_text))
+    if not warnings:
+        return
+
+    normalized_payload = candidate.setdefault("normalized_payload", {})
+    existing = normalized_payload.get("safetyWarnings")
+    existing_warnings = (
+        [warning for warning in existing if isinstance(warning, str)]
+        if isinstance(existing, list)
+        else []
+    )
+    normalized_payload["safetyWarnings"] = _append_unique(existing_warnings, warnings)
+
+
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -1096,6 +1166,7 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
             candidates[route["dedupe_key"]] = route
 
     for candidate in candidates.values():
+        _apply_route_safety_warnings(candidate)
         candidate.pop("dedupe_key", None)
 
     return list(candidates.values())

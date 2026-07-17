@@ -700,6 +700,17 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["display_name"], "Poseidon 1ºL.")
         self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "Poseidon1ºL.")
 
+    def test_preserves_expo_warning_on_boulder_candidates(self) -> None:
+        candidates = extract_candidates(
+            self.job,
+            self.page("BLOCO DA TAPADA\n4 Fight Simulater 6c EXPO!"),
+        )
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        fight = next(candidate for candidate in boulders if candidate["display_name"] == "Fight Simulater")
+        self.assertEqual(fight["raw_payload"]["grade"]["value"], "6C")
+        self.assertEqual(fight["normalized_payload"]["safetyWarnings"], ["EXPO"])
+
     def test_rejects_author_biographies_as_approach_notes(self) -> None:
         text = "\n".join(
             [
