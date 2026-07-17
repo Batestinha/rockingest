@@ -97,6 +97,21 @@ def _table_row_text(row: dict[str, Any]) -> str:
     return " ".join(text for text in (_table_cell_text(cell) for cell in cells) if text)
 
 
+def _table_row_full_text(row: dict[str, Any]) -> str:
+    row_text = _table_row_text(row)
+    cells = row.get("cells") if isinstance(row.get("cells"), list) else []
+    cell_text = re.sub(
+        r"\s+",
+        " ",
+        " ".join(text for text in (_table_cell_text(cell) for cell in cells) if text),
+    ).strip()
+    if not cell_text:
+        return row_text
+    if not row_text or row_text in cell_text:
+        return cell_text
+    return re.sub(r"\s+", " ", f"{row_text} {cell_text}").strip()
+
+
 def _table_row_values(row: dict[str, Any]) -> list[str]:
     cells = row.get("cells") if isinstance(row.get("cells"), list) else []
     values = [_table_cell_text(cell) for cell in cells]
@@ -1087,6 +1102,166 @@ def _append_unique(values: list[str], additions: list[str]) -> list[str]:
     return merged
 
 
+def _candidate_field_texts(candidate: dict[str, Any], field_name: str) -> list[str]:
+    raw_payload = candidate.get("raw_payload")
+    if not isinstance(raw_payload, dict):
+        return []
+
+    field_value = raw_payload.get(field_name)
+    values: list[str] = []
+    if isinstance(field_value, dict):
+        for key in ("value", "raw"):
+            value = field_value.get(key)
+            if isinstance(value, (str, int, float)):
+                text = str(value).strip()
+                if text and text not in values:
+                    values.append(text)
+    elif isinstance(field_value, (str, int, float)):
+        text = str(field_value).strip()
+        if text:
+            values.append(text)
+    return values
+
+
+def _route_candidate_name_texts(candidate: dict[str, Any]) -> list[str]:
+    names = _candidate_field_texts(candidate, "name")
+    display_name = candidate.get("display_name")
+    if isinstance(display_name, str):
+        cleaned = display_name.strip()
+        if cleaned and cleaned not in names:
+            names.append(cleaned)
+    return names
+
+
+def _row_text_has_label(row_text: str, label: str) -> bool:
+    if re.fullmatch(r"\d{1,3}", label):
+        return bool(re.search(rf"(?<!\d){re.escape(label)}(?!\d)", row_text))
+    return label.casefold() in row_text.casefold()
+
+
+def _row_text_matches_route_candidate(row_text: str, candidate: dict[str, Any]) -> bool:
+    row_key = row_text.casefold()
+    names = _route_candidate_name_texts(candidate)
+    if not names or not any(name.casefold() in row_key for name in names):
+        return False
+
+    labels = _candidate_field_texts(candidate, "sourceLabel")
+    if labels and not any(_row_text_has_label(row_text, label) for label in labels):
+        return False
+
+    grades = _candidate_field_texts(candidate, "grade")
+    if grades and not any(grade.casefold() in row_key for grade in grades):
+        return False
+
+    return True
+
+
+def _matching_route_table_rows(candidate: dict[str, Any], page: PageArtifact) -> list[dict[str, Any]]:
+    if candidate.get("entity_type") not in {
+        "sport_route",
+        "boulder_problem",
+        "multipitch_route",
+    }:
+        return []
+
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+    rows: list[dict[str, Any]] = []
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        table_rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+        for row in table_rows:
+            if not isinstance(row, dict):
+                continue
+            row_text = _table_row_full_text(row)
+            if row_text and _row_text_matches_route_candidate(row_text, candidate):
+                rows.append(row)
+    return rows
+
+
+def _table_row_grade_for_candidate(candidate: dict[str, Any], row: dict[str, Any]) -> str | None:
+    labels = _candidate_field_texts(candidate, "sourceLabel")
+    names = _route_candidate_name_texts(candidate)
+
+    for value in _table_row_values(row):
+        text = value.strip()
+        if not text:
+            continue
+        if any(text.strip(" .):-").casefold() == label.casefold() for label in labels):
+            continue
+
+        grade_source = text
+        for name in names:
+            name_index = grade_source.casefold().find(name.casefold())
+            if name_index >= 0:
+                grade_source = grade_source[name_index + len(name) :]
+                break
+        if not grade_source.strip():
+            continue
+
+        grade, _sit_start = _grade_from_table_cell(grade_source)
+        if grade:
+            return grade
+
+    row_text = _table_row_full_text(row)
+    for name in names:
+        name_index = row_text.casefold().find(name.casefold())
+        if name_index < 0:
+            continue
+        grade, _sit_start = _grade_from_table_cell(row_text[name_index + len(name) :])
+        if grade:
+            return grade
+    return None
+
+
+def _route_table_row_source_texts(candidate: dict[str, Any], page: PageArtifact) -> list[str]:
+    source_texts: list[str] = []
+    for row in _matching_route_table_rows(candidate, page):
+        source_texts = _append_unique(source_texts, [_table_row_full_text(row)])
+    return source_texts
+
+
+def _apply_boulder_table_grade_from_provenance(job: IngestionJob, page: PageArtifact, candidate: dict[str, Any]) -> None:
+    if candidate.get("entity_type") != "boulder_problem":
+        return
+    raw_payload = candidate.get("raw_payload")
+    if not isinstance(raw_payload, dict) or _candidate_field_texts(candidate, "grade"):
+        return
+
+    for row in _matching_route_table_rows(candidate, page):
+        raw_grade = _table_row_grade_for_candidate(candidate, row)
+        if not raw_grade:
+            continue
+        source_text = _table_row_full_text(row)
+        raw_payload["grade"] = field(job, page, normalize_grade(raw_grade, boulder=True), source_text, 0.72, raw=raw_grade)
+        raw_payload.setdefault("gradeSystem", "font_boulder")
+        return
+
+
+def _apply_route_table_row_provenance(job: IngestionJob, page: PageArtifact, candidate: dict[str, Any]) -> None:
+    source_texts = _route_table_row_source_texts(candidate, page)
+    if not source_texts:
+        return
+
+    source_citations = candidate.get("source_citations")
+    if not isinstance(source_citations, list):
+        source_citations = []
+        candidate["source_citations"] = source_citations
+
+    existing_source_texts = [
+        citation_value.get("sourceText")
+        for citation_value in source_citations
+        if isinstance(citation_value, dict) and isinstance(citation_value.get("sourceText"), str)
+    ]
+    confidence = candidate.get("confidence")
+    citation_confidence = float(confidence) if isinstance(confidence, (int, float)) else 0.7
+    for source_text in source_texts:
+        if source_text not in existing_source_texts:
+            source_citations.append(citation(job, page, source_text, citation_confidence))
+            existing_source_texts.append(source_text)
+
+
 def _apply_route_safety_warnings(candidate: dict[str, Any]) -> None:
     if candidate.get("entity_type") not in {
         "sport_route",
@@ -1166,6 +1341,8 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
             candidates[route["dedupe_key"]] = route
 
     for candidate in candidates.values():
+        _apply_boulder_table_grade_from_provenance(job, page, candidate)
+        _apply_route_table_row_provenance(job, page, candidate)
         _apply_route_safety_warnings(candidate)
         candidate.pop("dedupe_key", None)
 

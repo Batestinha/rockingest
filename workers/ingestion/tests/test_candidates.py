@@ -711,6 +711,41 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(fight["raw_payload"]["grade"]["value"], "6C")
         self.assertEqual(fight["normalized_payload"]["safetyWarnings"], ["EXPO"])
 
+    def test_preserves_expo_warning_from_rendered_table_row_cells(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "docling-page-2-table-0",
+                    "extractor": "docling",
+                    "rows": [
+                        {
+                            "rowIndex": 9,
+                            "text": "9 Império dos Sentados CS 7a",
+                            "cells": [
+                                {"columnIndex": 0, "text": "9"},
+                                {"columnIndex": 1, "text": "Império dos Sentados"},
+                                {"columnIndex": 2, "text": "CS"},
+                                {"columnIndex": 3, "text": "7a"},
+                                {"columnIndex": 4, "text": "EXPO"},
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("BLOCO DA TAPADA", artifact=artifact))
+        boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
+
+        imperio = next(candidate for candidate in boulders if candidate["display_name"] == "Império dos Sentados")
+        self.assertEqual(imperio["raw_payload"]["grade"]["value"], "7A")
+        self.assertEqual(imperio["normalized_payload"]["safetyWarnings"], ["EXPO"])
+        self.assertTrue(
+            any(
+                isinstance(citation.get("sourceText"), str) and "EXPO" in citation["sourceText"]
+                for citation in imperio["source_citations"]
+            )
+        )
+
     def test_rejects_author_biographies_as_approach_notes(self) -> None:
         text = "\n".join(
             [
