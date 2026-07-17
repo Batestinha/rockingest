@@ -81,6 +81,10 @@ interface StartCampaignIterationResult {
   reusedActiveRuns: number;
 }
 
+interface StartCampaignIterationOptions {
+  sourceDocumentId?: string;
+}
+
 export interface AutonomousEvidenceDecisionSummary {
   acceptedFindings: number;
   usefulFeedback: number;
@@ -728,6 +732,45 @@ async function loadNextCampaignDocument(client: QueryClient, campaignId: string)
   return docs.rows[0] ?? null;
 }
 
+async function loadCampaignDocumentById(
+  client: QueryClient,
+  campaignId: string,
+  sourceDocumentId: string
+): Promise<{ id: string; status: string } | null> {
+  const docs = await client.query<{ id: string; status: string }>(
+    `
+      SELECT source_document_id::text AS id, status
+      FROM training_campaign_documents
+      WHERE campaign_id = $1
+        AND source_document_id = $2
+        AND status <> 'passed'
+      FOR UPDATE
+    `,
+    [campaignId, sourceDocumentId]
+  );
+  return docs.rows[0] ?? null;
+}
+
+export async function loadParserPatchRetryDocumentId(client: QueryClient, iterationId: string): Promise<string | null> {
+  const docs = await client.query<{ sourceDocumentId: string }>(
+    `
+      SELECT m.source_document_id::text AS "sourceDocumentId"
+      FROM training_campaign_metrics m
+      JOIN training_campaign_documents cd
+        ON cd.campaign_id = m.campaign_id
+       AND cd.source_document_id = m.source_document_id
+      WHERE m.iteration_id = $1
+        AND m.status = 'awaiting_parser_patch'
+        AND cd.status <> 'passed'
+      ORDER BY m.created_at ASC
+      LIMIT 1
+      FOR UPDATE OF cd
+    `,
+    [iterationId]
+  );
+  return docs.rows[0]?.sourceDocumentId ?? null;
+}
+
 async function parserPatchGateForIteration(
   client: QueryClient,
   iterationId: string
@@ -795,7 +838,8 @@ async function parserPatchGateForIteration(
 
 async function startCampaignIteration(
   client: QueryClient,
-  campaignId: string
+  campaignId: string,
+  options: StartCampaignIterationOptions = {}
 ): Promise<StartCampaignIterationResult> {
   const campaign = await client.query<{
     id: string;
@@ -842,6 +886,7 @@ async function startCampaignIteration(
     [campaignId]
   );
   const awaitingParserPatchId = awaitingParserPatch.rows[0]?.id;
+  let parserPatchRetryDocumentId: string | null = null;
   if (awaitingParserPatchId) {
     const gate = await parserPatchGateForIteration(client, awaitingParserPatchId);
     if (!gate.ready) {
@@ -849,11 +894,27 @@ async function startCampaignIteration(
         parserPatchGate: gate
       });
     }
+    parserPatchRetryDocumentId = await loadParserPatchRetryDocumentId(client, awaitingParserPatchId);
+    if (!parserPatchRetryDocumentId) {
+      throw new CampaignActionError("queue_complete", "Parser patch iteration has no document to retry.", {
+        parserPatchGate: gate,
+        parserPatchIterationId: awaitingParserPatchId
+      });
+    }
   }
 
-  const doc = await loadNextCampaignDocument(client, campaignId);
+  const requestedDocumentId = options.sourceDocumentId ?? parserPatchRetryDocumentId;
+  const doc = requestedDocumentId
+    ? await loadCampaignDocumentById(client, campaignId, requestedDocumentId)
+    : await loadNextCampaignDocument(client, campaignId);
   if (!doc) {
-    throw new CampaignActionError("queue_complete", "Campaign document queue is already complete.");
+    throw new CampaignActionError(
+      "queue_complete",
+      requestedDocumentId
+        ? "Requested campaign document is already complete or is not part of this campaign."
+        : "Campaign document queue is already complete.",
+      requestedDocumentId ? { sourceDocumentId: requestedDocumentId } : undefined
+    );
   }
 
   const iterationCount = await client.query<{ count: number }>(

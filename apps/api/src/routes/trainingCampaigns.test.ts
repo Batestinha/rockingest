@@ -11,6 +11,7 @@ const {
   evaluateDocumentAcceptance,
   isAutonomousFeedbackEligible,
   isAutonomousFindingEligible,
+  loadParserPatchRetryDocumentId,
   normalizeAcceptanceCriteria,
   summarizeParserPatchGate
 } = await import("./trainingCampaigns.js");
@@ -228,6 +229,26 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
     }).ready,
     true
   );
+});
+
+test("uses the awaiting parser-patch document for the next parser loop", async () => {
+  let capturedSql = "";
+  let capturedParams: unknown[] = [];
+  const client = {
+    async query(sql: string, params: unknown[]) {
+      capturedSql = sql;
+      capturedParams = params;
+      return { rows: [{ sourceDocumentId: "11111111-1111-4111-8111-111111111111" }] };
+    }
+  };
+
+  const documentId = await loadParserPatchRetryDocumentId(client as never, "22222222-2222-4222-8222-222222222222");
+
+  assert.equal(documentId, "11111111-1111-4111-8111-111111111111");
+  assert.deepEqual(capturedParams, ["22222222-2222-4222-8222-222222222222"]);
+  assert.match(capturedSql, /m\.status = 'awaiting_parser_patch'/);
+  assert.match(capturedSql, /cd\.status <> 'passed'/);
+  assert.match(capturedSql, /FOR UPDATE OF cd/);
 });
 
 test("flags route candidates extracted from access prose", () => {
