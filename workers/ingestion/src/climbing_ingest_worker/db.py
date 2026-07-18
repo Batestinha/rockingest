@@ -182,6 +182,68 @@ class Database:
 
         return float(row["page_eur"] or 0) if row is not None else 0.0
 
+    def write_campaign_event(
+        self,
+        *,
+        job: IngestionJob,
+        event_type: str,
+        phase: str,
+        status: str,
+        message: str,
+        payload: dict[str, Any] | None = None,
+        source_page_id: str | None = None,
+    ) -> None:
+        from psycopg.types.json import Jsonb
+
+        try:
+            with self.connect() as conn:
+                with conn.transaction():
+                    conn.execute(
+                        """
+                        INSERT INTO training_campaign_events (
+                          campaign_id,
+                          iteration_id,
+                          source_document_id,
+                          ingestion_run_id,
+                          source_page_id,
+                          event_type,
+                          phase,
+                          status,
+                          message,
+                          payload_json
+                        )
+                        SELECT
+                          cd.campaign_id,
+                          c.current_iteration_id,
+                          %s,
+                          %s,
+                          %s,
+                          %s,
+                          %s,
+                          %s,
+                          %s,
+                          %s
+                        FROM training_campaign_documents cd
+                        JOIN training_campaigns c ON c.id = cd.campaign_id
+                        WHERE cd.latest_ingestion_run_id = %s
+                        """,
+                        [
+                            job.source_document_id,
+                            job.run_id,
+                            source_page_id,
+                            event_type,
+                            phase,
+                            status,
+                            message,
+                            Jsonb(payload or {}),
+                            job.run_id,
+                        ],
+                    )
+        except Exception as error:
+            if getattr(error, "sqlstate", None) == "42P01":
+                return
+            raise
+
     def write_page_artifact(
         self,
         *,

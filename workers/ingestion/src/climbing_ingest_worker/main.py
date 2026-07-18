@@ -82,7 +82,31 @@ def process_job(db: Database, job: IngestionJob) -> None:
     config = get_config()
     runtime_settings = db.read_worker_runtime_settings()
     budget_tracker = LlmBudgetTracker(runtime_settings, db.read_llm_spend_snapshot_eur(job))
+    db.write_campaign_event(
+        job=job,
+        event_type="ingestion_run_started",
+        phase="parser",
+        status="processing",
+        message=f"Started parsing {job.original_filename}.",
+        payload={"parserVersion": DETERMINISTIC_PARSER_VERSION, "mediaType": job.media_type},
+    )
+    db.write_campaign_event(
+        job=job,
+        event_type="document_parse_started",
+        phase="parser",
+        status="processing",
+        message="Document parsing started.",
+        payload={"storagePath": job.storage_path},
+    )
     page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
+    db.write_campaign_event(
+        job=job,
+        event_type="document_parse_completed",
+        phase="parser",
+        status="completed",
+        message=f"Document parsing produced {len(page_artifacts)} page artifact(s).",
+        payload={"pageCount": len(page_artifacts), "parserVersion": DETERMINISTIC_PARSER_VERSION},
+    )
     llm_client = (
         StructuredExtractionClient(config.api_base_url, runtime_settings.llm_request_timeout_seconds)
         if runtime_settings.llm_assist_mode != "disabled"
@@ -113,7 +137,20 @@ def process_job(db: Database, job: IngestionJob) -> None:
 
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
+        db.write_campaign_event(
+            job=job,
+            event_type="page_parse_started",
+            phase="parser",
+            status="processing",
+            message=f"Parsing page {artifact.page_number}.",
+            payload={"pageNumber": artifact.page_number},
+        )
         preliminary_candidates = extract_candidates(job, artifact)
+        rendered_table_status = "not_selected"
+        rendered_table_payload: dict[str, object] = {
+            "pageNumber": artifact.page_number,
+            "preliminaryCandidateCount": len(preliminary_candidates),
+        }
         if (
             runtime_settings.rendered_table_extraction_enabled
             and should_extract_rendered_tables(
@@ -122,7 +159,10 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 sparse_text_line_threshold=runtime_settings.rendered_table_sparse_text_line_threshold,
             )
         ):
+            rendered_table_status = "selected"
             if rendered_table_pages_used >= runtime_settings.rendered_table_max_pages_per_run:
+                rendered_table_status = "skipped"
+                rendered_table_payload["skipReason"] = "worker.renderedTableMaxPagesPerRun reached"
                 artifact = with_rendered_tables(
                     artifact,
                     {
@@ -134,6 +174,8 @@ def process_job(db: Database, job: IngestionJob) -> None:
             else:
                 rendered_table_pause_reason = wait_for_rendered_table_capacity(runtime_settings, config.poll_interval_seconds)
                 if rendered_table_pause_reason:
+                    rendered_table_status = "skipped"
+                    rendered_table_payload["skipReason"] = rendered_table_pause_reason
                     artifact = with_rendered_tables(
                         artifact,
                         {
@@ -150,6 +192,8 @@ def process_job(db: Database, job: IngestionJob) -> None:
                             max_rotations_per_page=runtime_settings.rendered_table_max_rotations_per_page,
                         ),
                     )
+                    rendered_table_status = "completed"
+                    rendered_table_payload["tableCount"] = len(artifact.artifact.get("tables", [])) if isinstance(artifact.artifact, dict) and isinstance(artifact.artifact.get("tables"), list) else 0
                     rendered_table_pages_used += 1
 
         page_id = db.write_page_artifact(
@@ -161,6 +205,31 @@ def process_job(db: Database, job: IngestionJob) -> None:
             text_content=artifact.text_content,
             artifact=artifact.artifact,
         )
+        db.write_campaign_event(
+            job=job,
+            source_page_id=page_id,
+            event_type="page_artifact_written",
+            phase="parser",
+            status="completed",
+            message=f"Page {artifact.page_number} source artifact stored.",
+            payload={
+                "pageNumber": artifact.page_number,
+                "parser": artifact.artifact.get("parser") if isinstance(artifact.artifact, dict) else None,
+                "mode": artifact.artifact.get("mode") if isinstance(artifact.artifact, dict) else None,
+                "confidence": artifact.artifact.get("confidence") if isinstance(artifact.artifact, dict) else None,
+                "warnings": artifact.artifact.get("warnings") if isinstance(artifact.artifact, dict) else [],
+            },
+        )
+        if rendered_table_status != "not_selected":
+            db.write_campaign_event(
+                job=job,
+                source_page_id=page_id,
+                event_type="rendered_table_extraction",
+                phase="parser",
+                status=rendered_table_status,
+                message=f"Rendered table extraction {rendered_table_status} for page {artifact.page_number}.",
+                payload=rendered_table_payload,
+            )
         budget_tracker.set_page_spend(page_id, db.read_llm_page_spend_eur(page_id))
 
         deterministic_candidates = extract_candidates(job, artifact)
@@ -192,6 +261,20 @@ def process_job(db: Database, job: IngestionJob) -> None:
                     "confidence": enriched_candidate["confidence"],
                 }
             )
+
+        db.write_campaign_event(
+            job=job,
+            source_page_id=page_id,
+            event_type="deterministic_candidates_written",
+            phase="parser",
+            status="completed",
+            message=f"Parser emitted {len(stored_deterministic_candidates)} candidate(s) for page {artifact.page_number}.",
+            payload={
+                "pageNumber": artifact.page_number,
+                "candidateCount": len(stored_deterministic_candidates),
+                "entityTypes": sorted({str(item["entity_type"]) for item in stored_deterministic_candidates}),
+            },
+        )
 
         runtime_review_decision = triage_page_for_runtime_review(
             artifact,
@@ -247,6 +330,19 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 else:
                     budget_tracker.reserve(source_page_id=page_id, decision=budget_decision)
                     llm_review_pages_used += 1
+                    db.write_campaign_event(
+                        job=job,
+                        source_page_id=page_id,
+                        event_type="runtime_review_started",
+                        phase="runtime_review",
+                        status="processing",
+                        message=f"Runtime review started for page {artifact.page_number}.",
+                        payload={
+                            "pageNumber": artifact.page_number,
+                            "reasons": list(runtime_review_decision.reasons),
+                            "includeImage": runtime_review_decision.include_image,
+                        },
+                    )
                     review_request = build_runtime_review_request(
                         job=job,
                         page_id=page_id,
@@ -295,6 +391,23 @@ def process_job(db: Database, job: IngestionJob) -> None:
                             extraction_artifact_id=review_artifact_id,
                             runtime_review_id=review_id,
                         )
+                        db.write_campaign_event(
+                            job=job,
+                            source_page_id=page_id,
+                            event_type="runtime_review_completed",
+                            phase="runtime_review",
+                            status=str(review_result.get("passRecommendation", "completed")),
+                            message=f"Runtime review completed for page {artifact.page_number}.",
+                            payload={
+                                "pageNumber": artifact.page_number,
+                                "reviewId": review_id,
+                                "findingCount": len(review_result.get("findings", [])) if isinstance(review_result.get("findings"), list) else 0,
+                                "feedbackCount": len(review_result.get("deterministicFeedback", [])) if isinstance(review_result.get("deterministicFeedback"), list) else 0,
+                                "confidence": review_result.get("confidence"),
+                                "provider": review_result.get("provider"),
+                                "model": review_result.get("model"),
+                            },
+                        )
                     except Exception as error:
                         record_llm_failure(error)
                         logger.warning("LLM runtime review failed for page %s: %s", artifact.page_number, error)
@@ -318,6 +431,15 @@ def process_job(db: Database, job: IngestionJob) -> None:
                                 "error": str(error),
                                 "budget": budget_artifact_payload(budget_decision, reasons=runtime_review_decision.reasons),
                             },
+                        )
+                        db.write_campaign_event(
+                            job=job,
+                            source_page_id=page_id,
+                            event_type="runtime_review_failed",
+                            phase="runtime_review",
+                            status="failed",
+                            message=f"Runtime review failed for page {artifact.page_number}: {error}",
+                            payload={"pageNumber": artifact.page_number, "reviewId": review_id, "error": str(error)},
                         )
 
         triage_decisions = triage_page_for_llm(
@@ -436,6 +558,20 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 llm_pages_used += 1
                 llm_page_counted = True
             llm_tasks_used += 1
+            db.write_campaign_event(
+                job=job,
+                source_page_id=page_id,
+                event_type="llm_extraction_started",
+                phase="llm_extraction",
+                status="processing",
+                message=f"LLM extraction task {decision.task} started for page {artifact.page_number}.",
+                payload={
+                    "pageNumber": artifact.page_number,
+                    "task": decision.task,
+                    "reasons": list(decision.reasons),
+                    "includeImage": decision.include_image,
+                },
+            )
             try:
                 result = llm_client.extract(request)
                 record_llm_success()
@@ -454,6 +590,15 @@ def process_job(db: Database, job: IngestionJob) -> None:
                         "error": str(error),
                         "budget": budget_artifact_payload(budget_decision, reasons=decision.reasons),
                     },
+                )
+                db.write_campaign_event(
+                    job=job,
+                    source_page_id=page_id,
+                    event_type="llm_extraction_failed",
+                    phase="llm_extraction",
+                    status="failed",
+                    message=f"LLM extraction task {decision.task} failed for page {artifact.page_number}: {error}",
+                    payload={"pageNumber": artifact.page_number, "task": decision.task, "error": str(error)},
                 )
                 if llm_provider_blocked_reason is not None:
                     break
@@ -537,8 +682,39 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 prompt_version=str(result.get("promptVersion", "unknown")),
                 extraction_artifact_id=extraction_artifact_id,
             )
+            db.write_campaign_event(
+                job=job,
+                source_page_id=page_id,
+                event_type="llm_extraction_completed",
+                phase="llm_extraction",
+                status="completed",
+                message=f"LLM extraction task {decision.task} inserted {len(inserted_candidate_ids)} candidate(s) for page {artifact.page_number}.",
+                payload={
+                    "pageNumber": artifact.page_number,
+                    "task": decision.task,
+                    "insertedCandidateIds": inserted_candidate_ids,
+                    "skippedCandidateCount": len(skipped_candidates),
+                    "provider": result.get("provider"),
+                    "model": result.get("model"),
+                    "confidence": result.get("confidence"),
+                },
+            )
 
     db.complete_job(job)
+    db.write_campaign_event(
+        job=job,
+        event_type="ingestion_run_completed",
+        phase="parser",
+        status="completed",
+        message=f"Completed ingestion run for {job.original_filename}.",
+        payload={
+            "pageCount": len(page_artifacts),
+            "llmPagesUsed": llm_pages_used,
+            "llmTasksUsed": llm_tasks_used,
+            "llmReviewPagesUsed": llm_review_pages_used,
+            "renderedTablePagesUsed": rendered_table_pages_used,
+        },
+    )
     logger.info("Completed ingestion run %s for %s", job.run_id, job.original_filename)
 
 
@@ -604,6 +780,14 @@ def run_loop() -> None:
             process_job(db, job)
         except Exception as error:
             logger.exception("Failed ingestion run %s", job.run_id)
+            db.write_campaign_event(
+                job=job,
+                event_type="ingestion_run_failed",
+                phase="parser",
+                status="failed",
+                message=f"Ingestion run failed: {error}",
+                payload={"error": str(error)},
+            )
             db.fail_job(job, str(error))
 
         if config.run_once:

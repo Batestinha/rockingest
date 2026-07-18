@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { recordCampaignEvent } from "./campaignEvents.js";
 import { pool, closeDb } from "./db.js";
 import { applyCodexCandidateDecisionImport, exportCodexCandidateReviewContexts } from "./codexCandidateDecisions.js";
 import { automationPauseReason } from "./automationSafety.js";
@@ -129,6 +130,28 @@ function buildPrompt(context: unknown): string {
   ].join("\n");
 }
 
+async function recordCandidateAutomationEvent(
+  document: ActiveCandidateDocument,
+  input: {
+    eventType: string;
+    status: string;
+    message: string;
+    payload?: Record<string, unknown>;
+  }
+): Promise<void> {
+  await recordCampaignEvent(pool, {
+    campaignId: document.campaignId,
+    iterationId: document.iterationId,
+    sourceDocumentId: document.sourceDocumentId,
+    ingestionRunId: document.ingestionRunId,
+    eventType: input.eventType,
+    phase: "codex_review",
+    status: input.status,
+    message: input.message,
+    payload: input.payload ?? {}
+  });
+}
+
 async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: string): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
   const outputPath = path.join(dir, "last-message.txt");
@@ -236,10 +259,62 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
   if (!context.candidates.length) {
     return { action: "idle", document };
   }
+  await recordCandidateAutomationEvent(document, {
+    eventType: "codex_context_exported",
+    status: "completed",
+    message: `Exported ${context.candidates.length} parser claim(s) for Codex review.`,
+    payload: {
+      candidateCount: context.candidates.length,
+      limit: config.limit,
+      schemaVersion: context.schemaVersion
+    }
+  });
 
-  const response = await runCodexExec(config, buildPrompt(context));
-  const payload = JSON.parse(extractJsonObjectText(response)) as unknown;
-  const result = await applyCodexCandidateDecisionImport(pool, payload);
+  await recordCandidateAutomationEvent(document, {
+    eventType: "codex_review_started",
+    status: "processing",
+    message: "Codex candidate review started.",
+    payload: {
+      candidateCount: context.candidates.length,
+      command: config.command[0] ?? "codex",
+      model: config.model ?? null
+    }
+  });
+  let response = "";
+  let result: Awaited<ReturnType<typeof applyCodexCandidateDecisionImport>>;
+  try {
+    response = await runCodexExec(config, buildPrompt(context));
+    await recordCandidateAutomationEvent(document, {
+      eventType: "codex_review_completed",
+      status: "completed",
+      message: "Codex candidate review produced a response.",
+      payload: {
+        responseCharacters: response.length
+      }
+    });
+    const payload = JSON.parse(extractJsonObjectText(response)) as unknown;
+    result = await applyCodexCandidateDecisionImport(pool, payload);
+    await recordCandidateAutomationEvent(document, {
+      eventType: "codex_decisions_imported",
+      status: "completed",
+      message: "Codex candidate decisions imported.",
+      payload: {
+        result,
+        candidateCount: context.candidates.length
+      }
+    });
+  } catch (error) {
+    await recordCandidateAutomationEvent(document, {
+      eventType: "codex_review_failed",
+      status: "failed",
+      message: error instanceof Error ? error.message : "Codex candidate review failed.",
+      payload: {
+        candidateCount: context.candidates.length,
+        responseCharacters: response.length
+      }
+    });
+    throw error;
+  }
   return {
     action: "reviewed_candidates",
     document,

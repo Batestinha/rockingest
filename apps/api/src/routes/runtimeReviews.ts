@@ -238,6 +238,7 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
       return reply.code(404).send({ error: "Runtime review not found." });
     }
 
+    const reviewRow = review.rows[0];
     const findings = await pool.query(
       `
         SELECT
@@ -283,8 +284,89 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
       `,
       [params.id]
     );
+    const candidates = await pool.query(
+      `
+        SELECT
+          c.id::text,
+          c.entity_type AS "entityType",
+          c.display_name AS "displayName",
+          c.raw_payload AS "rawPayload",
+          c.normalized_payload AS "normalizedPayload",
+          c.source_citations AS "sourceCitations",
+          c.confidence::float,
+          c.review_state AS "reviewState",
+          COALESCE(c.normalized_payload->>'extractionSource', 'deterministic') AS "extractionSource",
+          COALESCE(
+            c.normalized_payload->>'parserVersion',
+            c.normalized_payload->>'extractor',
+            c.raw_payload->>'parserVersion',
+            c.raw_payload->>'extractor',
+            $3
+          ) AS "parserVersion",
+          c.created_at AS "createdAt",
+          c.updated_at AS "updatedAt"
+        FROM candidate_entities c
+        WHERE c.ingestion_run_id IS NOT DISTINCT FROM $1::uuid
+          AND c.source_page_id IS NOT DISTINCT FROM $2::uuid
+        ORDER BY c.created_at ASC
+      `,
+      [
+        reviewRow.ingestionRunId ?? null,
+        reviewRow.sourcePageId ?? null,
+        reviewRow.deterministicParserVersion ?? "unknown"
+      ]
+    );
+    const codexActions = await pool.query(
+      `
+        SELECT
+          p.id::text,
+          p.candidate_entity_id::text AS "candidateId",
+          c.entity_type AS "entityType",
+          c.display_name AS "candidateDisplayName",
+          p.status,
+          p.requested_decision AS "requestedDecision",
+          p.applied_decision AS "appliedDecision",
+          p.proposed_decision_json AS "proposedDecision",
+          p.edited_payload AS "editedPayload",
+          p.rationale,
+          p.checked_citations AS "checkedCitations",
+          p.risk_class AS "riskClass",
+          p.requires_human AS "requiresHuman",
+          p.confidence::float,
+          p.safety_report_json AS "safetyReport",
+          p.reviewer_name AS "reviewerName",
+          p.reviewer_email AS "reviewerEmail",
+          p.final_decision_id::text AS "finalDecisionId",
+          p.refusal_action AS "refusalAction",
+          p.refusal_prompt AS "refusalPrompt",
+          p.created_at AS "createdAt",
+          p.finalized_at AS "finalizedAt",
+          CASE WHEN rd.id IS NULL THEN NULL ELSE json_build_object(
+            'id', rd.id,
+            'decision', rd.decision,
+            'editedPayload', rd.edited_payload,
+            'notes', rd.notes,
+            'createdAt', rd.created_at
+          ) END AS "finalDecision"
+        FROM codex_candidate_decision_proposals p
+        JOIN candidate_entities c ON c.id = p.candidate_entity_id
+        LEFT JOIN review_decisions rd ON rd.id = p.final_decision_id
+        WHERE c.ingestion_run_id IS NOT DISTINCT FROM $1::uuid
+          AND c.source_page_id IS NOT DISTINCT FROM $2::uuid
+        ORDER BY p.created_at ASC
+      `,
+      [reviewRow.ingestionRunId ?? null, reviewRow.sourcePageId ?? null]
+    );
 
-    return { review: review.rows[0], findings: findings.rows, feedback: feedback.rows };
+    return {
+      review: reviewRow,
+      findings: findings.rows,
+      feedback: feedback.rows,
+      pageExtraction: {
+        candidates: candidates.rows
+      },
+      codexActions: codexActions.rows
+    };
   });
 
   app.post("/api/runtime-reviews/:id/findings/:findingId/accept", async (request, reply) => {

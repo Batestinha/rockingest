@@ -391,10 +391,61 @@ export interface DeterministicFeedbackItem {
   updatedAt: string;
 }
 
+export interface RuntimeReviewPageCandidate {
+  id: string;
+  entityType: string;
+  displayName?: string | null;
+  rawPayload: unknown;
+  normalizedPayload: unknown;
+  sourceCitations: unknown[];
+  confidence?: number | null;
+  reviewState: string;
+  extractionSource: string;
+  parserVersion?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RuntimeReviewCodexAction {
+  id: string;
+  candidateId: string;
+  entityType: string;
+  candidateDisplayName?: string | null;
+  status: string;
+  requestedDecision: string;
+  appliedDecision: string;
+  proposedDecision: unknown;
+  editedPayload?: unknown;
+  rationale: string;
+  checkedCitations: boolean;
+  riskClass: string;
+  requiresHuman: boolean;
+  confidence?: number | null;
+  safetyReport: unknown;
+  reviewerName: string;
+  reviewerEmail?: string | null;
+  finalDecisionId?: string | null;
+  refusalAction?: string | null;
+  refusalPrompt?: string | null;
+  createdAt: string;
+  finalizedAt?: string | null;
+  finalDecision?: {
+    id: string;
+    decision: string;
+    editedPayload?: unknown;
+    notes?: string | null;
+    createdAt: string;
+  } | null;
+}
+
 export interface RuntimeReviewDetail {
   review: RuntimeReviewListItem;
   findings: RuntimeReviewFinding[];
   feedback: DeterministicFeedbackItem[];
+  pageExtraction: {
+    candidates: RuntimeReviewPageCandidate[];
+  };
+  codexActions: RuntimeReviewCodexAction[];
 }
 
 export interface ParserGapEligibility {
@@ -599,6 +650,57 @@ export interface TrainingCampaign {
     completedAt?: string | null;
   }>;
   metrics?: TrainingCampaignMetric[];
+}
+
+export interface TrainingCampaignEvent {
+  id: string;
+  campaignId: string;
+  iterationId?: string | null;
+  sourceDocumentId?: string | null;
+  ingestionRunId?: string | null;
+  sourcePageId?: string | null;
+  eventType: string;
+  phase: string;
+  status: string;
+  message: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface TrainingCampaignHistoryItem {
+  iterationId: string;
+  iterationNumber: number;
+  iterationStatus: string;
+  ingestionRunId?: string | null;
+  runStatus?: string | null;
+  runCreatedAt?: string | null;
+  runCompletedAt?: string | null;
+  sourceDocumentId: string;
+  originalFilename: string;
+  sourcePageId?: string | null;
+  pageNumber?: number | null;
+  imageUrl?: string | null;
+  textPreview: string;
+  parser?: string | null;
+  mode?: string | null;
+  confidence?: number | null;
+  warnings: string[];
+  candidateCount: number;
+  deterministicCandidateCount: number;
+  assistedCandidateCount: number;
+  runtimeReviewCount: number;
+  pendingReviewCount: number;
+  findingCount: number;
+  pendingFindingCount: number;
+  feedbackCount: number;
+  pendingFeedbackCount: number;
+  codexReviewedCount: number;
+  codexTrustedCount: number;
+  codexProposedCount: number;
+  codexAppliedCount: number;
+  codexBlockedCount: number;
+  codexRefusedCount: number;
+  latestReviewAt?: string | null;
 }
 
 export function parserGapsPath(input: {
@@ -1176,6 +1278,30 @@ export async function fetchTrainingCampaignsPage(input: {
 export async function fetchTrainingCampaign(campaignId: string): Promise<TrainingCampaign> {
   const body = await requestJson<{ campaign: TrainingCampaign }>(`/api/training-campaigns/${campaignId}`);
   return body.campaign;
+}
+
+export async function fetchTrainingCampaignActivity(input: {
+  campaignId: string;
+  after?: string;
+  limit?: number;
+}): Promise<TrainingCampaignEvent[]> {
+  const params = new URLSearchParams();
+  if (input.after) {
+    params.set("after", input.after);
+  }
+  if (input.limit) {
+    params.set("limit", String(input.limit));
+  }
+  const query = params.toString();
+  const body = await requestJson<{ events: TrainingCampaignEvent[] }>(
+    `/api/training-campaigns/${input.campaignId}/activity${query ? `?${query}` : ""}`
+  );
+  return body.events;
+}
+
+export async function fetchTrainingCampaignHistory(campaignId: string): Promise<TrainingCampaignHistoryItem[]> {
+  const body = await requestJson<{ history: TrainingCampaignHistoryItem[] }>(`/api/training-campaigns/${campaignId}/history`);
+  return body.history;
 }
 
 export async function createTrainingCampaign(input: {

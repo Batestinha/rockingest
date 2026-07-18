@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type pg from "pg";
 import { z } from "zod";
 import { automationPauseReason, type HostPressure } from "../automationSafety.js";
+import { recordCampaignEvent } from "../campaignEvents.js";
 import { pool } from "../db.js";
 import { loadRuntimeSettings, type RuntimeSettings } from "../runtimeSettings.js";
 import { refreshParserGapClusters } from "./parserGaps.js";
@@ -26,6 +27,11 @@ const UpdateAutonomyBodySchema = z.object({
 
 const AbortCampaignBodySchema = z.object({
   reason: z.string().trim().max(1000).optional()
+});
+
+const ActivityQuerySchema = z.object({
+  after: z.string().datetime().optional(),
+  limit: z.coerce.number().int().positive().max(500).default(100)
 });
 
 const AdvanceAutonomousBodySchema = z.object({
@@ -986,6 +992,22 @@ async function startCampaignIteration(
     activeDocument: true,
     blockers: [`ingestion run ${status}`]
   });
+  await recordCampaignEvent(client, {
+    campaignId,
+    iterationId,
+    sourceDocumentId: documentId,
+    ingestionRunId: String(run.id),
+    eventType: existingRun ? "ingestion_run_reused" : "ingestion_run_queued",
+    phase: "parser",
+    status,
+    message: existingRun ? "Reused an active ingestion run for this campaign document." : "Queued an ingestion run for this campaign document.",
+    payload: {
+      iterationNumber: nextIteration,
+      queuedRuns,
+      reusedActiveRuns,
+      parserPatchRetry: parserPatchRetryDocumentId === documentId
+    }
+  });
 
   await client.query(
     `
@@ -1109,6 +1131,168 @@ async function loadCampaignDetails(client: QueryClient, campaignId: string): Pro
   );
 
   return { ...row, documents: documents.rows, iterations: iterations.rows, metrics: metrics.rows };
+}
+
+async function loadCampaignActivity(
+  client: QueryClient,
+  campaignId: string,
+  query: z.infer<typeof ActivityQuerySchema>
+): Promise<Record<string, unknown>[]> {
+  const params: unknown[] = [campaignId];
+  const where = ["campaign_id = $1"];
+  if (query.after) {
+    params.push(query.after);
+    where.push(`created_at > $${params.length}`);
+  }
+  params.push(query.limit);
+  const limitParam = `$${params.length}`;
+  const result = await client.query(
+    `
+      SELECT
+        id::text,
+        campaign_id::text AS "campaignId",
+        iteration_id::text AS "iterationId",
+        source_document_id::text AS "sourceDocumentId",
+        ingestion_run_id::text AS "ingestionRunId",
+        source_page_id::text AS "sourcePageId",
+        event_type AS "eventType",
+        phase,
+        status,
+        message,
+        payload_json AS payload,
+        created_at AS "createdAt"
+      FROM training_campaign_events
+      WHERE ${where.join(" AND ")}
+      ORDER BY created_at ASC, id ASC
+      LIMIT ${limitParam}
+    `,
+    params
+  );
+  return result.rows;
+}
+
+async function loadCampaignHistory(client: QueryClient, campaignId: string): Promise<Record<string, unknown>[]> {
+  const result = await client.query(
+    `
+      WITH candidate_counts AS (
+        SELECT
+          c.ingestion_run_id,
+          c.source_page_id,
+          COUNT(*)::int AS candidate_count,
+          COUNT(*) FILTER (
+            WHERE COALESCE(c.normalized_payload->>'extractionSource', 'deterministic') = 'deterministic'
+          )::int AS deterministic_candidate_count,
+          COUNT(*) FILTER (
+            WHERE COALESCE(c.normalized_payload->>'extractionSource', '') <> 'deterministic'
+          )::int AS assisted_candidate_count
+        FROM candidate_entities c
+        JOIN training_campaign_metrics m ON m.ingestion_run_id = c.ingestion_run_id
+        WHERE m.campaign_id = $1
+        GROUP BY c.ingestion_run_id, c.source_page_id
+      ),
+      codex_counts AS (
+        SELECT
+          c.ingestion_run_id,
+          c.source_page_id,
+          COUNT(*) FILTER (WHERE p.status IN ('proposed', 'applied', 'refused', 'blocked'))::int AS codex_reviewed_count,
+          COUNT(*) FILTER (
+            WHERE p.status IN ('proposed', 'applied')
+              AND p.applied_decision IN ('approved', 'edited')
+              AND p.checked_citations IS TRUE
+          )::int AS codex_trusted_count,
+          COUNT(*) FILTER (WHERE p.status = 'proposed')::int AS codex_proposed_count,
+          COUNT(*) FILTER (WHERE p.status = 'applied')::int AS codex_applied_count,
+          COUNT(*) FILTER (WHERE p.status = 'blocked')::int AS codex_blocked_count,
+          COUNT(*) FILTER (WHERE p.status = 'refused')::int AS codex_refused_count
+        FROM candidate_entities c
+        JOIN codex_candidate_decision_proposals p ON p.candidate_entity_id = c.id
+        JOIN training_campaign_metrics m ON m.ingestion_run_id = c.ingestion_run_id
+        WHERE m.campaign_id = $1
+        GROUP BY c.ingestion_run_id, c.source_page_id
+      ),
+      review_counts AS (
+        SELECT
+          r.ingestion_run_id,
+          r.source_page_id,
+          COUNT(DISTINCT r.id)::int AS runtime_review_count,
+          COUNT(DISTINCT r.id) FILTER (WHERE r.status = 'pending')::int AS pending_review_count,
+          COUNT(DISTINCT f.id)::int AS finding_count,
+          COUNT(DISTINCT f.id) FILTER (WHERE f.status = 'pending')::int AS pending_finding_count,
+          COUNT(DISTINCT d.id)::int AS feedback_count,
+          COUNT(DISTINCT d.id) FILTER (WHERE d.status = 'pending')::int AS pending_feedback_count,
+          max(r.updated_at) AS latest_review_at
+        FROM llm_runtime_reviews r
+        JOIN training_campaign_metrics m ON m.ingestion_run_id = r.ingestion_run_id
+        LEFT JOIN llm_runtime_review_findings f ON f.review_id = r.id
+        LEFT JOIN deterministic_feedback_items d ON d.review_id = r.id
+        WHERE m.campaign_id = $1
+        GROUP BY r.ingestion_run_id, r.source_page_id
+      ),
+      latest_layout AS (
+        SELECT DISTINCT ON (a.ingestion_run_id, a.source_page_id)
+          a.ingestion_run_id,
+          a.source_page_id,
+          a.payload,
+          a.confidence::float,
+          a.created_at
+        FROM extraction_artifacts a
+        JOIN training_campaign_metrics m ON m.ingestion_run_id = a.ingestion_run_id
+        WHERE m.campaign_id = $1
+          AND a.artifact_type = 'page_layout'
+        ORDER BY a.ingestion_run_id, a.source_page_id, a.created_at DESC
+      )
+      SELECT
+        i.id::text AS "iterationId",
+        i.iteration_number AS "iterationNumber",
+        i.status AS "iterationStatus",
+        m.ingestion_run_id::text AS "ingestionRunId",
+        r.status AS "runStatus",
+        r.created_at AS "runCreatedAt",
+        r.completed_at AS "runCompletedAt",
+        m.source_document_id::text AS "sourceDocumentId",
+        doc.original_filename AS "originalFilename",
+        p.id::text AS "sourcePageId",
+        p.page_number AS "pageNumber",
+        CASE WHEN p.image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || p.id || '/image' END AS "imageUrl",
+        left(COALESCE(p.text_content, ''), 2000) AS "textPreview",
+        COALESCE(latest_layout.payload->>'parser', p.artifact->>'parser') AS parser,
+        COALESCE(latest_layout.payload->>'mode', p.artifact->>'mode') AS mode,
+        COALESCE(latest_layout.confidence, CASE
+          WHEN p.artifact->>'confidence' ~ '^[0-9.]+$' THEN (p.artifact->>'confidence')::float
+          ELSE NULL
+        END) AS confidence,
+        COALESCE(latest_layout.payload->'warnings', p.artifact->'warnings', '[]'::jsonb) AS warnings,
+        COALESCE(candidate_counts.candidate_count, 0) AS "candidateCount",
+        COALESCE(candidate_counts.deterministic_candidate_count, 0) AS "deterministicCandidateCount",
+        COALESCE(candidate_counts.assisted_candidate_count, 0) AS "assistedCandidateCount",
+        COALESCE(review_counts.runtime_review_count, 0) AS "runtimeReviewCount",
+        COALESCE(review_counts.pending_review_count, 0) AS "pendingReviewCount",
+        COALESCE(review_counts.finding_count, 0) AS "findingCount",
+        COALESCE(review_counts.pending_finding_count, 0) AS "pendingFindingCount",
+        COALESCE(review_counts.feedback_count, 0) AS "feedbackCount",
+        COALESCE(review_counts.pending_feedback_count, 0) AS "pendingFeedbackCount",
+        COALESCE(codex_counts.codex_reviewed_count, 0) AS "codexReviewedCount",
+        COALESCE(codex_counts.codex_trusted_count, 0) AS "codexTrustedCount",
+        COALESCE(codex_counts.codex_proposed_count, 0) AS "codexProposedCount",
+        COALESCE(codex_counts.codex_applied_count, 0) AS "codexAppliedCount",
+        COALESCE(codex_counts.codex_blocked_count, 0) AS "codexBlockedCount",
+        COALESCE(codex_counts.codex_refused_count, 0) AS "codexRefusedCount",
+        review_counts.latest_review_at AS "latestReviewAt"
+      FROM training_campaign_metrics m
+      JOIN training_campaign_iterations i ON i.id = m.iteration_id
+      JOIN source_documents doc ON doc.id = m.source_document_id
+      LEFT JOIN ingestion_runs r ON r.id = m.ingestion_run_id
+      LEFT JOIN source_pages p ON p.source_document_id = m.source_document_id
+      LEFT JOIN candidate_counts ON candidate_counts.ingestion_run_id = m.ingestion_run_id AND candidate_counts.source_page_id = p.id
+      LEFT JOIN review_counts ON review_counts.ingestion_run_id = m.ingestion_run_id AND review_counts.source_page_id = p.id
+      LEFT JOIN codex_counts ON codex_counts.ingestion_run_id = m.ingestion_run_id AND codex_counts.source_page_id = p.id
+      LEFT JOIN latest_layout ON latest_layout.ingestion_run_id = m.ingestion_run_id AND latest_layout.source_page_id = p.id
+      WHERE m.campaign_id = $1
+      ORDER BY doc.original_filename ASC, p.page_number ASC NULLS LAST, i.iteration_number DESC
+    `,
+    [campaignId]
+  );
+  return result.rows;
 }
 
 async function loadOrCreateCodexFeedbackReview(input: {
@@ -1786,6 +1970,15 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     "UPDATE training_campaigns SET status = $2, updated_at = now() WHERE id = $1",
     [campaignId, campaignStatus]
   );
+  await recordCampaignEvent(client, {
+    campaignId,
+    iterationId: String(campaignRow.currentIterationId),
+    eventType: "campaign_iteration_evaluated",
+    phase: "campaign",
+    status: iterationStatus,
+    message: `Campaign iteration evaluated as ${iterationStatus}.`,
+    payload: summary
+  });
   if (iterationStatus === "failed" || iterationStatus === "blocked" || summary.codexFeedbackItemsInserted > 0) {
     await refreshParserGapClusters(client);
   }
@@ -1949,6 +2142,17 @@ async function updateAutonomousCheckpoint(
     `,
     [campaignId, input.nextActionSeconds ?? null, input.error ?? null, JSON.stringify(state)]
   );
+  await recordCampaignEvent(client, {
+    campaignId,
+    eventType: "autonomous_checkpoint",
+    phase: "automation",
+    status: input.error ? "error" : "ok",
+    message: input.error ? `${input.action}: ${input.error}` : input.action,
+    payload: {
+      nextActionSeconds: input.nextActionSeconds ?? null,
+      state
+    }
+  });
 }
 
 async function iterationCount(client: QueryClient, campaignId: string): Promise<number> {
@@ -2621,6 +2825,25 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
       return reply.code(404).send({ error: "Training campaign not found." });
     }
     return { campaign: detail };
+  });
+
+  app.get("/api/training-campaigns/:id/activity", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const query = ActivityQuerySchema.parse(request.query);
+    const exists = await pool.query("SELECT id FROM training_campaigns WHERE id = $1", [params.id]);
+    if (!exists.rowCount) {
+      return reply.code(404).send({ error: "Training campaign not found." });
+    }
+    return { events: await loadCampaignActivity(pool, params.id, query) };
+  });
+
+  app.get("/api/training-campaigns/:id/history", async (request, reply) => {
+    const params = ParamsSchema.parse(request.params);
+    const exists = await pool.query("SELECT id FROM training_campaigns WHERE id = $1", [params.id]);
+    if (!exists.rowCount) {
+      return reply.code(404).send({ error: "Training campaign not found." });
+    }
+    return { history: await loadCampaignHistory(pool, params.id) };
   });
 
   app.post("/api/training-campaigns/:id/evaluate", async (request, reply) => {

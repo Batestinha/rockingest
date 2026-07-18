@@ -1,17 +1,22 @@
-import { Button, Card, Checkbox, Descriptions, Empty, Input, InputNumber, List, Progress, Select, Space, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Empty, Image, Input, InputNumber, List, Progress, Select, Space, Tag, Typography, message } from "antd";
 import { Play, Plus, RefreshCw, Search, Square, X } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   abortTrainingCampaign,
+  apiUrl,
   createTrainingCampaign,
   fetchDocuments,
+  fetchTrainingCampaignActivity,
+  fetchTrainingCampaignHistory,
   fetchTrainingCampaign,
   fetchTrainingCampaignsPage,
   pauseTrainingCampaign,
   startTrainingCampaign,
   type SourceDocument,
   type TrainingCampaign,
+  type TrainingCampaignEvent,
+  type TrainingCampaignHistoryItem,
   type TrainingCampaignMetric
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
@@ -29,7 +34,7 @@ import {
 } from "./Workbench";
 
 const { Text } = Typography;
-const campaignAutoRefreshSeconds = 10;
+const campaignAutoRefreshSeconds = 2;
 const campaignPageSize = 25;
 
 interface PageState {
@@ -261,12 +266,75 @@ function metricDiagnostic(metric: TrainingCampaignMetric): Record<string, unknow
   };
 }
 
+function eventStatusColor(event: TrainingCampaignEvent): string {
+  return event.status === "ok" ? "green" : statusColor(event.status);
+}
+
+function eventPhaseLabel(phase: string): string {
+  return phase.replace(/_/g, " ");
+}
+
+function historyItemKey(item: TrainingCampaignHistoryItem): string {
+  return [
+    item.sourceDocumentId,
+    item.sourcePageId ?? "document",
+    item.iterationId,
+    item.ingestionRunId ?? "run"
+  ].join(":");
+}
+
+function historyWarnings(item: TrainingCampaignHistoryItem): string[] {
+  return Array.isArray(item.warnings) ? item.warnings.filter((warning): warning is string => typeof warning === "string") : [];
+}
+
+function groupCampaignHistory(history: TrainingCampaignHistoryItem[]): Array<{
+  documentId: string;
+  originalFilename: string;
+  pages: Array<{
+    pageKey: string;
+    pageNumber: number | null;
+    items: TrainingCampaignHistoryItem[];
+  }>;
+}> {
+  const documents = new Map<string, { documentId: string; originalFilename: string; pages: Map<string, { pageKey: string; pageNumber: number | null; items: TrainingCampaignHistoryItem[] }> }>();
+  for (const item of history) {
+    let document = documents.get(item.sourceDocumentId);
+    if (!document) {
+      document = {
+        documentId: item.sourceDocumentId,
+        originalFilename: item.originalFilename,
+        pages: new Map()
+      };
+      documents.set(item.sourceDocumentId, document);
+    }
+    const pageKey = item.sourcePageId ?? `${item.sourceDocumentId}:document`;
+    let page = document.pages.get(pageKey);
+    if (!page) {
+      page = {
+        pageKey,
+        pageNumber: item.pageNumber ?? null,
+        items: []
+      };
+      document.pages.set(pageKey, page);
+    }
+    page.items.push(item);
+  }
+  return [...documents.values()].map((document) => ({
+    documentId: document.documentId,
+    originalFilename: document.originalFilename,
+    pages: [...document.pages.values()].sort((a, b) => (a.pageNumber ?? 0) - (b.pageNumber ?? 0))
+  }));
+}
+
 export function CampaignConsole(props: { active?: boolean }): JSX.Element {
   const active = props.active ?? true;
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [campaigns, setCampaigns] = useState<TrainingCampaign[]>([]);
   const [campaignPage, setCampaignPage] = useState<PageState>({ current: 1, pageSize: campaignPageSize, total: 0 });
   const [selectedCampaign, setSelectedCampaign] = useState<TrainingCampaign | null>(null);
+  const [campaignEvents, setCampaignEvents] = useState<TrainingCampaignEvent[]>([]);
+  const [campaignHistory, setCampaignHistory] = useState<TrainingCampaignHistoryItem[]>([]);
+  const [selectedHistoryItem, setSelectedHistoryItem] = useState<TrainingCampaignHistoryItem | null>(null);
   const [campaignName, setCampaignName] = useState("Codex ingestion campaign");
   const [campaignQuery, setCampaignQuery] = useState("");
   const [documentQuery, setDocumentQuery] = useState("");
@@ -297,7 +365,21 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
       setCampaigns(campaignResult.campaigns);
       setCampaignPage((current) => ({ ...current, total: campaignResult.pagination.total }));
       if (selectedCampaign?.id) {
-        setSelectedCampaign(await fetchTrainingCampaign(selectedCampaign.id));
+        const [campaignDetail, events, history] = await Promise.all([
+          fetchTrainingCampaign(selectedCampaign.id),
+          fetchTrainingCampaignActivity({ campaignId: selectedCampaign.id, limit: 200 }),
+          fetchTrainingCampaignHistory(selectedCampaign.id)
+        ]);
+        setSelectedCampaign(campaignDetail);
+        setCampaignEvents(events);
+        setCampaignHistory(history);
+        setSelectedHistoryItem((current) => {
+          if (!current) {
+            return history[0] ?? null;
+          }
+          const key = historyItemKey(current);
+          return history.find((item) => historyItemKey(item) === key) ?? history[0] ?? null;
+        });
       }
       setLastUpdatedAt(new Date());
     } catch (error) {
@@ -329,6 +411,8 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
     })),
     [documents]
   );
+  const historyGroups = useMemo(() => groupCampaignHistory(campaignHistory), [campaignHistory]);
+  const recentEvents = useMemo(() => [...campaignEvents].reverse().slice(0, 80), [campaignEvents]);
 
   const createCampaign = async () => {
     if (!selectedDocumentIds.length) {
@@ -346,6 +430,9 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
         pollIntervalSeconds
       });
       setSelectedCampaign(campaign);
+      setCampaignEvents([]);
+      setCampaignHistory([]);
+      setSelectedHistoryItem(null);
       setSelectedDocumentIds([]);
       message.success("Campaign created and started");
       await refresh();
@@ -373,7 +460,15 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
   const selectCampaign = async (campaign: TrainingCampaign) => {
     setLoading(true);
     try {
-      setSelectedCampaign(await fetchTrainingCampaign(campaign.id));
+      const [campaignDetail, events, history] = await Promise.all([
+        fetchTrainingCampaign(campaign.id),
+        fetchTrainingCampaignActivity({ campaignId: campaign.id, limit: 200 }),
+        fetchTrainingCampaignHistory(campaign.id)
+      ]);
+      setSelectedCampaign(campaignDetail);
+      setCampaignEvents(events);
+      setCampaignHistory(history);
+      setSelectedHistoryItem(history[0] ?? null);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load campaign");
     } finally {
@@ -515,6 +610,165 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
               ]}
             />
             <Progress percent={campaignProgress(selectedCampaign)} status={campaignProgressStatus(selectedCampaign)} />
+
+            <WorkbenchSection
+              title="Live Campaign Preview"
+              description="Watch parser, runtime review, Codex review, and patch activity as campaign loops progress."
+            >
+              <div className="campaign-live-grid">
+                <div className="comparison-panel">
+                  <Space direction="vertical" size="small" className="full-width">
+                    <Space wrap>
+                      <Text strong>Activity</Text>
+                      <Tag>{campaignEvents.length} event(s)</Tag>
+                    </Space>
+                    {recentEvents.length ? (
+                      <List
+                        size="small"
+                        dataSource={recentEvents}
+                        renderItem={(event) => (
+                          <List.Item>
+                            <Space direction="vertical" size={4} className="full-width">
+                              <Space wrap>
+                                <Tag>{eventPhaseLabel(event.phase)}</Tag>
+                                <Tag color={eventStatusColor(event)}>{event.status}</Tag>
+                                <Tag>{event.eventType}</Tag>
+                                <Text type="secondary">{formatDateTime(event.createdAt)}</Text>
+                              </Space>
+                              <Text>{event.message}</Text>
+                              {event.sourcePageId ? <Text type="secondary">Page ref {event.sourcePageId.slice(0, 8)}</Text> : null}
+                              <DiagnosticJsonCollapse value={event.payload} label="Event payload" />
+                            </Space>
+                          </List.Item>
+                        )}
+                      />
+                    ) : (
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No campaign activity recorded yet" />
+                    )}
+                  </Space>
+                </div>
+                <div className="comparison-panel">
+                  <Space direction="vertical" size="small" className="full-width">
+                    <Space wrap>
+                      <Text strong>Document and page history</Text>
+                      <Tag>{campaignHistory.length} page iteration(s)</Tag>
+                    </Space>
+                    {historyGroups.length ? (
+                      <Collapse
+                        items={historyGroups.map((document) => ({
+                          key: document.documentId,
+                          label: (
+                            <Space wrap>
+                              <Text strong>{document.originalFilename}</Text>
+                              <Tag>{document.pages.length} page(s)</Tag>
+                            </Space>
+                          ),
+                          children: (
+                            <Collapse
+                              size="small"
+                              items={document.pages.map((page) => ({
+                                key: page.pageKey,
+                                label: (
+                                  <Space wrap>
+                                    <Text strong>{page.pageNumber ? `Page ${page.pageNumber}` : "Document level"}</Text>
+                                    <Tag>{page.items.length} loop(s)</Tag>
+                                  </Space>
+                                ),
+                                children: (
+                                  <List
+                                    size="small"
+                                    dataSource={page.items}
+                                    renderItem={(item) => {
+                                      const selected = selectedHistoryItem ? historyItemKey(selectedHistoryItem) === historyItemKey(item) : false;
+                                      return (
+                                        <List.Item>
+                                          <button
+                                            type="button"
+                                            className={`review-list-button campaign-history-button${selected ? " selected" : ""}`}
+                                            onClick={() => setSelectedHistoryItem(item)}
+                                          >
+                                            <Space direction="vertical" size={4} className="full-width">
+                                              <Space wrap>
+                                                <Tag>Loop {item.iterationNumber}</Tag>
+                                                <Tag color={statusColor(item.iterationStatus)}>{item.iterationStatus}</Tag>
+                                                {item.runStatus ? <Tag color={statusColor(item.runStatus)}>{item.runStatus}</Tag> : null}
+                                              </Space>
+                                              <Text>
+                                                {item.candidateCount} candidates, {item.findingCount} finding(s), Codex trusted {item.codexTrustedCount}/{item.candidateCount}
+                                              </Text>
+                                            </Space>
+                                          </button>
+                                        </List.Item>
+                                      );
+                                    }}
+                                  />
+                                )
+                              }))}
+                            />
+                          )
+                        }))}
+                      />
+                    ) : (
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page history recorded yet" />
+                    )}
+                  </Space>
+                </div>
+              </div>
+              {selectedHistoryItem ? (
+                <div className="campaign-selected-output">
+                  <div className="review-comparison-grid">
+                    <div className="comparison-panel">
+                      <Space direction="vertical" size="small" className="full-width">
+                        <Space wrap>
+                          <Text strong>{selectedHistoryItem.pageNumber ? `Page ${selectedHistoryItem.pageNumber}` : selectedHistoryItem.originalFilename}</Text>
+                          <Tag>Loop {selectedHistoryItem.iterationNumber}</Tag>
+                        </Space>
+                        {selectedHistoryItem.imageUrl ? (
+                          <Image
+                            src={apiUrl(selectedHistoryItem.imageUrl)}
+                            alt={selectedHistoryItem.pageNumber ? `Page ${selectedHistoryItem.pageNumber}` : selectedHistoryItem.originalFilename}
+                            className="candidate-page-image"
+                          />
+                        ) : (
+                          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page image available" />
+                        )}
+                        <pre className="source-preview">{selectedHistoryItem.textPreview || "No text extracted"}</pre>
+                      </Space>
+                    </div>
+                    <div className="comparison-panel">
+                      <Space direction="vertical" size="small" className="full-width">
+                        <Space wrap>
+                          <Text strong>Output for loop {selectedHistoryItem.iterationNumber}</Text>
+                          <Tag>{selectedHistoryItem.parser ?? "unknown parser"}</Tag>
+                          {selectedHistoryItem.mode ? <Tag>{selectedHistoryItem.mode}</Tag> : null}
+                          {selectedHistoryItem.confidence !== null && selectedHistoryItem.confidence !== undefined ? (
+                            <Tag>{Math.round(selectedHistoryItem.confidence * 100)}% confidence</Tag>
+                          ) : null}
+                        </Space>
+                        {historyWarnings(selectedHistoryItem).length ? (
+                          <Alert type="warning" showIcon message={historyWarnings(selectedHistoryItem).join(" ")} />
+                        ) : null}
+                        <FactDescriptions
+                          columns={{ xs: 1, sm: 2, md: 3 }}
+                          facts={[
+                            { label: "Candidates", value: selectedHistoryItem.candidateCount },
+                            { label: "Deterministic", value: selectedHistoryItem.deterministicCandidateCount },
+                            { label: "LLM assisted", value: selectedHistoryItem.assistedCandidateCount },
+                            { label: "Runtime reviews", value: selectedHistoryItem.runtimeReviewCount },
+                            { label: "Findings", value: `${selectedHistoryItem.pendingFindingCount}/${selectedHistoryItem.findingCount} pending` },
+                            { label: "Parser feedback", value: `${selectedHistoryItem.pendingFeedbackCount}/${selectedHistoryItem.feedbackCount} pending` },
+                            { label: "Codex reviewed", value: selectedHistoryItem.codexReviewedCount },
+                            { label: "Codex trusted", value: selectedHistoryItem.codexTrustedCount },
+                            { label: "Final stamps", value: `${selectedHistoryItem.codexAppliedCount} applied, ${selectedHistoryItem.codexProposedCount} proposed` }
+                          ]}
+                        />
+                        <DiagnosticJsonCollapse value={selectedHistoryItem} label="History diagnostics" />
+                      </Space>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </WorkbenchSection>
 
             <WorkbenchSection title="Current Gate Results" description="These counters explain why the campaign can pass, wait, or block.">
               <MetricStrip items={campaignMetricItems(selectedCampaign)} />

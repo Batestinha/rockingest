@@ -17,6 +17,7 @@ This is a local/private climbing guide ingestion and review app. The importer tr
 ## Web UI Changes
 
 - Treat changes under `apps/web`, API routes that feed the review console, runtime settings surfaced in the console, and parser-gap/auto-patch controls as web-UI-affecting changes.
+- Web-UI-affecting changes must also update the Tailscale-served console path. Rebuild/restart the Compose services that serve that path (`web`, `console`, and `tailscale`, plus `api`/worker services when their code or contracts changed) and verify Tailscale still serves `http://console:8080` before handoff.
 - Web UI additions should use Ant Design components, `lucide-react` icons, and existing shared local patterns before adding bespoke UI.
 - Raw JSON editing must not be a normal review UI path. Use forms, selectors, lists, toggles, and schema-aware controls for editing candidate data or runtime settings. Read-only JSON inspection is acceptable for diagnostic artifacts and reports.
 - Keep extraction provenance visible. Candidate and review screens should show source document/page context, extraction source, confidence, provider/model/prompt version when available, warnings, and citations before approval actions.

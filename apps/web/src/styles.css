@@ -526,6 +526,30 @@ body {
   gap: 12px;
 }
 
+.comparison-panel {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.campaign-live-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(320px, 1.1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.campaign-selected-output {
+  margin-top: 12px;
+}
+
+.runtime-page-review-button,
+.campaign-history-button {
+  min-height: 78px;
+}
+
 .review-json-block {
   max-height: 260px;
   overflow: auto;
@@ -606,12 +630,13 @@ body {
   }
 
   .runtime-review-grid,
-  .parser-gap-grid,
-  .codex-grid,
-  .campaign-grid,
-  .attention-grid,
-  .review-comparison-grid,
-  .usage-row {
+    .parser-gap-grid,
+    .codex-grid,
+    .campaign-grid,
+    .campaign-live-grid,
+    .attention-grid,
+    .review-comparison-grid,
+    .usage-row {
     grid-template-columns: 1fr;
   }
 

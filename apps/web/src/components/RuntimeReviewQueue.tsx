@@ -1,5 +1,5 @@
-import { Alert, Button, Card, Empty, Image, Input, List, Select, Space, Tag, Typography, message } from "antd";
-import { Check, RefreshCw, Search, ThumbsUp, Wrench, X } from "lucide-react";
+import { Alert, Button, Card, Collapse, Empty, Image, Input, List, Pagination, Select, Space, Tag, Typography, message } from "antd";
+import { Check, RefreshCw, Search, ShieldAlert, ThumbsUp, Wrench, X } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -9,12 +9,14 @@ import {
   fetchRuntimeReviewsPage,
   rejectRuntimeReviewFinding,
   updateDeterministicFeedbackStatus,
+  type RuntimeReviewCodexAction,
   type RuntimeReviewDetail,
   type RuntimeReviewFinding,
-  type RuntimeReviewListItem
+  type RuntimeReviewListItem,
+  type RuntimeReviewPageCandidate
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
-import { DiagnosticJsonCollapse, FactDescriptions } from "./Workbench";
+import { DiagnosticJsonCollapse, FactDescriptions, WorkbenchSection } from "./Workbench";
 
 const { Text } = Typography;
 const runtimeReviewAutoRefreshSeconds = 10;
@@ -112,6 +114,112 @@ function displayValue(value: unknown): string {
     return entries.map(([key, item]) => `${key}: ${displayValue(item)}`).join("; ");
   }
   return String(value);
+}
+
+function safetySensitiveEntity(entityType: string): boolean {
+  return entityType === "access_note" || entityType === "hazard_note";
+}
+
+function citationCount(value: unknown[]): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function candidateLabel(candidate: RuntimeReviewPageCandidate): string {
+  return candidate.displayName?.trim() || `${candidate.entityType} parser claim`;
+}
+
+function confidenceText(value: number | null | undefined): string {
+  return typeof value === "number" ? `${Math.round(value * 100)}%` : "none";
+}
+
+function groupRuntimeReviews(reviews: RuntimeReviewListItem[]): Array<{
+  document: RuntimeReviewListItem["sourceDocument"];
+  reviews: RuntimeReviewListItem[];
+}> {
+  const groups = new Map<string, { document: RuntimeReviewListItem["sourceDocument"]; reviews: RuntimeReviewListItem[] }>();
+  for (const review of reviews) {
+    const group = groups.get(review.sourceDocument.id);
+    if (group) {
+      group.reviews.push(review);
+    } else {
+      groups.set(review.sourceDocument.id, { document: review.sourceDocument, reviews: [review] });
+    }
+  }
+  return [...groups.values()];
+}
+
+function CandidateExtractionCard(props: { candidate: RuntimeReviewPageCandidate }): JSX.Element {
+  const { candidate } = props;
+  const safetySensitive = safetySensitiveEntity(candidate.entityType);
+  return (
+    <div className="review-finding">
+      <Space direction="vertical" size="small" className="full-width">
+        <Space wrap>
+          {safetySensitive ? <Tag color="red" icon={<ShieldAlert size={13} />}>safety review</Tag> : null}
+          <Tag>{candidate.entityType}</Tag>
+          <Tag>{candidate.extractionSource}</Tag>
+          <Tag color={statusColor(candidate.reviewState)}>{candidate.reviewState}</Tag>
+          <Tag>{confidenceText(candidate.confidence)} confidence</Tag>
+        </Space>
+        <Text strong>{candidateLabel(candidate)}</Text>
+        <FactDescriptions
+          columns={{ xs: 1, sm: 2 }}
+          facts={[
+            { label: "Parser", value: candidate.parserVersion ?? "unknown" },
+            { label: "Citations", value: citationCount(candidate.sourceCitations) },
+            { label: "Candidate", value: candidate.id }
+          ]}
+        />
+        <DiagnosticJsonCollapse
+          value={{
+            normalizedPayload: candidate.normalizedPayload,
+            sourceCitations: candidate.sourceCitations
+          }}
+          label="Parser candidate diagnostics"
+        />
+      </Space>
+    </div>
+  );
+}
+
+function CodexActionCard(props: { action: RuntimeReviewCodexAction }): JSX.Element {
+  const { action } = props;
+  return (
+    <div className="review-finding">
+      <Space direction="vertical" size="small" className="full-width">
+        <Space wrap>
+          <Tag color={statusColor(action.status)}>{action.status}</Tag>
+          <Tag>{action.requestedDecision} requested</Tag>
+          <Tag color={statusColor(action.appliedDecision)}>{action.appliedDecision}</Tag>
+          <Tag color={action.riskClass === "low" ? "green" : "red"}>{action.riskClass} risk</Tag>
+          <Tag>{action.checkedCitations ? "citations checked" : "citations not checked"}</Tag>
+          {action.requiresHuman ? <Tag color="red">human required</Tag> : null}
+        </Space>
+        <Text strong>{action.candidateDisplayName?.trim() || `${action.entityType} candidate`}</Text>
+        <Text>{action.rationale}</Text>
+        {action.refusalAction ? <Text type="secondary">Refusal: {action.refusalAction}</Text> : null}
+        {action.refusalPrompt ? <Text type="secondary">{action.refusalPrompt}</Text> : null}
+        <FactDescriptions
+          columns={{ xs: 1, sm: 2 }}
+          facts={[
+            { label: "Reviewer", value: action.reviewerName },
+            { label: "Confidence", value: confidenceText(action.confidence) },
+            { label: "Finalized", value: action.finalizedAt ? new Date(action.finalizedAt).toLocaleString() : "not finalized" },
+            { label: "Candidate", value: action.candidateId }
+          ]}
+        />
+        <DiagnosticJsonCollapse
+          value={{
+            proposedDecision: action.proposedDecision,
+            editedPayload: action.editedPayload,
+            safetyReport: action.safetyReport,
+            finalDecision: action.finalDecision
+          }}
+          label="Codex action diagnostics"
+        />
+      </Space>
+    </div>
+  );
 }
 
 function FindingCard(props: {
@@ -223,7 +331,7 @@ function RuntimeReviewDetailPanel(props: {
     return <Empty description="No runtime review selected" />;
   }
 
-  const { review, findings, feedback } = detail;
+  const { review, findings, feedback, pageExtraction, codexActions } = detail;
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card className="document-card" loading={loading} title={review.sourceDocument.originalFilename}>
@@ -238,18 +346,50 @@ function RuntimeReviewDetailPanel(props: {
           {review.summary.overallAssessment ? <Alert type="info" showIcon message={review.summary.overallAssessment} /> : null}
           {summaryItems(review.summary.didWell)}
           {summaryItems(review.summary.likelyWrong)}
-          {review.sourcePage ? (
-            <div className="candidate-source-grid">
-              {review.sourcePage.imageUrl ? (
-                <Image
-                  src={apiUrl(review.sourcePage.imageUrl)}
-                  alt={`Page ${review.sourcePage.pageNumber}`}
-                  className="candidate-page-image"
-                />
-              ) : null}
-              <pre className="source-preview">{review.sourcePage.textPreview || "No text extracted"}</pre>
+
+          <WorkbenchSection
+            title="Original Page vs Parser Extraction"
+            description="Parser output remains reviewable evidence until an explicit review decision promotes it."
+          >
+            <div className="review-comparison-grid">
+              <div className="comparison-panel">
+                <Space direction="vertical" size="small" className="full-width">
+                  <Text strong>{review.sourcePage ? `Original page ${review.sourcePage.pageNumber}` : "Original document"}</Text>
+                  {review.sourcePage?.imageUrl ? (
+                    <Image
+                      src={apiUrl(review.sourcePage.imageUrl)}
+                      alt={`Page ${review.sourcePage.pageNumber}`}
+                      className="candidate-page-image"
+                    />
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page image available" />
+                  )}
+                  <pre className="source-preview">{review.sourcePage?.textPreview || "No text extracted"}</pre>
+                </Space>
+              </div>
+              <div className="comparison-panel">
+                <Space direction="vertical" size="small" className="full-width">
+                  <Space wrap>
+                    <Text strong>Parser extraction</Text>
+                    <Tag>{pageExtraction.candidates.length} candidate(s)</Tag>
+                  </Space>
+                  {pageExtraction.candidates.length ? (
+                    <List
+                      size="small"
+                      dataSource={pageExtraction.candidates}
+                      renderItem={(candidate) => (
+                        <List.Item>
+                          <CandidateExtractionCard candidate={candidate} />
+                        </List.Item>
+                      )}
+                    />
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No parser candidates for this page" />
+                  )}
+                </Space>
+              </div>
             </div>
-          ) : null}
+          </WorkbenchSection>
         </Space>
       </Card>
 
@@ -315,6 +455,21 @@ function RuntimeReviewDetailPanel(props: {
           />
         </Card>
       ) : null}
+
+      <Card className="document-card" title="Codex Review Actions">
+        {codexActions.length ? (
+          <List
+            dataSource={codexActions}
+            renderItem={(action) => (
+              <List.Item>
+                <CodexActionCard action={action} />
+              </List.Item>
+            )}
+          />
+        ) : (
+          <Empty description="No Codex actions recorded for this page" />
+        )}
+      </Card>
     </Space>
   );
 }
@@ -408,6 +563,8 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
     paused: autoRefreshPaused
   });
 
+  const groupedReviews = groupRuntimeReviews(reviews);
+
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card size="small">
@@ -441,40 +598,59 @@ export function RuntimeReviewQueue(props: { active?: boolean }): JSX.Element {
           {reviews.length === 0 ? (
             <Empty description="No runtime reviews match the current filter" />
           ) : (
-            <List
-              loading={loading}
-              dataSource={reviews}
-              pagination={{
-                current: reviewPage.current,
-                pageSize: reviewPage.pageSize,
-                total: reviewPage.total,
-                showSizeChanger: true,
-                pageSizeOptions: [10, 25, 50, 100],
-                onChange: (page, pageSize) => {
-                  setReviewPage({ current: page, pageSize, total: reviewPage.total });
-                }
-              }}
-              renderItem={(review) => (
-                <List.Item>
-                  <button
-                    type="button"
-                    className={`review-list-button${review.id === selectedId ? " selected" : ""}`}
-                    onClick={() => setSelectedId(review.id)}
-                  >
-                    <Space direction="vertical" size={4} className="full-width">
-                      <Space wrap>
-                        <Tag color={statusColor(review.status)}>{review.status}</Tag>
-                        <Tag>{review.sourcePage ? `p.${review.sourcePage.pageNumber}` : "document"}</Tag>
-                        <Tag color={review.pendingFindingCount ? "red" : "default"}>{review.pendingFindingCount} findings</Tag>
-                        <Tag color={review.pendingFeedbackCount ? "gold" : "default"}>{review.pendingFeedbackCount} feedback</Tag>
-                      </Space>
-                      <Text strong>{review.sourceDocument.originalFilename}</Text>
-                      <Text type="secondary">{review.summary.overallAssessment ?? review.promptVersion}</Text>
+            <Space direction="vertical" size="small" className="full-width">
+              <Collapse
+                defaultActiveKey={groupedReviews.map((group) => group.document.id)}
+                items={groupedReviews.map((group) => ({
+                  key: group.document.id,
+                  label: (
+                    <Space wrap>
+                      <Text strong>{group.document.originalFilename}</Text>
+                      <Tag>{group.reviews.length} review(s)</Tag>
+                      <Tag color={group.reviews.some((review) => review.pendingFindingCount > 0) ? "red" : "default"}>
+                        {group.reviews.reduce((sum, review) => sum + review.pendingFindingCount, 0)} findings
+                      </Tag>
                     </Space>
-                  </button>
-                </List.Item>
-              )}
-            />
+                  ),
+                  children: (
+                    <List
+                      size="small"
+                      dataSource={group.reviews}
+                      renderItem={(review) => (
+                        <List.Item>
+                          <button
+                            type="button"
+                            className={`review-list-button runtime-page-review-button${review.id === selectedId ? " selected" : ""}`}
+                            onClick={() => setSelectedId(review.id)}
+                          >
+                            <Space direction="vertical" size={4} className="full-width">
+                              <Space wrap>
+                                <Tag color={statusColor(review.status)}>{review.status}</Tag>
+                                <Tag>{review.sourcePage ? `Page ${review.sourcePage.pageNumber}` : "Document"}</Tag>
+                                <Tag color={review.pendingFindingCount ? "red" : "default"}>{review.pendingFindingCount} findings</Tag>
+                                <Tag color={review.pendingFeedbackCount ? "gold" : "default"}>{review.pendingFeedbackCount} feedback</Tag>
+                              </Space>
+                              <Text strong>{review.sourcePage ? `Page ${review.sourcePage.pageNumber}` : group.document.originalFilename}</Text>
+                              <Text type="secondary">{review.summary.overallAssessment ?? review.promptVersion}</Text>
+                            </Space>
+                          </button>
+                        </List.Item>
+                      )}
+                    />
+                  )
+                }))}
+              />
+              <Pagination
+                current={reviewPage.current}
+                pageSize={reviewPage.pageSize}
+                total={reviewPage.total}
+                showSizeChanger
+                pageSizeOptions={[10, 25, 50, 100]}
+                onChange={(page, pageSize) => {
+                  setReviewPage({ current: page, pageSize, total: reviewPage.total });
+                }}
+              />
+            </Space>
           )}
         </div>
         <RuntimeReviewDetailPanel detail={detail} loading={detailLoading} onChanged={() => refreshAll()} />

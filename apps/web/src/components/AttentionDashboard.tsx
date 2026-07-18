@@ -1,5 +1,5 @@
 import { Button, Card, Empty, List, Space, Tag, Typography, message } from "antd";
-import { FileText, GitBranch, ListChecks, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import { BrainCircuit, FileText, GitBranch, RefreshCw, Settings, ShieldCheck } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -119,8 +119,8 @@ function attentionItems(snapshot: AttentionSnapshot): AttentionItem[] {
       reason: safetySensitive
         ? "Access and hazard notes must be explicitly reviewed before promotion."
         : "The parser claim needs reviewer triage before it can move through Codex verification.",
-      actionLabel: "Review claim",
-      tab: "review",
+      actionLabel: "Open runtime reviews",
+      tab: "llm-review",
       tags: [candidate.entityType],
       updatedAt: candidate.updatedAt
     } satisfies AttentionItem;
@@ -378,7 +378,7 @@ export function AttentionDashboard(props: {
           <WorkbenchSection title="Review Boundary" description="Extraction output is evidence until a reviewer or final-stamp decision promotes it.">
             <Space direction="vertical" className="full-width">
               <Button icon={<FileText size={16} />} onClick={() => props.onOpenTab?.("documents")}>Guides and extracted pages</Button>
-              <Button icon={<ListChecks size={16} />} onClick={() => props.onOpenTab?.("review")}>Parser claim review</Button>
+              <Button icon={<BrainCircuit size={16} />} onClick={() => props.onOpenTab?.("llm-review")}>Runtime page reviews</Button>
               <Button icon={<ShieldCheck size={16} />} onClick={() => props.onOpenTab?.("codex")}>Codex final stamp</Button>
               <Button icon={<GitBranch size={16} />} onClick={() => props.onOpenTab?.("parser-gaps")}>Parser gaps and patches</Button>
               <Button icon={<Settings size={16} />} onClick={() => props.onOpenTab?.("settings")}>Runtime settings and health</Button>

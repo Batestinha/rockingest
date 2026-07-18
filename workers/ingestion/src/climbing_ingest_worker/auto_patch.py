@@ -396,7 +396,23 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                     """,
                     [branch_name, cluster_id],
                 )
-                return str(inserted["id"]) if inserted else None
+                run_id = str(inserted["id"]) if inserted else None
+                if run_id is not None:
+                    write_auto_patch_campaign_event(
+                        config,
+                        run_id,
+                        event_type="auto_patch_run_queued",
+                        status="queued",
+                        message=f"Queued auto-patch run for parser gap {row['summary']}.",
+                        payload={
+                            "clusterId": cluster_id,
+                            "component": row["component"],
+                            "gapKey": row["gap_key"],
+                            "riskLevel": risk_level,
+                            "branchName": branch_name,
+                        },
+                    )
+                return run_id
 
     return None
 
@@ -452,7 +468,7 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                 [row["id"]],
             )
 
-    return PatchRun(
+    run = PatchRun(
         id=str(row["id"]),
         cluster_id=str(row["cluster_id"]),
         base_branch=str(row["base_branch"]),
@@ -468,6 +484,66 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
         gap_key=str(row["gap_key"]),
         summary=str(row["summary"]),
     )
+    write_auto_patch_campaign_event(
+        config,
+        run.id,
+        event_type="auto_patch_run_claimed",
+        status="claimed",
+        message=f"Auto-patch run claimed for parser gap {run.summary}.",
+        payload={"clusterId": run.cluster_id, "component": run.component, "gapKey": run.gap_key},
+    )
+    return run
+
+
+def write_auto_patch_campaign_event(
+    config: AutoPatchConfig,
+    run_id: str,
+    *,
+    event_type: str,
+    status: str,
+    message: str,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    try:
+        with connect(config.database_url) as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    INSERT INTO training_campaign_events (
+                      campaign_id,
+                      iteration_id,
+                      source_document_id,
+                      ingestion_run_id,
+                      source_page_id,
+                      event_type,
+                      phase,
+                      status,
+                      message,
+                      payload_json
+                    )
+                    SELECT DISTINCT
+                      m.campaign_id,
+                      m.iteration_id,
+                      r.source_document_id,
+                      r.ingestion_run_id,
+                      r.source_page_id,
+                      %s,
+                      'auto_patch',
+                      %s,
+                      %s,
+                      %s::jsonb
+                    FROM auto_patch_runs apr
+                    JOIN parser_gap_evidence e ON e.cluster_id = apr.cluster_id
+                    JOIN llm_runtime_reviews r ON r.id = e.review_id
+                    JOIN training_campaign_metrics m ON m.ingestion_run_id = r.ingestion_run_id
+                    WHERE apr.id = %s
+                    """,
+                    [event_type, status, message, json.dumps(payload or {}), run_id],
+                )
+    except Exception as error:
+        if getattr(error, "sqlstate", None) == "42P01":
+            return
+        raise
 
 
 def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
@@ -523,6 +599,21 @@ def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
                 f"UPDATE auto_patch_runs SET {', '.join(assignments)} WHERE id = %s",
                 values,
             )
+    if "status" in fields:
+        write_auto_patch_campaign_event(
+            config,
+            run_id,
+            event_type="auto_patch_run_status",
+            status=str(fields["status"]),
+            message=f"Auto-patch run moved to {fields['status']}.",
+            payload={
+                "status": fields["status"],
+                "changedFilePaths": fields.get("changedFilePaths"),
+                "commitSha": fields.get("commitSha"),
+                "prUrl": fields.get("prUrl"),
+                "errorMessage": fields.get("errorMessage"),
+            },
+        )
 
 
 def complete_run(config: AutoPatchConfig, run_id: str, status: str, **fields: Any) -> None:
@@ -537,6 +628,20 @@ def complete_run(config: AutoPatchConfig, run_id: str, status: str, **fields: An
                 """,
                 [run_id],
             )
+    write_auto_patch_campaign_event(
+        config,
+        run_id,
+        event_type="auto_patch_run_completed",
+        status=status,
+        message=f"Auto-patch run completed as {status}.",
+        payload={
+            "status": status,
+            "commitSha": fields.get("commitSha"),
+            "parserVersionAfter": fields.get("parserVersionAfter"),
+            "prUrl": fields.get("prUrl"),
+            "errorMessage": fields.get("errorMessage"),
+        },
+    )
 
 
 def load_run_json_field(config: AutoPatchConfig, run_id: str, column: str) -> dict[str, Any]:
@@ -592,6 +697,14 @@ def request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_sha: st
                 """,
                 [commit_sha, json.dumps(report), run.id],
             )
+    write_auto_patch_campaign_event(
+        config,
+        run.id,
+        event_type="auto_patch_deployment_queued",
+        status="queued",
+        message="Queued parser patch deployment.",
+        payload=report,
+    )
 
 
 def maybe_request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_sha: str, pr_url: str | None) -> None:

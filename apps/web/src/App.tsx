@@ -1,11 +1,10 @@
 import { Button, Layout, Space, Tabs, Tag, Typography } from "antd";
-import { Bell, BrainCircuit, Database, ExternalLink, FileText, GitBranch, ListChecks, Play, Settings, ShieldCheck } from "lucide-react";
+import { Bell, BrainCircuit, Database, ExternalLink, FileText, GitBranch, Play, Settings, ShieldCheck } from "lucide-react";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import { fetchTailscaleStatus, type TailscaleStatusResponse } from "./api/client";
 import { AttentionDashboard } from "./components/AttentionDashboard";
 import { CampaignConsole } from "./components/CampaignConsole";
-import { CandidateReview } from "./components/CandidateReview";
 import { CodexAutomation } from "./components/CodexAutomation";
 import { DocumentUpload } from "./components/DocumentUpload";
 import { RuntimeSettings } from "./components/RuntimeSettings";
@@ -119,16 +118,6 @@ export function App(): JSX.Element {
                 </span>
               ),
               children: <CodexAutomation active={activeTab === "codex"} />
-            },
-            {
-              key: "review",
-              label: (
-                <span className="tab-label">
-                  <ListChecks size={16} />
-                  Parser Claims
-                </span>
-              ),
-              children: <CandidateReview active={activeTab === "review"} />
             },
             {
               key: "llm-review",
