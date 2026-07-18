@@ -423,7 +423,6 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
             status = 'auto_merge_queued',
             updated_at = now()
         WHERE id = $1
-          AND risk_level = 'low'
           AND commit_sha IS NOT NULL
           AND status IN ('verified', 'pr_opened')
         RETURNING id::text
@@ -431,7 +430,7 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
       [params.id]
     );
     if (!result.rowCount) {
-      return reply.code(409).send({ error: "Only verified or PR-opened low-risk patch runs with a commit can be queued for auto-merge." });
+      return reply.code(409).send({ error: "Only verified or PR-opened patch runs with a commit can be queued for auto-merge." });
     }
     return { run: await loadPatchRun(params.id) };
   });

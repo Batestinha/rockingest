@@ -14,6 +14,7 @@ import {
   type CodexCandidateDecisionProposal,
   type CodexImportSummary
 } from "../api/client";
+import { DiagnosticJsonCollapse, FactDescriptions, StatusSummary, WorkbenchSection, statusTone } from "./Workbench";
 
 const candidateStateOptions = [
   { label: "Pending", value: "pending" },
@@ -101,6 +102,37 @@ function codexPatchContext(run: AutoPatchRun): Record<string, unknown> | null {
 
 function patchRunLabel(run: AutoPatchRun): string {
   return `${run.clusterId.slice(0, 8)} / ${run.branchName}`;
+}
+
+function displayValue(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    return "none";
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => displayValue(item)).join(", ");
+  }
+  return JSON.stringify(value);
+}
+
+function proposalPayloadFacts(proposal: CodexCandidateDecisionProposal): Array<{ label: string; value: string }> {
+  const payload = isRecord(proposal.editedPayload) ? proposal.editedPayload : isRecord(proposal.candidate.rawPayload) ? proposal.candidate.rawPayload : {};
+  const keys = ["entityType", "name", "displayName", "grade", "length", "status", "description", "text", "sourceLabel"];
+  const facts = keys
+    .filter((key) => payload[key] !== undefined && payload[key] !== null && payload[key] !== "")
+    .slice(0, 8)
+    .map((key) => ({ label: key, value: displayValue(payload[key]) }));
+  return facts.length ? facts : [{ label: "Payload", value: proposal.candidate.displayName ?? "Unnamed candidate" }];
+}
+
+function safetyReportReasons(value: unknown): string[] {
+  if (!isRecord(value)) {
+    return [];
+  }
+  const reasons = value.blockReasons;
+  return Array.isArray(reasons) ? reasons.filter((reason): reason is string => typeof reason === "string") : [];
 }
 
 export function CodexAutomation(props: { active?: boolean }): JSX.Element {
@@ -281,55 +313,74 @@ export function CodexAutomation(props: { active?: boolean }): JSX.Element {
                   setProposalPage({ current: page, pageSize, total: proposalPage.total });
                 }
               }}
-              renderItem={(proposal) => (
-                <List.Item>
-                  <Card size="small" className="candidate-card">
-                    <Space direction="vertical" size="small" className="full-width">
-                      <Space wrap>
-                        <Tag>{proposal.candidate.entityType}</Tag>
-                        <Tag color={proposal.appliedDecision === "approved" || proposal.appliedDecision === "edited" ? "green" : "gold"}>
-                          {proposal.appliedDecision}
-                        </Tag>
-                        <Tag color={proposal.riskClass === "low" ? "green" : "red"}>{proposal.riskClass}</Tag>
-                        <Text strong>{proposal.candidate.displayName ?? "Unnamed candidate"}</Text>
-                        <Text type="secondary">{proposal.candidate.sourceDocument.originalFilename}</Text>
-                        {proposal.candidate.sourcePage ? <Tag>Page {proposal.candidate.sourcePage.pageNumber}</Tag> : null}
-                      </Space>
-                      <Text>{proposal.rationale}</Text>
-                      <pre className="payload-preview">
-                        {JSON.stringify(proposal.editedPayload ?? proposal.candidate.rawPayload, null, 2)}
-                      </pre>
-                      <Space wrap>
-                        <Button
-                          type="primary"
-                          onClick={() => void finalizeProposal(proposal, "approve")}
-                          loading={finalizingProposalId === proposal.id}
-                        >
-                          Approve insertion
-                        </Button>
-                        <Select
-                          value={refusalActions[proposal.id] ?? "send_back_to_campaign"}
-                          options={[
-                            { label: "Send back to campaign", value: "send_back_to_campaign" },
-                            { label: "Abort candidate", value: "abort" }
+              renderItem={(proposal) => {
+                const safetyReasons = safetyReportReasons(proposal.safetyReport);
+                return (
+                  <List.Item>
+                    <Card size="small" className="candidate-card">
+                      <Space direction="vertical" size="small" className="full-width">
+                        <StatusSummary
+                          title={proposal.candidate.displayName ?? "Unnamed candidate"}
+                          status={proposal.appliedDecision}
+                          tone={proposal.riskClass === "low" && !proposal.requiresHuman ? statusTone(proposal.status) : "danger"}
+                          description={proposal.rationale}
+                          facts={[
+                            { label: "Source", value: proposal.candidate.sourceDocument.originalFilename },
+                            { label: "Page", value: proposal.candidate.sourcePage?.pageNumber ?? "document" },
+                            { label: "Entity", value: proposal.candidate.entityType },
+                            { label: "Risk", value: <Tag color={proposal.riskClass === "low" ? "green" : "red"}>{proposal.riskClass}</Tag> },
+                            { label: "Citations", value: proposal.checkedCitations ? "checked" : "not checked" },
+                            { label: "Human review", value: proposal.requiresHuman ? "required" : "not required" }
                           ]}
-                          onChange={(value) => setRefusalActions((current) => ({ ...current, [proposal.id]: value }))}
-                          className="filter-select"
                         />
-                        <Input
-                          value={refusalPrompts[proposal.id] ?? ""}
-                          onChange={(event) => setRefusalPrompts((current) => ({ ...current, [proposal.id]: event.target.value }))}
-                          placeholder="Prompt for Codex on next campaign pass"
-                          className="search-input"
+                        {safetyReasons.length ? (
+                          <Text type="danger">{safetyReasons.join("; ")}</Text>
+                        ) : null}
+                        <WorkbenchSection title="Candidate Preview" description="Structured fields proposed for final insertion.">
+                          <FactDescriptions facts={proposalPayloadFacts(proposal)} columns={{ xs: 1, sm: 2, md: 3 }} />
+                        </WorkbenchSection>
+                        <DiagnosticJsonCollapse
+                          value={{
+                            proposalId: proposal.id,
+                            proposedDecision: proposal.proposedDecision,
+                            editedPayload: proposal.editedPayload,
+                            rawPayload: proposal.candidate.rawPayload,
+                            safetyReport: proposal.safetyReport
+                          }}
+                          label="Final-stamp diagnostics"
                         />
-                        <Button danger onClick={() => void finalizeProposal(proposal, "refuse")} loading={finalizingProposalId === proposal.id}>
-                          Refuse
-                        </Button>
+                        <Space wrap>
+                          <Button
+                            type="primary"
+                            onClick={() => void finalizeProposal(proposal, "approve")}
+                            loading={finalizingProposalId === proposal.id}
+                          >
+                            Approve insertion
+                          </Button>
+                          <Select
+                            value={refusalActions[proposal.id] ?? "send_back_to_campaign"}
+                            options={[
+                              { label: "Send back to campaign", value: "send_back_to_campaign" },
+                              { label: "Abort candidate", value: "abort" }
+                            ]}
+                            onChange={(value) => setRefusalActions((current) => ({ ...current, [proposal.id]: value }))}
+                            className="filter-select"
+                          />
+                          <Input
+                            value={refusalPrompts[proposal.id] ?? ""}
+                            onChange={(event) => setRefusalPrompts((current) => ({ ...current, [proposal.id]: event.target.value }))}
+                            placeholder="Prompt for Codex on next campaign pass"
+                            className="search-input"
+                          />
+                          <Button danger onClick={() => void finalizeProposal(proposal, "refuse")} loading={finalizingProposalId === proposal.id}>
+                            Refuse
+                          </Button>
+                        </Space>
                       </Space>
-                    </Space>
-                  </Card>
-                </List.Item>
-              )}
+                    </Card>
+                  </List.Item>
+                );
+              }}
             />
           ) : (
             <Empty description="No Codex candidate proposals awaiting final stamp" />

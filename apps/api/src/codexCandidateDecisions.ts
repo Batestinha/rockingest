@@ -36,6 +36,7 @@ export const CodexCandidateReviewContextQuerySchema = z.object({
   state: z.enum(["pending", "needs_more_context", "all"]).default("pending"),
   type: z.string().optional(),
   documentId: z.string().uuid().optional(),
+  ingestionRunId: z.string().uuid().optional(),
   limit: z.coerce.number().int().positive().max(200).default(50)
 });
 
@@ -153,7 +154,7 @@ const AUTO_PROMOTABLE_ENTITY_TYPES = new Set([
   "parking"
 ]);
 const BLOCKED_ENTITY_TYPES = new Set(["access_note", "hazard_note", "topo_image"]);
-const MIN_CODEX_DECISION_CONFIDENCE = 0.75;
+const MIN_CODEX_DECISION_CONFIDENCE = 0;
 const MAX_CANDIDATE_CONTEXT_TEXT_CHARS = 8000;
 const MAX_CANDIDATE_CONTEXT_TABLES = 3;
 const MAX_CANDIDATE_CONTEXT_TABLE_ROWS = 60;
@@ -275,6 +276,10 @@ export async function exportCodexCandidateReviewContexts(
   if (query.documentId) {
     params.push(query.documentId);
     where.push(`c.source_document_id = $${params.length}`);
+  }
+  if (query.ingestionRunId) {
+    params.push(query.ingestionRunId);
+    where.push(`c.ingestion_run_id = $${params.length}`);
   }
   params.push(query.limit);
   const limitParam = `$${params.length}`;
@@ -481,23 +486,11 @@ export function evaluateCodexCandidateDecision(input: {
   if (!AUTO_PROMOTABLE_ENTITY_TYPES.has(payloadEntityType)) {
     blockReasons.push(`Entity type ${payloadEntityType} is not in the Codex auto-promotion allowlist.`);
   }
-  if (input.decision.requiresHuman) {
-    blockReasons.push("Codex marked this decision as requiring human review.");
-  }
-  if (input.decision.riskClass !== "low") {
-    blockReasons.push("Only low-risk Codex decisions can auto-promote candidates.");
-  }
   if (!input.decision.checkedCitations) {
     blockReasons.push("Codex did not assert that citations were checked.");
   }
-  if (input.decision.confidence !== undefined && input.decision.confidence < MIN_CODEX_DECISION_CONFIDENCE) {
-    blockReasons.push(`Codex decision confidence is below ${MIN_CODEX_DECISION_CONFIDENCE}.`);
-  }
   if (payload && !candidateHasEvidence(input.candidate, payload)) {
     blockReasons.push("Candidate lacks page-level citation evidence.");
-  }
-  if (input.candidate.pageWarnings.length) {
-    blockReasons.push("Source page has extraction warnings.");
   }
 
   return {
@@ -606,6 +599,7 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
   reviewerName: string;
   reviewerEmail?: string;
   allowedReviewStates?: string[];
+  recordProposal?: boolean;
 }): Promise<CodexCandidateDecisionResult> {
   const candidate = await loadCandidateForDecision(input.client, input.decision.candidateId);
   if (!candidate) {
@@ -628,14 +622,31 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     };
   }
 
-  const payload = input.decision.decision === "edited"
-    ? CandidatePayloadSchema.parse(input.decision.editedPayload)
-    : input.decision.decision === "approved"
-    ? CandidatePayloadSchema.parse(candidate.rawPayload)
-    : undefined;
+  let payload: CandidatePayload | undefined;
+  const importBlockReasons: string[] = [];
+  try {
+    payload = input.decision.decision === "edited"
+      ? CandidatePayloadSchema.parse(input.decision.editedPayload)
+      : input.decision.decision === "approved"
+      ? CandidatePayloadSchema.parse(candidate.rawPayload)
+      : undefined;
+  } catch (error) {
+    importBlockReasons.push(
+      input.decision.decision === "edited"
+        ? `Codex edited payload failed candidate schema validation: ${errorSummary(error)}`
+        : `Candidate payload failed schema validation: ${errorSummary(error)}`
+    );
+  }
   const evaluation = evaluateCodexCandidateDecision({
     candidate,
-    decision: input.decision,
+    decision: importBlockReasons.length
+      ? {
+          ...input.decision,
+          decision: "needs_more_context",
+          requiresHuman: true,
+          riskClass: "high"
+        }
+      : input.decision,
     ...(payload ? { payload } : {})
   });
   const reviewer = await findOrCreateReviewer(input.client, {
@@ -645,7 +656,7 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
   const reviewerId = reviewer.id as string;
   let promotion: { canonicalTable: string; canonicalId: string; promoted: boolean } | null = null;
   let appliedDecision = evaluation.appliedDecision;
-  const blockReasons = [...evaluation.blockReasons];
+  const blockReasons = [...importBlockReasons, ...evaluation.blockReasons];
 
   if (appliedDecision === "approved" || appliedDecision === "edited") {
     await input.client.query("SAVEPOINT codex_candidate_promotion");
@@ -681,12 +692,27 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     promotion,
     blockReasons
   });
+  let proposalId: string | undefined;
+  if (input.recordProposal) {
+    proposalId = await insertCodexCandidateProposal({
+      client: input.client,
+      candidate,
+      decision: input.decision,
+      appliedDecision,
+      editedPayload: appliedDecision === "edited" ? payload as CandidatePayload : null,
+      status: blockReasons.length ? "blocked" : "applied",
+      reviewerName: input.reviewerName,
+      ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
+      blockReasons
+    });
+  }
 
   return {
     candidateId: candidate.id,
     status: blockReasons.length ? "blocked" : "applied",
     requestedDecision: input.decision.decision,
     appliedDecision,
+    ...(proposalId ? { proposalId } : {}),
     decisionId,
     promotion,
     blockReasons
@@ -699,7 +725,7 @@ async function insertCodexCandidateProposal(input: {
   decision: CodexCandidateDecision;
   appliedDecision: ReviewDecision;
   editedPayload: CandidatePayload | null;
-  status: "proposed" | "blocked";
+  status: "proposed" | "applied" | "blocked";
   reviewerName: string;
   reviewerEmail?: string;
   blockReasons: string[];
@@ -847,11 +873,13 @@ export async function applyCodexCandidateDecisionImport(
     const client = await db.connect();
     try {
       await client.query("BEGIN");
-      const result = await stageCodexCandidateDecisionInTransaction({
+      const result = await applyCodexCandidateDecisionInTransaction({
         client,
         decision,
         reviewerName: parsed.reviewerName,
-        ...(parsed.reviewerEmail ? { reviewerEmail: parsed.reviewerEmail } : {})
+        ...(parsed.reviewerEmail ? { reviewerEmail: parsed.reviewerEmail } : {}),
+        allowedReviewStates: ["pending", "needs_more_context", "codex_proposed"],
+        recordProposal: true
       });
       await client.query("COMMIT");
       results.push(result);

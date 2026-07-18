@@ -14,6 +14,7 @@ import {
   type RuntimeReviewListItem
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
+import { DiagnosticJsonCollapse, FactDescriptions } from "./Workbench";
 
 const { Text } = Typography;
 const runtimeReviewAutoRefreshSeconds = 10;
@@ -96,11 +97,21 @@ function reviewSearchText(review: RuntimeReviewListItem): string {
     .toLowerCase();
 }
 
-function JsonBlock(props: { value: unknown }): JSX.Element | null {
-  if (props.value === undefined || props.value === null) {
-    return null;
+function displayValue(value: unknown): string {
+  if (value === undefined || value === null || value === "") {
+    return "none";
   }
-  return <pre className="review-json-block">{JSON.stringify(props.value, null, 2)}</pre>;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => displayValue(item)).join(", ");
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).slice(0, 5);
+    return entries.map(([key, item]) => `${key}: ${displayValue(item)}`).join("; ");
+  }
+  return String(value);
 }
 
 function FindingCard(props: {
@@ -148,16 +159,21 @@ function FindingCard(props: {
         </Space>
         <Text>{finding.evidenceText}</Text>
         {finding.reason ? <Text type="secondary">{finding.reason}</Text> : null}
-        <div className="review-comparison-grid">
-          <div>
-            <Text type="secondary">Current</Text>
-            <JsonBlock value={finding.currentValue} />
-          </div>
-          <div>
-            <Text type="secondary">Suggested</Text>
-            <JsonBlock value={finding.suggestedValue} />
-          </div>
-        </div>
+        <FactDescriptions
+          columns={{ xs: 1, sm: 2 }}
+          facts={[
+            { label: "Current", value: displayValue(finding.currentValue) },
+            { label: "Suggested", value: displayValue(finding.suggestedValue) }
+          ]}
+        />
+        <DiagnosticJsonCollapse
+          value={{
+            currentValue: finding.currentValue,
+            suggestedValue: finding.suggestedValue,
+            citation: finding.citation
+          }}
+          label="Finding diagnostics"
+        />
         <Space wrap>
           <Button
             type="primary"

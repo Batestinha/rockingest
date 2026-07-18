@@ -11,6 +11,7 @@ import {
   type RuntimeSettingsResponse,
   type TailscaleStatusResponse
 } from "../api/client";
+import { StatusSummary } from "./Workbench";
 
 type SettingsFormValues = {
   automationSafeModeEnabled: boolean;
@@ -274,7 +275,7 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "autoPatch.maxRunsPerDay", value: values.autoPatchMaxRunsPerDay });
       await updateRuntimeSetting({ key: "autoPatch.allowedRiskLevel", value: values.autoPatchAllowedRiskLevel });
       await updateRuntimeSetting({ key: "autoPatch.provider", value: values.autoPatchProvider });
-      await updateRuntimeSetting({ key: "autoPatch.model", value: values.autoPatchModel || "codex-local" });
+      await updateRuntimeSetting({ key: "autoPatch.model", value: values.autoPatchModel?.trim() ?? "" });
       await updateRuntimeSetting({ key: "autoPatch.baseBranch", value: values.autoPatchBaseBranch || "main" });
       await updateRuntimeSetting({ key: "autoPatch.pollIntervalSeconds", value: values.autoPatchPollIntervalSeconds });
       message.success("Settings saved");
@@ -290,6 +291,26 @@ export function RuntimeSettings(): JSX.Element {
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <Card className="document-card" title="Runtime Settings" loading={loading}>
+        {settings ? (
+          <StatusSummary
+            title="Operational Impact"
+            status={settings.effective.automation.safeModeEnabled ? "automation paused" : "automation active"}
+            tone={settings.effective.automation.safeModeEnabled ? "danger" : "success"}
+            description={
+              settings.effective.automation.safeModeEnabled
+                ? settings.effective.automation.safeModeReason || "Safe mode is enabled; autonomous campaign advancement is paused."
+                : "Autonomous campaign advancement can run subject to host pressure, budgets, and queue state."
+            }
+            facts={[
+              { label: "Max host load", value: settings.effective.automation.maxHostLoad1m },
+              { label: "Min memory", value: `${settings.effective.automation.minAvailableMemoryMb} MB` },
+              { label: "Auto patch", value: settings.effective.autoPatch.enabled ? "enabled" : "disabled" },
+              { label: "Patch risk cap", value: settings.effective.autoPatch.allowedRiskLevel },
+              { label: "Daily budget", value: `${settings.effective.llm.dailyBudgetEur} EUR` },
+              { label: "Rendered tables", value: settings.effective.worker.renderedTableExtractionEnabled ? "enabled" : "disabled" }
+            ]}
+          />
+        ) : null}
         <Form form={form} layout="vertical" onFinish={(values) => void save(values)}>
           <div className="settings-section-heading">
             <Space size="small" wrap>

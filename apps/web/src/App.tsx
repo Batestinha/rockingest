@@ -1,8 +1,9 @@
 import { Button, Layout, Space, Tabs, Tag, Typography } from "antd";
-import { BrainCircuit, Database, ExternalLink, FileText, GitBranch, ListChecks, Play, Settings, ShieldCheck } from "lucide-react";
+import { Bell, BrainCircuit, Database, ExternalLink, FileText, GitBranch, ListChecks, Play, Settings, ShieldCheck } from "lucide-react";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import { fetchTailscaleStatus, type TailscaleStatusResponse } from "./api/client";
+import { AttentionDashboard } from "./components/AttentionDashboard";
 import { CampaignConsole } from "./components/CampaignConsole";
 import { CandidateReview } from "./components/CandidateReview";
 import { CodexAutomation } from "./components/CodexAutomation";
@@ -31,7 +32,7 @@ function tailscaleColor(state: TailscaleStatusResponse["state"] | undefined): st
 }
 
 export function App(): JSX.Element {
-  const [activeTab, setActiveTab] = useState("documents");
+  const [activeTab, setActiveTab] = useState("attention");
   const [tailscale, setTailscale] = useState<TailscaleStatusResponse | null>(null);
 
   useEffect(() => {
@@ -79,6 +80,16 @@ export function App(): JSX.Element {
           activeKey={activeTab}
           onChange={setActiveTab}
           items={[
+            {
+              key: "attention",
+              label: (
+                <span className="tab-label">
+                  <Bell size={16} />
+                  Attention
+                </span>
+              ),
+              children: <AttentionDashboard active={activeTab === "attention"} onOpenTab={setActiveTab} />
+            },
             {
               key: "documents",
               label: (

@@ -1433,10 +1433,19 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
                 if citation_value["sourceText"] not in existing_source_texts:
                     source_citations.append(citation_value)
 
-    for candidate in candidates.values():
+    filtered_candidates = [
+        candidate
+        for candidate in candidates.values()
+        if not (
+            candidate.get("entity_type") in {"sport_route", "boulder_problem", "multipitch_route"}
+            and _is_project_placeholder_route_name(str(candidate.get("display_name") or ""))
+        )
+    ]
+
+    for candidate in filtered_candidates:
         _apply_boulder_table_grade_from_provenance(job, page, candidate)
         _apply_route_table_row_provenance(job, page, candidate)
         _apply_route_safety_warnings(candidate)
         candidate.pop("dedupe_key", None)
 
-    return list(candidates.values())
+    return filtered_candidates

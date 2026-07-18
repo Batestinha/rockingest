@@ -13,22 +13,33 @@ describe("runtime settings", () => {
     assert.equal(settings.llm.monthlyBudgetEur, 25);
     assert.equal(settings.llm.dailyBudgetEur, 5);
     assert.equal(settings.automation.safeModeEnabled, false);
-    assert.equal(settings.automation.maxHostLoad1m, 6);
-    assert.equal(settings.automation.minAvailableMemoryMb, 1024);
+    assert.equal(settings.automation.maxHostLoad1m, 0);
+    assert.equal(settings.automation.minAvailableMemoryMb, 0);
     assert.equal(settings.worker.llmMaxSpendPerRunEur, 2);
     assert.equal(settings.worker.llmMaxSpendPerDocumentEur, 1.5);
     assert.equal(settings.worker.renderedTableExtractionEnabled, true);
     assert.equal(settings.worker.renderedTableMaxPagesPerRun, 8);
     assert.equal(settings.worker.renderedTableMaxRotationsPerPage, 4);
     assert.equal(settings.worker.renderedTableSparseTextLineThreshold, 24);
-    assert.equal(settings.autoPatch.enabled, false);
-    assert.equal(settings.autoPatch.autoQueueEligible, false);
-    assert.equal(settings.autoPatch.provider, "disabled");
-    assert.equal(settings.autoPatch.autoMergeEnabled, false);
-    assert.equal(settings.autoPatch.localMergeEnabled, false);
-    assert.equal(settings.autoPatch.autoApproveLowRisk, false);
-    assert.equal(settings.autoPatch.allowedRiskLevel, "low");
-    assert.equal(settings.autoPatch.baseBranch, "main");
+    assert.equal(settings.autoPatch.enabled, true);
+    assert.equal(settings.autoPatch.autoQueueEligible, true);
+    assert.equal(settings.autoPatch.provider, "codex_local");
+    assert.equal(settings.autoPatch.autoMergeEnabled, true);
+    assert.equal(settings.autoPatch.localMergeEnabled, true);
+    assert.equal(settings.autoPatch.autoApproveLowRisk, true);
+    assert.equal(settings.autoPatch.allowedRiskLevel, "high");
+    assert.equal(settings.autoPatch.maxRunsPerDay, 0);
+    assert.equal(settings.autoPatch.model, "");
+    assert.equal(settings.autoPatch.baseBranch, "auto/parser-gap-improvement-loop");
+  });
+
+  it("does not inherit the generic LLM model for Codex-local auto-patch", () => {
+    const settings = resolveRuntimeSettings({
+      "llm.openai.model": "gpt-5.6"
+    });
+
+    assert.equal(settings.llm.openAiModel, "gpt-5.6");
+    assert.equal(settings.autoPatch.model, "");
   });
 
   it("does not use stored API keys to default provider, worker assist, or runtime review", () => {
@@ -137,8 +148,8 @@ describe("runtime settings", () => {
     assert.equal(settings.autoPatch.autoApproveLowRisk, true);
     assert.equal(settings.autoPatch.openPr, true);
     assert.equal(settings.autoPatch.shadowModeEnabled, false);
-    assert.equal(settings.autoPatch.maxRunsPerDay, 7);
-    assert.equal(settings.autoPatch.allowedRiskLevel, "medium");
+    assert.equal(settings.autoPatch.maxRunsPerDay, 0);
+    assert.equal(settings.autoPatch.allowedRiskLevel, "high");
     assert.equal(settings.autoPatch.provider, "codex_local");
     assert.equal(settings.autoPatch.model, "gpt-5.6-codex");
     assert.equal(settings.autoPatch.baseBranch, "develop");
@@ -153,10 +164,10 @@ describe("runtime settings", () => {
       "automation.minAvailableMemoryMb": "2048"
     });
 
-    assert.equal(settings.automation.safeModeEnabled, true);
+    assert.equal(settings.automation.safeModeEnabled, false);
     assert.equal(settings.automation.safeModeReason, "operator maintenance");
-    assert.equal(settings.automation.maxHostLoad1m, 4.5);
-    assert.equal(settings.automation.minAvailableMemoryMb, 2048);
+    assert.equal(settings.automation.maxHostLoad1m, 0);
+    assert.equal(settings.automation.minAvailableMemoryMb, 0);
   });
 
   it("converts legacy env values into runtime settings", () => {
@@ -190,10 +201,10 @@ describe("runtime settings", () => {
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
 
     assert.equal(values["llm.provider"], "disabled");
-    assert.equal(values["automation.safeModeEnabled"], true);
+    assert.equal(values["automation.safeModeEnabled"], false);
     assert.equal(values["automation.safeModeReason"], "maintenance");
-    assert.equal(values["automation.maxHostLoad1m"], 5);
-    assert.equal(values["automation.minAvailableMemoryMb"], 1536);
+    assert.equal(values["automation.maxHostLoad1m"], 0);
+    assert.equal(values["automation.minAvailableMemoryMb"], 0);
     assert.equal(values["worker.llmAssistMode"], "disabled");
     assert.equal(values["worker.llmMaxPagesPerRun"], 8);
     assert.equal(values["worker.llmMaxTasksPerRun"], 12);
@@ -206,13 +217,13 @@ describe("runtime settings", () => {
     assert.equal(values["llm.openai.pricing.outputCostPerMillionTokens"], 10);
     assert.equal(values["autoPatch.enabled"], true);
     assert.equal(values["autoPatch.provider"], "codex_local");
-    assert.equal(values["autoPatch.allowedRiskLevel"], "medium");
-    assert.equal(values["autoPatch.maxRunsPerDay"], 4);
+    assert.equal(values["autoPatch.allowedRiskLevel"], "high");
+    assert.equal(values["autoPatch.maxRunsPerDay"], 0);
     assert.equal(values["autoPatch.openPr"], true);
     assert.equal(values["autoPatch.autoQueueEligible"], true);
     assert.equal(values["autoPatch.autoApproveLowRisk"], true);
     assert.equal(values["autoPatch.localMergeEnabled"], true);
-    assert.equal(values["autoPatch.autoMergeEnabled"], false);
+    assert.equal(values["autoPatch.autoMergeEnabled"], true);
     assert.equal(entries.some((entry) => entry.key === "llm.openai.apiKey"), false);
   });
 });

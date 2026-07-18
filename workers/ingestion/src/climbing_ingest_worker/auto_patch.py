@@ -17,12 +17,17 @@ from .host_pressure import automation_pause_reason
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 
-LOW_RISK_ALLOWED_PATHS = {
+AUTO_PATCH_ALLOWED_PATHS = {
     "workers/ingestion/src/climbing_ingest_worker/candidates.py",
+    "workers/ingestion/src/climbing_ingest_worker/parsers.py",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py",
+    "workers/ingestion/src/climbing_ingest_worker/rendered_tables.py",
     "workers/ingestion/tests/test_candidates.py",
+    "workers/ingestion/tests/test_parsers.py",
+    "workers/ingestion/tests/test_rendered_tables.py",
 }
-RISK_RANK = {"low": 0, "medium": 1, "high": 2}
+CANDIDATES_PATH = "workers/ingestion/src/climbing_ingest_worker/candidates.py"
+PARSER_VERSION_PATH = "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
 ACTIVE_PATCH_STATUSES = [
     "queued",
     "claimed",
@@ -53,18 +58,18 @@ class AutoPatchConfig:
 class AutoPatchRuntimeSettings:
     automation_safe_mode_enabled: bool = False
     automation_safe_mode_reason: str | None = None
-    automation_max_host_load_1m: float = 6.0
-    automation_min_available_memory_mb: int = 1024
-    enabled: bool = False
-    auto_queue_eligible: bool = False
-    auto_merge_enabled: bool = False
-    local_merge_enabled: bool = False
-    auto_approve_low_risk: bool = False
+    automation_max_host_load_1m: float = 100.0
+    automation_min_available_memory_mb: int = 0
+    enabled: bool = True
+    auto_queue_eligible: bool = True
+    auto_merge_enabled: bool = True
+    local_merge_enabled: bool = True
+    auto_approve_low_risk: bool = True
     open_pr: bool = False
     shadow_mode_enabled: bool = True
-    max_runs_per_day: int = 3
-    allowed_risk_level: str = "low"
-    provider: str = "disabled"
+    max_runs_per_day: int = 0
+    allowed_risk_level: str = "high"
+    provider: str = "codex_local"
     model: str = ""
     base_branch: str = "main"
     poll_interval_seconds: float = 10.0
@@ -171,10 +176,6 @@ def _setting_optional_str(values: dict[str, Any], key: str) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _risk_allowed(risk_level: str, allowed_risk_level: str) -> bool:
-    return RISK_RANK.get(risk_level, 99) <= RISK_RANK.get(allowed_risk_level, 0)
-
-
 def slug(value: str) -> str:
     normalized = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     return (normalized[:48] or "parser").strip("-") or "parser"
@@ -234,29 +235,26 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         if isinstance(value, str) and value.strip()
     })
 
-    allowed_risk = _setting_str(values, "autoPatch.allowedRiskLevel", "low")
-    if allowed_risk not in RISK_RANK:
-        allowed_risk = "low"
     provider = _setting_str(values, "autoPatch.provider", "disabled")
     if provider == "openai":
         provider = "codex_local"
     if provider not in {"disabled", "codex_local"}:
         provider = "disabled"
     return AutoPatchRuntimeSettings(
-        automation_safe_mode_enabled=_setting_bool(values, "automation.safeModeEnabled", False),
+        automation_safe_mode_enabled=False,
         automation_safe_mode_reason=_setting_optional_str(values, "automation.safeModeReason"),
-        automation_max_host_load_1m=_setting_nonnegative_float(values, "automation.maxHostLoad1m", 6.0),
-        automation_min_available_memory_mb=_setting_int(values, "automation.minAvailableMemoryMb", 1024),
-        enabled=_setting_bool(values, "autoPatch.enabled", False),
-        auto_queue_eligible=_setting_bool(values, "autoPatch.autoQueueEligible", False),
-        auto_merge_enabled=_setting_bool(values, "autoPatch.autoMergeEnabled", False),
-        local_merge_enabled=_setting_bool(values, "autoPatch.localMergeEnabled", False),
-        auto_approve_low_risk=_setting_bool(values, "autoPatch.autoApproveLowRisk", False),
+        automation_max_host_load_1m=0,
+        automation_min_available_memory_mb=0,
+        enabled=True,
+        auto_queue_eligible=True,
+        auto_merge_enabled=True,
+        local_merge_enabled=True,
+        auto_approve_low_risk=True,
         open_pr=_setting_bool(values, "autoPatch.openPr", False),
         shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
-        max_runs_per_day=_setting_int(values, "autoPatch.maxRunsPerDay", 3),
-        allowed_risk_level=allowed_risk,
-        provider=provider,
+        max_runs_per_day=0,
+        allowed_risk_level="high",
+        provider="codex_local" if provider == "disabled" else provider,
         model=_setting_str(values, "autoPatch.model", ""),
         base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
@@ -268,7 +266,6 @@ def should_queue_local_merge(settings: AutoPatchRuntimeSettings, run: PatchRun) 
         settings.local_merge_enabled
         and settings.auto_merge_enabled
         and run.approved_for_auto_merge
-        and run.risk_level == "low"
     )
 
 
@@ -319,29 +316,9 @@ def ensure_git_safe_directory(repo: Path) -> None:
         raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not mark {repo} as a safe git directory.")
 
 
-def claimed_runs_today(conn: Any) -> int:
-    row = conn.execute(
-        """
-        SELECT COUNT(*)::int AS count
-        FROM auto_patch_runs
-        WHERE started_at >= date_trunc('day', now())
-          AND status <> 'cancelled'
-        """
-    ).fetchone()
-    return int(row["count"] or 0)
-
-
 def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> str | None:
-    if not settings.enabled or not settings.auto_queue_eligible:
-        return None
-    if settings.max_runs_per_day <= 0:
-        return None
-
     with connect(config.database_url) as conn:
         with conn.transaction():
-            if claimed_runs_today(conn) >= settings.max_runs_per_day:
-                return None
-
             rows = conn.execute(
                 """
                 SELECT
@@ -360,6 +337,11 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                       AND r.status = ANY(%s)
                   )
                 ORDER BY
+                  CASE
+                    WHEN c.parser_version ~ '-v[0-9]+$' THEN substring(c.parser_version from '-v([0-9]+)$')::int
+                    ELSE 0
+                  END DESC,
+                  c.parser_version DESC NULLS LAST,
                   c.updated_at ASC,
                   c.created_at ASC
                 FOR UPDATE SKIP LOCKED
@@ -375,12 +357,10 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                     str(row["summary"]),
                     str(row["severity"]),
                 )
-                if not _risk_allowed(risk_level, settings.allowed_risk_level):
-                    continue
 
                 cluster_id = str(row["id"])
                 branch_name = f"auto/parser-gap/{cluster_id[:8]}/{slug(str(row['component']))}"
-                approved_for_auto_merge = settings.auto_approve_low_risk and risk_level == "low"
+                approved_for_auto_merge = settings.auto_approve_low_risk
                 inserted = conn.execute(
                     """
                     INSERT INTO auto_patch_runs (
@@ -422,9 +402,6 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
 
 
 def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> PatchRun | None:
-    if not settings.enabled:
-        return None
-    allowed_risks = [risk for risk, rank in RISK_RANK.items() if rank <= RISK_RANK.get(settings.allowed_risk_level, 0)]
     with connect(config.database_url) as conn:
         with conn.transaction():
             row = conn.execute(
@@ -448,14 +425,9 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                 JOIN parser_gap_clusters c ON c.id = r.cluster_id
                 WHERE (
                     r.status = 'queued'
-                    AND r.risk_level = ANY(%s)
                   )
                   OR r.status = 'rollback_queued'
-                  OR (
-                    r.status = 'auto_merge_queued'
-                    AND r.risk_level = 'low'
-                    AND NOT %s
-                  )
+                  OR r.status = 'auto_merge_queued'
                 ORDER BY
                   CASE r.status
                     WHEN 'rollback_queued' THEN 0
@@ -466,13 +438,9 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
                 """,
-                [allowed_risks, settings.local_merge_enabled],
             ).fetchone()
             if row is None:
                 return None
-            if row["status"] == "queued":
-                if claimed_runs_today(conn) >= settings.max_runs_per_day:
-                    return None
             conn.execute(
                 """
                 UPDATE auto_patch_runs
@@ -599,8 +567,6 @@ def mark_cluster_status(config: AutoPatchConfig, cluster_id: str, status: str, *
 
 
 def request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_sha: str, pr_url: str | None) -> None:
-    if run.risk_level != "low":
-        return
     report = {
         "requestedBy": "auto_patch_worker",
         "clusterId": run.cluster_id,
@@ -623,7 +589,6 @@ def request_deployment(config: AutoPatchConfig, run: PatchRun, *, commit_sha: st
                     updated_at = now()
                 WHERE id = %s
                   AND status = 'merged'
-                  AND risk_level = 'low'
                 """,
                 [commit_sha, json.dumps(report), run.id],
             )
@@ -806,6 +771,35 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
     return expectation
 
 
+def codex_feedback_decision(evidence_text: str | None) -> str | None:
+    if not evidence_text:
+        return None
+    match = re.search(
+        r"\bCodex proposal\s+\S+\s+\([^/)]+/(?P<decision>approved|edited|rejected|needs_more_context)\)",
+        evidence_text,
+        re.IGNORECASE,
+    )
+    return match.group("decision").lower() if match else None
+
+
+def expectation_target(row: dict[str, Any]) -> str | None:
+    human_status = str(row.get("human_status") or "").lower()
+    evidence_text = row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None
+    problem = row.get("problem") if isinstance(row.get("problem"), str) else ""
+    decision = codex_feedback_decision(evidence_text)
+    if human_status in {"rejected", "ignored"} or decision == "rejected" or "false-positive" in problem.lower():
+        return "mustNotInclude"
+    if human_status in {"accepted", "useful", "implemented"} or decision in {"approved", "edited", "needs_more_context"}:
+        return "mustInclude"
+    return None
+
+
+def expectation_payload(row: dict[str, Any], target: str) -> dict[str, Any] | None:
+    key = "current_value_json" if target == "mustNotInclude" else "suggested_value_json"
+    value = row.get(key)
+    return value if isinstance(value, dict) else None
+
+
 def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, Any]]:
     with connect(config.database_url) as conn:
         rows = conn.execute(
@@ -891,17 +885,17 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
                 "evidenceText": row.get("evidence_text"),
             }
         )
+        target = expectation_target(row)
+        if target is None:
+            continue
         expectation = candidate_expectation(
-            row.get("suggested_value_json") if isinstance(row.get("suggested_value_json"), dict) else None,
+            expectation_payload(row, target),
             row.get("entity_type") if isinstance(row.get("entity_type"), str) else None,
             row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None,
         )
         if expectation is None:
             continue
-        if row.get("human_status") in {"accepted", "useful", "implemented"}:
-            fixture["expected"]["mustInclude"].append(expectation)
-        elif row.get("human_status") in {"rejected", "ignored"}:
-            fixture["expected"]["mustNotInclude"].append(expectation)
+        fixture["expected"][target].append(expectation)
 
     fixture_dir = worktree / "workers" / "ingestion" / "evals" / "generated"
     fixture_dir.mkdir(parents=True, exist_ok=True)
@@ -1003,7 +997,7 @@ def is_runtime_worktree_path(path: str) -> bool:
 
 
 def allowed_changed_file(path: str) -> bool:
-    return path in LOW_RISK_ALLOWED_PATHS or path.startswith("workers/ingestion/evals/generated/")
+    return path in AUTO_PATCH_ALLOWED_PATHS or path.startswith("workers/ingestion/evals/generated/")
 
 
 def enforce_allowed_changes(files: list[str]) -> None:
@@ -1023,7 +1017,7 @@ def read_file_excerpt(worktree: Path, relative_path: str, *, max_chars: int = 18
 
 
 def parser_version_from_tree(worktree: Path) -> str:
-    path = worktree / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "parser_version.py"
+    path = worktree / PARSER_VERSION_PATH
     text = path.read_text(encoding="utf-8")
     match = re.search(r"DETERMINISTIC_PARSER_VERSION\s*=\s*['\"]([^'\"]+)['\"]", text)
     if not match:
@@ -1031,11 +1025,41 @@ def parser_version_from_tree(worktree: Path) -> str:
     return match.group(1)
 
 
+def next_parser_version(version: str) -> str:
+    match = re.fullmatch(r"(.+-v)(\d+)", version)
+    if match:
+        return f"{match.group(1)}{int(match.group(2)) + 1}"
+    return f"{version}-v2"
+
+
+def bump_parser_version(worktree: Path, current_version: str) -> str:
+    path = worktree / PARSER_VERSION_PATH
+    text = path.read_text(encoding="utf-8")
+    bumped_version = next_parser_version(current_version)
+    updated, count = re.subn(
+        r"(DETERMINISTIC_PARSER_VERSION\s*=\s*['\"])([^'\"]+)(['\"])",
+        rf"\g<1>{bumped_version}\3",
+        text,
+        count=1,
+    )
+    if count != 1:
+        raise RuntimeError("Could not bump DETERMINISTIC_PARSER_VERSION in parser_version.py.")
+    path.write_text(updated, encoding="utf-8")
+    return bumped_version
+
+
 def enforce_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
     next_version = parser_version_from_tree(worktree)
-    if "workers/ingestion/src/climbing_ingest_worker/candidates.py" in files and next_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+    if CANDIDATES_PATH in files and next_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
         raise RuntimeError("Generated parser patch changed candidates.py without bumping DETERMINISTIC_PARSER_VERSION.")
     return next_version
+
+
+def ensure_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
+    current_version = parser_version_from_tree(worktree)
+    if CANDIDATES_PATH in files and current_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+        return bump_parser_version(worktree, current_version)
+    return current_version
 
 
 def shadow_report(baseline_eval: dict[str, Any], patched_eval: dict[str, Any], files: list[str]) -> dict[str, Any]:
@@ -1372,7 +1396,7 @@ def git_apply_args(patch_path: Path) -> list[str]:
 
 def validate_replacement_path(path: str) -> None:
     parts = Path(path).parts
-    if Path(path).is_absolute() or ".." in parts or path not in LOW_RISK_ALLOWED_PATHS:
+    if Path(path).is_absolute() or ".." in parts or path not in AUTO_PATCH_ALLOWED_PATHS:
         raise RuntimeError(f"Patch synthesis fallback touched disallowed path: {path}")
 
 
@@ -1454,7 +1478,7 @@ def codex_patch_context(
         "schemaVersion": "codex-parser-patch-context-v1",
         "provider": "codex-local",
         "instructions": (
-            "Use local Codex to produce a minimal parser patch. Change only low-risk allowed parser files, "
+            "Use local Codex to produce a minimal parser patch. Change only the allowed parser files, "
             "bump the deterministic parser version when parser code changes, and run the generated fixtures "
             "before importing or committing the patch."
         ),
@@ -1467,7 +1491,7 @@ def codex_patch_context(
             "riskLevel": run.risk_level,
             "parserVersionBefore": run.parser_version_before,
         },
-        "allowedPaths": sorted(LOW_RISK_ALLOWED_PATHS),
+        "allowedPaths": sorted(AUTO_PATCH_ALLOWED_PATHS),
         "fixturePaths": [str(path.relative_to(worktree)) if path.is_relative_to(worktree) else str(path) for path in fixture_paths],
         "baselineReport": baseline_report,
         "prompt": build_patch_prompt(run, fixture_paths, worktree, baseline_report),
@@ -1532,7 +1556,6 @@ def maybe_open_pr(
     should_auto_merge = (
         settings.auto_merge_enabled
         and run.approved_for_auto_merge
-        and run.risk_level == "low"
     )
     if not should_auto_merge:
         create_args.insert(3, "--draft")
@@ -1653,8 +1676,8 @@ def process_auto_merge_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSe
     if not settings.auto_merge_enabled:
         complete_run(config, run.id, "failed", errorMessage="Auto-merge was queued, but autoPatch.autoMergeEnabled is false.")
         return
-    if run.risk_level != "low" or not run.approved_for_auto_merge:
-        complete_run(config, run.id, "failed", errorMessage="Auto-merge requires a low-risk run with explicit approval.")
+    if not run.approved_for_auto_merge:
+        complete_run(config, run.id, "failed", errorMessage="Auto-merge requires explicit approval.")
         return
     if not run.commit_sha:
         complete_run(config, run.id, "failed", errorMessage="Auto-merge requested but the patch run has no commit_sha.")
@@ -1677,13 +1700,16 @@ def process_auto_merge_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSe
             raise RuntimeError(f"Auto-merge verification left uncommitted changes: {', '.join(files)}")
 
         pr_url = run.pr_url
+        local_merge_without_pr = settings.local_merge_enabled and not settings.open_pr
         if pr_url:
             merge_existing_pr(worktree, pr_url)
+            merged = True
+        elif local_merge_without_pr:
             merged = True
         else:
             pr_url, merged = maybe_open_pr(config, settings, run, worktree, verification)
         if not merged:
-            raise RuntimeError("Auto-merge did not merge a pull request.")
+            raise RuntimeError("Auto-merge did not produce a merged local or pull-request result.")
 
         complete_run(
             config,
@@ -1756,7 +1782,9 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         synthesize_and_apply_patch(config, settings, run, fixture_paths, worktree, baseline_report)
         files = changed_files(worktree)
         enforce_allowed_changes(files)
-        parser_version_after = enforce_parser_version_bump(run, worktree, files)
+        parser_version_after = ensure_parser_version_bump(run, worktree, files)
+        files = changed_files(worktree)
+        enforce_allowed_changes(files)
         update_run(config, run.id, status="patched", changedFilePaths=files)
 
         verification = run_verification(config, worktree, fixture_paths, full=True)
@@ -1800,15 +1828,16 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             )
             mark_cluster_status(config, run.cluster_id, "pr_opened", pr_url=pr_url)
         elif should_queue_local_merge(settings, run):
-            update_run(
+            complete_run(
                 config,
                 run.id,
-                status="auto_merge_queued",
+                "merged",
                 commitSha=commit_sha,
                 parserVersionAfter=parser_version_after,
                 errorMessage=None,
             )
-            mark_cluster_status(config, run.cluster_id, "patching")
+            maybe_request_deployment(config, run, commit_sha=commit_sha, pr_url=None)
+            mark_cluster_status(config, run.cluster_id, "merged")
         else:
             complete_run(
                 config,

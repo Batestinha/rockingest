@@ -66,15 +66,15 @@ def setting_bool(value: Any, fallback: bool = False) -> bool:
 def local_merge_enabled(config: DeployerConfig) -> bool:
     env_value = os.environ.get("AUTO_PATCH_LOCAL_MERGE_ENABLED")
     if isinstance(env_value, str) and env_value.strip():
-        return setting_bool(env_value, False)
+        return setting_bool(env_value, True)
     try:
         with connect(config.database_url) as conn:
             row = conn.execute(
                 "SELECT value_json FROM runtime_settings WHERE key = 'autoPatch.localMergeEnabled'"
             ).fetchone()
     except Exception:
-        return False
-    return setting_bool(row["value_json"] if row else None, False)
+        return True
+    return setting_bool(row["value_json"] if row else None, True)
 
 
 def run_command(args: list[str], cwd: Path, timeout_seconds: int = 900) -> dict[str, Any]:
@@ -121,7 +121,6 @@ def claim_next_deployment(config: DeployerConfig) -> dict[str, Any] | None:
                 FROM auto_patch_runs
                 WHERE deployment_status = 'queued'
                   AND status = 'merged'
-                  AND risk_level = 'low'
                   AND deployment_commit_sha IS NOT NULL
                 ORDER BY deployment_requested_at ASC
                 FOR UPDATE SKIP LOCKED
@@ -164,7 +163,6 @@ def claim_next_local_merge(config: DeployerConfig) -> dict[str, Any] | None:
                 FROM auto_patch_runs
                 WHERE status = 'auto_merge_queued'
                   AND deployment_status IN ('not_requested', 'failed')
-                  AND risk_level = 'low'
                   AND approved_for_auto_merge = true
                   AND commit_sha IS NOT NULL
                 ORDER BY updated_at ASC

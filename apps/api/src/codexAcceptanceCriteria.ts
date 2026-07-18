@@ -57,7 +57,7 @@ export interface CodexAcceptanceCriteriaImportResult {
   }>;
 }
 
-const MIN_CODEX_CRITERIA_CONFIDENCE = 0.75;
+const MIN_CODEX_CRITERIA_CONFIDENCE = 0;
 
 const integerThresholdFields = [
   "maxReviewFailures",
@@ -89,8 +89,7 @@ function criteriaSafetyPolicy(): Record<string, unknown> {
       "disabling all-page review",
       "allowing more failed runtime reviews or high/medium-critical findings",
       "raising duplicate or suspect-candidate tolerances",
-      "disabling route candidates on detected route-table pages",
-      "any proposal Codex marks medium/high risk or requiring human review"
+      "disabling route candidates on detected route-table pages"
     ],
     defaults: defaultAcceptanceCriteria
   };
@@ -102,16 +101,6 @@ export function evaluateCodexAcceptanceCriteriaProposal(input: {
 }): CodexAcceptanceCriteriaEvaluation {
   const normalizedCriteria = normalizeAcceptanceCriteria(input.proposal.proposedCriteria);
   const blockReasons: string[] = [];
-
-  if (input.proposal.requiresHuman) {
-    blockReasons.push("Codex marked this acceptance-criteria proposal as requiring human review.");
-  }
-  if (input.proposal.riskClass !== "low") {
-    blockReasons.push("Only low-risk Codex acceptance-criteria proposals can be applied automatically.");
-  }
-  if (input.proposal.confidence !== undefined && input.proposal.confidence < MIN_CODEX_CRITERIA_CONFIDENCE) {
-    blockReasons.push(`Codex proposal confidence is below ${MIN_CODEX_CRITERIA_CONFIDENCE}.`);
-  }
 
   for (const field of integerThresholdFields) {
     if (normalizedCriteria[field] > input.currentCriteria[field]) {

@@ -15,6 +15,18 @@ import {
   type TrainingCampaignMetric
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
+import {
+  BlockerList,
+  DiagnosticJsonCollapse,
+  FactDescriptions,
+  MetricStrip,
+  StatusSummary,
+  WorkbenchSection,
+  WorkbenchTimeline,
+  formatDateTime,
+  statusTone,
+  type MetricItem
+} from "./Workbench";
 
 const { Text } = Typography;
 const campaignAutoRefreshSeconds = 10;
@@ -139,6 +151,114 @@ function campaignParserPatchGateReason(campaign: TrainingCampaign): string | nul
   }
   const reason = (gate as { reason?: unknown }).reason;
   return typeof reason === "string" && reason.trim() ? reason : null;
+}
+
+function objectRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function recordNumber(record: Record<string, unknown>, key: string): number {
+  const value = record[key];
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function recordStringArray(record: Record<string, unknown>, key: string): string[] {
+  const value = record[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : [];
+}
+
+function campaignLastAction(campaign: TrainingCampaign): string | null {
+  const value = campaign.autonomousState?.lastAction;
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function campaignLastActionAt(campaign: TrainingCampaign): string | null {
+  const value = campaign.autonomousState?.lastActionAt;
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function latestIterationSummary(campaign: TrainingCampaign): Record<string, unknown> {
+  return objectRecord(campaign.iterations?.[0]?.summary ?? campaign.autonomousState?.summary);
+}
+
+function campaignBlockers(campaign: TrainingCampaign): string[] {
+  const summary = latestIterationSummary(campaign);
+  const blockers = recordStringArray(summary, "blockers");
+  const gateReason = campaignParserPatchGateReason(campaign);
+  return [
+    ...(campaign.autonomousError ? [campaign.autonomousError] : []),
+    ...(gateReason ? [gateReason] : []),
+    ...blockers
+  ];
+}
+
+function campaignStateDescription(campaign: TrainingCampaign): string {
+  if (campaign.status === "passed") {
+    return "All campaign documents have passed the configured acceptance gates.";
+  }
+  if (campaign.status === "blocked") {
+    return "Automation cannot continue until the blocker is resolved or the campaign is manually adjusted.";
+  }
+  if (campaign.status === "failed") {
+    return "The current iteration failed one or more acceptance gates.";
+  }
+  if (campaign.currentIterationId) {
+    return campaign.autoRunEnabled
+      ? "The campaign has an active iteration; automation will keep evaluating documents and queueing follow-up work."
+      : "The campaign has an active iteration, but autonomous advancement is paused.";
+  }
+  return campaign.autoRunEnabled
+    ? "Automation is enabled and will queue the first iteration when the campaign is due."
+    : "Automation is paused before the next iteration.";
+}
+
+function acceptanceCriteriaItems(campaign: TrainingCampaign): MetricItem[] {
+  const criteria = campaign.acceptanceCriteria ?? {};
+  const value = (key: string, fallback: string | number | boolean): string | number | boolean => {
+    const raw = criteria[key];
+    return typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean" ? raw : fallback;
+  };
+  return [
+    { label: "All Pages Reviewed", value: value("requireAllPagesReviewed", true) ? "required" : "optional", tone: "info" },
+    { label: "Review Failures", value: value("maxReviewFailures", 0), detail: "max", tone: "warning" },
+    { label: "High Findings", value: value("maxHighFindings", 0), detail: "max", tone: "danger" },
+    { label: "Medium Critical", value: value("maxMediumCriticalFindings", 0), detail: "max", tone: "warning" },
+    { label: "Duplicate Rate", value: value("maxDuplicateCandidateRate", 0.05), detail: "max", tone: "warning" },
+    { label: "Suspect Rate", value: value("maxSuspectCandidateRate", 0.1), detail: "max", tone: "warning" },
+    { label: "Quality Failures", value: value("maxQualityFailures", 0), detail: "max", tone: "danger" },
+    { label: "Route Tables", value: value("requireRouteCandidatesOnRouteTablePages", true) ? "routes required" : "not required", tone: "info" }
+  ];
+}
+
+function campaignMetricItems(campaign: TrainingCampaign): MetricItem[] {
+  const summary = latestIterationSummary(campaign);
+  const metrics = campaign.metrics ?? [];
+  const passed = recordNumber(summary, "passedDocuments") || metrics.filter((metric) => metric.status === "passed").length;
+  const awaitingCodex = recordNumber(summary, "awaitingCodexDocuments") || metrics.filter((metric) => metric.status === "awaiting_codex").length;
+  const awaitingParserPatch = recordNumber(summary, "awaitingParserPatchDocuments") || metrics.filter((metric) => metric.status === "awaiting_parser_patch").length;
+  const blocked = recordNumber(summary, "blockedDocuments") + recordNumber(summary, "failedDocuments")
+    || metrics.filter((metric) => ["blocked", "failed"].includes(metric.status)).length;
+
+  return [
+    { label: "Documents", value: campaign.documentCount, tone: "neutral" },
+    { label: "Passed", value: passed, tone: passed ? "success" : "neutral" },
+    { label: "Awaiting Codex", value: awaitingCodex, tone: awaitingCodex ? "warning" : "neutral" },
+    { label: "Awaiting Patch", value: awaitingParserPatch, tone: awaitingParserPatch ? "warning" : "neutral" },
+    { label: "Blocked / Failed", value: blocked, tone: blocked ? "danger" : "neutral" },
+    { label: "Parser Feedback", value: recordNumber(summary, "codexFeedbackItems"), tone: recordNumber(summary, "codexFeedbackItems") ? "info" : "neutral" }
+  ];
+}
+
+function metricDiagnostic(metric: TrainingCampaignMetric): Record<string, unknown> {
+  return {
+    metricId: metric.id,
+    campaignId: metric.campaignId,
+    iterationId: metric.iterationId,
+    sourceDocumentId: metric.sourceDocumentId,
+    ingestionRunId: metric.ingestionRunId,
+    metrics: metric.metrics
+  };
 }
 
 export function CampaignConsole(props: { active?: boolean }): JSX.Element {
@@ -348,8 +468,12 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
                         <Text strong>{campaign.name}</Text>
                         <Tag color={statusColor(campaign.status)}>{campaign.status}</Tag>
                         <Tag>{campaign.documentCount} docs</Tag>
+                        {campaignLastAction(campaign) ? <Tag>{campaignLastAction(campaign)}</Tag> : null}
                       </Space>
                       <Progress percent={campaignProgress(campaign)} status={campaignProgressStatus(campaign)} size="small" />
+                      <Text type="secondary">
+                        {campaign.nextActionAt ? `Next ${formatDateTime(campaign.nextActionAt)}` : "No scheduled action"}
+                      </Text>
                     </Space>
                   </button>
                 </List.Item>
@@ -374,19 +498,32 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
           )}
         >
           <Space direction="vertical" size="middle" className="full-width">
+            <StatusSummary
+              title="Campaign State"
+              status={selectedCampaign.status}
+              tone={statusTone(selectedCampaign.status)}
+              description={campaignStateDescription(selectedCampaign)}
+              facts={[
+                { label: "Autonomy", value: selectedCampaign.autoRunEnabled ? "running" : "paused" },
+                { label: "Iteration", value: selectedCampaign.iterations?.[0]?.iterationNumber ?? "none" },
+                { label: "Last action", value: campaignLastAction(selectedCampaign) ?? "none" },
+                { label: "Last action at", value: formatDateTime(campaignLastActionAt(selectedCampaign)) },
+                { label: "Next action", value: formatDateTime(selectedCampaign.nextActionAt) },
+                { label: "Auto-accept", value: selectedCampaign.autoAcceptFindings ? "enabled" : "disabled" },
+                { label: "Poll", value: `${selectedCampaign.pollIntervalSeconds}s` },
+                { label: "Max iterations", value: selectedCampaign.maxIterations }
+              ]}
+            />
             <Progress percent={campaignProgress(selectedCampaign)} status={campaignProgressStatus(selectedCampaign)} />
-            <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }}>
-              <Descriptions.Item label="Status"><Tag color={statusColor(selectedCampaign.status)}>{selectedCampaign.status}</Tag></Descriptions.Item>
-              <Descriptions.Item label="Autonomy">{selectedCampaign.autoRunEnabled ? "running" : "paused"}</Descriptions.Item>
-              <Descriptions.Item label="Iteration">{selectedCampaign.iterations?.[0]?.iterationNumber ?? "none"}</Descriptions.Item>
-              <Descriptions.Item label="Next action">{selectedCampaign.nextActionAt ?? "none"}</Descriptions.Item>
-              <Descriptions.Item label="Auto-accept">{selectedCampaign.autoAcceptFindings ? "enabled" : "disabled"}</Descriptions.Item>
-              <Descriptions.Item label="Poll">{selectedCampaign.pollIntervalSeconds}s</Descriptions.Item>
-              <Descriptions.Item label="Error">{selectedCampaign.autonomousError ?? "none"}</Descriptions.Item>
-            </Descriptions>
-            {campaignParserPatchGateReason(selectedCampaign) ? (
-              <Text type="secondary">{campaignParserPatchGateReason(selectedCampaign)}</Text>
-            ) : null}
+
+            <WorkbenchSection title="Current Gate Results" description="These counters explain why the campaign can pass, wait, or block.">
+              <MetricStrip items={campaignMetricItems(selectedCampaign)} />
+              <BlockerList blockers={campaignBlockers(selectedCampaign)} emptyText="No campaign blockers recorded for the latest iteration." />
+            </WorkbenchSection>
+
+            <WorkbenchSection title="Acceptance Gates" description="Effective defaults are shown when the campaign has no override.">
+              <MetricStrip items={acceptanceCriteriaItems(selectedCampaign)} />
+            </WorkbenchSection>
 
             <List
               header="Documents"
@@ -423,11 +560,62 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
                     {metricBlockers(metric).length ? (
                       <Text type="secondary">{metricBlockers(metric).join("; ")}</Text>
                     ) : null}
+                    <FactDescriptions
+                      columns={{ xs: 1, sm: 2, md: 4 }}
+                      facts={[
+                        { label: "Run", value: metric.ingestionRunId ?? "none" },
+                        { label: "Routes", value: metric.routeCandidateCount },
+                        { label: "Duplicates", value: metric.duplicateCandidateCount },
+                        { label: "Runtime failures", value: metric.reviewFailures },
+                        { label: "High findings", value: metric.highFindings },
+                        { label: "Medium critical", value: metric.mediumCriticalFindings },
+                        { label: "Route-table gaps", value: metric.routeTablePagesWithoutRoutes },
+                        { label: "Reviewed by Codex", value: metricNumber(metric, "codexReviewedClaimCount") }
+                      ]}
+                    />
                     <Progress percent={metricProgress(metric)} status={metric.passed ? "success" : metric.status === "failed" || metric.status === "blocked" ? "exception" : "active"} size="small" />
+                    <DiagnosticJsonCollapse value={metricDiagnostic(metric)} label="Metric diagnostics" />
                   </Space>
                 </List.Item>
               )}
             />
+
+            {selectedCampaign.iterations?.length ? (
+              <WorkbenchSection title="Iteration Timeline" description="Newest iterations are shown first.">
+                <WorkbenchTimeline
+                  items={selectedCampaign.iterations.slice(0, 8).map((iteration) => {
+                    const summary = objectRecord(iteration.summary);
+                    const blockers = recordStringArray(summary, "blockers");
+                    return {
+                      key: iteration.id,
+                      label: `#${iteration.iterationNumber}`,
+                      tone: statusTone(iteration.status),
+                      children: (
+                        <Space direction="vertical" size={4} className="full-width">
+                          <Space wrap>
+                            <Tag color={statusColor(iteration.status)}>{iteration.status}</Tag>
+                            {iteration.parserVersion ? <Tag>{iteration.parserVersion}</Tag> : null}
+                            <Text type="secondary">
+                              {formatDateTime(iteration.startedAt)} - {formatDateTime(iteration.completedAt)}
+                            </Text>
+                          </Space>
+                          <MetricStrip
+                            items={[
+                              { label: "Passed", value: recordNumber(summary, "passedDocuments"), tone: "success" },
+                              { label: "Awaiting Codex", value: recordNumber(summary, "awaitingCodexDocuments"), tone: "warning" },
+                              { label: "Awaiting Patch", value: recordNumber(summary, "awaitingParserPatchDocuments"), tone: "warning" },
+                              { label: "Blocked", value: recordNumber(summary, "blockedDocuments") + recordNumber(summary, "failedDocuments"), tone: "danger" }
+                            ]}
+                          />
+                          {blockers.length ? <BlockerList blockers={blockers} title="Iteration blockers" /> : null}
+                          <DiagnosticJsonCollapse value={iteration.summary} label="Iteration summary JSON" />
+                        </Space>
+                      )
+                    };
+                  })}
+                />
+              </WorkbenchSection>
+            ) : null}
           </Space>
         </Card>
       ) : null}

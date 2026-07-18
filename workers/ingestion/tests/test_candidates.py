@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from climbing_ingest_worker.candidates import extract_candidates
+from climbing_ingest_worker.candidates import _normalize_table_label, extract_candidates
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.parsers import PageArtifact
 
@@ -87,6 +87,12 @@ class CandidateExtractionTest(unittest.TestCase):
         canzana = next(candidate for candidate in boulders if candidate["display_name"] == "Canzana")
         self.assertEqual(canzana["raw_payload"]["grade"]["value"], "V+")
         self.assertEqual(canzana["raw_payload"]["sourceLabel"]["value"], "22")
+
+    def test_does_not_treat_standalone_roman_grade_as_table_label(self) -> None:
+        self.assertIsNone(_normalize_table_label("V"))
+        self.assertIsNone(_normalize_table_label("V *"))
+        self.assertIsNone(_normalize_table_label("V ∗"))
+        self.assertEqual(_normalize_table_label("V Anti-Pasta"), "V")
 
     def test_extracts_sector_heading(self) -> None:
         candidates = extract_candidates(self.job, self.page("SECTOR 3: PORCO VOADOR"))

@@ -11,6 +11,7 @@ import {
   reviewCandidate
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
+import { DiagnosticJsonCollapse, WorkbenchSection } from "./Workbench";
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -674,6 +675,7 @@ function CandidateCard(props: {
   const model = typeof metadata.model === "string" ? metadata.model : null;
   const task = typeof metadata.task === "string" ? metadata.task : null;
   const warnings = stringList(metadata.warnings);
+  const draftChanged = JSON.stringify(draftPayload) !== JSON.stringify(normalizePayload(candidate.rawPayload, candidate.entityType));
 
   return (
     <Card className="candidate-card" size="small">
@@ -729,7 +731,18 @@ function CandidateCard(props: {
 
         {warnings.length ? <Alert type="warning" showIcon message={warnings.join(" ")} /> : null}
 
-        <pre className="payload-preview">{JSON.stringify(draftPayload, null, 2)}</pre>
+        <WorkbenchSection title="Candidate Fields" description="Edit structured fields only when the source evidence supports the correction.">
+          <CandidatePayloadEditor payload={draftPayload} onChange={updateDraftPayload} />
+        </WorkbenchSection>
+        <DiagnosticJsonCollapse
+          value={{
+            candidateId: candidate.id,
+            rawPayload: candidate.rawPayload,
+            draftPayload,
+            normalizedPayload: candidate.normalizedPayload
+          }}
+          label="Candidate payload diagnostics"
+        />
         <TextArea
           value={notes}
           onChange={(event) => {
@@ -741,6 +754,9 @@ function CandidateCard(props: {
         />
 
         <Space wrap>
+          <Button icon={<Pencil size={16} />} onClick={() => void decide("edited")} loading={busyDecision === "edited"} disabled={!draftChanged}>
+            Send edited claim to Codex
+          </Button>
           <Button icon={<HelpCircle size={16} />} onClick={() => void decide("needs_more_context")} loading={busyDecision === "needs_more_context"}>
             Needs Codex review
           </Button>

@@ -13,14 +13,18 @@ from climbing_ingest_worker.auto_patch import (
     build_file_replacement_prompt,
     build_patch_prompt,
     candidate_expectation,
+    codex_feedback_decision,
     codex_exec_args,
     enforce_parser_version_bump,
+    ensure_parser_version_bump,
     eval_report_path,
+    expectation_target,
     git_apply_args,
     git_apply_check_args,
     git_safe_directory_args,
     git_status_path,
     is_runtime_worktree_path,
+    next_parser_version,
     normalize_patch_diff,
     parse_file_replacements,
     retryable_patch_synthesis_error,
@@ -239,7 +243,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         self.assertIn("def existing_parser_behavior", prompt)
         self.assertIn("def test_existing_parser_behavior", prompt)
 
-    def test_local_merge_requires_all_safety_gates(self) -> None:
+    def test_local_merge_allows_any_approved_risk_level(self) -> None:
         settings = AutoPatchRuntimeSettings(
             enabled=True,
             auto_merge_enabled=True,
@@ -248,7 +252,8 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         )
 
         self.assertTrue(should_queue_local_merge(settings, make_patch_run(approved_for_auto_merge=True)))
-        self.assertFalse(should_queue_local_merge(settings, make_patch_run(risk_level="medium", approved_for_auto_merge=True)))
+        self.assertTrue(should_queue_local_merge(settings, make_patch_run(risk_level="medium", approved_for_auto_merge=True)))
+        self.assertTrue(should_queue_local_merge(settings, make_patch_run(risk_level="high", approved_for_auto_merge=True)))
         self.assertFalse(should_queue_local_merge(settings, make_patch_run(approved_for_auto_merge=False)))
         self.assertFalse(
             should_queue_local_merge(
@@ -327,6 +332,45 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             },
         )
 
+    def test_detects_codex_feedback_decision(self) -> None:
+        self.assertEqual(
+            codex_feedback_decision(
+                "Codex proposal 123 (proposed/rejected) for boulder_problem Unnamed boulder V: "
+                "candidate invents a placeholder name."
+            ),
+            "rejected",
+        )
+
+    def test_rejected_codex_feedback_targets_must_not_include(self) -> None:
+        self.assertEqual(
+            expectation_target(
+                {
+                    "human_status": "useful",
+                    "problem": "Codex rejected false-positive parser output for boulder_problem Unnamed boulder V.",
+                    "evidence_text": (
+                        "Codex proposal 123 (proposed/rejected) for boulder_problem Unnamed boulder V: "
+                        "candidate invents a placeholder name."
+                    ),
+                }
+            ),
+            "mustNotInclude",
+        )
+
+    def test_needs_context_codex_feedback_targets_must_include(self) -> None:
+        self.assertEqual(
+            expectation_target(
+                {
+                    "human_status": "useful",
+                    "problem": "Codex could not verify parser output for boulder_problem Fight Simulater.",
+                    "evidence_text": (
+                        "Codex proposal 123 (proposed/needs_more_context) for boulder_problem Fight Simulater: "
+                        "Citation matches source label 4, name Fight Simulater, and grade 6c, but EXPO is missing."
+                    ),
+                }
+            ),
+            "mustInclude",
+        )
+
     def test_returns_none_without_entity_type(self) -> None:
         self.assertIsNone(candidate_expectation({}, None, "route text"))
 
@@ -354,6 +398,29 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                     ["workers/ingestion/src/climbing_ingest_worker/candidates.py"],
                 ),
                 "worker-heuristic-v2",
+            )
+
+    def test_next_parser_version_increments_v_suffix(self) -> None:
+        self.assertEqual(next_parser_version("worker-heuristic-v7"), "worker-heuristic-v8")
+        self.assertEqual(next_parser_version("worker-heuristic"), "worker-heuristic-v2")
+
+    def test_ensure_parser_version_bump_updates_parser_version_when_parser_changes(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            write_parser_version(root, "worker-heuristic-v7")
+
+            self.assertEqual(
+                ensure_parser_version_bump(
+                    make_patch_run("worker-heuristic-v7"),
+                    root,
+                    ["workers/ingestion/src/climbing_ingest_worker/candidates.py"],
+                ),
+                "worker-heuristic-v8",
+            )
+            parser_version_path = root / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "parser_version.py"
+            self.assertEqual(
+                parser_version_path.read_text(encoding="utf-8"),
+                'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v8"\n',
             )
 
     def test_eval_report_path_stays_outside_git_worktree(self) -> None:

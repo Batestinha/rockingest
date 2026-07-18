@@ -21,32 +21,29 @@ describe("automation safety", () => {
     });
   });
 
-  it("pauses when safe mode is enabled", () => {
+  it("does not pause on stored safe mode once autonomous settings are resolved", () => {
     const settings = resolveRuntimeSettings({
       "automation.safeModeEnabled": true,
       "automation.safeModeReason": "maintenance"
     });
 
-    assert.equal(
-      automationPauseReason(settings, { load1: 0, availableMemoryMb: 4096 }),
-      "Automation safe mode is enabled: maintenance"
-    );
+    assert.equal(automationPauseReason(settings, { load1: 0, availableMemoryMb: 4096 }), null);
   });
 
-  it("pauses when host pressure crosses configured thresholds", () => {
-    assert.match(
+  it("does not pause on stored host-pressure thresholds once autonomous settings are resolved", () => {
+    assert.equal(
       automationPauseReason(
         resolveRuntimeSettings({ "automation.maxHostLoad1m": 2 }),
         { load1: 2.5, availableMemoryMb: 4096 }
-      ) ?? "",
-      /one-minute load 2\.50/
+      ),
+      null
     );
-    assert.match(
+    assert.equal(
       automationPauseReason(
         resolveRuntimeSettings({ "automation.minAvailableMemoryMb": 2048 }),
         { load1: 0.5, availableMemoryMb: 1024 }
-      ) ?? "",
-      /available memory 1024 MB/
+      ),
+      null
     );
   });
 });

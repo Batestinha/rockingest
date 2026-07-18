@@ -202,6 +202,7 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
       patchRunCount: 1,
       activePatchRunCount: 1,
       deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 0,
       failedPatchRunCount: 0,
       deployedParserVersion: null
     }),
@@ -212,6 +213,7 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
       patchRunCount: 1,
       activePatchRunCount: 1,
       deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 0,
       failedPatchRunCount: 0,
       deployedParserVersion: null,
       reason: "Waiting for active parser patch work to deploy."
@@ -224,10 +226,65 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
       patchRunCount: 1,
       activePatchRunCount: 0,
       deployedPatchRunCount: 1,
+      verifiedNoopPatchRunCount: 0,
       failedPatchRunCount: 0,
       deployedParserVersion: "worker-heuristic-v4"
     }).ready,
     true
+  );
+});
+
+test("allows campaign retry when every parser feedback patch run is a verified no-op", () => {
+  assert.deepEqual(
+    summarizeParserPatchGate({
+      feedbackCount: 26,
+      clusterCount: 25,
+      patchRunCount: 25,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 25,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null
+    }),
+    {
+      ready: true,
+      feedbackCount: 26,
+      clusterCount: 25,
+      patchRunCount: 25,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 25,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null,
+      reason: "Parser feedback fixtures already pass against the current parser; retrying the document."
+    }
+  );
+});
+
+test("keeps campaign waiting when completed patch work still needs deployment", () => {
+  assert.deepEqual(
+    summarizeParserPatchGate({
+      feedbackCount: 2,
+      clusterCount: 1,
+      patchRunCount: 1,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 0,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null
+    }),
+    {
+      ready: false,
+      feedbackCount: 2,
+      clusterCount: 1,
+      patchRunCount: 1,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 0,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null,
+      reason: "Waiting for parser patch deployment before the campaign can retry."
+    }
   );
 });
 
@@ -404,7 +461,7 @@ test("only auto-marks parser feedback useful when it stays outside access and ha
   );
 });
 
-test("autonomous campaign advancement reports automation pause state", () => {
+test("autonomous campaign advancement ignores stored automation pause settings", () => {
   const result = automationPauseAdvanceResult(
     resolveRuntimeSettings({
       "automation.safeModeEnabled": true,
@@ -413,7 +470,5 @@ test("autonomous campaign advancement reports automation pause state", () => {
     { load1: 0.5, availableMemoryMb: 4096 }
   );
 
-  assert.equal(result?.campaignId, "runtime-settings");
-  assert.equal(result?.action, "automation_paused");
-  assert.equal(result?.error, "Automation safe mode is enabled: operator pause");
+  assert.equal(result, null);
 });

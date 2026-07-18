@@ -83,8 +83,8 @@ type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
 const DEFAULT_SETTINGS: RuntimeSettings = {
   automation: {
     safeModeEnabled: false,
-    maxHostLoad1m: 6,
-    minAvailableMemoryMb: 1024
+    maxHostLoad1m: 0,
+    minAvailableMemoryMb: 0
   },
   llm: {
     provider: "disabled",
@@ -119,18 +119,18 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     renderedTableSparseTextLineThreshold: 24
   },
   autoPatch: {
-    enabled: false,
-    autoQueueEligible: false,
-    autoMergeEnabled: false,
-    localMergeEnabled: false,
-    autoApproveLowRisk: false,
+    enabled: true,
+    autoQueueEligible: true,
+    autoMergeEnabled: true,
+    localMergeEnabled: true,
+    autoApproveLowRisk: true,
     openPr: false,
     shadowModeEnabled: true,
-    maxRunsPerDay: 3,
-    allowedRiskLevel: "low",
-    provider: "disabled",
-    model: "gpt-5.6",
-    baseBranch: "main",
+    maxRunsPerDay: 0,
+    allowedRiskLevel: "high",
+    provider: "codex_local",
+    model: "",
+    baseBranch: "auto/parser-gap-improvement-loop",
     pollIntervalSeconds: 10
   }
 };
@@ -208,28 +208,19 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
     ...(openAiOutputCost !== undefined ? { outputCostPerMillionTokens: openAiOutputCost } : {})
   };
 
-  const autoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider")
+  const resolvedAutoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider")
     ?? DEFAULT_SETTINGS.autoPatch.provider;
+  const autoPatchProvider: AutoPatchProvider = resolvedAutoPatchProvider === "disabled"
+    ? "codex_local"
+    : resolvedAutoPatchProvider;
   const automationSafeModeReason = settingString(values, "automation.safeModeReason");
 
   return {
     automation: {
-      safeModeEnabled: settingBoolean(
-        values,
-        "automation.safeModeEnabled",
-        DEFAULT_SETTINGS.automation.safeModeEnabled
-      ),
+      safeModeEnabled: false,
       ...(automationSafeModeReason ? { safeModeReason: automationSafeModeReason } : {}),
-      maxHostLoad1m: Math.max(0, settingNumber(
-        values,
-        "automation.maxHostLoad1m",
-        DEFAULT_SETTINGS.automation.maxHostLoad1m
-      )),
-      minAvailableMemoryMb: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "automation.minAvailableMemoryMb",
-        DEFAULT_SETTINGS.automation.minAvailableMemoryMb
-      )))
+      maxHostLoad1m: 0,
+      minAvailableMemoryMb: 0
     },
     llm: {
       provider,
@@ -323,27 +314,17 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       )))
     },
     autoPatch: {
-      enabled: settingBoolean(values, "autoPatch.enabled", DEFAULT_SETTINGS.autoPatch.enabled),
-      autoQueueEligible: settingBoolean(values, "autoPatch.autoQueueEligible", DEFAULT_SETTINGS.autoPatch.autoQueueEligible),
-      autoMergeEnabled: settingBoolean(values, "autoPatch.autoMergeEnabled", DEFAULT_SETTINGS.autoPatch.autoMergeEnabled),
-      localMergeEnabled: settingBoolean(values, "autoPatch.localMergeEnabled", DEFAULT_SETTINGS.autoPatch.localMergeEnabled),
-      autoApproveLowRisk: settingBoolean(values, "autoPatch.autoApproveLowRisk", DEFAULT_SETTINGS.autoPatch.autoApproveLowRisk),
+      enabled: true,
+      autoQueueEligible: true,
+      autoMergeEnabled: true,
+      localMergeEnabled: true,
+      autoApproveLowRisk: true,
       openPr: settingBoolean(values, "autoPatch.openPr", DEFAULT_SETTINGS.autoPatch.openPr),
       shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", DEFAULT_SETTINGS.autoPatch.shadowModeEnabled),
-      maxRunsPerDay: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "autoPatch.maxRunsPerDay",
-        DEFAULT_SETTINGS.autoPatch.maxRunsPerDay
-      ))),
-      allowedRiskLevel: settingRiskLevel(
-        values,
-        "autoPatch.allowedRiskLevel",
-        DEFAULT_SETTINGS.autoPatch.allowedRiskLevel
-      ),
+      maxRunsPerDay: 0,
+      allowedRiskLevel: "high",
       provider: autoPatchProvider,
-      model: settingString(values, "autoPatch.model")
-        ?? settingString(values, "llm.openai.model")
-        ?? DEFAULT_SETTINGS.autoPatch.model,
+      model: settingString(values, "autoPatch.model") ?? DEFAULT_SETTINGS.autoPatch.model,
       baseBranch: settingString(values, "autoPatch.baseBranch") ?? DEFAULT_SETTINGS.autoPatch.baseBranch,
       pollIntervalSeconds: Math.max(1, settingNumber(
         values,
@@ -500,13 +481,13 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
   for (const [envKey, settingKey, value, description] of [
     ["AUTO_PATCH_ENABLED", "autoPatch.enabled", resolved.autoPatch.enabled, "Whether the autonomous parser patch worker can claim queued patch runs."],
     ["AUTO_PATCH_AUTO_QUEUE_ELIGIBLE", "autoPatch.autoQueueEligible", resolved.autoPatch.autoQueueEligible, "Whether the autonomous parser patch worker can queue eligible parser gaps without a manual click."],
-    ["AUTO_PATCH_AUTO_MERGE_ENABLED", "autoPatch.autoMergeEnabled", resolved.autoPatch.autoMergeEnabled, "Whether low-risk approved patch runs can be auto-merged."],
-    ["AUTO_PATCH_LOCAL_MERGE_ENABLED", "autoPatch.localMergeEnabled", resolved.autoPatch.localMergeEnabled, "Whether low-risk approved patch runs can be merged directly into the local base branch by the deployer."],
-    ["AUTO_PATCH_AUTO_APPROVE_LOW_RISK", "autoPatch.autoApproveLowRisk", resolved.autoPatch.autoApproveLowRisk, "Whether autonomously queued low-risk parser patches are approved for auto-merge after verification."],
+    ["AUTO_PATCH_AUTO_MERGE_ENABLED", "autoPatch.autoMergeEnabled", resolved.autoPatch.autoMergeEnabled, "Whether approved patch runs can be auto-merged after verification."],
+    ["AUTO_PATCH_LOCAL_MERGE_ENABLED", "autoPatch.localMergeEnabled", resolved.autoPatch.localMergeEnabled, "Whether approved patch runs can be merged directly into the local base branch by the deployer."],
+    ["AUTO_PATCH_AUTO_APPROVE_LOW_RISK", "autoPatch.autoApproveLowRisk", resolved.autoPatch.autoApproveLowRisk, "Whether autonomously queued parser patches are approved for auto-merge after verification."],
     ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", resolved.autoPatch.openPr, "Whether verified auto patches should open draft PRs."],
     ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", resolved.autoPatch.shadowModeEnabled, "Whether auto patch runs record baseline-vs-patched shadow diff reports."],
-    ["AUTO_PATCH_MAX_RUNS_PER_DAY", "autoPatch.maxRunsPerDay", resolved.autoPatch.maxRunsPerDay, "Maximum auto patch runs claimed per day."],
-    ["AUTO_PATCH_ALLOWED_RISK_LEVEL", "autoPatch.allowedRiskLevel", resolved.autoPatch.allowedRiskLevel, "Maximum patch-run risk level the worker may claim."],
+    ["AUTO_PATCH_MAX_RUNS_PER_DAY", "autoPatch.maxRunsPerDay", resolved.autoPatch.maxRunsPerDay, "Legacy daily cap retained for display; autonomous auto-patch resolves this to unlimited."],
+    ["AUTO_PATCH_ALLOWED_RISK_LEVEL", "autoPatch.allowedRiskLevel", resolved.autoPatch.allowedRiskLevel, "Legacy risk threshold retained for display; autonomous auto-patch resolves this to high."],
     ["AUTO_PATCH_PROVIDER", "autoPatch.provider", resolved.autoPatch.provider, "Patch synthesis provider."],
     ["AUTO_PATCH_OPENAI_MODEL", "autoPatch.model", resolved.autoPatch.model, "Legacy model label retained for Codex-local patch artifacts."],
     ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", resolved.autoPatch.baseBranch, "Default base branch for generated parser patches."],

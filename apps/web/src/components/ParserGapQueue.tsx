@@ -20,6 +20,7 @@ import {
   type ParserGapManualStatus
 } from "../api/client";
 import { AutoRefreshControl, useAutoRefresh } from "./AutoRefreshControl";
+import { DiagnosticJsonCollapse, MetricStrip, type MetricItem, type WorkbenchTone } from "./Workbench";
 
 const { Text } = Typography;
 const parserGapAutoRefreshSeconds = 10;
@@ -121,6 +122,45 @@ function JsonBlock(props: { value: unknown }): JSX.Element | null {
 
 function hasObjectFields(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 0;
+}
+
+function reportStatus(value: unknown): { value: string; tone: WorkbenchTone } {
+  if (!hasObjectFields(value)) {
+    return { value: "not recorded", tone: "neutral" };
+  }
+  const status = value.status;
+  if (typeof status === "string" && status.trim()) {
+    if (["passed", "success", "ok", "verified", "completed"].includes(status)) {
+      return { value: status, tone: "success" };
+    }
+    if (["failed", "error", "blocked"].includes(status)) {
+      return { value: status, tone: "danger" };
+    }
+    return { value: status, tone: "info" };
+  }
+  if (value.ok === true || value.passed === true) {
+    return { value: "passed", tone: "success" };
+  }
+  if (value.ok === false || value.passed === false) {
+    return { value: "failed", tone: "danger" };
+  }
+  return { value: "recorded", tone: "info" };
+}
+
+function patchRunMetrics(run: AutoPatchRun): MetricItem[] {
+  const test = reportStatus(run.testReport);
+  const evaluation = reportStatus(run.evalReport);
+  const verification = reportStatus(run.verificationReport);
+  const shadow = hasObjectFields(run.shadowReport) ? reportStatus(run.shadowReport) : reportStatus(run.rollbackReport);
+  const deployment = reportStatus(hasObjectFields(run.deploymentReport) ? run.deploymentReport : { status: run.deploymentStatus });
+  return [
+    { label: "Tests", value: test.value, tone: test.tone },
+    { label: "Evaluation", value: evaluation.value, tone: evaluation.tone },
+    { label: "Verification", value: verification.value, tone: verification.tone },
+    { label: "Shadow / rollback", value: shadow.value, tone: shadow.tone },
+    { label: "Deployment", value: deployment.value, tone: deployment.tone },
+    { label: "Changed files", value: run.changedFilePaths.length, tone: run.changedFilePaths.length ? "info" : "neutral" }
+  ];
 }
 
 function gapSearchText(gap: ParserGapListItem): string {
@@ -298,22 +338,18 @@ function GapDetailPanel(props: {
                       {run.changedFilePaths.map((path) => <Tag key={path}>{path}</Tag>)}
                     </Space>
                   ) : null}
-                  <div className="review-comparison-grid">
-                    <div>
-                      <Text type="secondary">Verification</Text>
-                      <JsonBlock value={run.verificationReport} />
-                    </div>
-                    <div>
-                      <Text type="secondary">Shadow / rollback</Text>
-                      <JsonBlock value={hasObjectFields(run.shadowReport) ? run.shadowReport : run.rollbackReport} />
-                    </div>
-                    <div>
-                      <Text type="secondary">Deployment</Text>
-                      <JsonBlock
-                        value={hasObjectFields(run.deploymentReport) ? run.deploymentReport : { status: run.deploymentStatus }}
-                      />
-                    </div>
-                  </div>
+                  <MetricStrip items={patchRunMetrics(run)} />
+                  <DiagnosticJsonCollapse
+                    value={{
+                      testReport: run.testReport,
+                      evalReport: run.evalReport,
+                      verificationReport: run.verificationReport,
+                      shadowReport: run.shadowReport,
+                      rollbackReport: run.rollbackReport,
+                      deploymentReport: hasObjectFields(run.deploymentReport) ? run.deploymentReport : { status: run.deploymentStatus }
+                    }}
+                    label="Patch run diagnostics"
+                  />
                   {run.errorMessage ? <Text type="danger">{run.errorMessage}</Text> : null}
                   <Space wrap>
                     {canApproveAutoMerge(run) ? (

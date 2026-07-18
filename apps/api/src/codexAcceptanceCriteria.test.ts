@@ -36,6 +36,33 @@ describe("Codex acceptance criteria", () => {
     assert.equal(evaluation.normalizedCriteria.maxDuplicateCandidateRate, 0.02);
   });
 
+  it("allows high-risk or human-marked proposals when they tighten criteria", () => {
+    const proposal = CodexAcceptanceCriteriaProposalSchema.parse({
+      campaignId,
+      proposedCriteria: {
+        ...defaultAcceptanceCriteria,
+        maxReviewFailures: 0,
+        maxDuplicateCandidateRate: 0.01
+      },
+      rationale: "Codex is tightening the pass gate based on observed parser issues.",
+      riskClass: "high",
+      requiresHuman: true,
+      confidence: 0.1
+    });
+
+    const evaluation = evaluateCodexAcceptanceCriteriaProposal({
+      currentCriteria: {
+        ...defaultAcceptanceCriteria,
+        maxReviewFailures: 1,
+        maxDuplicateCandidateRate: 0.02
+      },
+      proposal
+    });
+
+    assert.equal(evaluation.allowed, true);
+    assert.deepEqual(evaluation.blockReasons, []);
+  });
+
   it("blocks proposals that weaken review requirements", () => {
     const proposal = CodexAcceptanceCriteriaProposalSchema.parse({
       campaignId,

@@ -11,6 +11,7 @@ interface ActiveCandidateDocument {
   campaignId: string;
   iterationId: string;
   sourceDocumentId: string;
+  ingestionRunId: string;
   originalFilename: string;
 }
 
@@ -87,6 +88,7 @@ async function activeCandidateDocument(): Promise<ActiveCandidateDocument | null
         c.id::text AS "campaignId",
         i.id::text AS "iterationId",
         d.id::text AS "sourceDocumentId",
+        m.ingestion_run_id::text AS "ingestionRunId",
         d.original_filename AS "originalFilename"
       FROM training_campaigns c
       JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
@@ -227,6 +229,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
   }
   const context = await exportCodexCandidateReviewContexts(pool, {
     documentId: document.sourceDocumentId,
+    ingestionRunId: document.ingestionRunId,
     state: "pending",
     limit: config.limit
   });

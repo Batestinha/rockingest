@@ -41,10 +41,7 @@ const parserPatchRunActiveStatuses = [
   "claimed",
   "fixtures_generated",
   "verifying",
-  "patch_required",
   "patched",
-  "verified",
-  "pr_opened",
   "auto_merge_queued",
   "rollback_queued"
 ];
@@ -107,6 +104,7 @@ export interface ParserPatchGateStatus {
   patchRunCount: number;
   activePatchRunCount: number;
   deployedPatchRunCount: number;
+  verifiedNoopPatchRunCount: number;
   failedPatchRunCount: number;
   deployedParserVersion?: string | null;
   reason?: string;
@@ -281,6 +279,7 @@ export function summarizeParserPatchGate(input: {
   patchRunCount: number;
   activePatchRunCount: number;
   deployedPatchRunCount: number;
+  verifiedNoopPatchRunCount: number;
   failedPatchRunCount: number;
   deployedParserVersion?: string | null;
 }): ParserPatchGateStatus {
@@ -301,6 +300,9 @@ export function summarizeParserPatchGate(input: {
   }
   if (input.failedPatchRunCount > 0) {
     return { ...input, ready: false, reason: "Parser patch work failed and needs intervention before the campaign can retry." };
+  }
+  if (input.verifiedNoopPatchRunCount === input.patchRunCount) {
+    return { ...input, ready: true, reason: "Parser feedback fixtures already pass against the current parser; retrying the document." };
   }
   return { ...input, ready: false, reason: "Waiting for parser patch deployment before the campaign can retry." };
 }
@@ -781,6 +783,7 @@ async function parserPatchGateForIteration(
     patchRunCount: number;
     activePatchRunCount: number;
     deployedPatchRunCount: number;
+    verifiedNoopPatchRunCount: number;
     failedPatchRunCount: number;
     deployedParserVersion: string | null;
   }>(
@@ -809,8 +812,17 @@ async function parserPatchGateForIteration(
         (SELECT COUNT(*)::int FROM codex_feedback) AS "feedbackCount",
         (SELECT COUNT(*)::int FROM feedback_clusters) AS "clusterCount",
         (SELECT COUNT(*)::int FROM patch_runs) AS "patchRunCount",
-        (SELECT COUNT(*)::int FROM patch_runs WHERE status = ANY($3::text[])) AS "activePatchRunCount",
+        (SELECT COUNT(*)::int FROM patch_runs WHERE status = ANY($3::text[]) OR deployment_status IN ('queued', 'running')) AS "activePatchRunCount",
         (SELECT COUNT(*)::int FROM patch_runs WHERE deployment_status = 'deployed' AND parser_version_after IS NOT NULL AND parser_version_after IS DISTINCT FROM parser_version_before) AS "deployedPatchRunCount",
+        (
+          SELECT COUNT(*)::int
+          FROM patch_runs
+          WHERE status = 'verified'
+            AND deployment_status = 'not_requested'
+            AND commit_sha IS NULL
+            AND parser_version_after IS NOT NULL
+            AND parser_version_after IS NOT DISTINCT FROM parser_version_before
+        ) AS "verifiedNoopPatchRunCount",
         (SELECT COUNT(*)::int FROM patch_runs WHERE status = 'failed' OR deployment_status = 'failed') AS "failedPatchRunCount",
         (
           SELECT parser_version_after
@@ -831,6 +843,7 @@ async function parserPatchGateForIteration(
     patchRunCount: Number(row?.patchRunCount ?? 0),
     activePatchRunCount: Number(row?.activePatchRunCount ?? 0),
     deployedPatchRunCount: Number(row?.deployedPatchRunCount ?? 0),
+    verifiedNoopPatchRunCount: Number(row?.verifiedNoopPatchRunCount ?? 0),
     failedPatchRunCount: Number(row?.failedPatchRunCount ?? 0),
     deployedParserVersion: typeof row?.deployedParserVersion === "string" ? row.deployedParserVersion : null
   });
