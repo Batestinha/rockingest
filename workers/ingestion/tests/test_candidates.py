@@ -17,12 +17,14 @@ class CandidateExtractionTest(unittest.TestCase):
             original_filename="fixture.pdf",
         )
 
-    def page(self, text: str, *, artifact: dict | None = None) -> PageArtifact:
+    def page(
+        self, text: str, *, artifact: dict | None = None, page_number: int = 1, image_storage_path: str | None = None
+    ) -> PageArtifact:
         return PageArtifact(
-            page_number=1,
+            page_number=page_number,
             width=1000,
             height=1400,
-            image_storage_path=None,
+            image_storage_path=image_storage_path,
             text_content=text,
             artifact=artifact or {},
         )
@@ -796,6 +798,51 @@ class CandidateExtractionTest(unittest.TestCase):
         candidates = extract_candidates(self.job, self.page(text))
 
         self.assertEqual(candidates, [])
+
+    def test_access_note_preserves_page_citation_and_visual_provenance(self) -> None:
+        artifact = {
+            "textBlocks": [
+                {
+                    "boundingBox": {
+                        "height": 0,
+                        "width": 0.4968250370370372,
+                        "x": 0.03133333333333334,
+                        "y": 0.18633657005241538,
+                    },
+                    "confidence": 0.9,
+                    "doclingType": "TextItem",
+                    "kind": "docling_text",
+                    "label": "text",
+                    "selfRef": "#/texts/20",
+                    "text": "No Sector D, o acesso pode ser feito pela base ou pelo topo.",
+                }
+            ]
+        }
+        candidates = extract_candidates(
+            self.job,
+            self.page(
+                "No Sector D, o acesso pode ser feito pela base ou pelo topo.",
+                artifact=artifact,
+                image_storage_path="/app/storage/pages/05d39371-de10-4bb8-b00a-30e29f2ef3a1/page-0003.png",
+                page_number=3,
+            ),
+        )
+        access_note = next(candidate for candidate in candidates if candidate["entity_type"] == "access_note")
+
+        self.assertEqual(
+            access_note["display_name"],
+            "No Sector D, o acesso pode ser feito pela base ou pelo topo",
+        )
+        citation = access_note["source_citations"][0]
+        self.assertEqual(citation["pageNumber"], 3)
+        self.assertEqual(
+            citation["imageStoragePath"],
+            "/app/storage/pages/05d39371-de10-4bb8-b00a-30e29f2ef3a1/page-0003.png",
+        )
+        self.assertEqual(citation["pageWidth"], 1000)
+        self.assertEqual(citation["pageHeight"], 1400)
+        self.assertEqual(citation["textBlock"]["selfRef"], "#/texts/20")
+        self.assertEqual(citation["textBlock"]["boundingBox"]["x"], 0.03133333333333334)
 
 
 if __name__ == "__main__":

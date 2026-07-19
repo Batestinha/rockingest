@@ -21,6 +21,113 @@ def citation(job: IngestionJob, page: PageArtifact, source_text: str, confidence
     }
 
 
+def _normalize_note_display_name(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().rstrip(".")
+
+
+def _normalize_provenance_match_text(value: str) -> str:
+    return _normalize_note_display_name(value).casefold()
+
+
+def _matching_text_block_provenance(page: PageArtifact, source_text: str) -> dict[str, Any] | None:
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    text_blocks = artifact.get("textBlocks") if isinstance(artifact.get("textBlocks"), list) else []
+    normalized_source = _normalize_provenance_match_text(source_text)
+    if not normalized_source:
+        return None
+
+    for block in text_blocks:
+        if not isinstance(block, dict):
+            continue
+        block_text = str(block.get("text") or "")
+        normalized_block = _normalize_provenance_match_text(block_text)
+        if not normalized_block:
+            continue
+        if normalized_block != normalized_source and normalized_source not in normalized_block and normalized_block not in normalized_source:
+            continue
+
+        provenance: dict[str, Any] = {}
+        for source_key, output_key in [
+            ("kind", "kind"),
+            ("label", "label"),
+            ("doclingType", "doclingType"),
+            ("selfRef", "selfRef"),
+            ("boundingBox", "boundingBox"),
+            ("confidence", "confidence"),
+        ]:
+            value = block.get(source_key)
+            if value is not None:
+                provenance[output_key] = value
+        return provenance or None
+
+    return None
+
+
+def _apply_citation_visual_provenance(page: PageArtifact, citation_value: dict[str, Any], source_text: str) -> None:
+    citation_value.setdefault("pageWidth", page.width)
+    citation_value.setdefault("pageHeight", page.height)
+    if page.image_storage_path:
+        citation_value.setdefault("imageStoragePath", page.image_storage_path)
+
+    source_page_id = getattr(page, "source_page_id", None) or getattr(page, "sourcePageId", None)
+    if source_page_id:
+        citation_value.setdefault("sourcePageId", source_page_id)
+
+    text_block = _matching_text_block_provenance(page, source_text)
+    if text_block:
+        citation_value.setdefault("textBlock", text_block)
+
+
+def _apply_payload_citation_visual_provenance(page: PageArtifact, value: Any) -> None:
+    if isinstance(value, dict):
+        citation_value = value.get("citation")
+        if isinstance(citation_value, dict) and isinstance(citation_value.get("sourceText"), str):
+            _apply_citation_visual_provenance(page, citation_value, citation_value["sourceText"])
+        for child in value.values():
+            _apply_payload_citation_visual_provenance(page, child)
+    elif isinstance(value, list):
+        for child in value:
+            _apply_payload_citation_visual_provenance(page, child)
+
+
+def _apply_note_candidate_provenance(job: IngestionJob, page: PageArtifact, candidate: dict[str, Any]) -> None:
+    if candidate.get("entity_type") != "access_note":
+        return
+
+    display_name = candidate.get("display_name")
+    if isinstance(display_name, str):
+        normalized_display_name = _normalize_note_display_name(display_name)
+        if normalized_display_name:
+            candidate["display_name"] = normalized_display_name
+            candidate["dedupe_key"] = candidate_key("access_note", normalized_display_name, page.page_number)
+
+    source_citations = candidate.get("source_citations")
+    if not isinstance(source_citations, list):
+        source_citations = []
+        candidate["source_citations"] = source_citations
+
+    confidence = candidate.get("confidence")
+    citation_confidence = float(confidence) if isinstance(confidence, (int, float)) else 0.7
+    existing_source_texts = {
+        citation_value.get("sourceText")
+        for citation_value in source_citations
+        if isinstance(citation_value, dict) and isinstance(citation_value.get("sourceText"), str)
+    }
+    source_texts = _citation_source_texts(candidate.get("raw_payload"))
+    if isinstance(display_name, str):
+        source_texts.append(display_name)
+
+    for source_text in source_texts:
+        if source_text and source_text not in existing_source_texts:
+            source_citations.append(citation(job, page, source_text, citation_confidence))
+            existing_source_texts.add(source_text)
+
+    for citation_value in source_citations:
+        if isinstance(citation_value, dict) and isinstance(citation_value.get("sourceText"), str):
+            _apply_citation_visual_provenance(page, citation_value, citation_value["sourceText"])
+    _apply_payload_citation_visual_provenance(page, candidate.get("raw_payload"))
+
+
 def field(job: IngestionJob, page: PageArtifact, value: Any, source_text: str, confidence: float, raw: Any | None = None) -> dict[str, Any]:
     return {
         "raw": raw if raw is not None else value,
@@ -1460,6 +1567,7 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
     ]
 
     for candidate in filtered_candidates:
+        _apply_note_candidate_provenance(job, page, candidate)
         _apply_boulder_table_grade_from_provenance(job, page, candidate)
         _apply_route_table_row_provenance(job, page, candidate)
         _apply_route_safety_warnings(candidate)

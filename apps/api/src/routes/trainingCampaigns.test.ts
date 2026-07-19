@@ -14,7 +14,8 @@ const {
   loadParserPatchRetryDocumentId,
   normalizeAcceptanceCriteria,
   parserPatchRunActiveStatuses,
-  summarizeParserPatchGate
+  summarizeParserPatchGate,
+  verifiedNoopParserPatchRunWhereClause
 } = await import("./trainingCampaigns.js");
 const { resolveRuntimeSettings } = await import("../runtimeSettings.js");
 
@@ -199,6 +200,8 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
   assert.ok(parserPatchRunActiveStatuses.includes("patch_required"));
   assert.ok(parserPatchRunActiveStatuses.includes("verified"));
   assert.ok(parserPatchRunActiveStatuses.includes("pr_opened"));
+  assert.match(verifiedNoopParserPatchRunWhereClause, /commit_sha IS NULL/);
+  assert.match(verifiedNoopParserPatchRunWhereClause, /parser_version_after IS NOT DISTINCT FROM parser_version_before/);
   assert.deepEqual(
     summarizeParserPatchGate({
       feedbackCount: 2,

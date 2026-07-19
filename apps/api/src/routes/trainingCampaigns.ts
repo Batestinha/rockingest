@@ -54,6 +54,13 @@ export const parserPatchRunActiveStatuses = [
   "auto_merge_queued",
   "rollback_queued"
 ];
+export const verifiedNoopParserPatchRunWhereClause = `
+  status = 'verified'
+  AND deployment_status = 'not_requested'
+  AND commit_sha IS NULL
+  AND parser_version_after IS NOT NULL
+  AND parser_version_after IS NOT DISTINCT FROM parser_version_before
+`;
 const autonomousFeedbackComponents = ["route_parser", "normalizer"];
 const unsafeAutonomousEvidencePattern = /\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b/i;
 const codexCandidateFeedbackProvider = "codex-candidate-feedback";
@@ -821,16 +828,17 @@ async function parserPatchGateForIteration(
         (SELECT COUNT(*)::int FROM codex_feedback) AS "feedbackCount",
         (SELECT COUNT(*)::int FROM feedback_clusters) AS "clusterCount",
         (SELECT COUNT(*)::int FROM patch_runs) AS "patchRunCount",
-        (SELECT COUNT(*)::int FROM patch_runs WHERE status = ANY($3::text[]) OR deployment_status IN ('queued', 'running')) AS "activePatchRunCount",
+        (
+          SELECT COUNT(*)::int
+          FROM patch_runs
+          WHERE (status = ANY($3::text[]) OR deployment_status IN ('queued', 'running'))
+            AND NOT (${verifiedNoopParserPatchRunWhereClause})
+        ) AS "activePatchRunCount",
         (SELECT COUNT(*)::int FROM patch_runs WHERE deployment_status = 'deployed' AND parser_version_after IS NOT NULL AND parser_version_after IS DISTINCT FROM parser_version_before) AS "deployedPatchRunCount",
         (
           SELECT COUNT(*)::int
           FROM patch_runs
-          WHERE status = 'verified'
-            AND deployment_status = 'not_requested'
-            AND commit_sha IS NULL
-            AND parser_version_after IS NOT NULL
-            AND parser_version_after IS NOT DISTINCT FROM parser_version_before
+          WHERE ${verifiedNoopParserPatchRunWhereClause}
         ) AS "verifiedNoopPatchRunCount",
         (SELECT COUNT(*)::int FROM patch_runs WHERE status = 'failed' OR deployment_status = 'failed') AS "failedPatchRunCount",
         (
