@@ -42,12 +42,15 @@ const criticalFindingTypes = ["missing_candidate", "wrong_candidate", "normaliza
 const routeEntityTypes = ["sport_route", "boulder_problem", "multipitch_route", "pitch"];
 const routeEntityTypeSet = new Set(routeEntityTypes);
 const activeIterationStatuses = ["queued", "processing", "awaiting_codex"];
-const parserPatchRunActiveStatuses = [
+export const parserPatchRunActiveStatuses = [
   "queued",
   "claimed",
   "fixtures_generated",
   "verifying",
+  "patch_required",
   "patched",
+  "verified",
+  "pr_opened",
   "auto_merge_queued",
   "rollback_queued"
 ];

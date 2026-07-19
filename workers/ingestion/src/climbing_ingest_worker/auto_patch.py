@@ -49,6 +49,45 @@ INTERRUPTED_PATCH_RUN_STATUSES = [
 ]
 
 
+def active_campaign_blocking_cluster_sql(cluster_alias: str) -> str:
+    return f"""
+EXISTS (
+  SELECT 1
+  FROM parser_gap_evidence e
+  JOIN deterministic_feedback_items d
+    ON d.id = e.source_id
+   AND e.source_kind = 'deterministic_feedback'
+  JOIN llm_runtime_reviews rr ON rr.id = d.review_id
+  JOIN training_campaign_metrics m
+    ON m.ingestion_run_id = rr.ingestion_run_id
+   AND m.status = 'awaiting_parser_patch'
+  JOIN training_campaigns tc
+    ON tc.id = m.campaign_id
+   AND tc.current_iteration_id = m.iteration_id
+  WHERE e.cluster_id = {cluster_alias}.id
+    AND rr.provider = 'codex-candidate-feedback'
+    AND d.status IN ('useful', 'implemented')
+    AND tc.status = 'running'
+    AND tc.auto_run_enabled IS TRUE
+)"""
+
+
+def active_campaign_eligible_cluster_exists_sql(cluster_alias: str) -> str:
+    return f"""
+EXISTS (
+  SELECT 1
+  FROM parser_gap_clusters {cluster_alias}
+  WHERE {cluster_alias}.status = 'eligible'
+    AND NOT EXISTS (
+      SELECT 1
+      FROM auto_patch_runs er
+      WHERE er.cluster_id = {cluster_alias}.id
+        AND er.status = ANY(%s)
+    )
+    AND {active_campaign_blocking_cluster_sql(cluster_alias)}
+)"""
+
+
 @dataclass(frozen=True)
 class AutoPatchConfig:
     database_url: str
@@ -365,17 +404,19 @@ def ensure_git_safe_directory(repo: Path) -> None:
 
 
 def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> str | None:
+    blocks_active_campaign_sql = active_campaign_blocking_cluster_sql("c")
     with connect(config.database_url) as conn:
         with conn.transaction():
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                   c.id::text,
                   c.component,
                   c.gap_key,
                   c.summary,
                   c.parser_version,
-                  c.severity
+                  c.severity,
+                  {blocks_active_campaign_sql} AS blocks_active_campaign
                 FROM parser_gap_clusters c
                 WHERE c.status = 'eligible'
                   AND NOT EXISTS (
@@ -383,8 +424,9 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                     FROM auto_patch_runs r
                     WHERE r.cluster_id = c.id
                       AND r.status = ANY(%s)
-                  )
+                )
                 ORDER BY
+                  {blocks_active_campaign_sql} DESC,
                   CASE
                     WHEN c.parser_version ~ '-v[0-9]+$' THEN substring(c.parser_version from '-v([0-9]+)$')::int
                     ELSE 0
@@ -409,6 +451,11 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                 cluster_id = str(row["id"])
                 branch_name = f"auto/parser-gap/{cluster_id[:8]}/{slug(str(row['component']))}"
                 approved_for_auto_merge = settings.auto_approve_low_risk
+                trigger_reason = (
+                    f"Autonomous flight queued parser gap {cluster_id} because it blocks an active training campaign."
+                    if bool(row["blocks_active_campaign"])
+                    else f"Autonomous flight queued eligible parser gap {cluster_id}."
+                )
                 inserted = conn.execute(
                     """
                     INSERT INTO auto_patch_runs (
@@ -429,7 +476,7 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                         settings.base_branch,
                         branch_name,
                         risk_level,
-                        f"Autonomous flight queued eligible parser gap {cluster_id}.",
+                        trigger_reason,
                         row["parser_version"],
                         approved_for_auto_merge,
                     ],
@@ -458,6 +505,7 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                             "gapKey": row["gap_key"],
                             "riskLevel": risk_level,
                             "branchName": branch_name,
+                            "blocksActiveCampaign": bool(row["blocks_active_campaign"]),
                         },
                     )
                 return run_id
@@ -466,10 +514,12 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
 
 
 def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> PatchRun | None:
+    blocks_active_campaign_sql = active_campaign_blocking_cluster_sql("c")
+    active_campaign_eligible_cluster_sql = active_campaign_eligible_cluster_exists_sql("eligible_cluster")
     with connect(config.database_url) as conn:
         with conn.transaction():
             row = conn.execute(
-                """
+                f"""
                 SELECT
                   r.id::text,
                   r.cluster_id::text,
@@ -484,24 +534,34 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                   r.generated_test_paths,
                   c.component,
                   c.gap_key,
-                  c.summary
+                  c.summary,
+                  {blocks_active_campaign_sql} AS blocks_active_campaign
                 FROM auto_patch_runs r
                 JOIN parser_gap_clusters c ON c.id = r.cluster_id
                 WHERE (
+                    r.status = 'rollback_queued'
+                  OR (
                     r.status = 'queued'
+                    AND (
+                      {blocks_active_campaign_sql}
+                      OR NOT {active_campaign_eligible_cluster_sql}
+                    )
                   )
-                  OR r.status = 'rollback_queued'
-                  OR r.status = 'auto_merge_queued'
+                )
                 ORDER BY
                   CASE r.status
                     WHEN 'rollback_queued' THEN 0
-                    WHEN 'auto_merge_queued' THEN 1
                     ELSE 2
+                  END,
+                  CASE
+                    WHEN r.status = 'queued' AND {blocks_active_campaign_sql} THEN 0
+                    ELSE 1
                   END,
                   r.created_at ASC
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
                 """,
+                [ACTIVE_PATCH_STATUSES],
             ).fetchone()
             if row is None:
                 return None
@@ -2001,16 +2061,14 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             )
             mark_cluster_status(config, run.cluster_id, "pr_opened", pr_url=pr_url)
         elif should_queue_local_merge(settings, run):
-            complete_run(
+            update_run(
                 config,
                 run.id,
-                "merged",
+                status="auto_merge_queued",
                 commitSha=commit_sha,
                 parserVersionAfter=parser_version_after,
                 errorMessage=None,
             )
-            maybe_request_deployment(config, run, commit_sha=commit_sha, pr_url=None)
-            mark_cluster_status(config, run.cluster_id, "merged")
         else:
             complete_run(
                 config,

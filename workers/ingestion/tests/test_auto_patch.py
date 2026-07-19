@@ -10,6 +10,8 @@ from climbing_ingest_worker.auto_patch import (
     AutoPatchRuntimeSettings,
     FileReplacement,
     PatchRun,
+    active_campaign_blocking_cluster_sql,
+    active_campaign_eligible_cluster_exists_sql,
     apply_file_replacements,
     build_file_replacement_prompt,
     build_patch_prompt,
@@ -134,6 +136,25 @@ class AutoPatchFixtureTest(unittest.TestCase):
         self.assertTrue(is_runtime_worktree_path("node_modules"))
         self.assertTrue(is_runtime_worktree_path("node_modules/.bin/tsx"))
         self.assertFalse(is_runtime_worktree_path("workers/ingestion/evals/generated/example.json"))
+
+    def test_active_campaign_priority_sql_targets_current_blocked_feedback(self) -> None:
+        sql = active_campaign_blocking_cluster_sql("c")
+
+        self.assertIn("e.cluster_id = c.id", sql)
+        self.assertIn("e.source_kind = 'deterministic_feedback'", sql)
+        self.assertIn("rr.provider = 'codex-candidate-feedback'", sql)
+        self.assertIn("m.status = 'awaiting_parser_patch'", sql)
+        self.assertIn("tc.current_iteration_id = m.iteration_id", sql)
+        self.assertIn("tc.status = 'running'", sql)
+        self.assertIn("tc.auto_run_enabled IS TRUE", sql)
+
+    def test_active_campaign_eligible_cluster_sql_ignores_already_active_work(self) -> None:
+        sql = active_campaign_eligible_cluster_exists_sql("eligible_cluster")
+
+        self.assertIn("eligible_cluster.status = 'eligible'", sql)
+        self.assertIn("er.cluster_id = eligible_cluster.id", sql)
+        self.assertIn("er.status = ANY(%s)", sql)
+        self.assertIn("e.cluster_id = eligible_cluster.id", sql)
 
     def test_changed_files_expands_generated_fixture_files(self) -> None:
         with TemporaryDirectory() as temp_dir:

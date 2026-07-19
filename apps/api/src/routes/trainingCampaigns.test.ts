@@ -13,6 +13,7 @@ const {
   isAutonomousFindingEligible,
   loadParserPatchRetryDocumentId,
   normalizeAcceptanceCriteria,
+  parserPatchRunActiveStatuses,
   summarizeParserPatchGate
 } = await import("./trainingCampaigns.js");
 const { resolveRuntimeSettings } = await import("../runtimeSettings.js");
@@ -195,6 +196,9 @@ test("does not turn promotion-risk-only Codex approvals into parser feedback", (
 });
 
 test("keeps campaign waiting until parser patch deployment completes", () => {
+  assert.ok(parserPatchRunActiveStatuses.includes("patch_required"));
+  assert.ok(parserPatchRunActiveStatuses.includes("verified"));
+  assert.ok(parserPatchRunActiveStatuses.includes("pr_opened"));
   assert.deepEqual(
     summarizeParserPatchGate({
       feedbackCount: 2,
@@ -231,6 +235,33 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
       deployedParserVersion: "worker-heuristic-v4"
     }).ready,
     true
+  );
+});
+
+test("keeps campaign waiting when active patch work exists alongside failed attempts", () => {
+  assert.deepEqual(
+    summarizeParserPatchGate({
+      feedbackCount: 3,
+      clusterCount: 3,
+      patchRunCount: 24,
+      activePatchRunCount: 1,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 0,
+      failedPatchRunCount: 23,
+      deployedParserVersion: null
+    }),
+    {
+      ready: false,
+      feedbackCount: 3,
+      clusterCount: 3,
+      patchRunCount: 24,
+      activePatchRunCount: 1,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 0,
+      failedPatchRunCount: 23,
+      deployedParserVersion: null,
+      reason: "Waiting for active parser patch work to deploy."
+    }
   );
 });
 
