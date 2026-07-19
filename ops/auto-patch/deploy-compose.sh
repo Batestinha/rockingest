@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-services="${AUTO_PATCH_DEPLOY_SERVICES:-worker auto_patch}"
+services="${AUTO_PATCH_DEPLOY_SERVICES:-worker auto_patch codex_runtime_review}"
 profile="${AUTO_PATCH_DEPLOY_PROFILE:-auto-patch}"
 base_branch="${AUTO_PATCH_BASE_BRANCH:-main}"
 

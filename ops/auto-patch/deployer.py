@@ -28,12 +28,12 @@ def config_from_env() -> DeployerConfig:
         raise RuntimeError("DATABASE_URL is required.")
     repo_root = Path(os.environ.get("AUTO_PATCH_DEPLOY_REPO_ROOT", Path.cwd())).resolve()
     add_repo_venv_to_path(repo_root)
-    services = shlex.split(os.environ.get("AUTO_PATCH_DEPLOY_SERVICES", "worker auto_patch"))
+    services = shlex.split(os.environ.get("AUTO_PATCH_DEPLOY_SERVICES", "worker auto_patch codex_runtime_review"))
     return DeployerConfig(
         database_url=database_url,
         repo_root=repo_root,
         compose_profile=os.environ.get("AUTO_PATCH_DEPLOY_PROFILE", "auto-patch"),
-        services=services or ["worker", "auto_patch"],
+        services=services or ["worker", "auto_patch", "codex_runtime_review"],
         poll_interval_seconds=float(os.environ.get("AUTO_PATCH_DEPLOY_POLL_INTERVAL_SECONDS", "60")),
     )
 

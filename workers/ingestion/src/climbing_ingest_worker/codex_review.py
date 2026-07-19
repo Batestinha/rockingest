@@ -406,7 +406,7 @@ def _load_page_rows(
     reviewed_filter = "" if include_reviewed else "AND existing_review_count = 0"
     params: list[Any]
     if campaign_id:
-        params = [CODEX_REVIEW_PROVIDER, campaign_id, limit]
+        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, campaign_id, limit]
         query = f"""
             WITH pages AS (
               SELECT
@@ -431,6 +431,7 @@ def _load_page_rows(
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
                AND rr.provider = %s
+               AND rr.deterministic_parser_version = %s
                AND rr.status <> 'failed'
               WHERE cd.campaign_id = %s
               GROUP BY r.id, d.id, p.id
@@ -442,7 +443,7 @@ def _load_page_rows(
             LIMIT %s
         """
     elif ingestion_run_id:
-        params = [CODEX_REVIEW_PROVIDER, ingestion_run_id, limit]
+        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, ingestion_run_id, limit]
         query = f"""
             WITH pages AS (
               SELECT
@@ -466,6 +467,7 @@ def _load_page_rows(
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
                AND rr.provider = %s
+               AND rr.deterministic_parser_version = %s
                AND rr.status <> 'failed'
               WHERE r.id = %s
               GROUP BY r.id, d.id, p.id
@@ -477,7 +479,7 @@ def _load_page_rows(
             LIMIT %s
         """
     else:
-        params = [source_document_id, CODEX_REVIEW_PROVIDER, limit]
+        params = [source_document_id, CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, limit]
         query = f"""
             WITH latest_run AS (
               SELECT *
@@ -508,6 +510,7 @@ def _load_page_rows(
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
                AND rr.provider = %s
+               AND rr.deterministic_parser_version = %s
                AND rr.status <> 'failed'
               GROUP BY r.id, d.id, p.id
             )
@@ -681,13 +684,14 @@ def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
                     WHERE rr.ingestion_run_id = m.ingestion_run_id
                       AND rr.source_page_id = p.id
                       AND rr.provider = %s
+                      AND rr.deterministic_parser_version = %s
                       AND rr.status <> 'failed'
                   )
               )
             ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.created_at ASC
             LIMIT 1
             """,
-            [CODEX_REVIEW_PROVIDER],
+            [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION],
         ).fetchone()
     return {str(key): str(value) for key, value in dict(row).items()} if row else None
 

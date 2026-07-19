@@ -6,12 +6,42 @@ from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_MODEL,
     CODEX_REVIEW_PROMPT_VERSION,
     CODEX_REVIEW_PROVIDER,
+    DETERMINISTIC_PARSER_VERSION,
+    _load_page_rows,
     normalize_review_records,
     normalize_review_result,
 )
 
 
 class CodexRuntimeReviewTest(unittest.TestCase):
+    def test_page_selector_requires_current_parser_version_review(self) -> None:
+        class FakeResult:
+            def fetchall(self) -> list[dict[str, object]]:
+                return []
+
+        class FakeConnection:
+            query = ""
+            params: list[object] = []
+
+            def execute(self, query: str, params: list[object]) -> FakeResult:
+                self.query = query
+                self.params = params
+                return FakeResult()
+
+        conn = FakeConnection()
+
+        _load_page_rows(
+            conn,
+            campaign_id="campaign-1",
+            ingestion_run_id=None,
+            source_document_id=None,
+            include_reviewed=False,
+            limit=1,
+        )
+
+        self.assertIn("rr.deterministic_parser_version = %s", conn.query)
+        self.assertEqual(conn.params, [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, "campaign-1", 1])
+
     def test_normalize_review_result_adds_codex_metadata(self) -> None:
         result = normalize_review_result({
             "summary": {"overallAssessment": "Parser missed a route table."},
