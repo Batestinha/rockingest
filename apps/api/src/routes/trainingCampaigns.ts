@@ -2131,6 +2131,7 @@ async function updateAutonomousCheckpoint(
     nextActionSeconds?: number;
     error?: string | null;
     state?: Record<string, unknown>;
+    clearStateKeys?: string[];
   }
 ): Promise<void> {
   const state = {
@@ -2147,11 +2148,11 @@ async function updateAutonomousCheckpoint(
           END,
           last_autonomous_run_at = now(),
           autonomous_error = $3,
-          autonomous_state_json = autonomous_state_json || $4::jsonb,
+          autonomous_state_json = (COALESCE(autonomous_state_json, '{}'::jsonb) - $5::text[]) || $4::jsonb,
           updated_at = now()
       WHERE id = $1
     `,
-    [campaignId, input.nextActionSeconds ?? null, input.error ?? null, JSON.stringify(state)]
+    [campaignId, input.nextActionSeconds ?? null, input.error ?? null, JSON.stringify(state), input.clearStateKeys ?? []]
   );
   await recordCampaignEvent(client, {
     campaignId,
@@ -2284,7 +2285,8 @@ async function advanceAutonomousCampaign(
     await updateAutonomousCheckpoint(client, campaignId, {
       action: `evaluated_${iterationStatus}`,
       nextActionSeconds,
-      state: { summary, autoAccepted }
+      state: { summary, autoAccepted },
+      clearStateKeys: ["parserPatchGate"]
     });
     const result: AutonomousCampaignAdvanceResult = {
       campaignId,
@@ -2871,7 +2873,8 @@ export async function registerTrainingCampaignRoutes(app: FastifyInstance): Prom
       const iterationStatus = String(summary.iterationStatus ?? "processing");
       await updateAutonomousCheckpoint(client, params.id, {
         action: `evaluated_${iterationStatus}`,
-        state: { summary }
+        state: { summary },
+        clearStateKeys: ["parserPatchGate"]
       });
       const detail = await loadCampaignDetails(client, params.id);
       await client.query("COMMIT");
