@@ -55,7 +55,6 @@ function loadConfig(): CodexCandidateAutomationConfig {
     limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 25, 1), 100),
     timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60),
     model: envString("CODEX_CANDIDATE_AUTOMATION_MODEL")
-      ?? envString("AUTO_PATCH_OPENAI_MODEL")
       ?? envString("AUTO_PATCH_MODEL"),
     command: commandFromEnv()
   };
@@ -324,10 +323,6 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
 }
 
 async function main(): Promise<void> {
-  if (envBool("CODEX_CANDIDATE_AUTOMATION_DISABLED")) {
-    console.log(JSON.stringify({ action: "disabled" }));
-    return;
-  }
   const config = loadConfig();
   do {
     try {

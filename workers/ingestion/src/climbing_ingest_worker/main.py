@@ -112,11 +112,8 @@ def process_job(db: Database, job: IngestionJob) -> None:
         if runtime_settings.llm_assist_mode != "disabled"
         else None
     )
-    runtime_review_client = (
-        RuntimeReviewClient(config.api_base_url, runtime_settings.llm_request_timeout_seconds)
-        if runtime_settings.llm_review_mode != "disabled"
-        else None
-    )
+    # Codex-local runtime reviews are produced by the codex_runtime_review service.
+    runtime_review_client = None
     llm_pages_used = 0
     llm_tasks_used = 0
     llm_review_pages_used = 0
@@ -740,6 +737,17 @@ def run_loop() -> None:
     config = get_config()
     db = Database(config.database_url)
     wait_for_schema(db, config.poll_interval_seconds, config.run_once)
+    requeued_jobs = db.requeue_interrupted_jobs()
+    for job in requeued_jobs:
+        logger.warning("Requeued interrupted ingestion run %s for %s", job.run_id, job.original_filename)
+        db.write_campaign_event(
+            job=job,
+            event_type="ingestion_run_requeued_after_worker_restart",
+            phase="parser",
+            status="queued",
+            message="Requeued interrupted ingestion run after worker startup.",
+            payload={"reason": "worker started while ingestion run was still processing"},
+        )
     last_pause_reason: str | None = None
 
     while True:

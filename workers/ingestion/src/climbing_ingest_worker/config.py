@@ -32,7 +32,7 @@ class WorkerRuntimeSettings:
     llm_min_deterministic_confidence: float = 0.72
     llm_request_timeout_seconds: float = 120.0
     llm_include_images: bool = True
-    llm_review_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
+    llm_review_mode: Literal["all_pages"] = "all_pages"
     llm_review_max_pages_per_run: int = 10
     llm_review_include_images: bool = True
     llm_review_min_candidate_confidence: float = 0.82
@@ -52,7 +52,7 @@ class WorkerRuntimeSettings:
 def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> WorkerRuntimeSettings:
     settings = values or {}
     mode = "disabled"
-    review_mode = "disabled"
+    review_mode = "all_pages"
 
     return WorkerRuntimeSettings(
         automation_safe_mode_enabled=_boolean(settings.get("automation.safeModeEnabled"), False),

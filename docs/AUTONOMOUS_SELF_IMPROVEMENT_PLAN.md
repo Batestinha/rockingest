@@ -28,18 +28,13 @@ Already implemented:
 - Auto patch API routes for queueing, listing, cancellation, auto-merge approval, rollback, and metrics.
 - Parser fixture export and eval harness.
 - Isolated auto-patch worker using git worktrees, strict file allowlists, parser-version bump enforcement, verification gates, PR creation, low-risk auto-merge, deployment queueing, and rollback processing.
-- Runtime controls for enabling the worker, autonomous eligible-gap queueing, provider selection, PR creation, auto-merge, autonomous low-risk merge approval, risk level, daily run limits, base branch, poll interval, and shadow reports.
+- Runtime controls for PR creation, base branch, poll interval, and shadow reports. Worker enablement, eligible-gap queueing, provider selection, merge approval, risk level, and daily run limits now resolve to the required Codex-local automation posture.
 - Parser Gaps UI controls for creating patch runs, viewing generated fixtures/changed files/reports, deployment reports, approving auto-merge, requesting rollback, and viewing patch-run metrics.
 
-Still intentionally operator-gated:
+Still intentionally gated by operational safety:
 
-- `autoPatch.enabled` defaults to `false`.
-- `autoPatch.autoQueueEligible` defaults to `false`.
-- `autoPatch.provider` defaults to `disabled`.
-- `autoPatch.autoMergeEnabled` defaults to `false`.
-- `autoPatch.autoApproveLowRisk` defaults to `false`.
-- PR creation and auto-merge require GitHub CLI authentication in the auto-patch environment.
-- OpenAI patch synthesis requires an OpenAI API key in runtime settings or `AUTO_PATCH_OPENAI_API_KEY`.
+- PR creation and merge operations require GitHub CLI authentication in the auto-patch environment.
+- Patch synthesis requires Codex CLI auth/config mounted into the Codex worker environment.
 - Deployment requires the separate host-side deployer; the code-writing worker does not get Docker socket access by default.
 
 ## Non-Negotiable Safety Boundaries
@@ -332,15 +327,11 @@ Keep the UI honest: show "eligible for patch generation", not "fixed", until a p
 
 Add runtime settings:
 
-- `autoPatch.enabled`
-- `autoPatch.autoQueueEligible`
-- `autoPatch.autoMergeEnabled`
-- `autoPatch.autoApproveLowRisk`
-- `autoPatch.maxRunsPerDay`
-- `autoPatch.allowedRiskLevel`
-- `autoPatch.provider`
+- `autoPatch.openPr`
+- `autoPatch.shadowModeEnabled`
 - `autoPatch.model`
 - `autoPatch.baseBranch`
+- `autoPatch.pollIntervalSeconds`
 
 Track metrics:
 

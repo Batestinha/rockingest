@@ -13,14 +13,14 @@ export interface StructuredExtractor {
   extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult>;
 }
 
-export class DisabledStructuredExtractor implements StructuredExtractor {
+export class CodexLocalStructuredExtractor implements StructuredExtractor {
   async extract(request: StructuredExtractionRequest): Promise<StructuredExtractionResult> {
     StructuredExtractionRequestSchema.parse(request);
     return StructuredExtractionResultSchema.parse({
-      provider: "disabled",
-      promptVersion: "disabled-v1",
+      provider: "codex-local",
+      promptVersion: "codex-local-structured-extraction-v1",
       candidates: [],
-      warnings: ["LLM extraction is disabled for this environment."]
+      warnings: ["Direct provider extraction has been retired; Codex-local review and candidate automation own model-assisted extraction."]
     });
   }
 }
@@ -336,12 +336,6 @@ export function salvageStructuredExtractionResult(input: {
 }
 
 export function createStructuredExtractor(settings: RuntimeSettings["llm"]): StructuredExtractor {
-  switch (settings.provider) {
-    case "openai":
-    case "gemini":
-    case "anthropic":
-    case "disabled":
-    default:
-      return new DisabledStructuredExtractor();
-  }
+  void settings;
+  return new CodexLocalStructuredExtractor();
 }

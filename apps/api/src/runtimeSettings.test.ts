@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { resolveRuntimeSettings, runtimeSettingEntriesFromEnv } from "./runtimeSettings.js";
+import { resolveRuntimeSettings, runtimeSettingEntriesFromEnv, upsertRuntimeSetting } from "./runtimeSettings.js";
 
 describe("runtime settings", () => {
-  it("defaults to local-only LLM behavior without DB settings", () => {
+  it("defaults to Codex-local review and patch automation without DB settings", () => {
     const settings = resolveRuntimeSettings();
 
-    assert.equal(settings.llm.provider, "disabled");
+    assert.equal(settings.llm.provider, "codex_local");
     assert.equal(settings.worker.llmAssistMode, "disabled");
-    assert.equal(settings.worker.llmReviewMode, "disabled");
+    assert.equal(settings.worker.llmReviewMode, "all_pages");
     assert.equal(settings.llm.monthlyBudgetEur, 25);
     assert.equal(settings.llm.dailyBudgetEur, 5);
     assert.equal(settings.automation.safeModeEnabled, false);
@@ -42,34 +42,35 @@ describe("runtime settings", () => {
     assert.equal(settings.autoPatch.model, "");
   });
 
-  it("does not use stored API keys to default provider, worker assist, or runtime review", () => {
+  it("ignores stored API keys and legacy disable values for Codex review", () => {
     const settings = resolveRuntimeSettings({
       "llm.provider": "disabled",
       "llm.openai.apiKey": "sk-test",
-      "worker.llmAssistMode": "disabled"
+      "worker.llmAssistMode": "disabled",
+      "worker.llmReviewMode": "disabled"
     });
 
-    assert.equal(settings.llm.provider, "disabled");
+    assert.equal(settings.llm.provider, "codex_local");
     assert.equal(settings.worker.llmAssistMode, "disabled");
-    assert.equal(settings.worker.llmReviewMode, "disabled");
+    assert.equal(settings.worker.llmReviewMode, "all_pages");
   });
 
-  it("keeps explicit disabled runtime review mode with an API key", () => {
+  it("keeps Codex runtime review required when stale settings try to disable it", () => {
     const settings = resolveRuntimeSettings({
       "llm.openai.apiKey": "sk-test",
       "worker.llmReviewMode": "disabled"
     });
 
-    assert.equal(settings.worker.llmReviewMode, "disabled");
+    assert.equal(settings.worker.llmReviewMode, "all_pages");
   });
 
-  it("ignores explicit all-pages runtime review mode with an API key", () => {
+  it("keeps Codex runtime review required when all-pages is explicit", () => {
     const settings = resolveRuntimeSettings({
       "llm.openai.apiKey": "sk-test",
       "worker.llmReviewMode": "all_pages"
     });
 
-    assert.equal(settings.worker.llmReviewMode, "disabled");
+    assert.equal(settings.worker.llmReviewMode, "all_pages");
   });
 
   it("resolves DB-backed OpenAI pricing settings", () => {
@@ -126,7 +127,7 @@ describe("runtime settings", () => {
 
   it("resolves DB-backed auto-patch rollout settings", () => {
     const settings = resolveRuntimeSettings({
-      "autoPatch.enabled": "true",
+      "autoPatch.enabled": "false",
       "autoPatch.autoQueueEligible": "true",
       "autoPatch.autoMergeEnabled": true,
       "autoPatch.localMergeEnabled": "true",
@@ -135,7 +136,7 @@ describe("runtime settings", () => {
       "autoPatch.shadowModeEnabled": "false",
       "autoPatch.maxRunsPerDay": "7",
       "autoPatch.allowedRiskLevel": "medium",
-      "autoPatch.provider": "openai",
+      "autoPatch.provider": "disabled",
       "autoPatch.model": "gpt-5.6-codex",
       "autoPatch.baseBranch": "develop",
       "autoPatch.pollIntervalSeconds": "15"
@@ -170,7 +171,7 @@ describe("runtime settings", () => {
     assert.equal(settings.automation.minAvailableMemoryMb, 0);
   });
 
-  it("converts legacy env values into runtime settings", () => {
+  it("imports supported env values and ignores legacy Codex-disable settings", () => {
     const entries = runtimeSettingEntriesFromEnv({
       LLM_PROVIDER: "disabled",
       AUTOMATION_SAFE_MODE_ENABLED: "true",
@@ -188,24 +189,25 @@ describe("runtime settings", () => {
       RENDERED_TABLE_MAX_PAGES_PER_RUN: "4",
       RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE: "2",
       RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD: "10",
-      AUTO_PATCH_ENABLED: "true",
-      AUTO_PATCH_PROVIDER: "openai",
+      AUTO_PATCH_ENABLED: "false",
+      AUTO_PATCH_PROVIDER: "disabled",
       AUTO_PATCH_ALLOWED_RISK_LEVEL: "medium",
       AUTO_PATCH_MAX_RUNS_PER_DAY: "4",
       AUTO_PATCH_OPEN_PR: "true",
       AUTO_PATCH_AUTO_QUEUE_ELIGIBLE: "true",
       AUTO_PATCH_AUTO_APPROVE_LOW_RISK: "true",
       AUTO_PATCH_LOCAL_MERGE_ENABLED: "true",
-      AUTO_PATCH_AUTO_MERGE_ENABLED: "false"
+      AUTO_PATCH_AUTO_MERGE_ENABLED: "false",
+      AUTO_PATCH_MODEL: "codex-review"
     });
     const values = Object.fromEntries(entries.map((entry) => [entry.key, entry.value]));
 
-    assert.equal(values["llm.provider"], "disabled");
+    assert.equal(values["llm.provider"], undefined);
     assert.equal(values["automation.safeModeEnabled"], false);
     assert.equal(values["automation.safeModeReason"], "maintenance");
     assert.equal(values["automation.maxHostLoad1m"], 0);
     assert.equal(values["automation.minAvailableMemoryMb"], 0);
-    assert.equal(values["worker.llmAssistMode"], "disabled");
+    assert.equal(values["worker.llmAssistMode"], undefined);
     assert.equal(values["worker.llmMaxPagesPerRun"], 8);
     assert.equal(values["worker.llmMaxTasksPerRun"], 12);
     assert.equal(values["worker.renderedTableExtractionEnabled"], true);
@@ -215,15 +217,34 @@ describe("runtime settings", () => {
     assert.equal(values["llm.openai.pricing.currency"], "eur");
     assert.equal(values["llm.openai.pricing.inputCostPerMillionTokens"], 2.5);
     assert.equal(values["llm.openai.pricing.outputCostPerMillionTokens"], 10);
-    assert.equal(values["autoPatch.enabled"], true);
-    assert.equal(values["autoPatch.provider"], "codex_local");
-    assert.equal(values["autoPatch.allowedRiskLevel"], "high");
-    assert.equal(values["autoPatch.maxRunsPerDay"], 0);
     assert.equal(values["autoPatch.openPr"], true);
-    assert.equal(values["autoPatch.autoQueueEligible"], true);
-    assert.equal(values["autoPatch.autoApproveLowRisk"], true);
-    assert.equal(values["autoPatch.localMergeEnabled"], true);
-    assert.equal(values["autoPatch.autoMergeEnabled"], true);
+    assert.equal(values["autoPatch.model"], "codex-review");
+    assert.equal(values["autoPatch.enabled"], undefined);
+    assert.equal(values["autoPatch.provider"], undefined);
+    assert.equal(values["autoPatch.allowedRiskLevel"], undefined);
+    assert.equal(values["autoPatch.maxRunsPerDay"], undefined);
+    assert.equal(values["autoPatch.autoQueueEligible"], undefined);
+    assert.equal(values["autoPatch.autoApproveLowRisk"], undefined);
+    assert.equal(values["autoPatch.localMergeEnabled"], undefined);
+    assert.equal(values["autoPatch.autoMergeEnabled"], undefined);
     assert.equal(entries.some((entry) => entry.key === "llm.openai.apiKey"), false);
+  });
+
+  it("normalizes direct setting writes for required Codex paths", async () => {
+    const writes: unknown[][] = [];
+    const client = {
+      async query(_statement: string, values?: unknown[]) {
+        writes.push(values ?? []);
+        return { rowCount: 1, rows: [] };
+      }
+    } as unknown as Parameters<typeof upsertRuntimeSetting>[0];
+
+    await upsertRuntimeSetting(client, { key: "autoPatch.enabled", value: false });
+    await upsertRuntimeSetting(client, { key: "autoPatch.provider", value: "disabled" });
+    await upsertRuntimeSetting(client, { key: "worker.llmReviewMode", value: "disabled" });
+
+    assert.equal(writes[0]?.[1], "true");
+    assert.equal(writes[1]?.[1], "\"codex_local\"");
+    assert.equal(writes[2]?.[1], "\"all_pages\"");
   });
 });

@@ -11,20 +11,20 @@ export interface RuntimeReviewer {
   review(request: RuntimeReviewRequest): Promise<RuntimeReviewResult>;
 }
 
-export class DisabledRuntimeReviewer implements RuntimeReviewer {
+export class CodexLocalRuntimeReviewer implements RuntimeReviewer {
   async review(request: RuntimeReviewRequest): Promise<RuntimeReviewResult> {
     RuntimeReviewRequestSchema.parse(request);
     return RuntimeReviewResultSchema.parse({
-      provider: "disabled",
-      promptVersion: "disabled-runtime-review-v1",
+      provider: "codex-local",
+      promptVersion: "codex-local-runtime-review-v1",
       summary: {
         didWell: [],
         likelyWrong: [],
-        overallAssessment: "LLM runtime review is disabled."
+        overallAssessment: "Codex-local runtime review is handled by the Codex review worker."
       },
       findings: [],
       deterministicFeedback: [],
-      warnings: ["LLM runtime review is disabled."]
+      warnings: ["Direct provider runtime review has been retired; use the Codex runtime review worker."]
     });
   }
 }
@@ -262,12 +262,6 @@ function runtimeReviewPrompt(request: RuntimeReviewRequest): string {
 }
 
 export function createRuntimeReviewer(settings: RuntimeSettings["llm"]): RuntimeReviewer {
-  switch (settings.provider) {
-    case "openai":
-    case "gemini":
-    case "anthropic":
-    case "disabled":
-    default:
-      return new DisabledRuntimeReviewer();
-  }
+  void settings;
+  return new CodexLocalRuntimeReviewer();
 }

@@ -15,9 +15,9 @@ class WorkerConfigTest(unittest.TestCase):
 
         self.assertEqual(config.api_base_url, "http://api:4100")
 
-    def test_runtime_settings_default_to_disabled_without_db_values(self) -> None:
+    def test_runtime_settings_require_codex_review_without_db_values(self) -> None:
         self.assertEqual(resolve_worker_runtime_settings().llm_assist_mode, "disabled")
-        self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "disabled")
+        self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "all_pages")
         self.assertEqual(resolve_worker_runtime_settings().llm_monthly_budget_eur, 25)
         self.assertEqual(resolve_worker_runtime_settings().llm_daily_budget_eur, 5)
         self.assertFalse(resolve_worker_runtime_settings().automation_safe_mode_enabled)
@@ -28,13 +28,13 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_rotations_per_page, 4)
         self.assertEqual(resolve_worker_runtime_settings().rendered_table_sparse_text_line_threshold, 24)
 
-    def test_runtime_settings_do_not_enable_assist_or_review_with_stored_api_key(self) -> None:
+    def test_runtime_settings_do_not_enable_legacy_assist_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
             "llm.openai.apiKey": "sk-test",
         })
 
         self.assertEqual(settings.llm_assist_mode, "disabled")
-        self.assertEqual(settings.llm_review_mode, "disabled")
+        self.assertEqual(settings.llm_review_mode, "all_pages")
 
     def test_runtime_settings_keep_explicit_disabled_assist_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -44,13 +44,13 @@ class WorkerConfigTest(unittest.TestCase):
 
         self.assertEqual(settings.llm_assist_mode, "disabled")
 
-    def test_runtime_settings_keep_explicit_disabled_review_with_stored_api_key(self) -> None:
+    def test_runtime_settings_ignore_explicit_disabled_review_with_stored_api_key(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmReviewMode": "disabled",
             "llm.openai.apiKey": "sk-test",
         })
 
-        self.assertEqual(settings.llm_review_mode, "disabled")
+        self.assertEqual(settings.llm_review_mode, "all_pages")
 
     def test_runtime_settings_ignore_explicit_all_pages(self) -> None:
         settings = resolve_worker_runtime_settings({
@@ -60,13 +60,13 @@ class WorkerConfigTest(unittest.TestCase):
 
         self.assertEqual(settings.llm_assist_mode, "disabled")
 
-    def test_runtime_settings_ignore_explicit_all_pages_review(self) -> None:
+    def test_runtime_settings_keep_explicit_all_pages_review(self) -> None:
         settings = resolve_worker_runtime_settings({
             "worker.llmReviewMode": "all_pages",
             "llm.openai.apiKey": "sk-test",
         })
 
-        self.assertEqual(settings.llm_review_mode, "disabled")
+        self.assertEqual(settings.llm_review_mode, "all_pages")
 
     def test_runtime_settings_apply_numeric_limits(self) -> None:
         settings = resolve_worker_runtime_settings({

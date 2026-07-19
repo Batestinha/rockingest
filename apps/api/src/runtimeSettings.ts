@@ -1,9 +1,9 @@
 import type pg from "pg";
 
-export type LlmProvider = "disabled" | "openai" | "gemini" | "anthropic";
+export type LlmProvider = "codex_local";
 export type LlmAssistMode = "disabled" | "selective" | "all_pages";
-export type LlmReviewMode = "disabled" | "selective" | "all_pages";
-export type AutoPatchProvider = "disabled" | "codex_local";
+export type LlmReviewMode = "all_pages";
+export type AutoPatchProvider = "codex_local";
 export type AutoPatchRiskLevel = "low" | "medium" | "high";
 export type RuntimeSettingSensitivity = "plain" | "secret";
 
@@ -87,7 +87,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     minAvailableMemoryMb: 0
   },
   llm: {
-    provider: "disabled",
+    provider: "codex_local",
     openAiModel: "gpt-5.6",
     openAiPricing: {
       currency: "usd"
@@ -102,7 +102,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     llmMinDeterministicConfidence: 0.72,
     llmRequestTimeoutSeconds: 120,
     llmIncludeImages: true,
-    llmReviewMode: "disabled",
+    llmReviewMode: "all_pages",
     llmReviewMaxPagesPerRun: 10,
     llmReviewIncludeImages: true,
     llmReviewMinCandidateConfidence: 0.82,
@@ -152,12 +152,11 @@ function settingSeverity(values: Record<string, unknown>, key: string, fallback:
   return value === "low" || value === "medium" || value === "high" ? value : fallback;
 }
 
-function settingAutoPatchProvider(values: Record<string, unknown>, key: string): AutoPatchProvider | undefined {
+function settingAutoPatchProvider(values: Record<string, unknown>, key: string): AutoPatchProvider {
   const value = settingString(values, key);
-  if (value === "openai" || value === "codex_local") {
-    return "codex_local";
-  }
-  return value === "disabled" ? value : undefined;
+  return value === "codex_local" || value === "openai" || value === "disabled"
+    ? "codex_local"
+    : DEFAULT_SETTINGS.autoPatch.provider;
 }
 
 function settingRiskLevel(values: Record<string, unknown>, key: string, fallback: AutoPatchRiskLevel): AutoPatchRiskLevel {
@@ -208,11 +207,7 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
     ...(openAiOutputCost !== undefined ? { outputCostPerMillionTokens: openAiOutputCost } : {})
   };
 
-  const resolvedAutoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider")
-    ?? DEFAULT_SETTINGS.autoPatch.provider;
-  const autoPatchProvider: AutoPatchProvider = resolvedAutoPatchProvider === "disabled"
-    ? "codex_local"
-    : resolvedAutoPatchProvider;
+  const autoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider");
   const automationSafeModeReason = settingString(values, "automation.safeModeReason");
 
   return {
@@ -354,6 +349,7 @@ export async function upsertRuntimeSetting(
   entry: RuntimeSettingEntry,
   importedFromEnvAt?: Date
 ): Promise<void> {
+  const normalizedEntry = normalizeCodexPinnedSetting(entry);
   await client.query(
     `
       INSERT INTO runtime_settings (key, value_json, sensitivity, description, imported_from_env_at)
@@ -367,13 +363,36 @@ export async function upsertRuntimeSetting(
         updated_at = now()
     `,
     [
-      entry.key,
-      JSON.stringify(entry.value),
-      entry.sensitivity ?? "plain",
-      entry.description ?? null,
+      normalizedEntry.key,
+      JSON.stringify(normalizedEntry.value),
+      normalizedEntry.sensitivity ?? "plain",
+      normalizedEntry.description ?? null,
       importedFromEnvAt ?? null
     ]
   );
+}
+
+function normalizeCodexPinnedSetting(entry: RuntimeSettingEntry): RuntimeSettingEntry {
+  switch (entry.key) {
+    case "llm.provider":
+      return { ...entry, value: "codex_local" };
+    case "worker.llmReviewMode":
+      return { ...entry, value: "all_pages" };
+    case "autoPatch.enabled":
+    case "autoPatch.autoQueueEligible":
+    case "autoPatch.autoMergeEnabled":
+    case "autoPatch.localMergeEnabled":
+    case "autoPatch.autoApproveLowRisk":
+      return { ...entry, value: true };
+    case "autoPatch.provider":
+      return { ...entry, value: "codex_local" };
+    case "autoPatch.maxRunsPerDay":
+      return { ...entry, value: 0 };
+    case "autoPatch.allowedRiskLevel":
+      return { ...entry, value: "high" };
+    default:
+      return entry;
+  }
 }
 
 export async function importRuntimeSettingsFromEnv(
@@ -390,7 +409,6 @@ export async function importRuntimeSettingsFromEnv(
 
 export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSettingEntry[] {
   const rawValues: Record<string, unknown> = {
-    "llm.provider": env.LLM_PROVIDER,
     "llm.openai.model": env.OPENAI_MODEL,
     "llm.openai.pricing.currency": env.OPENAI_COST_CURRENCY,
     "llm.openai.pricing.inputCostPerMillionTokens": env.OPENAI_INPUT_COST_PER_1M,
@@ -403,7 +421,6 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "automation.safeModeReason": env.AUTOMATION_SAFE_MODE_REASON,
     "automation.maxHostLoad1m": env.AUTOMATION_MAX_HOST_LOAD_1M,
     "automation.minAvailableMemoryMb": env.AUTOMATION_MIN_AVAILABLE_MEMORY_MB,
-    "worker.llmAssistMode": env.LLM_ASSIST_MODE,
     "worker.llmMaxPagesPerRun": env.LLM_MAX_PAGES_PER_RUN,
     "worker.llmMaxTasksPerRun": env.LLM_MAX_TASKS_PER_RUN,
     "worker.llmMinDeterministicConfidence": env.LLM_MIN_DETERMINISTIC_CONFIDENCE,
@@ -413,26 +430,15 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "worker.renderedTableMaxPagesPerRun": env.RENDERED_TABLE_MAX_PAGES_PER_RUN,
     "worker.renderedTableMaxRotationsPerPage": env.RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE,
     "worker.renderedTableSparseTextLineThreshold": env.RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD,
-    "autoPatch.enabled": env.AUTO_PATCH_ENABLED,
-    "autoPatch.autoQueueEligible": env.AUTO_PATCH_AUTO_QUEUE_ELIGIBLE,
-    "autoPatch.autoMergeEnabled": env.AUTO_PATCH_AUTO_MERGE_ENABLED,
-    "autoPatch.localMergeEnabled": env.AUTO_PATCH_LOCAL_MERGE_ENABLED,
-    "autoPatch.autoApproveLowRisk": env.AUTO_PATCH_AUTO_APPROVE_LOW_RISK,
     "autoPatch.openPr": env.AUTO_PATCH_OPEN_PR,
     "autoPatch.shadowModeEnabled": env.AUTO_PATCH_SHADOW_MODE_ENABLED,
-    "autoPatch.maxRunsPerDay": env.AUTO_PATCH_MAX_RUNS_PER_DAY,
-    "autoPatch.allowedRiskLevel": env.AUTO_PATCH_ALLOWED_RISK_LEVEL,
-    "autoPatch.provider": env.AUTO_PATCH_PROVIDER,
-    "autoPatch.model": env.AUTO_PATCH_OPENAI_MODEL,
+    "autoPatch.model": env.AUTO_PATCH_MODEL,
     "autoPatch.baseBranch": env.AUTO_PATCH_BASE_BRANCH,
     "autoPatch.pollIntervalSeconds": env.AUTO_PATCH_POLL_INTERVAL_SECONDS
   };
   const resolved = resolveRuntimeSettings(rawValues);
   const entries: RuntimeSettingEntry[] = [];
 
-  if (env.LLM_PROVIDER !== undefined) {
-    entries.push({ key: "llm.provider", value: resolved.llm.provider, description: "Structured extraction provider." });
-  }
   if (env.OPENAI_MODEL !== undefined) {
     entries.push({ key: "llm.openai.model", value: resolved.llm.openAiModel, description: "OpenAI model for structured extraction." });
   }
@@ -447,8 +453,8 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     }
   }
   // Provider keys are intentionally not imported. Codex automation uses local
-  // import/export artifacts, so runtime settings must not reactivate direct
-  // model API calls from legacy environment variables.
+  // artifacts and Codex CLI sessions; legacy provider env values cannot move
+  // the runtime away from Codex-local review and patching.
   for (const [envKey, settingKey, value, description] of [
     ["AUTOMATION_SAFE_MODE_ENABLED", "automation.safeModeEnabled", resolved.automation.safeModeEnabled, "Whether background autonomous work should pause before claiming new work."],
     ["AUTOMATION_SAFE_MODE_REASON", "automation.safeModeReason", resolved.automation.safeModeReason ?? "", "Operator-visible reason for automation safe mode."],
@@ -458,9 +464,6 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     if (env[envKey] !== undefined) {
       entries.push({ key: settingKey, value, description });
     }
-  }
-  if (env.LLM_ASSIST_MODE !== undefined) {
-    entries.push({ key: "worker.llmAssistMode", value: resolved.worker.llmAssistMode, description: "Worker LLM assistance mode." });
   }
   for (const [envKey, settingKey, value, description] of [
     ["LLM_MAX_PAGES_PER_RUN", "worker.llmMaxPagesPerRun", resolved.worker.llmMaxPagesPerRun, "Maximum pages per ingestion run sent for LLM assistance."],
@@ -479,17 +482,9 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
   }
 
   for (const [envKey, settingKey, value, description] of [
-    ["AUTO_PATCH_ENABLED", "autoPatch.enabled", resolved.autoPatch.enabled, "Whether the autonomous parser patch worker can claim queued patch runs."],
-    ["AUTO_PATCH_AUTO_QUEUE_ELIGIBLE", "autoPatch.autoQueueEligible", resolved.autoPatch.autoQueueEligible, "Whether the autonomous parser patch worker can queue eligible parser gaps without a manual click."],
-    ["AUTO_PATCH_AUTO_MERGE_ENABLED", "autoPatch.autoMergeEnabled", resolved.autoPatch.autoMergeEnabled, "Whether approved patch runs can be auto-merged after verification."],
-    ["AUTO_PATCH_LOCAL_MERGE_ENABLED", "autoPatch.localMergeEnabled", resolved.autoPatch.localMergeEnabled, "Whether approved patch runs can be merged directly into the local base branch by the deployer."],
-    ["AUTO_PATCH_AUTO_APPROVE_LOW_RISK", "autoPatch.autoApproveLowRisk", resolved.autoPatch.autoApproveLowRisk, "Whether autonomously queued parser patches are approved for auto-merge after verification."],
     ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", resolved.autoPatch.openPr, "Whether verified auto patches should open draft PRs."],
     ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", resolved.autoPatch.shadowModeEnabled, "Whether auto patch runs record baseline-vs-patched shadow diff reports."],
-    ["AUTO_PATCH_MAX_RUNS_PER_DAY", "autoPatch.maxRunsPerDay", resolved.autoPatch.maxRunsPerDay, "Legacy daily cap retained for display; autonomous auto-patch resolves this to unlimited."],
-    ["AUTO_PATCH_ALLOWED_RISK_LEVEL", "autoPatch.allowedRiskLevel", resolved.autoPatch.allowedRiskLevel, "Legacy risk threshold retained for display; autonomous auto-patch resolves this to high."],
-    ["AUTO_PATCH_PROVIDER", "autoPatch.provider", resolved.autoPatch.provider, "Patch synthesis provider."],
-    ["AUTO_PATCH_OPENAI_MODEL", "autoPatch.model", resolved.autoPatch.model, "Legacy model label retained for Codex-local patch artifacts."],
+    ["AUTO_PATCH_MODEL", "autoPatch.model", resolved.autoPatch.model, "Codex-local patch model label."],
     ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", resolved.autoPatch.baseBranch, "Default base branch for generated parser patches."],
     ["AUTO_PATCH_POLL_INTERVAL_SECONDS", "autoPatch.pollIntervalSeconds", resolved.autoPatch.pollIntervalSeconds, "Auto patch worker polling interval."]
   ] as const) {

@@ -129,7 +129,15 @@ GRADE_TOKEN_IN_TEXT_RE = re.compile(FONT_GRADE_RE, re.IGNORECASE)
 def _normalize_table_label(value: str) -> str | None:
     cleaned = value.replace("None", " ").strip()
     match = re.match(r"\s*(?P<label>\d{1,3}|[A-Z])[\).:-]?(?:\s|$)", cleaned)
-    return match.group("label") if match else None
+    if not match:
+        return None
+    label = match.group("label")
+    tail = cleaned[match.end():].strip()
+    if re.fullmatch(r"[IVX]+", label, re.IGNORECASE) and (
+        not tail or re.fullmatch(r"[*∗\s.,;:()/-]+", tail)
+    ):
+        return None
+    return label
 
 
 def _is_project_placeholder_route_name(value: str) -> bool:
@@ -1373,6 +1381,14 @@ def extract_project_placeholder_boulder_candidates(job: IngestionJob, page: Page
     return candidates
 
 
+def _is_reviewable_project_placeholder_candidate(candidate: dict[str, Any]) -> bool:
+    normalized_payload = candidate.get("normalized_payload")
+    return (
+        isinstance(normalized_payload, dict)
+        and normalized_payload.get("extractionSubsource") == "rendered_table_project_placeholder"
+    )
+
+
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -1439,6 +1455,7 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
         if not (
             candidate.get("entity_type") in {"sport_route", "boulder_problem", "multipitch_route"}
             and _is_project_placeholder_route_name(str(candidate.get("display_name") or ""))
+            and not _is_reviewable_project_placeholder_candidate(candidate)
         )
     ]
 

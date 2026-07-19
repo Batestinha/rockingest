@@ -31,7 +31,7 @@ Topo line drawing is intentionally out of v1.
 
 ## Codex Strategy
 
-Direct model-provider API calls are disabled in the app runtime. Codex is used through local import/export artifacts:
+Direct model-provider API calls have been retired from the app runtime. Codex-local review and patch automation is the required model-assisted path:
 
 - candidate review context exports
 - Codex-authored candidate decision imports
@@ -39,7 +39,7 @@ Direct model-provider API calls are disabled in the app runtime. Codex is used t
 - acceptance-criteria proposal exports/imports
 - parser patch context exports for local Codex patching
 
-Legacy provider keys and `LLM_PROVIDER=openai` values are ignored by effective runtime settings. `AUTO_PATCH_PROVIDER=openai` is normalized to `codex_local`, which records a patch context instead of calling a provider endpoint.
+Legacy provider keys, `LLM_PROVIDER=*`, `AUTO_PATCH_ENABLED=false`, and `AUTO_PATCH_PROVIDER=*` values are ignored by effective runtime settings. Review and patch automation resolve to Codex-local operation.
 
 To import non-secret values from an existing legacy `.env` into runtime settings:
 
@@ -47,7 +47,7 @@ To import non-secret values from an existing legacy `.env` into runtime settings
 npm run config:import-env
 ```
 
-Provider secrets are intentionally not imported. The Settings tab exposes local automation, rendered-table extraction, auto-patch context generation, Tailscale status, and legacy spend accounting only.
+Provider secrets are intentionally not imported. The Settings tab exposes local automation safety, rendered-table extraction, Codex patch controls that do not disable patching, Tailscale status, and legacy spend accounting only.
 
 ## Web Workflows
 
@@ -62,13 +62,12 @@ The web UI is organized around:
 
 ## Runtime Review Flow
 
-The deterministic path runs first and writes pending parser claims. Local Codex runtime reviews can be imported into the same runtime review tables used by campaigns and parser-gap evidence. Runtime review provider calls remain disabled.
+The deterministic path runs first and writes pending parser claims. Local Codex runtime reviews are imported into the same runtime review tables used by campaigns and parser-gap evidence. The `codex_runtime_review` service owns runtime review generation.
 
 Findings are inspected from the Runtime Reviews tab. Accepting a finding can create a new pending parser claim from a suggested payload; rejecting a finding records the decision. Deterministic feedback items can be marked useful, ignored, or implemented.
 
-Runtime review settings are DB-backed:
+Runtime review limits are DB-backed:
 
-- `worker.llmReviewMode`: `disabled`, `selective`, or `all_pages`
 - `worker.llmReviewMaxPagesPerRun`
 - `worker.llmReviewIncludeImages`
 - `worker.llmReviewMinCandidateConfidence`
@@ -76,11 +75,7 @@ Runtime review settings are DB-backed:
 
 For a local Codex/manual review pass:
 
-```bash
-PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review disable-runtime-review
-```
-
-Then export page contexts, review them locally, and import the authored findings back into the same runtime review tables used by the campaign evaluator and review UI:
+Export page contexts, review them locally, and import the authored findings back into the same runtime review tables used by the campaign evaluator and review UI:
 
 ```bash
 PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review export --campaign-id <campaign-id> --limit 5 --output /tmp/codex-review-contexts.json
@@ -137,18 +132,11 @@ This loop does not train the LLM. It turns repeated document failures into parse
 
 ## Autonomous Flight
 
-The parser self-improvement loop can run without per-run operator clicks while preserving the review boundary for canonical data. Enable the `auto-patch` Compose profile, configure `autoPatch.provider=codex_local`, provide GitHub auth to the auto-patch environment when PRs or merges are enabled, then turn on:
-
-- `autoPatch.enabled`
-- `autoPatch.autoQueueEligible`
-- `autoPatch.openPr`
-- `autoPatch.autoMergeEnabled`
-- `autoPatch.localMergeEnabled`
-- `autoPatch.autoApproveLowRisk`
+The parser self-improvement loop can run without per-run operator clicks while preserving the review boundary for canonical data. The default Compose stack starts the Codex runtime review, Codex candidate review, and auto-patch services. Provide Codex auth/config and GitHub auth to the auto-patch environment when PRs or merges are enabled.
 
 In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, invokes local `codex exec` when the current parser fails those fixtures, applies the returned parser diff in an isolated worktree, and verifies the result before it can merge or deploy. The worker/deployer verification, PR, merge, rollback, risk, and daily-run gates remain the boundary for applying patch code.
 
-The Compose auto-patch service installs the Codex CLI and mounts `${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json` plus `config.toml` into the container. Override `CODEX_HOST_HOME`, `AUTO_PATCH_CODEX_COMMAND`, or `AUTO_PATCH_CODEX_TIMEOUT_SECONDS` if your local Codex installation lives elsewhere.
+The Compose Codex services install the Codex CLI and mount `${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json` plus `config.toml` into the containers. Override `CODEX_HOST_HOME`, `AUTO_PATCH_CODEX_COMMAND`, `CODEX_REVIEW_COMMAND`, or timeout settings if your local Codex installation lives elsewhere.
 
 Automation has a separate safety gate shared by the campaign scheduler, ingestion worker, and auto-patch worker:
 

@@ -337,7 +337,7 @@ export function AttentionDashboard(props: {
               description={snapshot ? statusDescription(snapshot) : "Loading current queues and automation settings."}
               facts={[
                 { label: "Tailscale", value: <Tag color={statusColor(snapshot?.tailscale?.state ?? "unknown")}>{snapshot?.tailscale?.state ?? "unknown"}</Tag> },
-                { label: "Auto patch", value: snapshot?.settings?.effective.autoPatch.enabled ? "enabled" : "disabled" },
+                { label: "Auto patch", value: "required" },
                 { label: "Budget", value: `${snapshot?.settings?.effective.llm.dailyBudgetEur ?? "-"} EUR/day` }
               ]}
             />

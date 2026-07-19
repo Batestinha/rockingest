@@ -41,6 +41,12 @@ ACTIVE_PATCH_STATUSES = [
     "rollback_queued",
 ]
 PATCH_SYNTHESIS_MAX_ATTEMPTS = 3
+INTERRUPTED_PATCH_RUN_STATUSES = [
+    "fixtures_generated",
+    "verifying",
+    "patch_required",
+    "patched",
+]
 
 
 @dataclass(frozen=True)
@@ -133,6 +139,58 @@ def connect(database_url: str):
     return psycopg.connect(database_url, row_factory=dict_row)
 
 
+def is_requeueable_interrupted_run(
+    *,
+    status: str,
+    commit_sha: str | None,
+    pr_url: str | None,
+    rollback_requested_at: Any | None,
+) -> bool:
+    if status in INTERRUPTED_PATCH_RUN_STATUSES:
+        return True
+    if status != "claimed":
+        return False
+    return commit_sha is None and pr_url is None and rollback_requested_at is None
+
+
+def requeue_interrupted_runs(config: AutoPatchConfig) -> list[str]:
+    try:
+        with connect(config.database_url) as conn:
+            with conn.transaction():
+                rows = conn.execute(
+                    """
+                    UPDATE auto_patch_runs
+                    SET status = 'queued',
+                        updated_at = now()
+                    WHERE status = ANY(%s)
+                       OR (
+                            status = 'claimed'
+                        AND commit_sha IS NULL
+                        AND pr_url IS NULL
+                        AND rollback_requested_at IS NULL
+                       )
+                    RETURNING id
+                    """,
+                    [INTERRUPTED_PATCH_RUN_STATUSES],
+                ).fetchall()
+    except Exception as error:
+        if getattr(error, "sqlstate", None) == "42P01":
+            return []
+        raise
+
+    run_ids = [str(row["id"]) for row in rows]
+    for run_id in run_ids:
+        write_auto_patch_campaign_event(
+            config,
+            run_id,
+            event_type="auto_patch_run_requeued_after_worker_restart",
+            status="queued",
+            message="Requeued interrupted auto-patch run after worker restart.",
+            payload={"runId": run_id},
+        )
+    return run_ids
+
+
 def _setting_bool(values: dict[str, Any], key: str, fallback: bool) -> bool:
     value = values.get(key)
     if isinstance(value, bool):
@@ -211,17 +269,9 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
     values = {str(row["key"]): row["value_json"] for row in rows}
 
     env_values: dict[str, Any] = {
-        "autoPatch.enabled": os.environ.get("AUTO_PATCH_ENABLED"),
-        "autoPatch.autoQueueEligible": os.environ.get("AUTO_PATCH_AUTO_QUEUE_ELIGIBLE"),
-        "autoPatch.autoMergeEnabled": os.environ.get("AUTO_PATCH_AUTO_MERGE_ENABLED"),
-        "autoPatch.localMergeEnabled": os.environ.get("AUTO_PATCH_LOCAL_MERGE_ENABLED"),
-        "autoPatch.autoApproveLowRisk": os.environ.get("AUTO_PATCH_AUTO_APPROVE_LOW_RISK"),
         "autoPatch.openPr": os.environ.get("AUTO_PATCH_OPEN_PR"),
         "autoPatch.shadowModeEnabled": os.environ.get("AUTO_PATCH_SHADOW_MODE_ENABLED"),
-        "autoPatch.maxRunsPerDay": os.environ.get("AUTO_PATCH_MAX_RUNS_PER_DAY"),
-        "autoPatch.allowedRiskLevel": os.environ.get("AUTO_PATCH_ALLOWED_RISK_LEVEL"),
-        "autoPatch.provider": os.environ.get("AUTO_PATCH_PROVIDER"),
-        "autoPatch.model": os.environ.get("AUTO_PATCH_OPENAI_MODEL") or os.environ.get("AUTO_PATCH_MODEL"),
+        "autoPatch.model": os.environ.get("AUTO_PATCH_MODEL"),
         "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
         "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
         "automation.safeModeEnabled": os.environ.get("AUTOMATION_SAFE_MODE_ENABLED"),
@@ -235,11 +285,9 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         if isinstance(value, str) and value.strip()
     })
 
-    provider = _setting_str(values, "autoPatch.provider", "disabled")
-    if provider == "openai":
+    provider = _setting_str(values, "autoPatch.provider", "codex_local")
+    if provider != "codex_local":
         provider = "codex_local"
-    if provider not in {"disabled", "codex_local"}:
-        provider = "disabled"
     return AutoPatchRuntimeSettings(
         automation_safe_mode_enabled=False,
         automation_safe_mode_reason=_setting_optional_str(values, "automation.safeModeReason"),
@@ -254,7 +302,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
         max_runs_per_day=0,
         allowed_risk_level="high",
-        provider="codex_local" if provider == "disabled" else provider,
+        provider=provider,
         model=_setting_str(values, "autoPatch.model", ""),
         base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
@@ -1087,7 +1135,7 @@ def read_eval_report(config: AutoPatchConfig, worktree: Path) -> dict[str, Any]:
 
 
 def changed_files(worktree: Path) -> list[str]:
-    output = git_output(worktree, "status", "--short")
+    output = git_output(worktree, "status", "--short", "--untracked-files=all")
     files: list[str] = []
     for line in output.splitlines():
         if not line.strip():
@@ -1433,7 +1481,7 @@ def synthesize_patch(
     prior_patch_failure: str | None = None,
 ) -> str:
     if settings.provider != "codex_local":
-        raise RuntimeError("Direct auto-patch model calls are disabled.")
+        raise RuntimeError("Auto-patch synthesis requires Codex-local execution.")
     prompt = build_patch_prompt(
         run,
         fixture_paths,
@@ -1466,7 +1514,7 @@ def synthesize_file_replacements(
     prior_patch_failure: str,
 ) -> list[FileReplacement]:
     if settings.provider != "codex_local":
-        raise RuntimeError("Direct auto-patch model calls are disabled.")
+        raise RuntimeError("Auto-patch synthesis requires Codex-local execution.")
     prompt = build_file_replacement_prompt(
         run,
         fixture_paths,
@@ -1883,15 +1931,27 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             mark_cluster_status(config, run.cluster_id, "superseded")
             return
 
-        if settings.provider == "disabled":
-            update_run(
-                config,
-                run.id,
-                status="patch_required",
-                errorMessage="Generated fixtures fail with the current parser. autoPatch.provider is disabled, so no code patch was synthesized.",
-            )
-            return
-
+        update_run(
+            config,
+            run.id,
+            status="patch_required",
+            verificationReport={"baseline": baseline_report},
+            changedFilePaths=changed_files(worktree),
+        )
+        write_auto_patch_campaign_event(
+            config,
+            run.id,
+            event_type="auto_patch_synthesis_started",
+            status="running",
+            message="Codex is synthesizing a parser patch for this page.",
+            payload={
+                "runId": run.id,
+                "clusterId": run.cluster_id,
+                "component": run.component,
+                "gapKey": run.gap_key,
+                "timeoutSeconds": config.codex_timeout_seconds,
+            },
+        )
         synthesize_and_apply_patch(config, settings, run, fixture_paths, worktree, baseline_report)
         files = changed_files(worktree)
         enforce_allowed_changes(files)
@@ -1972,6 +2032,9 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
 
 
 def run_loop(config: AutoPatchConfig) -> None:
+    requeued = requeue_interrupted_runs(config)
+    if requeued:
+        print(f"Requeued {len(requeued)} interrupted auto-patch run(s).", flush=True)
     last_pause_reason: str | None = None
     while True:
         settings = read_auto_patch_settings(config)

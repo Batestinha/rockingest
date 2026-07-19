@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,7 @@ from climbing_ingest_worker.auto_patch import (
     build_file_replacement_prompt,
     build_patch_prompt,
     candidate_expectation,
+    changed_files,
     codex_feedback_decision,
     codex_exec_args,
     enforce_parser_version_bump,
@@ -27,6 +29,7 @@ from climbing_ingest_worker.auto_patch import (
     next_parser_version,
     normalize_patch_diff,
     parse_file_replacements,
+    is_requeueable_interrupted_run,
     retryable_patch_synthesis_error,
     risk_level_for_parser_gap,
     shadow_report,
@@ -132,6 +135,63 @@ class AutoPatchFixtureTest(unittest.TestCase):
         self.assertTrue(is_runtime_worktree_path("node_modules/.bin/tsx"))
         self.assertFalse(is_runtime_worktree_path("workers/ingestion/evals/generated/example.json"))
 
+    def test_changed_files_expands_generated_fixture_files(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            subprocess.run(["git", "init"], cwd=root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            fixture = root / "workers" / "ingestion" / "evals" / "generated" / "fixture.json"
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text("{}\n", encoding="utf-8")
+
+            self.assertEqual(
+                changed_files(root),
+                ["workers/ingestion/evals/generated/fixture.json"],
+            )
+
+    def test_requeues_interrupted_patch_run_statuses(self) -> None:
+        self.assertTrue(
+            is_requeueable_interrupted_run(
+                status="verifying",
+                commit_sha=None,
+                pr_url=None,
+                rollback_requested_at=None,
+            )
+        )
+        self.assertTrue(
+            is_requeueable_interrupted_run(
+                status="patched",
+                commit_sha=None,
+                pr_url=None,
+                rollback_requested_at=None,
+            )
+        )
+
+    def test_claimed_requeue_does_not_capture_rollout_work(self) -> None:
+        self.assertTrue(
+            is_requeueable_interrupted_run(
+                status="claimed",
+                commit_sha=None,
+                pr_url=None,
+                rollback_requested_at=None,
+            )
+        )
+        self.assertFalse(
+            is_requeueable_interrupted_run(
+                status="claimed",
+                commit_sha="abc123",
+                pr_url=None,
+                rollback_requested_at=None,
+            )
+        )
+        self.assertFalse(
+            is_requeueable_interrupted_run(
+                status="claimed",
+                commit_sha=None,
+                pr_url="https://example.invalid/pr/1",
+                rollback_requested_at=None,
+            )
+        )
+
     def test_worktree_paths_for_branch_from_porcelain_filters_target_branch(self) -> None:
         output = """
 worktree /repo
@@ -181,7 +241,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
 
     def test_only_patch_format_errors_are_retryable(self) -> None:
         self.assertTrue(retryable_patch_synthesis_error("Patch synthesis did not return a unified git diff."))
-        self.assertFalse(retryable_patch_synthesis_error("Direct auto-patch model calls are disabled."))
+        self.assertFalse(retryable_patch_synthesis_error("Auto-patch synthesis requires Codex-local execution."))
 
     def test_parse_file_replacements_extracts_fenced_json(self) -> None:
         replacements = parse_file_replacements(

@@ -1,28 +1,28 @@
-# LLM-Assisted Extraction Implementation Plan
+# Codex-Assisted Extraction Implementation Plan
 
 ## Goal
 
-Make the LLM a targeted assistant inside the ingestion pipeline, especially where deterministic parsing is weak: ambiguous route rows, prose-heavy access/approach notes, topo labels, hierarchy inference, and low-confidence OCR output.
+Make Codex-local automation a required assistant around the ingestion pipeline, especially where deterministic parsing is weak: ambiguous route rows, prose-heavy access/approach notes, topo labels, hierarchy inference, and low-confidence OCR output.
 
-The LLM should not replace deterministic extraction or reviewer approval. It should add reviewable candidate suggestions with provenance, confidence, warnings, and clear source citations.
+Codex should not replace deterministic extraction or reviewer approval. It adds reviewable proposals with provenance, confidence, warnings, and clear source citations.
 
 ## Current Baseline
 
 - The worker claims queued ingestion runs, parses documents into page artifacts, and writes heuristic candidates.
-- The API owns the structured LLM extractor abstraction and currently supports disabled mode plus OpenAI Responses API extraction.
-- LLM extraction can be called through API endpoints for preview, stored page extraction, and candidate repair.
-- The automatic worker path does not call LLM extraction.
-- Gemini and Anthropic adapters are placeholders.
+- The API retains the structured extraction endpoint shape for compatibility, but direct provider extraction is retired in favor of Codex-local review and candidate automation.
+- Stored page extraction and candidate repair should be expressed through Codex review/candidate contexts rather than direct provider calls.
+- The ingestion worker does not make direct model calls.
+- Codex runtime review, Codex candidate automation, and auto-patch run as required local services.
 
 ## Principles
 
 - Keep raw source files immutable.
-- Treat all LLM output as candidates, never truth.
-- Preserve deterministic candidates and LLM candidates separately enough to audit their origin.
-- Send only targeted page/candidate contexts to the LLM, not every document blindly.
+- Treat all Codex output as candidates, never truth.
+- Preserve deterministic candidates and Codex proposals separately enough to audit their origin.
+- Send targeted page/candidate contexts to Codex with enough source evidence for review.
 - Require citations for candidate fields, falling back to page-level citations only when no field citation is available.
 - Prefer cheap deterministic extraction for obvious route tables.
-- Escalate to LLM for ambiguity, prose, and classification tasks where language understanding is useful.
+- Use Codex for ambiguity, prose, and classification tasks where language understanding is useful.
 - Do not promote access or hazard notes without explicit review.
 
 ## Target Flow
@@ -30,37 +30,33 @@ The LLM should not replace deterministic extraction or reviewer approval. It sho
 1. Upload creates a queued ingestion run as it does today.
 2. Worker parses pages into artifacts using PDF text and OCR paths.
 3. Worker runs deterministic candidate extraction.
-4. Worker scores each page and deterministic candidate for LLM assistance needs.
-5. For selected tasks, worker requests structured extraction.
-6. LLM suggestions are validated against shared schemas.
-7. LLM suggestions are written as pending candidates or extraction artifacts with provenance metadata.
-8. Review UI shows deterministic and LLM-assisted candidates with source, confidence, and warnings.
+4. Worker records review triage artifacts for low-confidence or safety-sensitive output.
+5. Codex runtime review exports page contexts and imports structured review artifacts.
+6. Codex candidate automation exports candidate contexts and imports proposal decisions.
+7. Codex proposals are validated against shared schemas before becoming reviewable candidates.
+8. Review UI shows deterministic and Codex-assisted candidates with source, confidence, and warnings.
 
-## Phase 1: Shared Extraction Contract
+## Phase 1: Codex Context Contracts
 
-Move LLM extractor access into a service boundary both API and worker can use.
+Keep direct provider extraction retired and make the Codex import/export contracts the model-assisted service boundary.
 
 Tasks:
 
-- Add an internal API endpoint for page-level structured extraction that accepts the existing `StructuredExtractionRequest` shape and returns `StructuredExtractionResult`.
-- Keep provider SDK calls in the API service for now to avoid duplicating TypeScript provider logic in Python.
-- Add an API token or local-network guard for worker-to-API extraction requests if this leaves local development.
-- Add worker config:
-  - `API_BASE_URL`
-  - `LLM_ASSIST_MODE=disabled|selective|all_pages`
-  - `LLM_MAX_PAGES_PER_RUN`
-  - `LLM_MIN_DETERMINISTIC_CONFIDENCE`
-- Ensure disabled mode keeps current behavior exactly.
+- Export page and candidate contexts with stable IDs, source text, citations, parser version, and warnings.
+- Import Codex runtime review artifacts and candidate decisions through schema-validated endpoints.
+- Keep provider SDK calls out of the worker and API runtime path.
+- Keep existing structured extraction endpoint compatibility as a Codex-local no-op boundary.
+- Keep Codex-local automation as the only model-assisted path.
 
 Acceptance criteria:
 
-- Worker can call the API extractor in local Compose.
-- With `LLM_ASSIST_MODE=disabled`, ingestion output remains unchanged.
-- Provider errors are stored as extraction artifact warnings and do not fail the whole ingestion run unless configured to do so.
+- Codex services can export contexts and import validated review/proposal artifacts in local Compose.
+- With Codex-local automation active, deterministic ingestion output remains reviewable and unpromoted until Codex and human review gates complete.
+- Codex errors are stored as extraction artifact warnings and do not erase deterministic candidates.
 
 ## Phase 2: Page Triage
 
-Add deterministic triage so the LLM is used only where it is likely to improve results.
+Add deterministic triage so Codex review focuses on pages where it is likely to improve results.
 
 Signals:
 
@@ -73,14 +69,14 @@ Signals:
 
 Tasks:
 
-- Add `triage_page_for_llm(page_artifact, deterministic_candidates)` in the worker.
+- Add or maintain triage functions for page artifacts and deterministic candidates.
 - Return one or more structured tasks:
   - `extract_route_candidates`
   - `extract_access_and_hazards`
   - `extract_approach_and_parking`
   - `match_topo_labels`
   - `classify_page_regions`
-- Record triage decisions in `extraction_artifacts` as `llm_triage`.
+- Record triage decisions in `extraction_artifacts` as Codex review triage.
 - Add tests for representative page examples.
 
 Acceptance criteria:
@@ -90,20 +86,19 @@ Acceptance criteria:
 - Topo-label-like pages are selected.
 - Triage reasons are visible in stored artifacts.
 
-## Phase 3: Worker LLM Assistance Pass
+## Phase 3: Codex Assistance Pass
 
-Wire the selected LLM tasks into the worker after deterministic extraction.
+Wire selected Codex tasks into the review/candidate automation services after deterministic extraction.
 
 Tasks:
 
-- Add a Python client for the API extraction endpoint.
 - Build request text from page artifact text blocks, deterministic candidates, and triage reasons.
 - Include `imageStoragePath` for rendered pages or source images when available.
 - Validate response shape before writing anything.
-- Write each LLM candidate as a pending `candidate_entities` row.
+- Write each Codex proposal as a pending `candidate_entities` row only after import validation.
 - Store provider, model, prompt version, triage task, warnings, and raw result in `extraction_artifacts`.
-- Mark LLM-origin metadata in `normalized_payload`, for example:
-  - `extractionSource: "llm_assisted"`
+- Mark Codex-origin metadata in `normalized_payload`, for example:
+  - `extractionSource: "codex_assisted"`
   - `provider`
   - `model`
   - `promptVersion`
@@ -114,59 +109,57 @@ Tasks:
 
 Acceptance criteria:
 
-- A queued document can produce both deterministic and LLM-assisted candidates.
+- A queued document can produce both deterministic and Codex-assisted candidates.
 - Candidate rows remain schema-valid.
-- Failed LLM calls do not erase deterministic candidates.
-- Extraction artifacts include enough metadata to audit why a page was sent to the LLM.
+- Failed Codex calls do not erase deterministic candidates.
+- Extraction artifacts include enough metadata to audit why a page was sent to Codex.
 
 ## Phase 4: Dedupe And Merge Safety
 
-Avoid flooding the review queue with duplicate deterministic and LLM candidates.
+Avoid flooding the review queue with duplicate deterministic and Codex candidates.
 
 Tasks:
 
 - Add candidate fingerprinting for entity type, page, normalized name, grade, and nearby citation text.
 - Store dedupe metadata in `normalized_payload` initially; add a DB column later only if needed.
-- Before inserting LLM candidates, compare against existing pending candidates for the same page/document.
-- If an LLM candidate matches a deterministic candidate:
+- Before inserting Codex candidates, compare against existing pending candidates for the same page/document.
+- If a Codex candidate matches a deterministic candidate:
   - keep the deterministic candidate as the primary row,
-  - append the LLM suggestion as an extraction artifact,
+  - append the Codex suggestion as an extraction artifact,
   - optionally add a `candidate_suggestions` table in a later phase.
-- If an LLM candidate adds materially different fields, create a candidate with a clear display label and provenance.
+- If a Codex candidate adds materially different fields, create a candidate with a clear display label and provenance.
 
 Acceptance criteria:
 
 - Review queue does not show duplicate rows for the same obvious route.
-- LLM additions that fill missing access/protection/approach details are preserved.
+- Codex additions that fill missing access/protection/approach details are preserved.
 - Tests cover exact duplicate, near duplicate, and materially different candidate cases.
 
 ## Phase 5: Review UI Support
 
-Expose LLM assistance without making the UI noisy.
+Expose Codex assistance without making the UI noisy.
 
 Tasks:
 
-- Show extraction source tags: deterministic, LLM-assisted, repair suggestion.
+- Show extraction source tags: deterministic, Codex-assisted, repair suggestion.
 - Show provider/model/prompt version where available.
-- Surface LLM warnings near candidate payloads.
+- Surface Codex warnings near candidate payloads.
 - Add filters for extraction source and confidence.
-- Add a page-level action to run LLM extraction on demand for a selected stored page.
+- Show Codex runtime review and candidate automation status for stored pages.
 - Keep candidate repair but label it as suggestion generation, not automatic correction.
 
 Acceptance criteria:
 
-- Reviewers can distinguish deterministic and LLM-assisted candidates.
+- Reviewers can distinguish deterministic and Codex-assisted candidates.
 - Reviewers can inspect citations and warnings before approving.
 - Access and hazard candidates remain visibly safety-sensitive.
 
-## Phase 6: Provider Coverage And Prompt Quality
+## Phase 6: Codex Prompt Quality
 
-Improve the provider abstraction once the pipeline integration is working.
+Improve Codex prompt quality once the pipeline integration is working.
 
 Tasks:
 
-- Add Gemini adapter for structured output.
-- Add Anthropic adapter using tool-schema extraction.
 - Version prompts by task instead of one generic prompt.
 - Add task-specific system/developer instructions:
   - route table extraction
@@ -178,13 +171,12 @@ Tasks:
 
 Acceptance criteria:
 
-- Provider selection is config-only.
-- Each provider returns schema-valid candidates or structured warnings.
+- Codex prompt/task versions return schema-valid candidates or structured warnings.
 - Prompt changes are versioned and testable.
 
 ## Phase 7: Evaluation Loop
 
-Measure whether the LLM is improving the workflow.
+Measure whether Codex assistance is improving the workflow.
 
 Tasks:
 
@@ -196,14 +188,14 @@ Tasks:
   - review edit rate
   - cost per document
   - extraction latency
-- Add an eval command that runs deterministic only vs selective LLM-assisted extraction.
+- Add an eval command that compares deterministic-only output with Codex-assisted proposals.
 - Store eval output as JSON for comparison over time.
 
 Acceptance criteria:
 
-- Selective LLM mode demonstrates better recall on prose, topo-label, and ambiguous pages.
-- Cost and latency are visible before enabling broader LLM use.
-- Regression tests catch prompt/provider changes that degrade fixture output.
+- Codex assistance demonstrates better recall on prose, topo-label, and ambiguous pages.
+- Cost and latency are visible before broadening Codex context volume.
+- Regression tests catch prompt/schema changes that degrade fixture output.
 
 ## Phase 8: Reviewed Feedback Loop
 
@@ -214,7 +206,7 @@ Target model:
 - Every reviewed candidate becomes training/evaluation evidence:
   - original page artifact,
   - deterministic candidates,
-  - LLM candidates,
+  - Codex candidates,
   - final reviewer decision,
   - edited payload when applicable,
   - rejection reason or review notes when available.
@@ -224,7 +216,7 @@ Target model:
   - grade/protection parsing misses,
   - approach/access/hazard keyword gaps,
   - recurring OCR cleanup patterns.
-- The LLM proposes deterministic rule changes as patches or structured rule specs.
+- Codex proposes deterministic rule changes as patches or structured rule specs.
 - Proposed changes run against the fixture/eval corpus before promotion.
 - Only passing proposals are accepted automatically; risky proposals stay as reviewable engineering tasks.
 
@@ -249,15 +241,14 @@ Acceptance criteria:
 
 ## Suggested Implementation Order
 
-1. Add worker-to-API extraction client and config with disabled default.
+1. Keep deterministic extraction as the first candidate pass.
 2. Add page triage with tests.
-3. Wire selective LLM pass after deterministic extraction.
-4. Store LLM artifacts and candidate provenance.
-5. Add dedupe/fingerprint logic.
-6. Improve review UI source/warning display.
-7. Add provider adapters and task-specific prompts.
-8. Add fixture-based evals.
-9. Add reviewed feedback mining and rule proposal artifacts.
+3. Store Codex review artifacts and candidate provenance.
+4. Add dedupe/fingerprint logic.
+5. Improve review UI source/warning display.
+6. Add Codex task-specific prompts and import/export schemas.
+7. Add fixture-based evals.
+8. Add reviewed feedback mining and rule proposal artifacts.
 
 ## Initial Test Plan
 
@@ -265,19 +256,18 @@ Acceptance criteria:
 - `npm run typecheck`
 - `.venv/bin/python -m unittest discover -s workers/ingestion/tests`
 - Worker unit tests for triage decisions.
-- API tests for extraction endpoint behavior in disabled and not-configured modes.
-- Integration test with a fake extractor returning schema-valid candidates.
+- API tests for Codex-required runtime settings and candidate proposal import behavior.
+- Integration test with a fake Codex proposal import returning schema-valid candidates.
 - Manual Compose smoke test:
   - upload sample PDF/image,
   - wait for worker completion,
   - verify deterministic candidates,
-  - enable selective LLM mode with disabled provider and verify warnings,
-  - enable OpenAI provider locally and verify LLM-assisted candidates.
+  - verify Codex runtime review and candidate automation services remain running,
+  - import/review Codex candidate proposals before promotion.
 
 ## Open Decisions
 
-- Whether worker should call API for LLM extraction or provider logic should move into a separate shared service.
-- Whether LLM suggestions should be separate rows in `candidate_entities` or stored as child suggestions attached to deterministic candidates.
+- Whether additional Codex proposal shapes should become separate rows in `candidate_entities` or stay as child suggestions attached to deterministic candidates.
 - Whether candidate fingerprinting should live only in JSON metadata initially or become a first-class DB column.
 - How much source image context to send by default for cost and privacy control.
-- Whether LLM failures should ever fail an ingestion run or always degrade to deterministic-only output.
+- Whether Codex review failures should ever fail an ingestion run or always keep deterministic-only output pending review.

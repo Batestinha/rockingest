@@ -215,7 +215,7 @@ export function RuntimeSettings(): JSX.Element {
       await updateRuntimeSetting({ key: "automation.safeModeReason", value: values.automationSafeModeReason?.trim() ?? "" });
       await updateRuntimeSetting({ key: "automation.maxHostLoad1m", value: values.automationMaxHostLoad1m });
       await updateRuntimeSetting({ key: "automation.minAvailableMemoryMb", value: values.automationMinAvailableMemoryMb });
-      await updateRuntimeSetting({ key: "llm.provider", value: "disabled" });
+      await updateRuntimeSetting({ key: "llm.provider", value: "codex_local" });
       await updateRuntimeSetting({ key: "llm.openai.model", value: values.openAiModel || "gpt-5.6" });
       await updateRuntimeSetting({ key: "llm.openai.pricing.currency", value: values.openAiCostCurrency || "usd" });
       await updateRuntimeSetting({
@@ -241,7 +241,7 @@ export function RuntimeSettings(): JSX.Element {
       });
       await updateRuntimeSetting({ key: "worker.llmRequestTimeoutSeconds", value: values.llmRequestTimeoutSeconds });
       await updateRuntimeSetting({ key: "worker.llmIncludeImages", value: values.llmIncludeImages });
-      await updateRuntimeSetting({ key: "worker.llmReviewMode", value: "disabled" });
+      await updateRuntimeSetting({ key: "worker.llmReviewMode", value: "all_pages" });
       await updateRuntimeSetting({ key: "worker.llmReviewMaxPagesPerRun", value: values.llmReviewMaxPagesPerRun });
       await updateRuntimeSetting({ key: "worker.llmReviewIncludeImages", value: values.llmReviewIncludeImages });
       await updateRuntimeSetting({
@@ -265,16 +265,16 @@ export function RuntimeSettings(): JSX.Element {
         key: "worker.renderedTableSparseTextLineThreshold",
         value: values.renderedTableSparseTextLineThreshold
       });
-      await updateRuntimeSetting({ key: "autoPatch.enabled", value: values.autoPatchEnabled });
-      await updateRuntimeSetting({ key: "autoPatch.autoQueueEligible", value: values.autoPatchAutoQueueEligible });
-      await updateRuntimeSetting({ key: "autoPatch.autoMergeEnabled", value: values.autoPatchAutoMergeEnabled });
-      await updateRuntimeSetting({ key: "autoPatch.localMergeEnabled", value: values.autoPatchLocalMergeEnabled });
-      await updateRuntimeSetting({ key: "autoPatch.autoApproveLowRisk", value: values.autoPatchAutoApproveLowRisk });
+      await updateRuntimeSetting({ key: "autoPatch.enabled", value: true });
+      await updateRuntimeSetting({ key: "autoPatch.autoQueueEligible", value: true });
+      await updateRuntimeSetting({ key: "autoPatch.autoMergeEnabled", value: true });
+      await updateRuntimeSetting({ key: "autoPatch.localMergeEnabled", value: true });
+      await updateRuntimeSetting({ key: "autoPatch.autoApproveLowRisk", value: true });
       await updateRuntimeSetting({ key: "autoPatch.openPr", value: values.autoPatchOpenPr });
       await updateRuntimeSetting({ key: "autoPatch.shadowModeEnabled", value: values.autoPatchShadowModeEnabled });
-      await updateRuntimeSetting({ key: "autoPatch.maxRunsPerDay", value: values.autoPatchMaxRunsPerDay });
-      await updateRuntimeSetting({ key: "autoPatch.allowedRiskLevel", value: values.autoPatchAllowedRiskLevel });
-      await updateRuntimeSetting({ key: "autoPatch.provider", value: values.autoPatchProvider });
+      await updateRuntimeSetting({ key: "autoPatch.maxRunsPerDay", value: 0 });
+      await updateRuntimeSetting({ key: "autoPatch.allowedRiskLevel", value: "high" });
+      await updateRuntimeSetting({ key: "autoPatch.provider", value: "codex_local" });
       await updateRuntimeSetting({ key: "autoPatch.model", value: values.autoPatchModel?.trim() ?? "" });
       await updateRuntimeSetting({ key: "autoPatch.baseBranch", value: values.autoPatchBaseBranch || "main" });
       await updateRuntimeSetting({ key: "autoPatch.pollIntervalSeconds", value: values.autoPatchPollIntervalSeconds });
@@ -304,7 +304,7 @@ export function RuntimeSettings(): JSX.Element {
             facts={[
               { label: "Max host load", value: settings.effective.automation.maxHostLoad1m },
               { label: "Min memory", value: `${settings.effective.automation.minAvailableMemoryMb} MB` },
-              { label: "Auto patch", value: settings.effective.autoPatch.enabled ? "enabled" : "disabled" },
+              { label: "Auto patch", value: "required" },
               { label: "Patch risk cap", value: settings.effective.autoPatch.allowedRiskLevel },
               { label: "Daily budget", value: `${settings.effective.llm.dailyBudgetEur} EUR` },
               { label: "Rendered tables", value: settings.effective.worker.renderedTableExtractionEnabled ? "enabled" : "disabled" }
@@ -334,8 +334,8 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="automationMinAvailableMemoryMb" label="Min available MB" rules={[{ required: true }]}>
               <InputNumber min={0} step={128} className="full-width" />
             </Form.Item>
-            <Form.Item label="Provider">
-              <Tag>Codex-local artifacts only</Tag>
+            <Form.Item label="Review provider">
+              <Tag color="blue">Codex local</Tag>
             </Form.Item>
             <Form.Item name="openAiModel" label="Legacy usage model label">
               <Input disabled />
@@ -358,8 +358,8 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="dailyBudgetEur" label="Daily budget EUR" rules={[{ required: true }]}>
               <InputNumber min={0} step={0.5} className="full-width" />
             </Form.Item>
-            <Form.Item label="Worker model calls">
-              <Tag>Disabled</Tag>
+            <Form.Item label="Structured model calls">
+              <Tag>Retired</Tag>
             </Form.Item>
             <Form.Item name="llmMaxPagesPerRun" label="Max pages" rules={[{ required: true }]}>
               <InputNumber min={0} max={500} className="full-width" />
@@ -376,8 +376,8 @@ export function RuntimeSettings(): JSX.Element {
             <Form.Item name="llmIncludeImages" label="Include images" valuePropName="checked">
               <Switch />
             </Form.Item>
-            <Form.Item label="Runtime model review">
-              <Tag>Disabled</Tag>
+            <Form.Item label="Codex runtime review">
+              <Tag color="blue">Required for every page</Tag>
             </Form.Item>
             <Form.Item name="llmReviewMaxPagesPerRun" label="Review max pages" rules={[{ required: true }]}>
               <InputNumber min={0} max={500} className="full-width" />
@@ -434,19 +434,14 @@ export function RuntimeSettings(): JSX.Element {
           </Card>
           <Card size="small" title="Auto Patch" className="settings-subcard">
             <div className="settings-grid">
-              <Form.Item name="autoPatchEnabled" label="Worker enabled" valuePropName="checked">
-                <Switch />
+              <Form.Item label="Patch worker">
+                <Tag color="blue">Required</Tag>
               </Form.Item>
-              <Form.Item name="autoPatchAutoQueueEligible" label="Auto-queue eligible" valuePropName="checked">
-                <Switch />
+              <Form.Item label="Auto-queue eligible">
+                <Tag color="blue">Required</Tag>
               </Form.Item>
-              <Form.Item name="autoPatchProvider" label="Patch provider" rules={[{ required: true }]}>
-                <Select
-                  options={[
-                    { label: "Disabled", value: "disabled" },
-                    { label: "Codex local", value: "codex_local" }
-                  ]}
-                />
+              <Form.Item label="Patch provider">
+                <Tag color="blue">Codex local</Tag>
               </Form.Item>
               <Form.Item name="autoPatchModel" label="Patch model label">
                 <Input />
@@ -454,17 +449,11 @@ export function RuntimeSettings(): JSX.Element {
               <Form.Item name="autoPatchBaseBranch" label="Base branch" rules={[{ required: true }]}>
                 <Input />
               </Form.Item>
-              <Form.Item name="autoPatchAllowedRiskLevel" label="Max risk" rules={[{ required: true }]}>
-                <Select
-                  options={[
-                    { label: "Low", value: "low" },
-                    { label: "Medium", value: "medium" },
-                    { label: "High", value: "high" }
-                  ]}
-                />
+              <Form.Item label="Max risk">
+                <Tag color="blue">High</Tag>
               </Form.Item>
-              <Form.Item name="autoPatchMaxRunsPerDay" label="Max runs/day" rules={[{ required: true }]}>
-                <InputNumber min={0} max={50} className="full-width" />
+              <Form.Item label="Max runs/day">
+                <Tag color="blue">Unlimited</Tag>
               </Form.Item>
               <Form.Item name="autoPatchPollIntervalSeconds" label="Poll seconds" rules={[{ required: true }]}>
                 <InputNumber min={1} max={3600} className="full-width" />
@@ -472,14 +461,14 @@ export function RuntimeSettings(): JSX.Element {
               <Form.Item name="autoPatchOpenPr" label="Open PRs" valuePropName="checked">
                 <Switch />
               </Form.Item>
-              <Form.Item name="autoPatchLocalMergeEnabled" label="Local merge" valuePropName="checked">
-                <Switch />
+              <Form.Item label="Local merge">
+                <Tag color="blue">Required</Tag>
               </Form.Item>
-              <Form.Item name="autoPatchAutoMergeEnabled" label="Auto-merge" valuePropName="checked">
-                <Switch />
+              <Form.Item label="Auto-merge">
+                <Tag color="blue">Required</Tag>
               </Form.Item>
-              <Form.Item name="autoPatchAutoApproveLowRisk" label="Auto-approve low risk" valuePropName="checked">
-                <Switch />
+              <Form.Item label="Low-risk auto-approval">
+                <Tag color="blue">Required</Tag>
               </Form.Item>
               <Form.Item name="autoPatchShadowModeEnabled" label="Shadow reports" valuePropName="checked">
                 <Switch />

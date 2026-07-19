@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
-from psycopg.types.json import Jsonb
-
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
 from .parser_version import DETERMINISTIC_PARSER_VERSION
@@ -87,23 +85,6 @@ def _default_review_checklist(result: Mapping[str, Any]) -> dict[str, Any]:
         "checkedPlaceholderRows": checked,
         "notes": ["Legacy Codex import did not include the expanded review checklist."],
     }
-
-
-def disable_runtime_review(database_url: str) -> None:
-    import psycopg
-
-    with psycopg.connect(database_url) as conn:
-        with conn.transaction():
-            conn.execute(
-                """
-                INSERT INTO runtime_settings (key, value_json, updated_at)
-                VALUES ('worker.llmReviewMode', %s, now())
-                ON CONFLICT (key) DO UPDATE
-                SET value_json = EXCLUDED.value_json,
-                    updated_at = now()
-                """,
-                [Jsonb("disabled")],
-            )
 
 
 def export_review_contexts(
@@ -662,7 +643,6 @@ def _codex_command() -> list[str]:
 def _codex_model() -> str:
     return (
         os.environ.get("CODEX_REVIEW_MODEL")
-        or os.environ.get("AUTO_PATCH_OPENAI_MODEL")
         or os.environ.get("AUTO_PATCH_MODEL")
         or ""
     )
@@ -680,7 +660,9 @@ def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
               i.id::text AS iteration_id,
               m.ingestion_run_id::text AS ingestion_run_id,
               d.id::text AS source_document_id,
-              d.original_filename
+              d.original_filename,
+              d.storage_path,
+              d.media_type
             FROM training_campaigns c
             JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
             JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
@@ -786,6 +768,69 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
         return text.strip()
 
 
+def _runtime_review_document_job(document: Mapping[str, str]) -> IngestionJob:
+    return IngestionJob(
+        run_id=str(document["ingestion_run_id"]),
+        source_document_id=str(document["source_document_id"]),
+        storage_path=str(document.get("storage_path") or ""),
+        media_type=str(document.get("media_type") or "application/pdf"),
+        original_filename=str(document.get("original_filename") or "document"),
+    )
+
+
+def _context_page_number(review_context: Mapping[str, Any]) -> int | None:
+    value = review_context.get("pageNumber")
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    try:
+        parsed = int(str(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _context_source_page_id(review_context: Mapping[str, Any]) -> str | None:
+    value = review_context.get("sourcePageId")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _review_contexts_for_events(context: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    contexts = context.get("contexts")
+    return [item for item in contexts if isinstance(item, Mapping)] if isinstance(contexts, list) else []
+
+
+def _write_runtime_review_campaign_event(
+    db: Database,
+    *,
+    job: IngestionJob,
+    review_context: Mapping[str, Any],
+    event_type: str,
+    status: str,
+    message: str,
+    payload: Mapping[str, Any] | None = None,
+) -> None:
+    page_number = _context_page_number(review_context)
+    source_page_id = _context_source_page_id(review_context)
+    event_payload = {
+        "pageNumber": page_number,
+        "provider": CODEX_REVIEW_PROVIDER,
+        "model": CODEX_REVIEW_MODEL,
+        "promptVersion": CODEX_REVIEW_PROMPT_VERSION,
+        "deterministicCandidateCount": review_context.get("deterministicCandidateCount"),
+        "existingReviewCount": review_context.get("existingReviewCount"),
+        **dict(payload or {}),
+    }
+    db.write_campaign_event(
+        job=job,
+        source_page_id=source_page_id,
+        event_type=event_type,
+        phase="runtime_review",
+        status=status,
+        message=message,
+        payload=event_payload,
+    )
+
+
 def auto_review_once(
     database_url: str,
     *,
@@ -805,9 +850,70 @@ def auto_review_once(
     )
     if not context["contexts"]:
         return {"action": "idle", "document": document}
-    response_text = _run_codex_exec(_runtime_review_prompt(context), timeout_seconds=timeout_seconds)
-    payload = json.loads(_extract_json_object_text(response_text))
-    review_ids = import_reviews(database_url, payload, replace=True)
+
+    db = Database(database_url)
+    job = _runtime_review_document_job(document)
+    review_contexts = _review_contexts_for_events(context)
+    for review_context in review_contexts:
+        page_number = _context_page_number(review_context)
+        page_label = f"page {page_number}" if page_number else "page"
+        _write_runtime_review_campaign_event(
+            db,
+            job=job,
+            review_context=review_context,
+            event_type="runtime_review_started",
+            status="processing",
+            message=f"Codex runtime review started for {page_label}.",
+            payload={"mode": mode},
+        )
+
+    try:
+        response_text = _run_codex_exec(_runtime_review_prompt(context), timeout_seconds=timeout_seconds)
+        payload = json.loads(_extract_json_object_text(response_text))
+        review_records = normalize_review_records(payload)
+        review_ids = import_reviews(database_url, {"reviews": review_records}, replace=True)
+    except Exception as error:
+        for review_context in review_contexts:
+            page_number = _context_page_number(review_context)
+            page_label = f"page {page_number}" if page_number else "page"
+            _write_runtime_review_campaign_event(
+                db,
+                job=job,
+                review_context=review_context,
+                event_type="runtime_review_failed",
+                status="failed",
+                message=f"Codex runtime review failed for {page_label}: {error}",
+                payload={"mode": mode, "error": str(error)},
+            )
+        raise
+
+    contexts_by_page_id = {
+        str(review_context["sourcePageId"]): review_context
+        for review_context in review_contexts
+        if isinstance(review_context.get("sourcePageId"), str)
+    }
+    for index, record in enumerate(review_records):
+        source_page_id = str(record["sourcePageId"])
+        review_context = contexts_by_page_id.get(source_page_id, record)
+        page_number = _context_page_number(review_context)
+        page_label = f"page {page_number}" if page_number else "page"
+        result = normalize_review_result(record)
+        _write_runtime_review_campaign_event(
+            db,
+            job=job,
+            review_context=review_context,
+            event_type="runtime_review_completed",
+            status=str(result.get("passRecommendation", "completed")),
+            message=f"Codex runtime review completed for {page_label}.",
+            payload={
+                "mode": mode,
+                "reviewId": review_ids[index] if index < len(review_ids) else None,
+                "findingCount": len(result.get("findings", [])) if isinstance(result.get("findings"), list) else 0,
+                "feedbackCount": len(result.get("deterministicFeedback", [])) if isinstance(result.get("deterministicFeedback"), list) else 0,
+                "confidence": result.get("confidence"),
+            },
+        )
+
     return {
         "action": "reviewed_pages",
         "document": document,
@@ -827,9 +933,6 @@ def auto_review_loop(
     mode: ReviewMode,
 ) -> None:
     while True:
-        if _env_bool("CODEX_REVIEW_DISABLED"):
-            print(json.dumps({"action": "disabled"}), flush=True)
-            return
         try:
             result = auto_review_once(database_url, limit=limit, timeout_seconds=timeout_seconds, mode=mode)
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
@@ -844,9 +947,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Export pages for Codex runtime review and import Codex-authored reviews.")
     parser.add_argument("--database-url", help="Postgres DATABASE_URL. Defaults to DATABASE_URL or local Compose DB.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-
-    disable_parser = subparsers.add_parser("disable-runtime-review", help="Disable worker runtime LLM review calls.")
-    disable_parser.set_defaults(func=_cmd_disable_runtime_review)
 
     export_parser = subparsers.add_parser("export", help="Export page contexts that need a Codex runtime review.")
     selector = export_parser.add_mutually_exclusive_group(required=True)
@@ -869,15 +969,10 @@ def build_parser() -> argparse.ArgumentParser:
     auto_parser.add_argument("--poll-interval-seconds", type=int, default=_env_int("CODEX_REVIEW_POLL_INTERVAL_SECONDS", 20, 1))
     auto_parser.add_argument("--timeout-seconds", type=int, default=_env_int("CODEX_REVIEW_TIMEOUT_SECONDS", 900, 60))
     auto_parser.add_argument("--run-once", action=argparse.BooleanOptionalAction, default=_env_bool("CODEX_REVIEW_RUN_ONCE"))
-    auto_parser.add_argument("--mode", choices=("selective", "all_pages"), default=os.environ.get("CODEX_REVIEW_MODE", "all_pages"))
+    auto_parser.add_argument("--mode", choices=("selective", "all_pages"), default="all_pages")
     auto_parser.set_defaults(func=_cmd_auto)
 
     return parser
-
-
-def _cmd_disable_runtime_review(args: argparse.Namespace) -> None:
-    disable_runtime_review(_database_url(args.database_url))
-    print(json.dumps({"worker.llmReviewMode": "disabled"}, indent=2))
 
 
 def _cmd_export(args: argparse.Namespace) -> None:

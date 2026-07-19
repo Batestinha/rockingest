@@ -5,5 +5,7 @@ handle /api/* {
 }
 
 handle {
-  reverse_proxy web:5174
+  reverse_proxy web:5174 {
+    header_up Host localhost:5174
+  }
 }

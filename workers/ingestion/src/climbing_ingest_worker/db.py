@@ -112,6 +112,65 @@ class Database:
                     original_filename=str(row["original_filename"]),
                 )
 
+    def requeue_interrupted_jobs(self) -> list[IngestionJob]:
+        with self.connect() as conn:
+            with conn.transaction():
+                rows = conn.execute(
+                    """
+                    SELECT
+                      r.id AS run_id,
+                      d.id AS source_document_id,
+                      d.storage_path,
+                      d.media_type,
+                      d.original_filename
+                    FROM ingestion_runs r
+                    JOIN source_documents d ON d.id = r.source_document_id
+                    WHERE r.status = 'processing'
+                    ORDER BY r.started_at ASC NULLS FIRST, r.created_at ASC
+                    FOR UPDATE OF r
+                    """
+                ).fetchall()
+
+                jobs = [
+                    IngestionJob(
+                        run_id=str(row["run_id"]),
+                        source_document_id=str(row["source_document_id"]),
+                        storage_path=str(row["storage_path"]),
+                        media_type=str(row["media_type"]),
+                        original_filename=str(row["original_filename"]),
+                    )
+                    for row in rows
+                ]
+                for job in jobs:
+                    conn.execute(
+                        """
+                        UPDATE ingestion_runs
+                        SET status = 'queued',
+                            started_at = NULL,
+                            completed_at = NULL,
+                            error_message = NULL
+                        WHERE id = %s
+                        """,
+                        [job.run_id],
+                    )
+                    conn.execute(
+                        """
+                        UPDATE source_documents
+                        SET status = 'queued', updated_at = now()
+                        WHERE id = %s
+                        """,
+                        [job.source_document_id],
+                    )
+                    conn.execute(
+                        """
+                        UPDATE training_campaign_documents
+                        SET status = 'queued', updated_at = now()
+                        WHERE latest_ingestion_run_id = %s
+                        """,
+                        [job.run_id],
+                    )
+                return jobs
+
     def clear_pending_candidates(self, job: IngestionJob) -> None:
         with self.connect() as conn:
             with conn.transaction():

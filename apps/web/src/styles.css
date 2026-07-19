@@ -534,20 +534,113 @@ body {
   background: #ffffff;
 }
 
-.campaign-live-grid {
+.runtime-page-review-button,
+.campaign-history-button {
+  min-height: 78px;
+}
+
+.campaign-page-progress-list .ant-list-item {
+  padding: 6px 0;
+}
+
+.campaign-page-progress-button {
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.active-page-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #1677ff;
+  border-radius: 8px;
+  background: #f4f9ff;
+  box-shadow: inset 4px 0 0 #1677ff;
+}
+
+.active-page-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.active-page-title-block {
+  min-width: 0;
+}
+
+.active-page-meta {
+  color: #38546f;
+}
+
+.campaign-page-progress-button.active-page,
+.campaign-page-progress-button.active-page:disabled,
+.campaign-page-progress-button.active-page:disabled:hover {
+  border-color: #1677ff;
+  background: #f4f9ff;
+  box-shadow: inset 4px 0 0 #1677ff;
+}
+
+.campaign-page-progress-button.active-page:hover {
+  background: #eef6ff;
+}
+
+.campaign-page-progress-button:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.campaign-page-progress-button:disabled:hover {
+  border-color: #d7dedb;
+  background: #ffffff;
+}
+
+.page-progress-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.page-progress-heading .ant-tag {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.page-progress-title,
+.page-progress-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.page-progress-title {
+  font-weight: 600;
+}
+
+.page-progress-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px 12px;
+  color: #5f6f69;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.page-progress-event {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.campaign-drawer-grid {
   display: grid;
   grid-template-columns: minmax(280px, 0.9fr) minmax(320px, 1.1fr);
   gap: 12px;
   align-items: start;
-}
-
-.campaign-selected-output {
-  margin-top: 12px;
-}
-
-.runtime-page-review-button,
-.campaign-history-button {
-  min-height: 78px;
 }
 
 .review-json-block {
@@ -633,7 +726,7 @@ body {
     .parser-gap-grid,
     .codex-grid,
     .campaign-grid,
-    .campaign-live-grid,
+    .campaign-drawer-grid,
     .attention-grid,
     .review-comparison-grid,
     .usage-row {
@@ -642,5 +735,13 @@ body {
 
   .workbench-section-header {
     display: grid;
+  }
+
+  .active-page-heading {
+    display: grid;
+  }
+
+  .active-page-heading .ant-btn {
+    width: 100%;
   }
 }

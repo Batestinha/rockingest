@@ -20,7 +20,7 @@
 ## Phase 3: Structured Candidate Extraction
 
 - Add schema-bound extraction contracts for route lists, boulders, multipitch pitches, approaches, parking, access, hazards, and topo images.
-- Add configurable LLM adapters for OpenAI, Gemini, Anthropic, and disabled/local-only mode.
+- Route model-assisted review and patch synthesis through the required Codex-local automation services.
 - Require every extracted field to cite source text or a source bounding box.
 
 ## Phase 4: Review And Promotion
@@ -40,5 +40,4 @@
 
 - Build an eval corpus from representative personal guide samples.
 - Track precision and recall for hierarchy detection, route extraction, grade normalization, and access-note classification.
-- Route extraction jobs by cost, accuracy, and latency across parser and LLM providers.
-
+- Tune parser and Codex review loops by cost, accuracy, latency, and reviewer outcomes.

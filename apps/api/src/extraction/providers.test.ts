@@ -4,13 +4,13 @@ import { describe, it } from "node:test";
 process.env.DATABASE_URL ??= "postgres://climbing:climbing@localhost:5432/climbing_guide_ingest";
 
 const {
-  DisabledStructuredExtractor,
+  CodexLocalStructuredExtractor,
   ProviderNotConfiguredExtractor,
   createStructuredExtractor,
   salvageStructuredExtractionResult
 } = await import("./providers.js");
 const {
-  DisabledRuntimeReviewer,
+  CodexLocalRuntimeReviewer,
   ProviderNotConfiguredRuntimeReviewer,
   createRuntimeReviewer
 } = await import("./runtimeReview.js");
@@ -33,11 +33,11 @@ const reviewRequest = {
 };
 
 describe("structured extraction providers", () => {
-  it("returns a schema-valid disabled result", async () => {
-    const extractor = new DisabledStructuredExtractor();
+  it("returns a schema-valid Codex-local transition result", async () => {
+    const extractor = new CodexLocalStructuredExtractor();
     const result = await extractor.extract(request);
 
-    assert.equal(result.provider, "disabled");
+    assert.equal(result.provider, "codex-local");
     assert.deepEqual(result.candidates, []);
     assert.equal(result.warnings.length, 1);
   });
@@ -51,28 +51,16 @@ describe("structured extraction providers", () => {
     assert.equal(result.warnings.length, 1);
   });
 
-  it("creates a disabled extractor from DB-backed settings", () => {
+  it("creates a Codex-local extractor from DB-backed settings", () => {
     const extractor = createStructuredExtractor({
-      provider: "disabled",
+      provider: "codex_local",
       openAiModel: "gpt-5.6",
       openAiPricing: { currency: "usd" },
       monthlyBudgetEur: 25,
       dailyBudgetEur: 5
     });
 
-    assert.ok(extractor instanceof DisabledStructuredExtractor);
-  });
-
-  it("creates a disabled extractor even when a legacy provider setting is OpenAI", () => {
-    const extractor = createStructuredExtractor({
-      provider: "openai",
-      openAiModel: "gpt-5.6",
-      openAiPricing: { currency: "usd" },
-      monthlyBudgetEur: 25,
-      dailyBudgetEur: 5
-    });
-
-    assert.ok(extractor instanceof DisabledStructuredExtractor);
+    assert.ok(extractor instanceof CodexLocalStructuredExtractor);
   });
 
   it("salvages valid candidates when one LLM candidate is schema-invalid", () => {
@@ -112,11 +100,11 @@ describe("structured extraction providers", () => {
 });
 
 describe("runtime review providers", () => {
-  it("returns a schema-valid disabled review", async () => {
-    const reviewer = new DisabledRuntimeReviewer();
+  it("returns a schema-valid Codex-local review transition result", async () => {
+    const reviewer = new CodexLocalRuntimeReviewer();
     const result = await reviewer.review(reviewRequest);
 
-    assert.equal(result.provider, "disabled");
+    assert.equal(result.provider, "codex-local");
     assert.deepEqual(result.findings, []);
     assert.equal(result.warnings.length, 1);
   });
@@ -130,15 +118,15 @@ describe("runtime review providers", () => {
     assert.equal(result.warnings.length, 1);
   });
 
-  it("creates a disabled runtime reviewer from DB-backed settings", () => {
+  it("creates a Codex-local runtime reviewer from DB-backed settings", () => {
     const reviewer = createRuntimeReviewer({
-      provider: "disabled",
+      provider: "codex_local",
       openAiModel: "gpt-5.6",
       openAiPricing: { currency: "usd" },
       monthlyBudgetEur: 25,
       dailyBudgetEur: 5
     });
 
-    assert.ok(reviewer instanceof DisabledRuntimeReviewer);
+    assert.ok(reviewer instanceof CodexLocalRuntimeReviewer);
   });
 });

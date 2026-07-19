@@ -1,5 +1,5 @@
-import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Empty, Image, Input, InputNumber, List, Progress, Select, Space, Tag, Typography, message } from "antd";
-import { Play, Plus, RefreshCw, Search, Square, X } from "lucide-react";
+import { Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Image, Input, InputNumber, List, Progress, Select, Space, Tag, Typography, message } from "antd";
+import { Activity, Bot, CheckCircle2, CircleDot, Eye, FileText, ListChecks, Play, Plus, RefreshCw, Search, Square, X } from "lucide-react";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -30,7 +30,8 @@ import {
   WorkbenchTimeline,
   formatDateTime,
   statusTone,
-  type MetricItem
+  type MetricItem,
+  type WorkbenchTone
 } from "./Workbench";
 
 const { Text } = Typography;
@@ -41,6 +42,38 @@ interface PageState {
   current: number;
   pageSize: number;
   total: number;
+}
+
+type LiveParserStatus = "waiting" | "parsing" | "artifact" | "complete" | "failed";
+type LiveReviewStatus = "waiting" | "processing" | "complete" | "failed";
+
+interface LivePageProgress {
+  key: string;
+  sourceDocumentId: string;
+  sourcePageId?: string | null;
+  originalFilename: string;
+  pageNumber: number;
+  parserStatus: LiveParserStatus;
+  reviewStatus: LiveReviewStatus;
+  candidateCount: number;
+  deterministicCandidateCount: number;
+  assistedCandidateCount: number;
+  runtimeReviewCount: number;
+  pendingReviewCount: number;
+  findingCount: number;
+  feedbackCount: number;
+  codexReviewedCount: number;
+  codexTrustedCount: number;
+  codexAppliedCount: number;
+  codexProposedCount: number;
+  codexBlockedCount: number;
+  codexRefusedCount: number;
+  renderedTableStatus?: string | null;
+  latestReviewAt?: string | null;
+  lastEventAt?: string | null;
+  lastEventMessage?: string | null;
+  historyItem?: TrainingCampaignHistoryItem;
+  events: TrainingCampaignEvent[];
 }
 
 function metricProgress(metric: TrainingCampaignMetric): number {
@@ -86,16 +119,20 @@ function campaignProgressStatus(campaign: TrainingCampaign): "normal" | "active"
 function statusColor(status: string): string {
   switch (status) {
     case "passed":
+    case "success":
       return "green";
     case "failed":
     case "blocked":
     case "cancelled":
+    case "danger":
       return "red";
     case "running":
     case "processing":
+    case "info":
       return "blue";
     case "awaiting_codex":
     case "awaiting_parser_patch":
+    case "warning":
       return "gold";
     case "queued":
       return "purple";
@@ -166,6 +203,25 @@ function recordNumber(record: Record<string, unknown>, key: string): number {
   const value = record[key];
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function recordOptionalNumber(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key];
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+    return null;
+  }
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function latestTimestamp(current?: string | null, next?: string | null): string | null {
+  if (!next) {
+    return current ?? null;
+  }
+  if (!current) {
+    return next;
+  }
+  return new Date(next).getTime() >= new Date(current).getTime() ? next : current;
 }
 
 function recordStringArray(record: Record<string, unknown>, key: string): string[] {
@@ -287,6 +343,357 @@ function historyWarnings(item: TrainingCampaignHistoryItem): string[] {
   return Array.isArray(item.warnings) ? item.warnings.filter((warning): warning is string => typeof warning === "string") : [];
 }
 
+function pageProgressKey(sourceDocumentId?: string | null, pageNumber?: number | null, sourcePageId?: string | null): string | null {
+  if (sourceDocumentId && pageNumber !== null && pageNumber !== undefined) {
+    return `${sourceDocumentId}:page:${pageNumber}`;
+  }
+  return sourcePageId ? `page:${sourcePageId}` : null;
+}
+
+function eventPageNumber(event: TrainingCampaignEvent): number | null {
+  const payload = objectRecord(event.payload);
+  return recordOptionalNumber(payload, "pageNumber") ?? recordOptionalNumber(payload, "page");
+}
+
+function eventPageProgressKey(event: TrainingCampaignEvent): string | null {
+  return pageProgressKey(event.sourceDocumentId ?? null, eventPageNumber(event), event.sourcePageId ?? null);
+}
+
+function eventMatchesHistoryItem(event: TrainingCampaignEvent, item: TrainingCampaignHistoryItem): boolean {
+  if (event.sourcePageId && item.sourcePageId && event.sourcePageId === item.sourcePageId) {
+    return true;
+  }
+  return Boolean(
+    event.sourceDocumentId
+    && event.sourceDocumentId === item.sourceDocumentId
+    && eventPageNumber(event) === item.pageNumber
+  );
+}
+
+function parserStatusLabel(status: LiveParserStatus): string {
+  switch (status) {
+    case "parsing":
+      return "parser running";
+    case "artifact":
+      return "artifact stored";
+    case "complete":
+      return "parser complete";
+    case "failed":
+      return "parser failed";
+    default:
+      return "parser waiting";
+  }
+}
+
+function parserStatusTone(status: LiveParserStatus): WorkbenchTone {
+  switch (status) {
+    case "complete":
+      return "success";
+    case "failed":
+      return "danger";
+    case "parsing":
+    case "artifact":
+      return "info";
+    default:
+      return "neutral";
+  }
+}
+
+function reviewStatusLabel(status: LiveReviewStatus): string {
+  switch (status) {
+    case "processing":
+      return "review running";
+    case "complete":
+      return "review complete";
+    case "failed":
+      return "review failed";
+    default:
+      return "review waiting";
+  }
+}
+
+function reviewStatusTone(status: LiveReviewStatus): WorkbenchTone {
+  switch (status) {
+    case "complete":
+      return "success";
+    case "failed":
+      return "danger";
+    case "processing":
+      return "info";
+    default:
+      return "neutral";
+  }
+}
+
+function livePagePercent(page: LivePageProgress): number {
+  if (page.parserStatus === "failed" || page.reviewStatus === "failed") {
+    return 100;
+  }
+  let percent = page.parserStatus === "waiting" ? 5 : page.parserStatus === "parsing" ? 25 : page.parserStatus === "artifact" ? 45 : 60;
+  if (page.candidateCount > 0) {
+    percent = Math.max(percent, 65);
+  }
+  if (page.reviewStatus === "processing") {
+    percent = Math.max(percent, 78);
+  }
+  if (page.runtimeReviewCount > 0 || page.reviewStatus === "complete") {
+    percent = Math.max(percent, 85);
+  }
+  if (page.candidateCount > 0 && page.codexReviewedCount >= page.candidateCount) {
+    percent = 100;
+  } else if (page.codexReviewedCount > 0) {
+    percent = Math.max(percent, 92);
+  }
+  return percent;
+}
+
+function livePageProgressStatus(page: LivePageProgress): "normal" | "active" | "success" | "exception" {
+  if (page.parserStatus === "failed" || page.reviewStatus === "failed") {
+    return "exception";
+  }
+  if (livePagePercent(page) >= 100) {
+    return "success";
+  }
+  if (page.parserStatus === "parsing" || page.parserStatus === "artifact" || page.reviewStatus === "processing") {
+    return "active";
+  }
+  return "normal";
+}
+
+function livePageActivityTime(page: LivePageProgress): number {
+  const timestamps = [
+    page.lastEventAt,
+    page.latestReviewAt,
+    page.historyItem?.runCompletedAt,
+    page.historyItem?.runCreatedAt
+  ];
+  return timestamps.reduce((latest, timestamp) => {
+    const parsed = timestamp ? new Date(timestamp).getTime() : Number.NaN;
+    return Number.isFinite(parsed) ? Math.max(latest, parsed) : latest;
+  }, 0);
+}
+
+function livePageActiveRank(page: LivePageProgress): number {
+  if (page.parserStatus === "parsing" || page.parserStatus === "artifact" || page.reviewStatus === "processing") {
+    return 5;
+  }
+  if (page.pendingReviewCount > 0) {
+    return 4;
+  }
+  if (page.candidateCount > 0 && page.codexReviewedCount < page.candidateCount) {
+    return 3;
+  }
+  if (page.feedbackCount > 0 || page.findingCount > 0) {
+    return 2;
+  }
+  return livePagePercent(page) < 100 ? 1 : 0;
+}
+
+function livePagePhaseLabel(page: LivePageProgress): string {
+  if (page.parserStatus === "parsing") {
+    return "Parser running";
+  }
+  if (page.parserStatus === "artifact") {
+    return "Parser artifact written";
+  }
+  if (page.reviewStatus === "processing") {
+    return "Runtime review running";
+  }
+  if (page.pendingReviewCount > 0) {
+    return "Runtime review pending";
+  }
+  if (page.candidateCount > 0 && page.codexReviewedCount < page.candidateCount) {
+    return "Codex review pending";
+  }
+  if (page.feedbackCount > 0 || page.findingCount > 0) {
+    return "Review findings recorded";
+  }
+  if (livePagePercent(page) >= 100) {
+    return "Page complete";
+  }
+  return "Waiting";
+}
+
+function activeLivePage(pages: LivePageProgress[]): LivePageProgress | null {
+  return pages.reduce<LivePageProgress | null>((activePage, page) => {
+    if (!activePage) {
+      return page;
+    }
+    const rankDelta = livePageActiveRank(page) - livePageActiveRank(activePage);
+    if (rankDelta !== 0) {
+      return rankDelta > 0 ? page : activePage;
+    }
+    const activityDelta = livePageActivityTime(page) - livePageActivityTime(activePage);
+    if (activityDelta !== 0) {
+      return activityDelta > 0 ? page : activePage;
+    }
+    if (page.originalFilename !== activePage.originalFilename) {
+      return page.originalFilename.localeCompare(activePage.originalFilename) < 0 ? page : activePage;
+    }
+    return page.pageNumber < activePage.pageNumber ? page : activePage;
+  }, null);
+}
+
+function nextSelectedHistoryItem(current: TrainingCampaignHistoryItem | null, history: TrainingCampaignHistoryItem[]): TrainingCampaignHistoryItem | null {
+  const pageItems = history.filter((item) => item.pageNumber !== null && item.pageNumber !== undefined);
+  if (!current) {
+    return pageItems[0] ?? history[0] ?? null;
+  }
+  const currentKey = historyItemKey(current);
+  const matched = history.find((item) => historyItemKey(item) === currentKey) ?? null;
+  if (matched && (matched.pageNumber !== null && matched.pageNumber !== undefined || !pageItems.length)) {
+    return matched;
+  }
+  return pageItems[0] ?? matched ?? history[0] ?? null;
+}
+
+function buildLivePageProgress(
+  campaign: TrainingCampaign | null,
+  events: TrainingCampaignEvent[],
+  history: TrainingCampaignHistoryItem[]
+): LivePageProgress[] {
+  const documentNames = new Map<string, string>();
+  for (const document of campaign?.documents ?? []) {
+    documentNames.set(document.sourceDocumentId, document.originalFilename);
+  }
+  for (const item of history) {
+    documentNames.set(item.sourceDocumentId, item.originalFilename);
+  }
+
+  const pages = new Map<string, LivePageProgress>();
+  const ensurePage = (
+    sourceDocumentId: string,
+    pageNumber: number,
+    originalFilename: string,
+    sourcePageId?: string | null
+  ): LivePageProgress => {
+    const key = pageProgressKey(sourceDocumentId, pageNumber, sourcePageId) ?? `${sourceDocumentId}:page:${pageNumber}`;
+    const existing = pages.get(key);
+    if (existing) {
+      existing.sourcePageId = existing.sourcePageId ?? sourcePageId ?? null;
+      existing.originalFilename = originalFilename || existing.originalFilename;
+      return existing;
+    }
+    const page: LivePageProgress = {
+      key,
+      sourceDocumentId,
+      sourcePageId: sourcePageId ?? null,
+      originalFilename,
+      pageNumber,
+      parserStatus: "waiting",
+      reviewStatus: "waiting",
+      candidateCount: 0,
+      deterministicCandidateCount: 0,
+      assistedCandidateCount: 0,
+      runtimeReviewCount: 0,
+      pendingReviewCount: 0,
+      findingCount: 0,
+      feedbackCount: 0,
+      codexReviewedCount: 0,
+      codexTrustedCount: 0,
+      codexAppliedCount: 0,
+      codexProposedCount: 0,
+      codexBlockedCount: 0,
+      codexRefusedCount: 0,
+      events: []
+    };
+    pages.set(key, page);
+    return page;
+  };
+
+  for (const item of history) {
+    if (item.pageNumber === null || item.pageNumber === undefined) {
+      continue;
+    }
+    const page = ensurePage(item.sourceDocumentId, item.pageNumber, item.originalFilename, item.sourcePageId);
+    const previousIteration = page.historyItem?.iterationNumber ?? -1;
+    if (!page.historyItem || item.iterationNumber >= previousIteration) {
+      page.historyItem = item;
+    }
+    page.parserStatus = item.runStatus === "failed" ? "failed" : "complete";
+    page.candidateCount = Math.max(page.candidateCount, item.candidateCount);
+    page.deterministicCandidateCount = Math.max(page.deterministicCandidateCount, item.deterministicCandidateCount);
+    page.assistedCandidateCount = Math.max(page.assistedCandidateCount, item.assistedCandidateCount);
+    page.runtimeReviewCount = Math.max(page.runtimeReviewCount, item.runtimeReviewCount);
+    page.pendingReviewCount = Math.max(page.pendingReviewCount, item.pendingReviewCount);
+    page.findingCount = Math.max(page.findingCount, item.findingCount);
+    page.feedbackCount = Math.max(page.feedbackCount, item.feedbackCount);
+    page.codexReviewedCount = Math.max(page.codexReviewedCount, item.codexReviewedCount);
+    page.codexTrustedCount = Math.max(page.codexTrustedCount, item.codexTrustedCount);
+    page.codexAppliedCount = Math.max(page.codexAppliedCount, item.codexAppliedCount);
+    page.codexProposedCount = Math.max(page.codexProposedCount, item.codexProposedCount);
+    page.codexBlockedCount = Math.max(page.codexBlockedCount, item.codexBlockedCount);
+    page.codexRefusedCount = Math.max(page.codexRefusedCount, item.codexRefusedCount);
+    page.latestReviewAt = latestTimestamp(page.latestReviewAt, item.latestReviewAt);
+    if (item.runtimeReviewCount > 0) {
+      page.reviewStatus = "complete";
+    } else if (item.pendingReviewCount > 0) {
+      page.reviewStatus = "processing";
+    }
+  }
+
+  const sortedEvents = [...events].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  for (const event of sortedEvents) {
+    const pageNumber = eventPageNumber(event);
+    const key = eventPageProgressKey(event);
+    if (!key || !event.sourceDocumentId || pageNumber === null) {
+      continue;
+    }
+    const originalFilename = documentNames.get(event.sourceDocumentId) ?? "Document";
+    const page = ensurePage(event.sourceDocumentId, pageNumber, originalFilename, event.sourcePageId);
+    const payload = objectRecord(event.payload);
+    page.events.push(event);
+    page.lastEventAt = latestTimestamp(page.lastEventAt, event.createdAt);
+    page.lastEventMessage = event.message;
+    if (event.eventType === "page_parse_started") {
+      page.parserStatus = page.parserStatus === "complete" ? "complete" : "parsing";
+    } else if (event.eventType === "page_artifact_written") {
+      page.parserStatus = page.parserStatus === "complete" ? "complete" : "artifact";
+    } else if (event.eventType === "rendered_table_extraction") {
+      page.renderedTableStatus = event.status;
+    } else if (event.eventType === "deterministic_candidates_written") {
+      page.parserStatus = "complete";
+      page.candidateCount = Math.max(page.candidateCount, recordNumber(payload, "candidateCount"));
+      page.deterministicCandidateCount = Math.max(page.deterministicCandidateCount, recordNumber(payload, "candidateCount"));
+    } else if (event.eventType === "runtime_review_started") {
+      page.reviewStatus = page.reviewStatus === "complete" ? "complete" : "processing";
+    } else if (event.eventType === "runtime_review_completed") {
+      page.reviewStatus = "complete";
+      page.runtimeReviewCount = Math.max(page.runtimeReviewCount, 1);
+      page.findingCount = Math.max(page.findingCount, recordNumber(payload, "findingCount"));
+      page.feedbackCount = Math.max(page.feedbackCount, recordNumber(payload, "feedbackCount"));
+      page.latestReviewAt = latestTimestamp(page.latestReviewAt, event.createdAt);
+    } else if (event.eventType === "runtime_review_failed") {
+      page.reviewStatus = "failed";
+    }
+  }
+
+  return [...pages.values()].sort((a, b) => {
+    if (a.originalFilename !== b.originalFilename) {
+      return a.originalFilename.localeCompare(b.originalFilename);
+    }
+    return a.pageNumber - b.pageNumber;
+  });
+}
+
+function livePageMetricItems(pages: LivePageProgress[]): MetricItem[] {
+  const parserComplete = pages.filter((page) => page.parserStatus === "complete").length;
+  const parserActive = pages.filter((page) => page.parserStatus === "parsing" || page.parserStatus === "artifact").length;
+  const reviewComplete = pages.filter((page) => page.runtimeReviewCount > 0 || page.reviewStatus === "complete").length;
+  const reviewActive = pages.filter((page) => page.reviewStatus === "processing").length;
+  const parserClaims = pages.reduce((sum, page) => sum + page.candidateCount, 0);
+  const reviewedClaims = pages.reduce((sum, page) => sum + page.codexReviewedCount, 0);
+  const trustedClaims = pages.reduce((sum, page) => sum + page.codexTrustedCount, 0);
+  return [
+    { label: "Pages", value: pages.length, detail: parserActive ? `${parserActive} active` : "tracked", tone: parserActive ? "info" : "neutral" },
+    { label: "Parser Complete", value: parserComplete, detail: pages.length ? `of ${pages.length}` : "waiting", tone: parserComplete ? "success" : "neutral" },
+    { label: "Runtime Reviewed", value: reviewComplete, detail: reviewActive ? `${reviewActive} active` : "per page", tone: reviewActive ? "info" : reviewComplete ? "success" : "neutral" },
+    { label: "Parser Claims", value: parserClaims, detail: "reviewable output", tone: parserClaims ? "info" : "neutral" },
+    { label: "Codex Reviewed", value: reviewedClaims, detail: parserClaims ? `of ${parserClaims}` : "waiting", tone: reviewedClaims ? "success" : "neutral" },
+    { label: "Codex Trusted", value: trustedClaims, detail: parserClaims ? `of ${parserClaims}` : "waiting", tone: trustedClaims === parserClaims && parserClaims ? "success" : trustedClaims ? "warning" : "neutral" }
+  ];
+}
+
 function groupCampaignHistory(history: TrainingCampaignHistoryItem[]): Array<{
   documentId: string;
   originalFilename: string;
@@ -335,6 +742,8 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
   const [campaignEvents, setCampaignEvents] = useState<TrainingCampaignEvent[]>([]);
   const [campaignHistory, setCampaignHistory] = useState<TrainingCampaignHistoryItem[]>([]);
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<TrainingCampaignHistoryItem | null>(null);
+  const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
+  const [pageDrawerOpen, setPageDrawerOpen] = useState(false);
   const [campaignName, setCampaignName] = useState("Codex ingestion campaign");
   const [campaignQuery, setCampaignQuery] = useState("");
   const [documentQuery, setDocumentQuery] = useState("");
@@ -373,13 +782,7 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
         setSelectedCampaign(campaignDetail);
         setCampaignEvents(events);
         setCampaignHistory(history);
-        setSelectedHistoryItem((current) => {
-          if (!current) {
-            return history[0] ?? null;
-          }
-          const key = historyItemKey(current);
-          return history.find((item) => historyItemKey(item) === key) ?? history[0] ?? null;
-        });
+        setSelectedHistoryItem((current) => nextSelectedHistoryItem(current, history));
       }
       setLastUpdatedAt(new Date());
     } catch (error) {
@@ -413,6 +816,15 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
   );
   const historyGroups = useMemo(() => groupCampaignHistory(campaignHistory), [campaignHistory]);
   const recentEvents = useMemo(() => [...campaignEvents].reverse().slice(0, 80), [campaignEvents]);
+  const livePages = useMemo(() => buildLivePageProgress(selectedCampaign, campaignEvents, campaignHistory), [campaignEvents, campaignHistory, selectedCampaign]);
+  const liveMetrics = useMemo(() => livePageMetricItems(livePages), [livePages]);
+  const currentLivePage = useMemo(() => activeLivePage(livePages), [livePages]);
+  const selectedHistoryEvents = useMemo(
+    () => selectedHistoryItem
+      ? [...campaignEvents].filter((event) => eventMatchesHistoryItem(event, selectedHistoryItem)).reverse()
+      : [],
+    [campaignEvents, selectedHistoryItem]
+  );
 
   const createCampaign = async () => {
     if (!selectedDocumentIds.length) {
@@ -468,12 +880,19 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
       setSelectedCampaign(campaignDetail);
       setCampaignEvents(events);
       setCampaignHistory(history);
-      setSelectedHistoryItem(history[0] ?? null);
+      setSelectedHistoryItem(nextSelectedHistoryItem(null, history));
+      setPageDrawerOpen(false);
+      setActivityDrawerOpen(false);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "Could not load campaign");
     } finally {
       setLoading(false);
     }
+  };
+
+  const openPageDetails = (item: TrainingCampaignHistoryItem) => {
+    setSelectedHistoryItem(item);
+    setPageDrawerOpen(true);
   };
 
   return (
@@ -613,115 +1032,142 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
 
             <WorkbenchSection
               title="Live Campaign Preview"
-              description="Watch parser, runtime review, Codex review, and patch activity as campaign loops progress."
+              description="Track parser, runtime review, and Codex claim review at page level."
+              extra={(
+                <Button icon={<Activity size={16} />} onClick={() => setActivityDrawerOpen(true)}>
+                  Activity
+                </Button>
+              )}
             >
-              <div className="campaign-live-grid">
+              <Space direction="vertical" size="small" className="full-width">
+                <MetricStrip items={liveMetrics} />
+                {currentLivePage ? (
+                  <div className="active-page-panel" aria-live="polite">
+                    <div className="active-page-heading">
+                      <Space direction="vertical" size={4} className="active-page-title-block">
+                        <Space wrap>
+                          <span className="page-progress-title"><CircleDot size={16} />Page {currentLivePage.pageNumber}</span>
+                          <Tag color="blue">Active page</Tag>
+                          <Tag>{livePagePhaseLabel(currentLivePage)}</Tag>
+                          <Tag>{currentLivePage.originalFilename}</Tag>
+                        </Space>
+                        <Text type="secondary" className="page-progress-event">
+                          {currentLivePage.lastEventMessage
+                            ? `${currentLivePage.lastEventMessage}${currentLivePage.lastEventAt ? ` (${formatDateTime(currentLivePage.lastEventAt)})` : ""}`
+                            : currentLivePage.latestReviewAt
+                            ? `Latest review ${formatDateTime(currentLivePage.latestReviewAt)}`
+                            : "No page timestamp recorded"}
+                        </Text>
+                      </Space>
+                      {currentLivePage.historyItem ? (
+                        <Button size="small" icon={<Eye size={16} />} onClick={() => openPageDetails(currentLivePage.historyItem!)}>
+                          Inspect
+                        </Button>
+                      ) : null}
+                    </div>
+                    <Progress percent={livePagePercent(currentLivePage)} status={livePageProgressStatus(currentLivePage)} size="small" />
+                    <div className="page-progress-meta active-page-meta">
+                      <span><FileText size={14} />{parserStatusLabel(currentLivePage.parserStatus)}</span>
+                      <span><Bot size={14} />{reviewStatusLabel(currentLivePage.reviewStatus)}</span>
+                      <span><ListChecks size={14} />Codex reviewed {currentLivePage.codexReviewedCount}/{currentLivePage.candidateCount}</span>
+                      <span><CheckCircle2 size={14} />Trusted {currentLivePage.codexTrustedCount}/{currentLivePage.candidateCount}</span>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="comparison-panel">
                   <Space direction="vertical" size="small" className="full-width">
                     <Space wrap>
-                      <Text strong>Activity</Text>
+                      <Text strong>Page Workbench</Text>
+                      <Tag>{livePages.length} page(s)</Tag>
                       <Tag>{campaignEvents.length} event(s)</Tag>
                     </Space>
-                    {recentEvents.length ? (
+                    {livePages.length ? (
                       <List
-                        size="small"
-                        dataSource={recentEvents}
-                        renderItem={(event) => (
-                          <List.Item>
-                            <Space direction="vertical" size={4} className="full-width">
-                              <Space wrap>
-                                <Tag>{eventPhaseLabel(event.phase)}</Tag>
-                                <Tag color={eventStatusColor(event)}>{event.status}</Tag>
-                                <Tag>{event.eventType}</Tag>
-                                <Text type="secondary">{formatDateTime(event.createdAt)}</Text>
-                              </Space>
-                              <Text>{event.message}</Text>
-                              {event.sourcePageId ? <Text type="secondary">Page ref {event.sourcePageId.slice(0, 8)}</Text> : null}
-                              <DiagnosticJsonCollapse value={event.payload} label="Event payload" />
-                            </Space>
-                          </List.Item>
-                        )}
-                      />
-                    ) : (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No campaign activity recorded yet" />
-                    )}
-                  </Space>
-                </div>
-                <div className="comparison-panel">
-                  <Space direction="vertical" size="small" className="full-width">
-                    <Space wrap>
-                      <Text strong>Document and page history</Text>
-                      <Tag>{campaignHistory.length} page iteration(s)</Tag>
-                    </Space>
-                    {historyGroups.length ? (
-                      <Collapse
-                        items={historyGroups.map((document) => ({
-                          key: document.documentId,
-                          label: (
-                            <Space wrap>
-                              <Text strong>{document.originalFilename}</Text>
-                              <Tag>{document.pages.length} page(s)</Tag>
-                            </Space>
-                          ),
-                          children: (
-                            <Collapse
-                              size="small"
-                              items={document.pages.map((page) => ({
-                                key: page.pageKey,
-                                label: (
+                        className="campaign-page-progress-list"
+                        dataSource={livePages}
+                        pagination={livePages.length > 12 ? { pageSize: 12, showSizeChanger: false, size: "small" } : false}
+                        renderItem={(page) => {
+                          const parserTone = parserStatusTone(page.parserStatus);
+                          const reviewTone = reviewStatusTone(page.reviewStatus);
+                          const hasDetails = Boolean(page.historyItem);
+                          const selected = Boolean(selectedHistoryItem && page.historyItem && historyItemKey(selectedHistoryItem) === historyItemKey(page.historyItem));
+                          const isActivePage = currentLivePage?.key === page.key;
+                          return (
+                            <List.Item>
+                              <button
+                                type="button"
+                                className={`review-list-button campaign-page-progress-button${selected ? " selected" : ""}${isActivePage ? " active-page" : ""}`}
+                                onClick={() => {
+                                  if (page.historyItem) {
+                                    openPageDetails(page.historyItem);
+                                  }
+                                }}
+                                disabled={!hasDetails}
+                                aria-current={isActivePage ? "step" : undefined}
+                                aria-label={hasDetails ? `Inspect page ${page.pageNumber}` : `Page ${page.pageNumber} details are not available yet`}
+                              >
+                                <div className="page-progress-heading">
                                   <Space wrap>
-                                    <Text strong>{page.pageNumber ? `Page ${page.pageNumber}` : "Document level"}</Text>
-                                    <Tag>{page.items.length} loop(s)</Tag>
+                                    <span className="page-progress-title"><FileText size={16} />Page {page.pageNumber}</span>
+                                    {isActivePage ? <Tag color="blue">Active page</Tag> : null}
+                                    <Tag>{page.originalFilename}</Tag>
+                                    <Tag color={statusColor(parserTone)}>{parserStatusLabel(page.parserStatus)}</Tag>
+                                    <Tag color={statusColor(reviewTone)}>{reviewStatusLabel(page.reviewStatus)}</Tag>
+                                    {page.renderedTableStatus ? <Tag>tables {page.renderedTableStatus}</Tag> : null}
                                   </Space>
-                                ),
-                                children: (
-                                  <List
-                                    size="small"
-                                    dataSource={page.items}
-                                    renderItem={(item) => {
-                                      const selected = selectedHistoryItem ? historyItemKey(selectedHistoryItem) === historyItemKey(item) : false;
-                                      return (
-                                        <List.Item>
-                                          <button
-                                            type="button"
-                                            className={`review-list-button campaign-history-button${selected ? " selected" : ""}`}
-                                            onClick={() => setSelectedHistoryItem(item)}
-                                          >
-                                            <Space direction="vertical" size={4} className="full-width">
-                                              <Space wrap>
-                                                <Tag>Loop {item.iterationNumber}</Tag>
-                                                <Tag color={statusColor(item.iterationStatus)}>{item.iterationStatus}</Tag>
-                                                {item.runStatus ? <Tag color={statusColor(item.runStatus)}>{item.runStatus}</Tag> : null}
-                                              </Space>
-                                              <Text>
-                                                {item.candidateCount} candidates, {item.findingCount} finding(s), Codex trusted {item.codexTrustedCount}/{item.candidateCount}
-                                              </Text>
-                                            </Space>
-                                          </button>
-                                        </List.Item>
-                                      );
-                                    }}
-                                  />
-                                )
-                              }))}
-                            />
-                          )
-                        }))}
+                                  {hasDetails ? <Eye size={16} aria-hidden="true" /> : null}
+                                </div>
+                                <Progress percent={livePagePercent(page)} status={livePageProgressStatus(page)} size="small" />
+                                <div className="page-progress-meta">
+                                  <span><CircleDot size={14} />{page.candidateCount} parser claims</span>
+                                  <span><Bot size={14} />{page.runtimeReviewCount} runtime review(s)</span>
+                                  <span><ListChecks size={14} />Codex reviewed {page.codexReviewedCount}/{page.candidateCount}</span>
+                                  <span><CheckCircle2 size={14} />Trusted {page.codexTrustedCount}/{page.candidateCount}</span>
+                                </div>
+                                {page.lastEventMessage ? (
+                                  <Text type="secondary" className="page-progress-event">
+                                    {page.lastEventMessage} {page.lastEventAt ? `(${formatDateTime(page.lastEventAt)})` : ""}
+                                  </Text>
+                                ) : page.latestReviewAt ? (
+                                  <Text type="secondary" className="page-progress-event">Latest review {formatDateTime(page.latestReviewAt)}</Text>
+                                ) : null}
+                              </button>
+                            </List.Item>
+                          );
+                        }}
                       />
                     ) : (
-                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page history recorded yet" />
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page-level parser or review activity recorded yet" />
                     )}
                   </Space>
                 </div>
-              </div>
+              </Space>
+            </WorkbenchSection>
+
+            <Drawer
+              title={selectedHistoryItem?.pageNumber ? `Page ${selectedHistoryItem.pageNumber} Details` : "Page Details"}
+              width={980}
+              open={pageDrawerOpen}
+              onClose={() => setPageDrawerOpen(false)}
+            >
               {selectedHistoryItem ? (
-                <div className="campaign-selected-output">
-                  <div className="review-comparison-grid">
+                <Space direction="vertical" size="middle" className="full-width">
+                  <Space wrap>
+                    <Text strong>{selectedHistoryItem.originalFilename}</Text>
+                    <Tag>Loop {selectedHistoryItem.iterationNumber}</Tag>
+                    <Tag color={statusColor(selectedHistoryItem.iterationStatus)}>{selectedHistoryItem.iterationStatus}</Tag>
+                    {selectedHistoryItem.runStatus ? <Tag color={statusColor(selectedHistoryItem.runStatus)}>{selectedHistoryItem.runStatus}</Tag> : null}
+                  </Space>
+                  <div className="campaign-drawer-grid">
                     <div className="comparison-panel">
                       <Space direction="vertical" size="small" className="full-width">
                         <Space wrap>
-                          <Text strong>{selectedHistoryItem.pageNumber ? `Page ${selectedHistoryItem.pageNumber}` : selectedHistoryItem.originalFilename}</Text>
-                          <Tag>Loop {selectedHistoryItem.iterationNumber}</Tag>
+                          <Text strong>Source Page</Text>
+                          {selectedHistoryItem.parser ? <Tag>{selectedHistoryItem.parser}</Tag> : null}
+                          {selectedHistoryItem.mode ? <Tag>{selectedHistoryItem.mode}</Tag> : null}
+                          {selectedHistoryItem.confidence !== null && selectedHistoryItem.confidence !== undefined ? (
+                            <Tag>{Math.round(selectedHistoryItem.confidence * 100)}% confidence</Tag>
+                          ) : null}
                         </Space>
                         {selectedHistoryItem.imageUrl ? (
                           <Image
@@ -737,19 +1183,12 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
                     </div>
                     <div className="comparison-panel">
                       <Space direction="vertical" size="small" className="full-width">
-                        <Space wrap>
-                          <Text strong>Output for loop {selectedHistoryItem.iterationNumber}</Text>
-                          <Tag>{selectedHistoryItem.parser ?? "unknown parser"}</Tag>
-                          {selectedHistoryItem.mode ? <Tag>{selectedHistoryItem.mode}</Tag> : null}
-                          {selectedHistoryItem.confidence !== null && selectedHistoryItem.confidence !== undefined ? (
-                            <Tag>{Math.round(selectedHistoryItem.confidence * 100)}% confidence</Tag>
-                          ) : null}
-                        </Space>
+                        <Text strong>Review Output</Text>
                         {historyWarnings(selectedHistoryItem).length ? (
                           <Alert type="warning" showIcon message={historyWarnings(selectedHistoryItem).join(" ")} />
                         ) : null}
                         <FactDescriptions
-                          columns={{ xs: 1, sm: 2, md: 3 }}
+                          columns={{ xs: 1, sm: 2, md: 2 }}
                           facts={[
                             { label: "Candidates", value: selectedHistoryItem.candidateCount },
                             { label: "Deterministic", value: selectedHistoryItem.deterministicCandidateCount },
@@ -762,13 +1201,160 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
                             { label: "Final stamps", value: `${selectedHistoryItem.codexAppliedCount} applied, ${selectedHistoryItem.codexProposedCount} proposed` }
                           ]}
                         />
+                        <Collapse
+                          size="small"
+                          items={[
+                            {
+                              key: "events",
+                              label: `Page events (${selectedHistoryEvents.length})`,
+                              children: selectedHistoryEvents.length ? (
+                                <List
+                                  size="small"
+                                  dataSource={selectedHistoryEvents}
+                                  renderItem={(event) => (
+                                    <List.Item>
+                                      <Space direction="vertical" size={4} className="full-width">
+                                        <Space wrap>
+                                          <Tag>{eventPhaseLabel(event.phase)}</Tag>
+                                          <Tag color={eventStatusColor(event)}>{event.status}</Tag>
+                                          <Tag>{event.eventType}</Tag>
+                                          <Text type="secondary">{formatDateTime(event.createdAt)}</Text>
+                                        </Space>
+                                        <Text>{event.message}</Text>
+                                        <DiagnosticJsonCollapse value={event.payload} label="Event payload" />
+                                      </Space>
+                                    </List.Item>
+                                  )}
+                                />
+                              ) : (
+                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page events recorded" />
+                              )
+                            }
+                          ]}
+                        />
                         <DiagnosticJsonCollapse value={selectedHistoryItem} label="History diagnostics" />
                       </Space>
                     </div>
                   </div>
-                </div>
-              ) : null}
-            </WorkbenchSection>
+                </Space>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Select a page with history to inspect it" />
+              )}
+            </Drawer>
+
+            <Drawer
+              title="Campaign Activity"
+              width={760}
+              open={activityDrawerOpen}
+              onClose={() => setActivityDrawerOpen(false)}
+            >
+              <Space direction="vertical" size="middle" className="full-width">
+                <Collapse
+                  defaultActiveKey={["events"]}
+                  items={[
+                    {
+                      key: "events",
+                      label: (
+                        <Space wrap>
+                          <Text strong>Recent events</Text>
+                          <Tag>{campaignEvents.length} total</Tag>
+                        </Space>
+                      ),
+                      children: recentEvents.length ? (
+                        <List
+                          size="small"
+                          dataSource={recentEvents}
+                          renderItem={(event) => (
+                            <List.Item>
+                              <Space direction="vertical" size={4} className="full-width">
+                                <Space wrap>
+                                  <Tag>{eventPhaseLabel(event.phase)}</Tag>
+                                  <Tag color={eventStatusColor(event)}>{event.status}</Tag>
+                                  <Tag>{event.eventType}</Tag>
+                                  <Text type="secondary">{formatDateTime(event.createdAt)}</Text>
+                                </Space>
+                                <Text>{event.message}</Text>
+                                {event.sourcePageId ? <Text type="secondary">Page ref {event.sourcePageId.slice(0, 8)}</Text> : null}
+                                <DiagnosticJsonCollapse value={event.payload} label="Event payload" />
+                              </Space>
+                            </List.Item>
+                          )}
+                        />
+                      ) : (
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No campaign activity recorded yet" />
+                      )
+                    },
+                    {
+                      key: "history",
+                      label: (
+                        <Space wrap>
+                          <Text strong>Document and page history</Text>
+                          <Tag>{campaignHistory.length} page iteration(s)</Tag>
+                        </Space>
+                      ),
+                      children: historyGroups.length ? (
+                        <Collapse
+                          items={historyGroups.map((document) => ({
+                            key: document.documentId,
+                            label: (
+                              <Space wrap>
+                                <Text strong>{document.originalFilename}</Text>
+                                <Tag>{document.pages.length} page(s)</Tag>
+                              </Space>
+                            ),
+                            children: (
+                              <Collapse
+                                size="small"
+                                items={document.pages.map((page) => ({
+                                  key: page.pageKey,
+                                  label: (
+                                    <Space wrap>
+                                      <Text strong>{page.pageNumber ? `Page ${page.pageNumber}` : "Document level"}</Text>
+                                      <Tag>{page.items.length} loop(s)</Tag>
+                                    </Space>
+                                  ),
+                                  children: (
+                                    <List
+                                      size="small"
+                                      dataSource={page.items}
+                                      renderItem={(item) => {
+                                        const selected = selectedHistoryItem ? historyItemKey(selectedHistoryItem) === historyItemKey(item) : false;
+                                        return (
+                                          <List.Item>
+                                            <button
+                                              type="button"
+                                              className={`review-list-button campaign-history-button${selected ? " selected" : ""}`}
+                                              onClick={() => openPageDetails(item)}
+                                            >
+                                              <Space direction="vertical" size={4} className="full-width">
+                                                <Space wrap>
+                                                  <Tag>Loop {item.iterationNumber}</Tag>
+                                                  <Tag color={statusColor(item.iterationStatus)}>{item.iterationStatus}</Tag>
+                                                  {item.runStatus ? <Tag color={statusColor(item.runStatus)}>{item.runStatus}</Tag> : null}
+                                                </Space>
+                                                <Text>
+                                                  {item.candidateCount} candidates, {item.findingCount} finding(s), Codex trusted {item.codexTrustedCount}/{item.candidateCount}
+                                                </Text>
+                                              </Space>
+                                            </button>
+                                          </List.Item>
+                                        );
+                                      }}
+                                    />
+                                  )
+                                }))}
+                              />
+                            )
+                          }))}
+                        />
+                      ) : (
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No page history recorded yet" />
+                      )
+                    }
+                  ]}
+                />
+              </Space>
+            </Drawer>
 
             <WorkbenchSection title="Current Gate Results" description="These counters explain why the campaign can pass, wait, or block.">
               <MetricStrip items={campaignMetricItems(selectedCampaign)} />
