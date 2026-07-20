@@ -61,6 +61,14 @@ export const verifiedNoopParserPatchRunWhereClause = `
   AND parser_version_after IS NOT NULL
   AND parser_version_after IS NOT DISTINCT FROM parser_version_before
 `;
+export const parserPatchRunEffectiveAtExpression = `
+  GREATEST(
+    r.created_at,
+    COALESCE(r.updated_at, r.created_at),
+    COALESCE(r.completed_at, r.created_at),
+    COALESCE(r.deployment_completed_at, r.created_at)
+  )
+`;
 const autonomousFeedbackComponents = ["route_parser", "normalizer"];
 const unsafeAutonomousEvidencePattern = /\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b/i;
 const codexCandidateFeedbackProvider = "codex-candidate-feedback";
@@ -90,6 +98,7 @@ interface StartCampaignIterationResult {
   iterationNumber: number;
   documentCount: number;
   activeDocumentId: string;
+  activeRunStatus: string;
   queuedRuns: number;
   reusedActiveRuns: number;
 }
@@ -136,6 +145,38 @@ export interface CampaignAcceptanceCriteria {
   requireRouteCandidatesOnRouteTablePages: boolean;
   maxQualityFailures: number;
   maxSuspectCandidateRate: number;
+}
+
+export function queuedIterationSummary(started: {
+  iterationId: string;
+  iterationNumber: number;
+  documentCount: number;
+  activeDocumentId: string;
+  activeRunStatus: string;
+  queuedRuns: number;
+  reusedActiveRuns: number;
+}): Record<string, unknown> {
+  return {
+    iterationId: started.iterationId,
+    iterationNumber: started.iterationNumber,
+    activeDocumentId: started.activeDocumentId,
+    activeRunStatus: started.activeRunStatus,
+    documentCount: started.documentCount,
+    passedDocuments: 0,
+    failedDocuments: 0,
+    processingDocuments: Math.max(1, started.queuedRuns + started.reusedActiveRuns),
+    awaitingCodexDocuments: 0,
+    awaitingParserPatchDocuments: 0,
+    blockedDocuments: 0,
+    codexFeedbackItems: 0,
+    codexFeedbackItemsInserted: 0,
+    parserVersions: [],
+    blockers: [],
+    iterationStatus: "processing",
+    campaignStatus: "running",
+    queuedRuns: started.queuedRuns,
+    reusedActiveRuns: started.reusedActiveRuns
+  };
 }
 
 export interface DocumentAcceptanceInput {
@@ -186,6 +227,8 @@ export interface CodexParserFeedback {
 }
 
 const autoPromotionRiskBlockReason = "Only low-risk Codex decisions can auto-promote candidates.";
+const safetySensitiveAutoPromotionBlockReason = "Safety-sensitive notes and topo images are not auto-promoted by Codex.";
+const manualReviewOnlyEntityTypes = new Set(["access_note", "hazard_note", "topo_image"]);
 
 function safetyReportBlockReasons(value: unknown): string[] {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -213,6 +256,44 @@ function codexRequestedApprovalBlockedOnlyByPromotionRisk(input: {
   return blockReasons.length > 0 && blockReasons.every((reason) => reason === autoPromotionRiskBlockReason);
 }
 
+function isManualPromotionBlockReason(reason: string): boolean {
+  return (
+    reason === autoPromotionRiskBlockReason
+    || reason === safetySensitiveAutoPromotionBlockReason
+    || /^[A-Za-z_ ]+ promotion requires [A-Za-z_ ]+\.$/.test(reason)
+    || /^[A-Za-z_ ]+ is required for promotion\.$/.test(reason)
+  );
+}
+
+function codexDecisionNeedsOnlyManualReview(input: {
+  status: string;
+  requestedDecision?: string | null;
+  appliedDecision: string;
+  checkedCitations?: boolean | null;
+  safetyReport?: unknown;
+  entityType: string;
+}): boolean {
+  if (input.appliedDecision !== "needs_more_context" || input.checkedCitations !== true) {
+    return false;
+  }
+
+  const blockReasons = safetyReportBlockReasons(input.safetyReport);
+  if (
+    input.status === "blocked"
+    && ["approved", "edited"].includes(input.requestedDecision ?? "")
+    && blockReasons.length > 0
+    && blockReasons.every(isManualPromotionBlockReason)
+  ) {
+    return true;
+  }
+
+  return (
+    input.status === "applied"
+    && input.requestedDecision === "needs_more_context"
+    && manualReviewOnlyEntityTypes.has(input.entityType)
+  );
+}
+
 export function codexParserFeedbackForDecision(input: {
   proposalId: string;
   status: string;
@@ -231,6 +312,9 @@ export function codexParserFeedbackForDecision(input: {
     return null;
   }
   if (codexRequestedApprovalBlockedOnlyByPromotionRisk(input)) {
+    return null;
+  }
+  if (codexDecisionNeedsOnlyManualReview(input)) {
     return null;
   }
 
@@ -289,6 +373,47 @@ export function codexParserFeedbackForDecision(input: {
   };
 }
 
+export function runtimeFindingParserFeedback(input: {
+  findingId: string;
+  findingType: string;
+  severity?: string | null;
+  entityType?: string | null;
+  evidenceText?: string | null;
+  reason?: string | null;
+}): CodexParserFeedback | null {
+  if (![...criticalFindingTypes, "context_gap"].includes(input.findingType)) {
+    return null;
+  }
+  const evidence = input.evidenceText?.trim() ?? "";
+  const reason = input.reason?.trim() ?? "";
+  if (!evidence && !reason) {
+    return null;
+  }
+  if (unsafeAutonomousEvidencePattern.test(`${reason} ${evidence}`)) {
+    return null;
+  }
+
+  const routeEntity = routeEntityTypeSet.has(input.entityType ?? "");
+  const routeLikeContextGap = input.findingType === "context_gap"
+    && /\b(route|rendered table row|route table|cotação|cotacao|prote[cç][oõ]es|n[ºo._ ]*da[ _]*via|grade)\b/i.test(`${reason} ${evidence}`);
+  if (!routeEntity && !routeLikeContextGap) {
+    return null;
+  }
+
+  const severity: CodexParserFeedback["severity"] = input.severity === "high"
+    ? "high"
+    : input.severity === "low"
+    ? "low"
+    : "medium";
+  return {
+    component: "route_parser",
+    severity,
+    problem: "Codex runtime review found source-visible route-table evidence that deterministic extraction did not emit as parser candidates.",
+    suggestedRule: "Emit source-grounded route candidates for route-table rows, preserving page number, route number, name, grade, protection/count fields, and citation text when present.",
+    evidenceText: `Runtime review finding ${input.findingId} (${input.findingType}): ${evidence || reason}`
+  };
+}
+
 export function summarizeParserPatchGate(input: {
   feedbackCount: number;
   clusterCount: number;
@@ -317,7 +442,9 @@ export function summarizeParserPatchGate(input: {
   if (input.failedPatchRunCount > 0) {
     return { ...input, ready: false, reason: "Parser patch work failed and needs intervention before the campaign can retry." };
   }
-  if (input.verifiedNoopPatchRunCount === input.patchRunCount) {
+  if (input.patchRunCount >= input.clusterCount
+    && input.verifiedNoopPatchRunCount >= input.clusterCount
+    && input.verifiedNoopPatchRunCount === input.patchRunCount) {
     return { ...input, ready: true, reason: "Parser feedback fixtures already pass against the current parser; retrying the document." };
   }
   return { ...input, ready: false, reason: "Waiting for parser patch deployment before the campaign can retry." };
@@ -805,7 +932,9 @@ async function parserPatchGateForIteration(
   }>(
     `
       WITH codex_feedback AS (
-        SELECT DISTINCT d.id
+        SELECT DISTINCT
+          d.id,
+          GREATEST(d.created_at, d.updated_at) AS evidence_ready_at
         FROM training_campaign_metrics m
         JOIN llm_runtime_reviews r ON r.ingestion_run_id = m.ingestion_run_id
         JOIN deterministic_feedback_items d ON d.review_id = r.id
@@ -814,15 +943,19 @@ async function parserPatchGateForIteration(
           AND d.status IN ('useful', 'implemented')
       ),
       feedback_clusters AS (
-        SELECT DISTINCT e.cluster_id
+        SELECT
+          e.cluster_id,
+          MAX(f.evidence_ready_at) AS newest_feedback_at
         FROM parser_gap_evidence e
         JOIN codex_feedback f ON f.id = e.source_id
         WHERE e.source_kind = 'deterministic_feedback'
+        GROUP BY e.cluster_id
       ),
       patch_runs AS (
         SELECT r.*
         FROM auto_patch_runs r
         JOIN feedback_clusters c ON c.cluster_id = r.cluster_id
+        WHERE ${parserPatchRunEffectiveAtExpression} >= c.newest_feedback_at
       )
       SELECT
         (SELECT COUNT(*)::int FROM codex_feedback) AS "feedbackCount",
@@ -987,22 +1120,24 @@ async function startCampaignIteration(
   const queuedRuns = existingRun ? 0 : 1;
   const reusedActiveRuns = existingRun ? 1 : 0;
   const status = String(run.status) === "processing" ? "processing" : "queued";
+  const initialMetrics = {
+    passed: false,
+    activeDocument: true,
+    blockers: [`ingestion run ${status}`]
+  };
   await client.query("UPDATE source_documents SET status = $2, updated_at = now() WHERE id = $1", [documentId, status]);
   await client.query(
     `
       UPDATE training_campaign_documents
       SET status = $3,
           latest_ingestion_run_id = $4,
+          latest_metrics_json = $5::jsonb,
           updated_at = now()
       WHERE campaign_id = $1 AND source_document_id = $2
     `,
-    [campaignId, documentId, status, run.id]
+    [campaignId, documentId, status, run.id, JSON.stringify(initialMetrics)]
   );
-  await upsertMetric(client, campaignId, iterationId, documentId, String(run.id), status, {
-    passed: false,
-    activeDocument: true,
-    blockers: [`ingestion run ${status}`]
-  });
+  await upsertMetric(client, campaignId, iterationId, documentId, String(run.id), status, initialMetrics);
   await recordCampaignEvent(client, {
     campaignId,
     iterationId,
@@ -1035,6 +1170,7 @@ async function startCampaignIteration(
     iterationNumber: nextIteration,
     documentCount: 1,
     activeDocumentId: documentId,
+    activeRunStatus: status,
     queuedRuns,
     reusedActiveRuns
   };
@@ -1378,6 +1514,43 @@ async function loadOrCreateCodexFeedbackReview(input: {
   return insertedId;
 }
 
+async function insertCodexParserFeedbackItem(
+  client: QueryClient,
+  reviewId: string,
+  feedback: CodexParserFeedback
+): Promise<number> {
+  const inserted = await client.query(
+    `
+      INSERT INTO deterministic_feedback_items (
+        review_id,
+        component,
+        problem,
+        suggested_rule,
+        evidence_text,
+        severity,
+        evidence_count,
+        status
+      )
+      SELECT $1, $2, $3, $4, $5, $6, 1, 'useful'
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM deterministic_feedback_items
+        WHERE review_id = $1
+          AND evidence_text = $5
+      )
+    `,
+    [
+      reviewId,
+      feedback.component,
+      feedback.problem,
+      feedback.suggestedRule,
+      feedback.evidenceText,
+      feedback.severity
+    ]
+  );
+  return inserted.rowCount ?? 0;
+}
+
 async function syncCodexCandidateFeedbackForRun(
   client: QueryClient,
   ingestionRunId: string
@@ -1415,7 +1588,10 @@ async function syncCodexCandidateFeedbackForRun(
       SELECT
         latest_proposal."proposalId",
         latest_proposal.status,
+        latest_proposal."requestedDecision",
         latest_proposal."appliedDecision",
+        latest_proposal."checkedCitations",
+        latest_proposal."safetyReport",
         latest_proposal.rationale,
         c.source_document_id::text AS "sourceDocumentId",
         c.source_page_id::text AS "sourcePageId",
@@ -1442,6 +1618,20 @@ async function syncCodexCandidateFeedbackForRun(
   for (const proposal of proposals.rows) {
     const feedback = codexParserFeedbackForDecision(proposal);
     if (!feedback) {
+      await client.query(
+        `
+          UPDATE deterministic_feedback_items d
+          SET status = 'ignored',
+              updated_at = now()
+          FROM llm_runtime_reviews r
+          WHERE r.id = d.review_id
+            AND r.ingestion_run_id = $1
+            AND r.provider = $2
+            AND d.status IN ('useful', 'implemented')
+            AND d.evidence_text LIKE $3
+        `,
+        [ingestionRunId, codexCandidateFeedbackProvider, `Codex proposal ${proposal.proposalId} (%`]
+      );
       continue;
     }
     const reviewId = await loadOrCreateCodexFeedbackReview({
@@ -1451,36 +1641,53 @@ async function syncCodexCandidateFeedbackForRun(
       sourcePageId: proposal.sourcePageId,
       parserVersion: proposal.parserVersion ?? fallbackDeterministicParserVersion
     });
-    const inserted = await client.query(
-      `
-        INSERT INTO deterministic_feedback_items (
-          review_id,
-          component,
-          problem,
-          suggested_rule,
-          evidence_text,
-          severity,
-          evidence_count,
-          status
-        )
-        SELECT $1, $2, $3, $4, $5, $6, 1, 'useful'
-        WHERE NOT EXISTS (
-          SELECT 1
-          FROM deterministic_feedback_items
-          WHERE review_id = $1
-            AND evidence_text = $5
-        )
-      `,
-      [
-        reviewId,
-        feedback.component,
-        feedback.problem,
-        feedback.suggestedRule,
-        feedback.evidenceText,
-        feedback.severity
-      ]
-    );
-    insertedCount += inserted.rowCount ?? 0;
+    insertedCount += await insertCodexParserFeedbackItem(client, reviewId, feedback);
+  }
+
+  const runtimeFindings = await client.query<{
+    findingId: string;
+    findingType: string;
+    severity: string | null;
+    entityType: string | null;
+    reason: string | null;
+    evidenceText: string | null;
+    sourceDocumentId: string;
+    sourcePageId: string | null;
+    parserVersion: string | null;
+  }>(
+    `
+      SELECT
+        f.id::text AS "findingId",
+        f.finding_type AS "findingType",
+        f.severity,
+        f.entity_type::text AS "entityType",
+        f.reason,
+        f.evidence_text AS "evidenceText",
+        r.source_document_id::text AS "sourceDocumentId",
+        r.source_page_id::text AS "sourcePageId",
+        COALESCE(r.deterministic_parser_version, $2) AS "parserVersion"
+      FROM llm_runtime_review_findings f
+      JOIN llm_runtime_reviews r ON r.id = f.review_id
+      WHERE r.ingestion_run_id = $1
+        AND r.provider <> $3
+        AND f.status <> 'rejected'
+    `,
+    [ingestionRunId, fallbackDeterministicParserVersion, codexCandidateFeedbackProvider]
+  );
+
+  for (const finding of runtimeFindings.rows) {
+    const feedback = runtimeFindingParserFeedback(finding);
+    if (!feedback) {
+      continue;
+    }
+    const reviewId = await loadOrCreateCodexFeedbackReview({
+      client,
+      ingestionRunId,
+      sourceDocumentId: finding.sourceDocumentId,
+      sourcePageId: finding.sourcePageId,
+      parserVersion: finding.parserVersion ?? fallbackDeterministicParserVersion
+    });
+    insertedCount += await insertCodexParserFeedbackItem(client, reviewId, feedback);
   }
 
   const total = await client.query<{ count: number }>(
@@ -1669,6 +1876,31 @@ async function collectCompletedRunMetrics(
                 SELECT 1
                 FROM jsonb_array_elements_text(latest_proposal.safety_report_json->'blockReasons') AS block_reason(value)
                 WHERE block_reason.value <> 'Only low-risk Codex decisions can auto-promote candidates.'
+              )
+            ), false)
+            OR COALESCE((
+              latest_proposal.applied_decision = 'needs_more_context'
+              AND latest_proposal.checked_citations IS TRUE
+              AND (
+                (
+                  latest_proposal.status = 'blocked'
+                  AND latest_proposal.requested_decision IN ('approved', 'edited')
+                  AND jsonb_typeof(latest_proposal.safety_report_json->'blockReasons') = 'array'
+                  AND jsonb_array_length(latest_proposal.safety_report_json->'blockReasons') > 0
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements_text(latest_proposal.safety_report_json->'blockReasons') AS block_reason(value)
+                    WHERE block_reason.value <> 'Only low-risk Codex decisions can auto-promote candidates.'
+                      AND block_reason.value <> 'Safety-sensitive notes and topo images are not auto-promoted by Codex.'
+                      AND block_reason.value !~ '^[A-Za-z_ ]+ promotion requires [A-Za-z_ ]+\\.$'
+                      AND block_reason.value !~ '^[A-Za-z_ ]+ is required for promotion\\.$'
+                  )
+                )
+                OR (
+                  latest_proposal.status = 'applied'
+                  AND latest_proposal.requested_decision = 'needs_more_context'
+                  AND c.entity_type IN ('access_note', 'hazard_note', 'topo_image')
+                )
               )
             ), false)
           ) AS codex_trusted,
@@ -2267,12 +2499,19 @@ async function advanceAutonomousCampaign(
       return { campaignId, action: "passed" };
     }
     const started = await startCampaignIteration(client, campaignId);
+    const summary = queuedIterationSummary(started);
     await updateAutonomousCheckpoint(client, campaignId, {
       action: "recovered_missing_iteration",
       nextActionSeconds,
-      state: { iterationId: started.iterationId, iterationNumber: started.iterationNumber, activeDocumentId: started.activeDocumentId }
+      state: {
+        iterationId: started.iterationId,
+        iterationNumber: started.iterationNumber,
+        activeDocumentId: started.activeDocumentId,
+        summary
+      },
+      clearStateKeys: ["parserPatchGate"]
     });
-    return { campaignId, action: "recovered_missing_iteration", nextActionSeconds };
+    return { campaignId, action: "recovered_missing_iteration", summary, nextActionSeconds };
   }
 
   if (activeIterationStatuses.includes(iterationRow.status)) {
@@ -2328,6 +2567,7 @@ async function advanceAutonomousCampaign(
       return { campaignId, action: "quota_exhausted", error: quotaError };
     }
     const started = await startCampaignIteration(client, campaignId);
+    const summary = queuedIterationSummary(started);
     await updateAutonomousCheckpoint(client, campaignId, {
       action: "queued_next_document",
       nextActionSeconds,
@@ -2336,20 +2576,15 @@ async function advanceAutonomousCampaign(
         previousIterationStatus: iterationRow.status,
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
-        activeDocumentId: started.activeDocumentId
-      }
+        activeDocumentId: started.activeDocumentId,
+        summary
+      },
+      clearStateKeys: ["parserPatchGate"]
     });
     return {
       campaignId,
       action: "queued_next_document",
-      summary: {
-        iterationId: started.iterationId,
-        iterationNumber: started.iterationNumber,
-        activeDocumentId: started.activeDocumentId,
-        documentCount: started.documentCount,
-        queuedRuns: started.queuedRuns,
-        reusedActiveRuns: started.reusedActiveRuns
-      },
+      summary,
       nextActionSeconds
     };
   }
@@ -2392,6 +2627,7 @@ async function advanceAutonomousCampaign(
     }
 
     const started = await startCampaignIteration(client, campaignId);
+    const summary = { ...queuedIterationSummary(started), parserPatchGate: gate };
     await updateAutonomousCheckpoint(client, campaignId, {
       action: "queued_next_iteration_after_parser_patch",
       nextActionSeconds,
@@ -2401,26 +2637,40 @@ async function advanceAutonomousCampaign(
         parserPatchGate: gate,
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
-        activeDocumentId: started.activeDocumentId
+        activeDocumentId: started.activeDocumentId,
+        summary
       }
     });
     return {
       campaignId,
       action: "queued_next_iteration_after_parser_patch",
-      summary: {
-        iterationId: started.iterationId,
-        iterationNumber: started.iterationNumber,
-        activeDocumentId: started.activeDocumentId,
-        documentCount: started.documentCount,
-        queuedRuns: started.queuedRuns,
-        reusedActiveRuns: started.reusedActiveRuns,
-        parserPatchGate: gate
-      },
+      summary,
       nextActionSeconds
     };
   }
 
   if (["failed", "blocked"].includes(iterationRow.status)) {
+    const reevaluatedSummary = await evaluateCurrentIteration(client, campaignId);
+    const reevaluatedStatus = String(reevaluatedSummary.iterationStatus ?? iterationRow.status);
+    if (!["failed", "blocked"].includes(reevaluatedStatus)) {
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: `reevaluated_${reevaluatedStatus}`,
+        nextActionSeconds,
+        state: {
+          previousIterationId: iterationRow.id,
+          previousIterationStatus: iterationRow.status,
+          summary: reevaluatedSummary
+        },
+        clearStateKeys: ["parserPatchGate"]
+      });
+      return {
+        campaignId,
+        action: `reevaluated_${reevaluatedStatus}`,
+        summary: reevaluatedSummary,
+        nextActionSeconds
+      };
+    }
+
     const autoAccepted = campaignRow.autoAcceptFindings
       ? await autoAcceptEligibleCampaignEvidence(client, campaignId)
       : undefined;
@@ -2451,6 +2701,7 @@ async function advanceAutonomousCampaign(
     }
 
     const started = await startCampaignIteration(client, campaignId);
+    const summary = queuedIterationSummary(started);
     await updateAutonomousCheckpoint(client, campaignId, {
       action: "queued_next_iteration",
       nextActionSeconds,
@@ -2460,20 +2711,15 @@ async function advanceAutonomousCampaign(
         iterationId: started.iterationId,
         iterationNumber: started.iterationNumber,
         activeDocumentId: started.activeDocumentId,
-        autoAccepted
-      }
+        autoAccepted,
+        summary
+      },
+      clearStateKeys: ["parserPatchGate"]
     });
     const result: AutonomousCampaignAdvanceResult = {
       campaignId,
       action: "queued_next_iteration",
-      summary: {
-        iterationId: started.iterationId,
-        iterationNumber: started.iterationNumber,
-        activeDocumentId: started.activeDocumentId,
-        documentCount: started.documentCount,
-        queuedRuns: started.queuedRuns,
-        reusedActiveRuns: started.reusedActiveRuns
-      },
+      summary,
       nextActionSeconds
     };
     if (autoAccepted) {

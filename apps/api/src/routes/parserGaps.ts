@@ -227,6 +227,17 @@ function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: str
   return null;
 }
 
+function entityTypeForFeedback(row: FeedbackEvidenceRow): string | null {
+  if (row.component !== "route_parser") {
+    return null;
+  }
+  const text = `${row.problem} ${row.suggestedRule} ${row.evidenceText ?? ""}`;
+  if (/\b(route|rendered table row|route table|cotação|cotacao|prote[cç][oõ]es|n[ºo._ ]*da[ _]*via|grade)\b/i.test(text)) {
+    return "sport_route";
+  }
+  return null;
+}
+
 export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
   if (row.sourceKind === "runtime_review_finding") {
     const component = componentForFinding(row);
@@ -262,6 +273,7 @@ export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
 
   const normalizedProblem = normalizeGapText(row.problem);
   const normalizedRule = normalizeGapText(row.suggestedRule);
+  const entityType = entityTypeForFeedback(row);
   return {
     sourceKind: row.sourceKind,
     sourceId: row.sourceId,
@@ -274,6 +286,7 @@ export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
     summary: `${row.problem}: ${row.suggestedRule}`.slice(0, 240),
     humanStatus: row.humanStatus,
     severity: row.severity,
+    entityType,
     evidenceText: row.evidenceText,
     problem: row.problem,
     suggestedRule: row.suggestedRule,
@@ -449,7 +462,22 @@ async function upsertEvidence(client: Queryable, evidence: ParserGapEvidence): P
         suggested_rule = EXCLUDED.suggested_rule,
         current_value_json = EXCLUDED.current_value_json,
         suggested_value_json = EXCLUDED.suggested_value_json,
-        updated_at = EXCLUDED.updated_at
+        updated_at = CASE
+          WHEN parser_gap_evidence.cluster_id IS DISTINCT FROM EXCLUDED.cluster_id
+            OR parser_gap_evidence.component IS DISTINCT FROM EXCLUDED.component
+            OR parser_gap_evidence.gap_key IS DISTINCT FROM EXCLUDED.gap_key
+            OR parser_gap_evidence.human_status IS DISTINCT FROM EXCLUDED.human_status
+            OR parser_gap_evidence.severity IS DISTINCT FROM EXCLUDED.severity
+            OR parser_gap_evidence.finding_type IS DISTINCT FROM EXCLUDED.finding_type
+            OR parser_gap_evidence.entity_type IS DISTINCT FROM EXCLUDED.entity_type
+            OR parser_gap_evidence.evidence_text IS DISTINCT FROM EXCLUDED.evidence_text
+            OR parser_gap_evidence.problem IS DISTINCT FROM EXCLUDED.problem
+            OR parser_gap_evidence.suggested_rule IS DISTINCT FROM EXCLUDED.suggested_rule
+            OR parser_gap_evidence.current_value_json IS DISTINCT FROM EXCLUDED.current_value_json
+            OR parser_gap_evidence.suggested_value_json IS DISTINCT FROM EXCLUDED.suggested_value_json
+          THEN now()
+          ELSE EXCLUDED.updated_at
+        END
     `,
     [
       clusterId,
@@ -508,7 +536,7 @@ async function refreshClusterStats(client: Queryable): Promise<number> {
   for (const row of stats.rows) {
     const eligibility = evaluateClusterEligibility(row);
     const hasEvidence = row.findingCount + row.feedbackCount > 0;
-    const nextStatus = ["collecting", "eligible"].includes(row.status)
+    const nextStatus = ["collecting", "eligible", "superseded"].includes(row.status)
       ? !hasEvidence ? "superseded" : eligibility.eligible ? "eligible" : "collecting"
       : row.status;
     await client.query(

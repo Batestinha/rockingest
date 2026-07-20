@@ -61,6 +61,24 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["display_name"], "Narnia")
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "5+")
 
+    def test_extracts_ordinal_single_digit_sport_route(self) -> None:
+        candidates = extract_candidates(self.job, self.page("1 Tinta Roaz 5º 3"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["display_name"], "Tinta Roaz")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "5")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["raw"], "5º")
+        self.assertEqual(candidates[0]["raw_payload"]["protection"]["value"], "3 protection points")
+
+    def test_extracts_unknown_named_sport_route_for_review(self) -> None:
+        candidates = extract_candidates(self.job, self.page("2 ? 5º 3"))
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["display_name"], "Unnamed route 2")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "5")
+        self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "2")
+        self.assertEqual(candidates[0]["normalized_payload"]["sourceNameState"], "source_placeholder")
+
     def test_extracts_boulder_from_cs_table_row(self) -> None:
         candidates = extract_candidates(self.job, self.page("SECTOR 1: BIKINI\n1 Sensual Visions CS 6a+ ****"))
         boulders = [candidate for candidate in candidates if candidate["entity_type"] == "boulder_problem"]
@@ -384,6 +402,78 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(by_name["Rei Ubu"]["raw_payload"]["grade"]["value"], "7A")
         self.assertEqual(by_name["Bicho-do-mato"]["raw_payload"]["grade"]["value"], "7A+")
         self.assertEqual(by_name["La Serpent"]["raw_payload"]["grade"]["value"], "7B")
+
+    def test_extracts_rendered_route_table_with_protection_column(self) -> None:
+        artifact = {
+            "tables": [
+                {
+                    "renderedTableKey": "page-0002-rot-0-table-0",
+                    "extractor": "img2table-tesseract-rendered-page",
+                    "extractorVersion": "0.1.0",
+                    "orientationDegrees": 0,
+                    "tableIndex": 0,
+                    "rows": [
+                        {
+                            "rowIndex": 0,
+                            "text": "N Nome Grau Protecções",
+                            "cells": [
+                                {"columnIndex": 0, "text": "N"},
+                                {"columnIndex": 1, "text": "Nome"},
+                                {"columnIndex": 2, "text": "Grau"},
+                                {"columnIndex": 3, "text": "Protecções"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 1,
+                            "text": "11 Solteira na Gruta 6a 7",
+                            "cells": [
+                                {"columnIndex": 0, "text": "11"},
+                                {"columnIndex": 1, "text": "Solteira na Gruta"},
+                                {"columnIndex": 2, "text": "6a"},
+                                {"columnIndex": 3, "text": "7"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 2,
+                            "text": "2 ? 5º 3",
+                            "cells": [
+                                {"columnIndex": 0, "text": "2"},
+                                {"columnIndex": 1, "text": "?"},
+                                {"columnIndex": 2, "text": "5º"},
+                                {"columnIndex": 3, "text": "3"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 3,
+                            "text": "1 Tinta Roaz 5º 3",
+                            "cells": [
+                                {"columnIndex": 0, "text": "1"},
+                                {"columnIndex": 1, "text": "Tinta Roaz"},
+                                {"columnIndex": 2, "text": "5º"},
+                                {"columnIndex": 3, "text": "3"},
+                            ],
+                        },
+                        {
+                            "rowIndex": 4,
+                            "text": "Rosa dos Ventos 2ºL 7a 9",
+                            "cells": [
+                                {"columnIndex": 1, "text": "Rosa dos Ventos 2ºL"},
+                                {"columnIndex": 2, "text": "7a"},
+                                {"columnIndex": 3, "text": "9"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        candidates = extract_candidates(self.job, self.page("AMN guide table", artifact=artifact))
+        by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "sport_route"}
+
+        self.assertEqual(by_name["Solteira na Gruta"]["raw_payload"]["grade"]["value"], "6a")
+        self.assertEqual(by_name["Tinta Roaz"]["raw_payload"]["grade"]["value"], "5")
+        self.assertEqual(by_name["Tinta Roaz"]["raw_payload"]["sourceLabel"]["value"], "1")
+        self.assertEqual(by_name["Unnamed route 2"]["raw_payload"]["grade"]["value"], "5")
+        self.assertEqual(by_name["Rosa dos Ventos 2ºL"]["raw_payload"]["grade"]["value"], "7a")
 
     def test_normalizes_source_font_grade_glyphs_from_rendered_tables(self) -> None:
         artifact = {

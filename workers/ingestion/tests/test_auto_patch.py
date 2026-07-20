@@ -12,6 +12,7 @@ from climbing_ingest_worker.auto_patch import (
     PatchRun,
     active_campaign_blocking_cluster_sql,
     active_campaign_eligible_cluster_exists_sql,
+    active_patch_run_suppresses_queue_sql,
     apply_file_replacements,
     build_file_replacement_prompt,
     build_patch_prompt,
@@ -34,6 +35,7 @@ from climbing_ingest_worker.auto_patch import (
     is_requeueable_interrupted_run,
     retryable_patch_synthesis_error,
     risk_level_for_parser_gap,
+    run_command,
     shadow_report,
     should_queue_local_merge,
     slug,
@@ -115,6 +117,17 @@ class AutoPatchFixtureTest(unittest.TestCase):
             ["git", "config", "--global", "--add", "safe.directory", "/app"],
         )
 
+    def test_run_command_reports_timeouts(self) -> None:
+        result = run_command(
+            ["sh", "-c", "sleep 2"],
+            cwd=Path("/"),
+            timeout_seconds=1,
+        )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["exitCode"], -9)
+        self.assertIn("timed out", str(result["stderr"]))
+
     def test_git_apply_args_use_recount_for_model_generated_diffs(self) -> None:
         patch = Path("/tmp/generated.diff")
         self.assertEqual(git_apply_check_args(patch), ["git", "apply", "--recount", "--check", "/tmp/generated.diff"])
@@ -154,7 +167,18 @@ class AutoPatchFixtureTest(unittest.TestCase):
         self.assertIn("eligible_cluster.status = 'eligible'", sql)
         self.assertIn("er.cluster_id = eligible_cluster.id", sql)
         self.assertIn("er.status = ANY(%s)", sql)
+        self.assertIn("er.status <> 'verified'", sql)
+        self.assertIn("freshness_evidence.cluster_id = eligible_cluster.id", sql)
         self.assertIn("e.cluster_id = eligible_cluster.id", sql)
+
+    def test_verified_patch_runs_only_suppress_current_evidence(self) -> None:
+        sql = active_patch_run_suppresses_queue_sql("c", "r")
+
+        self.assertIn("r.status = ANY(%s)", sql)
+        self.assertIn("r.status <> 'verified'", sql)
+        self.assertIn("parser_gap_evidence freshness_evidence", sql)
+        self.assertIn("freshness_evidence.cluster_id = c.id", sql)
+        self.assertIn("COALESCE(r.completed_at, r.updated_at, r.created_at)", sql)
 
     def test_changed_files_expands_generated_fixture_files(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -376,6 +400,38 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 "entityType": "sport_route",
                 "displayName": "Cardeal da Tapada",
                 "grade": "6b",
+            },
+        )
+
+    def test_builds_candidate_expectation_from_ordinal_grade_row(self) -> None:
+        expectation = candidate_expectation(
+            {},
+            "sport_route",
+            'Rendered table rows include: "1 Tinta Roaz 5º 3"; "3 Escova Mágica 6a+ 4".',
+        )
+
+        self.assertEqual(
+            expectation,
+            {
+                "entityType": "sport_route",
+                "displayName": "Tinta Roaz",
+                "grade": "5",
+            },
+        )
+
+    def test_builds_candidate_expectation_from_unknown_route_name(self) -> None:
+        expectation = candidate_expectation(
+            {},
+            "sport_route",
+            'Rendered table row 2 reads "2 ? 5º 3".',
+        )
+
+        self.assertEqual(
+            expectation,
+            {
+                "entityType": "sport_route",
+                "displayName": "Unnamed route 2",
+                "grade": "5",
             },
         )
 

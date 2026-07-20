@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -72,17 +73,42 @@ EXISTS (
 )"""
 
 
+def active_patch_run_suppresses_queue_sql(cluster_alias: str, run_alias: str) -> str:
+    return f"""
+(
+  {run_alias}.status = ANY(%s)
+  AND (
+    {run_alias}.status <> 'verified'
+    OR NOT EXISTS (
+      SELECT 1
+      FROM parser_gap_evidence freshness_evidence
+      WHERE freshness_evidence.cluster_id = {cluster_alias}.id
+      GROUP BY freshness_evidence.cluster_id
+      HAVING MAX(GREATEST(freshness_evidence.created_at, freshness_evidence.updated_at))
+        > COALESCE({run_alias}.completed_at, {run_alias}.updated_at, {run_alias}.created_at)
+    )
+  )
+)"""
+
+
 def active_campaign_eligible_cluster_exists_sql(cluster_alias: str) -> str:
     return f"""
 EXISTS (
   SELECT 1
   FROM parser_gap_clusters {cluster_alias}
-  WHERE {cluster_alias}.status = 'eligible'
+  WHERE (
+      {cluster_alias}.status = 'eligible'
+      OR (
+        {cluster_alias}.status = 'superseded'
+        AND {cluster_alias}.eligibility_json->>'eligible' = 'true'
+        AND {active_campaign_blocking_cluster_sql(cluster_alias)}
+      )
+    )
     AND NOT EXISTS (
       SELECT 1
       FROM auto_patch_runs er
       WHERE er.cluster_id = {cluster_alias}.id
-        AND er.status = ANY(%s)
+        AND {active_patch_run_suppresses_queue_sql(cluster_alias, "er")}
     )
     AND {active_campaign_blocking_cluster_sql(cluster_alias)}
 )"""
@@ -365,24 +391,36 @@ def run_command(
     input_text: str | None = None,
 ) -> dict[str, Any]:
     started = time.time()
-    completed = subprocess.run(
+    process = subprocess.Popen(
         args,
         cwd=cwd,
         env={**os.environ, **(env or {})},
         text=True,
-        input=input_text,
-        capture_output=True,
-        timeout=timeout_seconds,
-        check=False,
+        stdin=subprocess.PIPE if input_text is not None else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
     )
+    try:
+        stdout, stderr = process.communicate(input=input_text, timeout=timeout_seconds)
+        exit_code = process.returncode
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = process.communicate()
+        exit_code = -signal.SIGKILL
+        stderr = (stderr or "") + f"\nCommand timed out after {timeout_seconds} seconds."
+
     return {
         "command": args,
         "cwd": str(cwd),
-        "exitCode": completed.returncode,
+        "exitCode": exit_code,
         "durationSeconds": round(time.time() - started, 3),
-        "stdout": completed.stdout[-12000:],
-        "stderr": completed.stderr[-12000:],
-        "ok": completed.returncode == 0,
+        "stdout": (stdout or "")[-12000:],
+        "stderr": (stderr or "")[-12000:],
+        "ok": exit_code == 0,
     }
 
 
@@ -405,6 +443,16 @@ def ensure_git_safe_directory(repo: Path) -> None:
 
 def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> str | None:
     blocks_active_campaign_sql = active_campaign_blocking_cluster_sql("c")
+    queueable_cluster_sql = f"""
+    (
+      c.status = 'eligible'
+      OR (
+        c.status = 'superseded'
+        AND c.eligibility_json->>'eligible' = 'true'
+        AND {blocks_active_campaign_sql}
+      )
+    )
+    """
     with connect(config.database_url) as conn:
         with conn.transaction():
             rows = conn.execute(
@@ -418,12 +466,12 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                   c.severity,
                   {blocks_active_campaign_sql} AS blocks_active_campaign
                 FROM parser_gap_clusters c
-                WHERE c.status = 'eligible'
+                WHERE {queueable_cluster_sql}
                   AND NOT EXISTS (
                     SELECT 1
                     FROM auto_patch_runs r
                     WHERE r.cluster_id = c.id
-                      AND r.status = ANY(%s)
+                      AND {active_patch_run_suppresses_queue_sql("c", "r")}
                 )
                 ORDER BY
                   {blocks_active_campaign_sql} DESC,
@@ -901,11 +949,29 @@ def field_value(payload: dict[str, Any], key: str) -> Any:
     return value
 
 
-EXAMPLE_GRADE_RE = r"(?:proj\.?s?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?|[1-9]\+?|V\+?|VIII|VII|VI|IV)"
+EXAMPLE_GRADE_RE = r"(?:proj\.?s?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?|[1-9][º°]\+?|[1-9]\+?|V\+?|VIII|VII|VI|IV)"
 
 
 def quoted_segments(value: str) -> list[str]:
     return [match.strip() for match in re.findall(r"[“\"]([^”\"]+)[”\"]", value) if match.strip()]
+
+
+def normalize_example_grade(value: str) -> str:
+    grade = value.strip().rstrip(".")
+    ordinal_match = re.fullmatch(r"(?P<number>[1-9])[º°](?P<plus>\+?)", grade)
+    if ordinal_match:
+        return f"{ordinal_match.group('number')}{ordinal_match.group('plus')}"
+    return grade
+
+
+def example_placeholder_name(entity_type: str, name: str, label: str | None) -> str:
+    if not label or not re.fullmatch(r"[\s?*∗./$%\"'_-]+", name):
+        return name
+    if entity_type == "boulder_problem":
+        return f"Unnamed boulder {label}"
+    if entity_type == "sport_route":
+        return f"Unnamed route {label}"
+    return name
 
 
 def route_example_expectation(entity_type: str, evidence_text: str | None) -> dict[str, Any]:
@@ -913,17 +979,18 @@ def route_example_expectation(entity_type: str, evidence_text: str | None) -> di
         return {}
     for segment in quoted_segments(evidence_text):
         match = re.search(
-            rf"^\s*(?:\d{{1,3}}[\).:-]?\s+)?(?P<name>.+?)(?:\s+[—–-]\s+|\s+)(?P<grade>{EXAMPLE_GRADE_RE})(?=\s|[.,;:]|$)",
+            rf"^\s*(?:(?P<label>\d{{1,3}})[\).:-]?\s+)?(?P<name>.+?)(?:\s+[—–-]\s+|\s+)(?P<grade>{EXAMPLE_GRADE_RE})(?=\s|[.,;:]|$)",
             segment,
             re.IGNORECASE,
         )
         if not match:
             continue
         name = re.sub(r"\s+CS$", "", match.group("name").strip(" -:;"), flags=re.IGNORECASE)
+        name = example_placeholder_name(entity_type, name, match.groupdict().get("label"))
         if not name:
             continue
         expectation: dict[str, Any] = {"displayName": name[:120]}
-        grade = match.group("grade").strip().rstrip(".")
+        grade = normalize_example_grade(match.group("grade"))
         if grade and not re.fullmatch(r"proj\.?s?", grade, re.IGNORECASE):
             expectation["grade"] = grade
         return expectation
@@ -989,6 +1056,8 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
     elif feedback_expectation.get("grade"):
         expectation["grade"] = feedback_expectation["grade"]
     expectation.update(safety_provenance_expectation(evidence_text))
+    if not any(key in expectation for key in ("displayName", "grade", "normalizedPayloadContains")):
+        return None
     return expectation
 
 

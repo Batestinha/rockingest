@@ -13,7 +13,10 @@ const {
   isAutonomousFindingEligible,
   loadParserPatchRetryDocumentId,
   normalizeAcceptanceCriteria,
+  parserPatchRunEffectiveAtExpression,
   parserPatchRunActiveStatuses,
+  queuedIterationSummary,
+  runtimeFindingParserFeedback,
   summarizeParserPatchGate,
   verifiedNoopParserPatchRunWhereClause
 } = await import("./trainingCampaigns.js");
@@ -196,12 +199,92 @@ test("does not turn promotion-risk-only Codex approvals into parser feedback", (
   assert.equal(feedback, null);
 });
 
+test("does not turn source-checked manual safety reviews into parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "44444444-4444-4444-8444-444444444444",
+    status: "applied",
+    requestedDecision: "needs_more_context",
+    appliedDecision: "needs_more_context",
+    checkedCitations: true,
+    safetyReport: { blockReasons: [] },
+    entityType: "access_note",
+    displayName: "No Sector D, o acesso pode ser feito pela base ou pelo topo",
+    rationale: "Source citation and page text contain the access instruction, but access notes require human review."
+  });
+
+  assert.equal(feedback, null);
+});
+
+test("does not turn source-checked promotion-only blocks into parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "55555555-5555-4555-8555-555555555555",
+    status: "blocked",
+    requestedDecision: "approved",
+    appliedDecision: "needs_more_context",
+    checkedCitations: true,
+    safetyReport: { blockReasons: ["Sector promotion requires cragName."] },
+    entityType: "sector",
+    displayName: "Antigo",
+    rationale: "Page text and citation show the sector name; canonical promotion needs the parent crag."
+  });
+
+  assert.equal(feedback, null);
+});
+
+test("keeps ambiguous needs-more-context route decisions as parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "66666666-6666-4666-8666-666666666666",
+    status: "applied",
+    requestedDecision: "needs_more_context",
+    appliedDecision: "needs_more_context",
+    checkedCitations: true,
+    safetyReport: { blockReasons: [] },
+    entityType: "sport_route",
+    displayName: "Blurry Table Row",
+    rationale: "The row citation is ambiguous and the grade cannot be verified."
+  });
+
+  assert.equal(feedback?.component, "route_parser");
+  assert.match(feedback?.suggestedRule ?? "", /Preserve enough page/);
+});
+
+test("turns route-table runtime context gaps into parser feedback", () => {
+  const feedback = runtimeFindingParserFeedback({
+    findingId: "77777777-7777-4777-8777-777777777777",
+    findingType: "context_gap",
+    severity: "high",
+    entityType: null,
+    evidenceText: "Rendered table row 1: \"11 Solteira na Gruta 6a 7\".",
+    reason: "The source row is visible but no deterministic candidate was emitted."
+  });
+
+  assert.equal(feedback?.component, "route_parser");
+  assert.equal(feedback?.severity, "high");
+  assert.match(feedback?.problem ?? "", /source-visible route-table evidence/);
+  assert.match(feedback?.evidenceText ?? "", /77777777-7777-4777-8777-777777777777/);
+});
+
+test("does not turn safety-sensitive runtime findings into parser feedback", () => {
+  const feedback = runtimeFindingParserFeedback({
+    findingId: "88888888-8888-4888-8888-888888888888",
+    findingType: "context_gap",
+    severity: "high",
+    entityType: "access_note",
+    evidenceText: "Private access restriction was not emitted.",
+    reason: "Access note needs manual review."
+  });
+
+  assert.equal(feedback, null);
+});
+
 test("keeps campaign waiting until parser patch deployment completes", () => {
   assert.ok(parserPatchRunActiveStatuses.includes("patch_required"));
   assert.ok(parserPatchRunActiveStatuses.includes("verified"));
   assert.ok(parserPatchRunActiveStatuses.includes("pr_opened"));
   assert.match(verifiedNoopParserPatchRunWhereClause, /commit_sha IS NULL/);
   assert.match(verifiedNoopParserPatchRunWhereClause, /parser_version_after IS NOT DISTINCT FROM parser_version_before/);
+  assert.match(parserPatchRunEffectiveAtExpression, /completed_at/);
+  assert.match(parserPatchRunEffectiveAtExpression, /updated_at/);
   assert.deepEqual(
     summarizeParserPatchGate({
       feedbackCount: 2,
@@ -295,6 +378,33 @@ test("allows campaign retry when every parser feedback patch run is a verified n
   );
 });
 
+test("keeps campaign waiting when verified no-op runs do not cover every feedback cluster", () => {
+  assert.deepEqual(
+    summarizeParserPatchGate({
+      feedbackCount: 15,
+      clusterCount: 2,
+      patchRunCount: 1,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 1,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null
+    }),
+    {
+      ready: false,
+      feedbackCount: 15,
+      clusterCount: 2,
+      patchRunCount: 1,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 1,
+      failedPatchRunCount: 0,
+      deployedParserVersion: null,
+      reason: "Waiting for parser patch deployment before the campaign can retry."
+    }
+  );
+});
+
 test("keeps campaign waiting when completed patch work still needs deployment", () => {
   assert.deepEqual(
     summarizeParserPatchGate({
@@ -320,6 +430,24 @@ test("keeps campaign waiting when completed patch work still needs deployment", 
       reason: "Waiting for parser patch deployment before the campaign can retry."
     }
   );
+});
+
+test("reports queued retry iterations without stale parser-patch blockers", () => {
+  const summary = queuedIterationSummary({
+    iterationId: "22222222-2222-4222-8222-222222222222",
+    iterationNumber: 11,
+    documentCount: 1,
+    activeDocumentId: "11111111-1111-4111-8111-111111111111",
+    activeRunStatus: "queued",
+    queuedRuns: 1,
+    reusedActiveRuns: 0
+  });
+
+  assert.equal(summary.iterationStatus, "processing");
+  assert.equal(summary.processingDocuments, 1);
+  assert.equal(summary.awaitingParserPatchDocuments, 0);
+  assert.deepEqual(summary.blockers, []);
+  assert.equal(summary.activeRunStatus, "queued");
 });
 
 test("uses the awaiting parser-patch document for the next parser loop", async () => {

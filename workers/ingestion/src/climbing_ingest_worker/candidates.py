@@ -7,8 +7,9 @@ from .db import IngestionJob
 from .parsers import PageArtifact
 
 
-FRENCH_SPORT_GRADE_RE = r"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?\??|[1-9]\+?)"
-FONT_GRADE_RE = r"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?\??|[1-9]\+?|(?:VIII|VII|VI|IV|V)\+?)"
+ORDINAL_SPORT_GRADE_RE = r"[1-9][º°]\+?"
+FRENCH_SPORT_GRADE_RE = rf"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?\??|{ORDINAL_SPORT_GRADE_RE}|[1-9]\+?)"
+FONT_GRADE_RE = rf"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?\??|{ORDINAL_SPORT_GRADE_RE}|[1-9]\+?|(?:VIII|VII|VI|IV|V)\+?)"
 LENGTH_RE = r"(?P<length>\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)\b"
 
 
@@ -172,12 +173,19 @@ def is_obscured_route_name(value: str) -> bool:
     return bool(re.fullmatch(r"[\s?*∗./$%\"'_-]+", value))
 
 
+def is_unknown_route_name_marker(value: str) -> bool:
+    return bool(re.fullmatch(r"\?+", value.strip()))
+
+
 def normalize_route_name_text(value: str) -> str:
     return re.sub(r"(?<=[^\W\d_])(?=\d+(?:º)?L\.?$)", " ", value, flags=re.IGNORECASE)
 
 
 def normalize_grade(raw: str, *, boulder: bool) -> str:
     cleaned = raw.strip().replace(" ", "")
+    ordinal_match = re.fullmatch(r"(?P<number>[1-9])[º°](?P<plus>\+?)", cleaned)
+    if ordinal_match:
+        cleaned = f"{ordinal_match.group('number')}{ordinal_match.group('plus')}"
     return cleaned.upper() if boulder else cleaned.lower()
 
 
@@ -271,6 +279,9 @@ def _normalize_ocr_grade_token(value: str) -> str | None:
     token = re.sub(r"(?i)cs$", "", token).strip(" ,;:()[]{}*")
     if re.fullmatch(r"v{2}", token, re.IGNORECASE):
         return "V"
+    ordinal_match = re.fullmatch(r"(?P<number>[1-9])[º°](?P<plus>\+?)", token)
+    if ordinal_match:
+        return f"{ordinal_match.group('number')}{ordinal_match.group('plus')}"
     percent_match = re.fullmatch(r"(?P<number>[1-9])%", token)
     if percent_match:
         return f"{percent_match.group('number')}b"
@@ -444,7 +455,7 @@ def _groups_from_table_chunk(
         raw_grade_for_source = raw_grade or raw_grade_text.strip()
 
         placeholder_name = _is_placeholder_table_name(name)
-        if placeholder_name and not project_grade:
+        if placeholder_name and not project_grade and not (label and grade and is_unknown_route_name_marker(name)):
             continue
         if not name and project_grade:
             name = "?"
@@ -474,8 +485,12 @@ def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
 
     if len(values) >= 6:
         chunk_specs = [(0, 1, 2), (3, 4, 5)]
+    elif len(values) >= 4 and _normalize_table_label(values[0]) and _grade_from_table_cell(values[2])[0]:
+        chunk_specs = [(0, 1, 2)]
     elif len(values) >= 4:
         chunk_specs = [(None, 0, 1), (None, 2, 3)]
+    elif len(values) >= 3 and _normalize_table_label(values[0]) is None and _grade_from_table_cell(values[1])[0]:
+        chunk_specs = [(None, 0, 1)]
     elif len(values) >= 3:
         chunk_specs = [(0, 1, 2)]
     elif len(values) >= 2:
@@ -498,7 +513,7 @@ def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
             name = "?"
         elif not name:
             continue
-        if _is_placeholder_table_name(name) and not is_project_grade(raw_grade_text):
+        if _is_placeholder_table_name(name) and not is_project_grade(raw_grade_text) and not (label and grade and is_unknown_route_name_marker(name)):
             continue
         if not name and not label:
             continue
@@ -624,8 +639,11 @@ def make_route_candidate(
     raw_name = name
     source_name_state: str | None = None
     name = normalize_route_name_text(name)
-    if entity_type == "boulder_problem" and source_label and is_obscured_route_name(name):
-        name = f"Unnamed boulder {source_label}"
+    if source_label and is_obscured_route_name(name):
+        if entity_type == "boulder_problem":
+            name = f"Unnamed boulder {source_label}"
+        elif entity_type == "sport_route" and is_unknown_route_name_marker(name):
+            name = f"Unnamed route {source_label}"
         source_name_state = "source_placeholder"
     if not name or len(name) > 120 or not has_letters(name):
         return None

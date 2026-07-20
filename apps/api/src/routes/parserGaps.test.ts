@@ -146,6 +146,29 @@ test("allows Codex candidate feedback to become patch-eligible immediately", () 
   );
 });
 
+test("infers route entity type for route-parser deterministic feedback", () => {
+  const now = new Date("2026-07-12T10:00:00Z");
+  const evidence = buildParserGapEvidence({
+    sourceKind: "deterministic_feedback",
+    sourceId: "11111111-1111-4111-8111-111111111111",
+    reviewId: "22222222-2222-4222-8222-222222222222",
+    sourceDocumentId: "33333333-3333-4333-8333-333333333333",
+    sourcePageId: "44444444-4444-4444-8444-444444444444",
+    parserVersion: "worker-heuristic-v1",
+    humanStatus: "useful",
+    severity: "high",
+    component: "route_parser",
+    problem: "Codex runtime review found source-visible route-table evidence that deterministic extraction did not emit as parser candidates.",
+    suggestedRule: "Emit source-grounded route candidates for route-table rows.",
+    evidenceText: "Runtime review finding 77777777-7777-4777-8777-777777777777 (context_gap): Rendered table row 1: \"11 Solteira na Gruta 6a 7\".",
+    createdAt: now,
+    updatedAt: now
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+
+  assert.equal(evidence.component, "route_parser");
+  assert.equal(evidence.entityType, "sport_route");
+});
+
 test("serializes JSONB parameters including scalar strings", () => {
   assert.equal(jsonbParameter(undefined), null);
   assert.equal(jsonbParameter(null), null);

@@ -58,14 +58,19 @@ services:
       dockerfile: workers/ingestion/Dockerfile
     restart: unless-stopped
     cpus: "${WORKER_CPUS:-1.0}"
-    mem_limit: ${WORKER_MEM_LIMIT:-1536m}
-    memswap_limit: ${WORKER_MEMSWAP_LIMIT:-2048m}
+    mem_limit: ${WORKER_MEM_LIMIT:-3072m}
+    memswap_limit: ${WORKER_MEMSWAP_LIMIT:-4096m}
     pids_limit: 128
     environment:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
       API_BASE_URL: http://api:4100
       PYTHONPATH: /app/workers/ingestion/src
+      OMP_NUM_THREADS: ${WORKER_OMP_NUM_THREADS:-1}
+      OPENBLAS_NUM_THREADS: ${WORKER_OPENBLAS_NUM_THREADS:-1}
+      MKL_NUM_THREADS: ${WORKER_MKL_NUM_THREADS:-1}
+      NUMEXPR_NUM_THREADS: ${WORKER_NUMEXPR_NUM_THREADS:-1}
+      MALLOC_ARENA_MAX: ${WORKER_MALLOC_ARENA_MAX:-2}
     volumes:
       - ./storage:/app/storage:z
       - ./workers/ingestion/src:/app/workers/ingestion/src:ro,z
@@ -129,7 +134,7 @@ services:
       CODEX_HOME: /root/.codex
       CODEX_REVIEW_COMMAND: ${CODEX_REVIEW_COMMAND:-codex}
       CODEX_REVIEW_MODEL: ${CODEX_REVIEW_MODEL:-}
-      CODEX_REVIEW_LIMIT: ${CODEX_REVIEW_LIMIT:-1}
+      CODEX_REVIEW_LIMIT: ${CODEX_REVIEW_LIMIT:-5}
       CODEX_REVIEW_TIMEOUT_SECONDS: ${CODEX_REVIEW_TIMEOUT_SECONDS:-900}
       CODEX_REVIEW_POLL_INTERVAL_SECONDS: ${CODEX_REVIEW_POLL_INTERVAL_SECONDS:-20}
     volumes:
