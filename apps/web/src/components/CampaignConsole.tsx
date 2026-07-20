@@ -37,6 +37,7 @@ import {
 const { Text } = Typography;
 const campaignAutoRefreshSeconds = 2;
 const campaignPageSize = 25;
+const terminalCampaignStatuses = new Set(["passed", "failed", "blocked", "cancelled"]);
 
 interface PageState {
   current: number;
@@ -76,32 +77,70 @@ interface LivePageProgress {
   events: TrainingCampaignEvent[];
 }
 
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
 function metricProgress(metric: TrainingCampaignMetric): number {
-  if (["passed", "failed", "blocked"].includes(metric.status)) {
+  if (metric.passed || ["passed", "failed", "blocked"].includes(metric.status)) {
     return 100;
-  }
-  if (metric.status === "awaiting_codex" || metric.status === "awaiting_parser_patch") {
-    return 85;
   }
   if (metric.status === "queued" || metric.status === "pending") {
     return 5;
   }
-  if (metric.pagesTotal > 0) {
-    return Math.min(95, Math.max(15, Math.round((metric.pagesReviewed / metric.pagesTotal) * 100)));
+
+  const pagesTotal = Math.max(0, metric.pagesTotal);
+  const pagesReviewed = Math.min(Math.max(0, metric.pagesReviewed), pagesTotal || metric.pagesReviewed);
+  const parserClaims = parserClaimCount(metric);
+  const codexReviewed = Math.min(metricNumber(metric, "codexReviewedClaimCount"), parserClaims || metricNumber(metric, "codexReviewedClaimCount"));
+  const codexTrusted = Math.min(metricNumber(metric, "codexTrustedClaimCount"), parserClaims || metricNumber(metric, "codexTrustedClaimCount"));
+  const pagePart = pagesTotal > 0 ? (pagesReviewed / pagesTotal) * 45 : 0;
+
+  if (parserClaims <= 0) {
+    const emptyDocumentProgress = pagesTotal > 0 && pagesReviewed >= pagesTotal ? 100 : pagePart;
+    return clampPercent(Math.max(metric.status === "processing" ? 35 : 0, emptyDocumentProgress));
   }
-  return metric.status === "processing" ? 35 : 0;
+
+  const reviewedPart = (codexReviewed / parserClaims) * 35;
+  const trustedPart = (codexTrusted / parserClaims) * 20;
+  const waitingFloor = metric.status === "awaiting_codex" ? 55 : metric.status === "awaiting_parser_patch" ? 85 : 0;
+  return clampPercent(Math.max(waitingFloor, metric.status === "processing" ? 35 : 0, pagePart + reviewedPart + trustedPart));
+}
+
+function currentCampaignMetrics(campaign: TrainingCampaign): TrainingCampaignMetric[] {
+  const metrics = campaign.metrics ?? [];
+  const iterationId = campaign.currentIterationId ?? campaign.iterations?.[0]?.id ?? null;
+  return iterationId ? metrics.filter((metric) => metric.iterationId === iterationId) : metrics;
+}
+
+function campaignDocumentCount(campaign: TrainingCampaign): number {
+  return campaign.documentCount ?? campaign.documents?.length ?? currentCampaignMetrics(campaign).length;
 }
 
 function campaignProgress(campaign: TrainingCampaign): number {
-  const metrics = campaign.metrics ?? [];
-  if (campaign.status === "passed" || campaign.status === "failed" || campaign.status === "cancelled") {
+  const metrics = currentCampaignMetrics(campaign);
+  if (terminalCampaignStatuses.has(campaign.status)) {
     return 100;
   }
   if (metrics.length) {
     return Math.round(metrics.reduce((sum, metric) => sum + metricProgress(metric), 0) / metrics.length);
   }
+  const summary = latestIterationSummary(campaign);
+  const documentCount = recordNumber(summary, "documentCount") || campaignDocumentCount(campaign);
+  if (documentCount > 0) {
+    const score = (
+      recordNumber(summary, "passedDocuments") * 100
+      + (recordNumber(summary, "failedDocuments") + recordNumber(summary, "blockedDocuments")) * 100
+      + recordNumber(summary, "awaitingParserPatchDocuments") * 85
+      + recordNumber(summary, "awaitingCodexDocuments") * 65
+      + recordNumber(summary, "processingDocuments") * 35
+    ) / documentCount;
+    if (Number.isFinite(score) && score > 0) {
+      return clampPercent(score);
+    }
+  }
   if (campaign.currentIterationId) {
-    return 10;
+    return 15;
   }
   return campaign.autoRunEnabled ? 5 : 0;
 }
@@ -141,8 +180,8 @@ function statusColor(status: string): string {
   }
 }
 
-function metricNumber(metric: TrainingCampaignMetric, key: keyof TrainingCampaignMetric): number {
-  const direct = metric[key];
+function metricNumber(metric: TrainingCampaignMetric, key: string): number {
+  const direct = (metric as unknown as Record<string, unknown>)[key];
   if (typeof direct === "number" && Number.isFinite(direct)) {
     return direct;
   }
@@ -154,8 +193,8 @@ function metricNumber(metric: TrainingCampaignMetric, key: keyof TrainingCampaig
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function metricString(metric: TrainingCampaignMetric, key: keyof TrainingCampaignMetric): string | null {
-  const direct = metric[key];
+function metricString(metric: TrainingCampaignMetric, key: string): string | null {
+  const direct = (metric as unknown as Record<string, unknown>)[key];
   if (typeof direct === "string" && direct.trim()) {
     return direct;
   }
@@ -294,7 +333,7 @@ function acceptanceCriteriaItems(campaign: TrainingCampaign): MetricItem[] {
 
 function campaignMetricItems(campaign: TrainingCampaign): MetricItem[] {
   const summary = latestIterationSummary(campaign);
-  const metrics = campaign.metrics ?? [];
+  const metrics = currentCampaignMetrics(campaign);
   const passed = recordNumber(summary, "passedDocuments") || metrics.filter((metric) => metric.status === "passed").length;
   const awaitingCodex = recordNumber(summary, "awaitingCodexDocuments") || metrics.filter((metric) => metric.status === "awaiting_codex").length;
   const awaitingParserPatch = recordNumber(summary, "awaitingParserPatchDocuments") || metrics.filter((metric) => metric.status === "awaiting_parser_patch").length;
@@ -302,13 +341,303 @@ function campaignMetricItems(campaign: TrainingCampaign): MetricItem[] {
     || metrics.filter((metric) => ["blocked", "failed"].includes(metric.status)).length;
 
   return [
-    { label: "Documents", value: campaign.documentCount, tone: "neutral" },
+    { label: "Documents", value: campaignDocumentCount(campaign), tone: "neutral" },
     { label: "Passed", value: passed, tone: passed ? "success" : "neutral" },
     { label: "Awaiting Codex", value: awaitingCodex, tone: awaitingCodex ? "warning" : "neutral" },
     { label: "Awaiting Patch", value: awaitingParserPatch, tone: awaitingParserPatch ? "warning" : "neutral" },
     { label: "Blocked / Failed", value: blocked, tone: blocked ? "danger" : "neutral" },
     { label: "Parser Feedback", value: recordNumber(summary, "codexFeedbackItems"), tone: recordNumber(summary, "codexFeedbackItems") ? "info" : "neutral" }
   ];
+}
+
+function sumMetricNumber(metrics: TrainingCampaignMetric[], key: string): number {
+  return metrics.reduce((sum, metric) => sum + metricNumber(metric, key), 0);
+}
+
+function percentText(numerator: number, denominator: number): string {
+  return denominator > 0 ? `${Math.round((numerator / denominator) * 100)}%` : "0%";
+}
+
+function countRatioText(numerator: number, denominator: number): string {
+  return `${numerator}/${denominator}`;
+}
+
+function criteriaNumber(campaign: TrainingCampaign, key: string, fallback: number): number {
+  const value = campaign.acceptanceCriteria?.[key];
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function metricParserVersions(metrics: TrainingCampaignMetric[], summary: Record<string, unknown>): string {
+  const versions = new Set<string>();
+  const summaryVersions = summary.parserVersions;
+  if (Array.isArray(summaryVersions)) {
+    for (const version of summaryVersions) {
+      if (typeof version === "string" && version.trim()) {
+        versions.add(version);
+      }
+    }
+  }
+  for (const metric of metrics) {
+    const parserVersion = metricString(metric, "parserVersion");
+    if (parserVersion) {
+      versions.add(parserVersion);
+    }
+  }
+  return versions.size ? [...versions].join(", ") : "none";
+}
+
+function metricFinishedSummaryItems(campaign: TrainingCampaign): {
+  metrics: TrainingCampaignMetric[];
+  summary: Record<string, unknown>;
+  pagesTotal: number;
+  pagesReviewed: number;
+  parserClaims: number;
+  codexReviewed: number;
+  codexTrusted: number;
+  unreviewedParserClaims: number;
+  untrustedParserClaims: number;
+  codexApplied: number;
+  codexProposed: number;
+  codexRejected: number;
+  codexNeedsContext: number;
+  codexRefused: number;
+  codexBlocked: number;
+  reviewFailures: number;
+  reviewPassFailures: number;
+  highFindings: number;
+  mediumCriticalFindings: number;
+  unresolvedRuntimeFindings: number;
+  runtimeMustReviewRefs: number;
+  duplicateCandidates: number;
+  routeTableGaps: number;
+  qualityFailures: number;
+  suspectCandidates: number;
+  parserFeedback: number;
+  parserFeedbackInserted: number;
+  blockers: string[];
+  parserVersions: string;
+} {
+  const metrics = currentCampaignMetrics(campaign);
+  const summary = latestIterationSummary(campaign);
+  const blockers = [
+    ...campaignBlockers(campaign),
+    ...metrics.flatMap((metric) => metricBlockers(metric).map((blocker) => `${metric.originalFilename ?? metric.sourceDocumentId}: ${blocker}`))
+  ];
+  return {
+    metrics,
+    summary,
+    pagesTotal: sumMetricNumber(metrics, "pagesTotal"),
+    pagesReviewed: sumMetricNumber(metrics, "pagesReviewed"),
+    parserClaims: metrics.reduce((sum, metric) => sum + parserClaimCount(metric), 0),
+    codexReviewed: sumMetricNumber(metrics, "codexReviewedClaimCount"),
+    codexTrusted: sumMetricNumber(metrics, "codexTrustedClaimCount"),
+    unreviewedParserClaims: sumMetricNumber(metrics, "unreviewedParserClaimCount"),
+    untrustedParserClaims: sumMetricNumber(metrics, "untrustedParserClaimCount"),
+    codexApplied: sumMetricNumber(metrics, "codexAppliedCount"),
+    codexProposed: sumMetricNumber(metrics, "codexProposedCount"),
+    codexRejected: sumMetricNumber(metrics, "codexRejectedCount"),
+    codexNeedsContext: sumMetricNumber(metrics, "codexNeedsContextCount"),
+    codexRefused: sumMetricNumber(metrics, "codexRefusedCount"),
+    codexBlocked: sumMetricNumber(metrics, "codexBlockedCount"),
+    reviewFailures: sumMetricNumber(metrics, "reviewFailures"),
+    reviewPassFailures: sumMetricNumber(metrics, "reviewPassFailures"),
+    highFindings: sumMetricNumber(metrics, "highFindings"),
+    mediumCriticalFindings: sumMetricNumber(metrics, "mediumCriticalFindings"),
+    unresolvedRuntimeFindings: sumMetricNumber(metrics, "unresolvedRuntimeFindingCount"),
+    runtimeMustReviewRefs: sumMetricNumber(metrics, "runtimeMustReviewCandidateCount"),
+    duplicateCandidates: sumMetricNumber(metrics, "duplicateCandidateCount"),
+    routeTableGaps: sumMetricNumber(metrics, "routeTablePagesWithoutRoutes"),
+    qualityFailures: sumMetricNumber(metrics, "qualityFailureCount"),
+    suspectCandidates: sumMetricNumber(metrics, "suspectCandidateCount"),
+    parserFeedback: sumMetricNumber(metrics, "codexFeedbackItems"),
+    parserFeedbackInserted: sumMetricNumber(metrics, "codexFeedbackItemsInserted"),
+    blockers: [...new Set(blockers)],
+    parserVersions: metricParserVersions(metrics, summary)
+  };
+}
+
+function CampaignCompletionSummary(props: { campaign: TrainingCampaign }): JSX.Element | null {
+  if (!terminalCampaignStatuses.has(props.campaign.status)) {
+    return null;
+  }
+
+  const campaign = props.campaign;
+  const totals = metricFinishedSummaryItems(campaign);
+  const latestIteration = campaign.iterations?.[0] ?? null;
+  const documentCount = campaignDocumentCount(campaign);
+  const passedDocuments = recordNumber(totals.summary, "passedDocuments") || totals.metrics.filter((metric) => metric.passed).length;
+  const humanFollowUp = totals.codexNeedsContext + totals.codexRejected + totals.codexRefused + totals.codexBlocked;
+  const hardRuntimeIssues = totals.reviewFailures + totals.highFindings + totals.mediumCriticalFindings
+    + totals.unresolvedRuntimeFindings + totals.runtimeMustReviewRefs;
+  const hardClaimIssues = totals.unreviewedParserClaims + totals.untrustedParserClaims
+    + totals.qualityFailures + totals.suspectCandidates + totals.routeTableGaps;
+  const maxReviewPassFailures = criteriaNumber(campaign, "maxReviewPassFailures", 0);
+  const trustTone = campaign.status === "passed" ? "success" : statusTone(campaign.status);
+
+  return (
+    <WorkbenchSection title="Campaign Summary" description="Final trust gates and human handoff totals.">
+      <Space direction="vertical" size="middle" className="full-width">
+        <StatusSummary
+          title="Final Outcome"
+          status={campaign.status}
+          tone={trustTone}
+          description={campaign.status === "passed"
+            ? "The current iteration satisfied the configured trust gates."
+            : "The campaign stopped before satisfying all configured trust gates."}
+          facts={[
+            { label: "Documents", value: countRatioText(passedDocuments, documentCount) },
+            { label: "Iterations", value: `${latestIteration?.iterationNumber ?? 0}/${campaign.maxIterations}` },
+            { label: "Parser", value: totals.parserVersions },
+            { label: "Completed", value: formatDateTime(latestIteration?.completedAt ?? campaign.lastAutonomousRunAt) }
+          ]}
+        />
+
+        <div className="campaign-summary-grid">
+          <div className="campaign-summary-panel">
+            <Space direction="vertical" size="small" className="full-width">
+              <Text strong>Trust Gates</Text>
+              <MetricStrip
+                items={[
+                  {
+                    label: "Pages Reviewed",
+                    value: countRatioText(totals.pagesReviewed, totals.pagesTotal),
+                    detail: percentText(totals.pagesReviewed, totals.pagesTotal),
+                    tone: totals.pagesTotal > 0 && totals.pagesReviewed >= totals.pagesTotal ? "success" : "danger"
+                  },
+                  {
+                    label: "Hard Runtime Issues",
+                    value: hardRuntimeIssues,
+                    detail: "failures, critical findings, unresolved refs",
+                    tone: hardRuntimeIssues ? "danger" : "success"
+                  },
+                  {
+                    label: "Hard Claim Issues",
+                    value: hardClaimIssues,
+                    detail: "unreviewed, untrusted, quality gaps",
+                    tone: hardClaimIssues ? "danger" : "success"
+                  },
+                  {
+                    label: "Pass Warnings",
+                    value: totals.reviewPassFailures,
+                    detail: `max ${maxReviewPassFailures}`,
+                    tone: totals.reviewPassFailures <= maxReviewPassFailures ? (totals.reviewPassFailures ? "warning" : "success") : "danger"
+                  }
+                ]}
+              />
+              <FactDescriptions
+                columns={{ xs: 1, sm: 2, md: 3 }}
+                facts={[
+                  { label: "Runtime failures", value: totals.reviewFailures },
+                  { label: "High findings", value: totals.highFindings },
+                  { label: "Medium critical", value: totals.mediumCriticalFindings },
+                  { label: "Unresolved findings", value: totals.unresolvedRuntimeFindings },
+                  { label: "Must-review refs", value: totals.runtimeMustReviewRefs },
+                  { label: "Route table gaps", value: totals.routeTableGaps }
+                ]}
+              />
+            </Space>
+          </div>
+
+          <div className="campaign-summary-panel">
+            <Space direction="vertical" size="small" className="full-width">
+              <Text strong>Candidate Handoff</Text>
+              <MetricStrip
+                items={[
+                  {
+                    label: "Parser Claims",
+                    value: totals.parserClaims,
+                    detail: "source-derived candidates",
+                    tone: totals.parserClaims ? "info" : "neutral"
+                  },
+                  {
+                    label: "Codex Reviewed",
+                    value: countRatioText(totals.codexReviewed, totals.parserClaims),
+                    detail: percentText(totals.codexReviewed, totals.parserClaims),
+                    tone: totals.codexReviewed >= totals.parserClaims && totals.parserClaims ? "success" : "warning"
+                  },
+                  {
+                    label: "Codex Trusted",
+                    value: countRatioText(totals.codexTrusted, totals.parserClaims),
+                    detail: percentText(totals.codexTrusted, totals.parserClaims),
+                    tone: totals.codexTrusted >= totals.parserClaims && totals.parserClaims ? "success" : "warning"
+                  },
+                  {
+                    label: "Inserted",
+                    value: totals.codexApplied,
+                    detail: "canonical records",
+                    tone: totals.codexApplied ? "success" : "neutral"
+                  },
+                  {
+                    label: "Human Follow-up",
+                    value: humanFollowUp,
+                    detail: "needs context, rejected, refused, blocked",
+                    tone: humanFollowUp ? "warning" : "success"
+                  },
+                  {
+                    label: "Parser Feedback",
+                    value: totals.parserFeedback,
+                    detail: `${totals.parserFeedbackInserted} queued`,
+                    tone: totals.parserFeedback ? "info" : "success"
+                  }
+                ]}
+              />
+              <FactDescriptions
+                columns={{ xs: 1, sm: 2, md: 3 }}
+                facts={[
+                  { label: "Approved inserts", value: totals.codexApplied },
+                  { label: "Needs context", value: totals.codexNeedsContext },
+                  { label: "Rejected", value: totals.codexRejected },
+                  { label: "Refused", value: totals.codexRefused },
+                  { label: "Blocked", value: totals.codexBlocked },
+                  { label: "Pending proposals", value: totals.codexProposed }
+                ]}
+              />
+            </Space>
+          </div>
+        </div>
+
+        <BlockerList blockers={totals.blockers} emptyText="No final blockers recorded." />
+
+        <List
+          size="small"
+          header="Document Outcomes"
+          dataSource={totals.metrics}
+          locale={{ emptyText: "No document metrics recorded." }}
+          renderItem={(metric) => {
+            const claimCount = parserClaimCount(metric);
+            const reviewed = metricNumber(metric, "codexReviewedClaimCount");
+            const trusted = metricNumber(metric, "codexTrustedClaimCount");
+            return (
+              <List.Item>
+                <Space direction="vertical" size={4} className="full-width">
+                  <Space wrap>
+                    <Text strong>{metric.originalFilename ?? metric.sourceDocumentId}</Text>
+                    <Tag color={statusColor(metric.status)}>{metric.status}</Tag>
+                    {metricString(metric, "parserVersion") ? <Tag>{metricString(metric, "parserVersion")}</Tag> : null}
+                    {metric.passed ? <Tag color="green">trusted</Tag> : null}
+                  </Space>
+                  <FactDescriptions
+                    columns={{ xs: 1, sm: 2, md: 4 }}
+                    facts={[
+                      { label: "Pages", value: countRatioText(metric.pagesReviewed, metric.pagesTotal) },
+                      { label: "Claims reviewed", value: countRatioText(reviewed, claimCount) },
+                      { label: "Claims trusted", value: countRatioText(trusted, claimCount) },
+                      { label: "Inserted", value: metricNumber(metric, "codexAppliedCount") },
+                      { label: "Human follow-up", value: metricNumber(metric, "codexNeedsContextCount") + metricNumber(metric, "codexRejectedCount") + metricNumber(metric, "codexRefusedCount") + metricNumber(metric, "codexBlockedCount") },
+                      { label: "Pass warnings", value: metricNumber(metric, "reviewPassFailures") },
+                      { label: "Quality failures", value: metricNumber(metric, "qualityFailureCount") },
+                      { label: "Suspects", value: metricNumber(metric, "suspectCandidateCount") }
+                    ]}
+                  />
+                </Space>
+              </List.Item>
+            );
+          }}
+        />
+      </Space>
+    </WorkbenchSection>
+  );
 }
 
 function metricDiagnostic(metric: TrainingCampaignMetric): Record<string, unknown> {
@@ -402,13 +731,13 @@ function parserStatusTone(status: LiveParserStatus): WorkbenchTone {
 function reviewStatusLabel(status: LiveReviewStatus): string {
   switch (status) {
     case "processing":
-      return "review running";
+      return "runtime review running";
     case "complete":
-      return "review complete";
+      return "runtime reviewed";
     case "failed":
-      return "review failed";
+      return "runtime review failed";
     default:
-      return "review waiting";
+      return "runtime review waiting";
   }
 }
 
@@ -429,22 +758,31 @@ function livePagePercent(page: LivePageProgress): number {
   if (page.parserStatus === "failed" || page.reviewStatus === "failed") {
     return 100;
   }
-  let percent = page.parserStatus === "waiting" ? 5 : page.parserStatus === "parsing" ? 25 : page.parserStatus === "artifact" ? 45 : 60;
-  if (page.candidateCount > 0) {
-    percent = Math.max(percent, 65);
-  }
+
+  const runtimeReviewed = page.runtimeReviewCount > 0 || page.reviewStatus === "complete";
+  let percent = page.parserStatus === "waiting" ? 0 : page.parserStatus === "parsing" ? 18 : page.parserStatus === "artifact" ? 32 : 45;
   if (page.reviewStatus === "processing") {
-    percent = Math.max(percent, 78);
+    percent = Math.max(percent, 62);
   }
-  if (page.runtimeReviewCount > 0 || page.reviewStatus === "complete") {
-    percent = Math.max(percent, 85);
+  if (runtimeReviewed) {
+    percent = Math.max(percent, 70);
   }
-  if (page.candidateCount > 0 && page.codexReviewedCount >= page.candidateCount) {
+
+  if (page.parserStatus === "complete" && runtimeReviewed && page.candidateCount === 0) {
     percent = 100;
-  } else if (page.codexReviewedCount > 0) {
-    percent = Math.max(percent, 92);
+  } else if (page.candidateCount > 0) {
+    const reviewedRatio = Math.min(1, Math.max(0, page.codexReviewedCount / page.candidateCount));
+    const trustedRatio = Math.min(1, Math.max(0, page.codexTrustedCount / page.candidateCount));
+    if (runtimeReviewed) {
+      percent = Math.max(percent, 70 + Math.round(reviewedRatio * 20) + Math.round(trustedRatio * 10));
+    } else {
+      percent = Math.max(percent, 45 + Math.round(reviewedRatio * 15) + Math.round(trustedRatio * 10));
+    }
+    if (page.parserStatus === "complete" && runtimeReviewed && page.codexTrustedCount >= page.candidateCount) {
+      percent = 100;
+    }
   }
-  return percent;
+  return clampPercent(percent);
 }
 
 function livePageProgressStatus(page: LivePageProgress): "normal" | "active" | "success" | "exception" {
@@ -480,7 +818,7 @@ function livePageActiveRank(page: LivePageProgress): number {
   if (page.pendingReviewCount > 0) {
     return 4;
   }
-  if (page.candidateCount > 0 && page.codexReviewedCount < page.candidateCount) {
+  if (page.candidateCount > 0 && page.codexTrustedCount < page.candidateCount) {
     return 3;
   }
   if (page.feedbackCount > 0 || page.findingCount > 0) {
@@ -503,7 +841,10 @@ function livePagePhaseLabel(page: LivePageProgress): string {
     return "Runtime review pending";
   }
   if (page.candidateCount > 0 && page.codexReviewedCount < page.candidateCount) {
-    return "Codex review pending";
+    return "Codex claim review pending";
+  }
+  if (page.candidateCount > 0 && page.codexTrustedCount < page.candidateCount) {
+    return "Codex trust pending";
   }
   if (page.feedbackCount > 0 || page.findingCount > 0) {
     return "Review findings recorded";
@@ -981,7 +1322,7 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
                       <Space wrap>
                         <Text strong>{campaign.name}</Text>
                         <Tag color={statusColor(campaign.status)}>{campaign.status}</Tag>
-                        <Tag>{campaign.documentCount} docs</Tag>
+                        <Tag>{campaignDocumentCount(campaign)} docs</Tag>
                         {campaignLastAction(campaign) ? <Tag>{campaignLastAction(campaign)}</Tag> : null}
                       </Space>
                       <Progress percent={campaignProgress(campaign)} status={campaignProgressStatus(campaign)} size="small" />
@@ -1019,6 +1360,7 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
               description={campaignStateDescription(selectedCampaign)}
               facts={[
                 { label: "Autonomy", value: selectedCampaign.autoRunEnabled ? "running" : "paused" },
+                { label: "Documents", value: campaignDocumentCount(selectedCampaign) },
                 { label: "Iteration", value: selectedCampaign.iterations?.[0]?.iterationNumber ?? "none" },
                 { label: "Last action", value: campaignLastAction(selectedCampaign) ?? "none" },
                 { label: "Last action at", value: formatDateTime(campaignLastActionAt(selectedCampaign)) },
@@ -1029,6 +1371,7 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
               ]}
             />
             <Progress percent={campaignProgress(selectedCampaign)} status={campaignProgressStatus(selectedCampaign)} />
+            <CampaignCompletionSummary campaign={selectedCampaign} />
 
             <WorkbenchSection
               title="Live Campaign Preview"
@@ -1367,7 +1710,7 @@ export function CampaignConsole(props: { active?: boolean }): JSX.Element {
 
             <List
               header="Documents"
-              dataSource={selectedCampaign.metrics ?? []}
+              dataSource={currentCampaignMetrics(selectedCampaign)}
               locale={{ emptyText: "No metrics recorded yet" }}
               renderItem={(metric) => (
                 <List.Item>

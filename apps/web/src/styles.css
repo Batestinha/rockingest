@@ -549,6 +549,21 @@ body {
   gap: 8px;
 }
 
+.campaign-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(280px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.campaign-summary-panel {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d7dedb;
+  border-radius: 8px;
+  background: #fbfcfc;
+}
+
 .active-page-panel {
   display: grid;
   gap: 8px;
@@ -726,6 +741,7 @@ body {
     .parser-gap-grid,
     .codex-grid,
     .campaign-grid,
+    .campaign-summary-grid,
     .campaign-drawer-grid,
     .attention-grid,
     .review-comparison-grid,

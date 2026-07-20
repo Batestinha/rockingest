@@ -1375,7 +1375,13 @@ async function loadCampaignDetails(client: QueryClient, campaignId: string): Pro
     [campaignId]
   );
 
-  return { ...row, documents: documents.rows, iterations: iterations.rows, metrics: metrics.rows };
+  return {
+    ...row,
+    documentCount: documents.rows.length,
+    documents: documents.rows,
+    iterations: iterations.rows,
+    metrics: metrics.rows
+  };
 }
 
 async function loadCampaignActivity(
