@@ -42,11 +42,26 @@ def _nonnegative_int_from_mapping(mapping: Any, key: str) -> int:
     return int(value) if isinstance(value, int | float) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def _runtime_review_checked_every_candidate(checklist: Any) -> bool:
+    if not isinstance(checklist, dict):
+        return False
+    return any(
+        checklist.get(key) is True
+        for key in (
+            "checkedEveryCandidate",
+            "checkedDeterministicCandidates",
+            "deterministicCandidatesReviewed",
+        )
+    )
+
+
 def _runtime_review_summary_payload(result: dict[str, Any], pass_recommendation: str) -> dict[str, Any]:
     summary = dict(result.get("summary") if isinstance(result.get("summary"), dict) else {})
     candidate_audit = result.get("candidateAudit") if isinstance(result.get("candidateAudit"), dict) else {}
-    checklist = result.get("checklist") if isinstance(result.get("checklist"), dict) else {}
+    checklist = dict(result.get("checklist") if isinstance(result.get("checklist"), dict) else {})
     must_review_candidate_ids = result.get("mustReviewCandidateIds") if isinstance(result.get("mustReviewCandidateIds"), list) else []
+    if _runtime_review_checked_every_candidate(checklist):
+        checklist.setdefault("checkedEveryCandidate", True)
     summary["passRecommendation"] = pass_recommendation
     summary["candidateAudit"] = candidate_audit
     summary["mustReviewCandidateIds"] = [value for value in must_review_candidate_ids if isinstance(value, str)]
@@ -585,7 +600,7 @@ class Database:
             or bool(must_review_candidate_ids)
             or _nonnegative_int_from_mapping(candidate_audit, "suspectCandidateCount") > 0
             or _nonnegative_int_from_mapping(candidate_audit, "rejectedCandidateCount") > 0
-            or checklist.get("checkedEveryCandidate") is not True
+            or not _runtime_review_checked_every_candidate(checklist)
         )
         status = "pending" if review_requires_operator else "reviewed"
 

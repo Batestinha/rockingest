@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from climbing_ingest_worker.db import _runtime_review_checked_every_candidate
 from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_MODEL,
     CODEX_REVIEW_PROMPT_VERSION,
@@ -18,6 +19,13 @@ from climbing_ingest_worker.codex_review import (
 
 
 class CodexRuntimeReviewTest(unittest.TestCase):
+    def test_runtime_review_status_accepts_candidate_checklist_aliases(self) -> None:
+        self.assertTrue(_runtime_review_checked_every_candidate({"checkedEveryCandidate": True}))
+        self.assertTrue(_runtime_review_checked_every_candidate({"checkedDeterministicCandidates": True}))
+        self.assertTrue(_runtime_review_checked_every_candidate({"deterministicCandidatesReviewed": True}))
+        self.assertFalse(_runtime_review_checked_every_candidate({"checkedDeterministicCandidates": False}))
+        self.assertFalse(_runtime_review_checked_every_candidate({}))
+
     def test_page_selector_requires_current_parser_version_review(self) -> None:
         class FakeResult:
             def fetchall(self) -> list[dict[str, object]]:
