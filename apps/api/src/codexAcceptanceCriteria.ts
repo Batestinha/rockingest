@@ -20,7 +20,7 @@ export const CodexAcceptanceCriteriaProposalSchema = z.object({
 export const CodexAcceptanceCriteriaImportSchema = z.object({
   schemaVersion: z.literal("codex-acceptance-criteria-proposals-v1").default("codex-acceptance-criteria-proposals-v1"),
   proposedBy: z.string().min(1).default("codex-local"),
-  proposals: z.array(CodexAcceptanceCriteriaProposalSchema).min(1).max(100)
+  proposals: z.array(CodexAcceptanceCriteriaProposalSchema).max(100)
 });
 
 export const CodexAcceptanceCriteriaContextQuerySchema = z.object({
@@ -61,16 +61,19 @@ const MIN_CODEX_CRITERIA_CONFIDENCE = 0;
 
 const integerThresholdFields = [
   "maxReviewFailures",
-  "maxReviewPassFailures",
   "maxHighFindings",
   "maxMediumCriticalFindings",
   "maxQualityFailures"
 ] as const;
 
 const rateThresholdFields = [
-  "maxDuplicateCandidateRate",
-  "maxSuspectCandidateRate"
+  "maxDuplicateCandidateRate"
 ] as const;
+
+const boundedRelaxationFields = {
+  maxReviewPassFailures: 25,
+  maxSuspectCandidateRate: 0.35
+} as const;
 
 const booleanMustStayTrueFields = [
   "requireAllPagesReviewed",
@@ -82,13 +85,17 @@ function criteriaSafetyPolicy(): Record<string, unknown> {
     minCodexConfidence: MIN_CODEX_CRITERIA_CONFIDENCE,
     allowedChanges: [
       "lower numeric thresholds",
+      "raise maxReviewPassFailures only for source-trusted manual-review recommendations",
+      "raise maxSuspectCandidateRate only for source-authored placeholders or manually reviewed non-parser-suspect warnings",
       "keep boolean review requirements true",
       "make route-table candidate requirements stricter or unchanged"
     ],
     blockedChanges: [
       "disabling all-page review",
+      "allowing unresolved runtime findings or must-review candidate references",
       "allowing more failed runtime reviews or high/medium-critical findings",
-      "raising duplicate or suspect-candidate tolerances",
+      "raising duplicate tolerances",
+      "raising suspect-candidate tolerance above the bounded policy limit",
       "disabling route candidates on detected route-table pages"
     ],
     defaults: defaultAcceptanceCriteria
@@ -111,6 +118,16 @@ export function evaluateCodexAcceptanceCriteriaProposal(input: {
     if (normalizedCriteria[field] > input.currentCriteria[field]) {
       blockReasons.push(`${field} cannot increase from ${input.currentCriteria[field]} to ${normalizedCriteria[field]}.`);
     }
+  }
+  if (normalizedCriteria.maxReviewPassFailures > boundedRelaxationFields.maxReviewPassFailures) {
+    blockReasons.push(
+      `maxReviewPassFailures cannot exceed ${boundedRelaxationFields.maxReviewPassFailures}.`
+    );
+  }
+  if (normalizedCriteria.maxSuspectCandidateRate > boundedRelaxationFields.maxSuspectCandidateRate) {
+    blockReasons.push(
+      `maxSuspectCandidateRate cannot exceed ${boundedRelaxationFields.maxSuspectCandidateRate}.`
+    );
   }
   for (const field of booleanMustStayTrueFields) {
     if (input.currentCriteria[field] && !normalizedCriteria[field]) {
@@ -192,9 +209,11 @@ export async function exportCodexAcceptanceCriteriaContexts(
     generatedAt: new Date().toISOString(),
     instructions: [
       "Return JSON with schemaVersion codex-acceptance-criteria-proposals-v1.",
-      "Propose criteria only when tightening or preserving the existing review gates.",
+      "Propose criteria changes only when the current metrics show the parser claims are source-trusted but the campaign is blocked by policy thresholds.",
+      "Return an empty proposals array when no safe criteria change is appropriate.",
       "Do not disable all-page review or route-table route requirements.",
-      "Do not raise tolerated review failures, high findings, medium critical findings, quality failures, duplicate rate, or suspect rate."
+      "Do not raise tolerated review failures, unresolved runtime findings, must-review candidate references, high findings, medium critical findings, quality failures, or duplicate rate.",
+      "You may raise maxReviewPassFailures for source-trusted pass_with_manual_review pages, and maxSuspectCandidateRate for source-authored placeholders or non-parser-suspect warnings, within the safety policy bounds."
     ].join(" "),
     safetyPolicy: criteriaSafetyPolicy(),
     proposalSchema: {

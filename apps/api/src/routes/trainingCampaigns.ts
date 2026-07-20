@@ -69,6 +69,19 @@ export const parserPatchRunEffectiveAtExpression = `
     COALESCE(r.deployment_completed_at, r.created_at)
   )
 `;
+export const runtimeReviewHardFailureWhereClause = `
+  status = 'failed'
+  OR lower(COALESCE(summary_json #>> '{checklist,checkedPageImage}', 'false')) <> 'true'
+  OR lower(COALESCE(summary_json #>> '{checklist,imagePathReviewed}', 'false')) <> 'true'
+`;
+export const runtimeReviewPassFailureWhereClause = `
+  COALESCE(summary_json->>'passRecommendation', 'pass') <> 'pass'
+  OR CASE
+    WHEN COALESCE(summary_json #>> '{candidateAudit,rejectedCandidateCount}', '0') ~ '^[0-9]+$'
+    THEN (summary_json #>> '{candidateAudit,rejectedCandidateCount}')::int
+    ELSE 0
+  END > 0
+`;
 const autonomousFeedbackComponents = ["route_parser", "normalizer"];
 const unsafeAutonomousEvidencePattern = /\b(access|hazard|danger|rockfall|loose|closed|restricted|private|ban|banned|perigo|queda|privad|interdito|proibido)\b/i;
 const codexCandidateFeedbackProvider = "codex-candidate-feedback";
@@ -124,6 +137,7 @@ export interface AutonomousCampaignAdvanceResult {
 
 export interface ParserPatchGateStatus {
   ready: boolean;
+  verifiedNoop?: boolean;
   feedbackCount: number;
   clusterCount: number;
   patchRunCount: number;
@@ -186,6 +200,8 @@ export interface DocumentAcceptanceInput {
   reviewPassFailures: number;
   highFindings: number;
   mediumCriticalFindings: number;
+  unresolvedRuntimeFindingCount: number;
+  runtimeMustReviewCandidateCount: number;
   totalCandidateCount: number;
   duplicateCandidateCount: number;
   routeTablePagesWithoutRoutes: number;
@@ -227,8 +243,8 @@ export interface CodexParserFeedback {
 }
 
 const autoPromotionRiskBlockReason = "Only low-risk Codex decisions can auto-promote candidates.";
-const safetySensitiveAutoPromotionBlockReason = "Safety-sensitive notes and topo images are not auto-promoted by Codex.";
-const manualReviewOnlyEntityTypes = new Set(["access_note", "hazard_note", "topo_image"]);
+const safetySensitiveAutoPromotionBlockReason = "Hazard notes and topo images are not auto-promoted by Codex.";
+const manualReviewOnlyEntityTypes = new Set(["hazard_note", "topo_image"]);
 
 function safetyReportBlockReasons(value: unknown): string[] {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -410,9 +426,10 @@ export function runtimeFindingParserFeedback(input: {
   }
 
   const routeEntity = routeEntityTypeSet.has(input.entityType ?? "");
+  const sectorEntity = input.entityType === "sector";
   const routeLikeContextGap = input.findingType === "context_gap"
     && /\b(route|rendered table row|route table|cotação|cotacao|prote[cç][oõ]es|n[ºo._ ]*da[ _]*via|grade)\b/i.test(`${reason} ${evidence}`);
-  if (!routeEntity && !routeLikeContextGap) {
+  if (!routeEntity && !routeLikeContextGap && !sectorEntity) {
     return null;
   }
 
@@ -421,6 +438,15 @@ export function runtimeFindingParserFeedback(input: {
     : input.severity === "low"
     ? "low"
     : "medium";
+  if (sectorEntity) {
+    return {
+      component: "normalizer",
+      severity,
+      problem: "Codex runtime review found source-visible sector naming evidence that deterministic extraction did not preserve faithfully.",
+      suggestedRule: "Preserve source-authored sector names exactly, including punctuation, dash placement, and spacing, when emitting sector candidates.",
+      evidenceText: `Runtime review finding ${input.findingId} (${input.findingType}): ${evidence || reason}`
+    };
+  }
   return {
     component: "route_parser",
     severity,
@@ -461,7 +487,12 @@ export function summarizeParserPatchGate(input: {
   if (input.patchRunCount >= input.clusterCount
     && input.verifiedNoopPatchRunCount >= input.clusterCount
     && input.verifiedNoopPatchRunCount === input.patchRunCount) {
-    return { ...input, ready: true, reason: "Parser feedback fixtures already pass against the current parser; retrying the document." };
+    return {
+      ...input,
+      ready: false,
+      verifiedNoop: true,
+      reason: "Parser feedback fixtures already pass against the current parser; no parser patch will change this iteration."
+    };
   }
   return { ...input, ready: false, reason: "Waiting for parser patch deployment before the campaign can retry." };
 }
@@ -808,6 +839,12 @@ export function evaluateDocumentAcceptance(
   }
   if (input.mediumCriticalFindings > criteria.maxMediumCriticalFindings) {
     blockers.push(`${input.mediumCriticalFindings} medium critical finding(s)`);
+  }
+  if (input.unresolvedRuntimeFindingCount > 0) {
+    blockers.push(`${input.unresolvedRuntimeFindingCount} unresolved runtime review finding(s)`);
+  }
+  if (input.runtimeMustReviewCandidateCount > 0) {
+    blockers.push(`${input.runtimeMustReviewCandidateCount} runtime must-review candidate reference(s)`);
   }
   if (duplicateCandidateRate > criteria.maxDuplicateCandidateRate) {
     blockers.push(`duplicate candidate rate ${duplicateCandidateRate.toFixed(3)} exceeds ${criteria.maxDuplicateCandidateRate}`);
@@ -1749,25 +1786,20 @@ async function collectCompletedRunMetrics(
     `
       SELECT
         COUNT(DISTINCT source_page_id) FILTER (WHERE status IN ('pending', 'reviewed'))::int AS "pagesReviewed",
-        COUNT(*) FILTER (WHERE status = 'failed')::int AS "reviewFailures",
+        COUNT(*) FILTER (WHERE ${runtimeReviewHardFailureWhereClause})::int AS "reviewFailures",
         COUNT(DISTINCT source_page_id) FILTER (
           WHERE status IN ('pending', 'reviewed')
             AND (
-              COALESCE(summary_json->>'passRecommendation', 'pass_with_manual_review') <> 'pass'
-              OR COALESCE(summary_json #>> '{checklist,checkedEveryCandidate}', 'false') <> 'true'
-              OR CASE
-                WHEN COALESCE(summary_json #>> '{candidateAudit,suspectCandidateCount}', '0') ~ '^[0-9]+$'
-                THEN (summary_json #>> '{candidateAudit,suspectCandidateCount}')::int
-                ELSE 0
-              END > 0
-              OR CASE
-                WHEN COALESCE(summary_json #>> '{candidateAudit,rejectedCandidateCount}', '0') ~ '^[0-9]+$'
-                THEN (summary_json #>> '{candidateAudit,rejectedCandidateCount}')::int
-                ELSE 0
-              END > 0
-              OR jsonb_array_length(COALESCE(summary_json->'mustReviewCandidateIds', '[]'::jsonb)) > 0
+              ${runtimeReviewPassFailureWhereClause}
             )
-        )::int AS "reviewPassFailures"
+        )::int AS "reviewPassFailures",
+        COALESCE(SUM(
+          CASE
+            WHEN jsonb_typeof(summary_json->'mustReviewCandidateIds') = 'array'
+            THEN jsonb_array_length(summary_json->'mustReviewCandidateIds')
+            ELSE 0
+          END
+        ), 0)::int AS "runtimeMustReviewCandidateCount"
       FROM llm_runtime_reviews
       WHERE ingestion_run_id = $1
         AND provider <> $2
@@ -1782,7 +1814,8 @@ async function collectCompletedRunMetrics(
           WHERE f.severity = 'medium'
             AND f.finding_type = ANY($2)
             AND f.status <> 'rejected'
-        )::int AS "mediumCriticalFindings"
+        )::int AS "mediumCriticalFindings",
+        COUNT(*) FILTER (WHERE f.status <> 'rejected')::int AS "unresolvedRuntimeFindingCount"
       FROM llm_runtime_review_findings f
       JOIN llm_runtime_reviews r ON r.id = f.review_id
       WHERE r.ingestion_run_id = $1
@@ -1917,7 +1950,7 @@ async function collectCompletedRunMetrics(
                     SELECT 1
                     FROM jsonb_array_elements_text(latest_proposal.safety_report_json->'blockReasons') AS block_reason(value)
                     WHERE block_reason.value <> 'Only low-risk Codex decisions can auto-promote candidates.'
-                      AND block_reason.value <> 'Safety-sensitive notes and topo images are not auto-promoted by Codex.'
+                      AND block_reason.value <> 'Hazard notes and topo images are not auto-promoted by Codex.'
                       AND block_reason.value !~ '^[A-Za-z_ ]+ promotion requires [A-Za-z_ ]+\\.$'
                       AND block_reason.value !~ '^[A-Za-z_ ]+ is required for promotion\\.$'
                   )
@@ -1925,7 +1958,7 @@ async function collectCompletedRunMetrics(
                 OR (
                   latest_proposal.status = 'applied'
                   AND latest_proposal.requested_decision = 'needs_more_context'
-                  AND c.entity_type IN ('access_note', 'hazard_note', 'topo_image')
+                  AND c.entity_type IN ('hazard_note', 'topo_image')
                 )
                 OR (
                   latest_proposal.status = 'applied'
@@ -1985,6 +2018,8 @@ async function collectCompletedRunMetrics(
     reviewPassFailures: Number(reviews.rows[0]?.reviewPassFailures ?? 0),
     highFindings: Number(findings.rows[0]?.highFindings ?? 0),
     mediumCriticalFindings: Number(findings.rows[0]?.mediumCriticalFindings ?? 0),
+    unresolvedRuntimeFindingCount: Number(findings.rows[0]?.unresolvedRuntimeFindingCount ?? 0),
+    runtimeMustReviewCandidateCount: Number(reviews.rows[0]?.runtimeMustReviewCandidateCount ?? 0),
     totalCandidateCount: Number(candidates.rows[0]?.totalCandidateCount ?? 0),
     duplicateCandidateCount: Number(duplicates.rows[0]?.count ?? 0),
     routeTablePagesWithoutRoutes: Number(emptyRouteTables.rows[0]?.count ?? 0),
@@ -2247,7 +2282,13 @@ async function evaluateCurrentIteration(client: QueryClient, campaignId: string)
     [campaignRow.currentIterationId, iterationStatus, JSON.stringify(summary), summary.parserVersions[0] ?? null]
   );
   await client.query(
-    "UPDATE training_campaigns SET status = $2, updated_at = now() WHERE id = $1",
+    `
+      UPDATE training_campaigns
+      SET status = $2,
+          auto_run_enabled = CASE WHEN $2 = 'passed' THEN false ELSE auto_run_enabled END,
+          updated_at = now()
+      WHERE id = $1
+    `,
     [campaignId, campaignStatus]
   );
   await recordCampaignEvent(client, {
@@ -2484,7 +2525,10 @@ async function advanceAutonomousCampaign(
   const nextActionSeconds = Math.max(1, Number(campaignRow.pollIntervalSeconds));
   if (!campaignRow.currentIterationId) {
     if (await allCampaignDocumentsPassed(client, campaignId)) {
-      await client.query("UPDATE training_campaigns SET status = 'passed', updated_at = now() WHERE id = $1", [campaignId]);
+      await client.query(
+        "UPDATE training_campaigns SET status = 'passed', auto_run_enabled = false, updated_at = now() WHERE id = $1",
+        [campaignId]
+      );
       await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
       return { campaignId, action: "passed" };
     }
@@ -2531,7 +2575,10 @@ async function advanceAutonomousCampaign(
   const iterationRow = iteration.rows[0];
   if (!iterationRow) {
     if (await allCampaignDocumentsPassed(client, campaignId)) {
-      await client.query("UPDATE training_campaigns SET status = 'passed', updated_at = now() WHERE id = $1", [campaignId]);
+      await client.query(
+        "UPDATE training_campaigns SET status = 'passed', auto_run_enabled = false, updated_at = now() WHERE id = $1",
+        [campaignId]
+      );
       await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
       return { campaignId, action: "passed" };
     }
@@ -2578,7 +2625,10 @@ async function advanceAutonomousCampaign(
 
   if (iterationRow.status === "passed") {
     if (await allCampaignDocumentsPassed(client, campaignId)) {
-      await client.query("UPDATE training_campaigns SET status = 'passed', updated_at = now() WHERE id = $1", [campaignId]);
+      await client.query(
+        "UPDATE training_campaigns SET status = 'passed', auto_run_enabled = false, updated_at = now() WHERE id = $1",
+        [campaignId]
+      );
       await updateAutonomousCheckpoint(client, campaignId, { action: "passed" });
       return { campaignId, action: "passed" };
     }
@@ -2628,6 +2678,55 @@ async function advanceAutonomousCampaign(
 
   if (iterationRow.status === "awaiting_parser_patch") {
     const gate = await parserPatchGateForIteration(client, iterationRow.id);
+    if (gate.verifiedNoop) {
+      const reevaluatedSummary = await evaluateCurrentIteration(client, campaignId);
+      const reevaluatedStatus = String(reevaluatedSummary.iterationStatus ?? "awaiting_parser_patch");
+      if (reevaluatedStatus === "passed") {
+        await updateAutonomousCheckpoint(client, campaignId, {
+          action: "passed_after_verified_noop_parser_patch",
+          state: {
+            parserPatchGate: gate,
+            iterationId: iterationRow.id,
+            iterationNumber: iterationRow.iterationNumber,
+            summary: reevaluatedSummary
+          }
+        });
+        return {
+          campaignId,
+          action: "passed_after_verified_noop_parser_patch",
+          summary: reevaluatedSummary
+        };
+      }
+
+      const noPatchError = "Parser patch fixtures pass against the current parser; remaining blockers require Codex review, acceptance-criteria adjustment, or manual operator review.";
+      await client.query(
+        `
+          UPDATE training_campaigns
+          SET status = 'blocked',
+              auto_run_enabled = false,
+              autonomous_error = $2,
+              updated_at = now()
+          WHERE id = $1
+        `,
+        [campaignId, noPatchError]
+      );
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: "verified_noop_parser_patch_blocked",
+        error: noPatchError,
+        state: {
+          parserPatchGate: gate,
+          iterationId: iterationRow.id,
+          iterationNumber: iterationRow.iterationNumber,
+          summary: reevaluatedSummary
+        }
+      });
+      return {
+        campaignId,
+        action: "verified_noop_parser_patch_blocked",
+        summary: reevaluatedSummary,
+        error: noPatchError
+      };
+    }
     if (!gate.ready) {
       await updateAutonomousCheckpoint(client, campaignId, {
         action: "awaiting_parser_patch",

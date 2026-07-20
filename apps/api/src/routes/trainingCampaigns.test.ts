@@ -17,6 +17,8 @@ const {
   parserPatchRunActiveStatuses,
   queuedIterationSummary,
   runtimeFindingParserFeedback,
+  runtimeReviewHardFailureWhereClause,
+  runtimeReviewPassFailureWhereClause,
   summarizeParserPatchGate,
   verifiedNoopParserPatchRunWhereClause
 } = await import("./trainingCampaigns.js");
@@ -58,6 +60,8 @@ test("fails closed when review coverage or critical findings are present", () =>
     reviewPassFailures: 1,
     highFindings: 2,
     mediumCriticalFindings: 1,
+    unresolvedRuntimeFindingCount: 2,
+    runtimeMustReviewCandidateCount: 2,
     totalCandidateCount: 20,
     duplicateCandidateCount: 3,
     routeTablePagesWithoutRoutes: 1,
@@ -75,6 +79,8 @@ test("fails closed when review coverage or critical findings are present", () =>
     "1 runtime review pass recommendation/checklist failure(s)",
     "2 high-severity finding(s)",
     "1 medium critical finding(s)",
+    "2 unresolved runtime review finding(s)",
+    "2 runtime must-review candidate reference(s)",
     "duplicate candidate rate 0.150 exceeds 0.05",
     "1 route-table page(s) with no route candidates",
     "2 deterministic quality gate failure(s)",
@@ -82,6 +88,18 @@ test("fails closed when review coverage or critical findings are present", () =>
     "3 parser claim(s) awaiting Codex verification",
     "2 parser claim(s) Codex did not mark trustworthy"
   ]);
+});
+
+test("treats missing runtime page image review as a hard review failure", () => {
+  assert.match(runtimeReviewHardFailureWhereClause, /checkedPageImage/);
+  assert.match(runtimeReviewHardFailureWhereClause, /imagePathReviewed/);
+  assert.match(runtimeReviewHardFailureWhereClause, /status = 'failed'/);
+});
+
+test("counts manual runtime pass recommendations as pass-gate failures", () => {
+  assert.match(runtimeReviewPassFailureWhereClause, /passRecommendation/);
+  assert.match(runtimeReviewPassFailureWhereClause, /<> 'pass'/);
+  assert.match(runtimeReviewPassFailureWhereClause, /rejectedCandidateCount/);
 });
 
 test("passes a clean reviewed document", () => {
@@ -92,6 +110,8 @@ test("passes a clean reviewed document", () => {
     reviewPassFailures: 0,
     highFindings: 0,
     mediumCriticalFindings: 0,
+    unresolvedRuntimeFindingCount: 0,
+    runtimeMustReviewCandidateCount: 0,
     totalCandidateCount: 40,
     duplicateCandidateCount: 1,
     routeTablePagesWithoutRoutes: 0,
@@ -116,6 +136,8 @@ test("waits for Codex before failing documents with unreviewed parser claims", (
     reviewPassFailures: 0,
     highFindings: 0,
     mediumCriticalFindings: 0,
+    unresolvedRuntimeFindingCount: 0,
+    runtimeMustReviewCandidateCount: 0,
     totalCandidateCount: 3,
     duplicateCandidateCount: 0,
     routeTablePagesWithoutRoutes: 0,
@@ -138,6 +160,8 @@ test("fails documents when Codex reviewed parser claims but did not trust them",
     reviewPassFailures: 0,
     highFindings: 0,
     mediumCriticalFindings: 0,
+    unresolvedRuntimeFindingCount: 0,
+    runtimeMustReviewCandidateCount: 0,
     totalCandidateCount: 3,
     duplicateCandidateCount: 0,
     routeTablePagesWithoutRoutes: 0,
@@ -199,7 +223,7 @@ test("does not turn promotion-risk-only Codex approvals into parser feedback", (
   assert.equal(feedback, null);
 });
 
-test("does not turn source-checked manual safety reviews into parser feedback", () => {
+test("does not turn source-checked manual hazard reviews into parser feedback", () => {
   const feedback = codexParserFeedbackForDecision({
     proposalId: "44444444-4444-4444-8444-444444444444",
     status: "applied",
@@ -207,9 +231,9 @@ test("does not turn source-checked manual safety reviews into parser feedback", 
     appliedDecision: "needs_more_context",
     checkedCitations: true,
     safetyReport: { blockReasons: [] },
-    entityType: "access_note",
-    displayName: "No Sector D, o acesso pode ser feito pela base ou pelo topo",
-    rationale: "Source citation and page text contain the access instruction, but access notes require human review."
+    entityType: "hazard_note",
+    displayName: "Não permanecer sob a arriba",
+    rationale: "Source citation and page text contain the hazard warning, but hazard notes require human review."
   });
 
   assert.equal(feedback, null);
@@ -281,14 +305,30 @@ test("turns route-table runtime context gaps into parser feedback", () => {
   assert.match(feedback?.evidenceText ?? "", /77777777-7777-4777-8777-777777777777/);
 });
 
-test("does not turn safety-sensitive runtime findings into parser feedback", () => {
+test("turns sector runtime context gaps into normalizer feedback", () => {
+  const feedback = runtimeFindingParserFeedback({
+    findingId: "77777777-7777-4777-8777-777777777778",
+    findingType: "context_gap",
+    severity: "medium",
+    entityType: "sector",
+    evidenceText: "Rendered page list shows \"C: AMN - Sectores Novos\", but the candidate extracts \"AMN Sectores Novos\".",
+    reason: "The sector name did not preserve the source dash."
+  });
+
+  assert.equal(feedback?.component, "normalizer");
+  assert.equal(feedback?.severity, "medium");
+  assert.match(feedback?.problem ?? "", /sector naming evidence/);
+  assert.match(feedback?.suggestedRule ?? "", /dash placement/);
+});
+
+test("does not turn hazard runtime findings into parser feedback", () => {
   const feedback = runtimeFindingParserFeedback({
     findingId: "88888888-8888-4888-8888-888888888888",
     findingType: "context_gap",
     severity: "high",
-    entityType: "access_note",
-    evidenceText: "Private access restriction was not emitted.",
-    reason: "Access note needs manual review."
+    entityType: "hazard_note",
+    evidenceText: "Rockfall warning was not emitted.",
+    reason: "Hazard note needs manual review."
   });
 
   assert.equal(feedback, null);
@@ -368,7 +408,7 @@ test("keeps campaign waiting when active patch work exists alongside failed atte
   );
 });
 
-test("allows campaign retry when every parser feedback patch run is a verified no-op", () => {
+test("does not retry the same parser when every feedback patch run is a verified no-op", () => {
   assert.deepEqual(
     summarizeParserPatchGate({
       feedbackCount: 26,
@@ -381,7 +421,8 @@ test("allows campaign retry when every parser feedback patch run is a verified n
       deployedParserVersion: null
     }),
     {
-      ready: true,
+      ready: false,
+      verifiedNoop: true,
       feedbackCount: 26,
       clusterCount: 25,
       patchRunCount: 25,
@@ -390,7 +431,7 @@ test("allows campaign retry when every parser feedback patch run is a verified n
       verifiedNoopPatchRunCount: 25,
       failedPatchRunCount: 0,
       deployedParserVersion: null,
-      reason: "Parser feedback fixtures already pass against the current parser; retrying the document."
+      reason: "Parser feedback fixtures already pass against the current parser; no parser patch will change this iteration."
     }
   );
 });

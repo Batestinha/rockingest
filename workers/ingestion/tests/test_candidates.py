@@ -132,6 +132,7 @@ class CandidateExtractionTest(unittest.TestCase):
                 "A: Dente do Leão",
                 "B: Varandas",
                 "C: AMN Sectores Novos",
+                "D: AMN -Sector Antigo",
                 "GPS: (38.4470893, -9.0874187)",
             ]
         )
@@ -141,9 +142,10 @@ class CandidateExtractionTest(unittest.TestCase):
 
         self.assertEqual(sectors["Dente do Leão"]["raw_payload"]["sourceLabel"]["value"], "A")
         self.assertEqual(sectors["Dente do Leão"]["raw_payload"]["cragName"]["value"], "Zona de Sesimbra Nascente")
-        self.assertEqual(sectors["AMN Sectores Novos"]["raw_payload"]["sourceLabel"]["value"], "C")
+        self.assertEqual(sectors["AMN - Sectores Novos"]["raw_payload"]["sourceLabel"]["value"], "C")
+        self.assertEqual(sectors["AMN - Sector Antigo"]["raw_payload"]["sourceLabel"]["value"], "D")
         self.assertEqual(
-            sectors["AMN Sectores Novos"]["normalized_payload"]["cragName"],
+            sectors["AMN - Sectores Novos"]["normalized_payload"]["cragName"],
             "Zona de Sesimbra Nascente",
         )
         self.assertEqual(len(access_notes), 1)

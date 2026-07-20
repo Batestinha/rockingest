@@ -166,6 +166,7 @@ services:
       CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS:-20}
     volumes:
       - ./apps/api/dist:/app/apps/api/dist:ro,z
+      - ./storage:/app/storage:ro,z
       - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json:/root/.codex/auth.json:ro,z
       - ${CODEX_HOST_HOME:-/home/sidecar/.codex}/config.toml:/root/.codex/config.toml:ro,z
     command: ["node", "apps/api/dist/run-codex-candidate-automation.js"]

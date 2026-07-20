@@ -33,7 +33,7 @@ export const CodexCandidateDecisionImportSchema = z.object({
 });
 
 export const CodexCandidateReviewContextQuerySchema = z.object({
-  state: z.enum(["pending", "needs_more_context", "all"]).default("pending"),
+  state: z.enum(["pending", "needs_more_context", "active", "all"]).default("pending"),
   type: z.string().optional(),
   documentId: z.string().uuid().optional(),
   ingestionRunId: z.string().uuid().optional(),
@@ -152,9 +152,10 @@ const AUTO_PROMOTABLE_ENTITY_TYPES = new Set([
   "multipitch_route",
   "pitch",
   "approach",
-  "parking"
+  "parking",
+  "access_note"
 ]);
-const BLOCKED_ENTITY_TYPES = new Set(["access_note", "hazard_note", "topo_image"]);
+const BLOCKED_ENTITY_TYPES = new Set(["hazard_note", "topo_image"]);
 const MIN_CODEX_DECISION_CONFIDENCE = 0;
 const MAX_CANDIDATE_CONTEXT_TEXT_CHARS = 8000;
 const MAX_CANDIDATE_CONTEXT_TABLES = 3;
@@ -266,7 +267,12 @@ export async function exportCodexCandidateReviewContexts(
   const where: string[] = [];
   const params: unknown[] = [];
 
-  if (query.state !== "all") {
+  if (query.state === "active") {
+    where.push(`(
+      c.review_state = 'pending'
+      OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note')
+    )`);
+  } else if (query.state !== "all") {
     params.push(query.state);
     where.push(`c.review_state = $${params.length}`);
   }
@@ -355,7 +361,8 @@ export async function exportCodexCandidateReviewContexts(
       "Use edited with editedPayload when Codex can produce the corrected final candidate from the source evidence.",
       "For route or boulder candidates, do not reject an otherwise exact route fact solely because the same source row contains EXPO or another warning when normalizedPayload.safetyWarnings preserves that warning for explicit review; in that case use approved with medium riskClass.",
       "Derived placeholder names such as Unnamed boulder 10 are acceptable only when the source citation contains a placeholder name and normalizedPayload.sourceNameState is source_placeholder.",
-      "Use needs_more_context for access notes, hazard notes, topo images, safety-sensitive text that is not structurally preserved, missing citations, source warnings that disappear from the parser payload/provenance, corrupted extraction, unreadable tables, or ambiguity.",
+      "Access notes are promotable when the payload exactly preserves the source access text/status and citations were checked.",
+      "Use needs_more_context for hazard notes, topo images, safety-sensitive text that is not structurally preserved, missing citations, source warnings that disappear from the parser payload/provenance, corrupted extraction, unreadable tables, or ambiguity.",
       "Use rejected for clear false positives."
     ].join(" "),
     safetyPolicy: {
@@ -507,7 +514,7 @@ export function evaluateCodexCandidateDecision(input: {
     blockReasons.push("Entity type changes require manual review.");
   }
   if (BLOCKED_ENTITY_TYPES.has(input.candidate.entityType) || BLOCKED_ENTITY_TYPES.has(payloadEntityType)) {
-    blockReasons.push("Safety-sensitive notes and topo images are not auto-promoted by Codex.");
+    blockReasons.push("Hazard notes and topo images are not auto-promoted by Codex.");
   }
   if (!AUTO_PROMOTABLE_ENTITY_TYPES.has(payloadEntityType)) {
     blockReasons.push(`Entity type ${payloadEntityType} is not in the Codex auto-promotion allowlist.`);

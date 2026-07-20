@@ -94,6 +94,27 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["deterministicFeedback"][0]["component"], "runtime_review")
         self.assertIn("parser rule", result["deterministicFeedback"][0]["suggestedRule"])
 
+    def test_normalize_review_result_downgrades_incidental_visual_caption_findings(self) -> None:
+        result = normalize_review_result({
+            "result": {
+                "summary": {},
+                "findings": [
+                    {
+                        "severity": "medium",
+                        "findingType": "context_gap",
+                        "evidenceText": "The cover photo has a vertical caption: Via Astrazen 6b.",
+                    }
+                ],
+                "deterministicFeedback": [],
+                "warnings": [],
+                "passRecommendation": "fail",
+            },
+        })
+
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("Incidental visual caption", result["warnings"][0])
+
     def test_normalize_review_records_requires_page_identity(self) -> None:
         with self.assertRaisesRegex(ValueError, "sourcePageId"):
             normalize_review_records({

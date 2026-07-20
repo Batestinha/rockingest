@@ -1011,6 +1011,17 @@ def previous_sector_parent_heading(lines: list[str], index: int) -> str | None:
     return None
 
 
+def normalize_labeled_sector_name(name: str) -> str:
+    repaired = re.sub(r"\s*-\s*", " - ", name.strip())
+    repaired = re.sub(
+        r"^(?P<prefix>[A-Z]{2,6})\s+(?P<sector>sectores?|setores?)(?=\b)",
+        lambda match: f"{match.group('prefix')} - {match.group('sector')}",
+        repaired,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s{2,}", " ", repaired).strip()
+
+
 def extract_labeled_sector_candidate(
     job: IngestionJob,
     page: PageArtifact,
@@ -1025,7 +1036,7 @@ def extract_labeled_sector_candidate(
     match = re.search(r"^(?P<label>[A-Z])\s*[:.-]\s*(?P<name>.+)$", cleaned)
     if not match:
         return None
-    name = match.group("name").strip(" -:;")
+    name = normalize_labeled_sector_name(match.group("name").strip(" -:;"))
     if not has_letters(name) or len(name) > 90:
         return None
     label = match.group("label")

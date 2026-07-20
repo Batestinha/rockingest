@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { recordCampaignEvent } from "./campaignEvents.js";
 import { pool, closeDb } from "./db.js";
+import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContexts } from "./codexAcceptanceCriteria.js";
 import { applyCodexCandidateDecisionImport, exportCodexCandidateReviewContexts } from "./codexCandidateDecisions.js";
 import { automationPauseReason } from "./automationSafety.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
@@ -14,6 +15,12 @@ interface ActiveCandidateDocument {
   sourceDocumentId: string;
   ingestionRunId: string;
   originalFilename: string;
+}
+
+interface ActiveCriteriaCampaign {
+  campaignId: string;
+  iterationId: string;
+  campaignName: string;
 }
 
 interface CodexCandidateAutomationConfig {
@@ -60,8 +67,16 @@ function loadConfig(): CodexCandidateAutomationConfig {
   };
 }
 
+function codexSandboxMode(): string {
+  return envString("CODEX_CANDIDATE_AUTOMATION_SANDBOX") ?? "danger-full-access";
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function extractJsonObjectText(text: string): string {
@@ -102,9 +117,59 @@ async function activeCandidateDocument(): Promise<ActiveCandidateDocument | null
           FROM candidate_entities candidate
           WHERE candidate.source_document_id = d.id
             AND candidate.ingestion_run_id = m.ingestion_run_id
-            AND candidate.review_state = 'pending'
+            AND (
+              candidate.review_state = 'pending'
+              OR (
+                candidate.review_state = 'needs_more_context'
+                AND candidate.entity_type = 'access_note'
+              )
+            )
         )
       ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.created_at ASC
+      LIMIT 1
+    `
+  );
+  return result.rows[0] ?? null;
+}
+
+async function activeCriteriaCampaign(): Promise<ActiveCriteriaCampaign | null> {
+  const result = await pool.query<ActiveCriteriaCampaign>(
+    `
+      SELECT
+        c.id::text AS "campaignId",
+        i.id::text AS "iterationId",
+        c.name AS "campaignName"
+      FROM training_campaigns c
+      JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
+      JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
+      WHERE c.status = 'running'
+        AND c.auto_run_enabled = true
+        AND i.status IN ('awaiting_codex', 'failed', 'awaiting_parser_patch')
+        AND jsonb_array_length(COALESCE(m.metrics_json->'blockers', '[]'::jsonb)) > 0
+        AND m.pages_total > 0
+        AND m.pages_reviewed >= m.pages_total
+        AND COALESCE((m.metrics_json->>'reviewFailures')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'highFindings')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'mediumCriticalFindings')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'unresolvedRuntimeFindingCount')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'runtimeMustReviewCandidateCount')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'qualityFailureCount')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'routeTablePagesWithoutRoutes')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'unreviewedParserClaimCount')::int, 0) = 0
+        AND COALESCE((m.metrics_json->>'untrustedParserClaimCount')::int, 0) = 0
+        AND NOT EXISTS (
+          SELECT 1
+          FROM candidate_entities candidate
+          WHERE candidate.ingestion_run_id = m.ingestion_run_id
+            AND (
+              candidate.review_state = 'pending'
+              OR (
+                candidate.review_state = 'needs_more_context'
+                AND candidate.entity_type = 'access_note'
+              )
+            )
+        )
+      ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.updated_at ASC
       LIMIT 1
     `
   );
@@ -115,14 +180,33 @@ function buildPrompt(context: unknown): string {
   return [
     "You are Codex running as the local autonomous candidate verifier for a climbing guide ingestion campaign.",
     "The parser is untrusted. Parser confidence values are non-authoritative and must not be used as truth.",
-    "Verify every candidate against source text, citations, rendered table evidence, and page artifact data in the JSON.",
+    "Verify every candidate against source text, citations, rendered table evidence, staged page image paths, and page artifact data in the JSON.",
+    "When sourcePage.codexImagePath is present and sourcePage.imageReadableByCodex is true, inspect that staged page image before deciding whether visual source evidence supports or contradicts OCR text/citations.",
+    "When OCR text/citation text conflicts with the rendered page image, prefer the rendered page image for visual fidelity and mention that evidence in the rationale.",
     "Return only valid JSON matching schemaVersion codex-candidate-decisions-v1.",
     "Use approved only when the candidate payload already exactly matches the source.",
     "Use edited when you can provide the corrected final candidate payload from source evidence.",
+    "For sport_route/boulder/multipitch route rows, approve when sourceLabel, name, grade, and normalizedPayload.protectionCount/rawProtectionText preserve the source protection column; do not edit solely to replace an expanded human-readable protection string such as '7 protection points'.",
     "Use rejected for false positives.",
-    "Use needs_more_context for ambiguous, safety-sensitive, unreadable, or insufficiently cited candidates.",
+    "Access notes can be approved when the payload exactly preserves source access text/status and citations are checked.",
+    "Use needs_more_context for ambiguous, hazard/topo, unreadable, or insufficiently cited candidates.",
     "Set checkedCitations true only when you actually verified citation/source evidence.",
     "Set riskClass low only for straightforward non-safety climbing entities.",
+    "",
+    "Context JSON:",
+    JSON.stringify(context, null, 2)
+  ].join("\n");
+}
+
+function buildCriteriaPrompt(context: unknown): string {
+  return [
+    "You are Codex running as the local autonomous acceptance-criteria reviewer for a climbing guide ingestion campaign.",
+    "The goal is to stop the campaign only when the current document is source-trusted, not merely to pass sooner.",
+    "Review current metrics, blockers, and safety policy in the context JSON.",
+    "Return only valid JSON matching schemaVersion codex-acceptance-criteria-proposals-v1.",
+    "Propose changes only when remaining blockers are policy thresholds for source-trusted pass_with_manual_review pages, source-authored placeholders, or non-parser-suspect warnings.",
+    "Return an empty proposals array when no safe criteria change is appropriate.",
+    "Do not propose changes that allow failed runtime reviews, unresolved runtime findings, must-review candidate references, high findings, medium critical findings, quality failures, duplicate inflation, missing route candidates on route-table pages, or unreviewed pages.",
     "",
     "Context JSON:",
     JSON.stringify(context, null, 2)
@@ -151,11 +235,71 @@ async function recordCandidateAutomationEvent(
   });
 }
 
-async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: string): Promise<string> {
+async function stageCandidateReviewImages<T extends { candidates?: unknown }>(
+  context: T,
+  workspace: string
+): Promise<T> {
+  if (!Array.isArray(context.candidates)) {
+    return context;
+  }
+  const imageDir = path.join(workspace, "rendered-page-images");
+  const stagedBySource = new Map<string, string>();
+  const stagedCandidates = await Promise.all(context.candidates.map(async (candidate, index) => {
+    if (!isRecord(candidate) || !isRecord(candidate.sourcePage)) {
+      return candidate;
+    }
+    const sourcePage = { ...candidate.sourcePage };
+    const imageStoragePath = typeof sourcePage.imageStoragePath === "string"
+      ? sourcePage.imageStoragePath.trim()
+      : "";
+    if (!imageStoragePath) {
+      return { ...candidate, sourcePage };
+    }
+
+    const existingTarget = stagedBySource.get(imageStoragePath);
+    if (existingTarget) {
+      sourcePage.codexImagePath = existingTarget;
+      sourcePage.imageReadableByCodex = true;
+      sourcePage.imageAccessInstructions = "Inspect codexImagePath directly; it is a staged copy of imageStoragePath inside the Codex working directory.";
+      return { ...candidate, sourcePage };
+    }
+
+    try {
+      const imageStat = await stat(imageStoragePath);
+      if (!imageStat.isFile()) {
+        sourcePage.imageReadableByCodex = false;
+        sourcePage.imageAccessError = "imageStoragePath is not a file";
+        return { ...candidate, sourcePage };
+      }
+      await mkdir(imageDir, { recursive: true });
+      const pageNumber = typeof sourcePage.pageNumber === "number" && Number.isFinite(sourcePage.pageNumber)
+        ? sourcePage.pageNumber
+        : index + 1;
+      const suffix = path.extname(imageStoragePath) || ".png";
+      const target = path.join(imageDir, `page-${String(pageNumber).padStart(4, "0")}${suffix}`);
+      await copyFile(imageStoragePath, target);
+      stagedBySource.set(imageStoragePath, target);
+      sourcePage.codexImagePath = target;
+      sourcePage.imageReadableByCodex = true;
+      sourcePage.imageAccessInstructions = "Inspect codexImagePath directly; it is a staged copy of imageStoragePath inside the Codex working directory.";
+    } catch (error) {
+      sourcePage.imageReadableByCodex = false;
+      sourcePage.imageAccessError = error instanceof Error ? error.message : String(error);
+    }
+    return { ...candidate, sourcePage };
+  }));
+  return { ...context, candidates: stagedCandidates };
+}
+
+async function runCodexExec(
+  config: CodexCandidateAutomationConfig,
+  promptInput: string | ((workspace: string) => Promise<string>)
+): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
   const outputPath = path.join(dir, "last-message.txt");
   try {
     await writeFile(outputPath, "", "utf-8");
+    const prompt = typeof promptInput === "string" ? promptInput : await promptInput(dir);
     const command = config.command[0] ?? "codex";
     const commandPrefixArgs = config.command.slice(1);
     const args = [
@@ -164,11 +308,11 @@ async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: stri
       "never",
       "exec",
       "--sandbox",
-      "read-only",
+      codexSandboxMode(),
       "--ephemeral",
       "--skip-git-repo-check",
       "-C",
-      process.cwd(),
+      dir,
       "--output-last-message",
       outputPath
     ];
@@ -178,7 +322,7 @@ async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: stri
     args.push("-");
 
     const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(command, args, { cwd: process.cwd(), stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(command, args, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       let settled = false;
@@ -238,6 +382,45 @@ async function runCodexExec(config: CodexCandidateAutomationConfig, prompt: stri
   }
 }
 
+async function runCriteriaOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
+  const campaign = await activeCriteriaCampaign();
+  if (!campaign) {
+    return { action: "idle" };
+  }
+  const context = await exportCodexAcceptanceCriteriaContexts(pool, {
+    campaignId: campaign.campaignId,
+    limit: 1
+  });
+  await recordCampaignEvent(pool, {
+    campaignId: campaign.campaignId,
+    iterationId: campaign.iterationId,
+    eventType: "codex_acceptance_criteria_context_exported",
+    phase: "codex_review",
+    status: "completed",
+    message: "Exported acceptance-criteria context for Codex review.",
+    payload: { campaignId: campaign.campaignId }
+  });
+
+  const response = await runCodexExec(config, buildCriteriaPrompt(context));
+  const payload = JSON.parse(extractJsonObjectText(response)) as unknown;
+  const result = await applyCodexAcceptanceCriteriaImport(pool, payload);
+  await recordCampaignEvent(pool, {
+    campaignId: campaign.campaignId,
+    iterationId: campaign.iterationId,
+    eventType: "codex_acceptance_criteria_imported",
+    phase: "codex_review",
+    status: "completed",
+    message: "Codex acceptance-criteria proposals imported.",
+    payload: result as unknown as Record<string, unknown>
+  });
+
+  return {
+    action: "reviewed_acceptance_criteria",
+    campaign,
+    result
+  };
+}
+
 async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
   const settings = await loadRuntimeSettings(pool);
   const pauseReason = automationPauseReason(settings);
@@ -247,12 +430,12 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
 
   const document = await activeCandidateDocument();
   if (!document) {
-    return { action: "idle" };
+    return runCriteriaOnce(config);
   }
   const context = await exportCodexCandidateReviewContexts(pool, {
     documentId: document.sourceDocumentId,
     ingestionRunId: document.ingestionRunId,
-    state: "pending",
+    state: "active",
     limit: config.limit
   });
   if (!context.candidates.length) {
@@ -282,7 +465,10 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
   let response = "";
   let result: Awaited<ReturnType<typeof applyCodexCandidateDecisionImport>>;
   try {
-    response = await runCodexExec(config, buildPrompt(context));
+    response = await runCodexExec(config, async (workspace) => {
+      const stagedContext = await stageCandidateReviewImages(context, workspace);
+      return buildPrompt(stagedContext);
+    });
     await recordCandidateAutomationEvent(document, {
       eventType: "codex_review_completed",
       status: "completed",

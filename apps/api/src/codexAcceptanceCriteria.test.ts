@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 process.env.DATABASE_URL ??= "postgres://climbing:climbing@localhost:5432/climbing_guide_ingest";
 
 const {
+  CodexAcceptanceCriteriaImportSchema,
   CodexAcceptanceCriteriaProposalSchema,
   evaluateCodexAcceptanceCriteriaProposal,
   exportCodexAcceptanceCriteriaContexts
@@ -86,6 +87,63 @@ describe("Codex acceptance criteria", () => {
     assert.ok(evaluation.blockReasons.some((reason) => reason.includes("requireAllPagesReviewed")));
     assert.ok(evaluation.blockReasons.some((reason) => reason.includes("maxHighFindings")));
     assert.ok(evaluation.blockReasons.some((reason) => reason.includes("maxDuplicateCandidateRate")));
+  });
+
+  it("allows bounded relaxation of manual-review trust thresholds", () => {
+    const proposal = CodexAcceptanceCriteriaProposalSchema.parse({
+      campaignId,
+      proposedCriteria: {
+        ...defaultAcceptanceCriteria,
+        maxReviewPassFailures: 4,
+        maxSuspectCandidateRate: 0.2
+      },
+      rationale: "Remaining blockers are source-trusted pass_with_manual_review pages and source-authored placeholder rows.",
+      riskClass: "medium",
+      confidence: 0.88
+    });
+
+    const evaluation = evaluateCodexAcceptanceCriteriaProposal({
+      currentCriteria: defaultAcceptanceCriteria,
+      proposal
+    });
+
+    assert.equal(evaluation.allowed, true);
+    assert.deepEqual(evaluation.blockReasons, []);
+    assert.equal(evaluation.normalizedCriteria.maxReviewPassFailures, 4);
+    assert.equal(evaluation.normalizedCriteria.maxSuspectCandidateRate, 0.2);
+  });
+
+  it("blocks acceptance criteria relaxation beyond bounded policy limits", () => {
+    const proposal = CodexAcceptanceCriteriaProposalSchema.parse({
+      campaignId,
+      proposedCriteria: {
+        ...defaultAcceptanceCriteria,
+        maxReviewPassFailures: 30,
+        maxSuspectCandidateRate: 0.5
+      },
+      rationale: "Relax criteria too far.",
+      riskClass: "medium",
+      confidence: 0.88
+    });
+
+    const evaluation = evaluateCodexAcceptanceCriteriaProposal({
+      currentCriteria: defaultAcceptanceCriteria,
+      proposal
+    });
+
+    assert.equal(evaluation.allowed, false);
+    assert.ok(evaluation.blockReasons.some((reason) => reason.includes("maxReviewPassFailures cannot exceed")));
+    assert.ok(evaluation.blockReasons.some((reason) => reason.includes("maxSuspectCandidateRate cannot exceed")));
+  });
+
+  it("accepts an empty proposal list as a no-op review", () => {
+    const parsed = CodexAcceptanceCriteriaImportSchema.parse({
+      schemaVersion: "codex-acceptance-criteria-proposals-v1",
+      proposedBy: "codex-local",
+      proposals: []
+    });
+
+    assert.deepEqual(parsed.proposals, []);
   });
 
   it("exports campaign contexts with proposal schema and safety policy", async () => {

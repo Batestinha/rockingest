@@ -67,7 +67,9 @@ describe("Codex candidate decisions", () => {
     assert.equal(exported.schemaVersion, "codex-candidate-review-contexts-v1");
     assert.equal(exported.decisionSchema.schemaVersion, "codex-candidate-decisions-v1");
     assert.ok(exported.safetyPolicy.autoPromotableEntityTypes.includes("sport_route"));
+    assert.ok(exported.safetyPolicy.autoPromotableEntityTypes.includes("access_note"));
     assert.ok(exported.safetyPolicy.blockedEntityTypes.includes("hazard_note"));
+    assert.equal(exported.safetyPolicy.blockedEntityTypes.includes("access_note"), false);
     assert.equal(exported.candidates.length, 1);
   });
 
@@ -114,7 +116,44 @@ describe("Codex candidate decisions", () => {
     assert.deepEqual(evaluation.blockReasons, []);
   });
 
-  it("downgrades safety-sensitive hazard notes to needs_more_context", () => {
+  it("allows source-checked access note approvals", () => {
+    const sourceText = "No Sector D, o acesso pode ser feito pela base ou pelo topo.";
+    const payload = CandidatePayloadSchema.parse({
+      entityType: "access_note",
+      status: {
+        value: "unknown",
+        citation: { sourceDocumentId, sourcePageId, pageNumber: 3, sourceText, confidence: 0.94 }
+      },
+      note: {
+        value: sourceText,
+        citation: { sourceDocumentId, sourcePageId, pageNumber: 3, sourceText, confidence: 0.94 }
+      }
+    });
+    const decision = CodexCandidateDecisionSchema.parse({
+      candidateId: candidate().id,
+      decision: "approved",
+      rationale: "The access note exactly matches the cited source text.",
+      checkedCitations: true,
+      riskClass: "medium",
+      confidence: 0.94
+    });
+
+    const evaluation = evaluateCodexCandidateDecision({
+      candidate: candidate({
+        entityType: "access_note",
+        rawPayload: payload,
+        sourceCitations: [{ sourceDocumentId, sourcePageId, pageNumber: 3, sourceText }]
+      }),
+      decision,
+      payload
+    });
+
+    assert.equal(evaluation.allowed, true);
+    assert.equal(evaluation.appliedDecision, "approved");
+    assert.deepEqual(evaluation.blockReasons, []);
+  });
+
+  it("downgrades hazard notes to needs_more_context", () => {
     const payload = CandidatePayloadSchema.parse({
       entityType: "hazard_note",
       severity: { value: "high" },
@@ -137,7 +176,7 @@ describe("Codex candidate decisions", () => {
 
     assert.equal(evaluation.allowed, false);
     assert.equal(evaluation.appliedDecision, "needs_more_context");
-    assert.ok(evaluation.blockReasons.some((reason) => reason.includes("Safety-sensitive")));
+    assert.ok(evaluation.blockReasons.some((reason) => reason.includes("Hazard notes")));
   });
 
   it("downgrades approvals when Codex did not check citations", () => {
