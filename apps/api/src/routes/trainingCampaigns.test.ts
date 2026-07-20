@@ -20,6 +20,7 @@ const {
   runtimeReviewHardFailureWhereClause,
   runtimeReviewPassFailureWhereClause,
   summarizeParserPatchGate,
+  shouldAwaitAcceptanceCriteriaReview,
   verifiedNoopParserPatchRunWhereClause
 } = await import("./trainingCampaigns.js");
 const { resolveRuntimeSettings } = await import("../runtimeSettings.js");
@@ -100,6 +101,55 @@ test("counts manual runtime pass recommendations as pass-gate failures", () => {
   assert.match(runtimeReviewPassFailureWhereClause, /passRecommendation/);
   assert.match(runtimeReviewPassFailureWhereClause, /<> 'pass'/);
   assert.match(runtimeReviewPassFailureWhereClause, /rejectedCandidateCount/);
+});
+
+test("waits for acceptance-criteria review before retrying source-trusted pass-threshold failures", () => {
+  assert.equal(shouldAwaitAcceptanceCriteriaReview({
+    pagesTotal: 9,
+    pagesReviewed: 9,
+    reviewFailures: 0,
+    reviewPassFailures: 1,
+    highFindings: 0,
+    mediumCriticalFindings: 0,
+    unresolvedRuntimeFindingCount: 0,
+    runtimeMustReviewCandidateCount: 0,
+    totalCandidateCount: 56,
+    duplicateCandidateCount: 0,
+    routeTablePagesWithoutRoutes: 0,
+    qualityFailureCount: 0,
+    suspectCandidateCount: 0,
+    unreviewedParserClaimCount: 0,
+    untrustedParserClaimCount: 0,
+    blockers: ["1 runtime review pass recommendation/checklist failure(s)"],
+    pendingCandidateCount: 0,
+    criteriaProposalCount: 0
+  }), true);
+});
+
+test("does not wait for acceptance-criteria review with unresolved runtime findings", () => {
+  assert.equal(shouldAwaitAcceptanceCriteriaReview({
+    pagesTotal: 9,
+    pagesReviewed: 9,
+    reviewFailures: 0,
+    reviewPassFailures: 1,
+    highFindings: 0,
+    mediumCriticalFindings: 0,
+    unresolvedRuntimeFindingCount: 1,
+    runtimeMustReviewCandidateCount: 0,
+    totalCandidateCount: 56,
+    duplicateCandidateCount: 0,
+    routeTablePagesWithoutRoutes: 0,
+    qualityFailureCount: 0,
+    suspectCandidateCount: 0,
+    unreviewedParserClaimCount: 0,
+    untrustedParserClaimCount: 0,
+    blockers: [
+      "1 runtime review pass recommendation/checklist failure(s)",
+      "1 unresolved runtime review finding(s)"
+    ],
+    pendingCandidateCount: 0,
+    criteriaProposalCount: 0
+  }), false);
 });
 
 test("passes a clean reviewed document", () => {

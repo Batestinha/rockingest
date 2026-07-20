@@ -877,6 +877,35 @@ export function evaluateDocumentAcceptance(
   };
 }
 
+export function shouldAwaitAcceptanceCriteriaReview(input: DocumentAcceptanceInput & {
+  blockers?: unknown;
+  pendingCandidateCount?: number;
+  criteriaProposalCount?: number;
+}): boolean {
+  const blockers = Array.isArray(input.blockers)
+    ? input.blockers.filter((blocker): blocker is string => typeof blocker === "string" && blocker.trim().length > 0)
+    : [];
+  return (
+    input.pagesTotal > 0
+    && input.pagesReviewed >= input.pagesTotal
+    && input.reviewFailures === 0
+    && input.reviewPassFailures > 0
+    && input.highFindings === 0
+    && input.mediumCriticalFindings === 0
+    && input.unresolvedRuntimeFindingCount === 0
+    && input.runtimeMustReviewCandidateCount === 0
+    && input.duplicateCandidateCount === 0
+    && input.routeTablePagesWithoutRoutes === 0
+    && input.qualityFailureCount === 0
+    && input.unreviewedParserClaimCount === 0
+    && input.untrustedParserClaimCount === 0
+    && Number(input.pendingCandidateCount ?? 0) === 0
+    && Number(input.criteriaProposalCount ?? 0) === 0
+    && blockers.length > 0
+    && blockers.every((blocker) => /runtime review pass recommendation\/checklist failure/.test(blocker))
+  );
+}
+
 async function queueIngestionRun(client: QueryClient, documentId: string, llmProvider: string): Promise<IngestionRunRow> {
   const run = await client.query(
     `
@@ -2501,6 +2530,99 @@ async function iterationCount(client: QueryClient, campaignId: string): Promise<
   return Number(result.rows[0]?.count ?? 0);
 }
 
+async function shouldAwaitAcceptanceCriteriaReviewForIteration(
+  client: QueryClient,
+  campaignId: string,
+  iterationId: string
+): Promise<boolean> {
+  const result = await client.query<{
+    pagesTotal: number;
+    pagesReviewed: number;
+    reviewFailures: number;
+    reviewPassFailures: number;
+    highFindings: number;
+    mediumCriticalFindings: number;
+    unresolvedRuntimeFindingCount: number;
+    runtimeMustReviewCandidateCount: number;
+    totalCandidateCount: number;
+    duplicateCandidateCount: number;
+    routeTablePagesWithoutRoutes: number;
+    qualityFailureCount: number;
+    suspectCandidateCount: number;
+    unreviewedParserClaimCount: number;
+    untrustedParserClaimCount: number;
+    blockers: unknown;
+    pendingCandidateCount: number;
+    criteriaProposalCount: number;
+  }>(
+    `
+      SELECT
+        m.pages_total AS "pagesTotal",
+        m.pages_reviewed AS "pagesReviewed",
+        m.review_failures AS "reviewFailures",
+        COALESCE((m.metrics_json->>'reviewPassFailures')::int, 0) AS "reviewPassFailures",
+        m.high_findings AS "highFindings",
+        m.medium_critical_findings AS "mediumCriticalFindings",
+        COALESCE((m.metrics_json->>'unresolvedRuntimeFindingCount')::int, 0) AS "unresolvedRuntimeFindingCount",
+        COALESCE((m.metrics_json->>'runtimeMustReviewCandidateCount')::int, 0) AS "runtimeMustReviewCandidateCount",
+        m.total_candidate_count AS "totalCandidateCount",
+        m.duplicate_candidate_count AS "duplicateCandidateCount",
+        m.route_table_pages_without_routes AS "routeTablePagesWithoutRoutes",
+        COALESCE((m.metrics_json->>'qualityFailureCount')::int, 0) AS "qualityFailureCount",
+        COALESCE((m.metrics_json->>'suspectCandidateCount')::int, 0) AS "suspectCandidateCount",
+        COALESCE((m.metrics_json->>'unreviewedParserClaimCount')::int, 0) AS "unreviewedParserClaimCount",
+        COALESCE((m.metrics_json->>'untrustedParserClaimCount')::int, 0) AS "untrustedParserClaimCount",
+        COALESCE(m.metrics_json->'blockers', '[]'::jsonb) AS blockers,
+        (
+          SELECT COUNT(*)::int
+          FROM candidate_entities candidate
+          WHERE candidate.ingestion_run_id = m.ingestion_run_id
+            AND (
+              candidate.review_state = 'pending'
+              OR (
+                candidate.review_state = 'needs_more_context'
+                AND candidate.entity_type = 'access_note'
+              )
+            )
+        ) AS "pendingCandidateCount",
+        (
+          SELECT COUNT(*)::int
+          FROM codex_acceptance_criteria_proposals proposal
+          WHERE proposal.campaign_id = m.campaign_id
+            AND proposal.created_at >= m.created_at
+        ) AS "criteriaProposalCount"
+      FROM training_campaign_metrics m
+      WHERE m.campaign_id = $1
+        AND m.iteration_id = $2
+        AND m.status = 'failed'
+      ORDER BY m.updated_at DESC
+      LIMIT 1
+    `,
+    [campaignId, iterationId]
+  );
+  const row = result.rows[0];
+  return row ? shouldAwaitAcceptanceCriteriaReview({
+    pagesTotal: Number(row.pagesTotal ?? 0),
+    pagesReviewed: Number(row.pagesReviewed ?? 0),
+    reviewFailures: Number(row.reviewFailures ?? 0),
+    reviewPassFailures: Number(row.reviewPassFailures ?? 0),
+    highFindings: Number(row.highFindings ?? 0),
+    mediumCriticalFindings: Number(row.mediumCriticalFindings ?? 0),
+    unresolvedRuntimeFindingCount: Number(row.unresolvedRuntimeFindingCount ?? 0),
+    runtimeMustReviewCandidateCount: Number(row.runtimeMustReviewCandidateCount ?? 0),
+    totalCandidateCount: Number(row.totalCandidateCount ?? 0),
+    duplicateCandidateCount: Number(row.duplicateCandidateCount ?? 0),
+    routeTablePagesWithoutRoutes: Number(row.routeTablePagesWithoutRoutes ?? 0),
+    qualityFailureCount: Number(row.qualityFailureCount ?? 0),
+    suspectCandidateCount: Number(row.suspectCandidateCount ?? 0),
+    unreviewedParserClaimCount: Number(row.unreviewedParserClaimCount ?? 0),
+    untrustedParserClaimCount: Number(row.untrustedParserClaimCount ?? 0),
+    blockers: row.blockers,
+    pendingCandidateCount: Number(row.pendingCandidateCount ?? 0),
+    criteriaProposalCount: Number(row.criteriaProposalCount ?? 0)
+  }) : false;
+}
+
 async function advanceAutonomousCampaign(
   client: QueryClient,
   campaignId: string
@@ -2826,6 +2948,29 @@ async function advanceAutonomousCampaign(
     const autoAccepted = campaignRow.autoAcceptFindings
       ? await autoAcceptEligibleCampaignEvidence(client, campaignId)
       : undefined;
+    if (await shouldAwaitAcceptanceCriteriaReviewForIteration(client, campaignId, iterationRow.id)) {
+      await updateAutonomousCheckpoint(client, campaignId, {
+        action: "awaiting_acceptance_criteria",
+        nextActionSeconds,
+        state: {
+          iterationId: iterationRow.id,
+          iterationNumber: iterationRow.iterationNumber,
+          summary: reevaluatedSummary,
+          autoAccepted
+        },
+        clearStateKeys: ["parserPatchGate"]
+      });
+      const result: AutonomousCampaignAdvanceResult = {
+        campaignId,
+        action: "awaiting_acceptance_criteria",
+        summary: reevaluatedSummary,
+        nextActionSeconds
+      };
+      if (autoAccepted) {
+        result.autoAccepted = autoAccepted;
+      }
+      return result;
+    }
     const count = await iterationCount(client, campaignId);
     if (count >= Number(campaignRow.maxIterations)) {
       const quotaError = "Campaign reached maxIterations quota.";
