@@ -436,6 +436,34 @@ test("does not retry the same parser when every feedback patch run is a verified
   );
 });
 
+test("verified no-op parser coverage supersedes earlier failed patch attempts", () => {
+  assert.deepEqual(
+    summarizeParserPatchGate({
+      feedbackCount: 3,
+      clusterCount: 3,
+      patchRunCount: 6,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 3,
+      failedPatchRunCount: 3,
+      deployedParserVersion: null
+    }),
+    {
+      ready: false,
+      verifiedNoop: true,
+      feedbackCount: 3,
+      clusterCount: 3,
+      patchRunCount: 6,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 0,
+      verifiedNoopPatchRunCount: 3,
+      failedPatchRunCount: 3,
+      deployedParserVersion: null,
+      reason: "Parser feedback fixtures already pass against the current parser; no parser patch will change this iteration."
+    }
+  );
+});
+
 test("keeps campaign waiting when verified no-op runs do not cover every feedback cluster", () => {
   assert.deepEqual(
     summarizeParserPatchGate({

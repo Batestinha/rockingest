@@ -481,18 +481,17 @@ export function summarizeParserPatchGate(input: {
   if (input.activePatchRunCount > 0) {
     return { ...input, ready: false, reason: "Waiting for active parser patch work to deploy." };
   }
-  if (input.failedPatchRunCount > 0) {
-    return { ...input, ready: false, reason: "Parser patch work failed and needs intervention before the campaign can retry." };
-  }
   if (input.patchRunCount >= input.clusterCount
-    && input.verifiedNoopPatchRunCount >= input.clusterCount
-    && input.verifiedNoopPatchRunCount === input.patchRunCount) {
+    && input.verifiedNoopPatchRunCount >= input.clusterCount) {
     return {
       ...input,
       ready: false,
       verifiedNoop: true,
       reason: "Parser feedback fixtures already pass against the current parser; no parser patch will change this iteration."
     };
+  }
+  if (input.failedPatchRunCount > 0) {
+    return { ...input, ready: false, reason: "Parser patch work failed and needs intervention before the campaign can retry." };
   }
   return { ...input, ready: false, reason: "Waiting for parser patch deployment before the campaign can retry." };
 }
@@ -1022,11 +1021,28 @@ async function parserPatchGateForIteration(
         ) AS "activePatchRunCount",
         (SELECT COUNT(*)::int FROM patch_runs WHERE deployment_status = 'deployed' AND parser_version_after IS NOT NULL AND parser_version_after IS DISTINCT FROM parser_version_before) AS "deployedPatchRunCount",
         (
-          SELECT COUNT(*)::int
+          SELECT COUNT(DISTINCT cluster_id)::int
           FROM patch_runs
           WHERE ${verifiedNoopParserPatchRunWhereClause}
         ) AS "verifiedNoopPatchRunCount",
-        (SELECT COUNT(*)::int FROM patch_runs WHERE status = 'failed' OR deployment_status = 'failed') AS "failedPatchRunCount",
+        (
+          SELECT COUNT(DISTINCT failed.cluster_id)::int
+          FROM patch_runs failed
+          WHERE (failed.status = 'failed' OR failed.deployment_status = 'failed')
+            AND NOT EXISTS (
+              SELECT 1
+              FROM patch_runs resolved
+              WHERE resolved.cluster_id = failed.cluster_id
+                AND (
+                  ${verifiedNoopParserPatchRunWhereClause.replaceAll("r.", "resolved.")}
+                  OR (
+                    resolved.deployment_status = 'deployed'
+                    AND resolved.parser_version_after IS NOT NULL
+                    AND resolved.parser_version_after IS DISTINCT FROM resolved.parser_version_before
+                  )
+                )
+            )
+        ) AS "failedPatchRunCount",
         (
           SELECT parser_version_after
           FROM patch_runs
