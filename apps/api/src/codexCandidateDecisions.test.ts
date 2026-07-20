@@ -35,6 +35,7 @@ function candidate(input: Partial<CandidateDecisionContext> = {}): CandidateDeci
     sourcePageId,
     entityType: "sport_route",
     rawPayload: routePayload(),
+    normalizedPayload: {},
     sourceCitations: [{ sourceDocumentId, sourcePageId, pageNumber: 1, sourceText: "1 Midnight Arete 6b+" }],
     confidence: 0.82,
     reviewState: "pending",
@@ -202,6 +203,7 @@ describe("Codex candidate decisions", () => {
                   entityType: "not_a_candidate_type",
                   name: { value: "Proj" }
                 },
+                normalizedPayload: {},
                 sourceCitations: [{ sourceDocumentId, sourcePageId, pageNumber: 3, sourceText: "8 Proj. EXPO!" }],
                 confidence: 0.76,
                 reviewState: "pending",
@@ -258,6 +260,168 @@ describe("Codex candidate decisions", () => {
     assert.equal(result.proposalId, proposalId);
     assert.equal(result.promotion, null);
     assert.ok(result.blockReasons.some((reason) => reason.includes("schema validation")));
+    assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
+  });
+
+  it("downgrades source placeholder approvals before schema validation and promotion", async () => {
+    const candidateId = candidate().id;
+    const reviewerId = "55555555-5555-5555-5555-555555555555";
+    const decisionId = "66666666-6666-6666-6666-666666666666";
+    const proposalId = "77777777-7777-7777-7777-777777777777";
+    const calls: Array<{ statement: string; values: unknown[] }> = [];
+    const client = {
+      async query(statement: string, values: unknown[] = []) {
+        calls.push({ statement, values });
+        if (statement.includes("FROM candidate_entities c") && statement.includes("FOR UPDATE OF c")) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: candidateId,
+                sourceDocumentId,
+                sourcePageId,
+                entityType: "sport_route",
+                rawPayload: {
+                  entityType: "sport_route",
+                  name: { raw: "?", value: null, citation: { sourceDocumentId, sourcePageId, pageNumber: 4, sourceText: "2 ? 5º 3" } }
+                },
+                normalizedPayload: {
+                  sourceNameState: "source_placeholder",
+                  displayNameGeneratedFromSourceLabel: true
+                },
+                sourceCitations: [{ sourceDocumentId, sourcePageId, pageNumber: 4, sourceText: "2 ? 5º 3" }],
+                confidence: 0.66,
+                reviewState: "pending",
+                pageWarnings: []
+              }
+            ]
+          };
+        }
+        if (statement.includes("FROM reviewers")) {
+          return { rowCount: 1, rows: [{ id: reviewerId, displayName: "Codex autonomous reviewer", email: null }] };
+        }
+        if (statement.includes("INSERT INTO review_decisions")) {
+          assert.equal(values[2], "needs_more_context");
+          assert.equal(values[3], null);
+          assert.equal(values[4], null);
+          assert.equal(values[5], null);
+          assert.doesNotMatch(String(values[6]), /schema validation/);
+          return { rowCount: 1, rows: [{ id: decisionId }] };
+        }
+        if (statement.includes("UPDATE candidate_entities")) {
+          assert.deepEqual(values, [candidateId, "needs_more_context"]);
+          return { rowCount: 1, rows: [] };
+        }
+        if (statement.includes("INSERT INTO codex_candidate_decision_proposals")) {
+          assert.equal(values[1], "applied");
+          assert.equal(values[2], "approved");
+          assert.equal(values[3], "needs_more_context");
+          assert.equal(values[5], null);
+          assert.equal(String(values[11]), "{\"blockReasons\":[]}");
+          return { rowCount: 1, rows: [{ id: proposalId }] };
+        }
+        throw new Error(`Unexpected query: ${statement}`);
+      }
+    };
+    const decision = CodexCandidateDecisionSchema.parse({
+      candidateId,
+      decision: "approved",
+      rationale: "The source row uses a placeholder name.",
+      checkedCitations: true,
+      riskClass: "low",
+      confidence: 0.9
+    });
+
+    const result = await applyCodexCandidateDecisionInTransaction({
+      client,
+      decision,
+      reviewerName: "Codex autonomous reviewer",
+      recordProposal: true
+    });
+
+    assert.equal(result.status, "applied");
+    assert.equal(result.requestedDecision, "approved");
+    assert.equal(result.appliedDecision, "needs_more_context");
+    assert.deepEqual(result.blockReasons, []);
+    assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
+  });
+
+  it("downgrades sector approvals missing hierarchy context before promotion", async () => {
+    const candidateId = candidate().id;
+    const reviewerId = "55555555-5555-5555-5555-555555555555";
+    const decisionId = "66666666-6666-6666-6666-666666666666";
+    const proposalId = "77777777-7777-7777-7777-777777777777";
+    const calls: Array<{ statement: string; values: unknown[] }> = [];
+    const sourceText = "Sector Antigo";
+    const client = {
+      async query(statement: string, values: unknown[] = []) {
+        calls.push({ statement, values });
+        if (statement.includes("FROM candidate_entities c") && statement.includes("FOR UPDATE OF c")) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: candidateId,
+                sourceDocumentId,
+                sourcePageId,
+                entityType: "sector",
+                rawPayload: {
+                  entityType: "sector",
+                  name: { value: "Antigo", citation: { sourceDocumentId, sourcePageId, pageNumber: 8, sourceText } }
+                },
+                normalizedPayload: {},
+                sourceCitations: [{ sourceDocumentId, sourcePageId, pageNumber: 8, sourceText }],
+                confidence: 0.75,
+                reviewState: "pending",
+                pageWarnings: []
+              }
+            ]
+          };
+        }
+        if (statement.includes("FROM reviewers")) {
+          return { rowCount: 1, rows: [{ id: reviewerId, displayName: "Codex autonomous reviewer", email: null }] };
+        }
+        if (statement.includes("INSERT INTO review_decisions")) {
+          assert.equal(values[2], "needs_more_context");
+          assert.equal(values[3], null);
+          assert.equal(values[4], null);
+          assert.equal(values[5], null);
+          return { rowCount: 1, rows: [{ id: decisionId }] };
+        }
+        if (statement.includes("UPDATE candidate_entities")) {
+          assert.deepEqual(values, [candidateId, "needs_more_context"]);
+          return { rowCount: 1, rows: [] };
+        }
+        if (statement.includes("INSERT INTO codex_candidate_decision_proposals")) {
+          assert.equal(values[1], "applied");
+          assert.equal(values[2], "approved");
+          assert.equal(values[3], "needs_more_context");
+          assert.equal(String(values[11]), "{\"blockReasons\":[]}");
+          return { rowCount: 1, rows: [{ id: proposalId }] };
+        }
+        throw new Error(`Unexpected query: ${statement}`);
+      }
+    };
+    const decision = CodexCandidateDecisionSchema.parse({
+      candidateId,
+      decision: "approved",
+      rationale: "The page citation shows the sector name, but parent hierarchy is not visible.",
+      checkedCitations: true,
+      riskClass: "low",
+      confidence: 0.9
+    });
+
+    const result = await applyCodexCandidateDecisionInTransaction({
+      client,
+      decision,
+      reviewerName: "Codex autonomous reviewer",
+      recordProposal: true
+    });
+
+    assert.equal(result.status, "applied");
+    assert.equal(result.requestedDecision, "approved");
+    assert.equal(result.appliedDecision, "needs_more_context");
+    assert.deepEqual(result.blockReasons, []);
     assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
   });
 });

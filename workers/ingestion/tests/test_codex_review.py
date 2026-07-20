@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_MODEL,
     CODEX_REVIEW_PROMPT_VERSION,
     CODEX_REVIEW_PROVIDER,
     DETERMINISTIC_PARSER_VERSION,
+    _coerce_auto_review_records,
     _load_page_rows,
+    _run_codex_exec,
     normalize_review_records,
     normalize_review_result,
 )
@@ -117,6 +121,64 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         })
 
         self.assertEqual(result["findings"][0]["findingType"], "context_gap")
+
+    def test_run_codex_exec_reports_timeouts(self) -> None:
+        with patch("climbing_ingest_worker.codex_review._codex_command", return_value=["sh", "-c", "sleep 2"]):
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                _run_codex_exec("{}", timeout_seconds=1, cwd=Path("/"))
+
+    def test_coerce_auto_review_records_synthesizes_missing_selected_page(self) -> None:
+        records, stats = _coerce_auto_review_records(
+            [],
+            [
+                {
+                    "ingestionRunId": "run-1",
+                    "sourceDocumentId": "doc-1",
+                    "sourcePageId": "page-9",
+                    "pageNumber": 9,
+                    "deterministicCandidateCount": 0,
+                }
+            ],
+        )
+
+        self.assertEqual(stats["synthesizedReviewCount"], 1)
+        self.assertEqual(records[0]["sourcePageId"], "page-9")
+        result = normalize_review_result(records[0])
+        self.assertEqual(result["passRecommendation"], "fail")
+        self.assertEqual(result["deterministicFeedback"], [])
+        self.assertIn("did not return a review for page 9", result["summary"]["overallAssessment"])
+
+    def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:
+        records, stats = _coerce_auto_review_records(
+            [
+                {
+                    "ingestionRunId": "run-1",
+                    "sourceDocumentId": "doc-1",
+                    "sourcePageId": "other-page",
+                    "summary": {},
+                    "findings": [],
+                    "deterministicFeedback": [],
+                    "warnings": [],
+                }
+            ],
+            [
+                {
+                    "ingestionRunId": "run-1",
+                    "sourceDocumentId": "doc-1",
+                    "sourcePageId": "page-9",
+                    "pageNumber": 9,
+                    "deterministicCandidateCount": 3,
+                }
+            ],
+        )
+
+        self.assertEqual(stats["unexpectedReviewCount"], 1)
+        self.assertEqual(stats["synthesizedReviewCount"], 1)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["sourcePageId"], "page-9")
+        result = normalize_review_result(records[0])
+        self.assertEqual(result["candidateAudit"]["deterministicCandidateCount"], 3)
+        self.assertEqual(result["candidateAudit"]["reviewedCandidateCount"], 0)
 
 
 if __name__ == "__main__":

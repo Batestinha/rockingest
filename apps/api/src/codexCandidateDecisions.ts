@@ -58,6 +58,7 @@ export interface CandidateDecisionContext {
   sourcePageId: string | null;
   entityType: string;
   rawPayload: unknown;
+  normalizedPayload: unknown;
   sourceCitations: unknown[];
   confidence: number | null;
   reviewState: string;
@@ -459,6 +460,31 @@ function errorSummary(error: unknown): string {
   return "Unknown error.";
 }
 
+function isSourcePlaceholderCandidate(candidate: CandidateDecisionContext): boolean {
+  return isRecord(candidate.normalizedPayload)
+    && candidate.normalizedPayload.sourceNameState === "source_placeholder";
+}
+
+function payloadFieldHasValue(payload: unknown, key: string): boolean {
+  if (!isRecord(payload)) {
+    return false;
+  }
+  const field = payload[key];
+  if (!isRecord(field)) {
+    return false;
+  }
+  const value = field.value;
+  return typeof value === "string" ? value.trim().length > 0 : value !== null && value !== undefined;
+}
+
+function isMissingHierarchyContextCandidate(candidate: CandidateDecisionContext, decision: CodexCandidateDecision): boolean {
+  if (candidate.entityType !== "sector" || !["approved", "edited"].includes(decision.decision)) {
+    return false;
+  }
+  const payload = decision.decision === "edited" ? decision.editedPayload : candidate.rawPayload;
+  return isRecord(payload) && (payload.entityType === "sector" || candidate.entityType === "sector") && !payloadFieldHasValue(payload, "cragName");
+}
+
 export function evaluateCodexCandidateDecision(input: {
   candidate: CandidateDecisionContext;
   decision: CodexCandidateDecision;
@@ -509,6 +535,7 @@ async function loadCandidateForDecision(client: QueryClient, candidateId: string
         c.source_page_id AS "sourcePageId",
         c.entity_type AS "entityType",
         c.raw_payload AS "rawPayload",
+        c.normalized_payload AS "normalizedPayload",
         c.source_citations AS "sourceCitations",
         c.confidence::float AS confidence,
         c.review_state AS "reviewState",
@@ -531,6 +558,7 @@ async function loadCandidateForDecision(client: QueryClient, candidateId: string
     sourcePageId: (row.sourcePageId as string | null) ?? null,
     entityType: row.entityType as string,
     rawPayload: row.rawPayload,
+    normalizedPayload: row.normalizedPayload,
     sourceCitations: Array.isArray(row.sourceCitations) ? row.sourceCitations : [],
     confidence: typeof row.confidence === "number" ? row.confidence : null,
     reviewState: typeof row.reviewState === "string" ? row.reviewState : "unknown",
@@ -624,15 +652,26 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
 
   let payload: CandidatePayload | undefined;
   const importBlockReasons: string[] = [];
+  const decisionForEvaluation: CodexCandidateDecision = (
+    (isSourcePlaceholderCandidate(candidate) || isMissingHierarchyContextCandidate(candidate, input.decision))
+    && (input.decision.decision === "approved" || input.decision.decision === "edited")
+  )
+    ? {
+        ...input.decision,
+        decision: "needs_more_context",
+        requiresHuman: true,
+        riskClass: "high"
+      }
+    : input.decision;
   try {
-    payload = input.decision.decision === "edited"
-      ? CandidatePayloadSchema.parse(input.decision.editedPayload)
-      : input.decision.decision === "approved"
+    payload = decisionForEvaluation.decision === "edited"
+      ? CandidatePayloadSchema.parse(decisionForEvaluation.editedPayload)
+      : decisionForEvaluation.decision === "approved"
       ? CandidatePayloadSchema.parse(candidate.rawPayload)
       : undefined;
   } catch (error) {
     importBlockReasons.push(
-      input.decision.decision === "edited"
+      decisionForEvaluation.decision === "edited"
         ? `Codex edited payload failed candidate schema validation: ${errorSummary(error)}`
         : `Candidate payload failed schema validation: ${errorSummary(error)}`
     );
@@ -641,12 +680,12 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     candidate,
     decision: importBlockReasons.length
       ? {
-          ...input.decision,
+          ...decisionForEvaluation,
           decision: "needs_more_context",
           requiresHuman: true,
           riskClass: "high"
         }
-      : input.decision,
+      : decisionForEvaluation,
     ...(payload ? { payload } : {})
   });
   const reviewer = await findOrCreateReviewer(input.client, {

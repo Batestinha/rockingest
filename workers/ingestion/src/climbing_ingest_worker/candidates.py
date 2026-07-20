@@ -384,8 +384,31 @@ def _is_unresolved_grade_glyph(value: str) -> bool:
     return bool(re.fullmatch(r"(?:\$1%?|\$l%?|/1%?|/l%?|A%|Al)", value.strip(), re.IGNORECASE))
 
 
-def _group_source_text(label: str | None, name: str, raw_grade_text: str) -> str:
-    return re.sub(r"\s+", " ", " ".join(part for part in [label or "", name, raw_grade_text] if part)).strip()
+def _group_source_text(label: str | None, name: str, raw_grade_text: str, raw_protection_text: str | None = None) -> str:
+    return re.sub(
+        r"\s+",
+        " ",
+        " ".join(part for part in [label or "", name, raw_grade_text, raw_protection_text or ""] if part),
+    ).strip()
+
+
+def _protection_from_table_cell(value: str) -> tuple[str | None, int | None, str | None]:
+    raw = re.sub(r"\s+", " ", value).strip()
+    if not raw:
+        return None, None, None
+    if re.fullmatch(r"\d{1,2}", raw):
+        count = int(raw)
+        return f"{count} protection points", count, raw
+    if re.fullmatch(r"C", raw, re.IGNORECASE):
+        return raw.upper(), None, raw
+    protection_words_match = re.search(
+        r"\b(?P<protection>\d+\s+bolts?|bolts?|anchor|lower-off|lower off|trad|gear)\b",
+        raw,
+        re.IGNORECASE,
+    )
+    if protection_words_match:
+        return protection_words_match.group("protection"), None, raw
+    return None, None, None
 
 
 def _split_repeated_initial_name(value: str) -> list[str] | None:
@@ -437,6 +460,7 @@ def _groups_from_table_chunk(
     label: str | None,
     name_text: str,
     raw_grade_text: str,
+    raw_protection_text: str | None = None,
 ) -> list[dict[str, Any]]:
     grade_items = _grade_items_from_table_cell(raw_grade_text)
     meaningful_grade_items = [item for item in grade_items if item.get("grade") or item.get("raw")]
@@ -453,6 +477,7 @@ def _groups_from_table_chunk(
         sit_start = bool(grade_item.get("sitStart")) if isinstance(grade_item, dict) else False
         project_grade = raw_grade if is_project_grade(raw_grade) else None
         raw_grade_for_source = raw_grade or raw_grade_text.strip()
+        protection, protection_count, raw_protection = _protection_from_table_cell(raw_protection_text or "")
 
         placeholder_name = _is_placeholder_table_name(name)
         if placeholder_name and not project_grade and not (label and grade and is_unknown_route_name_marker(name)):
@@ -472,7 +497,10 @@ def _groups_from_table_chunk(
                 "name": name,
                 "grade": grade or project_grade,
                 "sitStart": sit_start,
-                "sourceText": _group_source_text(label, name, raw_grade_for_source),
+                "sourceText": _group_source_text(label, name, raw_grade_for_source, raw_protection),
+                "protection": protection,
+                "protectionCount": protection_count,
+                "rawProtectionText": raw_protection,
             }
         )
 
@@ -484,21 +512,21 @@ def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
     groups: list[dict[str, Any]] = []
 
     if len(values) >= 6:
-        chunk_specs = [(0, 1, 2), (3, 4, 5)]
+        chunk_specs = [(0, 1, 2, None), (3, 4, 5, None)]
     elif len(values) >= 4 and _normalize_table_label(values[0]) and _grade_from_table_cell(values[2])[0]:
-        chunk_specs = [(0, 1, 2)]
+        chunk_specs = [(0, 1, 2, 3)]
     elif len(values) >= 4:
-        chunk_specs = [(None, 0, 1), (None, 2, 3)]
+        chunk_specs = [(None, 0, 1, None), (None, 2, 3, None)]
     elif len(values) >= 3 and _normalize_table_label(values[0]) is None and _grade_from_table_cell(values[1])[0]:
-        chunk_specs = [(None, 0, 1)]
+        chunk_specs = [(None, 0, 1, 2)]
     elif len(values) >= 3:
-        chunk_specs = [(0, 1, 2)]
+        chunk_specs = [(0, 1, 2, None)]
     elif len(values) >= 2:
-        chunk_specs = [(None, 0, 1)]
+        chunk_specs = [(None, 0, 1, None)]
     else:
         return groups
 
-    for label_index, name_index, grade_index in chunk_specs:
+    for label_index, name_index, grade_index, protection_index in chunk_specs:
         if name_index >= len(values) or grade_index >= len(values):
             continue
         raw_label = values[label_index] if label_index is not None and label_index < len(values) else ""
@@ -520,7 +548,14 @@ def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
         if not grade and not is_project_grade(raw_grade_text) and not label and not _is_unresolved_grade_glyph(raw_grade_text):
             continue
 
-        split_groups = _groups_from_table_chunk(row, label=label, name_text=name, raw_grade_text=raw_grade_text)
+        raw_protection_text = values[protection_index].strip() if protection_index is not None and protection_index < len(values) else None
+        split_groups = _groups_from_table_chunk(
+            row,
+            label=label,
+            name_text=name,
+            raw_grade_text=raw_grade_text,
+            raw_protection_text=raw_protection_text,
+        )
         if split_groups:
             groups.extend(split_groups)
 
@@ -571,6 +606,8 @@ def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
             if _is_placeholder_table_name(name) and not is_project_grade(grade):
                 index = grade_index + 1
                 continue
+            raw_protection_text = values[grade_index + 1].strip() if grade_index + 1 < len(values) else None
+            protection, protection_count, raw_protection = _protection_from_table_cell(raw_protection_text or "")
             groups.append(
                 {
                     "label": label,
@@ -578,6 +615,9 @@ def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
                     "grade": grade,
                     "sitStart": sit_start,
                     "sourceText": _table_row_text(row),
+                    "protection": protection,
+                    "protectionCount": protection_count,
+                    "rawProtectionText": raw_protection,
                 }
             )
         index = grade_index + 1
@@ -633,6 +673,8 @@ def make_route_candidate(
     length: float | None = None,
     length_raw: str | None = None,
     protection: str | None = None,
+    protection_count: int | None = None,
+    raw_protection_text: str | None = None,
     source_label: str | None = None,
 ) -> dict[str, Any] | None:
     name = name.strip(" -:;")
@@ -653,9 +695,10 @@ def make_route_candidate(
         return None
 
     is_boulder = entity_type == "boulder_problem"
+    name_value = None if source_name_state == "source_placeholder" else name
     payload: dict[str, Any] = {
         "entityType": entity_type,
-        "name": field(job, page, name, source_text, confidence, raw=raw_name if raw_name != name else None),
+        "name": field(job, page, name_value, source_text, confidence, raw=raw_name if raw_name != name or source_name_state else None),
         "gradeSystem": "font_boulder" if is_boulder else "french_sport",
     }
     if grade and not is_project_grade(grade):
@@ -666,8 +709,16 @@ def make_route_candidate(
         payload["sourceLabel"] = field(job, page, source_label, source_text, 0.8)
     if length is not None:
         payload["lengthMeters"] = field(job, page, length, source_text, 0.65, raw=length_raw)
+    parsed_protection, parsed_protection_count, parsed_raw_protection = _protection_from_table_cell(raw_protection_text or protection or "")
+    protection = protection or parsed_protection
+    protection_count = protection_count if protection_count is not None else parsed_protection_count
+    raw_protection_text = raw_protection_text or parsed_raw_protection
     if protection:
         payload["protection"] = field(job, page, protection.strip(), source_text, 0.55)
+    if protection_count is not None:
+        payload["protectionCount"] = field(job, page, protection_count, source_text, 0.68, raw=raw_protection_text)
+    elif raw_protection_text:
+        payload["rawProtectionText"] = field(job, page, raw_protection_text, source_text, 0.62)
 
     normalized_payload = {
         "gradeSystem": "font_boulder" if is_boulder else "french_sport",
@@ -675,6 +726,11 @@ def make_route_candidate(
     }
     if source_name_state:
         normalized_payload["sourceNameState"] = source_name_state
+        normalized_payload["displayNameGeneratedFromSourceLabel"] = True
+    if protection_count is not None:
+        normalized_payload["protectionCount"] = protection_count
+    elif raw_protection_text:
+        normalized_payload["rawProtectionText"] = raw_protection_text
 
     return {
         "entity_type": entity_type,
@@ -911,6 +967,88 @@ def extract_sector_candidate(job: IngestionJob, page: PageArtifact, line: str) -
     }
 
 
+def page_has_sector_list_context(text: str) -> bool:
+    return bool(re.search(r"\b(?:fal[eé]sias?|zona\s+de\s+sesimbra|sectores?|setores?)\b", text, re.IGNORECASE))
+
+
+def sector_list_header_crag_name(text: str) -> str | None:
+    for line in text.splitlines():
+        cleaned = line.strip(" -:;")
+        match = re.search(r"\bfal[eé]sias?\s+da\s+(?P<name>.+)$", cleaned, re.IGNORECASE)
+        if match:
+            name = match.group("name").strip(" -:;")
+            if has_letters(name) and len(name) <= 90:
+                return name
+        match = re.search(r"\b(?P<name>Zona\s+de\s+Sesimbra(?:\s+\w+)*)\b", cleaned, re.IGNORECASE)
+        if match:
+            name = match.group("name").strip(" -:;")
+            if has_letters(name) and len(name) <= 90:
+                return name
+    return None
+
+
+def _looks_like_sector_parent_heading(line: str) -> bool:
+    cleaned = line.strip(" -:;")
+    if not has_letters(cleaned) or len(cleaned) > 90:
+        return False
+    if re.fullmatch(r"(?:sectores?|setores?)", cleaned, re.IGNORECASE):
+        return False
+    if re.match(r"^[A-Z]\s*[:.-]\s*", cleaned):
+        return False
+    if re.search(
+        r"\b(?:acesso|acessos|apresenta[cç][aã]o|carro|corda|fal[eé]sia|gps|informa[cç][oõ]es|rocha|topo)\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        return False
+    return True
+
+
+def previous_sector_parent_heading(lines: list[str], index: int) -> str | None:
+    for previous in reversed(lines[max(0, index - 5):index]):
+        if _looks_like_sector_parent_heading(previous):
+            return previous.strip(" -:;")
+    return None
+
+
+def extract_labeled_sector_candidate(
+    job: IngestionJob,
+    page: PageArtifact,
+    line: str,
+    *,
+    sector_list_context: bool,
+    crag_name: str | None = None,
+) -> dict[str, Any] | None:
+    if not sector_list_context:
+        return None
+    cleaned = line.strip()
+    match = re.search(r"^(?P<label>[A-Z])\s*[:.-]\s*(?P<name>.+)$", cleaned)
+    if not match:
+        return None
+    name = match.group("name").strip(" -:;")
+    if not has_letters(name) or len(name) > 90:
+        return None
+    label = match.group("label")
+    payload = {
+        "entityType": "sector",
+        "name": field(job, page, name, cleaned, 0.74),
+        "sourceLabel": field(job, page, label, cleaned, 0.78),
+    }
+    normalized_payload = {"sourceLabel": label}
+    if crag_name:
+        payload["cragName"] = field(job, page, crag_name, crag_name, 0.7)
+        normalized_payload["cragName"] = crag_name
+    return {
+        "entity_type": "sector",
+        "display_name": name,
+        "raw_payload": payload,
+        "normalized_payload": normalized_payload,
+        "source_citations": [citation(job, page, cleaned, 0.74)],
+        "confidence": 0.74,
+        "dedupe_key": candidate_key("sector", f"{label}:{name}", page.page_number),
+    }
+
+
 def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *, boulder_context: bool) -> dict[str, Any] | None:
     cleaned = line.strip()
     if len(cleaned) < 4:
@@ -979,6 +1117,8 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
             length=length,
             length_raw=length_match.group("length") if length_match else None,
             protection=protection,
+            protection_count=int(protection_count) if protection_count is not None else None,
+            raw_protection_text=protection_count,
             source_label=source_label,
         )
 
@@ -1077,6 +1217,9 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                         grade=grade,
                         source_text=source_text,
                         confidence=0.7 if is_boulder else 0.66,
+                        protection=str(group.get("protection")) if group.get("protection") is not None else None,
+                        protection_count=int(group["protectionCount"]) if isinstance(group.get("protectionCount"), int) else None,
+                        raw_protection_text=str(group.get("rawProtectionText")) if group.get("rawProtectionText") is not None else None,
                         source_label=str(group.get("label")) if group.get("label") is not None else None,
                     )
                 if candidate:
@@ -1144,14 +1287,15 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
     ):
         return None
 
-    access_keywords = ["access", "acesso", "closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]
+    coordinate_match = re.search(r"\bGPS\b|[-+]?\d{1,2}\.\d{4,}\s*,\s*[-+]?\d{1,3}\.\d{4,}", cleaned, re.IGNORECASE)
+    access_keywords = ["access", "acesso", "gps", "coordenad", "closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]
     hazard_keywords = ["rockfall", "loose", "danger", "perigo", "queda", "desorientar", "alerta", "obstruid"]
     approach_keywords = ["approach", "aproxima", "trilho", "trilhos", "trail", "caminho", "seguir", "desde", "direcção", "direccao", "estrada"]
     parking_keywords = ["parking", "park at", "trailhead", "estacionar", "estacionamento", "parar o carro", "parque"]
     all_keywords = access_keywords + hazard_keywords + approach_keywords + parking_keywords
 
-    if any(keyword in lowered for keyword in all_keywords):
-        if any(keyword in lowered for keyword in access_keywords):
+    if any(keyword in lowered for keyword in all_keywords) or coordinate_match:
+        if any(keyword in lowered for keyword in access_keywords) or coordinate_match:
             status = "restricted" if any(keyword in lowered for keyword in ["closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]) else "unknown"
             entity_type = "access_note"
             payload = {
@@ -1159,6 +1303,8 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
                 "status": field(job, page, status, cleaned, 0.7),
                 "note": field(job, page, cleaned, cleaned, 0.72),
             }
+            if coordinate_match:
+                payload["locationText"] = field(job, page, cleaned, cleaned, 0.68)
             confidence = 0.72
         elif any(keyword in lowered for keyword in hazard_keywords):
             entity_type = "hazard_note"
@@ -1519,11 +1665,24 @@ def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, 
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     candidates: dict[str, dict[str, Any]] = {}
     boulder_context = page_has_boulder_context(text)
+    sector_list_context = page_has_sector_list_context(text)
+    sector_header_crag_name = sector_list_header_crag_name(text)
 
     for index, line in enumerate(lines):
         sector = extract_sector_candidate(job, page, line)
         if sector:
             candidates[sector["dedupe_key"]] = sector
+            continue
+
+        labeled_sector = extract_labeled_sector_candidate(
+            job,
+            page,
+            line,
+            sector_list_context=sector_list_context,
+            crag_name=sector_header_crag_name or previous_sector_parent_heading(lines, index),
+        )
+        if labeled_sector:
+            candidates[labeled_sector["dedupe_key"]] = labeled_sector
             continue
 
         multipitch = extract_multipitch_candidate(job, page, lines, index)

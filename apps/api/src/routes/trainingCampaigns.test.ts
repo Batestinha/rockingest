@@ -231,6 +231,23 @@ test("does not turn source-checked promotion-only blocks into parser feedback", 
   assert.equal(feedback, null);
 });
 
+test("does not turn source-checked missing sector hierarchy into parser feedback", () => {
+  const feedback = codexParserFeedbackForDecision({
+    proposalId: "55555555-5555-4555-8555-555555555556",
+    status: "applied",
+    requestedDecision: "approved",
+    appliedDecision: "needs_more_context",
+    checkedCitations: true,
+    safetyReport: { blockReasons: [] },
+    entityType: "sector",
+    displayName: "Antigo",
+    rationale: "Page text and citation show the sector name; canonical promotion still needs the parent crag.",
+    missingHierarchyContext: true
+  });
+
+  assert.equal(feedback, null);
+});
+
 test("keeps ambiguous needs-more-context route decisions as parser feedback", () => {
   const feedback = codexParserFeedbackForDecision({
     proposalId: "66666666-6666-4666-8666-666666666666",

@@ -75,9 +75,13 @@ class CandidateExtractionTest(unittest.TestCase):
 
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["display_name"], "Unnamed route 2")
+        self.assertIsNone(candidates[0]["raw_payload"]["name"]["value"])
+        self.assertEqual(candidates[0]["raw_payload"]["name"]["raw"], "?")
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "5")
         self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"], "2")
+        self.assertEqual(candidates[0]["raw_payload"]["protectionCount"]["value"], 3)
         self.assertEqual(candidates[0]["normalized_payload"]["sourceNameState"], "source_placeholder")
+        self.assertTrue(candidates[0]["normalized_payload"]["displayNameGeneratedFromSourceLabel"])
 
     def test_extracts_boulder_from_cs_table_row(self) -> None:
         candidates = extract_candidates(self.job, self.page("SECTOR 1: BIKINI\n1 Sensual Visions CS 6a+ ****"))
@@ -120,6 +124,46 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["entity_type"], "sector")
         self.assertEqual(candidates[0]["display_name"], "PORCO VOADOR")
+
+    def test_extracts_access_overview_sector_labels_and_gps(self) -> None:
+        text = "\n".join(
+            [
+                "FALÉSIAS da Zona de Sesimbra Nascente",
+                "A: Dente do Leão",
+                "B: Varandas",
+                "C: AMN Sectores Novos",
+                "GPS: (38.4470893, -9.0874187)",
+            ]
+        )
+        candidates = extract_candidates(self.job, self.page(text))
+        sectors = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "sector"}
+        access_notes = [candidate for candidate in candidates if candidate["entity_type"] == "access_note"]
+
+        self.assertEqual(sectors["Dente do Leão"]["raw_payload"]["sourceLabel"]["value"], "A")
+        self.assertEqual(sectors["Dente do Leão"]["raw_payload"]["cragName"]["value"], "Zona de Sesimbra Nascente")
+        self.assertEqual(sectors["AMN Sectores Novos"]["raw_payload"]["sourceLabel"]["value"], "C")
+        self.assertEqual(
+            sectors["AMN Sectores Novos"]["normalized_payload"]["cragName"],
+            "Zona de Sesimbra Nascente",
+        )
+        self.assertEqual(len(access_notes), 1)
+        self.assertIn("GPS", access_notes[0]["raw_payload"]["locationText"]["value"])
+
+    def test_extracts_labeled_sector_parent_from_preceding_heading(self) -> None:
+        text = "\n".join(
+            [
+                "Sectores",
+                "Para o acesso à base da falésia C (Sectores Novos) e D (Sector Antigo), o carro deve ser deixado junto à estrada.",
+                "Admirável Mundo Novo",
+                "C -Sectores Novos",
+                "D -Sector Antigo",
+            ]
+        )
+        candidates = extract_candidates(self.job, self.page(text))
+        sectors = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "sector"}
+
+        self.assertEqual(sectors["Sectores Novos"]["raw_payload"]["cragName"]["value"], "Admirável Mundo Novo")
+        self.assertEqual(sectors["Sector Antigo"]["normalized_payload"]["cragName"], "Admirável Mundo Novo")
 
     def test_extracts_multipitch_route_with_pitches(self) -> None:
         text = "\n".join(
@@ -462,6 +506,16 @@ class CandidateExtractionTest(unittest.TestCase):
                                 {"columnIndex": 3, "text": "9"},
                             ],
                         },
+                        {
+                            "rowIndex": 5,
+                            "text": "23 Terra Treme 6a C",
+                            "cells": [
+                                {"columnIndex": 0, "text": "23"},
+                                {"columnIndex": 1, "text": "Terra Treme"},
+                                {"columnIndex": 2, "text": "6a"},
+                                {"columnIndex": 3, "text": "C"},
+                            ],
+                        },
                     ],
                 }
             ]
@@ -470,10 +524,15 @@ class CandidateExtractionTest(unittest.TestCase):
         by_name = {candidate["display_name"]: candidate for candidate in candidates if candidate["entity_type"] == "sport_route"}
 
         self.assertEqual(by_name["Solteira na Gruta"]["raw_payload"]["grade"]["value"], "6a")
+        self.assertEqual(by_name["Solteira na Gruta"]["raw_payload"]["protectionCount"]["value"], 7)
         self.assertEqual(by_name["Tinta Roaz"]["raw_payload"]["grade"]["value"], "5")
         self.assertEqual(by_name["Tinta Roaz"]["raw_payload"]["sourceLabel"]["value"], "1")
+        self.assertEqual(by_name["Tinta Roaz"]["raw_payload"]["protectionCount"]["value"], 3)
         self.assertEqual(by_name["Unnamed route 2"]["raw_payload"]["grade"]["value"], "5")
+        self.assertEqual(by_name["Unnamed route 2"]["raw_payload"]["protectionCount"]["value"], 3)
         self.assertEqual(by_name["Rosa dos Ventos 2ºL"]["raw_payload"]["grade"]["value"], "7a")
+        self.assertEqual(by_name["Rosa dos Ventos 2ºL"]["raw_payload"]["protectionCount"]["value"], 9)
+        self.assertEqual(by_name["Terra Treme"]["raw_payload"]["rawProtectionText"]["value"], "C")
 
     def test_normalizes_source_font_grade_glyphs_from_rendered_tables(self) -> None:
         artifact = {

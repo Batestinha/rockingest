@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import shlex
 import subprocess
 import sys
@@ -752,21 +753,34 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
         if model:
             args.extend(["-m", model])
         args.append("-")
-        completed = subprocess.run(
+        process = subprocess.Popen(
             args,
             cwd=cwd,
-            input=prompt,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            capture_output=True,
-            timeout=timeout_seconds,
-            check=False,
+            start_new_session=True,
         )
-        if completed.returncode != 0:
-            details = completed.stderr or completed.stdout or f"codex exec exited with {completed.returncode}"
+        try:
+            stdout, stderr = process.communicate(input=prompt, timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+            details = stderr or stdout or f"codex exec timed out after {timeout_seconds}s"
+            if len(details) > 4000:
+                details = "[truncated]\n" + details[-4000:]
+            raise RuntimeError(f"codex exec timed out after {timeout_seconds}s\n{details}")
+        returncode = process.returncode if process.returncode is not None else 0
+        if returncode != 0:
+            details = stderr or stdout or f"codex exec exited with {returncode}"
             if len(details) > 4000:
                 details = "[truncated]\n" + details[-4000:]
             raise RuntimeError(details)
-        text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else completed.stdout
+        text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else stdout
         if not text.strip():
             raise RuntimeError("Codex runtime review returned an empty response.")
         return text.strip()
@@ -801,6 +815,101 @@ def _context_source_page_id(review_context: Mapping[str, Any]) -> str | None:
 def _review_contexts_for_events(context: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     contexts = context.get("contexts")
     return [item for item in contexts if isinstance(item, Mapping)] if isinstance(contexts, list) else []
+
+
+def _missing_runtime_review_record(review_context: Mapping[str, Any], *, reason: str) -> dict[str, Any]:
+    deterministic_count = review_context.get("deterministicCandidateCount")
+    if not isinstance(deterministic_count, int) or deterministic_count < 0:
+        deterministic_count = 0
+    page_number = _context_page_number(review_context)
+    page_label = f"page {page_number}" if page_number else "the selected page"
+    summary = f"Codex runtime review did not return a review for {page_label}. {reason}"
+    return {
+        "ingestionRunId": str(review_context["ingestionRunId"]),
+        "sourceDocumentId": str(review_context["sourceDocumentId"]),
+        "sourcePageId": str(review_context["sourcePageId"]),
+        "deterministicCandidateCount": deterministic_count,
+        "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
+        "result": {
+            "provider": CODEX_REVIEW_PROVIDER,
+            "model": CODEX_REVIEW_MODEL,
+            "promptVersion": CODEX_REVIEW_PROMPT_VERSION,
+            "summary": {"overallAssessment": summary},
+            "findings": [
+                {
+                    "severity": "medium",
+                    "findingType": "other",
+                    "evidenceText": summary,
+                }
+            ],
+            "deterministicFeedback": [],
+            "warnings": [summary],
+            "passRecommendation": "fail",
+            "candidateAudit": {
+                "deterministicCandidateCount": deterministic_count,
+                "reviewedCandidateCount": 0,
+                "acceptedCandidateCount": 0,
+                "suspectCandidateCount": deterministic_count,
+                "rejectedCandidateCount": 0,
+                "notes": [summary],
+            },
+            "checklist": {
+                "checkedEveryCandidate": False,
+                "checkedPageImage": False,
+                "checkedFalsePositiveRoutes": False,
+                "checkedWrongGrades": False,
+                "checkedMalformedOcr": False,
+                "checkedMissingRows": False,
+                "checkedPlaceholderRows": False,
+                "notes": [summary],
+            },
+            "mustReviewCandidateIds": [],
+            "confidence": 0,
+        },
+    }
+
+
+def _coerce_auto_review_records(
+    review_records: Sequence[dict[str, Any]],
+    review_contexts: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    contexts_by_page_id = {
+        str(review_context["sourcePageId"]): review_context
+        for review_context in review_contexts
+        if isinstance(review_context.get("sourcePageId"), str) and review_context.get("sourcePageId")
+    }
+    records_by_page_id: dict[str, dict[str, Any]] = {}
+    duplicate_count = 0
+    unexpected_count = 0
+    for record in review_records:
+        source_page_id = str(record.get("sourcePageId") or "")
+        if source_page_id not in contexts_by_page_id:
+            unexpected_count += 1
+            continue
+        if source_page_id in records_by_page_id:
+            duplicate_count += 1
+        records_by_page_id[source_page_id] = record
+
+    synthesized_count = 0
+    coerced: list[dict[str, Any]] = []
+    for review_context in review_contexts:
+        source_page_id = str(review_context.get("sourcePageId") or "")
+        record = records_by_page_id.get(source_page_id)
+        if record is None:
+            reason_parts = ["A failed diagnostic review was inserted so campaign automation can leave the missing-review state."]
+            if not review_records:
+                reason_parts.insert(0, "The Codex response contained no review records.")
+            if unexpected_count:
+                reason_parts.insert(0, f"The Codex response contained {unexpected_count} review record(s) for unselected page(s).")
+            record = _missing_runtime_review_record(review_context, reason=" ".join(reason_parts))
+            synthesized_count += 1
+        coerced.append(record)
+
+    return coerced, {
+        "synthesizedReviewCount": synthesized_count,
+        "unexpectedReviewCount": unexpected_count,
+        "duplicateReviewCount": duplicate_count,
+    }
 
 
 def _write_runtime_review_campaign_event(
@@ -875,6 +984,7 @@ def auto_review_once(
         response_text = _run_codex_exec(_runtime_review_prompt(context), timeout_seconds=timeout_seconds)
         payload = json.loads(_extract_json_object_text(response_text))
         review_records = normalize_review_records(payload)
+        review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
         review_ids = import_reviews(database_url, {"reviews": review_records}, replace=True)
     except Exception as error:
         for review_context in review_contexts:
@@ -923,6 +1033,7 @@ def auto_review_once(
         "document": document,
         "contextCount": len(context["contexts"]),
         "importedReviewIds": review_ids,
+        **record_stats,
         "count": len(review_ids),
     }
 

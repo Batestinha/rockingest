@@ -272,9 +272,23 @@ function codexDecisionNeedsOnlyManualReview(input: {
   checkedCitations?: boolean | null;
   safetyReport?: unknown;
   entityType: string;
+  sourceNameState?: string | null;
+  missingHierarchyContext?: boolean | null;
 }): boolean {
   if (input.appliedDecision !== "needs_more_context" || input.checkedCitations !== true) {
     return false;
+  }
+
+  if (input.sourceNameState === "source_placeholder") {
+    return true;
+  }
+
+  if (
+    input.status === "applied"
+    && ["approved", "edited"].includes(input.requestedDecision ?? "")
+    && input.missingHierarchyContext === true
+  ) {
+    return true;
   }
 
   const blockReasons = safetyReportBlockReasons(input.safetyReport);
@@ -304,6 +318,8 @@ export function codexParserFeedbackForDecision(input: {
   entityType: string;
   displayName?: string | null;
   rationale?: string | null;
+  sourceNameState?: string | null;
+  missingHierarchyContext?: boolean | null;
 }): CodexParserFeedback | null {
   if (input.status === "proposed" && input.appliedDecision === "approved") {
     return null;
@@ -1567,6 +1583,8 @@ async function syncCodexCandidateFeedbackForRun(
     entityType: string;
     displayName: string | null;
     rationale: string | null;
+    sourceNameState: string | null;
+    missingHierarchyContext: boolean | null;
     parserVersion: string | null;
   }>(
     `
@@ -1579,7 +1597,13 @@ async function syncCodexCandidateFeedbackForRun(
           p.applied_decision AS "appliedDecision",
           p.checked_citations AS "checkedCitations",
           p.safety_report_json AS "safetyReport",
-          p.rationale
+          p.rationale,
+          c.normalized_payload->>'sourceNameState' AS "sourceNameState",
+          (
+            c.entity_type = 'sector'
+            AND c.raw_payload ? 'name'
+            AND NOT c.raw_payload ? 'cragName'
+          ) AS "missingHierarchyContext"
         FROM codex_candidate_decision_proposals p
         JOIN candidate_entities c ON c.id = p.candidate_entity_id
         WHERE c.ingestion_run_id = $1
@@ -1593,6 +1617,8 @@ async function syncCodexCandidateFeedbackForRun(
         latest_proposal."checkedCitations",
         latest_proposal."safetyReport",
         latest_proposal.rationale,
+        latest_proposal."sourceNameState",
+        latest_proposal."missingHierarchyContext",
         c.source_document_id::text AS "sourceDocumentId",
         c.source_page_id::text AS "sourcePageId",
         c.entity_type::text AS "entityType",
@@ -1900,6 +1926,17 @@ async function collectCompletedRunMetrics(
                   latest_proposal.status = 'applied'
                   AND latest_proposal.requested_decision = 'needs_more_context'
                   AND c.entity_type IN ('access_note', 'hazard_note', 'topo_image')
+                )
+                OR (
+                  latest_proposal.status = 'applied'
+                  AND c.normalized_payload->>'sourceNameState' = 'source_placeholder'
+                )
+                OR (
+                  latest_proposal.status = 'applied'
+                  AND latest_proposal.requested_decision IN ('approved', 'edited')
+                  AND c.entity_type = 'sector'
+                  AND c.raw_payload ? 'name'
+                  AND NOT c.raw_payload ? 'cragName'
                 )
               )
             ), false)
