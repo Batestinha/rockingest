@@ -193,6 +193,10 @@ def is_project_grade(raw: str) -> bool:
     return bool(re.fullmatch(r"proj\.?", raw.strip(), re.IGNORECASE))
 
 
+def is_unknown_grade_marker(raw: str) -> bool:
+    return bool(re.fullmatch(r"\?+", raw.strip()))
+
+
 def page_has_boulder_context(text: str) -> bool:
     lowered = text.lower()
     return any(keyword in lowered for keyword in ["bloco", "blocos", "boulder", "bloc", "sit start", "assis"]) or bool(re.search(r"\bcs\b", lowered))
@@ -334,7 +338,7 @@ def _grade_items_from_table_cell(value: str) -> list[dict[str, Any]]:
         sit_start = index + 1 < len(tokens) and tokens[index + 1].upper() == "CS"
         raw = f"{token} CS" if sit_start else token
         grade = _normalize_ocr_grade_token(token)
-        if grade or is_project_grade(token):
+        if grade or is_project_grade(token) or is_unknown_grade_marker(token):
             items.append(
                 {
                     "raw": raw,

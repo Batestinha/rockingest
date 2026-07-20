@@ -518,6 +518,15 @@ class CandidateExtractionTest(unittest.TestCase):
                                 {"columnIndex": 3, "text": "C"},
                             ],
                         },
+                        {
+                            "rowIndex": 6,
+                            "text": "6 O projecto ?",
+                            "cells": [
+                                {"columnIndex": 0, "text": "6"},
+                                {"columnIndex": 1, "text": "O projecto"},
+                                {"columnIndex": 2, "text": "?"},
+                            ],
+                        },
                     ],
                 }
             ]
@@ -535,6 +544,9 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(by_name["Rosa dos Ventos 2ºL"]["raw_payload"]["grade"]["value"], "7a")
         self.assertEqual(by_name["Rosa dos Ventos 2ºL"]["raw_payload"]["protectionCount"]["value"], 9)
         self.assertEqual(by_name["Terra Treme"]["raw_payload"]["rawProtectionText"]["value"], "C")
+        self.assertEqual(by_name["O projecto"]["raw_payload"]["grade"]["value"], "?")
+        self.assertEqual(by_name["O projecto"]["raw_payload"]["grade"]["raw"], "?")
+        self.assertEqual(by_name["O projecto"]["raw_payload"]["sourceLabel"]["value"], "6")
 
     def test_normalizes_source_font_grade_glyphs_from_rendered_tables(self) -> None:
         artifact = {
