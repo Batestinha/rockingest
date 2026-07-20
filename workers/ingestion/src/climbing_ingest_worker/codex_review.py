@@ -345,6 +345,20 @@ def _is_incidental_visual_caption_finding(finding: Mapping[str, Any]) -> bool:
     return not re.search(r"\b(route table|rendered table|route list|sector list|candidate|row)\b", evidence)
 
 
+def _is_ambiguous_map_annotation_finding(finding: Mapping[str, Any], warning_text: str) -> bool:
+    if finding.get("findingType") != "context_gap":
+        return False
+    if finding.get("entityType") not in {None, "sector", "approach"}:
+        return False
+    evidence = str(finding.get("evidenceText") or "").lower()
+    combined = f"{evidence} {warning_text.lower()}"
+    if not re.search(r"\b(map labels?|map annotations?|image annotations?|arrows?)\b", combined):
+        return False
+    if re.search(r"\b(route table|rendered table|route list|sector list|candidate row)\b", evidence):
+        return False
+    return bool(re.search(r"\b(ambiguous|annotation|access/sector map|not route|not a route|not part of)\b", combined))
+
+
 def _downgrade_incidental_visual_caption_findings(result: dict[str, Any]) -> None:
     findings = result.get("findings")
     if not isinstance(findings, list):
@@ -354,9 +368,12 @@ def _downgrade_incidental_visual_caption_findings(result: dict[str, Any]) -> Non
     if not isinstance(warnings, list):
         warnings = []
         result["warnings"] = warnings
+    warning_text = " ".join(str(warning) for warning in warnings)
     for finding in findings:
         if isinstance(finding, Mapping) and _is_incidental_visual_caption_finding(finding):
             warnings.append(f"Incidental visual caption noted outside parser targets: {finding.get('evidenceText')}")
+        elif isinstance(finding, Mapping) and _is_ambiguous_map_annotation_finding(finding, warning_text):
+            warnings.append(f"Ambiguous rendered-map annotation noted outside parser targets: {finding.get('evidenceText')}")
         else:
             kept.append(finding)
     result["findings"] = kept
@@ -760,7 +777,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Source-authored placeholder names such as '?' are acceptable when the parser preserves sourceNameState=source_placeholder and the source citation/table row supports the placeholder.",
             "When codexImagePath is present and imageReadableByCodex is true, inspect that staged image before setting checkedPageImage or imagePathReviewed true.",
             "Do not fail or require manual review solely because the original imageStoragePath is outside the Codex sandbox when codexImagePath is readable.",
-            "Do not create findings for cover-photo captions, photo credits, or incidental route-style text that is not part of a route table/list or promoted candidate; record that as a warning and use pass_with_manual_review at most.",
+            "Do not create findings for cover-photo captions, photo credits, ambiguous map/approach annotations, or incidental route-style text that is not part of a route table/list/sector list or promoted candidate; record that as a warning and use pass_with_manual_review at most.",
             "If the page has parser mistakes, add findings and deterministicFeedback with concrete evidenceText and suggestedRule.",
             "If evidence is ambiguous, fail closed with pass_with_manual_review or fail.",
             "",

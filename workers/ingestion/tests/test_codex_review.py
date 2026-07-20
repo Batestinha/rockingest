@@ -123,6 +123,30 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
         self.assertIn("Incidental visual caption", result["warnings"][0])
 
+    def test_normalize_review_result_downgrades_ambiguous_map_annotation_findings(self) -> None:
+        result = normalize_review_result({
+            "result": {
+                "summary": {},
+                "findings": [
+                    {
+                        "severity": "low",
+                        "findingType": "context_gap",
+                        "entityType": "sector",
+                        "evidenceText": "Rendered page image shows map labels Entrada, Redil, Central, and Planeta Terra with arrows.",
+                    }
+                ],
+                "deterministicFeedback": [],
+                "warnings": [
+                    "The additional map labels are treated as ambiguous annotations rather than invalidating deterministic candidates."
+                ],
+                "passRecommendation": "pass_with_manual_review",
+            },
+        })
+
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("Ambiguous rendered-map annotation", result["warnings"][-1])
+
     def test_normalize_review_records_requires_page_identity(self) -> None:
         with self.assertRaisesRegex(ValueError, "sourcePageId"):
             normalize_review_records({
