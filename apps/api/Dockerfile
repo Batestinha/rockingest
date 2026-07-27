@@ -11,6 +11,7 @@ COPY packages/core packages/core
 COPY apps/api apps/api
 COPY db db
 
+RUN rm -rf packages/core/dist apps/api/dist packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo
 RUN npm --workspace @climbing-guide/core run build
 RUN npm --workspace @climbing-guide/api run build
 
