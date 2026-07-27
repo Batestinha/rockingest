@@ -33,14 +33,6 @@ services:
       db:
         condition: service_healthy
 
-  web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-    restart: unless-stopped
-    depends_on:
-      - api
-
   console:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -50,7 +42,6 @@ services:
       - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z
     depends_on:
       - api
-      - web
 
   worker:
     build:

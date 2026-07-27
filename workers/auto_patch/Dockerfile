@@ -15,7 +15,6 @@ RUN apt-get update \
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/core/package.json packages/core/package.json
 COPY apps/api/package.json apps/api/package.json
-COPY apps/web/package.json apps/web/package.json
 COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
@@ -24,7 +23,6 @@ RUN npm install -g @openai/codex@0.144.5
 
 COPY packages/core packages/core
 COPY apps/api apps/api
-COPY apps/web apps/web
 COPY workers/ingestion workers/ingestion
 COPY db db
 COPY ops/auto-patch ops/auto-patch

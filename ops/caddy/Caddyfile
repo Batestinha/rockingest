@@ -5,7 +5,5 @@ handle /api/* {
 }
 
 handle {
-  reverse_proxy web:5174 {
-    header_up Host localhost:5174
-  }
+  respond "No web UI is installed. The API is available under /api/." 200
 }

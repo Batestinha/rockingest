@@ -1,197 +1,239 @@
 # Climbing Guide Ingest
 
-Standalone app for ingesting personal-use local climbing guides from PDFs and images, extracting parser claims for Codex verification, and promoting human-stamped Codex candidates into a normalized crag/topo database.
+Climbing Guide Ingest is a local climbing-focused parser, review, and parser-improvement system.
 
-The importer treats parser output as claims, not truth. Parser confidence values are non-authoritative heuristic scores. Codex verifies parser claims against source evidence and creates candidate proposals; a human final stamp is the only path into canonical records.
+Its job is to ingest guidebook PDFs and images, extract climbing entities as candidate claims, have an LLM review those claims against the source material, repeatedly campaign documents until the parser output is considered trustworthy, and then insert approved candidates into the canonical climbing database only after human approval.
 
-## Scope
+The central rule is simple: parser output is never truth. Parser output is evidence-backed candidate data. LLM review can make the parser better and can prepare candidate decisions, but canonical records are created only through explicit review decisions.
 
-V1 covers:
+## What It Builds Toward
 
-- areas, crags, sectors, and walls
-- sport routes with French numeric grades
-- boulders with French Font grades
-- multipitch routes and pitches
-- approaches, parking, access notes, and hazard notes
-- source documents, pages, extraction artifacts, citations, and review decisions
-- topo image storage and route/topo association
+The app is designed around this loop:
 
-Topo line drawing is intentionally out of v1.
+1. Source documents are uploaded and kept immutable.
+2. The ingestion worker parses pages, OCR text, layout, tables, routes, grades, access notes, hazards, parking, approaches, and related climbing entities.
+3. Parser output is stored as `candidate_entities`, extraction artifacts, rendered-page evidence, citations, warnings, and confidence metadata.
+4. Local Codex/LLM review checks parser claims against source text, rendered page images, citations, and table evidence.
+5. Documents are run through training campaigns repeatedly until the current parser version meets source-trust acceptance criteria.
+6. Failed or suspicious runs produce parser-gap evidence.
+7. The auto-patch worker uses parser-gap evidence to generate focused parser fixes and tests in an isolated patch flow.
+8. Once candidates are trusted and a human gives final approval, they are promoted into canonical database tables such as areas, crags, sectors, walls, routes, pitches, approaches, parking locations, access notes, hazard notes, and source citations.
 
-## Architecture
+This is not an LLM training system. It is a deterministic parser improvement loop where LLM review supplies source-grounded critique, candidate decisions, and patch proposals.
 
-- `apps/api`: TypeScript Fastify API for uploads, review queues, canonical records, and migrations.
-- `apps/web`: React/Vite review UI.
-- `packages/core`: shared Zod schemas, entity types, and deterministic normalizers.
-- `workers/ingestion`: Python ingestion worker with pluggable OCR/layout/document parsers.
-- `db/migrations`: Postgres/PostGIS schema.
-- `storage`: local object storage during development.
-- `console`: Compose Caddy proxy that serves the web UI and API from one origin.
-- `tailscale`: Compose sidecar for private remote access to the console.
+## Review Boundary
 
-## Codex Strategy
+The review boundary is intentional and should be preserved in future changes:
 
-Direct model-provider API calls have been retired from the app runtime. Codex-local review and patch automation is the required model-assisted path:
+- Source files remain immutable.
+- Parser output stays reviewable as candidate data.
+- Parser confidence is not proof of correctness.
+- LLM decisions must be grounded in source evidence.
+- Access, hazard, closure, and other safety-sensitive information must remain visibly marked and explicitly reviewed.
+- Autonomous parser patching must not promote data into canonical records.
+- Canonical records are created only after human approval.
 
-- candidate review context exports
-- Codex-authored candidate decision imports
-- human final-stamp approval/refusal of Codex candidate proposals
-- acceptance-criteria proposal exports/imports
-- parser patch context exports for local Codex patching
+Direct parser-claim approval is disabled. Candidate promotion is expected to happen through the Codex candidate decision/final-stamp flow, which calls the canonical promotion code after approval.
 
-Legacy provider keys, `LLM_PROVIDER=*`, `AUTO_PATCH_ENABLED=false`, and `AUTO_PATCH_PROVIDER=*` values are ignored by effective runtime settings. Review and patch automation resolve to Codex-local operation.
+## Repository Layout
 
-To import non-secret values from an existing legacy `.env` into runtime settings:
+- `apps/api`: Fastify API for documents, candidates, runtime review data, training campaigns, parser gaps, auto-patch runs, runtime settings, and promotion workflows.
+- `packages/core`: shared Zod schemas, candidate payload types, and grade/aspect normalization helpers.
+- `workers/ingestion`: Python ingestion worker, deterministic parsers, OCR/layout handling, runtime review helpers, parser-gap automation, and parser evals.
+- `workers/auto_patch`: container packaging for the parser patch worker.
+- `db/migrations`: Postgres/PostGIS schema for source documents, candidates, reviews, campaigns, parser gaps, auto-patch runs, and canonical climbing tables.
+- `ops`: Caddy, Tailscale, deployer, and systemd operational support.
+- `storage`: local development object storage for originals, page renders, review exports, and artifacts.
 
-```bash
-npm run config:import-env
-```
+## Current Runtime Shape
 
-Provider secrets are intentionally not imported. The Settings tab exposes local automation safety, rendered-table extraction, Codex patch controls that do not disable patching, Tailscale status, and legacy spend accounting only.
+The default Compose stack runs:
 
-## Web Workflows
+- Postgres/PostGIS database.
+- API service on port `4100`.
+- Ingestion worker.
+- Codex runtime review worker.
+- Codex candidate review worker.
+- Auto-patch worker.
+- Caddy `console` service that proxies `/api/*` to the API.
+- Optional Tailscale sidecar serving `http://console:8080`.
 
-The web UI is organized around:
+There is currently no installed web UI. The `console` service returns a placeholder for `/` and keeps the private endpoint available while the review UI is rebuilt.
 
-- document upload and the ingestion queue
-- campaign creation, start, pause, abort, and read-only progress
-- Codex automation exports/imports
-- final-stamp approval/refusal for Codex candidate proposals
-- parser-claim inspection and runtime review inspection
-- parser-gap and patch-context inspection
+## Core Workflows
 
-## Runtime Review Flow
+### Upload And Ingest
 
-The deterministic path runs first and writes pending parser claims. Local Codex runtime reviews are imported into the same runtime review tables used by campaigns and parser-gap evidence. The `codex_runtime_review` service owns runtime review generation.
+Documents are uploaded through the API. Ingestion creates source pages, extraction artifacts, rendered tables, and candidate entities. Candidates are kept separate from canonical records until review.
 
-Findings are inspected from the Runtime Reviews tab. Accepting a finding can create a new pending parser claim from a suggested payload; rejecting a finding records the decision. Deterministic feedback items can be marked useful, ignored, or implemented.
+Useful API areas:
 
-Runtime review limits are DB-backed:
+- `GET /api/documents`
+- `POST /api/documents`
+- `POST /api/documents/:id/reingest`
+- `GET /api/documents/:id/pages`
+- `GET /api/candidates`
+- `GET /api/candidates/:id`
 
-- `worker.llmReviewMaxPagesPerRun`
-- `worker.llmReviewIncludeImages`
-- `worker.llmReviewMinCandidateConfidence`
-- `worker.llmReviewMinFindingSeverity`
+### LLM Runtime Review
 
-For a local Codex/manual review pass:
+Runtime review checks page-level parser output and records findings, deterministic feedback, warnings, and campaign evidence.
 
-Export page contexts, review them locally, and import the authored findings back into the same runtime review tables used by the campaign evaluator and review UI:
+Manual export/import:
 
 ```bash
 PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review export --campaign-id <campaign-id> --limit 5 --output /tmp/codex-review-contexts.json
 PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.codex_review import --file /tmp/codex-review-results.json
 ```
 
-Imported rows use provider `codex-local` and replace prior `codex-local` reviews for the same page by default.
+Runtime review settings are stored in the database and surfaced through the API:
 
-## Codex Candidate Decisions
+- `worker.llmReviewMaxPagesPerRun`
+- `worker.llmReviewIncludeImages`
+- `worker.llmReviewMinCandidateConfidence`
+- `worker.llmReviewMinFindingSeverity`
 
-For a Codex-operated candidate loop, export pending parser-claim contexts, have Codex verify every promoted field against the source and author a `codex-candidate-decisions-v1` JSON decision file, then import it as proposals:
+### Candidate Review And Approval
+
+Candidate review asks Codex to verify each candidate against the source and return structured decisions. A human final stamp is the intended boundary before canonical insertion.
+
+Export/import candidate decision files:
 
 ```bash
 npm --workspace @climbing-guide/api run codex:candidates:export -- --output /tmp/codex-candidate-contexts.json
 npm --workspace @climbing-guide/api run codex:candidates:import -- --file /tmp/codex-candidate-decisions.json
 ```
 
-The import path records reviewer `Codex autonomous reviewer` by default and stages proposals for the Codex Automation tab. A human final stamp approves insertion or refuses it. Approval calls the candidate promotion code from the Codex proposal finalization path; direct parser-claim approval is disabled. Refusal can either abort the candidate or send it back to campaigning with an operator prompt for the next Codex pass.
+Related API areas:
 
-Codex approvals are blocked or downgraded when the proposed candidate is safety-sensitive, lacks citation evidence, has source warnings, changes entity type, has insufficient Codex decision confidence, or is not low risk. Parser confidence is not used as proof of correctness. Access notes, hazard notes, and topo images are not auto-promoted.
+- `GET /api/codex/candidate-review-contexts`
+- `POST /api/codex/candidate-decisions/import`
+- `GET /api/codex/candidate-decision-proposals`
+- `POST /api/codex/candidate-decision-proposals/:id/finalize`
 
-Acceptance criteria can also be exported and imported as gated Codex proposals:
+Promotion writes canonical rows and source citations. `topo_image` promotion is not implemented yet.
 
-```bash
-npm --workspace @climbing-guide/api run codex:criteria:export -- --output /tmp/codex-criteria-contexts.json
-npm --workspace @climbing-guide/api run codex:criteria:import -- --file /tmp/codex-criteria-proposals.json
-```
+### Document Campaigns
 
-The criteria gate permits tightening or equivalent criteria only. Codex cannot disable all-page review, raise tolerated findings/failures, increase duplicate/suspect candidate tolerances, or disable route-table route requirements.
+Training campaigns repeatedly run documents through ingestion, runtime review, candidate review, and acceptance evaluation. A campaign does not consume another parser iteration just because time passed; it waits for the next meaningful state, such as Codex review completion or a deployed parser patch.
 
-## Document Convergence Campaigns
+Useful API areas:
 
-Document convergence campaigns make parser improvement explicit. A campaign selects one or more source documents, queues fresh ingestion runs, evaluates the latest runs against structured acceptance criteria, and records blockers until the documents pass or the campaign reaches its iteration limit.
+- `POST /api/training-campaigns`
+- `POST /api/training-campaigns/:id/start`
+- `POST /api/training-campaigns/:id/pause`
+- `POST /api/training-campaigns/:id/abort`
+- `POST /api/training-campaigns/:id/run-iteration`
+- `POST /api/training-campaigns/:id/evaluate`
+- `POST /api/training-campaigns/:id/autonomy`
+- `POST /api/training-campaigns/advance-autonomous`
 
-Campaigns can be run manually or left autonomous:
+The default acceptance posture fails closed. A document is not considered trustworthy while it has unreviewed pages, unresolved high or critical findings, missing candidate decisions, unsafe candidate gaps, route-table pages without route candidates, excessive duplicates, or parser-suspect output.
 
-- `POST /api/documents/:id/reingest` queues a fresh run for an existing source document.
-- `POST /api/training-campaigns` creates a campaign over selected document IDs.
-- `POST /api/training-campaigns/:id/run-iteration` queues a fresh run for each campaign document.
-- `POST /api/training-campaigns/:id/evaluate` scores the current iteration and refreshes parser-gap clusters when it fails.
-- `POST /api/training-campaigns/:id/autonomy` toggles autonomous execution for a campaign with `autoRunEnabled`, `autoAcceptFindings`, and `pollIntervalSeconds`.
-- `POST /api/training-campaigns/:id/start` starts or resumes autonomous campaign advancement.
-- `POST /api/training-campaigns/:id/pause` pauses autonomous advancement without deleting progress.
-- `POST /api/training-campaigns/:id/abort` cancels the campaign.
-- `POST /api/training-campaigns/advance-autonomous` advances due autonomous campaigns once for operations and smoke tests.
+### Parser Patching
 
-The API process also advances due autonomous campaigns on a background interval. It is enabled by default, can be disabled with `TRAINING_CAMPAIGN_AUTONOMY_DISABLED=1`, and uses `TRAINING_CAMPAIGN_AUTONOMY_INTERVAL_SECONDS` for the process-level scheduler interval. Each campaign still controls its own `pollIntervalSeconds` and `maxIterations` quota.
+Parser-gap evidence can feed the auto-patch worker. The patch worker generates focused fixtures, asks local Codex to modify the deterministic parser, runs tests, and records patch runs. Merge/deploy behavior is gated by runtime settings and operational policy.
 
-Default acceptance fails closed: every page must have a successful imported/runtime review, every parser claim must have a Codex candidate decision that is trusted as `approved` or `edited`, high-severity findings must be zero, medium critical findings such as missing candidates or wrong grades must be zero, duplicate rate must stay below the threshold, and detected route-table pages must have route candidates. Parser confidence scores are not acceptance criteria.
+Auto-patch work must stay isolated from ingestion. The ingestion worker must never edit parser code while processing documents.
 
-When pages or parser claims still need Codex review, the current iteration is marked `awaiting_codex` and the autonomous scheduler keeps polling it instead of consuming another iteration. Codex edits, rejections, context requests, blocks, and refusals are recorded as useful deterministic parser feedback, refresh parser-gap clusters, and become immediately eligible for parser patching. When Codex reviews a claim but does not mark it trustworthy, the current iteration is marked `awaiting_parser_patch`; the campaign will not queue another ingestion run until auto-patch/deployer records a deployed parser patch with a new parser version.
+Useful API areas:
 
-This loop does not train the LLM. It turns repeated document failures into parser-gap evidence, fixtures, and deterministic parser patches. When `autoAcceptFindings` is enabled, autonomous evidence acceptance is limited to route-parser and normalizer evidence from current campaign runs. Access notes, hazards, closures, and other safety-sensitive notes remain manual review surfaces.
-
-## Autonomous Flight
-
-The parser self-improvement loop can run without per-run operator clicks while preserving the review boundary for canonical data. The default Compose stack starts the Codex runtime review, Codex candidate review, and auto-patch services. Provide Codex auth/config and GitHub auth to the auto-patch environment when PRs or merges are enabled.
-
-In this mode the auto-patch worker queues eligible parser gaps, generates fixtures, invokes local `codex exec` when the current parser fails those fixtures, applies the returned parser diff in an isolated worktree, and verifies the result before it can merge or deploy. The worker/deployer verification, PR, merge, rollback, risk, and daily-run gates remain the boundary for applying patch code.
-
-The Compose Codex services install the Codex CLI and mount `${CODEX_HOST_HOME:-/home/sidecar/.codex}/auth.json` plus `config.toml` into the containers. Override `CODEX_HOST_HOME`, `AUTO_PATCH_CODEX_COMMAND`, `CODEX_REVIEW_COMMAND`, or timeout settings if your local Codex installation lives elsewhere.
-
-Automation has a separate safety gate shared by the campaign scheduler, ingestion worker, and auto-patch worker:
-
-- `automation.safeModeEnabled`: pauses background autonomous work before it claims new work.
-- `automation.safeModeReason`: optional operator-visible reason for the pause.
-- `automation.maxHostLoad1m`: pauses autonomous work when one-minute host load is at or above this value. Set to `0` to disable the load gate.
-- `automation.minAvailableMemoryMb`: pauses autonomous work when available host memory is below this value. Set to `0` to disable the memory gate.
-
-The default pressure limits are `automation.maxHostLoad1m=6` and `automation.minAvailableMemoryMb=1024`. Manual review, inspection, settings changes, and explicit operator actions remain available while safe mode or host pressure gates are active.
-
-For end-to-end autonomous parser improvement, enable a convergence campaign with `autoRunEnabled=true` and `autoAcceptFindings=true`, keep the API, ingestion worker, auto-patch worker, and deployer running, mount Codex auth/config into the auto-patch container, and set the runtime quotas to the intended ceiling. The campaign scheduler keeps evaluating the active iteration until required Codex reviews are imported. If Codex does not trust the parser output, the scheduler waits for a deployed parser patch before queuing the next ingestion iteration; it will not rerun identical parser code just to consume an iteration. Imported Codex reviews, Codex candidate proposals, and deterministic metrics decide whether an iteration meets the configured acceptance criteria; the auto-patch worker remains bounded by the configured patch provider, risk level, and daily run quota.
-
-After a low-risk patch merges remotely, or after a low-risk local merge is queued, run `ops/auto-patch/deployer.py --once` from a trusted host environment, or install the timer units in `ops/auto-patch/systemd`, to fast-forward the base branch and rebuild the allowlisted Compose services. The deployer rebuilds `worker auto_patch` by default; override the rollout target with `AUTO_PATCH_DEPLOY_SERVICES`.
-
-```bash
-sudo cp ops/auto-patch/systemd/climbing-auto-patch-deployer.* /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now climbing-auto-patch-deployer.timer
-```
-
-The provided unit uses `.venv/bin/python`; adjust `ExecStart` if the host deployer uses a different Python environment.
-
-Autonomous flight does not auto-promote candidates into canonical records and does not auto-promote access or hazard notes. Those remain explicit review decisions.
+- `GET /api/parser-gaps`
+- `GET /api/parser-gaps/:id`
+- `POST /api/parser-gaps/refresh`
+- `POST /api/parser-gaps/:id/status`
+- `POST /api/parser-gaps/:id/patch-runs`
+- `GET /api/auto-patch-runs`
+- `GET /api/auto-patch-runs/:id`
+- `POST /api/auto-patch-runs/:id/cancel`
+- `POST /api/auto-patch-runs/:id/rollback`
+- `POST /api/auto-patch-runs/:id/approve-auto-merge`
 
 ## Local Development
 
+Install dependencies:
+
 ```bash
-cp .env.example .env
 npm install
-npm run db:migrate
-npm run dev:api
-npm run dev:web
 ```
 
-Or run everything through Compose:
+Create local configuration:
+
+```bash
+cp .env.example .env
+```
+
+Run database migrations:
+
+```bash
+npm run db:migrate
+```
+
+Run the API locally:
+
+```bash
+npm run dev:api
+```
+
+Run the Compose stack:
 
 ```bash
 docker compose up --build
 ```
 
-Compose starts Postgres, API, web, worker, and the `console` proxy. The UI is available on `WEB_PORT` from `.env`, defaulting to <http://localhost:5174>. The API is still exposed directly on port 4100 for local tooling.
+The API is exposed on `http://localhost:4100`. The console placeholder is exposed on `WEB_PORT`, defaulting to `http://localhost:5174`.
 
-The autonomous worker containers have conservative Compose caps by default: `WORKER_CPUS=1.0`, `WORKER_MEM_LIMIT=1536m`, `WORKER_MEMSWAP_LIMIT=2048m`, `AUTO_PATCH_CPUS=1.0`, `AUTO_PATCH_MEM_LIMIT=1536m`, and `AUTO_PATCH_MEMSWAP_LIMIT=2048m`. Override those environment variables only when the host has enough spare capacity.
+## Build And Test
 
-Tailscale starts with the default Compose stack. It serves `http://console:8080`, where Caddy routes `/api/*` to the API container and all other paths to the current web UI build. Set `TAILSCALE_AUTHKEY` for unattended login, or open the login URL from the Settings tab. `TAILSCALE_HOSTNAME` controls the machine name advertised to the tailnet.
+```bash
+npm run typecheck
+npm test
+npm run test:worker
+npm run build
+```
+
+Parser evals:
+
+```bash
+npm run eval:parser
+```
+
+Run the auto-patch worker locally:
+
+```bash
+npm run auto-patch:worker
+```
+
+Run the ingestion worker locally:
+
+```bash
+npm run worker:dev
+```
 
 ## Operations
 
-Use `docs/OPERATIONS.md` for deploy, health-check, safe-mode, parser-gap closure, backup/restore, and v1 release checklist procedures.
+Use `docs/OPERATIONS.md` for deployment, health checks, safe mode, parser-gap closure, backup/restore, and release procedures.
 
-## Quality Bar
+Automation safety settings are database-backed:
 
-- Raw source files are immutable.
-- Extractors write candidates and artifacts only.
-- Review decisions promote data into canonical tables.
-- Raw source values are preserved next to normalized values.
-- Access, hazard, and safety-sensitive notes require explicit review.
-- Personal-use source storage is private by default.
+- `automation.safeModeEnabled`
+- `automation.safeModeReason`
+- `automation.maxHostLoad1m`
+- `automation.minAvailableMemoryMb`
+
+The default Compose setup mounts local Codex auth/config into the Codex worker containers. Override `CODEX_HOST_HOME`, `CODEX_REVIEW_COMMAND`, `CODEX_CANDIDATE_AUTOMATION_COMMAND`, `AUTO_PATCH_CODEX_COMMAND`, and timeout settings when your local Codex installation differs.
+
+After low-risk parser patches are merged or queued for local merge, run the deployer from a trusted host environment:
+
+```bash
+ops/auto-patch/deployer.py --once
+```
+
+The deployer rebuilds the services in `AUTO_PATCH_DEPLOY_SERVICES`, defaulting to `worker auto_patch`.
+
+## Current Gaps
+
+- The web review console is not currently implemented.
+- Topo image promotion is not implemented.
+- Canonical data browsing/editing APIs are not currently exposed as a separate product surface.
+- The final-stamp candidate approval flow should be treated as the canonical promotion boundary for future UI work.

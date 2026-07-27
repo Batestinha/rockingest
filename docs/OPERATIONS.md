@@ -12,9 +12,8 @@ Expected services:
 
 - `db`: Postgres/PostGIS, healthy before the API starts.
 - `api`: Fastify API on port `4100`.
-- `web`: Vite-built review UI behind the console proxy.
 - `worker`: ingestion worker.
-- `console`: Caddy proxy on `${WEB_PORT:-5174}`.
+- `console`: Caddy proxy on `${WEB_PORT:-5174}` with an API proxy and placeholder root response.
 - `tailscale`: private console access sidecar.
 
 Verify the app:
@@ -25,7 +24,7 @@ curl -fsS http://localhost:5174/
 docker compose ps
 ```
 
-The API health response should be `{"ok":true}` and the console should return `index.html`.
+The API health response should be `{"ok":true}` and the console should return the no-UI placeholder response.
 
 ## Logs
 
@@ -67,7 +66,7 @@ Keep autonomous campaign `autoRunEnabled` and the `auto-patch` profile off unles
 
 ## Parser Gap Closure
 
-Eligible parser gaps are patch candidates. After a convergence campaign passes and a cluster is no longer actionable, mark it `superseded` from the Parser Gaps screen. Use `rejected` only when the evidence is invalid or intentionally out of scope. Use `merged` only when a patch for the cluster has landed.
+Eligible parser gaps are patch candidates. After a convergence campaign passes and a cluster is no longer actionable, mark it `superseded` through the parser gaps API. Use `rejected` only when the evidence is invalid or intentionally out of scope. Use `merged` only when a patch for the cluster has landed.
 
 The app blocks manual status changes while a gap is in `patching` or `pr_opened`; finish, cancel, or roll back the patch run first.
 
@@ -103,13 +102,13 @@ tar -xzf backups/climbing-guide-storage.tgz
 ## V1 Release Checklist
 
 - `npm run typecheck` passes.
-- `npm test` passes, including the web smoke tests.
+- `npm test` passes.
 - `npm run test:worker` passes.
 - `npm run build` passes without application chunk warnings.
 - `docker compose up -d --build` starts the default stack.
 - `/health` returns `{"ok":true}`.
-- The console loads on `${WEB_PORT:-5174}`.
-- Upload, ingest, review, and promote paths work manually.
+- The console placeholder loads on `${WEB_PORT:-5174}` and `/api/*` proxies correctly.
+- Upload, ingest, review, and promote API paths work manually.
 - The original PDF convergence campaign is `passed`.
 - No `eligible` high-severity parser gaps remain without an explicit `patching`, `merged`, `rejected`, or `superseded` decision.
 - Secrets live in runtime settings or local env files, not in git.
