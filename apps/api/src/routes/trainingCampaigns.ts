@@ -1453,6 +1453,8 @@ async function loadCampaignHistory(client: QueryClient, campaignId: string): Pro
           )::int AS codex_trusted_count,
           COUNT(*) FILTER (WHERE p.status = 'proposed')::int AS codex_proposed_count,
           COUNT(*) FILTER (WHERE p.status = 'applied')::int AS codex_applied_count,
+          COUNT(*) FILTER (WHERE p.status IN ('proposed', 'applied') AND p.applied_decision = 'rejected')::int AS codex_rejected_count,
+          COUNT(*) FILTER (WHERE p.status IN ('proposed', 'applied') AND p.applied_decision = 'needs_more_context')::int AS codex_needs_context_count,
           COUNT(*) FILTER (WHERE p.status = 'blocked')::int AS codex_blocked_count,
           COUNT(*) FILTER (WHERE p.status = 'refused')::int AS codex_refused_count
         FROM candidate_entities c
@@ -1513,6 +1515,28 @@ async function loadCampaignHistory(client: QueryClient, campaignId: string): Pro
           ELSE NULL
         END) AS confidence,
         COALESCE(latest_layout.payload->'warnings', p.artifact->'warnings', '[]'::jsonb) AS warnings,
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', rpt.id,
+              'renderedTableKey', rpt.rendered_table_key,
+              'extractorName', rpt.extractor_name,
+              'extractorVersion', rpt.extractor_version,
+              'orientationDegrees', rpt.orientation_degrees,
+              'tableIndex', rpt.table_index,
+              'boundingBox', rpt.bbox_json,
+              'rows', rpt.rows_json,
+              'payload', rpt.payload_json,
+              'warnings', rpt.warnings,
+              'confidence', rpt.confidence::float,
+              'createdAt', rpt.created_at
+            )
+            ORDER BY rpt.table_index ASC
+          )
+          FROM rendered_page_tables rpt
+          WHERE rpt.source_page_id = p.id
+            AND rpt.ingestion_run_id = m.ingestion_run_id
+        ), '[]'::json) AS "renderedTables",
         COALESCE(candidate_counts.candidate_count, 0) AS "candidateCount",
         COALESCE(candidate_counts.deterministic_candidate_count, 0) AS "deterministicCandidateCount",
         COALESCE(candidate_counts.assisted_candidate_count, 0) AS "assistedCandidateCount",
@@ -1526,6 +1550,8 @@ async function loadCampaignHistory(client: QueryClient, campaignId: string): Pro
         COALESCE(codex_counts.codex_trusted_count, 0) AS "codexTrustedCount",
         COALESCE(codex_counts.codex_proposed_count, 0) AS "codexProposedCount",
         COALESCE(codex_counts.codex_applied_count, 0) AS "codexAppliedCount",
+        COALESCE(codex_counts.codex_rejected_count, 0) AS "codexRejectedCount",
+        COALESCE(codex_counts.codex_needs_context_count, 0) AS "codexNeedsContextCount",
         COALESCE(codex_counts.codex_blocked_count, 0) AS "codexBlockedCount",
         COALESCE(codex_counts.codex_refused_count, 0) AS "codexRefusedCount",
         review_counts.latest_review_at AS "latestReviewAt"
