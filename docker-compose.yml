@@ -24,6 +24,8 @@ services:
       DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
       TAILSCALE_STATUS_DIR: /var/run/app-tailscale
+      TOPOMARE_API_ORIGIN: ${TOPOMARE_API_ORIGIN:-}
+      TOPOMARE_API_TIMEOUT_MS: ${TOPOMARE_API_TIMEOUT_MS:-5000}
     ports:
       - "4100:4100"
     volumes:

@@ -1,0 +1,309 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { CandidatePayloadSchema } from "@climbing-guide/core";
+import {
+  CatalogProposalApiClient,
+  CatalogPublicationError,
+  CatalogPublicationService,
+  catalogPublicationInternals,
+  type DbClient,
+  type Fetch
+} from "./catalogPublication.js";
+
+const finalStampProposalId = "11111111-1111-4111-8111-111111111111";
+const finalDecisionId = "22222222-2222-4222-8222-222222222222";
+const candidateId = "33333333-3333-4333-8333-333333333333";
+const ingestionRunId = "44444444-4444-4444-8444-444444444444";
+const sourceDocumentId = "55555555-5555-4555-8555-555555555555";
+const sourcePageId = "66666666-6666-4666-8666-666666666666";
+const finalReviewerId = "77777777-7777-4777-8777-777777777777";
+const submittedByUserId = "88888888-8888-4888-8888-888888888888";
+const snapshotId = "99999999-9999-4999-8999-999999999999";
+const centralProposalId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const sourceSha256 = "b".repeat(64);
+
+const reviewedArea = CandidatePayloadSchema.parse({
+  entityType: "area",
+  name: {
+    value: "Serra Azul",
+    citation: {
+      sourceDocumentId,
+      sourcePageId,
+      pageNumber: 12,
+      sourceText: "Serra Azul"
+    }
+  }
+});
+
+function finalStampRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    finalStampProposalId,
+    proposalStatus: "applied",
+    finalizedAt: new Date("2026-08-17T12:00:00.000Z"),
+    finalReviewerId,
+    proposedDecision: {
+      candidateId,
+      decision: "approved",
+      rationale: "The cited heading exactly matches the reviewed area.",
+      checkedCitations: true,
+      riskClass: "low",
+      requiresHuman: false
+    },
+    safetyReport: {},
+    finalDecisionId,
+    finalDecision: "approved",
+    finalDecisionEditedPayload: null,
+    finalDecisionNotes: "Human final stamp.",
+    candidateId,
+    ingestionRunId,
+    sourceDocumentId,
+    sourcePageId,
+    entityType: "area",
+    rawPayload: reviewedArea,
+    normalizedPayload: {
+      extractionSource: "deterministic",
+      parserVersion: "worker-heuristic-v2"
+    },
+    sourceCitations: [{ sourceDocumentId, sourcePageId, pageNumber: 12, sourceText: "Serra Azul" }],
+    candidateReviewState: "approved",
+    documentFilename: "serra-azul.pdf",
+    documentMediaType: "application/pdf",
+    documentSha256: sourceSha256,
+    documentSourceRights: "personal_use",
+    documentCreatedAt: new Date("2026-08-01T09:00:00.000Z"),
+    pageNumber: 12,
+    pageText: "Serra Azul\nBouldering",
+    pageArtifact: { parserVersion: "worker-heuristic-v2", warnings: [] },
+    artifacts: [{
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      artifactType: "page_parse",
+      extractorName: "deterministic",
+      extractorVersion: "worker-heuristic-v2",
+      payload: { page: 12, regions: ["heading"] },
+      confidence: 0.94,
+      createdAt: new Date("2026-08-01T09:01:00.000Z")
+    }],
+    ...overrides
+  };
+}
+
+class PublicationDb implements DbClient {
+  calls: Array<{ statement: string; values: unknown[] }> = [];
+  snapshot: Record<string, unknown> | null = null;
+  receipt: Record<string, unknown> | null = null;
+  released = false;
+
+  async query(statement: string, values: unknown[] = []) {
+    this.calls.push({ statement, values });
+    if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") {
+      return { rowCount: null, rows: [] };
+    }
+    if (statement.includes("pg_advisory_xact_lock")) {
+      return { rowCount: 1, rows: [{ pg_advisory_xact_lock: null }] };
+    }
+    if (statement.includes("FROM catalog_proposal_snapshots s")) {
+      return this.snapshot
+        ? { rowCount: 1, rows: [{ ...this.snapshot, ...(this.receipt ?? {}) }] }
+        : { rowCount: 0, rows: [] };
+    }
+    if (statement.includes("FROM codex_candidate_decision_proposals p")) {
+      return { rowCount: 1, rows: [finalStampRow()] };
+    }
+    if (statement.includes("INSERT INTO catalog_proposal_snapshots")) {
+      this.snapshot = {
+        snapshotId,
+        submittedByUserId: values[3],
+        envelope: JSON.parse(values[6] as string),
+        envelopeSha256: values[7],
+        evidence: JSON.parse(values[8] as string),
+        centralProposalId: null,
+        centralState: null,
+        centralPayloadSha256: null,
+        centralCreated: null
+      };
+      return { rowCount: 1, rows: [{ snapshotId }] };
+    }
+    if (statement.includes("INSERT INTO catalog_proposal_submission_receipts")) {
+      this.receipt = {
+        centralProposalId: values[1],
+        centralState: values[2],
+        centralPayloadSha256: values[3],
+        centralCreated: values[4]
+      };
+      return { rowCount: 1, rows: [] };
+    }
+    if (statement.includes("INSERT INTO catalog_proposal_audit_events")) {
+      return { rowCount: 1, rows: [] };
+    }
+    throw new Error(`Unexpected SQL in test: ${statement}`);
+  }
+
+  release(): void {
+    this.released = true;
+  }
+}
+
+describe("climbing ingest Catalog publication", () => {
+  it("derives Catalog changes from reviewed values and rejects unsupported coercions", () => {
+    const area = catalogPublicationInternals.catalogChange(candidateId, reviewedArea, {
+      visibility: "MEMBERS"
+    });
+    assert.deepEqual(area, {
+      entityKind: "PLACE",
+      localRef: `candidate:${candidateId}`,
+      placeKind: "AREA",
+      name: "Serra Azul",
+      aliases: [],
+      visibility: "MEMBERS"
+    });
+
+    const sportRoute = CandidatePayloadSchema.parse({
+      entityType: "sport_route",
+      name: { value: "Linha do Sol" },
+      grade: { value: "6c" }
+    });
+    assert.throws(
+      () => catalogPublicationInternals.catalogChange(candidateId, sportRoute, { visibility: "PRIVATE" }),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "unsupported_entity_type"
+    );
+  });
+
+  it("requires hierarchy mappings and derives boulder-problem facts from the reviewed payload", () => {
+    const problem = CandidatePayloadSchema.parse({
+      entityType: "boulder_problem",
+      name: { value: "Moon Board" },
+      grade: { value: "7A" },
+      description: { value: "Start matched on the rail." }
+    });
+    assert.throws(
+      () => catalogPublicationInternals.catalogChange(candidateId, problem, { visibility: "PUBLIC" }),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "invalid_mapping"
+    );
+    assert.deepEqual(
+      catalogPublicationInternals.catalogChange(candidateId, problem, {
+        visibility: "PUBLIC",
+        boulderCatalogEntityId: sourceDocumentId
+      }),
+      {
+        entityKind: "PROBLEM",
+        localRef: `candidate:${candidateId}`,
+        boulder: { kind: "CATALOG", catalogEntityId: sourceDocumentId },
+        name: "Moon Board",
+        gradeSystem: "font_boulder",
+        gradeValue: "7A",
+        description: "Start matched on the rail.",
+        visibility: "PUBLIC"
+      }
+    );
+  });
+
+  it("sends one exact authenticated envelope and rejects non-contract receipts", async () => {
+    let request: { input: string | URL; init?: RequestInit } | undefined;
+    const fetcher: Fetch = async (input, init) => {
+      request = { input, ...(init ? { init } : {}) };
+      const envelope = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({
+        id: centralProposalId,
+        state: "SUBMITTED",
+        payloadSha256: catalogPublicationInternals.sha256(envelope),
+        created: true
+      }), { status: 201, headers: { "content-type": "application/json" } });
+    };
+    const client = new CatalogProposalApiClient("https://api.topomare.test", fetcher);
+    const publication = await catalogPublicationInternals.buildPublication(
+      { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
+      finalStampProposalId,
+      { submittedByUserId, selection: { visibility: "MEMBERS" } }
+    );
+    const response = await client.submit(publication.envelope, "Bearer test-token");
+    assert.equal(response.id, centralProposalId);
+    assert.equal(String(request?.input), "https://api.topomare.test/v1/catalog/proposals");
+    assert.equal((request?.init?.headers as Record<string, string>).authorization, "Bearer test-token");
+    assert.equal(JSON.parse(String(request?.init?.body)).sourceSystem, "CLIMBING_INGEST");
+    await assert.rejects(
+      () => client.submit(publication.envelope, "Basic not-allowed"),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_rejected"
+    );
+    const invalidReceipt = new CatalogProposalApiClient("https://api.topomare.test", async () => (
+      new Response(JSON.stringify({ id: centralProposalId, state: "UNKNOWN" }), {
+        status: 201,
+        headers: { "content-type": "application/json" }
+      })
+    ));
+    await assert.rejects(
+      () => invalidReceipt.submit(publication.envelope, "Bearer test-token"),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
+    );
+    assert.throws(() => new CatalogProposalApiClient("http://api.topomare.test", fetcher));
+    assert.throws(() => new CatalogProposalApiClient("https://api.topomare.test/path", fetcher));
+  });
+
+  it("seals source evidence once, records two audit events, and replays idempotently", async () => {
+    const db = new PublicationDb();
+    let centralCalls = 0;
+    const fetcher: Fetch = async (_input, init) => {
+      centralCalls += 1;
+      const envelope = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({
+        id: centralProposalId,
+        state: "SUBMITTED",
+        payloadSha256: catalogPublicationInternals.sha256(envelope),
+        created: centralCalls === 1
+      }), { status: centralCalls === 1 ? 201 : 200, headers: { "content-type": "application/json" } });
+    };
+    const service = new CatalogPublicationService(
+      { connect: async () => db },
+      new CatalogProposalApiClient("https://api.topomare.test", fetcher)
+    );
+    const body = { submittedByUserId, selection: { visibility: "MEMBERS" } };
+    const created = await service.submit(finalStampProposalId, body, "Bearer reviewer-token");
+    const replayed = await service.submit(finalStampProposalId, body, "Bearer reviewer-token");
+
+    assert.equal(created.replayed, false);
+    assert.equal(replayed.replayed, true);
+    assert.equal(created.snapshotId, snapshotId);
+    assert.equal(replayed.centralProposalId, centralProposalId);
+    assert.equal(centralCalls, 2);
+    assert.equal(db.calls.filter((call) => call.statement.includes("pg_advisory_xact_lock")).length, 2);
+    assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_snapshots")).length, 1);
+    assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_submission_receipts")).length, 1);
+    assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_audit_events")).length, 2);
+    assert.equal(db.released, true);
+  });
+
+  it("fails closed before contacting Catalog when Final Stamp is incomplete", async () => {
+    await assert.rejects(
+      () => catalogPublicationInternals.buildPublication(
+        { query: async () => ({ rowCount: 1, rows: [finalStampRow({ finalizedAt: null })] }) },
+        finalStampProposalId,
+        { submittedByUserId, selection: { visibility: "PRIVATE" } }
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "not_finalized"
+    );
+  });
+
+  it("rolls back without sealing evidence when the central payload digest differs", async () => {
+    const db = new PublicationDb();
+    const service = new CatalogPublicationService(
+      { connect: async () => db },
+      new CatalogProposalApiClient("https://api.topomare.test", async () => (
+        new Response(JSON.stringify({
+          id: centralProposalId,
+          state: "SUBMITTED",
+          payloadSha256: "c".repeat(64),
+          created: true
+        }), { status: 201, headers: { "content-type": "application/json" } })
+      ))
+    );
+    await assert.rejects(
+      () => service.submit(
+        finalStampProposalId,
+        { submittedByUserId, selection: { visibility: "MEMBERS" } },
+        "Bearer reviewer-token"
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
+    );
+    assert.equal(db.snapshot, null);
+    assert.ok(db.calls.some((call) => call.statement === "ROLLBACK"));
+  });
+});

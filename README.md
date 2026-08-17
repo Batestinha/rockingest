@@ -2,9 +2,9 @@
 
 Climbing Guide Ingest is a local climbing-focused parser, review, and parser-improvement system.
 
-Its job is to ingest guidebook PDFs, images, and immutable captures of monitored websites; extract climbing entities as candidate claims; have an LLM review those claims against the source material; repeatedly campaign documents until the parser output is considered trustworthy; and then insert approved candidates into the canonical climbing database only after human approval.
+Its job is to ingest guidebook PDFs, images, and immutable captures of monitored websites; extract climbing entities as candidate claims; have an LLM review those claims against the source material; repeatedly campaign documents until the parser output is considered trustworthy; and then submit supported human-approved candidates to the central Topomare Catalog review queue.
 
-The central rule is simple: parser output is never truth. Parser output is evidence-backed candidate data. LLM review can make the parser better and can prepare candidate decisions, but canonical records are created only through explicit review decisions.
+The central rule is simple: parser output is never truth. Parser output is evidence-backed candidate data. LLM review can make the parser better and can prepare candidate decisions, but this service only submits immutable proposals after an explicit human decision. The central Catalog alone creates published canonical records.
 
 ## What It Builds Toward
 
@@ -17,7 +17,7 @@ The app is designed around this loop:
 5. Documents are run through training campaigns repeatedly until the current parser version meets source-trust acceptance criteria.
 6. Failed or suspicious runs produce parser-gap evidence.
 7. The auto-patch worker uses parser-gap evidence to generate focused parser fixes and tests in an isolated patch flow.
-8. Once candidates are trusted and a human gives final approval, they are promoted into canonical database tables such as areas, crags, sectors, walls, routes, pitches, approaches, parking locations, access notes, hazard notes, and source citations.
+8. Once candidates are trusted and a human gives final approval, supported reviewed candidates can be sealed and submitted as versioned `CLIMBING_INGEST` proposals to the central Topomare Catalog.
 
 This is not an LLM training system. It is a deterministic parser improvement loop where LLM review supplies source-grounded critique, candidate decisions, and patch proposals.
 
@@ -33,16 +33,16 @@ The review boundary is intentional and should be preserved in future changes:
 - Autonomous parser patching must not promote data into canonical records.
 - Canonical records are created only after human approval.
 
-Direct parser-claim approval is disabled. Candidate promotion is expected to happen through the Codex candidate decision/final-stamp flow, which calls the canonical promotion code after approval.
+Direct parser-claim approval is disabled. The Codex candidate decision/final-stamp flow records a reviewed local decision; a separate explicit publication action seals immutable evidence and submits the exact proposal through the central Catalog API. The ingest database does not own published Catalog entities.
 
 ## Repository Layout
 
-- `apps/api`: Fastify API for documents, candidates, runtime review data, training campaigns, parser gaps, auto-patch runs, runtime settings, and promotion workflows.
+- `apps/api`: Fastify API for documents, candidates, runtime review data, training campaigns, parser gaps, auto-patch runs, runtime settings, and Catalog proposal submission.
 - `packages/core`: shared Zod schemas, candidate payload types, and grade/aspect normalization helpers.
 - `workers/ingestion`: Python ingestion worker, deterministic parsers, OCR/layout handling, runtime review helpers, parser-gap automation, and parser evals.
 - `workers/web_capture`: network-isolated website discovery, SSR HTML capture, semantic change detection, immutable snapshot packaging, and monitoring scheduler.
 - `workers/auto_patch`: container packaging for the parser patch worker.
-- `db/migrations`: Postgres/PostGIS schema for source documents, candidates, reviews, campaigns, parser gaps, auto-patch runs, and canonical climbing tables.
+- `db/migrations`: Postgres/PostGIS schema for source documents, candidates, reviews, campaigns, parser gaps, auto-patch runs, and immutable Catalog proposal evidence/receipts. Historical local climbing tables are not a publication authority.
 - `ops`: Caddy, Tailscale, deployer, and systemd operational support.
 - `storage`: local development object storage for originals, page renders, review exports, and artifacts.
 
@@ -136,7 +136,7 @@ Runtime review settings are stored in the database and surfaced through the API:
 
 ### Candidate Review And Approval
 
-Candidate review asks Codex to verify each candidate against the source and return structured decisions. A human final stamp is the intended boundary before canonical insertion.
+Candidate review asks Codex to verify each candidate against the source and return structured decisions. A human final stamp is required before a Catalog proposal can be sealed and submitted.
 
 Export/import candidate decision files:
 
@@ -151,8 +151,9 @@ Related API areas:
 - `POST /api/codex/candidate-decisions/import`
 - `GET /api/codex/candidate-decision-proposals`
 - `POST /api/codex/candidate-decision-proposals/:id/finalize`
+- `POST /api/codex/candidate-decision-proposals/:id/catalog-proposal`
 
-Promotion writes canonical rows and source citations. `topo_image` promotion is not implemented yet.
+Catalog publication currently maps reviewed areas, crags, sectors, and boulder problems into Catalog proposal schema version 1. Hierarchy and boulder parents are explicit Catalog entity selections. Other candidate types fail closed until the central versioned contract represents them. Publication requires the final-stamp reviewer’s Topomare bearer identity; no access token is persisted locally.
 
 ### Document Campaigns
 
@@ -282,6 +283,6 @@ The deployer rebuilds the services in `AUTO_PATCH_DEPLOY_SERVICES`, defaulting t
 
 - The web review console is not currently implemented.
 - Browser-rendered capture for JavaScript-only websites is not currently implemented; monitored capture supports semantic server-rendered HTML.
-- Topo image promotion is not implemented.
-- Canonical data browsing/editing APIs are not currently exposed as a separate product surface.
-- The final-stamp candidate approval flow should be treated as the canonical promotion boundary for future UI work.
+- The publication UI still needs schema-aware Catalog parent/boulder selectors and a bearer-authenticated submit action; raw JSON must not be used for this workflow.
+- Catalog proposal schema version 1 does not represent walls, sport or multipitch routes, pitches, approaches, parking, access/hazard notes, or ingest topo images. Those types fail closed.
+- Canonical browsing, review, and publication belong to the central Topomare Catalog surface rather than this extraction service.

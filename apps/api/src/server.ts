@@ -1,10 +1,12 @@
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import Fastify from "fastify";
+import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
 import { config } from "./config.js";
-import { closeDb } from "./db.js";
+import { closeDb, pool } from "./db.js";
 import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
+import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.js";
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
@@ -33,6 +35,15 @@ app.get("/health", async () => ({ ok: true }));
 
 await registerDocumentRoutes(app);
 await registerCandidateRoutes(app);
+await registerCatalogPublicationRoutes(
+  app,
+  config.TOPOMARE_API_ORIGIN
+    ? new CatalogPublicationService(
+        pool,
+        new CatalogProposalApiClient(config.TOPOMARE_API_ORIGIN, fetch, config.TOPOMARE_API_TIMEOUT_MS)
+      )
+    : undefined
+);
 await registerCodexDecisionRoutes(app);
 await registerExtractionRoutes(app);
 await registerRuntimeReviewRoutes(app);

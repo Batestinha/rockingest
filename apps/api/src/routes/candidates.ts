@@ -7,7 +7,6 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
-import { PromotionBlockedError, promoteCandidate } from "../promotion/candidates.js";
 import { findOrCreateReviewer } from "../reviewers.js";
 import { loadRuntimeSettings } from "../runtimeSettings.js";
 
@@ -281,21 +280,6 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       });
       const reviewerId = reviewer.id as string;
 
-      const promotion =
-        body.decision === "approved" || body.decision === "edited"
-          ? await promoteCandidate(client, {
-              id: params.id,
-              sourceDocumentId: candidateRow.sourceDocumentId as string,
-              sourcePageId: (candidateRow.sourcePageId as string | null) ?? null,
-              entityType: candidateRow.entityType as string,
-              payload:
-                body.decision === "edited"
-                  ? CandidatePayloadSchema.parse(editedPayload)
-                  : CandidatePayloadSchema.parse(candidateRow.rawPayload),
-              sourceCitations: Array.isArray(candidateRow.sourceCitations) ? candidateRow.sourceCitations : []
-            })
-          : null;
-
       const decision = await client.query(
         `
           INSERT INTO review_decisions (
@@ -315,8 +299,8 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
           reviewerId,
           body.decision,
           editedPayload,
-          promotion?.canonicalTable ?? null,
-          promotion?.canonicalId ?? null,
+          null,
+          null,
           body.notes ?? null
         ]
       );
@@ -331,12 +315,9 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       );
 
       await client.query("COMMIT");
-      return reply.code(201).send({ reviewer, decision: decision.rows[0], promotion });
+      return reply.code(201).send({ reviewer, decision: decision.rows[0] });
     } catch (error) {
       await client.query("ROLLBACK");
-      if (error instanceof PromotionBlockedError) {
-        return reply.code(409).send({ error: error.message });
-      }
       throw error;
     } finally {
       client.release();

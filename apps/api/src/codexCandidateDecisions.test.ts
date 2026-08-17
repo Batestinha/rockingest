@@ -220,6 +220,49 @@ describe("Codex candidate decisions", () => {
     assert.deepEqual(evaluation.blockReasons, []);
   });
 
+  it("records an approved review without writing any local canonical table", async () => {
+    const calls: Array<{ statement: string; values: unknown[] }> = [];
+    const reviewerId = "55555555-5555-5555-5555-555555555555";
+    const decisionId = "66666666-6666-6666-6666-666666666666";
+    const client = {
+      async query(statement: string, values: unknown[] = []) {
+        calls.push({ statement, values });
+        if (statement.includes("FROM candidate_entities c") && statement.includes("FOR UPDATE OF c")) {
+          return { rowCount: 1, rows: [{ ...candidate() }] };
+        }
+        if (statement.includes("FROM reviewers")) {
+          return { rowCount: 1, rows: [{ id: reviewerId, displayName: "Human reviewer", email: null }] };
+        }
+        if (statement.includes("INSERT INTO review_decisions")) {
+          assert.equal(values[2], "approved");
+          assert.equal(values[4], null);
+          assert.equal(values[5], null);
+          return { rowCount: 1, rows: [{ id: decisionId }] };
+        }
+        if (statement.includes("UPDATE candidate_entities")) {
+          return { rowCount: 1, rows: [] };
+        }
+        throw new Error(`Unexpected query: ${statement}`);
+      }
+    };
+    const result = await applyCodexCandidateDecisionInTransaction({
+      client,
+      decision: CodexCandidateDecisionSchema.parse({
+        candidateId: candidate().id,
+        decision: "approved",
+        rationale: "The route name and grade match the cited source row.",
+        checkedCitations: true,
+        riskClass: "low"
+      }),
+      reviewerName: "Human reviewer"
+    });
+
+    assert.equal(result.status, "applied");
+    assert.equal(result.appliedDecision, "approved");
+    assert.equal("promotion" in result, false);
+    assert.equal(calls.some((call) => /INSERT INTO (areas|crags|sectors|walls|routes|pitches)/u.test(call.statement)), false);
+  });
+
   it("fails closed when the apply path sees a schema-invalid approved payload", async () => {
     const calls: Array<{ statement: string; values: unknown[] }> = [];
     const candidateId = candidate().id;
@@ -297,7 +340,7 @@ describe("Codex candidate decisions", () => {
     assert.equal(result.appliedDecision, "needs_more_context");
     assert.equal(result.decisionId, decisionId);
     assert.equal(result.proposalId, proposalId);
-    assert.equal(result.promotion, null);
+    assert.equal("promotion" in result, false);
     assert.ok(result.blockReasons.some((reason) => reason.includes("schema validation")));
     assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
   });

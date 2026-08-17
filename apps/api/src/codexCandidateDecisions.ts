@@ -1,6 +1,5 @@
 import { CandidatePayloadSchema, type CandidatePayload } from "@climbing-guide/core";
 import { z } from "zod";
-import { PromotionBlockedError, promoteCandidate } from "./promotion/candidates.js";
 import { findOrCreateReviewer, type QueryClient } from "./reviewers.js";
 
 const CodexReviewDecisionSchema = z.enum(["approved", "edited", "rejected", "needs_more_context"]);
@@ -78,11 +77,6 @@ export interface CodexCandidateDecisionResult {
   appliedDecision?: ReviewDecision;
   proposalId?: string;
   decisionId?: string;
-  promotion?: {
-    canonicalTable: string;
-    canonicalId: string;
-    promoted: boolean;
-  } | null;
   blockReasons: string[];
   error?: string;
 }
@@ -580,7 +574,6 @@ async function recordCodexDecision(input: {
   decision: CodexCandidateDecision;
   appliedDecision: ReviewDecision;
   editedPayload: CandidatePayload | null;
-  promotion: { canonicalTable: string; canonicalId: string } | null;
   blockReasons: string[];
 }): Promise<string> {
   const result = await input.client.query(
@@ -602,8 +595,8 @@ async function recordCodexDecision(input: {
       input.reviewerId,
       input.appliedDecision,
       input.editedPayload,
-      input.promotion?.canonicalTable ?? null,
-      input.promotion?.canonicalId ?? null,
+      null,
+      null,
       decisionNotes({
         decision: input.decision,
         appliedDecision: input.appliedDecision,
@@ -700,33 +693,8 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {})
   });
   const reviewerId = reviewer.id as string;
-  let promotion: { canonicalTable: string; canonicalId: string; promoted: boolean } | null = null;
-  let appliedDecision = evaluation.appliedDecision;
+  const appliedDecision = evaluation.appliedDecision;
   const blockReasons = [...importBlockReasons, ...evaluation.blockReasons];
-
-  if (appliedDecision === "approved" || appliedDecision === "edited") {
-    await input.client.query("SAVEPOINT codex_candidate_promotion");
-    try {
-      promotion = await promoteCandidate(input.client, {
-        id: candidate.id,
-        sourceDocumentId: candidate.sourceDocumentId,
-        sourcePageId: candidate.sourcePageId,
-        entityType: candidate.entityType,
-        payload: payload as CandidatePayload,
-        sourceCitations: candidate.sourceCitations
-      });
-      await input.client.query("RELEASE SAVEPOINT codex_candidate_promotion");
-    } catch (error) {
-      await input.client.query("ROLLBACK TO SAVEPOINT codex_candidate_promotion");
-      await input.client.query("RELEASE SAVEPOINT codex_candidate_promotion");
-      if (!(error instanceof PromotionBlockedError)) {
-        throw error;
-      }
-      appliedDecision = "needs_more_context";
-      promotion = null;
-      blockReasons.push(error.message);
-    }
-  }
 
   const decisionId = await recordCodexDecision({
     client: input.client,
@@ -735,7 +703,6 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     decision: input.decision,
     appliedDecision,
     editedPayload: appliedDecision === "edited" ? payload as CandidatePayload : null,
-    promotion,
     blockReasons
   });
   let proposalId: string | undefined;
@@ -760,7 +727,6 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     appliedDecision,
     ...(proposalId ? { proposalId } : {}),
     decisionId,
-    promotion,
     blockReasons
   };
 }
@@ -903,7 +869,6 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
     requestedDecision: input.decision.decision,
     appliedDecision: evaluation.appliedDecision,
     proposalId,
-    promotion: null,
     blockReasons
   };
 }

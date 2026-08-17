@@ -107,9 +107,25 @@ Eligible parser gaps are patch candidates. After a convergence campaign passes a
 
 The app blocks manual status changes while a gap is in `patching` or `pr_opened`; finish, cancel, or roll back the patch run first.
 
+## Catalog Proposal Submission
+
+Set `TOPOMARE_API_ORIGIN` to the exact credential-free HTTPS origin of the central Topomare API. `TOPOMARE_API_TIMEOUT_MS` bounds the authenticated request to 500–30000 ms (default 5000). After a human finalizes a Codex candidate proposal, submit a supported candidate with that Topomare user’s short-lived bearer token:
+
+```bash
+curl -fsS -X POST \
+  "http://localhost:4100/api/codex/candidate-decision-proposals/<final-stamp-id>/catalog-proposal" \
+  -H "authorization: Bearer <topomare-user-access-token>" \
+  -H "content-type: application/json" \
+  -d '{"submittedByUserId":"<topomare-user-id>","selection":{"visibility":"MEMBERS"}}'
+```
+
+Crags and sectors additionally require `parentCatalogEntityId`; boulder problems require `boulderCatalogEntityId`. Updates require both `targetCatalogEntityId` and `baseCatalogVersion`. The reviewed name, grade, and description are derived from the final-stamped payload and cannot be caller-authored at this boundary.
+
+The API holds no bearer-token copy. It seals the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection only after the central API accepts the authenticated request. Replays use the same central idempotency key and must match the immutable local snapshot and receipt.
+
 ## Backup and Restore
 
-Back up both Postgres and local object storage. The database contains review decisions, runtime settings, campaign state, monitored-source/check/snapshot history, candidates, and canonical records. `storage/` contains source documents, web capture evidence, rendered pages, artifacts, and local review exports.
+Back up both Postgres and local object storage. The database contains review decisions, runtime settings, campaign state, monitored-source/check/snapshot history, candidates, immutable Catalog submission snapshots/receipts, and historical local climbing rows that are not a publication authority. `storage/` contains source documents, web capture evidence, rendered pages, artifacts, and local review exports.
 
 Database backup:
 
@@ -145,7 +161,7 @@ tar -xzf backups/climbing-guide-storage.tgz
 - `docker compose up -d --build` starts the default stack.
 - `/health` returns `{"ok":true}`.
 - The console placeholder loads on `${WEB_PORT:-5174}` and `/api/*` proxies correctly.
-- Upload, ingest, review, and promote API paths work manually.
+- Upload, ingest, review, Final Stamp, and authenticated Catalog proposal paths work manually.
 - A fixture or approved monitored website can complete an initial check, create a frozen snapshot, queue ingestion, and record an unchanged follow-up without another ingestion run.
 - The original PDF convergence campaign is `passed`.
 - No `eligible` high-severity parser gaps remain without an explicit `patching`, `merged`, `rejected`, or `superseded` decision.
