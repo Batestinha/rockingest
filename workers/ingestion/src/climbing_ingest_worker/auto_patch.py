@@ -8,11 +8,16 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .codex_environment import (
+    codex_child_process_config,
+    prepare_codex_workspace,
+)
 from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
 from .parser_version import DETERMINISTIC_PARSER_VERSION
@@ -388,30 +393,47 @@ def run_command(
     cwd: Path,
     timeout_seconds: int = 300,
     env: dict[str, str] | None = None,
+    inherit_environment: bool = True,
+    user: int | None = None,
+    group: int | None = None,
+    extra_groups: tuple[int, ...] | None = None,
+    umask: int = -1,
+    kill_process_group_on_exit: bool = False,
     input_text: str | None = None,
 ) -> dict[str, Any]:
     started = time.time()
     process = subprocess.Popen(
         args,
         cwd=cwd,
-        env={**os.environ, **(env or {})},
+        env={**os.environ, **(env or {})} if inherit_environment else dict(env or {}),
         text=True,
         stdin=subprocess.PIPE if input_text is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         start_new_session=True,
+        user=user,
+        group=group,
+        extra_groups=extra_groups,
+        umask=umask,
     )
     try:
-        stdout, stderr = process.communicate(input=input_text, timeout=timeout_seconds)
-        exit_code = process.returncode
-    except subprocess.TimeoutExpired:
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        stdout, stderr = process.communicate()
-        exit_code = -signal.SIGKILL
-        stderr = (stderr or "") + f"\nCommand timed out after {timeout_seconds} seconds."
+            stdout, stderr = process.communicate(input=input_text, timeout=timeout_seconds)
+            exit_code = process.returncode
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+            exit_code = -signal.SIGKILL
+            stderr = (stderr or "") + f"\nCommand timed out after {timeout_seconds} seconds."
+    finally:
+        if kill_process_group_on_exit:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     return {
         "command": args,
@@ -1527,8 +1549,9 @@ def codex_exec_args(
         "never",
         "exec",
         "--sandbox",
-        "read-only",
+        "workspace-write",
         "--ephemeral",
+        "--skip-git-repo-check",
         "-C",
         str(worktree),
         "--output-last-message",
@@ -1540,6 +1563,20 @@ def codex_exec_args(
     return args
 
 
+def copy_codex_patch_workspace(worktree: Path, destination: Path) -> None:
+    """Copy source context without controller-owned execution or Git metadata."""
+
+    def ignore_unsafe_entries(directory: str, names: list[str]) -> list[str]:
+        ignored: list[str] = []
+        for name in names:
+            entry = Path(directory) / name
+            if name in {".git", "node_modules"} or entry.is_symlink():
+                ignored.append(name)
+        return ignored
+
+    shutil.copytree(worktree, destination, ignore=ignore_unsafe_entries)
+
+
 def run_codex_exec(
     config: AutoPatchConfig,
     settings: AutoPatchRuntimeSettings,
@@ -1549,25 +1586,42 @@ def run_codex_exec(
     *,
     artifact_name: str,
 ) -> str:
-    output_path = codex_output_path(config, run, artifact_name)
-    output_path.unlink(missing_ok=True)
-    result = run_command(
-        codex_exec_args(config, settings, worktree, output_path),
-        cwd=worktree,
-        timeout_seconds=config.codex_timeout_seconds,
-        input_text=prompt,
-    )
-    if not result["ok"]:
-        raise RuntimeError(
-            "Codex-local patch synthesis failed: "
-            + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
+    child = codex_child_process_config()
+    with tempfile.TemporaryDirectory(prefix="codex-auto-patch-") as temp_dir:
+        isolated_root = Path(temp_dir)
+        isolated_worktree = isolated_root / "workspace"
+        output_path = isolated_root / "last-message.txt"
+        copy_codex_patch_workspace(worktree, isolated_worktree)
+        output_path.touch(mode=0o600)
+        prepare_codex_workspace(isolated_root, child, writable=True)
+        result = run_command(
+            codex_exec_args(config, settings, isolated_worktree, output_path),
+            cwd=isolated_worktree,
+            timeout_seconds=config.codex_timeout_seconds,
+            env=child.environment,
+            inherit_environment=False,
+            user=child.uid,
+            group=child.gid,
+            extra_groups=(),
+            umask=0o077,
+            kill_process_group_on_exit=True,
+            input_text=prompt,
         )
-    if output_path.exists():
-        text = output_path.read_text(encoding="utf-8", errors="replace")
-    else:
-        text = str(result.get("stdout") or "")
+        if not result["ok"]:
+            raise RuntimeError(
+                "Codex-local patch synthesis failed: "
+                + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
+            )
+        if output_path.exists():
+            text = output_path.read_text(encoding="utf-8", errors="replace")
+        else:
+            text = str(result.get("stdout") or "")
     if not text.strip():
         raise RuntimeError("Codex-local patch synthesis returned an empty response.")
+    artifact_path = codex_output_path(config, run, artifact_name)
+    artifact_path.unlink(missing_ok=True)
+    artifact_path.touch(mode=0o600)
+    artifact_path.write_text(text, encoding="utf-8")
     return text.strip()
 
 

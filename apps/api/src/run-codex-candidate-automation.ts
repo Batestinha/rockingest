@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -7,6 +7,11 @@ import { pool, closeDb } from "./db.js";
 import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContexts } from "./codexAcceptanceCriteria.js";
 import { applyCodexCandidateDecisionImport, exportCodexCandidateReviewContexts } from "./codexCandidateDecisions.js";
 import { automationPauseReason } from "./automationSafety.js";
+import {
+  CODEX_REVIEW_SANDBOX,
+  codexChildProcessOptions,
+  prepareCodexWorkspace
+} from "./codexChildProcess.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
 
 interface ActiveCandidateDocument {
@@ -67,12 +72,15 @@ function loadConfig(): CodexCandidateAutomationConfig {
   };
 }
 
-function codexSandboxMode(): string {
-  return envString("CODEX_CANDIDATE_AUTOMATION_SANDBOX") ?? "danger-full-access";
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function clearSupplementaryGroups(): void {
+  if (typeof process.setgroups !== "function") {
+    throw new Error("Codex candidate automation requires POSIX supplementary-group isolation.");
+  }
+  process.setgroups([]);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -298,8 +306,11 @@ async function runCodexExec(
   const dir = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
   const outputPath = path.join(dir, "last-message.txt");
   try {
+    const childOptions = codexChildProcessOptions();
     await writeFile(outputPath, "", "utf-8");
     const prompt = typeof promptInput === "string" ? promptInput : await promptInput(dir);
+    await prepareCodexWorkspace(dir, childOptions, { writable: false });
+    await chmod(outputPath, 0o600);
     const command = config.command[0] ?? "codex";
     const commandPrefixArgs = config.command.slice(1);
     const args = [
@@ -308,7 +319,7 @@ async function runCodexExec(
       "never",
       "exec",
       "--sandbox",
-      codexSandboxMode(),
+      CODEX_REVIEW_SANDBOX,
       "--ephemeral",
       "--skip-git-repo-check",
       "-C",
@@ -322,7 +333,12 @@ async function runCodexExec(
     args.push("-");
 
     const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(command, args, { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(command, args, {
+        cwd: dir,
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: true,
+        ...childOptions
+      });
       let stdout = "";
       let stderr = "";
       let settled = false;
@@ -333,10 +349,19 @@ async function runCodexExec(
         }
         settled = true;
         clearTimeout(timeout);
+        if (child.pid !== undefined) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+              reject(error);
+              return;
+            }
+          }
+        }
         callback();
       };
       timeout = setTimeout(() => {
-        child.kill("SIGTERM");
         finish(() => reject(new Error(`Codex candidate automation timed out after ${config.timeoutSeconds} seconds.`)));
       }, config.timeoutSeconds * 1000);
       child.stdout.setEncoding("utf-8");
@@ -509,6 +534,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
 }
 
 async function main(): Promise<void> {
+  clearSupplementaryGroups();
   const config = loadConfig();
   do {
     try {

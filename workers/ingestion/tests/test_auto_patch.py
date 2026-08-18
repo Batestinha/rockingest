@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from climbing_ingest_worker.auto_patch import (
     AutoPatchConfig,
@@ -42,6 +45,7 @@ from climbing_ingest_worker.auto_patch import (
     synthesize_patch,
     worktree_paths_for_branch_from_porcelain,
 )
+from climbing_ingest_worker.codex_environment import CodexChildProcessConfig
 
 
 def make_patch_run(
@@ -577,7 +581,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
 
             self.assertEqual(eval_report_path(config, worktree), work_dir / "run-1-eval-report.json")
 
-    def test_codex_exec_args_use_read_only_noninteractive_mode(self) -> None:
+    def test_codex_exec_args_use_workspace_write_noninteractive_mode(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             config = AutoPatchConfig(
@@ -600,10 +604,11 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
 
         self.assertEqual(args[:4], ["codex", "--ask-for-approval", "never", "exec"])
         self.assertIn("--sandbox", args)
-        self.assertIn("read-only", args)
+        self.assertIn("workspace-write", args)
         self.assertIn("--ask-for-approval", args)
         self.assertIn("never", args)
         self.assertIn("--ephemeral", args)
+        self.assertIn("--skip-git-repo-check", args)
         self.assertIn("-m", args)
         self.assertIn("gpt-test", args)
         self.assertEqual(args[-1], "-")
@@ -611,48 +616,90 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
     def test_synthesize_patch_invokes_codex_command(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            script = root / "fake-codex"
-            script.write_text(
-                """#!/bin/sh
-out=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--output-last-message" ]; then
-    shift
-    out="$1"
-  fi
-  shift || true
-done
-cat >/dev/null
-cat > "$out" <<'EOF'
-diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
---- a/workers/ingestion/tests/test_candidates.py
-+++ b/workers/ingestion/tests/test_candidates.py
-@@ -1 +1 @@
--old
-+new
-EOF
-""",
-                encoding="utf-8",
+            source_path = (
+                root
+                / "workers"
+                / "ingestion"
+                / "src"
+                / "climbing_ingest_worker"
+                / "candidates.py"
             )
-            script.chmod(0o755)
+            source_path.parent.mkdir(parents=True)
+            source_path.write_text("controller-owned source\n", encoding="utf-8")
+            git_marker = root / ".git" / "controller-marker"
+            git_marker.parent.mkdir()
+            git_marker.write_text("controller-owned git metadata\n", encoding="utf-8")
+            dependency_shim = root / "node_modules" / ".bin" / "npm"
+            dependency_shim.parent.mkdir(parents=True)
+            dependency_shim.write_text("controller-owned dependency\n", encoding="utf-8")
+            (root / "controller-link").symlink_to(git_marker)
             config = AutoPatchConfig(
                 database_url="postgres://user:pass@localhost:5432/test",
                 repo_root=root,
                 work_dir=root / "work",
                 run_once=True,
                 python_executable="python",
-                codex_command=[str(script)],
+                codex_command=["codex"],
                 codex_timeout_seconds=60,
             )
-
-            diff = synthesize_patch(
-                config,
-                AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
-                make_patch_run(),
-                [],
-                root,
-                {"ok": False},
+            child = CodexChildProcessConfig(
+                uid=os.geteuid(),
+                gid=os.getegid(),
+                environment={
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/home/codex-child",
+                    "CODEX_HOME": "/home/codex-child/.codex",
+                },
             )
+
+            def fake_run(args: list[str], **kwargs: object) -> dict[str, object]:
+                isolated_worktree = Path(str(kwargs["cwd"]))
+                self.assertNotEqual(isolated_worktree, root)
+                self.assertEqual(Path(args[args.index("-C") + 1]), isolated_worktree)
+                self.assertFalse((isolated_worktree / ".git").exists())
+                self.assertFalse((isolated_worktree / "node_modules").exists())
+                self.assertFalse((isolated_worktree / "controller-link").exists())
+                isolated_source = isolated_worktree / source_path.relative_to(root)
+                isolated_source.write_text("untrusted direct edit\n", encoding="utf-8")
+                (isolated_worktree / ".git").mkdir()
+                output_index = args.index("--output-last-message") + 1
+                Path(args[output_index]).write_text(
+                    """diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
+--- a/workers/ingestion/tests/test_candidates.py
++++ b/workers/ingestion/tests/test_candidates.py
+@@ -1 +1 @@
+-old
++new
+""",
+                    encoding="utf-8",
+                )
+                self.assertEqual(kwargs["env"], child.environment)
+                self.assertFalse(kwargs["inherit_environment"])
+                self.assertEqual(kwargs["user"], child.uid)
+                self.assertEqual(kwargs["group"], child.gid)
+                self.assertEqual(kwargs["extra_groups"], ())
+                self.assertEqual(kwargs["umask"], 0o077)
+                self.assertTrue(kwargs["kill_process_group_on_exit"])
+                return {"ok": True, "stdout": "", "stderr": "", "exitCode": 0}
+
+            with patch(
+                "climbing_ingest_worker.auto_patch.codex_child_process_config",
+                return_value=child,
+            ), patch("climbing_ingest_worker.auto_patch.run_command", side_effect=fake_run):
+                diff = synthesize_patch(
+                    config,
+                    AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
+                    make_patch_run(),
+                    [],
+                    root,
+                    {"ok": False},
+                )
+
+            self.assertEqual(source_path.read_text(encoding="utf-8"), "controller-owned source\n")
+            self.assertEqual(git_marker.read_text(encoding="utf-8"), "controller-owned git metadata\n")
+            self.assertEqual(dependency_shim.read_text(encoding="utf-8"), "controller-owned dependency\n")
+            artifact = config.work_dir / f"{make_patch_run().id}-codex-diff.txt"
+            self.assertEqual(stat.S_IMODE(artifact.stat().st_mode), 0o600)
 
         self.assertTrue(diff.startswith("diff --git "))
         self.assertIn("+new", diff)

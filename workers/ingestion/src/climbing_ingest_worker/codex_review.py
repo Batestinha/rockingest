@@ -18,6 +18,11 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
+from .codex_environment import (
+    codex_child_process_config,
+    codex_popen_kwargs,
+    prepare_codex_workspace,
+)
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
 from .parser_version import DETERMINISTIC_PARSER_VERSION
@@ -703,9 +708,7 @@ def _codex_model() -> str:
 
 
 def _codex_sandbox_mode() -> str:
-    value = os.environ.get("CODEX_REVIEW_SANDBOX") or "danger-full-access"
-    value = value.strip()
-    return value if value else "danger-full-access"
+    return "read-only"
 
 
 def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
@@ -830,7 +833,9 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
     cwd = cwd or Path.cwd()
     command = _codex_command()
     model = _codex_model()
+    child = codex_child_process_config()
     with tempfile.TemporaryDirectory(prefix="codex-runtime-review-") as temp_dir:
+        prepare_codex_workspace(Path(temp_dir), child, writable=True)
         output_path = Path(temp_dir) / "last-message.txt"
         args = [
             *command,
@@ -857,19 +862,28 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=True,
+            **codex_popen_kwargs(child),
         )
         try:
-            stdout, stderr = process.communicate(input=prompt, timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
+            try:
+                stdout, stderr = process.communicate(input=prompt, timeout=timeout_seconds)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                stdout, stderr = process.communicate()
+                details = stderr or stdout or f"codex exec timed out after {timeout_seconds}s"
+                if len(details) > 4000:
+                    details = "[truncated]\n" + details[-4000:]
+                raise RuntimeError(f"codex exec timed out after {timeout_seconds}s\n{details}")
+        finally:
+            # Codex may launch helpers; do not leave same-identity descendants
+            # alive after the bounded review invocation completes.
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            stdout, stderr = process.communicate()
-            details = stderr or stdout or f"codex exec timed out after {timeout_seconds}s"
-            if len(details) > 4000:
-                details = "[truncated]\n" + details[-4000:]
-            raise RuntimeError(f"codex exec timed out after {timeout_seconds}s\n{details}")
         returncode = process.returncode if process.returncode is not None else 0
         if returncode != 0:
             details = stderr or stdout or f"codex exec exited with {returncode}"
@@ -1080,6 +1094,11 @@ def auto_review_once(
         with tempfile.TemporaryDirectory(prefix="codex-runtime-review-workspace-") as temp_dir:
             workspace = Path(temp_dir)
             staged_context = _stage_runtime_review_images(context, workspace)
+            prepare_codex_workspace(
+                workspace,
+                codex_child_process_config(),
+                writable=False,
+            )
             response_text = _run_codex_exec(
                 _runtime_review_prompt(staged_context),
                 timeout_seconds=timeout_seconds,
