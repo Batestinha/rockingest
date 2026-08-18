@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -8,9 +8,14 @@ import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContex
 import { applyCodexCandidateDecisionImport, exportCodexCandidateReviewContexts } from "./codexCandidateDecisions.js";
 import { automationPauseReason } from "./automationSafety.js";
 import {
-  CODEX_REVIEW_SANDBOX,
+  codexReviewExecCommand,
   codexChildProcessOptions,
-  prepareCodexWorkspace
+  createCodexHandoffFile,
+  prepareCodexWorkspace,
+  readCodexHandoffFile,
+  reclaimCodexTree,
+  runWithCodexChildBoundary,
+  stageCodexHome
 } from "./codexChildProcess.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
 
@@ -303,107 +308,112 @@ async function runCodexExec(
   config: CodexCandidateAutomationConfig,
   promptInput: string | ((workspace: string) => Promise<string>)
 ): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
-  const outputPath = path.join(dir, "last-message.txt");
+  const isolatedRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
   try {
+    await chmod(isolatedRoot, 0o711);
     const childOptions = codexChildProcessOptions();
-    await writeFile(outputPath, "", "utf-8");
-    const prompt = typeof promptInput === "string" ? promptInput : await promptInput(dir);
-    await prepareCodexWorkspace(dir, childOptions, { writable: false });
-    await chmod(outputPath, 0o600);
-    const command = config.command[0] ?? "codex";
-    const commandPrefixArgs = config.command.slice(1);
-    const args = [
-      ...commandPrefixArgs,
-      "--ask-for-approval",
-      "never",
-      "exec",
-      "--sandbox",
-      CODEX_REVIEW_SANDBOX,
-      "--ephemeral",
-      "--skip-git-repo-check",
-      "-C",
-      dir,
-      "--output-last-message",
-      outputPath
-    ];
-    if (config.model) {
-      args.push("-m", config.model);
-    }
-    args.push("-");
+    const workspace = path.join(isolatedRoot, "workspace");
+    const runtimeRoot = path.join(isolatedRoot, "runtime");
+    const outputPath = path.join(isolatedRoot, "last-message.txt");
+    await mkdir(workspace);
+    const prompt = typeof promptInput === "string" ? promptInput : await promptInput(workspace);
+    const childEnvironment = await stageCodexHome(childOptions, runtimeRoot);
+    await prepareCodexWorkspace(workspace, childOptions, { writable: false });
+    await prepareCodexWorkspace(runtimeRoot, childOptions, { writable: true });
+    await createCodexHandoffFile(outputPath, childOptions);
+    const invocation = codexReviewExecCommand({
+      command: config.command,
+      cwd: workspace,
+      outputPath,
+      codexHome: childEnvironment.CODEX_HOME ?? "",
+      model: config.model
+    });
 
-    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(command, args, {
-        cwd: dir,
-        stdio: ["pipe", "pipe", "pipe"],
-        detached: true,
-        ...childOptions
-      });
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      let timeout: NodeJS.Timeout;
-      const finish = (callback: () => void) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        clearTimeout(timeout);
-        if (child.pid !== undefined) {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch (error) {
-            if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-              reject(error);
-              return;
+    const result = await runWithCodexChildBoundary(
+      childOptions,
+      () => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn(invocation.executable, invocation.args, {
+          cwd: workspace,
+          stdio: ["pipe", "pipe", "pipe"],
+          detached: true,
+          ...childOptions,
+          env: childEnvironment
+        });
+        let stdout = "";
+        let stderr = "";
+        let settled = false;
+        let timeout: NodeJS.Timeout;
+        const finish = (callback: () => void) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timeout);
+          if (child.pid !== undefined) {
+            try {
+              process.kill(-child.pid, "SIGKILL");
+            } catch (error) {
+              if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+                reject(error);
+                return;
+              }
             }
           }
-        }
-        callback();
-      };
-      timeout = setTimeout(() => {
-        finish(() => reject(new Error(`Codex candidate automation timed out after ${config.timeoutSeconds} seconds.`)));
-      }, config.timeoutSeconds * 1000);
-      child.stdout.setEncoding("utf-8");
-      child.stderr.setEncoding("utf-8");
-      child.stdout.on("data", (chunk: string) => {
-        stdout += chunk;
-      });
-      child.stderr.on("data", (chunk: string) => {
-        stderr += chunk;
-      });
-      child.on("error", (error) => {
-        finish(() => reject(error));
-      });
-      child.stdin.on("error", (error: NodeJS.ErrnoException) => {
-        if (error.code === "EPIPE") {
-          return;
-        }
-        finish(() => reject(error));
-      });
-      child.on("close", (code) => {
-        finish(() => resolve({ code, stdout, stderr }));
-      });
-      try {
-        child.stdin.end(prompt);
-      } catch (error) {
-        const code = error instanceof Error && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
-        if (code !== "EPIPE") {
+          callback();
+        };
+        timeout = setTimeout(() => {
+          finish(() => reject(new Error(`Codex candidate automation timed out after ${config.timeoutSeconds} seconds.`)));
+        }, config.timeoutSeconds * 1000);
+        child.stdout.setEncoding("utf-8");
+        child.stderr.setEncoding("utf-8");
+        child.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr.on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+        child.on("error", (error) => {
           finish(() => reject(error));
+        });
+        child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+          if (error.code === "EPIPE") {
+            return;
+          }
+          finish(() => reject(error));
+        });
+        child.on("close", (code) => {
+          finish(() => resolve({ code, stdout, stderr }));
+        });
+        try {
+          child.stdin.end(prompt);
+        } catch (error) {
+          const code = error instanceof Error && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
+          if (code !== "EPIPE") {
+            finish(() => reject(error));
+          }
         }
-      }
-    });
+      })
+    );
 
     if (result.code !== 0) {
       throw new Error(tailText(result.stderr || result.stdout || `codex exec exited with ${result.code}`, 4000));
     }
-    const output = (await readFile(outputPath, "utf-8")).trim() || result.stdout.trim();
+    const outputStat = await stat(outputPath);
+    const output = (
+      outputStat.size > 0
+        ? await readCodexHandoffFile(outputPath, childOptions)
+        : result.stdout
+    ).trim();
     if (!output) {
       throw new Error("Codex candidate automation returned an empty response.");
     }
     return output;
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    try {
+      await reclaimCodexTree(isolatedRoot);
+    } finally {
+      await rm(isolatedRoot, { recursive: true, force: true });
+    }
   }
 }
 

@@ -9,7 +9,6 @@ import signal
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -19,9 +18,15 @@ from typing import Any, Literal
 from uuid import UUID
 
 from .codex_environment import (
+    codex_review_exec_args,
     codex_child_process_config,
     codex_popen_kwargs,
+    create_child_handoff_file,
+    disposable_codex_directory,
     prepare_codex_workspace,
+    read_child_handoff_file,
+    require_child_uid_reaped,
+    stage_codex_home,
 )
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
@@ -707,10 +712,6 @@ def _codex_model() -> str:
     )
 
 
-def _codex_sandbox_mode() -> str:
-    return "read-only"
-
-
 def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
     import psycopg
     from psycopg.rows import dict_row
@@ -834,37 +835,33 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
     command = _codex_command()
     model = _codex_model()
     child = codex_child_process_config()
-    with tempfile.TemporaryDirectory(prefix="codex-runtime-review-") as temp_dir:
-        prepare_codex_workspace(Path(temp_dir), child, writable=True)
-        output_path = Path(temp_dir) / "last-message.txt"
-        args = [
-            *command,
-            "--ask-for-approval",
-            "never",
-            "exec",
-            "--sandbox",
-            _codex_sandbox_mode(),
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "-C",
-            str(cwd),
-            "--output-last-message",
-            str(output_path),
-        ]
-        if model:
-            args.extend(["-m", model])
-        args.append("-")
-        process = subprocess.Popen(
-            args,
+    with disposable_codex_directory(prefix="codex-runtime-review-") as isolated_root:
+        isolated_root.chmod(0o711)
+        runtime_root = isolated_root / "runtime"
+        child_environment = stage_codex_home(child, runtime_root)
+        prepare_codex_workspace(runtime_root, child, writable=True)
+        output_path = create_child_handoff_file(isolated_root, child)
+        args = codex_review_exec_args(
+            command,
             cwd=cwd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-            **codex_popen_kwargs(child),
+            output_path=output_path,
+            codex_home=Path(child_environment["CODEX_HOME"]),
+            model=model,
         )
+        process: subprocess.Popen[str] | None = None
         try:
+            popen_kwargs = codex_popen_kwargs(child)
+            popen_kwargs["env"] = child_environment
+            process = subprocess.Popen(
+                args,
+                cwd=cwd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+                **popen_kwargs,
+            )
             try:
                 stdout, stderr = process.communicate(input=prompt, timeout=timeout_seconds)
             except subprocess.TimeoutExpired:
@@ -878,19 +875,29 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
                     details = "[truncated]\n" + details[-4000:]
                 raise RuntimeError(f"codex exec timed out after {timeout_seconds}s\n{details}")
         finally:
-            # Codex may launch helpers; do not leave same-identity descendants
-            # alive after the bounded review invocation completes.
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+                if process is not None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            finally:
+                # Run only after Codex exits, so its own bwrap/unshare setup is
+                # not interrupted. The service has a private PID namespace and
+                # one dedicated child UID, making this a complete survivor sweep.
+                require_child_uid_reaped(child)
+        assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
         if returncode != 0:
             details = stderr or stdout or f"codex exec exited with {returncode}"
             if len(details) > 4000:
                 details = "[truncated]\n" + details[-4000:]
             raise RuntimeError(details)
-        text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else stdout
+        text = (
+            read_child_handoff_file(output_path, child).decode("utf-8", errors="replace")
+            if output_path.stat().st_size > 0
+            else stdout
+        )
         if not text.strip():
             raise RuntimeError("Codex runtime review returned an empty response.")
         return text.strip()
@@ -1091,8 +1098,7 @@ def auto_review_once(
         )
 
     try:
-        with tempfile.TemporaryDirectory(prefix="codex-runtime-review-workspace-") as temp_dir:
-            workspace = Path(temp_dir)
+        with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
             staged_context = _stage_runtime_review_images(context, workspace)
             prepare_codex_workspace(
                 workspace,

@@ -11,7 +11,6 @@ from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_PROVIDER,
     DETERMINISTIC_PARSER_VERSION,
     _coerce_auto_review_records,
-    _codex_sandbox_mode,
     _load_page_rows,
     _run_codex_exec,
     normalize_review_records,
@@ -180,19 +179,38 @@ class CodexRuntimeReviewTest(unittest.TestCase):
 
     def test_run_codex_exec_reports_timeouts(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {"PATH": "/usr/bin:/bin"})
+
+        def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
+            codex_home = runtime_root / "home" / ".codex"
+            codex_home.mkdir(parents=True)
+            return {"PATH": "/usr/bin:/bin", "HOME": str(codex_home.parent), "CODEX_HOME": str(codex_home)}
+
+        def fake_handoff(parent: Path, _child: CodexChildProcessConfig) -> Path:
+            output = parent / "output.txt"
+            output.write_text("", encoding="utf-8")
+            return output
+
         with patch("climbing_ingest_worker.codex_review._codex_command", return_value=["sh", "-c", "sleep 2"]), patch(
             "climbing_ingest_worker.codex_review.codex_child_process_config",
             return_value=child,
         ), patch(
+            "climbing_ingest_worker.codex_review.stage_codex_home",
+            side_effect=fake_stage,
+        ), patch(
             "climbing_ingest_worker.codex_review.prepare_codex_workspace",
+        ), patch(
+            "climbing_ingest_worker.codex_review.create_child_handoff_file",
+            side_effect=fake_handoff,
         ), patch(
             "climbing_ingest_worker.codex_review.codex_popen_kwargs",
             return_value={"env": child.environment},
+        ), patch(
+            "climbing_ingest_worker.codex_review.require_child_uid_reaped",
         ):
             with self.assertRaisesRegex(RuntimeError, "timed out"):
                 _run_codex_exec("{}", timeout_seconds=1, cwd=Path("/"))
 
-    def test_run_codex_exec_uses_distinct_allowlisted_read_only_child(self) -> None:
+    def test_run_codex_exec_stages_auth_and_reaps_only_after_codex_exits(self) -> None:
         child = CodexChildProcessConfig(
             12002,
             12003,
@@ -202,6 +220,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                 "CODEX_HOME": "/home/codex-child/.codex",
             },
         )
+        events: list[str] = []
 
         class FakeProcess:
             pid = 42
@@ -210,29 +229,59 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             def communicate(self, input: str, timeout: int) -> tuple[str, str]:
                 self.input = input
                 self.timeout = timeout
+                events.append("communicated")
                 return '{"reviews": []}', ""
+
+        def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
+            codex_home = runtime_root / "home" / ".codex"
+            codex_home.mkdir(parents=True)
+            return {
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(codex_home.parent),
+                "CODEX_HOME": str(codex_home),
+            }
+
+        def fake_handoff(parent: Path, _child: CodexChildProcessConfig) -> Path:
+            output = parent / "output.txt"
+            output.write_text("", encoding="utf-8")
+            return output
 
         with patch(
             "climbing_ingest_worker.codex_review.codex_child_process_config",
             return_value=child,
         ), patch(
+            "climbing_ingest_worker.codex_review.stage_codex_home",
+            side_effect=fake_stage,
+        ), patch(
             "climbing_ingest_worker.codex_review.prepare_codex_workspace",
+        ), patch(
+            "climbing_ingest_worker.codex_review.create_child_handoff_file",
+            side_effect=fake_handoff,
         ), patch(
             "climbing_ingest_worker.codex_review.subprocess.Popen",
             return_value=FakeProcess(),
-        ) as popen:
+        ) as popen, patch(
+            "climbing_ingest_worker.codex_review.os.killpg",
+        ), patch(
+            "climbing_ingest_worker.codex_review.require_child_uid_reaped",
+            side_effect=lambda _child: events.append("reaped"),
+        ):
             result = _run_codex_exec("{}", timeout_seconds=60, cwd=Path("/"))
 
         self.assertEqual(result, '{"reviews": []}')
         args = popen.call_args.args[0]
         kwargs = popen.call_args.kwargs
-        self.assertEqual(_codex_sandbox_mode(), "read-only")
-        self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
-        self.assertEqual(kwargs["env"], child.environment)
+        self.assertNotIn("--sandbox", args)
+        self.assertIn("--ignore-user-config", args)
+        self.assertIn("--strict-config", args)
+        self.assertIn("--ephemeral", args)
+        self.assertTrue(any(value.startswith("permissions.rockdev-read-only-review=") for value in args))
+        self.assertNotEqual(kwargs["env"]["CODEX_HOME"], child.environment["CODEX_HOME"])
         self.assertEqual(kwargs["user"], child.uid)
         self.assertEqual(kwargs["group"], child.gid)
         self.assertEqual(kwargs["extra_groups"], ())
         self.assertEqual(kwargs["umask"], 0o077)
+        self.assertEqual(events, ["communicated", "reaped"])
 
     def test_coerce_auto_review_records_synthesizes_missing_selected_page(self) -> None:
         records, stats = _coerce_auto_review_records(

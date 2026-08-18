@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
+import { unlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
-  CODEX_REVIEW_SANDBOX,
+  CODEX_REVIEW_PERMISSION_PROFILE,
+  childUidProcessIds,
   codexChildProcessOptions,
-  prepareCodexWorkspace
+  codexReviewExecCommand,
+  codexReviewPermissionProfileOverride,
+  prepareCodexWorkspace,
+  reapChildUidProcesses,
+  runWithCodexChildBoundary,
+  stageCodexHome
 } from "./codexChildProcess.js";
 
 test("Codex child gets only runtime essentials under a distinct UID/GID", () => {
@@ -49,7 +57,7 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     LANG: "C.UTF-8",
     HTTPS_PROXY: "http://model-proxy.invalid:8080"
   });
-  assert.equal(CODEX_REVIEW_SANDBOX, "read-only");
+  assert.equal(CODEX_REVIEW_PERMISSION_PROFILE, "rockdev-read-only-review");
 });
 
 test("Codex child identity rejects root, malformed, and parent identities", () => {
@@ -61,6 +69,191 @@ test("Codex child identity rejects root, malformed, and parent identities", () =
     () => codexChildProcessOptions({ CODEX_CHILD_UID: "12002", CODEX_CHILD_GID: "12003" }, { uid: 12002, gid: 12003 }),
     /distinct child UID and GID/u
   );
+  assert.throws(
+    () => codexChildProcessOptions({ CODEX_CHILD_UID: "12002", CODEX_CHILD_GID: "12003" }, { uid: 1000, gid: 1000 }),
+    /controller must run as root/u
+  );
+});
+
+test("review argv uses an exact strict read-only profile with recursive auth denial and no tool network", () => {
+  const codexHome = path.join("/tmp", "codex-review-runtime", "home", ".codex");
+  const invocation = codexReviewExecCommand({
+    command: ["codex-wrapper", "--wrapper-flag"],
+    cwd: "/evidence",
+    outputPath: "/handoff/output.txt",
+    codexHome,
+    model: "gpt-test"
+  });
+
+  assert.equal(invocation.executable, "codex-wrapper");
+  assert.deepEqual(invocation.args.slice(0, 4), ["--wrapper-flag", "--ask-for-approval", "never", "exec"]);
+  assert.equal(invocation.args.includes("--sandbox"), false);
+  assert.equal(invocation.args.includes("--ignore-user-config"), true);
+  assert.equal(invocation.args.includes("--strict-config"), true);
+  assert.equal(invocation.args.includes(`default_permissions=\"${CODEX_REVIEW_PERMISSION_PROFILE}\"`), true);
+  const profile = invocation.args.find((value) => value.startsWith(`permissions.${CODEX_REVIEW_PERMISSION_PROFILE}=`));
+  assert.ok(profile);
+  assert.match(profile, /extends=":read-only"/u);
+  assert.match(profile, new RegExp(`${JSON.stringify(path.resolve(codexHome)).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}=\"deny\"`, "u"));
+  assert.match(profile, /network=\{ enabled=false \}/u);
+  assert.equal(invocation.args.includes("--ephemeral"), true);
+  assert.deepEqual(invocation.args.slice(-3), ["-m", "gpt-test", "-"]);
+});
+
+test("controller auth is copied into an ephemeral home without user configuration", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "codex-auth-stage-test-"));
+  const sourceHome = path.join(root, "controller-codex-home");
+  const runtimeRoot = path.join(root, "runtime");
+  try {
+    await mkdir(sourceHome, { mode: 0o700 });
+    await writeFile(path.join(sourceHome, "auth.json"), '{"token":"control-plane-only"}\n', { mode: 0o600 });
+    await writeFile(path.join(sourceHome, "config.toml"), "untrusted = true\n", { mode: 0o600 });
+    const child = {
+      uid: (process.geteuid?.() ?? process.getuid?.() ?? 1000) + 10000,
+      gid: (process.getegid?.() ?? process.getgid?.() ?? 1000) + 10000,
+      env: { PATH: "/usr/bin:/bin", HOME: "/root", CODEX_HOME: sourceHome }
+    };
+
+    const environment = await stageCodexHome(child, runtimeRoot);
+    const stagedHome = environment.CODEX_HOME;
+    assert.ok(stagedHome);
+    assert.notEqual(stagedHome, sourceHome);
+    assert.equal(path.dirname(stagedHome), environment.HOME);
+    assert.equal(await readFile(path.join(stagedHome, "auth.json"), "utf-8"), '{"token":"control-plane-only"}\n');
+    assert.equal((await lstat(path.join(stagedHome, "auth.json"))).mode & 0o777, 0o600);
+    await assert.rejects(readFile(path.join(stagedHome, "config.toml"), "utf-8"), /ENOENT/u);
+    assert.equal(await readFile(path.join(sourceHome, "auth.json"), "utf-8"), '{"token":"control-plane-only"}\n');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("auth staging rejects a persistent credential source controlled by the child identity", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "codex-auth-owner-test-"));
+  const sourceHome = path.join(root, "controller-codex-home");
+  try {
+    await mkdir(sourceHome);
+    await writeFile(path.join(sourceHome, "auth.json"), '{"token":"unsafe"}\n', { mode: 0o600 });
+    await assert.rejects(
+      stageCodexHome({
+        uid: process.geteuid?.() ?? process.getuid?.() ?? 0,
+        gid: process.getegid?.() ?? process.getgid?.() ?? 0,
+        env: { CODEX_HOME: sourceHome }
+      }, path.join(root, "runtime")),
+      /credential source must not be controlled/u
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const codexSandboxProbe = spawnSync("codex", ["--version"], { encoding: "utf-8" });
+test("permission profile denies model-tool reads anywhere below CODEX_HOME", {
+  skip: codexSandboxProbe.error ? "Codex sandbox executable is unavailable" : false
+}, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "codex-auth-denial-test-"));
+  const codexHome = path.join(root, "codex-home");
+  const nested = path.join(codexHome, "nested");
+  const workspace = path.join(root, "workspace");
+  try {
+    await mkdir(nested, { recursive: true });
+    await mkdir(workspace);
+    await writeFile(path.join(nested, "auth-copy.json"), "must-not-be-readable-by-tools\n", { mode: 0o600 });
+    const result = spawnSync("codex", [
+      "sandbox",
+      "-c",
+      codexReviewPermissionProfileOverride(codexHome),
+      "-P",
+      CODEX_REVIEW_PERMISSION_PROFILE,
+      "-C",
+      workspace,
+      "/bin/sh",
+      "-c",
+      'cat "$CODEX_HOME/nested/auth-copy.json"'
+    ], {
+      encoding: "utf-8",
+      env: { PATH: process.env.PATH, HOME: root, CODEX_HOME: codexHome }
+    });
+
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.stdout, /must-not-be-readable-by-tools/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("UID reaper stops and kills every matching non-zombie process", async () => {
+  const procRoot = await mkdtemp(path.join(tmpdir(), "codex-proc-test-"));
+  try {
+    for (const [processId, processUid, state] of [
+      [31, 10002, "S"],
+      [32, 10002, "R"],
+      [33, 10002, "Z"],
+      [34, 10003, "S"]
+    ] as const) {
+      const processDirectory = path.join(procRoot, String(processId));
+      await mkdir(processDirectory);
+      await writeFile(
+        path.join(processDirectory, "status"),
+        `State:\t${state} (test)\nUid:\t${processUid}\t${processUid}\t${processUid}\t${processUid}\n`
+      );
+    }
+    const signals: Array<[number, NodeJS.Signals]> = [];
+    assert.deepEqual(await childUidProcessIds(10002, procRoot), [31, 32]);
+    assert.equal(await reapChildUidProcesses(10002, {
+      procRoot,
+      killProcess: (processId, signal) => {
+        signals.push([processId, signal]);
+        if (signal === "SIGKILL") {
+          unlinkSync(path.join(procRoot, String(processId), "status"));
+        }
+      }
+    }), true);
+    assert.deepEqual(signals, [
+      [31, "SIGSTOP"],
+      [32, "SIGSTOP"],
+      [31, "SIGKILL"],
+      [32, "SIGKILL"]
+    ]);
+  } finally {
+    await rm(procRoot, { recursive: true, force: true });
+  }
+});
+
+test("child boundary reaps after success and failure, never while Codex is active", async () => {
+  const child = { uid: 10002 };
+  const successEvents: string[] = [];
+  const result = await runWithCodexChildBoundary(
+    child,
+    async () => {
+      successEvents.push("codex-active");
+      await Promise.resolve();
+      successEvents.push("codex-settled");
+      return "ok";
+    },
+    async (target) => {
+      assert.equal(target.uid, child.uid);
+      successEvents.push("uid-reaped");
+    }
+  );
+  assert.equal(result, "ok");
+  assert.deepEqual(successEvents, ["codex-active", "codex-settled", "uid-reaped"]);
+
+  const failureEvents: string[] = [];
+  await assert.rejects(
+    runWithCodexChildBoundary(
+      child,
+      async () => {
+        failureEvents.push("codex-failed");
+        throw new Error("invocation failed");
+      },
+      async () => {
+        failureEvents.push("uid-reaped");
+      }
+    ),
+    /invocation failed/u
+  );
+  assert.deepEqual(failureEvents, ["codex-failed", "uid-reaped"]);
 });
 
 test("read-only Codex workspace excludes external symlink targets", async () => {
