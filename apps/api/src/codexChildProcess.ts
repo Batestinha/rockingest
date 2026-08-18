@@ -487,20 +487,28 @@ export async function prepareCodexWorkspace(
     throw new Error(`Codex workspace must be a real directory: ${workspace}`);
   }
 
-  const prepare = async (target: string): Promise<void> => {
+  const controllerUid = process.geteuid?.() ?? process.getuid?.() ?? -1;
+  const preparedPaths: Array<{ target: string; targetStat: Stats }> = [];
+  const collect = async (target: string): Promise<void> => {
     const targetStat = await lstat(target);
     if (targetStat.isSymbolicLink()) {
       return;
     }
     if (targetStat.isDirectory()) {
       for (const entry of await readdir(target, { withFileTypes: true })) {
-        await prepare(path.join(target, entry.name));
+        await collect(path.join(target, entry.name));
       }
     } else if (!targetStat.isFile()) {
       throw new Error(`Unsupported node in Codex workspace: ${target}`);
     }
+    if (targetStat.uid !== controllerUid) {
+      throw new Error(`Codex workspace must be controller-owned before handoff: ${target}`);
+    }
+    preparedPaths.push({ target, targetStat });
+  };
 
-    await chown(target, child.uid, child.gid);
+  await collect(workspace);
+  for (const { target, targetStat } of preparedPaths) {
     const mode = targetStat.isDirectory()
       ? input.writable
         ? 0o700
@@ -508,8 +516,10 @@ export async function prepareCodexWorkspace(
       : input.writable
         ? 0o600 | (targetStat.mode & 0o100)
         : 0o400 | (targetStat.mode & 0o100);
-    await chmod(target, mode);
-  };
 
-  await prepare(workspace);
+    // The controller intentionally has CAP_CHOWN but not CAP_FOWNER. Set the
+    // final mode while it still owns the node, then transfer ownership.
+    await chmod(target, mode);
+    await chown(target, child.uid, child.gid);
+  }
 }

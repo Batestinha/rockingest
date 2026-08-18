@@ -499,13 +499,22 @@ def prepare_codex_workspace(
         reverse=True,
     )
     paths.append(root)
+    controller_uid = os.geteuid()
+    prepared_paths: list[tuple[Path, os.stat_result]] = []
     for path in paths:
         path_stat = path.lstat()
         if not (stat.S_ISDIR(path_stat.st_mode) or stat.S_ISREG(path_stat.st_mode)):
             raise RuntimeError(f"Unsupported node in Codex workspace: {path}")
-        os.chown(path, config.uid, config.gid, follow_symlinks=False)
+        if path_stat.st_uid != controller_uid:
+            raise RuntimeError(f"Codex workspace must be controller-owned before handoff: {path}")
+        prepared_paths.append((path, path_stat))
+
+    for path, path_stat in prepared_paths:
         if stat.S_ISDIR(path_stat.st_mode):
             mode = directory_owner_bits
         else:
             mode = file_owner_bits | (path_stat.st_mode & stat.S_IXUSR)
+        # The documented controller retains CAP_CHOWN but not CAP_FOWNER.
+        # Apply the final mode while it still owns the node, then transfer it.
         os.chmod(path, mode, follow_symlinks=False)
+        os.chown(path, config.uid, config.gid, follow_symlinks=False)

@@ -44,8 +44,14 @@ docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
   "${automation_image_id}" \
   bash /test/prepare-runtime-auth.sh /boundary/source /boundary/runtime
 
-[[ $(stat -c '%u:%g:%a' -- "${runtime_root}/codex-controller/auth.json") == 0:0:400 ]]
-[[ $(find "${runtime_root}" -mindepth 1 -type l -print -quit) == '' ]]
+docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges \
+  -v "${runtime_root}:/runtime:ro,z" \
+  "${automation_image_id}" \
+  sh -euc '
+    test "$(stat -c "%u:%g:%a" /runtime/codex-controller/auth.json)" = 0:0:400
+    test -z "$(find /runtime -mindepth 1 -type l -print -quit)"
+  '
 
 # Run the controller with the exact production identity/capability shape. The
 # child sees the staged auth needed by the Codex control plane, but neither its
@@ -70,13 +76,13 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 from climbing_ingest_worker.codex_environment import (
     codex_child_process_config,
     codex_popen_kwargs,
+    disposable_codex_directory,
     prepare_codex_workspace,
     require_child_uid_reaped,
     stage_codex_home,
@@ -118,9 +124,9 @@ else:
 '''
 
 config = codex_child_process_config()
-with tempfile.TemporaryDirectory(prefix="codex-boundary-", dir="/tmp") as raw_root:
-    child_root = Path(raw_root) / "child"
-    child_root.mkdir()
+with disposable_codex_directory(prefix="codex-boundary-") as raw_root:
+    raw_root.chmod(0o711)
+    child_root = raw_root / "child"
     child_environment = stage_codex_home(config, child_root)
     prepare_codex_workspace(child_root, config, writable=False)
     result = subprocess.run(
@@ -150,6 +156,40 @@ survivor.wait(timeout=3)
 if survivor.returncode != -9:
     raise SystemExit(f"dedicated-UID survivor was not killed: {survivor.returncode}")
 PY
+
+# Exercise the Node controller's identical mode-before-owner handoff under the
+# production cap set (notably without DAC_OVERRIDE, DAC_READ_SEARCH, or FOWNER).
+docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
+  --cap-add CHOWN --cap-add KILL --cap-add SETGID --cap-add SETUID \
+  --security-opt no-new-privileges \
+  --tmpfs /tmp:size=16m,mode=1777 \
+  -i "${automation_image_id}" node --input-type=module - <<'JS'
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  prepareCodexWorkspace,
+  reclaimCodexTree
+} from "/app/apps/api/dist/codexChildProcess.js";
+
+const root = await mkdtemp("/tmp/codex-node-boundary-");
+const workspace = path.join(root, "workspace");
+const nested = path.join(workspace, "nested");
+const evidence = path.join(nested, "evidence.txt");
+try {
+  await mkdir(nested, { recursive: true });
+  await writeFile(evidence, "evidence", { mode: 0o600 });
+  await prepareCodexWorkspace(workspace, { uid: 10002, gid: 10002 }, { writable: false });
+  const workspaceStat = await stat(workspace);
+  assert.deepEqual(
+    [workspaceStat.uid, workspaceStat.gid, workspaceStat.mode & 0o777],
+    [10002, 10002, 0o500]
+  );
+} finally {
+  await reclaimCodexTree(root);
+  await rm(root, { recursive: true, force: true });
+}
+JS
 
 # The generated-code verifier must still execute ordinary Node subprocesses,
 # while socket creation and process-session escape fail with EPERM.

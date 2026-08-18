@@ -346,15 +346,47 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             nested.mkdir(parents=True)
             evidence.write_text("evidence", encoding="utf-8")
             child = CodexChildProcessConfig(12002, 12003, {})
-            ownership_order: list[Path] = []
+            transfer_order: list[tuple[str, Path]] = []
 
             with patch(
                 "climbing_ingest_worker.codex_environment.os.chown",
-                side_effect=lambda path, *_args, **_kwargs: ownership_order.append(Path(path)),
-            ), patch("climbing_ingest_worker.codex_environment.os.chmod"):
+                side_effect=lambda path, *_args, **_kwargs: transfer_order.append(("chown", Path(path))),
+            ), patch(
+                "climbing_ingest_worker.codex_environment.os.chmod",
+                side_effect=lambda path, *_args, **_kwargs: transfer_order.append(("chmod", Path(path))),
+            ):
                 prepare_codex_workspace(workspace, child, writable=False)
 
-            self.assertEqual(ownership_order, [evidence, nested, workspace])
+            self.assertEqual(
+                transfer_order,
+                [
+                    ("chmod", evidence),
+                    ("chown", evidence),
+                    ("chmod", nested),
+                    ("chown", nested),
+                    ("chmod", workspace),
+                    ("chown", workspace),
+                ],
+            )
+
+    def test_workspace_handoff_rejects_non_controller_owned_nodes_before_mutation(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir) / "workspace"
+            workspace.mkdir()
+            (workspace / "evidence.txt").write_text("evidence", encoding="utf-8")
+            child = CodexChildProcessConfig(12002, 12003, {})
+
+            with patch(
+                "climbing_ingest_worker.codex_environment.os.geteuid",
+                return_value=os.geteuid() + 1,
+            ), patch("climbing_ingest_worker.codex_environment.os.chmod") as chmod, patch(
+                "climbing_ingest_worker.codex_environment.os.chown"
+            ) as chown:
+                with self.assertRaisesRegex(RuntimeError, "controller-owned before handoff"):
+                    prepare_codex_workspace(workspace, child, writable=False)
+
+            chmod.assert_not_called()
+            chown.assert_not_called()
 
     @unittest.skipUnless(os.geteuid() == 0, "requires privilege to launch a distinct UID/GID")
     def test_distinct_child_cannot_read_controller_file_or_parent_proc_environment(self) -> None:
