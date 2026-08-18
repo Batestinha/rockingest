@@ -2,45 +2,85 @@
 
 ## Start and Health Check
 
-Run the app from the repository root:
+For local development and candidate-image preparation, run the app from the
+repository root:
 
 ```bash
 cp .env.example .env
-# Replace POSTGRES_PASSWORD with a new URL-safe random secret before first use.
+# Replace all three database passwords with distinct URL-safe random secrets
+# of at least 32 characters before first use.
 mkdir -p storage
 chmod 0750 storage
-sudo setfacl -m u:10001:rwx,d:u:10001:rwx storage
+sudo setfacl -m u:0:rx,u:10001:rwx,d:u:0:rx,d:u:10001:rwx storage
 ./ops/web_capture/prepare-storage.sh
 docker compose up -d --build
 ```
 
+Never use that build command for a release or cutover. Release launch is
+manifest-gated as described below.
+
 Postgres has no host-published port. The API and console bind loopback only,
 and both browser-facing containers run as UID/GID 10001 with read-only root
 filesystems, no Linux capabilities, and `no-new-privileges`. Before every
-start, verify `storage/` is a real directory (not a symlink), mode 0750, owned
-by the reviewed checkout operator, with an access/default ACL granting UID
-10001 `rwx`. The API and ingestion worker both run as 10001:10001; the checkout
+start, verify `storage/` is a real directory (not a symlink), is owned by the
+reviewed checkout operator, and has ACL-mask mode `0770` after installing the
+access/default ACL that grants UID 10001 `rwx` and grants UID 0 only `r-x` for
+the capability-free review controllers. The API and ingestion worker both run
+as 10001:10001; the checkout
 operator can therefore prepare the separate web-capture subtree before the
 containers start. For retained storage, take a `tar --acls --xattrs` backup,
-inventory existing ACLs, then grant UID 10001 `rwX` on existing paths and a
-default `rwx` ACL on directories. Do not recursively chown or chmod evidence.
+inventory existing ACLs, then grant UID 10001 `rwX` and UID 0 `rX` on existing
+paths, with matching default `rwx`/`r-x` ACLs on directories. Do not recursively
+chown or chmod evidence.
 
-For an existing `db-data` volume, changing `POSTGRES_PASSWORD` in `.env` does
-not rotate the database role. During the stopped-service cutover, retain the
-old `.env`, take a verified backup, and open an interactive local-socket psql
-session so the secret never enters argv or shell history:
+The database has three explicit authority levels. `climbing` is the bootstrap
+superuser and is used only inside the database container for initialization,
+extension installation, credential rotation, and break-glass recovery.
+`climbing_migrator` is a non-superuser one-shot schema owner. The `migrate`
+service applies the hash-sealed migration ledger and reconciles grants, then
+exits. Every long-lived API, parser, capture, patch, and review process uses
+only `climbing_runtime`, which cannot create schema objects, use temporary
+tables, inspect either migration ledger, or update/delete immutable Catalog
+publication evidence.
+
+For a fresh data directory, the Postgres entrypoint creates these roles and
+pre-installs the four reviewed extensions before `migrate` runs. Never put the
+bootstrap or migrator URL in a long-lived service or host automation setting.
+
+For an existing `db-data` volume from the former single-role release, changing
+the `.env` file does not create or rotate roles. This conversion is an offline
+cutover. First quiesce every writer for the complete verified DB+storage backup
+window described below. Perform that first backup from the retained legacy
+checkout, before changing `.env` or recreating `db`, with
+`CLIMBING_INGEST_BACKUP_DATABASE_ROLE=climbing`; the backup command then uses
+the old container's existing `POSTGRES_PASSWORD` and does not assume the
+migrator role already exists. Preserve the old `.env`, checkout, and backup
+evidence. If the existing `schema_migrations` ledger is filename-only, complete
+the separately
+approved migration-ledger adoption below first, while the retained legacy
+`climbing` credential still owns the application objects. Do not reverse those
+two adoption steps. Then add
+the three new distinct secrets to `.env`, recreate only `db` so the adoption
+script receives them, and run the one-shot transaction:
 
 ```bash
 docker compose stop api worker web_capture auto_patch codex_runtime_review codex_candidate_review
-docker compose exec db psql -U climbing -d postgres
+docker compose up -d --no-deps db
+docker compose exec -T db /usr/local/bin/adopt-climbing-ingest-roles
+docker compose run --rm migrate
+docker compose exec -T db psql -U climbing -d climbing_guide_ingest -v ON_ERROR_STOP=1 \
+  -c "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls FROM pg_roles WHERE rolname IN ('climbing','climbing_migrator','climbing_runtime') ORDER BY rolname"
+npm run test:database-roles
 ```
 
-At the psql prompt run `\\password climbing`, enter the reviewed new secret
-twice, then `\\q`. Only after that succeeds, update both `POSTGRES_PASSWORD`
-and the URL-encoded password component of `DATABASE_URL` in `.env`, recreate
-the clients, and verify health. Rollback repeats the same interactive command
-with the retained old secret before restoring the old `.env`; never assume
-the image entrypoint rotates an initialized volume.
+The adoption transaction keeps extension/database/schema ownership with the
+bootstrap role, transfers only non-extension application objects to the
+migrator, rotates the bootstrap credential, and creates the runtime role. It
+fails rather than guessing after a partial prior conversion. Do not run the
+fresh-install init script manually against an existing volume. Do not start a
+long-lived client unless `migrate` and the database-role contract both pass.
+If the adoption transaction fails, keep all writers stopped and investigate;
+do not bypass it or restore by overlaying the old storage tree.
 
 The storage preparation is non-destructive: it creates or validates only
 `storage/web-capture` and never changes permissions on the wider `storage/`
@@ -55,6 +95,60 @@ non-root host account. Do not recursively chmod the shared storage root or
 delete existing capture evidence. Re-run `prepare-storage.sh` before starting
 the service.
 
+### Codex automation identity and credentials
+
+The three Codex automation services are disabled unless the `auto-patch`
+profile is selected. Their controller processes run as container root with a
+small explicit capability set solely to create/reap UID-10002 subprocesses;
+review controllers traverse retained storage only through its exact UID-0
+read ACL, and the auto-patch controller receives write access to the reviewed
+Git metadata bind. Every Codex/model process runs as the distinct 10002:10002
+identity with no supplementary groups. Private PID namespaces,
+`no-new-privileges`, `CAP_KILL`, and whole-UID cleanup ensure no helper survives
+an invocation. Every disposable credential home lives on a bounded `/tmp`
+tmpfs (the separate auto-patch work volume is mounted only at its reviewed
+subpath), so a container crash cannot retain credentials in an image layer.
+Generated parser verification additionally receives a fresh
+disposable tree per command, no controller secrets, no network or process-
+namespace escape syscalls, and read-only dependency inputs.
+
+Do not mount the operator's ordinary Codex HOME directly into a model process.
+With all automation services stopped, stage one minimal controller-only copy
+of `auth.json`:
+
+```bash
+sudo ops/codex/prepare-runtime-auth.sh \
+  "${CODEX_HOST_HOME:-$HOME/.codex}" \
+  /run/topomare/climbing-ingest
+```
+
+The script rejects symlinks, hard links, group/other-readable input,
+unexpected target entries, oversized or missing auth, and non-root execution.
+It creates one root-owned mode-0400 controller copy. Every controller copies
+that input into a disposable UID-10002 Codex HOME for one invocation and
+destroys it before returning to trusted controller work. All jobs use strict
+inline permission profiles that deny model-tool access to the disposable
+`CODEX_HOME`, ignore operator config, disable tool network, and keep the
+controller's own OpenAI transport separate from model tool authority.
+
+Set `CODEX_CONTROLLER_HOST_HOME` only if the staged directory differs from the
+default in `.env.example`. Compose uses the shared SELinux `z` label and
+`create_host_path: false`, so all three read-only controller mounts can coexist
+and a missing preparation step fails instead of silently creating an empty or
+wrongly owned directory. Verify before launch:
+
+```bash
+stat -c '%u:%g:%a %n' \
+  /run/topomare/climbing-ingest/codex-controller/auth.json
+# exact: 0:0:400
+```
+
+At cutover, add `--profile auto-patch` to the manifest-wrapped Compose command
+when automation is approved, while retaining `--no-build --pull never`; do not
+invoke raw Compose. Never restore the removed checkout source or
+`apps/api/dist` bind mounts: mutable host files must not override the sealed
+automation image.
+
 Expected services:
 
 - `db`: Postgres/PostGIS, healthy before the API starts.
@@ -64,6 +158,8 @@ Expected services:
 - `web`: immutable static review-workbench image.
 - `console`: Caddy on loopback `${WEB_PORT:-5174}` with the exact public browser API allowlist and web proxy.
 - `tailscale`: private console access sidecar.
+- optional profile `auto-patch`: isolated patch, runtime-review, and
+  candidate-review controllers with UID-10002 Codex subprocesses.
 
 Verify the app:
 
@@ -179,7 +275,17 @@ Backfilled hashes are an operator attestation about the reviewed files on disk, 
 
 1. Stop every API instance, deployment restart loop, one-off migration job, and old migration runner that can reach the database. The new advisory lock cannot serialize an already-running legacy runner that does not take that lock.
 2. Take and verify a database backup. Keep the deployed application and migration files unchanged until adoption completes.
-3. From the exact release checkout, install dependencies and use a dedicated migration owner with only the DDL privileges this schema requires. Require verified TLS (`sslmode=verify-full`) for a remote database. Inject the one-shot URL from a secret manager or read it without shell-history exposure; do not type it on a command line. The command intentionally ignores `DATABASE_URL` and all application configuration:
+3. From the exact release checkout, install dependencies. On an already split
+   database, use the dedicated `climbing_migrator` owner. On a former
+   single-role database, that role does not exist yet and cannot be created
+   before this adoption; while every writer remains stopped, explicitly use
+   the retained legacy `climbing` owner for this one plan/apply only. Complete
+   role adoption immediately afterward and never reuse the bootstrap URL for
+   steady migration or application work. Require verified TLS
+   (`sslmode=verify-full`) for a remote database. Inject the one-shot URL from
+   a secret manager or read it without shell-history exposure; do not type it
+   on a command line. The command intentionally ignores `DATABASE_URL` and all
+   application configuration:
 
    ```bash
    (
@@ -227,10 +333,10 @@ Backfilled hashes are an operator attestation about the reviewed files on disk, 
    ```
 
    Apply takes the same session advisory lock as normal startup, begins a transaction, takes `ACCESS EXCLUSIVE` on the ledger, reloads the disk manifest and live database plan, and requires byte-for-byte equality with the approved plan. Only then does it backfill digests, enforce exact receipt constraints and append-only guards, and store the exact plan and approval bytes plus their digests in immutable `public.schema_migration_adoptions` evidence. Any changed file, receipt, database identity, plan, approval, or evidence row rolls the whole transaction back. Reapplying the same unchanged plan and approval is idempotent.
-6. Retain both credential-free artifacts and the command output with the backup/release evidence. The command subshell has already removed the dedicated URL. Remove local artifact copies if the release evidence store owns them, and only then restart the new application:
+6. Retain both credential-free artifacts and the command output with the backup/release evidence. The command subshell has already removed the dedicated URL. Remove local artifact copies if the release evidence store owns them. On a former single-role volume, now complete the role-adoption procedure in **Start and Health Check**; it transfers the newly strict ledger and immutable adoption evidence to `climbing_migrator`, and preinstalls `pgcrypto` under the bootstrap owner before that migrator applies migration 023. On an already split database, proceed directly. In either case, use the one-shot migrator rather than the host runtime URL:
 
    ```bash
-   npm run db:migrate
+   docker compose run --rm migrate
    ```
 
 If adoption refuses, do not edit the ledger or bypass its guards. Preserve the database, artifacts, release checkout, and error text for investigation. Generate a new plan only after understanding and approving the changed state.
@@ -262,34 +368,229 @@ A nonzero result is a release stop: keep that deployment on its current version,
 
 An `original_only` document deletion commits `metadata.originalDeletedAt` with `originalDeletionStatus: "pending"` before touching storage. Catalog sealing and upload reuse fail closed as soon as that logical marker is durable. Successful byte removal advances the marker to `completed`; a storage failure leaves `pending` and the same deletion request is the idempotent recovery action.
 
+## Exact release image boundary
+
+Build and test candidate images before the deployment window. Once all image
+and database/storage rehearsal gates pass, record the exact clean source
+commit and five locally available images with `ops/release/image_manifest.py`.
+The manifest is external release evidence: do not commit it into the source
+commit it identifies, and do not store it beside mutable application secrets.
+
+For a local rehearsal, supply the exact `sha256:...` image IDs that were
+tested. The values below are placeholders, not image names or mutable tags:
+
+```bash
+python3 ops/release/image_manifest.py record \
+  --mode local-rehearsal \
+  --output /protected/release-evidence/climbing-ingest-rehearsal-images.json \
+  --api-ref sha256:<api-image-id> \
+  --web-ref sha256:<web-image-id> \
+  --worker-ref sha256:<ingestion-worker-image-id> \
+  --web-capture-ref sha256:<web-capture-image-id> \
+  --automation-ref sha256:<automation-image-id>
+```
+
+For production, first publish the same tested image content and ensure each
+digest reference is present locally. Use fully qualified, digest-only
+references; tags and `tag@digest` aliases are refused:
+
+```bash
+python3 ops/release/image_manifest.py record \
+  --mode production \
+  --output /protected/release-evidence/climbing-ingest-production-images.json \
+  --api-ref registry.example/topomare/climbing-ingest-api@sha256:<registry-digest> \
+  --web-ref registry.example/topomare/climbing-ingest-web@sha256:<registry-digest> \
+  --worker-ref registry.example/topomare/climbing-ingest-worker@sha256:<registry-digest> \
+  --web-capture-ref registry.example/topomare/climbing-ingest-web-capture@sha256:<registry-digest> \
+  --automation-ref registry.example/topomare/climbing-ingest-automation@sha256:<registry-digest>
+```
+
+`record` refuses a dirty checkout, creates a new mode-0600 canonical JSON file
+without overwriting, inspects every reference without pulling, and prints the
+detached SHA-256 of the exact manifest bytes. Retain that printed digest in a
+separate protected release record. Registry manifest digests and local Docker
+configuration image IDs are different identifiers and are both retained.
+
+Immediately before cutover, start from the exact clean commit and make the
+manifest path, detached digest, and non-downgradable operator-selected mode
+available to the wrapper:
+
+```bash
+export CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST=/protected/release-evidence/climbing-ingest-production-images.json
+export CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256=sha256:<detached-manifest-digest>
+export CLIMBING_INGEST_RELEASE_MODE=production
+
+python3 ops/release/image_manifest.py verify \
+  --manifest "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST" \
+  --manifest-sha256 "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256" \
+  --mode "$CLIMBING_INGEST_RELEASE_MODE"
+
+python3 ops/release/image_manifest.py run \
+  --manifest "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST" \
+  --manifest-sha256 "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256" \
+  --mode "$CLIMBING_INGEST_RELEASE_MODE" \
+  -- docker compose up -d --no-build --pull never
+```
+
+The `run` process repeats all verification, injects the five exact manifest
+references into the same child process (overriding shell or `.env` image
+values), accepts only the exact Compose-up grammar shown above, and constructs
+the actual command with this checkout's absolute `docker-compose.yml` plus the
+fixed `climbing-guide-ingest` project name. It rejects caller or `.env`
+`COMPOSE_*` controls, renders the full model (including the optional automation
+profile), and requires all eleven service images to equal the five manifest
+references or the pinned PostGIS/Tailscale digests before exec. It never
+builds, pulls, tags, or otherwise changes an image. A missing image, changed
+local ID, dirty or different source commit, altered manifest, wrong mode,
+detached-digest mismatch, model drift, or duplicate/unknown command argument
+stops before Compose runs. External PostGIS and Tailscale images must also
+already be present for `--pull never`.
+
+The auto-patch deployer requires the same three exported variables. After its
+fast-forward update it additionally checks that `HEAD` is the exact queued
+deployment commit, then enters the same manifest wrapper. A merged patch that
+does not yet have a tested image manifest remains undeployed; never re-enable
+deployment-time rebuilds to bypass that gate.
+
 ## Backup and Restore
 
-Back up both Postgres and local object storage. The database contains review decisions, runtime settings, campaign state, monitored-source/check/snapshot history, candidates, immutable Catalog submission snapshots/receipts, and historical local climbing rows that are not a publication authority. `storage/` contains source documents, web capture evidence, rendered pages, artifacts, and local review exports.
+The database and `storage/` are one application state. Never dump a live
+writer-active database and archive storage at a different point in time.
+Never use `pg_restore --clean`, and never extract a backup over an existing
+storage tree. Either operation can create database rows whose immutable source
+bytes are missing or different.
 
-Database backup:
-
-```bash
-docker compose exec -T db pg_dump -U climbing -d climbing_guide_ingest --format=custom > backups/climbing-guide-ingest.dump
-```
-
-Storage backup:
-
-```bash
-tar --acls --xattrs -czf backups/climbing-guide-storage.tgz storage
-```
-
-Restore database into a stopped or freshly created stack:
+Before taking the two artifacts, stop every process that can mutate the
+database or storage and keep it stopped through the final checksum manifest:
 
 ```bash
-docker compose up -d db
-docker compose exec -T db pg_restore -U climbing -d climbing_guide_ingest --clean --if-exists < backups/climbing-guide-ingest.dump
+docker compose stop api worker web_capture auto_patch codex_runtime_review codex_candidate_review migrate
+unexpected=$(docker compose ps --services --status running | grep -Ev '^(db|console|web|tailscale)$' || true)
+test -z "$unexpected" || { printf 'writer still running: %s\n' "$unexpected" >&2; exit 1; }
 ```
 
-Restore storage:
+Create both artifacts as private partial files, then atomically rename and
+hash them. The database container already has the migrator secret; the command
+below does not put it in host argv or shell history. The default is the
+post-split migrator. For the mandatory pre-split backup described above, export
+`CLIMBING_INGEST_BACKUP_DATABASE_ROLE=climbing` while still operating the
+retained legacy checkout/container:
 
 ```bash
-tar --acls --xattrs -xzf backups/climbing-guide-storage.tgz
+umask 077
+export CLIMBING_INGEST_BACKUP_DIR=/protected/release-evidence/climbing-ingest-backup-20260818T000000Z
+export CLIMBING_INGEST_BACKUP_DATABASE_ROLE=${CLIMBING_INGEST_BACKUP_DATABASE_ROLE:-climbing_migrator}
+case "$CLIMBING_INGEST_BACKUP_DATABASE_ROLE" in
+  climbing|climbing_migrator) ;;
+  *) printf 'unsupported backup database role\n' >&2; exit 1 ;;
+esac
+repo_root=$(realpath -e -- "$(git rev-parse --show-toplevel)")
+case "$CLIMBING_INGEST_BACKUP_DIR" in
+  /*) ;;
+  *) printf 'backup directory must be absolute\n' >&2; exit 1 ;;
+esac
+install -d -m 0700 -- "$CLIMBING_INGEST_BACKUP_DIR"
+backup_root=$(realpath -e -- "$CLIMBING_INGEST_BACKUP_DIR")
+test ! -L "$CLIMBING_INGEST_BACKUP_DIR"
+case "$backup_root/" in
+  "$repo_root"/*) printf 'backup directory must be outside the Git worktree\n' >&2; exit 1 ;;
+esac
+test -z "$(find "$backup_root" -mindepth 1 -print -quit)" || {
+  printf 'backup directory must start empty\n' >&2
+  exit 1
+}
+
+docker compose exec -T \
+  -e CLIMBING_INGEST_BACKUP_DATABASE_ROLE="$CLIMBING_INGEST_BACKUP_DATABASE_ROLE" \
+  db sh -euc '
+  case "$CLIMBING_INGEST_BACKUP_DATABASE_ROLE" in
+    climbing) export PGPASSWORD="$POSTGRES_PASSWORD" ;;
+    climbing_migrator) export PGPASSWORD="$CLIMBING_INGEST_MIGRATOR_PASSWORD" ;;
+    *) exit 78 ;;
+  esac
+  exec pg_dump --username "$CLIMBING_INGEST_BACKUP_DATABASE_ROLE" \
+    --dbname climbing_guide_ingest \
+    --format=custom --no-owner --no-privileges \
+    --exclude-schema=tiger --exclude-schema=tiger_data --exclude-schema=topology \
+    --exclude-table-data=public.spatial_ref_sys
+' >"$backup_root/database.dump.partial"
+mv "$backup_root/database.dump.partial" "$backup_root/database.dump"
+
+if find storage -xdev -mindepth 1 ! -type f ! -type d -print -quit | grep -q .; then
+  printf 'storage contains a symlink or non-regular entry\n' >&2
+  exit 1
+fi
+tar --acls --xattrs --numeric-owner -C . -czf \
+  "$backup_root/storage.tar.gz.partial" storage
+mv "$backup_root/storage.tar.gz.partial" "$backup_root/storage.tar.gz"
+
+{
+  printf 'source_git_commit=%s\n' "$(git rev-parse HEAD)"
+  printf 'database_dump_role=%s\n' "$CLIMBING_INGEST_BACKUP_DATABASE_ROLE"
+  printf 'release_manifest=%s\n' "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST"
+  printf 'release_manifest_sha256=%s\n' "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256"
+} >"$backup_root/RELEASE-METADATA"
+(
+  cd "$backup_root"
+  sha256sum database.dump storage.tar.gz RELEASE-METADATA >SHA256SUMS.partial
+  mv SHA256SUMS.partial SHA256SUMS
+  sha256sum --check SHA256SUMS
+)
 ```
+
+If any command fails, keep writers stopped. A database-only or storage-only
+artifact is not a backup. Retain the exact release manifest, detached manifest
+digest, source commit, and `SHA256SUMS` with the backup evidence.
+
+Restore only into a newly initialized, empty Postgres data volume and a newly
+created empty parent directory. First verify `SHA256SUMS` and reject archive
+entries outside `storage/`, absolute paths, `.`/`..` components, symlinks, and
+other non-regular entries. Extract with `tar --acls --xattrs --numeric-owner`;
+do not overlay. Let the bootstrap entrypoint preinstall the seven reviewed
+PostGIS/application extensions and create the two non-superuser roles. Build a
+`pg_restore --list` allowlist that comments out exactly those extensions'
+CREATE and COMMENT entries and rejects every unexpected extension entry, then
+restore with all of these options:
+
+```text
+pg_restore --exit-on-error --no-owner --no-privileges \
+  --role climbing_migrator --use-list <reviewed-restore-list> \
+  --username climbing --dbname climbing_guide_ingest database.dump
+```
+
+Before running the migration command on the restored database, verify its
+ledger read-only against the exact 23 packaged migration filenames and raw-byte
+SHA-256 digests. This ordering matters: running migrations first could mask a
+missing tail receipt. Then run the idempotent migrator/grant reconciliation and
+verify all of the following while application services remain stopped:
+
+- migration 023 is present and the legacy-migration-022 inventory is zero for
+  any target that had not yet installed 023;
+- every Catalog snapshot has canonical JSON bytes and matching SHA-256,
+  proposal/decision/candidate/run/source/page relations, receipt digest, and
+  exact sealed/submitted audit cardinality;
+- every database storage reference is a contained regular file beneath the
+  restored root, has no symlink component, and matches its recorded SHA-256
+  where a digest exists;
+- the restored root retains its UID-10001 read/write and UID-0 read-only access/default ACLs, SELinux relabel
+  permits the exact API image to read/write/delete a probe, and no wider
+  ownership rewrite was used;
+- the locked-down exact API image reaches healthy state against the restored
+  database and storage before any writer is restarted.
+
+The required non-vacuous disposable rehearsal implements that complete
+sequence, including source destruction, empty-target restore, exact ledger
+verification before migration, Catalog invariants, referenced-byte hashes,
+ACL/SELinux access, and restored API health:
+
+```bash
+CLIMBING_INGEST_API_IMAGE=sha256:<exact-tested-api-image-id> \
+  npm run test:backup-restore-rehearsal
+```
+
+It uses the same PostGIS digest pinned in Compose and rejects overrides. Retain
+its successful output with the release evidence. A rehearsal pass does not
+authorize restoring over a live volume or shortening the quiescence window.
 
 ## V1 Release Checklist
 
@@ -297,9 +598,15 @@ tar --acls --xattrs -xzf backups/climbing-guide-storage.tgz
 - `npm test` passes.
 - `npm run test:worker` passes.
 - `npm run build` passes without application chunk warnings.
-- The prepared storage root is non-symlink mode 0750 with the reviewed UID-10001 access/default ACL, and the API→ingestion-worker→API storage permission smoke passes.
+- `npm run test:database-roles` passes for both a fresh database and the reviewed existing-volume adoption path.
+- The migration-023 preflight proves zero legacy migration-022 Catalog snapshots on every target and its output is retained.
+- The exact API image passes `npm run test:backup-restore-rehearsal`; the output, backup checksums, and release metadata are retained.
+- The prepared storage root is non-symlink ACL-mask mode 0770 with reviewed UID-10001 read/write and UID-0 read-only access/default ACLs, and the API→ingestion-worker→review-controller→API storage permission smoke passes.
+- Codex auth is staged only as an exact root-owned `0:0:0400` controller source, each invocation uses and destroys a disposable UID-10002 copy, the automation image contains `libseccomp2` and UID/GID 10002, and the root-only process/credential boundary smoke passes.
+- The rendered model contains no worker-source or generated API-dist bind mount; all three automation services are confined to the explicit `auto-patch` profile and the exact automation image.
 - Postgres has no published host port and no fixed/example credential remains in the rendered Compose model.
-- `docker compose up -d --build` starts the default stack.
+- The external release manifest and detached digest verify against the exact clean source commit and all five locally available image IDs.
+- The manifest-gated `docker compose up -d --no-build --pull never` starts the default stack without rebuilding or pulling.
 - `/health` returns `{"ok":true}`.
 - The review workbench loads on `${WEB_PORT:-5174}` through Caddy and Tailscale Serve still targets `http://console:8080`.
 - The exact eight Central mappings and four review paths (queue, source image, Final Stamp, submit) work; a legacy path such as console `/api/documents` returns 404.

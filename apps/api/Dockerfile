@@ -1,4 +1,5 @@
-FROM node:22-bookworm-slim AS build
+# node:22-bookworm-slim
+FROM node@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS build
 
 WORKDIR /app
 
@@ -17,7 +18,8 @@ RUN rm -rf packages/core/dist apps/api/dist packages/core/tsconfig.tsbuildinfo a
 RUN npm --workspace @climbing-guide/core run build
 RUN npm --workspace @climbing-guide/api run build
 
-FROM node:22-bookworm-slim AS runtime
+# node:22-bookworm-slim
+FROM node@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production
@@ -35,7 +37,8 @@ RUN groupadd --gid 10001 climbing-ingest \
 COPY --chown=10001:10001 --from=build /app/packages/core/dist packages/core/dist
 COPY --chown=10001:10001 --from=build /app/apps/api/dist apps/api/dist
 COPY --chown=10001:10001 db db
+COPY --chown=10001:10001 ops/database ops/database
 
 USER 10001:10001
 EXPOSE 4100
-CMD ["sh", "-c", "node apps/api/dist/migrate.js && node apps/api/dist/server.js"]
+CMD ["node", "apps/api/dist/server.js"]

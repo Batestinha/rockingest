@@ -7,13 +7,21 @@ network="climbing-ingest-browser-smoke-${suffix}"
 web_container="climbing-ingest-web-smoke-${suffix}"
 api_container="climbing-ingest-api-smoke-${suffix}"
 console_container="climbing-ingest-console-smoke-${suffix}"
-web_image="${CLIMBING_INGEST_WEB_IMAGE:-climbing-guide-ingest-browser-ui-20260818-web:latest}"
-caddy_image="${CLIMBING_INGEST_CADDY_IMAGE:-caddy:2-alpine}"
-node_image="${CLIMBING_INGEST_NODE_IMAGE:-node:22-bookworm-slim}"
+web_image="${CLIMBING_INGEST_WEB_IMAGE:-climbing-guide-ingest-release-web:verification}"
+console_image="${CLIMBING_INGEST_CONSOLE_IMAGE:-$web_image}"
+node_image="${CLIMBING_INGEST_NODE_IMAGE:-node@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3}"
 
 cleanup() {
+  status="$?"
+  if [ "$status" -ne 0 ]; then
+    for container in "$console_container" "$api_container" "$web_container"; do
+      docker inspect "$container" --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}}' >&2 2>/dev/null || true
+      docker logs "$container" >&2 2>/dev/null || true
+    done
+  fi
   docker rm -f "$console_container" "$api_container" "$web_container" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
+  return "$status"
 }
 trap cleanup EXIT
 
@@ -58,7 +66,7 @@ docker run -d --name "$console_container" --network "$network" \
   --tmpfs /tmp:size=16m,uid=10001,gid=10001,mode=0700 \
   -e XDG_CONFIG_HOME=/config -e XDG_DATA_HOME=/data \
   -v "$repo_root/ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z" \
-  "$caddy_image" >/dev/null
+  "$console_image" >/dev/null
 
 test "$(docker exec "$web_container" id -u)" = "10001"
 test "$(docker exec "$web_container" id -g)" = "10001"

@@ -1,4 +1,5 @@
-FROM node:22-bookworm-slim AS build
+# node:22-bookworm-slim
+FROM node@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3 AS build
 
 WORKDIR /app
 
@@ -13,7 +14,8 @@ RUN npm ci --workspace @climbing-guide/web --include-workspace-root
 COPY apps/web apps/web
 RUN npm --workspace @climbing-guide/web run build
 
-FROM caddy:2-alpine
+# caddy:2-alpine
+FROM caddy@sha256:224f38ecbc1996eb5c70d8c1c1aa28ea6821371278a0e971993d315e036ed734
 
 ENV XDG_CONFIG_HOME=/tmp/caddy-config \
     XDG_DATA_HOME=/tmp/caddy-data

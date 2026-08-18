@@ -14,6 +14,7 @@
     "codex:criteria:import": "tsx src/import-codex-acceptance-criteria.ts",
     "db:migrate": "tsx src/migrate.ts",
     "db:migration-ledger:adopt": "tsx src/adoptMigrationLedger.ts",
+    "db:runtime-access": "tsx src/reconcileRuntimeAccess.ts",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",

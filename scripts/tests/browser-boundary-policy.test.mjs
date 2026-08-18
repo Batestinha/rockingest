@@ -4,6 +4,13 @@ import test from "node:test";
 
 const caddyfile = await readFile(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
 const compose = await readFile(new URL("../../docker-compose.yml", import.meta.url), "utf8");
+const dockerfiles = await Promise.all([
+  "../../apps/api/Dockerfile",
+  "../../apps/web/Dockerfile",
+  "../../workers/ingestion/Dockerfile",
+  "../../workers/web_capture/Dockerfile",
+  "../../workers/auto_patch/Dockerfile"
+].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
 
 const exactRoutes = [
   "/api/v1/auth/login",
@@ -27,16 +34,79 @@ test("Caddy exposes only the reviewed browser API boundary", () => {
 });
 
 test("public runtime does not publish Postgres or run its browser-facing services as root", () => {
-  const dbBlock = compose.slice(compose.indexOf("  db:"), compose.indexOf("\n  api:"));
+  const dbBlock = compose.slice(compose.indexOf("  db:"), compose.indexOf("\n  migrate:"));
+  const migrateBlock = compose.slice(compose.indexOf("  migrate:"), compose.indexOf("\n  api:"));
   const apiBlock = compose.slice(compose.indexOf("  api:"), compose.indexOf("\n  console:"));
   const consoleBlock = compose.slice(compose.indexOf("  console:"), compose.indexOf("\n  web:"));
   const workerBlock = compose.slice(compose.indexOf("  worker:"), compose.indexOf("\n  web_capture:"));
   assert.doesNotMatch(dbBlock, /\n\s+ports:/u);
   assert.doesNotMatch(compose, /climbing:climbing/u);
-  for (const block of [apiBlock, consoleBlock, workerBlock]) {
+  assert.match(dbBlock, /POSTGRES_USER: climbing/u);
+  assert.match(migrateBlock, /postgres:\/\/climbing_migrator:/u);
+  assert.match(migrateBlock, /service_healthy/u);
+  assert.match(apiBlock, /postgres:\/\/climbing_runtime:/u);
+  assert.match(apiBlock, /service_completed_successfully/u);
+  assert.doesNotMatch(apiBlock, /climbing_bootstrap|climbing_migrator/u);
+  assert.doesNotMatch(workerBlock, /climbing_bootstrap|climbing_migrator/u);
+  assert.match(consoleBlock, /build:\s+context: \.\s+dockerfile: apps\/web\/Dockerfile/u);
+  for (const block of [migrateBlock, apiBlock, consoleBlock, workerBlock]) {
     assert.match(block, /user: "10001:10001"/u);
     assert.match(block, /read_only: true/u);
     assert.match(block, /cap_drop:\s+- ALL/u);
     assert.match(block, /no-new-privileges:true/u);
+  }
+});
+
+test("every external release image and build base is digest-pinned", () => {
+  assert.match(compose, /image: postgis\/postgis@sha256:[0-9a-f]{64}/u);
+  assert.match(compose, /image: tailscale\/tailscale@sha256:[0-9a-f]{64}/u);
+  assert.doesNotMatch(compose, /^\s*image:\s*[^\n]*:latest\s*$/mu);
+
+  for (const dockerfile of dockerfiles) {
+    const fromLines = dockerfile.match(/^FROM\s+\S+/gmu) ?? [];
+    assert.ok(fromLines.length > 0);
+    for (const fromLine of fromLines) {
+      assert.match(fromLine, /^FROM\s+[^\s]+@sha256:[0-9a-f]{64}$/u);
+    }
+  }
+});
+
+test("Codex automation uses image-contained code and a distinct reaped child identity", () => {
+  const workerBlock = compose.slice(compose.indexOf("  worker:"), compose.indexOf("\n  web_capture:"));
+  const autoPatchBlock = compose.slice(compose.indexOf("  auto_patch:"), compose.indexOf("\n  codex_runtime_review:"));
+  const runtimeReviewBlock = compose.slice(compose.indexOf("  codex_runtime_review:"), compose.indexOf("\n  codex_candidate_review:"));
+  const candidateReviewBlock = compose.slice(compose.indexOf("  codex_candidate_review:"), compose.indexOf("\n  tailscale:"));
+
+  assert.doesNotMatch(workerBlock, /workers\/ingestion\/src:/u);
+  assert.doesNotMatch(autoPatchBlock, /workers\/ingestion\/src:/u);
+  assert.doesNotMatch(runtimeReviewBlock, /workers\/ingestion\/src:/u);
+  assert.doesNotMatch(candidateReviewBlock, /apps\/api\/dist:/u);
+
+  for (const block of [autoPatchBlock, runtimeReviewBlock, candidateReviewBlock]) {
+    assert.match(block, /profiles: \["auto-patch"\]/u);
+    assert.match(block, /user: "0:0"/u);
+    assert.match(block, /init: true/u);
+    assert.match(block, /cap_drop:\s+- ALL/u);
+    for (const capability of ["CHOWN", "KILL", "SETGID", "SETUID"]) {
+      assert.match(block, new RegExp(`\\n\\s+- ${capability}(?:\\n|$)`, "u"));
+    }
+    assert.match(block, /no-new-privileges:true/u);
+    assert.match(block, /CODEX_CHILD_UID: "10002"/u);
+    assert.match(block, /CODEX_CHILD_GID: "10002"/u);
+    assert.match(block, /create_host_path: false/u);
+    assert.match(block, /selinux: z/u);
+    assert.match(block, /tmpfs:\s+- \/tmp:size=/u);
+  }
+  for (const block of [autoPatchBlock, runtimeReviewBlock, candidateReviewBlock]) {
+    assert.match(block, /\n\s+HOME: \/root(?:\n|$)/u);
+    assert.match(block, /\n\s+CODEX_HOME: \/root\/\.codex(?:\n|$)/u);
+    assert.match(block, /source: \$\{CODEX_CONTROLLER_HOST_HOME/u);
+    assert.match(block, /target: \/root\/\.codex/u);
+    assert.doesNotMatch(block, /CODEX_CHILD_HOST_HOME|target: \/home\/codex\/\.codex/u);
+  }
+  for (const block of [runtimeReviewBlock, candidateReviewBlock]) {
+    assert.match(block, /read_only: true/u);
+    assert.doesNotMatch(block, /DAC_OVERRIDE|DAC_READ_SEARCH/u);
+    assert.match(block, /STORAGE_DIR: \/app\/storage/u);
   }
 });

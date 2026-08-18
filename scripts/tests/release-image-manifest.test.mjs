@@ -19,7 +19,6 @@ async function fixture() {
   await import("node:fs/promises").then(({ mkdir }) => mkdir(bin));
   const git = path.join(bin, "git");
   const docker = path.join(bin, "docker");
-  const capture = path.join(bin, "capture-release-env");
   await writeFile(git, `#!/bin/sh
 set -eu
 case "$1" in
@@ -28,31 +27,64 @@ case "$1" in
   *) printf 'unexpected fake git command: %s\\n' "$*" >&2; exit 9 ;;
 esac
 `);
-  await writeFile(docker, `#!/bin/sh
-set -eu
-test "$1" = image
-test "$2" = inspect
-if [ -n "\${FAKE_DOCKER_ID_OVERRIDE:-}" ]; then
-  printf '%s\\n' "$FAKE_DOCKER_ID_OVERRIDE"
-else
-  eval "reference=\\\${$#}"
-  case "$reference" in
-    sha256:*) printf '%s\\n' "$reference" ;;
-    *) printf '%s\\n' "\${FAKE_DOCKER_DEFAULT_ID}" ;;
-  esac
-fi
+  await writeFile(docker, `#!/usr/bin/env python3
+import json
+import os
+import sys
+
+arguments = sys.argv[1:]
+if arguments[:2] == ["image", "inspect"]:
+    reference = arguments[-1]
+    override = os.environ.get("FAKE_DOCKER_ID_OVERRIDE")
+    print(override or (reference if reference.startswith("sha256:") else os.environ["FAKE_DOCKER_DEFAULT_ID"]))
+    raise SystemExit(0)
+if arguments[:1] != ["compose"]:
+    raise SystemExit("unexpected fake docker command: " + " ".join(arguments))
+expected_prefix = [
+    "compose",
+    "--file",
+    os.path.join(os.getcwd(), "docker-compose.yml"),
+    "--project-name",
+    "climbing-guide-ingest",
+]
+if arguments[:len(expected_prefix)] != expected_prefix:
+    raise SystemExit("compose did not use the canonical file/project: " + " ".join(arguments))
+if "config" in arguments:
+    api = os.environ.get("FAKE_COMPOSE_API_IMAGE", os.environ["CLIMBING_INGEST_API_IMAGE"])
+    web = os.environ["CLIMBING_INGEST_WEB_IMAGE"]
+    worker = os.environ["CLIMBING_INGEST_WORKER_IMAGE"]
+    capture = os.environ["CLIMBING_INGEST_WEB_CAPTURE_IMAGE"]
+    automation = os.environ["CLIMBING_INGEST_AUTOMATION_IMAGE"]
+    images = {
+        "db": "postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5",
+        "migrate": api,
+        "api": api,
+        "console": web,
+        "web": web,
+        "worker": worker,
+        "web_capture": capture,
+        "auto_patch": automation,
+        "codex_runtime_review": automation,
+        "codex_candidate_review": automation,
+        "tailscale": "tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0",
+    }
+    print(json.dumps({"services": {name: {"image": image} for name, image in images.items()}}))
+    raise SystemExit(0)
+if "up" in arguments:
+    for name in (
+        "CLIMBING_INGEST_API_IMAGE",
+        "CLIMBING_INGEST_WEB_IMAGE",
+        "CLIMBING_INGEST_WORKER_IMAGE",
+        "CLIMBING_INGEST_WEB_CAPTURE_IMAGE",
+        "CLIMBING_INGEST_AUTOMATION_IMAGE",
+        "CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256",
+    ):
+        print(os.environ[name])
+    raise SystemExit(0)
+raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 `);
-  await writeFile(capture, `#!/bin/sh
-set -eu
-printf '%s\\n' \\
-  "$CLIMBING_INGEST_API_IMAGE" \\
-  "$CLIMBING_INGEST_WEB_IMAGE" \\
-  "$CLIMBING_INGEST_WORKER_IMAGE" \\
-  "$CLIMBING_INGEST_WEB_CAPTURE_IMAGE" \\
-  "$CLIMBING_INGEST_AUTOMATION_IMAGE" \\
-  "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256"
-`);
-  await Promise.all([git, docker, capture].map((file) => chmod(file, 0o755)));
+  await writeFile(path.join(root, "docker-compose.yml"), "services: {}\n");
+  await Promise.all([git, docker].map((file) => chmod(file, 0o755)));
   return {
     root,
     manifest: path.join(root, "release-images.json"),
@@ -122,7 +154,7 @@ test("records canonical exact local images and injects only the verified refs", 
 
   const launched = invoke(f, [
     "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
-    "--", "capture-release-env"
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
   ], {
     CLIMBING_INGEST_API_IMAGE: "mutable:override",
     CLIMBING_INGEST_WEB_IMAGE: "mutable:override"
@@ -155,7 +187,43 @@ test("fails closed for tampering, mutable refs, changed image resolution, and un
     "--", "docker", "compose", "up", "-d", "--build"
   ]);
   assert.notEqual(unsafeCompose.status, 0);
-  assert.match(unsafeCompose.stderr, /must never use --build/u);
+  assert.match(unsafeCompose.stderr, /exact 'up -d --no-build --pull never'/u);
+
+  for (const command of [
+    ["sh", "-c", "docker compose up -d --no-build --pull never"],
+    ["docker", "compose", "-f", "/tmp/other.yml", "up", "-d", "--no-build", "--pull", "never"],
+    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never", "unknown_service"],
+    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--pull", "always"]
+  ]) {
+    const rejected = invoke(f, [
+      "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
+      "--", ...command
+    ]);
+    assert.notEqual(rejected.status, 0, command.join(" "));
+  }
+
+  const composeEnvironmentOverride = invoke(f, [
+    "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+  ], { COMPOSE_FILE: "/tmp/other.yml" });
+  assert.notEqual(composeEnvironmentOverride.status, 0);
+  assert.match(composeEnvironmentOverride.stderr, /COMPOSE_FILE/u);
+
+  await writeFile(path.join(f.root, ".env"), "COMPOSE_FILE=/tmp/other.yml\n");
+  const dotenvOverride = invoke(f, [
+    "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+  ]);
+  assert.notEqual(dotenvOverride.status, 0);
+  assert.match(dotenvOverride.stderr, /\.env may not define COMPOSE_/u);
+  await rm(path.join(f.root, ".env"));
+
+  const renderMismatch = invoke(f, [
+    "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+  ], { FAKE_COMPOSE_API_IMAGE: otherImageId });
+  assert.notEqual(renderMismatch.status, 0);
+  assert.match(renderMismatch.stderr, /Rendered Compose image for migrate/u);
 
   const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
   manifest.images.api.imageId = otherImageId;

@@ -1,4 +1,5 @@
-FROM node:22-trixie-slim
+# node:22-trixie-slim
+FROM node@sha256:db8a96a63e5264607ada2d206758876ebbed6a12be2ada7517793cbfb0c2a29c
 
 WORKDIR /app
 
@@ -7,6 +8,7 @@ RUN apt-get update \
     ca-certificates \
     git \
     gh \
+    libseccomp2 \
     python3 \
     python3-pip \
     python3-venv \
@@ -35,5 +37,11 @@ RUN python3 -m venv .venv \
   && .venv/bin/pip install --no-cache-dir -r workers/ingestion/requirements-torch-cpu.txt \
   && .venv/bin/pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu ./workers/ingestion \
   && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
+
+RUN groupadd --gid 10002 codex-child \
+  && useradd --uid 10002 --gid 10002 --home-dir /home/codex --create-home \
+    --shell /usr/sbin/nologin codex-child \
+  && install -d -o 0 -g 0 -m 0700 /root/.codex \
+  && install -d -o 10002 -g 10002 -m 0700 /home/codex/.codex
 
 CMD ["npm", "run", "auto-patch:worker"]

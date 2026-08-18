@@ -938,7 +938,6 @@ async function loadExistingSnapshot(client: QueryClient, finalStampProposalId: s
       FROM catalog_proposal_snapshots s
       LEFT JOIN catalog_proposal_submission_receipts r ON r.snapshot_id = s.id
       WHERE s.final_stamp_proposal_id = $1
-      FOR UPDATE OF s
     `,
     [finalStampProposalId]
   );

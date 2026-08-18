@@ -208,17 +208,18 @@ Create local configuration:
 
 ```bash
 cp .env.example .env
-# Replace POSTGRES_PASSWORD with a new URL-safe random secret.
+# Replace the bootstrap, migrator, and runtime database passwords with three
+# distinct URL-safe random secrets of at least 32 characters.
 mkdir -p storage
 chmod 0750 storage
-sudo setfacl -m u:10001:rwx,d:u:10001:rwx storage
+sudo setfacl -m u:0:rx,u:10001:rwx,d:u:0:rx,d:u:10001:rwx storage
 ```
 
-Run database migrations inside the non-root API container (the default API
-startup performs the same fail-closed migration step):
+Run the one-shot non-root migrator. The long-lived API never receives its
+credential and starts only after this service exits successfully:
 
 ```bash
-docker compose run --rm api node apps/api/dist/migrate.js
+docker compose run --rm migrate
 ```
 
 The migration runner hashes each numbered SQL file's raw bytes and verifies
@@ -228,11 +229,30 @@ ordinary startup never guesses or backfills historical receipts. Follow the
 offline, approval-bound adoption runbook in `docs/OPERATIONS.md` before
 deploying this runner to such a database.
 
-Run the Compose stack:
+`climbing` remains a bootstrap-only Postgres superuser so the official image
+can initialize extensions and support controlled recovery. Application schema
+objects are owned by non-superuser `climbing_migrator`; every long-lived
+service uses only `climbing_runtime`. The required `npm run
+test:database-roles` gate proves the runtime role can execute the real Catalog
+publication path but cannot run DDL, create temporary tables, or inspect the
+migration ledger. Existing single-role volumes require the offline role
+adoption procedure in `docs/OPERATIONS.md`; changing `.env` alone is not a
+conversion.
+
+For local development and candidate-image preparation, run the Compose stack:
 
 ```bash
 docker compose up --build
 ```
+
+Release and cutover are intentionally different: they use an external,
+detached-digest-verified image manifest and never build or pull. The manifest
+binds the clean source commit to the exact local image IDs and to the five
+Compose image references for API, web/console, ingestion worker, web capture,
+and Codex automation. Production manifests accept only fully qualified
+`registry/repository@sha256:...` references; local rehearsal manifests may use
+exact `sha256:...` image IDs. See `docs/OPERATIONS.md` for the record, verify,
+and manifest-gated launch commands.
 
 The API is exposed only on `http://127.0.0.1:4100`. The review console is exposed only on loopback `WEB_PORT`, defaulting to `http://127.0.0.1:5174`; the canonical HTTPS gateway and Tailscale Serve target that console.
 
@@ -283,15 +303,33 @@ Automation safety settings are database-backed:
 - `automation.maxHostLoad1m`
 - `automation.minAvailableMemoryMb`
 
-The default Compose setup mounts local Codex auth/config into the Codex worker containers. Override `CODEX_HOST_HOME`, `CODEX_REVIEW_COMMAND`, `CODEX_CANDIDATE_AUTOMATION_COMMAND`, `AUTO_PATCH_CODEX_COMMAND`, and timeout settings when your local Codex installation differs.
+Codex automation is isolated in the optional `auto-patch` Compose profile. It
+does not execute checkout-mounted source or generated `apps/api/dist` files;
+the verified automation image supplies all code and dependencies. Before
+enabling the profile, use `ops/codex/prepare-runtime-auth.sh` to create the
+single root-owned controller auth source documented in `docs/OPERATIONS.md`.
+Each invocation creates and destroys its own disposable UID-10002 copy. Model
+subprocesses receive neither the
+runtime database/GitHub environment nor readable auth through their tool
+sandbox. Override the reviewed Codex command, model, or timeout settings only
+through the documented environment variables.
 
 After low-risk parser patches are merged or queued for local merge, run the deployer from a trusted host environment:
 
 ```bash
+export CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST=/protected/release-evidence/climbing-ingest-images.json
+export CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256=sha256:<detached-manifest-digest>
+export CLIMBING_INGEST_RELEASE_MODE=production
 ops/auto-patch/deployer.py --once
 ```
 
-The deployer rebuilds the services in `AUTO_PATCH_DEPLOY_SERVICES`, defaulting to `worker auto_patch`.
+The deployer verifies that the clean checkout, queued deployment commit,
+detached manifest digest, configured immutable references, and locally
+available image IDs all agree. It then updates the services in
+`AUTO_PATCH_DEPLOY_SERVICES` (default `worker auto_patch
+codex_runtime_review`) with `--no-build --pull never`. It never rebuilds or
+pulls at deployment time; a newly merged parser patch waits for a separately
+built, tested, and recorded image set.
 
 ## Current Gaps
 

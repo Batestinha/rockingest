@@ -30,6 +30,32 @@ IMAGE_SPECS = (
     ("webCapture", "CLIMBING_INGEST_WEB_CAPTURE_IMAGE"),
     ("automation", "CLIMBING_INGEST_AUTOMATION_IMAGE"),
 )
+COMPOSE_PROJECT_NAME = "climbing-guide-ingest"
+COMPOSE_PROFILE = "auto-patch"
+COMPOSE_SERVICES = {
+    "db",
+    "migrate",
+    "api",
+    "console",
+    "web",
+    "worker",
+    "web_capture",
+    "auto_patch",
+    "codex_runtime_review",
+    "codex_candidate_review",
+    "tailscale",
+}
+COMPOSE_IMAGE_SERVICES = {
+    "api": ("migrate", "api"),
+    "web": ("console", "web"),
+    "worker": ("worker",),
+    "webCapture": ("web_capture",),
+    "automation": ("auto_patch", "codex_runtime_review", "codex_candidate_review"),
+}
+PINNED_EXTERNAL_IMAGES = {
+    "db": "postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5",
+    "tailscale": "tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0",
+}
 TOP_LEVEL_KEYS = {"schemaVersion", "mode", "sourceCommit", "images", "integrity"}
 IMAGE_KEYS = {"environmentVariable", "configuredRef", "imageId"}
 INTEGRITY_KEYS = {"algorithm", "payloadSha256"}
@@ -43,11 +69,16 @@ def fail(message: str) -> NoReturn:
     raise ManifestError(message)
 
 
-def run_checked(args: list[str], cwd: Path | None = None) -> str:
+def run_checked(
+    args: list[str],
+    cwd: Path | None = None,
+    environment: dict[str, str] | None = None,
+) -> str:
     try:
         completed = subprocess.run(
             args,
             cwd=cwd,
+            env=environment,
             text=True,
             capture_output=True,
             check=False,
@@ -331,49 +362,162 @@ def verify_command(args: argparse.Namespace) -> None:
     )
 
 
-def validate_release_command(command: list[str]) -> None:
-    if not command:
-        fail("A command is required after '--'.")
-    if "--build" in command:
-        fail("Release commands must never use --build.")
-    if len(command) >= 2 and command[0:2] == ["docker", "compose"]:
-        if "--no-build" not in command:
-            fail("docker compose release commands must include --no-build.")
-        try:
-            pull_index = command.index("--pull")
-        except ValueError:
-            fail("docker compose release commands must include --pull never.")
-        if pull_index + 1 >= len(command) or command[pull_index + 1] != "never":
-            fail("docker compose release commands must include --pull never.")
+def validate_release_command(command: list[str]) -> tuple[bool, list[str]]:
+    """Accept only one canonical Compose-up grammar.
+
+    The tool constructs the actual argv with an absolute reviewed Compose file
+    and fixed project name; caller-provided file/project/env-file switches are
+    never forwarded.
+    """
+
+    if command[:2] != ["docker", "compose"]:
+        fail("The release command must be canonical 'docker compose ... up'.")
+    remaining = command[2:]
+    profile_enabled = False
+    if remaining[:2] == ["--profile", COMPOSE_PROFILE]:
+        profile_enabled = True
+        remaining = remaining[2:]
+    required = ["up", "-d", "--no-build", "--pull", "never"]
+    if remaining[: len(required)] != required:
+        fail(
+            "Release commands must use exact 'up -d --no-build --pull never' ordering."
+        )
+    services = remaining[len(required) :]
+    if len(services) != len(set(services)) or any(
+        service not in COMPOSE_SERVICES for service in services
+    ):
+        fail("Release command contains a duplicate or unknown Compose service.")
+    profile_services = {"auto_patch", "codex_runtime_review", "codex_candidate_review"}
+    if any(service in profile_services for service in services) and not profile_enabled:
+        fail("Automation services require the exact auto-patch Compose profile.")
+    return profile_enabled, services
+
+
+def canonical_compose_path(repo_root: Path) -> Path:
+    compose_path = repo_root / "docker-compose.yml"
+    try:
+        metadata = compose_path.lstat()
+    except OSError as error:
+        fail(f"Cannot inspect canonical Compose file {compose_path}: {error}")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Canonical Compose file must be a regular non-symlink: {compose_path}")
+    return compose_path
+
+
+def reject_compose_override_channels(repo_root: Path, environment: dict[str, str]) -> None:
+    for name, value in environment.items():
+        if name.startswith("COMPOSE_") and value:
+            fail(f"Release environment may not set Compose control variable {name}.")
+    dotenv_path = repo_root / ".env"
+    if not dotenv_path.exists():
+        return
+    try:
+        metadata = dotenv_path.lstat()
+        raw = dotenv_path.read_bytes()
+    except OSError as error:
+        fail(f"Cannot inspect release .env file {dotenv_path}: {error}")
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+        fail(f"Release .env must be a regular non-symlink file: {dotenv_path}")
+    if len(raw) > 1024 * 1024:
+        fail("Release .env exceeds the 1 MiB safety limit.")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        fail(f"Release .env is not UTF-8: {error}")
+    if re.search(r"(?m)^\s*(?:export\s+)?COMPOSE_[A-Za-z0-9_]+\s*=", text):
+        fail("Release .env may not define COMPOSE_* control variables.")
+
+
+def canonical_compose_argv(
+    repo_root: Path,
+    profile_enabled: bool,
+    services: list[str],
+    subcommand: list[str],
+) -> list[str]:
+    command = [
+        "docker",
+        "compose",
+        "--file",
+        str(canonical_compose_path(repo_root)),
+        "--project-name",
+        COMPOSE_PROJECT_NAME,
+    ]
+    if profile_enabled:
+        command.extend(["--profile", COMPOSE_PROFILE])
+    command.extend(subcommand)
+    command.extend(services)
+    return command
+
+
+def verify_rendered_compose(
+    payload: dict[str, Any],
+    repo_root: Path,
+    environment: dict[str, str],
+) -> None:
+    render_command = canonical_compose_argv(
+        repo_root,
+        profile_enabled=True,
+        services=[],
+        subcommand=["config", "--format", "json"],
+    )
+    rendered_raw = run_checked(render_command, cwd=repo_root, environment=environment)
+    try:
+        rendered = json.loads(rendered_raw)
+    except json.JSONDecodeError as error:
+        fail(f"Canonical Compose render was not JSON: {error}")
+    services = rendered.get("services") if isinstance(rendered, dict) else None
+    if not isinstance(services, dict):
+        fail("Canonical Compose render has no services object.")
+    expected_service_names = COMPOSE_SERVICES
+    if set(services) != expected_service_names:
+        fail("Canonical Compose render contains a missing or unexpected service.")
+    for component, service_names in COMPOSE_IMAGE_SERVICES.items():
+        expected = payload["images"][component]["configuredRef"]
+        for service_name in service_names:
+            if services.get(service_name, {}).get("image") != expected:
+                fail(f"Rendered Compose image for {service_name} does not match the manifest.")
+    for service_name, expected in PINNED_EXTERNAL_IMAGES.items():
+        if services.get(service_name, {}).get("image") != expected:
+            fail(f"Rendered external image for {service_name} is not the reviewed digest.")
 
 
 def run_command(args: argparse.Namespace) -> None:
     command = args.command
     if command and command[0] == "--":
         command = command[1:]
-    validate_release_command(command)
+    profile_enabled, services = validate_release_command(command)
+    repo_root = args.repo_root.resolve()
     manifest_path = args.manifest.resolve()
     payload, file_digest = verify_manifest(
         manifest_path,
-        args.repo_root.resolve(),
+        repo_root,
         required_mode=args.mode,
         require_clean=True,
         expected_manifest_digest=args.manifest_sha256,
     )
     environment = os.environ.copy()
+    reject_compose_override_channels(repo_root, environment)
     for component, environment_variable in IMAGE_SPECS:
         environment[environment_variable] = payload["images"][component]["configuredRef"]
     environment["CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     environment["CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
+    verify_rendered_compose(payload, repo_root, environment)
+    release_command = canonical_compose_argv(
+        repo_root,
+        profile_enabled,
+        services,
+        ["up", "-d", "--no-build", "--pull", "never"],
+    )
     print(
         f"Verified {payload['mode']} release manifest {file_digest} for {payload['sourceCommit']}.",
         file=sys.stderr,
         flush=True,
     )
     try:
-        os.execvpe(command[0], command, environment)
+        os.chdir(repo_root)
+        os.execvpe(release_command[0], release_command, environment)
     except OSError as error:
-        fail(f"Could not execute release command {command[0]!r}: {error}")
+        fail(f"Could not execute release command {release_command[0]!r}: {error}")
 
 
 def path_argument(value: str) -> Path:
