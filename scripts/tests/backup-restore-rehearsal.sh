@@ -420,7 +420,7 @@ docker run --rm --network none --user 0:0 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
   --volume "${restore_storage}:/app/storage:ro,z" \
   "${api_image_id}" node -e \
-  'const fs = await import("node:fs/promises"); const value = await fs.readFile("/app/storage/originals/rehearsal-source.bin", "utf8"); if (value !== "topomare backup rehearsal source bytes\n") process.exit(1)'
+  'const fs = await import("node:fs/promises"); const value = await fs.readFile("/app/storage/originals/rehearsal-source.bin", "utf8"); if (value !== "topomare climbing ingest backup rehearsal source v1\n") process.exit(1)'
 
 docker run --rm --network none --user 10001:10001 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
