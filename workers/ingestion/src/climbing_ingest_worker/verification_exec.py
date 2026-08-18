@@ -32,9 +32,8 @@ _BLOCKED_SYSCALLS = (
     b"io_uring_setup",
     b"io_uring_enter",
     b"io_uring_register",
-    # The controller kills the verifier's complete process group after every
-    # command.  Do not let generated code detach a descendant that could
-    # outlive the disposable workspace and tamper with a later command.
+    # The controller kills the complete process group after every command. Do
+    # not let an untrusted descendant detach and outlive its disposable scope.
     b"setsid",
     b"setpgid",
     b"unshare",
@@ -42,8 +41,8 @@ _BLOCKED_SYSCALLS = (
 )
 
 
-def install_verification_filter() -> None:
-    """Install the fail-closed verifier seccomp filter inherited across exec."""
+def install_isolation_filter() -> None:
+    """Install the fail-closed verifier filter inherited across exec."""
 
     libc = ctypes.CDLL(None, use_errno=True)
     libc.prctl.argtypes = [
@@ -99,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         arguments = arguments[1:]
     if not arguments:
         raise RuntimeError("verification_exec requires a command after --.")
-    install_verification_filter()
+    install_isolation_filter()
     os.execvpe(arguments[0], arguments, os.environ)
     return 127
 

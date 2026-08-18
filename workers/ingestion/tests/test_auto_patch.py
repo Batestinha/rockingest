@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import unittest
@@ -41,6 +43,7 @@ from climbing_ingest_worker.auto_patch import (
     is_requeueable_interrupted_run,
     retryable_patch_synthesis_error,
     read_verification_report_file,
+    reap_child_uid_processes,
     resolve_verification_executable,
     risk_level_for_parser_gap,
     run_command,
@@ -724,6 +727,8 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             ), patch(
                 "climbing_ingest_worker.auto_patch.verification_exec_path",
                 return_value=Path("/usr/bin/true"),
+            ), patch(
+                "climbing_ingest_worker.auto_patch.require_child_uid_reaped",
             ):
                 report = run_verification(config, root, [fixture], full=True)
 
@@ -844,6 +849,22 @@ printf '{"ok": true}\n' > "$1"
             with self.assertRaisesRegex(RuntimeError, "owned by the child UID"):
                 assert_read_only_dependency_tree(root, child)
 
+    @unittest.skipUnless(os.geteuid() == 0, "requires privilege to launch a distinct UID/GID")
+    def test_uid_reaper_kills_a_detached_child(self) -> None:
+        child = CodexChildProcessConfig(12042, 12043, {})
+        process = subprocess.Popen(
+            ["/bin/sleep", "60"],
+            start_new_session=True,
+            **codex_popen_kwargs(child),
+        )
+        try:
+            self.assertTrue(reap_child_uid_processes(child.uid))
+            self.assertEqual(process.wait(timeout=5), -signal.SIGKILL)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
     def test_codex_exec_args_use_workspace_write_noninteractive_mode(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -857,17 +878,30 @@ printf '{"ok": true}\n' > "$1"
                 codex_timeout_seconds=60,
             )
             output = root / "codex-output.txt"
+            credentials = root / "credentials"
+            credentials.mkdir()
 
             args = codex_exec_args(
                 config,
                 AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
                 root,
                 output,
+                denied_read_paths=(credentials,),
             )
 
         self.assertEqual(args[:4], ["codex", "--ask-for-approval", "never", "exec"])
-        self.assertIn("--sandbox", args)
-        self.assertIn("workspace-write", args)
+        self.assertNotIn("--sandbox", args)
+        self.assertIn("--ignore-user-config", args)
+        self.assertIn("--strict-config", args)
+        self.assertIn('default_permissions="rockdev-auto-patch"', args)
+        self.assertTrue(
+            any(
+                value.startswith("permissions.rockdev-auto-patch=")
+                and f'{json.dumps(str(credentials.resolve()))}="deny"' in value
+                and "network={ enabled=false }" in value
+                for value in args
+            )
+        )
         self.assertIn("--ask-for-approval", args)
         self.assertIn("never", args)
         self.assertIn("--ephemeral", args)
@@ -903,6 +937,11 @@ printf '{"ok": true}\n' > "$1"
             dependency_shim.write_text("controller-owned dependency\n", encoding="utf-8")
             (root / "controller-secret.txt").write_text("untracked controller secret\n", encoding="utf-8")
             (root / "controller-link").symlink_to(git_marker)
+            controller_codex_home = root / "controller-codex-home"
+            controller_codex_home.mkdir()
+            controller_auth = controller_codex_home / "auth.json"
+            controller_auth.write_text('{"token":"model-only"}\n', encoding="utf-8")
+            controller_auth.chmod(0o600)
             subprocess.run(
                 ["git", "add", str(source_path.relative_to(root)), "controller-link"],
                 cwd=root,
@@ -920,18 +959,21 @@ printf '{"ok": true}\n' > "$1"
                 codex_timeout_seconds=60,
             )
             child = CodexChildProcessConfig(
-                uid=os.geteuid(),
-                gid=os.getegid(),
+                uid=12002,
+                gid=12003,
                 environment={
                     "PATH": "/usr/bin:/bin",
-                    "HOME": "/home/codex-child",
-                    "CODEX_HOME": "/home/codex-child/.codex",
+                    "HOME": "/root",
+                    "CODEX_HOME": str(controller_codex_home),
                 },
             )
+            staged_codex_home: Path | None = None
 
             def fake_run(args: list[str], **kwargs: object) -> dict[str, object]:
+                nonlocal staged_codex_home
                 isolated_worktree = Path(str(kwargs["cwd"]))
                 self.assertNotEqual(isolated_worktree, root)
+                self.assertEqual(args[0], "codex")
                 self.assertEqual(Path(args[args.index("-C") + 1]), isolated_worktree)
                 self.assertFalse((isolated_worktree / ".git").exists())
                 self.assertFalse((isolated_worktree / "node_modules").exists())
@@ -941,7 +983,9 @@ printf '{"ok": true}\n' > "$1"
                 isolated_source.write_text("untrusted direct edit\n", encoding="utf-8")
                 (isolated_worktree / ".git").mkdir()
                 output_index = args.index("--output-last-message") + 1
-                Path(args[output_index]).write_text(
+                output_path = Path(args[output_index])
+                self.assertEqual(stat.S_IMODE(output_path.parent.stat().st_mode), 0o711)
+                output_path.write_text(
                     """diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
 --- a/workers/ingestion/tests/test_candidates.py
 +++ b/workers/ingestion/tests/test_candidates.py
@@ -951,7 +995,17 @@ printf '{"ok": true}\n' > "$1"
 """,
                     encoding="utf-8",
                 )
-                self.assertEqual(kwargs["env"], child.environment)
+                environment = kwargs["env"]
+                self.assertIsInstance(environment, dict)
+                assert isinstance(environment, dict)
+                staged_codex_home = Path(environment["CODEX_HOME"])
+                self.assertNotEqual(staged_codex_home, controller_codex_home)
+                self.assertEqual(staged_codex_home.parent, Path(environment["HOME"]))
+                self.assertEqual(
+                    (staged_codex_home / "auth.json").read_text(encoding="utf-8"),
+                    '{"token":"model-only"}\n',
+                )
+                self.assertEqual(stat.S_IMODE((staged_codex_home / "auth.json").stat().st_mode), 0o600)
                 self.assertFalse(kwargs["inherit_environment"])
                 self.assertEqual(kwargs["user"], child.uid)
                 self.assertEqual(kwargs["group"], child.gid)
@@ -963,6 +1017,15 @@ printf '{"ok": true}\n' > "$1"
             with patch(
                 "climbing_ingest_worker.auto_patch.codex_child_process_config",
                 return_value=child,
+            ), patch(
+                "climbing_ingest_worker.auto_patch.prepare_codex_workspace",
+            ), patch(
+                "climbing_ingest_worker.auto_patch.os.fchown",
+            ), patch(
+                "climbing_ingest_worker.auto_patch.read_child_handoff_file",
+                side_effect=lambda path, _child, **_kwargs: path.read_bytes(),
+            ), patch(
+                "climbing_ingest_worker.auto_patch.require_child_uid_reaped",
             ), patch("climbing_ingest_worker.auto_patch.run_command", side_effect=fake_run):
                 diff = synthesize_patch(
                     config,
@@ -974,6 +1037,9 @@ printf '{"ok": true}\n' > "$1"
                 )
 
             self.assertEqual(source_path.read_text(encoding="utf-8"), "controller-owned source\n")
+            self.assertIsNotNone(staged_codex_home)
+            assert staged_codex_home is not None
+            self.assertFalse(staged_codex_home.exists())
             self.assertEqual(git_marker.read_text(encoding="utf-8"), "controller-owned git metadata\n")
             self.assertEqual(dependency_shim.read_text(encoding="utf-8"), "controller-owned dependency\n")
             artifact = config.work_dir / f"{make_patch_run().id}-codex-diff.txt"

@@ -453,6 +453,84 @@ def run_command(
     }
 
 
+def child_uid_process_ids(uid: int, *, proc_root: Path = Path("/proc")) -> list[int]:
+    """List live processes carrying the dedicated untrusted child UID."""
+
+    process_ids: list[int] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isascii() or not entry.name.isdecimal():
+            continue
+        try:
+            status = (entry / "status").read_text(encoding="utf-8", errors="replace")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except PermissionError as error:
+            raise RuntimeError(
+                f"Cannot inspect process {entry.name} while enforcing the child-UID boundary."
+            ) from error
+        process_uids: set[int] = set()
+        state = ""
+        for line in status.splitlines():
+            if line.startswith("Uid:"):
+                process_uids = {
+                    int(value)
+                    for value in line.removeprefix("Uid:").split()
+                    if value.isascii() and value.isdecimal()
+                }
+            elif line.startswith("State:"):
+                state = line.removeprefix("State:").strip()[:1]
+        if uid in process_uids and state != "Z":
+            process_ids.append(int(entry.name))
+    return sorted(process_ids)
+
+
+def reap_child_uid_processes(
+    uid: int,
+    *,
+    timeout_seconds: float = 3.0,
+    proc_root: Path = Path("/proc"),
+) -> bool:
+    """Stop and kill every surviving process for the single-purpose child UID."""
+
+    if uid <= 0 or uid == os.geteuid():
+        raise RuntimeError("The reaped child UID must be positive and distinct from the controller UID.")
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        process_ids = child_uid_process_ids(uid, proc_root=proc_root)
+        if not process_ids:
+            return True
+        for process_id in process_ids:
+            try:
+                os.kill(process_id, signal.SIGSTOP)
+            except (PermissionError, ProcessLookupError):
+                pass
+        for process_id in child_uid_process_ids(uid, proc_root=proc_root):
+            try:
+                os.kill(process_id, signal.SIGKILL)
+            except (PermissionError, ProcessLookupError):
+                pass
+        if time.monotonic() >= deadline:
+            return not child_uid_process_ids(uid, proc_root=proc_root)
+        time.sleep(0.02)
+
+
+def require_child_uid_reaped(child: CodexChildProcessConfig) -> None:
+    """Fail the container closed if any child process survives its command."""
+
+    try:
+        if reap_child_uid_processes(child.uid):
+            return
+        detail = f"UID {child.uid} survived process-group and UID cleanup."
+    except Exception as error:
+        detail = f"UID {child.uid} cleanup could not be proven: {error}"
+    print(
+        f"Security boundary failure: {detail}",
+        file=sys.stderr,
+        flush=True,
+    )
+    os._exit(70)
+
+
 def git_output(repo: Path, *args: str) -> str:
     result = run_command(["git", *args], cwd=repo, timeout_seconds=60)
     if not result["ok"]:
@@ -1434,8 +1512,14 @@ def verification_exec_path(config: AutoPatchConfig) -> Path:
     return config.repo_root / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "verification_exec.py"
 
 
-def create_verification_report_file(parent: Path, child: CodexChildProcessConfig) -> Path:
-    descriptor, raw_path = tempfile.mkstemp(prefix="eval-report-", suffix=".json", dir=parent)
+def create_child_handoff_file(
+    parent: Path,
+    child: CodexChildProcessConfig,
+    *,
+    prefix: str,
+    suffix: str,
+) -> Path:
+    descriptor, raw_path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=parent)
     try:
         os.fchown(descriptor, child.uid, child.gid)
         os.fchmod(descriptor, 0o600)
@@ -1444,33 +1528,56 @@ def create_verification_report_file(parent: Path, child: CodexChildProcessConfig
     return Path(raw_path)
 
 
-def read_verification_report_file(path: Path, child: CodexChildProcessConfig) -> bytes:
+def read_child_handoff_file(
+    path: Path,
+    child: CodexChildProcessConfig,
+    *,
+    max_bytes: int,
+) -> bytes:
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
     descriptor = os.open(path, flags)
     try:
         before = os.fstat(descriptor)
         mode = stat.S_IMODE(before.st_mode)
         if not stat.S_ISREG(before.st_mode):
-            raise RuntimeError("Verification report handoff is not a regular file.")
+            raise RuntimeError("Child handoff is not a regular file.")
         if before.st_uid != child.uid or before.st_gid != child.gid:
-            raise RuntimeError("Verification report handoff has an unexpected owner.")
+            raise RuntimeError("Child handoff has an unexpected owner.")
         if before.st_nlink != 1:
-            raise RuntimeError("Verification report handoff must have exactly one link.")
+            raise RuntimeError("Child handoff must have exactly one link.")
         if mode & 0o077:
-            raise RuntimeError("Verification report handoff is accessible outside the child owner.")
-        if before.st_size <= 0 or before.st_size > MAX_VERIFICATION_REPORT_BYTES:
-            raise RuntimeError("Verification report handoff has an invalid size.")
+            raise RuntimeError("Child handoff is accessible outside the child owner.")
+        if before.st_size <= 0 or before.st_size > max_bytes:
+            raise RuntimeError("Child handoff has an invalid size.")
         with os.fdopen(descriptor, "rb", closefd=False) as handle:
-            payload = handle.read(MAX_VERIFICATION_REPORT_BYTES + 1)
+            payload = handle.read(max_bytes + 1)
         after = os.fstat(descriptor)
         if len(payload) != before.st_size or after.st_size != before.st_size:
-            raise RuntimeError("Verification report changed during controller handoff.")
-        decoded = json.loads(payload.decode("utf-8"))
-        if not isinstance(decoded, dict):
-            raise RuntimeError("Verification report handoff must contain one JSON object.")
+            raise RuntimeError("Child handoff changed during controller read.")
         return payload
     finally:
         os.close(descriptor)
+
+
+def create_verification_report_file(parent: Path, child: CodexChildProcessConfig) -> Path:
+    return create_child_handoff_file(
+        parent,
+        child,
+        prefix="eval-report-",
+        suffix=".json",
+    )
+
+
+def read_verification_report_file(path: Path, child: CodexChildProcessConfig) -> bytes:
+    payload = read_child_handoff_file(
+        path,
+        child,
+        max_bytes=MAX_VERIFICATION_REPORT_BYTES,
+    )
+    decoded = json.loads(payload.decode("utf-8"))
+    if not isinstance(decoded, dict):
+        raise RuntimeError("Verification report handoff must contain one JSON object.")
+    return payload
 
 
 def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: list[Path], *, full: bool) -> dict[str, Any]:
@@ -1560,18 +1667,21 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
             executable = resolve_verification_executable(args[0], environment, child)
             launcher = resolve_verification_executable(config.python_executable, environment, child)
             isolated_args = [launcher, "-I", str(verifier_script), "--", executable, *args[1:]]
-            result = run_command(
-                isolated_args,
-                cwd=isolated_worktree,
-                env=environment,
-                inherit_environment=False,
-                user=child.uid,
-                group=child.gid,
-                extra_groups=(),
-                umask=0o077,
-                kill_process_group_on_exit=True,
-                timeout_seconds=timeout,
-            )
+            try:
+                result = run_command(
+                    isolated_args,
+                    cwd=isolated_worktree,
+                    env=environment,
+                    inherit_environment=False,
+                    user=child.uid,
+                    group=child.gid,
+                    extra_groups=(),
+                    umask=0o077,
+                    kill_process_group_on_exit=True,
+                    timeout_seconds=timeout,
+                )
+            finally:
+                require_child_uid_reaped(child)
             result["name"] = command_name
             results.append(result)
             if command_name == "parser-eval" and result["ok"]:
@@ -1851,19 +1961,43 @@ def codex_output_path(config: AutoPatchConfig, run: PatchRun, artifact_name: str
     return config.work_dir / f"{run.id}-{safe_name}.txt"
 
 
+CODEX_AUTO_PATCH_PERMISSION_PROFILE = "rockdev-auto-patch"
+
+
+def codex_permission_profile_override(denied_read_paths: tuple[Path, ...]) -> str:
+    if not denied_read_paths:
+        raise RuntimeError("The Codex auto-patch profile requires at least one denied credential path.")
+    denied = ", ".join(
+        f"{json.dumps(str(path.resolve(strict=True)))}=\"deny\""
+        for path in denied_read_paths
+    )
+    return (
+        f"permissions.{CODEX_AUTO_PATCH_PERMISSION_PROFILE}="
+        "{ extends=\":workspace\", "
+        f"filesystem={{ {denied} }}, "
+        "network={ enabled=false } }"
+    )
+
+
 def codex_exec_args(
     config: AutoPatchConfig,
     settings: AutoPatchRuntimeSettings,
     worktree: Path,
     output_path: Path,
+    *,
+    denied_read_paths: tuple[Path, ...],
 ) -> list[str]:
     args = [
         *config.codex_command,
         "--ask-for-approval",
         "never",
         "exec",
-        "--sandbox",
-        "workspace-write",
+        "--ignore-user-config",
+        "--strict-config",
+        "-c",
+        f'default_permissions="{CODEX_AUTO_PATCH_PERMISSION_PROFILE}"',
+        "-c",
+        codex_permission_profile_override(denied_read_paths),
         "--ephemeral",
         "--skip-git-repo-check",
         "-C",
@@ -1907,7 +2041,7 @@ def copy_codex_patch_workspace(
             relative = path.resolve(strict=True).relative_to(worktree.resolve(strict=True))
         except (OSError, ValueError) as error:
             raise RuntimeError(f"Isolated workspace input is outside the worktree: {path}") from error
-        if ".git" in relative.parts or "node_modules" in relative.parts:
+        if ".git" in relative.parts or ".codex" in relative.parts or "node_modules" in relative.parts:
             raise RuntimeError(f"Unsafe isolated workspace input: {path}")
         relative_paths.add(relative)
 
@@ -1915,7 +2049,7 @@ def copy_codex_patch_workspace(
     for relative in sorted(relative_paths, key=lambda path: path.as_posix()):
         if relative.is_absolute() or ".." in relative.parts:
             raise RuntimeError(f"Unsafe tracked path in isolated workspace: {relative}")
-        if ".git" in relative.parts or "node_modules" in relative.parts:
+        if ".git" in relative.parts or ".codex" in relative.parts or "node_modules" in relative.parts:
             continue
         source = worktree / relative
         if source.is_symlink():
@@ -1926,6 +2060,60 @@ def copy_codex_patch_workspace(
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target, follow_symlinks=False)
+
+
+def stage_codex_home(
+    child: CodexChildProcessConfig,
+    isolated_root: Path,
+) -> dict[str, str]:
+    """Stage controller-only Codex credentials for one disposable invocation."""
+
+    raw_source = child.environment.get("CODEX_HOME")
+    if not raw_source:
+        raise RuntimeError("CODEX_HOME must identify the controller-only Codex credential source.")
+    source_home = Path(raw_source)
+    source_stat = source_home.lstat()
+    if source_home.is_symlink() or not stat.S_ISDIR(source_stat.st_mode):
+        raise RuntimeError("CODEX_HOME must be a real controller-owned directory.")
+    if source_stat.st_uid == child.uid or _child_mode_bits(source_stat, child) & stat.S_IWOTH:
+        raise RuntimeError("The Codex credential source must not be controlled by the child UID.")
+
+    child_home = isolated_root / "home"
+    child_codex_home = child_home / ".codex"
+    child_tmp = isolated_root / "tmp"
+    child_codex_home.mkdir(parents=True)
+    child_tmp.mkdir()
+    copied = 0
+    for name in ("auth.json",):
+        source = source_home / name
+        if not source.exists():
+            continue
+        source_file_stat = source.lstat()
+        if source.is_symlink() or not stat.S_ISREG(source_file_stat.st_mode):
+            raise RuntimeError(f"Codex credential input must be a regular file: {source}")
+        child_bits = _child_mode_bits(source_file_stat, child)
+        if source_file_stat.st_uid == child.uid or child_bits & (stat.S_IROTH | stat.S_IWOTH):
+            raise RuntimeError(f"Codex credential input must remain controller-only: {source}")
+        if source_file_stat.st_size > 16 * 1024 * 1024:
+            raise RuntimeError(f"Codex credential input is unexpectedly large: {source}")
+        destination = child_codex_home / name
+        shutil.copyfile(source, destination, follow_symlinks=False)
+        destination.chmod(0o600)
+        copied += 1
+    if copied == 0:
+        raise RuntimeError("CODEX_HOME does not contain auth.json.")
+
+    environment = dict(child.environment)
+    environment.update(
+        {
+            "HOME": str(child_home),
+            "CODEX_HOME": str(child_codex_home),
+            "TMP": str(child_tmp),
+            "TEMP": str(child_tmp),
+            "TMPDIR": str(child_tmp),
+        }
+    )
+    return environment
 
 
 def run_codex_exec(
@@ -1940,33 +2128,51 @@ def run_codex_exec(
     child = codex_child_process_config()
     with tempfile.TemporaryDirectory(prefix="codex-auto-patch-") as temp_dir:
         isolated_root = Path(temp_dir)
+        isolated_root.chmod(0o711)
         isolated_worktree = isolated_root / "workspace"
-        output_path = isolated_root / "last-message.txt"
+        runtime_root = isolated_root / "runtime"
         copy_codex_patch_workspace(worktree, isolated_worktree)
-        output_path.touch(mode=0o600)
-        prepare_codex_workspace(isolated_root, child, writable=True)
-        result = run_command(
-            codex_exec_args(config, settings, isolated_worktree, output_path),
-            cwd=isolated_worktree,
-            timeout_seconds=config.codex_timeout_seconds,
-            env=child.environment,
-            inherit_environment=False,
-            user=child.uid,
-            group=child.gid,
-            extra_groups=(),
-            umask=0o077,
-            kill_process_group_on_exit=True,
-            input_text=prompt,
+        child_environment = stage_codex_home(child, runtime_root)
+        output_path = create_child_handoff_file(
+            isolated_root,
+            child,
+            prefix="codex-output-",
+            suffix=".txt",
         )
+        prepare_codex_workspace(isolated_worktree, child, writable=True)
+        prepare_codex_workspace(runtime_root, child, writable=True)
+        try:
+            result = run_command(
+                codex_exec_args(
+                    config,
+                    settings,
+                    isolated_worktree,
+                    output_path,
+                    denied_read_paths=(Path(child_environment["CODEX_HOME"]),),
+                ),
+                cwd=isolated_worktree,
+                timeout_seconds=config.codex_timeout_seconds,
+                env=child_environment,
+                inherit_environment=False,
+                user=child.uid,
+                group=child.gid,
+                extra_groups=(),
+                umask=0o077,
+                kill_process_group_on_exit=True,
+                input_text=prompt,
+            )
+        finally:
+            require_child_uid_reaped(child)
         if not result["ok"]:
             raise RuntimeError(
                 "Codex-local patch synthesis failed: "
                 + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
             )
-        if output_path.exists():
-            text = output_path.read_text(encoding="utf-8", errors="replace")
-        else:
-            text = str(result.get("stdout") or "")
+        text = read_child_handoff_file(
+            output_path,
+            child,
+            max_bytes=MAX_VERIFICATION_REPORT_BYTES,
+        ).decode("utf-8", errors="replace")
     if not text.strip():
         raise RuntimeError("Codex-local patch synthesis returned an empty response.")
     artifact_path = codex_output_path(config, run, artifact_name)
