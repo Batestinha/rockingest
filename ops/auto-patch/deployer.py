@@ -7,6 +7,7 @@ import os
 import shlex
 import site
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,9 @@ class DeployerConfig:
     compose_profile: str
     services: list[str]
     poll_interval_seconds: float
+    release_image_manifest: Path
+    release_image_manifest_sha256: str
+    release_mode: str
 
 
 def config_from_env() -> DeployerConfig:
@@ -29,12 +33,29 @@ def config_from_env() -> DeployerConfig:
     repo_root = Path(os.environ.get("AUTO_PATCH_DEPLOY_REPO_ROOT", Path.cwd())).resolve()
     add_repo_venv_to_path(repo_root)
     services = shlex.split(os.environ.get("AUTO_PATCH_DEPLOY_SERVICES", "worker auto_patch codex_runtime_review"))
+    manifest_value = os.environ.get("CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST")
+    if not manifest_value:
+        raise RuntimeError("CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST is required.")
+    release_image_manifest = Path(manifest_value)
+    if not release_image_manifest.is_absolute():
+        release_image_manifest = repo_root / release_image_manifest
+    release_image_manifest_sha256 = os.environ.get(
+        "CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256", ""
+    )
+    if not release_image_manifest_sha256:
+        raise RuntimeError("CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256 is required.")
+    release_mode = os.environ.get("CLIMBING_INGEST_RELEASE_MODE", "production")
+    if release_mode not in {"local-rehearsal", "production"}:
+        raise RuntimeError("CLIMBING_INGEST_RELEASE_MODE must be local-rehearsal or production.")
     return DeployerConfig(
         database_url=database_url,
         repo_root=repo_root,
         compose_profile=os.environ.get("AUTO_PATCH_DEPLOY_PROFILE", "auto-patch"),
         services=services or ["worker", "auto_patch", "codex_runtime_review"],
         poll_interval_seconds=float(os.environ.get("AUTO_PATCH_DEPLOY_POLL_INTERVAL_SECONDS", "60")),
+        release_image_manifest=release_image_manifest.resolve(),
+        release_image_manifest_sha256=release_image_manifest_sha256,
+        release_mode=release_mode,
     )
 
 
@@ -101,6 +122,21 @@ def run_command(args: list[str], cwd: Path, timeout_seconds: int = 900) -> dict[
 def require_ok(result: dict[str, Any]) -> None:
     if not result.get("ok"):
         raise RuntimeError(str(result.get("stderr") or result.get("stdout") or result.get("error") or "command failed"))
+
+
+def release_compose_command(config: DeployerConfig) -> list[str]:
+    return [
+        sys.executable,
+        str(config.repo_root / "ops/release/image_manifest.py"),
+        "run",
+        "--manifest", str(config.release_image_manifest),
+        "--manifest-sha256", config.release_image_manifest_sha256,
+        "--mode", config.release_mode,
+        "--repo-root", str(config.repo_root),
+        "--",
+        "docker", "compose", "--profile", config.compose_profile,
+        "up", "-d", "--no-build", "--pull", "never", *config.services,
+    ]
 
 
 def claim_next_deployment(config: DeployerConfig) -> dict[str, Any] | None:
@@ -294,8 +330,13 @@ def deploy_run(config: DeployerConfig, run: dict[str, Any]) -> dict[str, Any]:
     require_ok(pull)
 
     deployed_head = git_output(config, "rev-parse", "HEAD")
+    expected_head = str(run["deployment_commit_sha"])
+    if deployed_head != expected_head:
+        raise RuntimeError(
+            f"Pulled release ended at {deployed_head}, expected queued deployment {expected_head}."
+        )
     compose = run_command(
-        ["docker", "compose", "--profile", config.compose_profile, "up", "-d", "--build", *config.services],
+        release_compose_command(config),
         cwd=config.repo_root,
         timeout_seconds=1200,
     )
@@ -312,6 +353,9 @@ def deploy_run(config: DeployerConfig, run: dict[str, Any]) -> dict[str, Any]:
         "prUrl": run.get("pr_url"),
         "composeProfile": config.compose_profile,
         "services": config.services,
+        "releaseImageManifest": str(config.release_image_manifest),
+        "releaseImageManifestSha256": config.release_image_manifest_sha256,
+        "releaseMode": config.release_mode,
         "commands": commands,
     }
 
@@ -347,7 +391,7 @@ def deploy_local_merge(config: DeployerConfig, run: dict[str, Any]) -> dict[str,
         raise RuntimeError(f"Local merge ended at {deployed_head}, expected {commit_sha}.")
 
     compose = run_command(
-        ["docker", "compose", "--profile", config.compose_profile, "up", "-d", "--build", *config.services],
+        release_compose_command(config),
         cwd=config.repo_root,
         timeout_seconds=1200,
     )
@@ -365,6 +409,9 @@ def deploy_local_merge(config: DeployerConfig, run: dict[str, Any]) -> dict[str,
         "deployedHeadSha": deployed_head,
         "composeProfile": config.compose_profile,
         "services": config.services,
+        "releaseImageManifest": str(config.release_image_manifest),
+        "releaseImageManifestSha256": config.release_image_manifest_sha256,
+        "releaseMode": config.release_mode,
         "commands": commands,
     }
 
