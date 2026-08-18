@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -10,6 +10,7 @@ import { automationPauseReason } from "./automationSafety.js";
 import {
   codexReviewExecCommand,
   codexChildProcessOptions,
+  copyStorageFileIntoWorkspace,
   createCodexHandoffFile,
   prepareCodexWorkspace,
   readCodexHandoffFile,
@@ -278,11 +279,9 @@ async function stageCandidateReviewImages<T extends { candidates?: unknown }>(
     }
 
     try {
-      const imageStat = await stat(imageStoragePath);
-      if (!imageStat.isFile()) {
-        sourcePage.imageReadableByCodex = false;
-        sourcePage.imageAccessError = "imageStoragePath is not a file";
-        return { ...candidate, sourcePage };
+      const storageRoot = process.env.STORAGE_DIR?.trim();
+      if (!storageRoot) {
+        throw new Error("STORAGE_DIR is required to stage Codex evidence.");
       }
       await mkdir(imageDir, { recursive: true });
       const pageNumber = typeof sourcePage.pageNumber === "number" && Number.isFinite(sourcePage.pageNumber)
@@ -290,7 +289,7 @@ async function stageCandidateReviewImages<T extends { candidates?: unknown }>(
         : index + 1;
       const suffix = path.extname(imageStoragePath) || ".png";
       const target = path.join(imageDir, `page-${String(pageNumber).padStart(4, "0")}${suffix}`);
-      await copyFile(imageStoragePath, target);
+      await copyStorageFileIntoWorkspace(storageRoot, imageStoragePath, target);
       stagedBySource.set(imageStoragePath, target);
       sourcePage.codexImagePath = target;
       sourcePage.imageReadableByCodex = true;

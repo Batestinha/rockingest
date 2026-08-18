@@ -18,6 +18,7 @@ from climbing_ingest_worker.codex_environment import (
     codex_child_process_config,
     codex_popen_kwargs,
     codex_review_exec_args,
+    copy_storage_file_into_workspace,
     prepare_codex_workspace,
     reap_child_uid_processes,
     require_child_uid_reaped,
@@ -177,6 +178,47 @@ class CodexChildEnvironmentTest(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "credential source must not be controlled"):
                 stage_codex_home(child, root / "runtime")
+
+    def test_storage_evidence_copy_is_contained_and_rejects_all_symlink_paths(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            storage = root / "storage"
+            workspace = root / "workspace"
+            nested = storage / "pages"
+            nested.mkdir(parents=True)
+            workspace.mkdir()
+            image = nested / "page.png"
+            image.write_bytes(b"trusted-image")
+
+            copied = workspace / "copied.png"
+            copy_storage_file_into_workspace(storage, image, copied)
+            self.assertEqual(copied.read_bytes(), b"trusted-image")
+            self.assertEqual(stat.S_IMODE(copied.stat().st_mode), 0o600)
+            with self.assertRaises(FileExistsError):
+                copy_storage_file_into_workspace(storage, image, copied)
+            self.assertEqual(copied.read_bytes(), b"trusted-image")
+
+            outside = root / "controller-auth.json"
+            outside.write_text("must-not-stage", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "outside STORAGE_DIR"):
+                copy_storage_file_into_workspace(storage, outside, workspace / "outside.png")
+            self.assertFalse((workspace / "outside.png").exists())
+
+            direct_link = nested / "linked.png"
+            direct_link.symlink_to(image)
+            with self.assertRaises(OSError):
+                copy_storage_file_into_workspace(storage, direct_link, workspace / "linked.png")
+            self.assertFalse((workspace / "linked.png").exists())
+
+            linked_directory = storage / "linked-pages"
+            linked_directory.symlink_to(nested, target_is_directory=True)
+            with self.assertRaisesRegex(RuntimeError, "symbolic links"):
+                copy_storage_file_into_workspace(
+                    storage,
+                    linked_directory / image.name,
+                    workspace / "linked-directory.png",
+                )
+            self.assertFalse((workspace / "linked-directory.png").exists())
 
     @unittest.skipUnless(shutil.which("codex"), "requires the Codex sandbox executable")
     def test_permission_profile_denies_recursive_tool_reads_of_codex_home(self) -> None:

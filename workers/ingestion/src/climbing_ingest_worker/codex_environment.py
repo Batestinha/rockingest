@@ -278,6 +278,58 @@ def disposable_codex_directory(*, prefix: str) -> Iterator[Path]:
             reclaim_codex_tree(root)
 
 
+def copy_storage_file_into_workspace(
+    storage_root: Path,
+    storage_path: Path,
+    destination: Path,
+) -> None:
+    """Copy one canonical, non-symlink storage file through open descriptors."""
+
+    lexical_root = Path(os.path.abspath(storage_root))
+    canonical_root = storage_root.resolve(strict=True)
+    if lexical_root != canonical_root or not canonical_root.is_dir():
+        raise RuntimeError("STORAGE_DIR must be a canonical real directory")
+    lexical_source = Path(os.path.abspath(storage_path))
+    source_descriptor = os.open(storage_path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    destination_descriptor: int | None = None
+    destination_created = False
+    try:
+        source_stat = os.fstat(source_descriptor)
+        canonical_source = Path(f"/proc/self/fd/{source_descriptor}").resolve(strict=True)
+        try:
+            relative_source = canonical_source.relative_to(canonical_root)
+        except ValueError as error:
+            raise RuntimeError("Storage evidence resolved outside STORAGE_DIR") from error
+        if relative_source == Path(".") or canonical_source != lexical_source:
+            raise RuntimeError("Storage evidence must not traverse symbolic links")
+        if not stat.S_ISREG(source_stat.st_mode):
+            raise RuntimeError("Storage evidence must be a regular file")
+
+        destination_descriptor = os.open(
+            destination,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600,
+        )
+        destination_created = True
+        while chunk := os.read(source_descriptor, 1024 * 1024):
+            view = memoryview(chunk)
+            while view:
+                written = os.write(destination_descriptor, view)
+                view = view[written:]
+        os.fchmod(destination_descriptor, 0o600)
+    except Exception:
+        if destination_descriptor is not None:
+            os.close(destination_descriptor)
+            destination_descriptor = None
+        if destination_created:
+            destination.unlink(missing_ok=True)
+        raise
+    finally:
+        if destination_descriptor is not None:
+            os.close(destination_descriptor)
+        os.close(source_descriptor)
+
+
 def codex_review_permission_profile_override(codex_home: Path) -> str:
     resolved_home = codex_home.resolve(strict=True)
     return (

@@ -11,6 +11,7 @@ import {
   codexChildProcessOptions,
   codexReviewExecCommand,
   codexReviewPermissionProfileOverride,
+  copyStorageFileIntoWorkspace,
   prepareCodexWorkspace,
   reapChildUidProcesses,
   runWithCodexChildBoundary,
@@ -142,6 +143,52 @@ test("auth staging rejects a persistent credential source controlled by the chil
       }, path.join(root, "runtime")),
       /credential source must not be controlled/u
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("storage evidence copy is canonical, contained, and rejects every symlink path", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "codex-storage-copy-test-"));
+  const storage = path.join(root, "storage");
+  const nested = path.join(storage, "pages");
+  const workspace = path.join(root, "workspace");
+  try {
+    await mkdir(nested, { recursive: true });
+    await mkdir(workspace);
+    const image = path.join(nested, "page.png");
+    await writeFile(image, "trusted-image");
+
+    const copied = path.join(workspace, "copied.png");
+    await copyStorageFileIntoWorkspace(storage, image, copied);
+    assert.equal(await readFile(copied, "utf-8"), "trusted-image");
+    assert.equal((await lstat(copied)).mode & 0o777, 0o600);
+    await assert.rejects(copyStorageFileIntoWorkspace(storage, image, copied), /EEXIST/u);
+    assert.equal(await readFile(copied, "utf-8"), "trusted-image");
+
+    const outside = path.join(root, "controller-auth.json");
+    const outsideTarget = path.join(workspace, "outside.png");
+    await writeFile(outside, "must-not-stage");
+    await assert.rejects(
+      copyStorageFileIntoWorkspace(storage, outside, outsideTarget),
+      /outside STORAGE_DIR/u
+    );
+    await assert.rejects(readFile(outsideTarget), /ENOENT/u);
+
+    const directLink = path.join(nested, "linked.png");
+    const directLinkTarget = path.join(workspace, "linked.png");
+    await symlink(image, directLink);
+    await assert.rejects(copyStorageFileIntoWorkspace(storage, directLink, directLinkTarget));
+    await assert.rejects(readFile(directLinkTarget), /ENOENT/u);
+
+    const linkedDirectory = path.join(storage, "linked-pages");
+    const linkedDirectoryTarget = path.join(workspace, "linked-directory.png");
+    await symlink(nested, linkedDirectory, "dir");
+    await assert.rejects(
+      copyStorageFileIntoWorkspace(storage, path.join(linkedDirectory, "page.png"), linkedDirectoryTarget),
+      /symbolic links/u
+    );
+    await assert.rejects(readFile(linkedDirectoryTarget), /ENOENT/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

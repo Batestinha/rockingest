@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import signal
 import shlex
 import subprocess
@@ -21,6 +20,7 @@ from .codex_environment import (
     codex_review_exec_args,
     codex_child_process_config,
     codex_popen_kwargs,
+    copy_storage_file_into_workspace,
     create_child_handoff_file,
     disposable_codex_directory,
     prepare_codex_workspace,
@@ -810,20 +810,23 @@ def _stage_runtime_review_images(context: Mapping[str, Any], workspace: Path) ->
         image_path = item.get("imageStoragePath")
         if isinstance(image_path, str) and image_path.strip():
             source = Path(image_path)
-            if source.exists() and source.is_file():
+            try:
+                raw_storage_root = os.environ.get("STORAGE_DIR")
+                if not raw_storage_root:
+                    raise RuntimeError("STORAGE_DIR is required to stage Codex evidence")
                 image_dir.mkdir(parents=True, exist_ok=True)
                 suffix = source.suffix if source.suffix else ".png"
                 page_number = _context_page_number(item) or index
                 target = image_dir / f"page-{page_number:04d}{suffix}"
-                shutil.copy2(source, target)
+                copy_storage_file_into_workspace(Path(raw_storage_root), source, target)
                 staged_item["codexImagePath"] = str(target)
                 staged_item["imageReadableByCodex"] = True
                 staged_item["imageAccessInstructions"] = (
                     "Inspect codexImagePath directly; it is a staged copy of imageStoragePath inside the Codex working directory."
                 )
-            else:
+            except (OSError, RuntimeError) as error:
                 staged_item["imageReadableByCodex"] = False
-                staged_item["imageAccessError"] = f"imageStoragePath was not readable before Codex review: {image_path}"
+                staged_item["imageAccessError"] = f"imageStoragePath was rejected before Codex review: {error}"
         staged_items.append(staged_item)
 
     staged_context["contexts"] = staged_items

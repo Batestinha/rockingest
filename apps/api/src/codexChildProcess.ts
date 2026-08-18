@@ -1,5 +1,6 @@
-import { chmod, chown, copyFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
 import type { Stats } from "node:fs";
+import { chmod, chown, copyFile, lstat, mkdir, open, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const DEFAULT_CODEX_CHILD_UID = 10002;
@@ -391,6 +392,89 @@ export async function reclaimCodexTree(root: string): Promise<void> {
     return;
   }
   throw new Error(`Unsupported node in disposable Codex tree: ${root}`);
+}
+
+export async function copyStorageFileIntoWorkspace(
+  storageRoot: string,
+  storagePath: string,
+  destination: string
+): Promise<void> {
+  const lexicalRoot = path.resolve(storageRoot);
+  const canonicalRoot = await realpath(storageRoot);
+  if (canonicalRoot !== lexicalRoot || !(await lstat(canonicalRoot)).isDirectory()) {
+    throw new Error("STORAGE_DIR must be a canonical real directory.");
+  }
+
+  const source = await open(storagePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let target: Awaited<ReturnType<typeof open>> | undefined;
+  let targetCreated = false;
+  try {
+    const [sourceStat, canonicalSource] = await Promise.all([
+      source.stat(),
+      realpath(`/proc/self/fd/${source.fd}`)
+    ]);
+    const relativeSource = path.relative(canonicalRoot, canonicalSource);
+    if (
+      relativeSource === ""
+      || relativeSource === ".."
+      || relativeSource.startsWith(`..${path.sep}`)
+      || path.isAbsolute(relativeSource)
+    ) {
+      throw new Error("Storage evidence resolved outside STORAGE_DIR.");
+    }
+    if (canonicalSource !== path.resolve(storagePath)) {
+      throw new Error("Storage evidence must not traverse symbolic links.");
+    }
+    if (!sourceStat.isFile()) {
+      throw new Error("Storage evidence must be a regular file.");
+    }
+
+    target = await open(
+      destination,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600
+    );
+    targetCreated = true;
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let sourcePosition = 0;
+    let destinationPosition = 0;
+    while (true) {
+      const { bytesRead } = await source.read(buffer, 0, buffer.byteLength, sourcePosition);
+      if (bytesRead === 0) {
+        break;
+      }
+      sourcePosition += bytesRead;
+      let offset = 0;
+      while (offset < bytesRead) {
+        const { bytesWritten } = await target.write(
+          buffer,
+          offset,
+          bytesRead - offset,
+          destinationPosition
+        );
+        if (bytesWritten <= 0) {
+          throw new Error("Could not finish the bounded storage evidence copy.");
+        }
+        offset += bytesWritten;
+        destinationPosition += bytesWritten;
+      }
+    }
+    await target.chmod(0o600);
+  } catch (error) {
+    await target?.close().catch(() => undefined);
+    target = undefined;
+    if (targetCreated) {
+      await unlink(destination).catch((unlinkError) => {
+        if (!isErrno(unlinkError, "ENOENT")) {
+          throw unlinkError;
+        }
+      });
+    }
+    throw error;
+  } finally {
+    await target?.close();
+    await source.close();
+  }
 }
 
 export async function prepareCodexWorkspace(
