@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, realpath, writeFile } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { config } from "../config.js";
 import { pool } from "../db.js";
@@ -68,6 +69,66 @@ function imageContentType(storagePath: string): string {
     default:
       return "application/octet-stream";
   }
+}
+
+export async function openStorageFileInsideRoot(storageRoot: string, storagePath: string): Promise<FileHandle> {
+  const canonicalRoot = await realpath(storageRoot);
+  const handle = await open(storagePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const [canonicalOpenedPath, openedStat] = await Promise.all([
+      realpath(`/proc/self/fd/${handle.fd}`),
+      handle.stat()
+    ]);
+    const relativePath = path.relative(canonicalRoot, canonicalOpenedPath);
+    if (
+      !openedStat.isFile()
+      || relativePath === ""
+      || relativePath.startsWith(`..${path.sep}`)
+      || relativePath === ".."
+      || path.isAbsolute(relativePath)
+    ) {
+      throw new Error("Storage file resolved outside its canonical root.");
+    }
+    return handle;
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function sendSourcePageImage(
+  client: DocumentQueryClient,
+  storageRoot: string,
+  sourcePageId: string,
+  reply: FastifyReply
+): Promise<FastifyReply> {
+  const result = await client.query(
+    `
+      SELECT image_storage_path AS "imageStoragePath"
+      FROM source_pages
+      WHERE id = $1
+    `,
+    [sourcePageId]
+  );
+  if (!result.rowCount) {
+    return reply.code(404).send({ error: "Source page not found." });
+  }
+  const imageStoragePath = result.rows[0]?.imageStoragePath as string | null | undefined;
+  if (!imageStoragePath) {
+    return reply.code(404).send({ error: "Source page has no image." });
+  }
+  let handle: FileHandle;
+  try {
+    handle = await openStorageFileInsideRoot(storageRoot, imageStoragePath);
+  } catch {
+    return reply.code(404).send({ error: "Source page image is unavailable." });
+  }
+  return reply
+    .header("cache-control", "no-store")
+    .header("cross-origin-resource-policy", "same-origin")
+    .header("x-content-type-options", "nosniff")
+    .type(imageContentType(imageStoragePath))
+    .send(handle.createReadStream({ autoClose: true }));
 }
 
 function deletionFailed(result: StoredFileDeletionResult): boolean {
@@ -980,29 +1041,6 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
   app.get("/api/source-pages/:id/image", async (request, reply) => {
     const ParamsSchema = z.object({ id: z.string().uuid() });
     const params = ParamsSchema.parse(request.params);
-    const result = await pool.query(
-      `
-        SELECT image_storage_path AS "imageStoragePath"
-        FROM source_pages
-        WHERE id = $1
-      `,
-      [params.id]
-    );
-
-    if (!result.rowCount) {
-      return reply.code(404).send({ error: "Source page not found." });
-    }
-
-    const imageStoragePath = result.rows[0].imageStoragePath as string | null;
-    if (!imageStoragePath) {
-      return reply.code(404).send({ error: "Source page has no image." });
-    }
-
-    const relativePath = path.relative(config.STORAGE_DIR, imageStoragePath);
-    if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
-      return reply.code(403).send({ error: "Image path is outside the configured storage directory." });
-    }
-
-    return reply.type(imageContentType(imageStoragePath)).send(createReadStream(imageStoragePath));
+    return sendSourcePageImage(pool, config.STORAGE_DIR, params.id, reply);
   });
 }

@@ -18,12 +18,11 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "npm --workspace @climbing-guide/core run build && npm run build && node --test dist/**/*.test.js dist/*.test.js",
+    "test": "TOPOMARE_API_ORIGIN=https://api.topomare.test TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net npm --workspace @climbing-guide/core run build && TOPOMARE_API_ORIGIN=https://api.topomare.test TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net npm run build && TOPOMARE_API_ORIGIN=https://api.topomare.test TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net node --test dist/**/*.test.js dist/*.test.js",
     "test:migration-ledger:postgres": "npm run build && MIGRATION_LEDGER_TEST_REQUIRED=1 node --test dist/migrationLedger.integration.test.js"
   },
   "dependencies": {
     "@climbing-guide/core": "file:../../packages/core",
-    "@fastify/cors": "^10.0.0",
     "@fastify/multipart": "^9.0.0",
     "dotenv": "^16.4.0",
     "fastify": "^5.0.0",

@@ -38,6 +38,7 @@ Direct parser-claim approval is disabled. The Codex candidate decision/final-sta
 ## Repository Layout
 
 - `apps/api`: Fastify API for documents, candidates, runtime review data, training campaigns, parser gaps, auto-patch runs, runtime settings, and Catalog proposal submission.
+- `apps/web`: React/Ant Design human-review workbench for source evidence, Final Stamp, canonical Catalog hierarchy selection, and proposal submission.
 - `packages/core`: shared Zod schemas, candidate payload types, and grade/aspect normalization helpers.
 - `workers/ingestion`: Python ingestion worker, deterministic parsers, OCR/layout handling, runtime review helpers, parser-gap automation, and parser evals.
 - `workers/web_capture`: network-isolated website discovery, SSR HTML capture, semantic change detection, immutable snapshot packaging, and monitoring scheduler.
@@ -51,16 +52,17 @@ Direct parser-claim approval is disabled. The Codex candidate decision/final-sta
 The default Compose stack runs:
 
 - Postgres/PostGIS database.
-- API service on port `4100`.
+- API service on loopback port `4100`.
 - Ingestion worker.
 - Website capture and monitoring worker.
 - Codex runtime review worker.
 - Codex candidate review worker.
 - Auto-patch worker.
-- Caddy `console` service that proxies `/api/*` to the API.
+- Static `web` service containing the review workbench.
+- Caddy `console` service that exposes only the exact browser-session/Catalog mappings and schema-aware review routes, then serves the web app.
 - Optional Tailscale sidecar serving `http://console:8080`.
 
-There is currently no installed web UI. The `console` service returns a placeholder for `/` and keeps the private endpoint available while the review UI is rebuilt.
+The public console deliberately does not proxy legacy document, worker, runtime, or automation API routes. Those remain internal/loopback operator surfaces. Unknown `/api/*` paths fail with 404 at Caddy.
 
 ## Core Workflows
 
@@ -145,15 +147,18 @@ npm --workspace @climbing-guide/api run codex:candidates:export -- --output /tmp
 npm --workspace @climbing-guide/api run codex:candidates:import -- --file /tmp/codex-candidate-decisions.json
 ```
 
-Related API areas:
+The normal browser workflow is available at `https://ingest.topomare.de` and at the one configured exact Tailscale HTTPS origin. It shows provenance, citations, source-page text, extraction/model context, risk and safety warnings before the human action. Catalog search results are schema-aware hierarchy selectors; raw JSON is not an editing or submission path.
+
+Internal diagnostic API areas (not exposed by the public console):
 
 - `GET /api/codex/candidate-review-contexts`
 - `POST /api/codex/candidate-decisions/import`
 - `GET /api/codex/candidate-decision-proposals`
 - `POST /api/codex/candidate-decision-proposals/:id/finalize`
-- `POST /api/codex/candidate-decision-proposals/:id/catalog-proposal`
 
-Catalog publication currently maps reviewed areas, crags, sectors, and boulder problems into Catalog proposal schema version 1. Hierarchy and boulder parents are explicit Catalog entity selections. Other candidate types fail closed until the central versioned contract represents them. Before any local evidence is sealed, Central must authenticate the server-forwarded bearer and affirm an ACTIVE account with effective `climbing_ingest.submit`; the Topomare actor UUID is derived only from that strict projection, never from the request body. The reviewed browser workflow uses the dedicated confidential BFF/session boundary at `https://ingest.topomare.de` (plus one exact configured Tailscale origin), so no access token is exposed to the browser or persisted locally.
+The public schema-aware workbench uses only `GET /api/review/catalog-proposals`, `GET /api/review/source-pages/:id/image`, `POST /api/review/catalog-proposals/:id/finalize`, and `POST /api/review/catalog-proposals/:id/submit` in addition to the versioned Central browser-session routes.
+
+Catalog publication currently maps reviewed areas, crags, sectors, and boulder problems into Catalog proposal schema version 1. Hierarchy and boulder parents are explicit Catalog entity selections. Other candidate types fail closed until the central versioned contract represents them. Before any local evidence is sealed, Central resolves the host-bound confidential browser session and affirms an ACTIVE account with effective `climbing_ingest.submit`; the Topomare actor UUID is derived only from that strict projection, never from the request body. Central owns OIDC code exchange and tokens. The ingest browser and API never receive, store, log, or forward an OIDC token or client secret, and there is no bearer fallback.
 
 ### Document Campaigns
 
@@ -203,21 +208,25 @@ Create local configuration:
 
 ```bash
 cp .env.example .env
+# Replace POSTGRES_PASSWORD with a new URL-safe random secret.
+mkdir -p storage
+chmod 0750 storage
+sudo setfacl -m u:10001:rwx,d:u:10001:rwx storage
 ```
 
-Run database migrations:
+Run database migrations inside the non-root API container (the default API
+startup performs the same fail-closed migration step):
 
 ```bash
-npm run db:migrate
+docker compose run --rm api node apps/api/dist/migrate.js
 ```
 
-The migration runner hashes each numbered SQL file's raw bytes and verifies the complete applied ledger before it runs pending SQL. A nonempty legacy `schema_migrations` table without SHA-256 receipts is intentionally refused; ordinary startup never guesses or backfills historical receipts. Follow the offline, approval-bound adoption runbook in `docs/OPERATIONS.md` before deploying this runner to such a database.
-
-Run the API locally:
-
-```bash
-npm run dev:api
-```
+The migration runner hashes each numbered SQL file's raw bytes and verifies
+the complete applied ledger before it runs pending SQL. A nonempty legacy
+`schema_migrations` table without SHA-256 receipts is intentionally refused;
+ordinary startup never guesses or backfills historical receipts. Follow the
+offline, approval-bound adoption runbook in `docs/OPERATIONS.md` before
+deploying this runner to such a database.
 
 Run the Compose stack:
 
@@ -225,7 +234,7 @@ Run the Compose stack:
 docker compose up --build
 ```
 
-The API is exposed on `http://localhost:4100`. The console placeholder is exposed on `WEB_PORT`, defaulting to `http://localhost:5174`.
+The API is exposed only on `http://127.0.0.1:4100`. The review console is exposed only on loopback `WEB_PORT`, defaulting to `http://127.0.0.1:5174`; the canonical HTTPS gateway and Tailscale Serve target that console.
 
 ## Build And Test
 
@@ -286,8 +295,6 @@ The deployer rebuilds the services in `AUTO_PATCH_DEPLOY_SERVICES`, defaulting t
 
 ## Current Gaps
 
-- The web review console is not currently implemented.
 - Browser-rendered capture for JavaScript-only websites is not currently implemented; monitored capture supports semantic server-rendered HTML.
-- The publication UI still needs schema-aware Catalog parent/boulder selectors and a BFF-session submit action; raw JSON and browser-held bearer tokens must not be used for this workflow.
 - Catalog proposal schema version 1 does not represent walls, sport or multipitch routes, pitches, approaches, parking, access/hazard notes, or ingest topo images. Those types fail closed.
 - Canonical browsing, review, and publication belong to the central Topomare Catalog surface rather than this extraction service.

@@ -23,7 +23,6 @@ from .llm import build_runtime_review_request, triage_page_for_runtime_review, v
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import PageArtifact
 
-DEFAULT_DATABASE_URL = "postgres://climbing:climbing@localhost:5432/climbing_guide_ingest"
 CODEX_REVIEW_PROVIDER = "codex-local"
 CODEX_REVIEW_MODEL = "codex-session"
 CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v1"
@@ -669,7 +668,10 @@ def _write_json(path: str | None, payload: Any) -> None:
 
 
 def _database_url(value: str | None) -> str:
-    return value or os.environ.get("DATABASE_URL") or DEFAULT_DATABASE_URL
+    database_url = value or os.environ.get("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is required; fixed local database credentials are forbidden.")
+    return database_url
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -1161,7 +1163,7 @@ def auto_review_loop(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Export pages for Codex runtime review and import Codex-authored reviews.")
-    parser.add_argument("--database-url", help="Postgres DATABASE_URL. Defaults to DATABASE_URL or local Compose DB.")
+    parser.add_argument("--database-url", help="Postgres DATABASE_URL. Defaults only to the required DATABASE_URL environment variable.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     export_parser = subparsers.add_parser("export", help="Export page contexts that need a Codex runtime review.")

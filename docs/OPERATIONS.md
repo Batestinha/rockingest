@@ -5,9 +5,42 @@
 Run the app from the repository root:
 
 ```bash
+cp .env.example .env
+# Replace POSTGRES_PASSWORD with a new URL-safe random secret before first use.
+mkdir -p storage
+chmod 0750 storage
+sudo setfacl -m u:10001:rwx,d:u:10001:rwx storage
 ./ops/web_capture/prepare-storage.sh
 docker compose up -d --build
 ```
+
+Postgres has no host-published port. The API and console bind loopback only,
+and both browser-facing containers run as UID/GID 10001 with read-only root
+filesystems, no Linux capabilities, and `no-new-privileges`. Before every
+start, verify `storage/` is a real directory (not a symlink), mode 0750, owned
+by the reviewed checkout operator, with an access/default ACL granting UID
+10001 `rwx`. The API and ingestion worker both run as 10001:10001; the checkout
+operator can therefore prepare the separate web-capture subtree before the
+containers start. For retained storage, take a `tar --acls --xattrs` backup,
+inventory existing ACLs, then grant UID 10001 `rwX` on existing paths and a
+default `rwx` ACL on directories. Do not recursively chown or chmod evidence.
+
+For an existing `db-data` volume, changing `POSTGRES_PASSWORD` in `.env` does
+not rotate the database role. During the stopped-service cutover, retain the
+old `.env`, take a verified backup, and open an interactive local-socket psql
+session so the secret never enters argv or shell history:
+
+```bash
+docker compose stop api worker web_capture auto_patch codex_runtime_review codex_candidate_review
+docker compose exec db psql -U climbing -d postgres
+```
+
+At the psql prompt run `\\password climbing`, enter the reviewed new secret
+twice, then `\\q`. Only after that succeeds, update both `POSTGRES_PASSWORD`
+and the URL-encoded password component of `DATABASE_URL` in `.env`, recreate
+the clients, and verify health. Rollback repeats the same interactive command
+with the retained old secret before restoring the old `.env`; never assume
+the image entrypoint rotates an initialized volume.
 
 The storage preparation is non-destructive: it creates or validates only
 `storage/web-capture` and never changes permissions on the wider `storage/`
@@ -28,7 +61,8 @@ Expected services:
 - `api`: Fastify API on port `4100`.
 - `worker`: ingestion worker.
 - `web_capture`: monitored website discovery and immutable snapshot worker.
-- `console`: Caddy proxy on `${WEB_PORT:-5174}` with an API proxy and placeholder root response.
+- `web`: immutable static review-workbench image.
+- `console`: Caddy on loopback `${WEB_PORT:-5174}` with the exact public browser API allowlist and web proxy.
 - `tailscale`: private console access sidecar.
 
 Verify the app:
@@ -39,7 +73,7 @@ curl -fsS http://localhost:5174/
 docker compose ps
 ```
 
-The API health response should be `{"ok":true}` and the console should return the no-UI placeholder response.
+The API health response should be `{"ok":true}` and the console should return the review-workbench HTML. A request such as `GET /api/documents` through the console must return 404; legacy/operator APIs are loopback-only.
 
 ## Logs
 
@@ -49,6 +83,7 @@ Use service-scoped logs first:
 docker compose logs --tail 120 api
 docker compose logs --tail 120 worker
 docker compose logs --tail 120 web_capture
+docker compose logs --tail 120 web
 docker compose logs --tail 120 console
 docker compose logs --tail 120 tailscale
 ```
@@ -109,19 +144,22 @@ The app blocks manual status changes while a gap is in `patching` or `pr_opened`
 
 ## Catalog Proposal Submission
 
-Set `TOPOMARE_API_ORIGIN` to the exact credential-free HTTPS origin of the central Topomare API. `TOPOMARE_API_TIMEOUT_MS` bounds the authenticated request to 500–30000 ms (default 5000). After a human finalizes a Codex candidate proposal, submit a supported candidate with that Topomare user’s short-lived bearer token:
+Set `TOPOMARE_API_ORIGIN` to the exact credential-free HTTPS transport origin of the central Topomare API and set `TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN` to the one reviewed exact two-label `*.ts.net` HTTPS browser origin. The canonical browser origin is fixed at `https://ingest.topomare.de`. These three origins must be distinct and Central must be configured with the same two browser origins. `TOPOMARE_API_TIMEOUT_MS` bounds each Central request to 500–30000 ms (default 5000).
 
-```bash
-curl -fsS -X POST \
-  "http://localhost:4100/api/codex/candidate-decision-proposals/<final-stamp-id>/catalog-proposal" \
-  -H "authorization: Bearer <topomare-user-access-token>" \
-  -H "content-type: application/json" \
-  -d '{"selection":{"visibility":"MEMBERS"}}'
-```
+Open the console, sign in through Topomare, inspect the visible source and extraction evidence, apply the Final Stamp, search the canonical Catalog for the exact update target and hierarchy parent, choose visibility, and confirm the immutable submission. There is no supported curl/bearer or raw-JSON browser workflow.
 
 Crags and sectors additionally require `parentCatalogEntityId`; boulder problems require `boulderCatalogEntityId`. Updates require both `targetCatalogEntityId` and `baseCatalogVersion`. The reviewed name, grade, and description are derived from the final-stamped payload and cannot be caller-authored at this boundary.
 
-The API holds no bearer-token copy. Before opening a local transaction, it asks Central for the strict v1 ACTIVE-account and effective-`climbing_ingest.submit` projection, then derives the actor UUID from that response. Only then does it seal the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection. Replays use the same central idempotency key and must match the immutable local snapshot and receipt, including recovery when Central persisted the proposal but its response was lost.
+Central is the confidential OIDC BFF. Its host-only Secure cookies are independent on the canonical and Tailscale hosts. POST logout, Final Stamp, and Catalog submission require the readable `__Host-topomare-csrf` cookie to match `X-Topomare-CSRF` and require the exact request Origin. The ingest proxy removes browser Authorization and forwards only the eight versioned Central mappings declared in `CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1`; Caddy blocks every other public API path. The raw Catalog mapping is not an authoring boundary: it accepts only a canonical envelope that already has an exact immutable local snapshot and submission receipt. Initial submission and lost-response recovery can run only through the local Final Stamp service.
+
+Before opening a local transaction, the API asks Central for the strict v1 ACTIVE-account and effective-`climbing_ingest.submit` projection, then derives the actor UUID from that response. Only then does it seal the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection. Replays use the same central idempotency key and must match the immutable local snapshot and receipt, including recovery when Central persisted the proposal but its response was lost.
+
+Before release, verify the cross-repository route/cookie declaration against the exact reviewed Central source:
+
+```bash
+TOPOMARE_PLATFORM_ROOT=/absolute/path/to/topomare-platform \
+  npm run test:topomare-browser-contract
+```
 
 ## Migration ledger integrity and legacy adoption
 
@@ -237,7 +275,7 @@ docker compose exec -T db pg_dump -U climbing -d climbing_guide_ingest --format=
 Storage backup:
 
 ```bash
-tar -czf backups/climbing-guide-storage.tgz storage
+tar --acls --xattrs -czf backups/climbing-guide-storage.tgz storage
 ```
 
 Restore database into a stopped or freshly created stack:
@@ -250,7 +288,7 @@ docker compose exec -T db pg_restore -U climbing -d climbing_guide_ingest --clea
 Restore storage:
 
 ```bash
-tar -xzf backups/climbing-guide-storage.tgz
+tar --acls --xattrs -xzf backups/climbing-guide-storage.tgz
 ```
 
 ## V1 Release Checklist
@@ -259,10 +297,14 @@ tar -xzf backups/climbing-guide-storage.tgz
 - `npm test` passes.
 - `npm run test:worker` passes.
 - `npm run build` passes without application chunk warnings.
+- The prepared storage root is non-symlink mode 0750 with the reviewed UID-10001 access/default ACL, and the API→ingestion-worker→API storage permission smoke passes.
+- Postgres has no published host port and no fixed/example credential remains in the rendered Compose model.
 - `docker compose up -d --build` starts the default stack.
 - `/health` returns `{"ok":true}`.
-- The console placeholder loads on `${WEB_PORT:-5174}` and `/api/*` proxies correctly.
-- Upload, ingest, review, Final Stamp, and authenticated Catalog proposal paths work manually.
+- The review workbench loads on `${WEB_PORT:-5174}` through Caddy and Tailscale Serve still targets `http://console:8080`.
+- The exact eight Central mappings and four review paths (queue, source image, Final Stamp, submit) work; a legacy path such as console `/api/documents` returns 404.
+- Canonical and exact Tailscale login/session/logout, CSRF-negative, permission-revocation, Catalog search, Final Stamp, and proposal replay paths pass.
+- Upload and ingest work through the loopback/internal operator API; review, Final Stamp, and authenticated Catalog proposal work through the console.
 - A fixture or approved monitored website can complete an initial check, create a frozen snapshot, queue ingestion, and record an unchanged follow-up without another ingestion run.
 - The original PDF convergence campaign is `passed`.
 - No `eligible` high-severity parser gaps remain without an explicit `patching`, `merged`, `rejected`, or `superseded` decision.

@@ -1,8 +1,7 @@
-import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
-import { config } from "./config.js";
+import { CLIMBING_INGEST_CANONICAL_ORIGIN, config } from "./config.js";
 import { closeDb, pool } from "./db.js";
 import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
@@ -15,16 +14,15 @@ import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 import { registerTailscaleRoutes } from "./routes/tailscale.js";
+import { registerTopomareBrowserRoutes } from "./routes/topomareBrowser.js";
 import { advanceAutonomousCampaignsOnce, registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
 import { registerWebSourceRoutes } from "./routes/webSources.js";
+import { TopomareBrowserUpstream } from "./topomareBrowser.js";
 
 const app = Fastify({
   logger: true
 });
 
-await app.register(cors, {
-  origin: true
-});
 await app.register(multipart, {
   limits: {
     fileSize: 250 * 1024 * 1024
@@ -33,16 +31,31 @@ await app.register(multipart, {
 
 app.get("/health", async () => ({ ok: true }));
 
+const topomareBrowser = new TopomareBrowserUpstream({
+  origin: config.TOPOMARE_API_ORIGIN,
+  browserOrigins: [
+    CLIMBING_INGEST_CANONICAL_ORIGIN,
+    config.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN
+  ],
+  timeoutMs: config.TOPOMARE_API_TIMEOUT_MS
+});
+const catalogPublicationService = new CatalogPublicationService(
+  pool,
+  new CatalogProposalApiClient(topomareBrowser)
+);
+
+await registerTopomareBrowserRoutes(
+  app,
+  topomareBrowser,
+  (body, context) => catalogPublicationService.exactReceiptedReplayBody(body, context)
+);
+
 await registerDocumentRoutes(app);
 await registerCandidateRoutes(app);
 await registerCatalogPublicationRoutes(
   app,
-  config.TOPOMARE_API_ORIGIN
-    ? new CatalogPublicationService(
-        pool,
-        new CatalogProposalApiClient(config.TOPOMARE_API_ORIGIN, fetch, config.TOPOMARE_API_TIMEOUT_MS)
-      )
-    : undefined
+  catalogPublicationService,
+  topomareBrowser
 );
 await registerCodexDecisionRoutes(app);
 await registerExtractionRoutes(app);

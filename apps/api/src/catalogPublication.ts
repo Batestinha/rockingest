@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { CandidatePayloadSchema, type CandidatePayload } from "@climbing-guide/core";
 import { z } from "zod";
+import {
+  requireBrowserMutationCsrf,
+  TopomareBrowserError,
+  type TopomareBrowserRequestContext,
+  type TopomareBrowserUpstream,
+  TopomareSubmissionAuthorizationSchema
+} from "./topomareBrowser.js";
 
 const UuidSchema = z.string().uuid();
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -103,14 +110,7 @@ const CentralProposalResponseSchema = z.object({
   created: z.boolean()
 }).strict();
 
-export const CentralCatalogSubmissionAuthorizationSchema = z.object({
-  schemaVersion: z.literal(1),
-  authorized: z.literal(true),
-  applicationKey: z.literal("climbing-ingest"),
-  permissionKey: z.literal("climbing_ingest.submit"),
-  accountStatus: z.literal("ACTIVE"),
-  topomareUserId: UuidSchema
-}).strict();
+export const CentralCatalogSubmissionAuthorizationSchema = TopomareSubmissionAuthorizationSchema;
 
 export type CentralProposalResponse = z.infer<typeof CentralProposalResponseSchema>;
 export type CentralCatalogSubmissionAuthorization = z.infer<typeof CentralCatalogSubmissionAuthorizationSchema>;
@@ -258,8 +258,6 @@ export interface DbPool {
   connect: () => Promise<DbClient>;
 }
 
-export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
-
 export class CatalogPublicationError extends Error {
   constructor(
     readonly code:
@@ -280,98 +278,59 @@ export class CatalogPublicationError extends Error {
 }
 
 export class CatalogProposalApiClient {
-  readonly #origin: string;
-  readonly #fetch: Fetch;
-  readonly #timeoutMs: number;
+  constructor(private readonly upstream: TopomareBrowserUpstream) {}
 
-  constructor(origin: string, fetcher: Fetch = fetch, timeoutMs = 5_000) {
-    const url = new URL(origin);
-    if (
-      url.protocol !== "https:"
-      || url.username
-      || url.password
-      || url.pathname !== "/"
-      || url.search
-      || url.hash
-      || origin !== url.origin
-    ) {
-      throw new Error("TOPOMARE_API_ORIGIN must be one exact credential-free HTTPS origin");
-    }
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30_000) {
-      throw new Error("TOPOMARE_API_TIMEOUT_MS must be an integer from 500 through 30000");
-    }
-    this.#origin = origin;
-    this.#fetch = fetcher;
-    this.#timeoutMs = timeoutMs;
-  }
-
-  async authorizeSubmission(authorization: string): Promise<CentralCatalogSubmissionAuthorization> {
-    requireBearerAuthorization(authorization);
-
-    let response: Response;
+  async authorizeSubmission(
+    context: TopomareBrowserRequestContext
+  ): Promise<CentralCatalogSubmissionAuthorization> {
     try {
-      response = await this.#fetch(
-        `${this.#origin}/v1/integrations/climbing-ingest/submission-authorization`,
-        {
-          method: "GET",
-          headers: { accept: "application/json", authorization },
-          redirect: "error",
-          signal: AbortSignal.timeout(this.#timeoutMs)
-        }
-      );
-    } catch {
+      return await this.upstream.requireSubmissionAuthorization(context);
+    } catch (error) {
+      if (error instanceof TopomareBrowserError && error.statusCode === 401) {
+        throw new CatalogPublicationError("authentication_required", "Central rejected the browser session.");
+      }
+      if (error instanceof TopomareBrowserError && error.statusCode === 403) {
+        throw new CatalogPublicationError(
+          "permission_denied",
+          "Central denied climbing_ingest.submit for this browser session."
+        );
+      }
+      if (error instanceof TopomareBrowserError && error.code === "central_response_invalid") {
+        throw new CatalogPublicationError(
+          "central_response_invalid",
+          "Central returned an invalid Catalog submission authorization."
+        );
+      }
       throw new CatalogPublicationError(
         "central_rejected",
         "Central account authorization is unavailable or timed out."
       );
     }
-    const responseBody: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      if (response.status === 401) {
-        throw new CatalogPublicationError(
-          "authentication_required",
-          "Central rejected the bearer identity."
-        );
-      }
-      if (response.status === 403) {
-        throw new CatalogPublicationError(
-          "permission_denied",
-          "Central denied climbing_ingest.submit for this account."
-        );
-      }
-      throw new CatalogPublicationError(
-        "central_rejected",
-        `Central account authorization failed with HTTP ${response.status}.`
-      );
-    }
-    const parsed = CentralCatalogSubmissionAuthorizationSchema.safeParse(responseBody);
-    if (!parsed.success) {
-      throw new CatalogPublicationError(
-        "central_response_invalid",
-        "Central returned an invalid Catalog submission authorization."
-      );
-    }
-    return parsed.data;
   }
 
-  async submit(envelopeInput: ClimbingIngestCatalogEnvelope, authorization: string): Promise<CentralProposalResponse> {
+  async submit(
+    envelopeInput: ClimbingIngestCatalogEnvelope,
+    context: TopomareBrowserRequestContext
+  ): Promise<CentralProposalResponse> {
     const envelope = ClimbingIngestCatalogEnvelopeSchema.parse(envelopeInput);
-    requireBearerAuthorization(authorization);
+    requireBrowserMutationCsrf(context);
 
     let response: Response;
     try {
-      response = await this.#fetch(`${this.#origin}/v1/catalog/proposals`, {
+      response = await this.upstream.fetch({
         method: "POST",
-        headers: {
-          accept: "application/json",
-          authorization,
-          "content-type": "application/json"
-        },
+        pathAndQuery: "/v1/catalog/proposals",
+        context,
         body: canonicalJson(envelope),
-        redirect: "error",
-        signal: AbortSignal.timeout(this.#timeoutMs)
+        contentType: "application/json"
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof TopomareBrowserError && error.statusCode === 401) {
+        throw new CatalogPublicationError("authentication_required", "Central rejected the browser session.");
+      }
+      if (error instanceof TopomareBrowserError && error.statusCode === 403) {
+        throw new CatalogPublicationError("permission_denied", "Central denied Catalog submission.");
+      }
       throw new CatalogPublicationError("central_rejected", "Central Catalog is unavailable or timed out.");
     }
     const responseBody: unknown = await response.json().catch(() => null);
@@ -406,13 +365,66 @@ export class CatalogPublicationService {
     private readonly catalogApi: CatalogProposalApiClient
   ) {}
 
-  async submit(finalStampProposalId: string, bodyInput: unknown, authorization: string): Promise<CatalogPublicationResult> {
+  /**
+   * The shared Central contract retains the same-origin proposal mapping, but
+   * the browser must never be able to author an ingest envelope. Permit that
+   * mapping only as an exact, already-receipted replay of evidence sealed by
+   * this service. Initial submission and lost-response reconciliation always
+   * use submit(), which also records the local immutable receipt.
+   */
+  async exactReceiptedReplayBody(
+    envelopeInput: unknown,
+    browserContext: TopomareBrowserRequestContext
+  ): Promise<string | null> {
+    requireBrowserMutationCsrf(browserContext);
+    const authorizationProjection = await this.catalogApi.authorizeSubmission(browserContext);
+    const parsed = ClimbingIngestCatalogEnvelopeSchema.safeParse(envelopeInput);
+    if (!parsed.success || parsed.data.submittedByUserId !== authorizationProjection.topomareUserId) {
+      return null;
+    }
+    const envelopeCanonicalJson = canonicalJson(parsed.data);
+    const client = await this.pool.connect();
+    try {
+      const result = await client.query(
+        `
+          SELECT 1
+          FROM catalog_proposal_snapshots snapshot
+          JOIN catalog_proposal_submission_receipts receipt
+            ON receipt.snapshot_id = snapshot.id
+          WHERE snapshot.submitted_by_topomare_user_id = $1
+            AND snapshot.idempotency_key = $2
+            AND snapshot.source_version = $3
+            AND snapshot.envelope_canonical_json = $4
+            AND snapshot.envelope_sha256 = $5
+            AND snapshot.envelope_json = $4::jsonb
+          LIMIT 1
+        `,
+        [
+          authorizationProjection.topomareUserId,
+          parsed.data.idempotencyKey,
+          parsed.data.sourceVersion,
+          envelopeCanonicalJson,
+          sha256Utf8(envelopeCanonicalJson)
+        ]
+      );
+      return result.rowCount === 1 ? envelopeCanonicalJson : null;
+    } finally {
+      client.release();
+    }
+  }
+
+  async submit(
+    finalStampProposalId: string,
+    bodyInput: unknown,
+    browserContext: TopomareBrowserRequestContext
+  ): Promise<CatalogPublicationResult> {
     const proposalId = UuidSchema.parse(finalStampProposalId);
     const body = CatalogPublicationRequestSchema.parse(bodyInput);
+    requireBrowserMutationCsrf(browserContext);
     // Resolve both identity and effective submit permission before acquiring any
     // local lock or sealing immutable evidence. The request body cannot author
     // the Topomare actor identity.
-    const authorizationProjection = await this.catalogApi.authorizeSubmission(authorization);
+    const authorizationProjection = await this.catalogApi.authorizeSubmission(browserContext);
     const actorUserId = authorizationProjection.topomareUserId;
     const client = await this.pool.connect();
     let transactionOpen = false;
@@ -431,7 +443,7 @@ export class CatalogPublicationService {
       await client.query("COMMIT");
       transactionOpen = false;
 
-      const central = await this.catalogApi.submit(publication.envelope, authorization);
+      const central = await this.catalogApi.submit(publication.envelope, browserContext);
       if (central.payloadSha256 !== publication.envelopeSha256) {
         throw new CatalogPublicationError(
           "central_response_invalid",
@@ -470,15 +482,6 @@ export class CatalogPublicationService {
       }
       client.release();
     }
-  }
-}
-
-function requireBearerAuthorization(authorization: string): void {
-  if (!/^Bearer [^\s]+$/u.test(authorization)) {
-    throw new CatalogPublicationError(
-      "authentication_required",
-      "A single bearer token is required for Catalog submission."
-    );
   }
 }
 

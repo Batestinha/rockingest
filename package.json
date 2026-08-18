@@ -5,6 +5,7 @@
   "workspaces": [
     "packages/core",
     "apps/api",
+    "apps/web",
     "apps/development-mobile"
   ],
   "scripts": {
@@ -13,15 +14,17 @@
     "config:import-env": "npm --workspace @climbing-guide/api run config:import-env",
     "dev": "docker compose up --build",
     "dev:api": "npm --workspace @climbing-guide/api run dev",
-    "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build",
+    "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build && npm --workspace @climbing-guide/web run build",
     "typecheck": "npm --workspace @climbing-guide/core run build && npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && node --test scripts/tests/*.test.mjs",
     "test:migration-ledger:postgres": "npm --workspace @climbing-guide/api run test:migration-ledger:postgres",
     "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
+    "test:topomare-browser-contract": "tsx scripts/verify-topomare-browser-contract.ts",
+    "test:browser-runtime": "bash scripts/tests/browser-boundary-smoke.sh",
     "eval:parser": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures workers/ingestion/evals/fixtures workers/ingestion/evals/generated --allow-empty",
     "auto-patch:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.auto_patch",
     "tailscale": "docker compose --profile tailscale up -d tailscale",
-    "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint",
+    "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint && npm --workspace @climbing-guide/web run typecheck",
     "worker:dev": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker",
     "mobile:typecheck": "npm --workspace @climbing-guide/development-mobile run typecheck",
     "mobile:android": "npm --workspace @climbing-guide/development-mobile run android"
@@ -29,6 +32,9 @@
   "engines": {
     "node": ">=20",
     "npm": ">=10"
+  },
+  "overrides": {
+    "nanoid": "3.3.18"
   },
   "op-sqlite": {
     "sqlcipher": true

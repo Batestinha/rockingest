@@ -10,9 +10,29 @@ import {
   CatalogPublicationService,
   catalogPublicationInternals
 } from "./catalogPublication.js";
+import {
+  type TopomareBrowserRequestContext,
+  TopomareBrowserUpstream
+} from "./topomareBrowser.js";
 
 const databaseUrl = process.env.CATALOG_PUBLICATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
+const browserContext: TopomareBrowserRequestContext = {
+  host: "ingest.topomare.de",
+  expectedOrigin: "https://ingest.topomare.de",
+  origin: "https://ingest.topomare.de",
+  cookie: "__Host-topomare-session=session-token; __Host-topomare-csrf=csrf-token",
+  csrf: "csrf-token",
+  browserAuthorizationPresent: false
+};
+
+function catalogClient(fetcher: typeof fetch): CatalogProposalApiClient {
+  return new CatalogProposalApiClient(new TopomareBrowserUpstream({
+    origin: "https://api.topomare.test",
+    browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    fetcher
+  }));
+}
 
 databaseTest("recovers the exact sealed snapshot after a post-Catalog transport loss", async () => {
   assert.ok(databaseUrl);
@@ -262,7 +282,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
     let persistedEnvelope: unknown;
     const interrupted = new CatalogPublicationService(
       pool,
-      new CatalogProposalApiClient("https://api.topomare.test", async (input, init) => {
+      catalogClient(async (input, init) => {
         if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
           return submissionAuthorization(submittedByUserId);
         }
@@ -272,7 +292,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
     );
     const request = { selection: { visibility: "MEMBERS" as const } };
     await assert.rejects(
-      () => interrupted.submit(proposalId, request, "Bearer integration-token"),
+      () => interrupted.submit(proposalId, request, browserContext),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_rejected"
     );
 
@@ -315,7 +335,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
 
     const recovered = new CatalogPublicationService(
       pool,
-      new CatalogProposalApiClient("https://api.topomare.test", async (input, init) => {
+      catalogClient(async (input, init) => {
         if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
           return submissionAuthorization(submittedByUserId);
         }
@@ -329,7 +349,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
         }), { status: 200, headers: { "content-type": "application/json" } });
       })
     );
-    const result = await recovered.submit(proposalId, request, "Bearer integration-token");
+    const result = await recovered.submit(proposalId, request, browserContext);
     assert.equal(result.replayed, true);
     assert.equal(result.snapshotId, afterLoss.rows[0]?.snapshotId);
     assert.equal(result.centralProposalId, centralProposalId);

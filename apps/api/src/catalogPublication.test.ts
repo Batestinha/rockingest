@@ -7,9 +7,13 @@ import {
   CatalogPublicationError,
   CatalogPublicationService,
   catalogPublicationInternals,
-  type DbClient,
-  type Fetch
+  type DbClient
 } from "./catalogPublication.js";
+import {
+  TopomareBrowserError,
+  type TopomareBrowserRequestContext,
+  TopomareBrowserUpstream
+} from "./topomareBrowser.js";
 
 const finalStampProposalId = "11111111-1111-4111-8111-111111111111";
 const finalDecisionId = "22222222-2222-4222-8222-222222222222";
@@ -27,6 +31,26 @@ const webSourceCheckId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const webSnapshotPageId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const webPageVersionId = "abababab-abab-4bab-8bab-abababababab";
 const sourceSha256 = "b".repeat(64);
+const browserContext: TopomareBrowserRequestContext = {
+  host: "ingest.topomare.de",
+  expectedOrigin: "https://ingest.topomare.de",
+  origin: "https://ingest.topomare.de",
+  cookie: "__Host-topomare-session=session-token; __Host-topomare-csrf=csrf-token",
+  csrf: "csrf-token",
+  browserAuthorizationPresent: false
+};
+
+function topomareUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
+  return new TopomareBrowserUpstream({
+    origin: "https://api.topomare.test",
+    browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    fetcher
+  });
+}
+
+function catalogClient(fetcher: typeof fetch): CatalogProposalApiClient {
+  return new CatalogProposalApiClient(topomareUpstream(fetcher));
+}
 
 function submissionAuthorization(userId = submittedByUserId): Response {
   return new Response(JSON.stringify({
@@ -240,8 +264,8 @@ describe("climbing ingest Catalog publication", () => {
   });
 
   it("sends one exact authenticated envelope and rejects non-contract receipts", async () => {
-    const requests: Array<{ input: string | URL; init?: RequestInit }> = [];
-    const fetcher: Fetch = async (input, init) => {
+    const requests: Array<{ input: string | URL | Request; init?: RequestInit }> = [];
+    const fetcher: typeof fetch = async (input, init) => {
       requests.push({ input, ...(init ? { init } : {}) });
       if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
         return submissionAuthorization();
@@ -254,42 +278,99 @@ describe("climbing ingest Catalog publication", () => {
         created: true
       }), { status: 201, headers: { "content-type": "application/json" } });
     };
-    const client = new CatalogProposalApiClient("https://api.topomare.test", fetcher);
+    const client = catalogClient(fetcher);
     const publication = await catalogPublicationInternals.buildPublication(
       { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
       finalStampProposalId,
       { selection: { visibility: "MEMBERS" } },
       submittedByUserId
     );
-    const authorized = await client.authorizeSubmission("Bearer test-token");
+    const authorized = await client.authorizeSubmission(browserContext);
     assert.equal(authorized.topomareUserId, submittedByUserId);
-    const response = await client.submit(publication.envelope, "Bearer test-token");
+    const response = await client.submit(publication.envelope, browserContext);
     assert.equal(response.id, centralProposalId);
     assert.equal(String(requests[0]?.input), "https://api.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
     assert.equal(requests[0]?.init?.method, "GET");
     assert.equal(String(requests[1]?.input), "https://api.topomare.test/v1/catalog/proposals");
-    assert.equal((requests[1]?.init?.headers as Record<string, string>).authorization, "Bearer test-token");
+    const submittedHeaders = new Headers(requests[1]?.init?.headers);
+    assert.equal(submittedHeaders.get("authorization"), null);
+    assert.equal(submittedHeaders.get("host"), browserContext.host);
+    assert.equal(submittedHeaders.get("origin"), browserContext.origin);
+    assert.equal(submittedHeaders.get("cookie"), browserContext.cookie);
+    assert.equal(submittedHeaders.get("x-topomare-csrf"), browserContext.csrf);
     assert.equal(JSON.parse(String(requests[1]?.init?.body)).sourceSystem, "CLIMBING_INGEST");
     assert.equal(
       JSON.parse(String(requests[1]?.init?.body)).provenance[0].observedAt,
       "2026-07-31T08:30:00.000000Z"
     );
     await assert.rejects(
-      () => client.submit(publication.envelope, "Basic not-allowed"),
-      (error: unknown) => error instanceof CatalogPublicationError && error.code === "authentication_required"
+      () => client.submit(publication.envelope, { ...browserContext, browserAuthorizationPresent: true }),
+      (error: unknown) => error instanceof TopomareBrowserError
+        && error.code === "browser_authorization_forbidden"
     );
-    const invalidReceipt = new CatalogProposalApiClient("https://api.topomare.test", async () => (
+    const invalidReceipt = catalogClient(async () => (
       new Response(JSON.stringify({ id: centralProposalId, state: "UNKNOWN" }), {
         status: 201,
         headers: { "content-type": "application/json" }
       })
     ));
     await assert.rejects(
-      () => invalidReceipt.submit(publication.envelope, "Bearer test-token"),
+      () => invalidReceipt.submit(publication.envelope, browserContext),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
     );
-    assert.throws(() => new CatalogProposalApiClient("http://api.topomare.test", fetcher));
-    assert.throws(() => new CatalogProposalApiClient("https://api.topomare.test/path", fetcher));
+    assert.throws(() => new TopomareBrowserUpstream({
+      origin: "http://api.topomare.test",
+      browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+      fetcher
+    }));
+    assert.throws(() => new TopomareBrowserUpstream({
+      origin: "https://api.topomare.test/path",
+      browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+      fetcher
+    }));
+  });
+
+  it("allows the public Central mapping only for an exact locally receipted replay", async () => {
+    const publication = await catalogPublicationInternals.buildPublication(
+      { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
+      finalStampProposalId,
+      { selection: { visibility: "MEMBERS" } },
+      submittedByUserId
+    );
+    const queries: Array<{ statement: string; values: unknown[] }> = [];
+    let released = false;
+    let receipted = true;
+    const service = new CatalogPublicationService({
+      async connect() {
+        return {
+          async query(statement: string, values: unknown[] = []) {
+            queries.push({ statement, values });
+            return { rowCount: receipted ? 1 : 0, rows: receipted ? [{ exists: 1 }] : [] };
+          },
+          release() { released = true; }
+        };
+      }
+    }, catalogClient(async (input) => {
+      assert.match(String(input), /submission-authorization$/u);
+      return submissionAuthorization();
+    }));
+
+    assert.equal(
+      await service.exactReceiptedReplayBody(publication.envelope, browserContext),
+      catalogPublicationInternals.canonicalJson(publication.envelope)
+    );
+    assert.equal(released, true);
+    assert.match(queries[0]?.statement ?? "", /JOIN catalog_proposal_submission_receipts/u);
+    assert.equal(queries[0]?.values[0], submittedByUserId);
+    assert.equal(queries[0]?.values[1], publication.envelope.idempotencyKey);
+    assert.equal(queries[0]?.values[3], catalogPublicationInternals.canonicalJson(publication.envelope));
+
+    receipted = false;
+    assert.equal(await service.exactReceiptedReplayBody(publication.envelope, browserContext), null);
+    assert.equal(
+      await service.exactReceiptedReplayBody({ ...publication.envelope, submittedByUserId: finalReviewerId }, browserContext),
+      null
+    );
   });
 
   it("seals exact monitored-web capture, manifest, archive, and page-version provenance", async () => {
@@ -381,7 +462,7 @@ describe("climbing ingest Catalog publication", () => {
     const db = new PublicationDb();
     let centralCalls = 0;
     let authorizationCalls = 0;
-    const fetcher: Fetch = async (input, init) => {
+    const fetcher: typeof fetch = async (input, init) => {
       if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
         authorizationCalls += 1;
         return submissionAuthorization();
@@ -397,11 +478,11 @@ describe("climbing ingest Catalog publication", () => {
     };
     const service = new CatalogPublicationService(
       { connect: async () => db },
-      new CatalogProposalApiClient("https://api.topomare.test", fetcher)
+      catalogClient(fetcher)
     );
     const body = { selection: { visibility: "MEMBERS" } };
-    const created = await service.submit(finalStampProposalId, body, "Bearer reviewer-token");
-    const replayed = await service.submit(finalStampProposalId, body, "Bearer reviewer-token");
+    const created = await service.submit(finalStampProposalId, body, browserContext);
+    const replayed = await service.submit(finalStampProposalId, body, browserContext);
 
     assert.equal(created.replayed, false);
     assert.equal(replayed.replayed, true);
@@ -428,7 +509,7 @@ describe("climbing ingest Catalog publication", () => {
       db.snapshot = structuredClone(sealedSnapshot);
       corrupt(db.snapshot);
       await assert.rejects(
-        () => service.submit(finalStampProposalId, body, "Bearer reviewer-token"),
+        () => service.submit(finalStampProposalId, body, browserContext),
         (error: unknown) => error instanceof CatalogPublicationError && error.code === "snapshot_conflict"
       );
     }
@@ -445,7 +526,7 @@ describe("climbing ingest Catalog publication", () => {
             return new PublicationDb();
           }
         },
-        new CatalogProposalApiClient("https://api.topomare.test", async () => (
+        catalogClient(async () => (
           new Response(JSON.stringify({ error: status === 401 ? "unauthorized" : "permission_denied" }), {
             status,
             headers: { "content-type": "application/json" }
@@ -457,7 +538,7 @@ describe("climbing ingest Catalog publication", () => {
       () => serviceForStatus(401).submit(
         finalStampProposalId,
         { selection: { visibility: "MEMBERS" } },
-        "Bearer expired-or-forged-token"
+        browserContext
       ),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "authentication_required"
     );
@@ -465,7 +546,7 @@ describe("climbing ingest Catalog publication", () => {
       () => serviceForStatus(403).submit(
         finalStampProposalId,
         { selection: { visibility: "MEMBERS" } },
-        "Bearer unauthorized-user"
+        browserContext
       ),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "permission_denied"
     );
@@ -475,7 +556,7 @@ describe("climbing ingest Catalog publication", () => {
       () => serviceForStatus(403).submit(
         finalStampProposalId,
         { submittedByUserId, selection: { visibility: "MEMBERS" } },
-        "Bearer unauthorized-user"
+        browserContext
       ),
       (error: unknown) => error instanceof z.ZodError
     );
@@ -519,7 +600,7 @@ describe("climbing ingest Catalog publication", () => {
     const db = new PublicationDb();
     const service = new CatalogPublicationService(
       { connect: async () => db },
-      new CatalogProposalApiClient("https://api.topomare.test", async (input) => (
+      catalogClient(async (input) => (
         String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")
           ? submissionAuthorization()
           : new Response(JSON.stringify({
@@ -534,7 +615,7 @@ describe("climbing ingest Catalog publication", () => {
       () => service.submit(
         finalStampProposalId,
         { selection: { visibility: "MEMBERS" } },
-        "Bearer reviewer-token"
+        browserContext
       ),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
     );

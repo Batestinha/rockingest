@@ -98,6 +98,7 @@ export const CodexCandidateProposalFinalizeSchema = z.object({
   action: z.enum(["approve", "refuse"]),
   reviewerName: z.string().min(1).default("Local reviewer"),
   reviewerEmail: z.string().email().optional(),
+  topomareUserId: z.string().uuid().optional(),
   refusalAction: z.enum(["abort", "send_back_to_campaign"]).optional(),
   refusalPrompt: z.string().max(4000).optional()
 }).superRefine((value, context) => {
@@ -626,6 +627,7 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
   decision: CodexCandidateDecision;
   reviewerName: string;
   reviewerEmail?: string;
+  topomareUserId?: string;
   allowedReviewStates?: string[];
   recordProposal?: boolean;
 }): Promise<CodexCandidateDecisionResult> {
@@ -690,7 +692,8 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
   });
   const reviewer = await findOrCreateReviewer(input.client, {
     reviewerName: input.reviewerName,
-    ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {})
+    ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
+    ...(input.topomareUserId ? { topomareUserId: input.topomareUserId } : {})
   });
   const reviewerId = reviewer.id as string;
   const appliedDecision = evaluation.appliedDecision;
@@ -994,7 +997,7 @@ export async function listCodexCandidateDecisionProposals(
           'sourcePage', CASE WHEN sp.id IS NULL THEN NULL ELSE json_build_object(
             'id', sp.id,
             'pageNumber', sp.page_number,
-            'imageUrl', CASE WHEN sp.image_storage_path IS NULL THEN NULL ELSE '/api/source-pages/' || sp.id || '/image' END,
+            'imageUrl', CASE WHEN sp.image_storage_path IS NULL THEN NULL ELSE '/api/review/source-pages/' || sp.id || '/image' END,
             'textPreview', left(COALESCE(sp.text_content, ''), 2000),
             'artifact', sp.artifact
           ) END
@@ -1085,7 +1088,8 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
 
   const reviewer = await findOrCreateReviewer(input.client, {
     reviewerName: body.reviewerName,
-    ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
+    ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {}),
+    ...(body.topomareUserId ? { topomareUserId: body.topomareUserId } : {})
   });
   const reviewerId = reviewer.id as string;
 
@@ -1096,6 +1100,7 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
       decision,
       reviewerName: body.reviewerName,
       ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {}),
+      ...(body.topomareUserId ? { topomareUserId: body.topomareUserId } : {}),
       allowedReviewStates: ["pending", "needs_more_context", "codex_proposed"]
     });
     if (result.status !== "applied" && result.status !== "blocked") {

@@ -12,8 +12,21 @@ function requireRow(rows: Record<string, unknown>[]): Record<string, unknown> {
 
 export async function findOrCreateReviewer(
   client: QueryClient,
-  input: { reviewerName: string; reviewerEmail?: string }
+  input: { reviewerName: string; reviewerEmail?: string; topomareUserId?: string }
 ): Promise<Record<string, unknown>> {
+  if (input.topomareUserId) {
+    const reviewer = await client.query(
+      `
+        INSERT INTO reviewers (id, display_name, email)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (id) DO UPDATE
+        SET display_name = EXCLUDED.display_name
+        RETURNING id, display_name AS "displayName", email
+      `,
+      [input.topomareUserId, input.reviewerName, input.reviewerEmail ?? null]
+    );
+    return requireRow(reviewer.rows);
+  }
   if (input.reviewerEmail) {
     const existing = await client.query(
       `

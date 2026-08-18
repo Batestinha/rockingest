@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+suffix="${$}"
+network="climbing-ingest-browser-smoke-${suffix}"
+web_container="climbing-ingest-web-smoke-${suffix}"
+api_container="climbing-ingest-api-smoke-${suffix}"
+console_container="climbing-ingest-console-smoke-${suffix}"
+web_image="${CLIMBING_INGEST_WEB_IMAGE:-climbing-guide-ingest-browser-ui-20260818-web:latest}"
+caddy_image="${CLIMBING_INGEST_CADDY_IMAGE:-caddy:2-alpine}"
+node_image="${CLIMBING_INGEST_NODE_IMAGE:-node:22-bookworm-slim}"
+
+cleanup() {
+  docker rm -f "$console_container" "$api_container" "$web_container" >/dev/null 2>&1 || true
+  docker network rm "$network" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+test "$(docker image inspect --format '{{.Config.User}}' "$web_image")" = "10001:10001"
+docker network create --internal "$network" >/dev/null
+
+docker run -d --name "$web_container" --network "$network" --network-alias web \
+  --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=32m,mode=1777 \
+  "$web_image" >/dev/null
+
+docker run -d --name "$api_container" --network "$network" --network-alias api \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  "$node_image" node -e '
+    const http = require("node:http");
+    http.createServer((request, response) => {
+      if (request.url.startsWith("/api/v1/auth/login")) {
+        response.statusCode = 302;
+        response.setHeader("location", "/after-login");
+        response.setHeader("set-cookie", [
+          "__Host-topomare-login=one; Secure; HttpOnly; SameSite=Lax; Path=/",
+          "__Host-topomare-csrf=two; Secure; SameSite=Lax; Path=/"
+        ]);
+        response.end();
+        return;
+      }
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({
+        method: request.method,
+        url: request.url,
+        host: request.headers.host ?? null,
+        origin: request.headers.origin ?? null,
+        csrf: request.headers["x-topomare-csrf"] ?? null,
+        authorization: request.headers.authorization ?? null
+      }));
+    }).listen(4100, "0.0.0.0");
+  ' >/dev/null
+
+docker run -d --name "$console_container" --network "$network" \
+  --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /config:size=16m,uid=10001,gid=10001,mode=0700 \
+  --tmpfs /data:size=16m,uid=10001,gid=10001,mode=0700 \
+  --tmpfs /tmp:size=16m,uid=10001,gid=10001,mode=0700 \
+  -e XDG_CONFIG_HOME=/config -e XDG_DATA_HOME=/data \
+  -v "$repo_root/ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z" \
+  "$caddy_image" >/dev/null
+
+test "$(docker exec "$web_container" id -u)" = "10001"
+test "$(docker exec "$web_container" id -g)" = "10001"
+test "$(docker exec "$console_container" id -u)" = "10001"
+test "$(docker exec "$console_container" id -g)" = "10001"
+
+docker run --rm -i --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
+  "$node_image" node - "$console_container" <<'NODE'
+import assert from "node:assert/strict";
+import http from "node:http";
+const hostname = process.argv[2];
+const commonHeaders = { host: "ingest.topomare.de" };
+
+function request(path, input = {}) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      hostname,
+      port: 8080,
+      path,
+      method: input.method ?? "GET",
+      headers: { ...commonHeaders, ...(input.headers ?? {}) }
+    }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve({
+        status: response.statusCode,
+        headers: response.headers,
+        body: Buffer.concat(chunks).toString("utf8")
+      }));
+    });
+    request.on("error", reject);
+    if (input.body !== undefined) request.write(input.body);
+    request.end();
+  });
+}
+
+async function waitUntilReady() {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const response = await request("/");
+      if (response.status === 200) return response;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("Caddy browser boundary did not become ready.");
+}
+
+const index = await waitUntilReady();
+assert.match(index.headers["content-security-policy"] ?? "", /default-src 'none'/u);
+assert.equal(index.headers["cache-control"], "no-store");
+assert.match(index.body, /<div id="root"><\/div>/u);
+
+const session = await request("/api/v1/auth/session?check=exact", {
+  headers: {
+    origin: "https://ingest.topomare.de",
+    authorization: "Bearer must-be-removed"
+  }
+});
+assert.equal(session.status, 200);
+assert.deepEqual(JSON.parse(session.body), {
+  method: "GET",
+  url: "/api/v1/auth/session?check=exact",
+  host: "ingest.topomare.de",
+  origin: "https://ingest.topomare.de",
+  csrf: null,
+  authorization: null
+});
+
+const proposalId = "11111111-1111-4111-8111-111111111111";
+const mutation = await request(`/api/review/catalog-proposals/${proposalId}/finalize`, {
+  method: "POST",
+  headers: {
+    origin: "https://ingest.topomare.de",
+    "x-topomare-csrf": "exact-csrf",
+    authorization: "Bearer must-be-removed",
+    "content-type": "application/json"
+  },
+  body: JSON.stringify({ action: "approve" })
+});
+assert.equal(mutation.status, 200);
+const mutationEvidence = JSON.parse(mutation.body);
+assert.equal(mutationEvidence.method, "POST");
+assert.equal(mutationEvidence.csrf, "exact-csrf");
+assert.equal(mutationEvidence.authorization, null);
+
+const sourceImage = await request(`/api/review/source-pages/${proposalId}/image`, {
+  headers: { authorization: "Bearer must-be-removed" }
+});
+assert.equal(sourceImage.status, 200);
+const sourceImageEvidence = JSON.parse(sourceImage.body);
+assert.equal(sourceImageEvidence.method, "GET");
+assert.equal(sourceImageEvidence.authorization, null);
+
+const login = await request("/api/v1/auth/login?returnTo=%2F");
+assert.equal(login.status, 302);
+assert.equal(login.headers.location, "/after-login");
+assert.equal(login.headers["set-cookie"].length, 2);
+
+const blocked = await request("/api/documents");
+assert.equal(blocked.status, 404);
+const wrongMethod = await request("/api/v1/auth/session", { method: "POST" });
+assert.equal(wrongMethod.status, 404);
+NODE
+
+echo "Climbing-ingest web image and exact Caddy browser boundary smoke passed."

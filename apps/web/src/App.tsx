@@ -1,0 +1,798 @@
+import {
+  Alert,
+  App as AntApp,
+  Button,
+  Card,
+  Collapse,
+  ConfigProvider,
+  Descriptions,
+  Empty,
+  Input,
+  Layout,
+  List,
+  Modal,
+  Pagination,
+  Select,
+  Space,
+  Spin,
+  Tag,
+  Typography
+} from "antd";
+import {
+  CheckCircle2,
+  Eye,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldAlert,
+  X
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ApiError,
+  beginLogin,
+  ingestApi,
+  type CatalogSearchResult,
+  type CatalogSubmission,
+  type ReviewProposal,
+  type Session,
+  type Visibility
+} from "./api.js";
+import { CatalogEntitySelect } from "./CatalogEntitySelect.js";
+import {
+  buildCatalogSelection,
+  catalogMappingRule,
+  supportedEntityType
+} from "./catalogMapping.js";
+import "./styles.css";
+
+const { Header, Content } = Layout;
+const { Paragraph, Text, Title } = Typography;
+const { Search: SearchInput, TextArea } = Input;
+
+type ProposalStatus = "proposed" | "applied" | "blocked" | "refused" | "all";
+
+const FIELD_LABELS: Record<string, string> = {
+  name: "Name",
+  parentName: "Parent",
+  areaName: "Area",
+  cragName: "Crag",
+  grade: "Grade",
+  gradeSystem: "Grade system",
+  description: "Description",
+  notes: "Notes",
+  aspect: "Aspect",
+  sitStart: "Sit start",
+  lengthMeters: "Length",
+  protection: "Protection",
+  firstAscent: "First ascent",
+  status: "Access status",
+  note: "Safety note",
+  severity: "Severity",
+  targetName: "Target"
+};
+
+const ENTITY_FIELDS: Record<string, readonly string[]> = {
+  area: ["name", "parentName", "notes"],
+  crag: ["name", "areaName", "aspect", "notes"],
+  sector: ["name", "cragName", "notes"],
+  boulder_problem: ["name", "gradeSystem", "grade", "description", "sitStart", "firstAscent"],
+  sport_route: ["name", "gradeSystem", "grade", "description", "lengthMeters", "protection"],
+  access_note: ["targetName", "status", "note"],
+  hazard_note: ["targetName", "severity", "note"]
+};
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function extractedValue(value: unknown): string | null {
+  const field = record(value);
+  const unwrapped = field && Object.hasOwn(field, "value") ? field.value : value;
+  if (typeof unwrapped === "string") return unwrapped;
+  if (typeof unwrapped === "number" || typeof unwrapped === "boolean") return String(unwrapped);
+  if (Array.isArray(unwrapped)) {
+    const values = unwrapped.map(extractedValue).filter((item): item is string => item !== null);
+    return values.length ? values.join(", ") : null;
+  }
+  return null;
+}
+
+function reviewedPayload(proposal: ReviewProposal): Record<string, unknown> {
+  return record(proposal.editedPayload) ?? record(proposal.candidate.rawPayload) ?? {};
+}
+
+function candidateName(proposal: ReviewProposal): string {
+  return proposal.candidate.displayName
+    ?? extractedValue(reviewedPayload(proposal).name)
+    ?? extractedValue(reviewedPayload(proposal).title)
+    ?? `${proposal.candidate.entityType} candidate`;
+}
+
+function statusColor(status: ReviewProposal["status"]): string {
+  return status === "applied" ? "green" : status === "proposed" ? "blue" : status === "blocked" ? "orange" : "red";
+}
+
+function dateLabel(value: string): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+}
+
+function humanLabel(path: string): string {
+  const key = path.split(".").at(-1) ?? path;
+  return key
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replaceAll("_", " ")
+    .replace(/^./u, (value) => value.toUpperCase());
+}
+
+function evidenceRows(value: unknown, prefix = "", depth = 0): Array<{ key: string; label: string; value: string }> {
+  if (depth > 3) return [];
+  const object = record(value);
+  if (!object) return [];
+  const rows: Array<{ key: string; label: string; value: string }> = [];
+  for (const [key, item] of Object.entries(object)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    const scalar = extractedValue(item);
+    if (scalar !== null) {
+      rows.push({ key: path, label: humanLabel(path), value: scalar });
+      continue;
+    }
+    if (Array.isArray(item)) {
+      const values = item.map(extractedValue).filter((entry): entry is string => entry !== null);
+      if (values.length) rows.push({ key: path, label: humanLabel(path), value: values.join("; ") });
+      continue;
+    }
+    rows.push(...evidenceRows(item, path, depth + 1));
+  }
+  return rows.slice(0, 40);
+}
+
+function EvidenceReport({ title, value, empty }: { title: string; value: unknown; empty: string }) {
+  const rows = evidenceRows(value);
+  return (
+    <Card size="small" title={title}>
+      {rows.length ? (
+        <Descriptions column={{ xs: 1, md: 2 }} size="small">
+          {rows.map((row) => (
+            <Descriptions.Item key={row.key} label={row.label}>{row.value}</Descriptions.Item>
+          ))}
+        </Descriptions>
+      ) : <Text type="secondary">{empty}</Text>}
+    </Card>
+  );
+}
+
+function proposedOutcome(proposal: ReviewProposal): { action: string; confirmation: string; danger: boolean } {
+  const decision = extractedValue(record(proposal.proposedDecision)?.decision) ?? proposal.requestedDecision;
+  switch (decision) {
+    case "approved":
+    case "approve":
+      return {
+        action: "Apply approved final stamp",
+        confirmation: "This records the reviewed candidate as approved.",
+        danger: false
+      };
+    case "edited":
+    case "edit":
+      return {
+        action: "Apply reviewed edits",
+        confirmation: "This records the visible edited facts as the final reviewed candidate.",
+        danger: false
+      };
+    case "rejected":
+    case "reject":
+      return {
+        action: "Apply rejection",
+        confirmation: "This rejects the candidate using the displayed Codex recommendation.",
+        danger: true
+      };
+    case "needs_more_context":
+      return {
+        action: "Return for more context",
+        confirmation: "This records that the candidate needs more source context before approval.",
+        danger: false
+      };
+    default:
+      return {
+        action: `Apply ${decision.replaceAll("_", " ")} decision`,
+        confirmation: `This applies the displayed ${decision.replaceAll("_", " ")} recommendation exactly.`,
+        danger: true
+      };
+  }
+}
+
+function CandidateEvidence({ proposal }: { proposal: ReviewProposal }) {
+  const payload = reviewedPayload(proposal);
+  const fields = ENTITY_FIELDS[proposal.candidate.entityType] ?? Object.keys(payload).filter((key) => key !== "entityType");
+  const normalized = record(proposal.candidate.normalizedPayload);
+  const sourcePage = proposal.candidate.sourcePage;
+  const citations = proposal.candidate.sourceCitations.flatMap((value) => {
+    const citation = record(value);
+    return citation ? [citation] : [];
+  });
+
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <Descriptions column={{ xs: 1, md: 2 }} bordered size="small" title="Reviewed facts">
+        {fields.flatMap((key) => {
+          const value = extractedValue(payload[key]);
+          return value ? [<Descriptions.Item key={key} label={FIELD_LABELS[key] ?? key}>{value}</Descriptions.Item>] : [];
+        })}
+      </Descriptions>
+
+      <Descriptions column={{ xs: 1, md: 2 }} bordered size="small" title="Source and extraction provenance">
+        <Descriptions.Item label="Source document">{proposal.candidate.sourceDocument.originalFilename}</Descriptions.Item>
+        <Descriptions.Item label="Source media">{proposal.candidate.sourceDocument.mediaType}</Descriptions.Item>
+        <Descriptions.Item label="Page">{sourcePage?.pageNumber ?? "Document-level evidence"}</Descriptions.Item>
+        <Descriptions.Item label="Candidate confidence">
+          {proposal.candidate.confidence === null ? "Not reported" : `${Math.round(proposal.candidate.confidence * 100)}%`}
+        </Descriptions.Item>
+        <Descriptions.Item label="Extraction source">
+          {extractedValue(normalized?.extractionSource) ?? "Not reported"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Parser version">
+          {extractedValue(normalized?.parserVersion) ?? "Not reported"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Provider">
+          {extractedValue(normalized?.provider) ?? "Not reported"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Model">
+          {extractedValue(normalized?.model) ?? "Not reported"}
+        </Descriptions.Item>
+        <Descriptions.Item label="Prompt version">
+          {extractedValue(normalized?.promptVersion) ?? "Not reported"}
+        </Descriptions.Item>
+      </Descriptions>
+
+      <EvidenceReport
+        title="Safety review signals"
+        value={proposal.safetyReport}
+        empty="No safety warnings or blockers were recorded."
+      />
+
+      <EvidenceReport
+        title="Page extraction artifact"
+        value={sourcePage?.artifact}
+        empty="No page-level extraction artifact was recorded."
+      />
+
+      {sourcePage?.textPreview ? (
+        <Collapse items={[{
+          key: "source-text",
+          label: `Source page ${sourcePage.pageNumber} text`,
+          children: <Paragraph className="source-text">{sourcePage.textPreview}</Paragraph>
+        }]} />
+      ) : null}
+
+      {sourcePage?.imageUrl ? (
+        <figure className="source-page-figure">
+          <img
+            src={sourcePage.imageUrl}
+            alt={`Source page ${sourcePage.pageNumber} for ${candidateName(proposal)}`}
+            loading="lazy"
+          />
+          <figcaption>Immutable rendered source page {sourcePage.pageNumber}</figcaption>
+        </figure>
+      ) : null}
+
+      <Card size="small" title={`Citations (${citations.length})`}>
+        {citations.length ? (
+          <List
+            size="small"
+            dataSource={citations}
+            renderItem={(citation, index) => (
+              <List.Item>
+                <Space direction="vertical" size={2}>
+                  <Text strong>Page {extractedValue(citation.pageNumber) ?? "—"}</Text>
+                  <Text>{extractedValue(citation.sourceText) ?? extractedValue(citation.sourceUrl) ?? "Citation recorded"}</Text>
+                  <Text type="secondary" copyable={typeof citation.sourcePageId === "string" ? { text: citation.sourcePageId } : false}>
+                    {typeof citation.sourcePageId === "string" ? citation.sourcePageId : `Citation ${index + 1}`}
+                  </Text>
+                </Space>
+              </List.Item>
+            )}
+          />
+        ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No citation rows were recorded" />}
+      </Card>
+    </Space>
+  );
+}
+
+function MappingPanel({ proposal, onSubmitted }: {
+  proposal: ReviewProposal;
+  onSubmitted: (result: CatalogSubmission) => void;
+}) {
+  const { message, modal } = AntApp.useApp();
+  const [visibility, setVisibility] = useState<Visibility>("MEMBERS");
+  const [target, setTarget] = useState<CatalogSearchResult>();
+  const [parent, setParent] = useState<CatalogSearchResult>();
+  const [submitting, setSubmitting] = useState(false);
+  const [receipt, setReceipt] = useState<CatalogSubmission>();
+  const entityType = proposal.candidate.entityType;
+
+  if (!supportedEntityType(entityType)) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        icon={<ShieldAlert size={18} />}
+        message="Catalog v1 cannot represent this candidate"
+        description={`The reviewed ${entityType} remains sealed locally; a versioned Catalog contract must be added before submission.`}
+      />
+    );
+  }
+
+  const rule = catalogMappingRule(entityType);
+  const submit = () => {
+    let selection: ReturnType<typeof buildCatalogSelection>;
+    try {
+      selection = buildCatalogSelection(entityType, {
+        visibility,
+        ...(target ? { target } : {}),
+        ...(parent ? { parent } : {})
+      });
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : "Catalog mapping is incomplete.");
+      return;
+    }
+    modal.confirm({
+      title: "Seal and submit this Catalog proposal?",
+      content: "The selected hierarchy, visibility, reviewed facts, citations, and exact source evidence become immutable for replay.",
+      okText: "Submit proposal",
+      icon: <Send size={20} />,
+      onOk: async () => {
+        setSubmitting(true);
+        try {
+          const result = await ingestApi.submit(proposal.id, selection);
+          setReceipt(result);
+          onSubmitted(result);
+          void message.success(result.replayed ? "Exact Catalog proposal replay confirmed." : "Catalog proposal submitted.");
+        } catch (error) {
+          void message.error(error instanceof Error ? error.message : "Catalog submission failed.");
+          throw error;
+        } finally {
+          setSubmitting(false);
+        }
+      }
+    });
+  };
+
+  return (
+    <Card title="Catalog mapping and submission" className="mapping-card">
+      <Space direction="vertical" size="middle" className="full-width">
+        <Alert
+          type="info"
+          showIcon
+          message={target ? `Update ${target.name} at version ${target.version}` : "Create a new Catalog entity"}
+          description="Leaving the update target empty creates a new entity. Every required hierarchy choice comes from the canonical Catalog search."
+        />
+        <div>
+          <label className="field-label" htmlFor="catalog-visibility">Visibility *</label>
+          <Select
+            id="catalog-visibility"
+            aria-label="Catalog visibility"
+            value={visibility}
+            onChange={setVisibility}
+            options={[
+              { value: "PRIVATE", label: "Private" },
+              { value: "MEMBERS", label: "Members" },
+              { value: "PUBLIC", label: "Public" }
+            ]}
+          />
+        </div>
+        <CatalogEntitySelect
+          id="catalog-update-target"
+          label={rule.targetLabel}
+          entityKind={rule.targetEntityKind}
+          {...(rule.targetPlaceKind ? { placeKinds: [rule.targetPlaceKind] } : {})}
+          {...(target ? { selected: target } : {})}
+          onChange={setTarget}
+        />
+        {rule.parentLabel ? (
+          <CatalogEntitySelect
+            id="catalog-parent"
+            label={rule.parentLabel}
+            entityKind="PLACE"
+            placeKinds={rule.parentPlaceKinds}
+            required={rule.parentRequired}
+            {...(parent ? { selected: parent } : {})}
+            onChange={setParent}
+          />
+        ) : null}
+        <Button type="primary" icon={<Send size={16} />} loading={submitting} onClick={submit}>
+          Submit immutable proposal
+        </Button>
+        {receipt ? (
+          <Alert
+            type="success"
+            showIcon
+            message={receipt.replayed ? "Exact replay confirmed" : "Proposal submitted"}
+            description={(
+              <Space direction="vertical" size={2}>
+                <Text>Central state: {receipt.centralState}</Text>
+                <Text copyable={{ text: receipt.centralProposalId }}>Proposal {receipt.centralProposalId}</Text>
+                <Text copyable={{ text: receipt.envelopeSha256 }}>Envelope SHA-256 {receipt.envelopeSha256}</Text>
+              </Space>
+            )}
+          />
+        ) : null}
+      </Space>
+    </Card>
+  );
+}
+
+function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload: () => Promise<void> }) {
+  const { message, modal } = AntApp.useApp();
+  const [refusalOpen, setRefusalOpen] = useState(false);
+  const [refusalAction, setRefusalAction] = useState<"abort" | "send_back_to_campaign">("send_back_to_campaign");
+  const [refusalPrompt, setRefusalPrompt] = useState("");
+  const [working, setWorking] = useState(false);
+  const safetySensitive = proposal.requiresHuman
+    || proposal.riskClass === "high"
+    || ["access_note", "hazard_note"].includes(proposal.candidate.entityType);
+  const outcome = proposedOutcome(proposal);
+
+  const finalize = async (body: {
+    action: "approve" | "refuse";
+    refusalAction?: "abort" | "send_back_to_campaign";
+    refusalPrompt?: string;
+  }) => {
+    setWorking(true);
+    try {
+      await ingestApi.finalize(proposal.id, body);
+      setRefusalOpen(false);
+      void message.success(body.action === "approve" ? "Final stamp recorded." : "Proposal refused.");
+      await reload();
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : "Final stamp failed.");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const approve = () => modal.confirm({
+    title: `${outcome.action}?`,
+    content: `${outcome.confirmation} Confirm that it matches the visible source evidence, safety signals, and citations. This action is immutable.`,
+    okText: outcome.action,
+    okButtonProps: { danger: outcome.danger },
+    icon: safetySensitive ? <ShieldAlert size={20} /> : <CheckCircle2 size={20} />,
+    onOk: () => finalize({ action: "approve" })
+  });
+
+  return (
+    <Space direction="vertical" size="middle" className="full-width">
+      <div className="detail-heading">
+        <div>
+          <Space wrap>
+            <Tag color={statusColor(proposal.status)}>{proposal.status.toUpperCase()}</Tag>
+            <Tag>{proposal.candidate.entityType}</Tag>
+            <Tag color={proposal.riskClass === "high" ? "red" : proposal.riskClass === "medium" ? "gold" : "green"}>
+              {proposal.riskClass} risk
+            </Tag>
+          </Space>
+          <Title level={2}>{candidateName(proposal)}</Title>
+          <Text type="secondary" copyable={{ text: proposal.id }}>Final-stamp proposal {proposal.id}</Text>
+        </div>
+      </div>
+
+      {safetySensitive ? (
+        <Alert
+          type="warning"
+          showIcon
+          icon={<ShieldAlert size={18} />}
+          message="Explicit safety-sensitive review required"
+          description="Verify access, hazard, and source evidence carefully before applying the final stamp."
+        />
+      ) : null}
+
+      <Card size="small" title="Codex review recommendation">
+        <Descriptions column={{ xs: 1, md: 2 }} size="small">
+          <Descriptions.Item label="Requested decision">{proposal.requestedDecision}</Descriptions.Item>
+          <Descriptions.Item label="Citations checked">{proposal.checkedCitations ? "Yes" : "No"}</Descriptions.Item>
+          <Descriptions.Item label="Reviewer">{proposal.reviewerName}</Descriptions.Item>
+          <Descriptions.Item label="Created">{dateLabel(proposal.createdAt)}</Descriptions.Item>
+        </Descriptions>
+        <Paragraph>{proposal.rationale}</Paragraph>
+      </Card>
+
+      <CandidateEvidence proposal={proposal} />
+
+      {proposal.status === "proposed" ? (
+        <Card title="Final human stamp">
+          <Space wrap>
+            <Button
+              type={outcome.danger ? "default" : "primary"}
+              danger={outcome.danger}
+              icon={<CheckCircle2 size={16} />}
+              loading={working}
+              onClick={approve}
+            >
+              {outcome.action}
+            </Button>
+            <Button danger icon={<X size={16} />} disabled={working} onClick={() => setRefusalOpen(true)}>
+              Refuse or return
+            </Button>
+          </Space>
+        </Card>
+      ) : null}
+
+      {proposal.status === "applied" && ["approved", "edited"].includes(proposal.appliedDecision ?? "") ? (
+        <MappingPanel key={proposal.id} proposal={proposal} onSubmitted={() => undefined} />
+      ) : null}
+
+      {proposal.status === "applied" && !["approved", "edited"].includes(proposal.appliedDecision ?? "") ? (
+        <Alert
+          type="info"
+          showIcon
+          message={`Final decision: ${(proposal.appliedDecision ?? "not publishable").replaceAll("_", " ")}`}
+          description="This final-stamped outcome does not create a Catalog proposal. Return to the source workflow if more evidence is required."
+        />
+      ) : null}
+
+      {proposal.status === "blocked" || proposal.status === "refused" ? (
+        <Alert
+          type={proposal.status === "blocked" ? "warning" : "error"}
+          showIcon
+          message={`This proposal is ${proposal.status}`}
+          description={proposal.refusalPrompt ?? "Review the source or campaign before creating another proposal."}
+        />
+      ) : null}
+
+      <Modal
+        open={refusalOpen}
+        title="Refuse the Codex proposal"
+        okText="Record refusal"
+        okButtonProps={{ danger: true, loading: working }}
+        onCancel={() => setRefusalOpen(false)}
+        onOk={() => void finalize({
+          action: "refuse",
+          refusalAction,
+          ...(refusalPrompt.trim() ? { refusalPrompt: refusalPrompt.trim() } : {})
+        })}
+      >
+        <Space direction="vertical" size="middle" className="full-width">
+          <div>
+            <label htmlFor="refusal-action" className="field-label">Next action *</label>
+            <Select
+              id="refusal-action"
+              aria-label="Refusal next action"
+              value={refusalAction}
+              onChange={setRefusalAction}
+              options={[
+                { value: "send_back_to_campaign", label: "Return to campaign for more context" },
+                { value: "abort", label: "Reject the candidate" }
+              ]}
+            />
+          </div>
+          <div>
+            <label htmlFor="refusal-prompt" className="field-label">Reviewer guidance</label>
+            <TextArea
+              id="refusal-prompt"
+              aria-label="Reviewer guidance"
+              maxLength={4000}
+              rows={5}
+              value={refusalPrompt}
+              onChange={(event) => setRefusalPrompt(event.target.value)}
+            />
+          </div>
+        </Space>
+      </Modal>
+    </Space>
+  );
+}
+
+function Workspace({ session }: { session: Session }) {
+  const { message } = AntApp.useApp();
+  const [status, setStatus] = useState<ProposalStatus>("proposed");
+  const [queryDraft, setQueryDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [proposals, setProposals] = useState<ReviewProposal[]>([]);
+  const [total, setTotal] = useState(0);
+  const [selectedId, setSelectedId] = useState<string>();
+  const [loading, setLoading] = useState(true);
+  const pageSize = 20;
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await ingestApi.proposals({
+        status,
+        query,
+        limit: pageSize,
+        offset: (page - 1) * pageSize
+      });
+      setProposals(result.proposals);
+      setTotal(result.pagination.total);
+      setSelectedId((current) => (
+        current && result.proposals.some((proposal) => proposal.id === current)
+          ? current
+          : result.proposals[0]?.id
+      ));
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : "Review queue failed to load.");
+      setProposals([]);
+      setTotal(0);
+      setSelectedId(undefined);
+    } finally {
+      setLoading(false);
+    }
+  }, [message, page, query, status]);
+
+  useEffect(() => { void reload(); }, [reload]);
+  const selected = useMemo(
+    () => proposals.find((proposal) => proposal.id === selectedId),
+    [proposals, selectedId]
+  );
+
+  const logout = async () => {
+    try {
+      await ingestApi.logout();
+      window.location.assign("/");
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : "Logout failed.");
+    }
+  };
+
+  return (
+    <Layout className="app-shell">
+      <Header className="app-header">
+        <div>
+          <Text className="eyebrow">TOPOMARE</Text>
+          <Title level={3}>Ingest review</Title>
+        </div>
+        <Space wrap>
+          <Text className="signed-in-user">{session.user.displayName}</Text>
+          <Button icon={<LogOut size={16} />} onClick={() => void logout()}>Sign out</Button>
+        </Space>
+      </Header>
+      <Content className="workspace-content">
+        <Card className="queue-toolbar">
+          <div className="toolbar-grid">
+            <SearchInput
+              aria-label="Search review proposals"
+              allowClear
+              prefix={<Search size={16} />}
+              placeholder="Search name, source, entity type, or ID"
+              value={queryDraft}
+              onChange={(event) => setQueryDraft(event.target.value)}
+              onSearch={(value) => { setPage(1); setQuery(value.trim()); }}
+            />
+            <Select
+              aria-label="Proposal status filter"
+              value={status}
+              onChange={(value: ProposalStatus) => { setPage(1); setStatus(value); }}
+              options={[
+                { value: "proposed", label: "Awaiting final stamp" },
+                { value: "applied", label: "Ready for Catalog" },
+                { value: "blocked", label: "Blocked" },
+                { value: "refused", label: "Refused" },
+                { value: "all", label: "All proposals" }
+              ]}
+            />
+            <Button aria-label="Refresh review queue" icon={<RefreshCw size={16} />} onClick={() => void reload()}>
+              Refresh
+            </Button>
+          </div>
+        </Card>
+
+        <div className="workbench">
+          <Card className="proposal-queue" title={`Review queue (${total})`}>
+            <Spin spinning={loading}>
+              {proposals.length ? (
+                <List
+                  dataSource={proposals}
+                  renderItem={(proposal) => (
+                    <List.Item>
+                      <button
+                        type="button"
+                        className={`proposal-row${proposal.id === selectedId ? " selected" : ""}`}
+                        aria-label={`Inspect ${candidateName(proposal)}`}
+                        onClick={() => setSelectedId(proposal.id)}
+                      >
+                        <Space direction="vertical" size={4} className="full-width">
+                          <Space wrap>
+                            <Eye size={15} />
+                            <Text strong>{candidateName(proposal)}</Text>
+                          </Space>
+                          <Space wrap>
+                            <Tag color={statusColor(proposal.status)}>{proposal.status}</Tag>
+                            <Tag>{proposal.candidate.entityType}</Tag>
+                          </Space>
+                          <Text type="secondary" ellipsis>{proposal.candidate.sourceDocument.originalFilename}</Text>
+                        </Space>
+                      </button>
+                    </List.Item>
+                  )}
+                />
+              ) : <Empty description={loading ? "Loading proposals" : "No proposals match this filter"} />}
+            </Spin>
+            {total > pageSize ? (
+              <Pagination
+                current={page}
+                pageSize={pageSize}
+                total={total}
+                showSizeChanger={false}
+                onChange={setPage}
+              />
+            ) : null}
+          </Card>
+
+          <Card className="proposal-detail">
+            {selected
+              ? <ProposalDetail proposal={selected} reload={reload} />
+              : <Empty description="Select a proposal to inspect its evidence" />}
+          </Card>
+        </div>
+      </Content>
+    </Layout>
+  );
+}
+
+function SessionBoundary() {
+  const [session, setSession] = useState<Session>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    void Promise.all([ingestApi.session(), ingestApi.submissionAuthorization()])
+      .then(([value, authorization]) => {
+        if (authorization.topomareUserId !== value.user.id) {
+          throw new ApiError(502, "identity_projection_mismatch", "Topomare returned inconsistent session identities.");
+        }
+        setSession(value);
+        setError(undefined);
+      })
+      .catch((reason: unknown) => {
+        setSession(undefined);
+        setError(reason instanceof ApiError && reason.status === 401
+          ? undefined
+          : reason instanceof Error ? reason.message : "Session service is unavailable.");
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) {
+    return <div className="session-screen"><Spin size="large" tip="Checking Topomare session" /></div>;
+  }
+  if (!session) {
+    return (
+      <div className="session-screen">
+        <Card className="session-card">
+          <Text className="eyebrow">TOPOMARE</Text>
+          <Title level={2}>Climbing ingest review</Title>
+          <Paragraph>
+            Sign in with the dedicated Topomare browser session to review source evidence, apply a final human stamp,
+            and submit a versioned Catalog proposal.
+          </Paragraph>
+          {error ? <Alert type="error" showIcon message="Session unavailable" description={error} /> : null}
+          <Button type="primary" size="large" icon={<LogIn size={18} />} onClick={beginLogin}>
+            Sign in with Topomare
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+  return <Workspace session={session} />;
+}
+
+export function App() {
+  return (
+    <ConfigProvider theme={{
+      token: {
+        colorPrimary: "#156f63",
+        borderRadius: 10,
+        colorBgLayout: "#f4f1e9",
+        fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif"
+      }
+    }}>
+      <AntApp>
+        <SessionBoundary />
+      </AntApp>
+    </ConfigProvider>
+  );
+}

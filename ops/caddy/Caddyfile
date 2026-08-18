@@ -1,9 +1,59 @@
 :8080
 
+@centralGet {
+	method GET
+	path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/catalog/search /api/v1/catalog/tree
+}
+handle @centralGet {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
+@centralPost {
+	method POST
+	path /api/v1/auth/logout /api/v1/catalog/proposals
+}
+handle @centralPost {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
+@reviewList {
+	method GET
+	path /api/review/catalog-proposals
+}
+
+@reviewImage {
+	method GET
+	path_regexp reviewImage ^/api/review/source-pages/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/image$
+}
+handle @reviewImage {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+handle @reviewList {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
+@reviewMutation {
+	method POST
+	path_regexp reviewMutation ^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$
+}
+handle @reviewMutation {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
 handle /api/* {
-  reverse_proxy api:4100
+	respond "API route is not part of the public climbing-ingest review boundary." 404
 }
 
 handle {
-  respond "No web UI is installed. The API is available under /api/." 200
+	reverse_proxy web:8080
 }
