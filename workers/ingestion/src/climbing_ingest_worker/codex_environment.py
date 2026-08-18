@@ -490,8 +490,15 @@ def prepare_codex_workspace(
     directory_owner_bits = stat.S_IRUSR | stat.S_IXUSR | (stat.S_IWUSR if writable else 0)
     file_owner_bits = stat.S_IRUSR | (stat.S_IWUSR if writable else 0)
 
-    paths = [root]
-    paths.extend(path for path in root.rglob("*") if not path.is_symlink())
+    # Transfer descendants before their parents. The controller intentionally
+    # lacks DAC override, so handing off a 0700 parent first would prevent it
+    # from reaching the remaining nodes even though it retains CAP_CHOWN.
+    paths = sorted(
+        (path for path in root.rglob("*") if not path.is_symlink()),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    )
+    paths.append(root)
     for path in paths:
         path_stat = path.lstat()
         if not (stat.S_ISDIR(path_stat.st_mode) or stat.S_ISREG(path_stat.st_mode)):

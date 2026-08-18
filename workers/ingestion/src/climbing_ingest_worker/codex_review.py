@@ -842,7 +842,6 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
         isolated_root.chmod(0o711)
         runtime_root = isolated_root / "runtime"
         child_environment = stage_codex_home(child, runtime_root)
-        prepare_codex_workspace(runtime_root, child, writable=True)
         output_path = create_child_handoff_file(isolated_root, child)
         args = codex_review_exec_args(
             command,
@@ -851,6 +850,7 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
             codex_home=Path(child_environment["CODEX_HOME"]),
             model=model,
         )
+        prepare_codex_workspace(runtime_root, child, writable=True)
         process: subprocess.Popen[str] | None = None
         try:
             popen_kwargs = codex_popen_kwargs(child)

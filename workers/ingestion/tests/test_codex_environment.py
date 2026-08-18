@@ -338,6 +338,24 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(evidence.stat().st_mode) & 0o222, 0)
             self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o600)
 
+    def test_workspace_handoff_transfers_descendants_before_private_parents(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            workspace = Path(temp_dir) / "workspace"
+            nested = workspace / "nested"
+            evidence = nested / "evidence.txt"
+            nested.mkdir(parents=True)
+            evidence.write_text("evidence", encoding="utf-8")
+            child = CodexChildProcessConfig(12002, 12003, {})
+            ownership_order: list[Path] = []
+
+            with patch(
+                "climbing_ingest_worker.codex_environment.os.chown",
+                side_effect=lambda path, *_args, **_kwargs: ownership_order.append(Path(path)),
+            ), patch("climbing_ingest_worker.codex_environment.os.chmod"):
+                prepare_codex_workspace(workspace, child, writable=False)
+
+            self.assertEqual(ownership_order, [evidence, nested, workspace])
+
     @unittest.skipUnless(os.geteuid() == 0, "requires privilege to launch a distinct UID/GID")
     def test_distinct_child_cannot_read_controller_file_or_parent_proc_environment(self) -> None:
         with TemporaryDirectory() as temp_dir:
