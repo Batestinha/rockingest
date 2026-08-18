@@ -5,6 +5,7 @@ import unittest
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.llm import (
     candidate_fingerprint,
+    compact_runtime_review_artifact,
     llm_provider_circuit_reason,
     llm_candidate_to_row,
     triage_page_for_llm,
@@ -22,14 +23,21 @@ class LlmAssistTest(unittest.TestCase):
             original_filename="fixture.pdf",
         )
 
-    def page(self, text: str, *, confidence: float = 0.95, image_storage_path: str | None = None) -> PageArtifact:
+    def page(
+        self,
+        text: str,
+        *,
+        confidence: float = 0.95,
+        image_storage_path: str | None = None,
+        artifact: dict | None = None,
+    ) -> PageArtifact:
         return PageArtifact(
             page_number=1,
             width=1000,
             height=1400,
             image_storage_path=image_storage_path,
             text_content=text,
-            artifact={"confidence": confidence},
+            artifact=artifact or {"confidence": confidence},
         )
 
     def test_skips_obvious_route_table_when_deterministic_candidate_is_confident(self) -> None:
@@ -167,6 +175,94 @@ class LlmAssistTest(unittest.TestCase):
         self.assertEqual(row["normalized_payload"]["provider"], "openai")
         self.assertEqual(row["normalized_payload"]["warnings"], ["review access dates"])
         self.assertEqual(row["source_citations"][0]["sourcePageId"], "33333333-3333-3333-3333-333333333333")
+
+    def test_llm_fallback_citation_inherits_web_snapshot_identity(self) -> None:
+        row = llm_candidate_to_row(
+            job=self.job,
+            page_id="33333333-3333-3333-3333-333333333333",
+            page=self.page(
+                "Access is restricted during nesting season.",
+                artifact={
+                    "confidence": 0.95,
+                    "source": {
+                        "kind": "web_snapshot",
+                        "pageKey": "restrictions-page",
+                        "canonicalUrl": "https://www.cabodaroca.pt/restrictions",
+                        "capturedAt": "2026-08-10T10:15:00Z",
+                        "snapshotSha256": "a" * 64,
+                        "contentSha256": "b" * 64,
+                        "semanticSha256": "c" * 64,
+                    },
+                    "textBlocks": [
+                        {
+                            "kind": "html_text",
+                            "blockKey": "restrictions-page:block:0",
+                            "text": "Access is restricted during nesting season.",
+                            "domPath": "main > p:nth-of-type(1)",
+                        }
+                    ],
+                },
+            ),
+            result={"provider": "codex-local", "confidence": 0.8, "warnings": []},
+            candidate_payload={
+                "entityType": "access_note",
+                "status": {"value": "restricted"},
+                "note": {"value": "Access is restricted during nesting season."},
+            },
+            task="extract_access_and_hazards",
+            reasons=("access language",),
+        )
+
+        citation = row["source_citations"][0]
+        self.assertEqual(citation["sourceUrl"], "https://www.cabodaroca.pt/restrictions")
+        self.assertEqual(citation["capturedAt"], "2026-08-10T10:15:00Z")
+        self.assertEqual(citation["snapshotSha256"], "a" * 64)
+        self.assertEqual(citation["contentSha256"], "b" * 64)
+        self.assertEqual(citation["semanticSha256"], "c" * 64)
+        self.assertEqual(citation["sourceLocator"]["blockKey"], "restrictions-page:block:0")
+        self.assertEqual(citation["sourceLocator"]["domPath"], "main > p:nth-of-type(1)")
+
+    def test_web_snapshot_metadata_survives_compact_review_context(self) -> None:
+        compacted = compact_runtime_review_artifact(
+            {
+                "parser": "web-snapshot",
+                "mode": "http_ssr_dom",
+                "confidence": 0.98,
+                "source": {
+                    "kind": "web_snapshot",
+                    "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+                    "capturedAt": "2026-08-10T10:15:00Z",
+                    "snapshotSha256": "a" * 64,
+                    "contentSha256": "b" * 64,
+                    "semanticSha256": "c" * 64,
+                },
+                "webSnapshot": {
+                    "schemaVersion": "web-capture-v1",
+                    "capture": {"renderer": "http-ssr", "discoveryMode": "next-link"},
+                    "pageKey": "espinhaco-1",
+                    "pageIndex": 0,
+                    "pageCount": 2,
+                    "contentSegments": [{"segmentIndex": 0, "startCharacter": 0, "endCharacter": 100}],
+                },
+                "tables": [
+                    {
+                        "kind": "html_table",
+                        "tableKey": "routes-1",
+                        "headers": ["#", "Route Name", "Grade"],
+                        "domPath": "main > table",
+                        "rows": [{"rowIndex": 0, "text": "1 Hard-grito 6c", "domPath": "main > table > tr"}],
+                    }
+                ],
+            }
+        )
+
+        self.assertEqual(compacted["source"]["sourceUrl"], "https://www.cabodaroca.pt/sectores/espinhaco")
+        self.assertEqual(compacted["source"]["snapshotSha256"], "a" * 64)
+        self.assertEqual(compacted["source"]["semanticSha256"], "c" * 64)
+        self.assertEqual(compacted["webSnapshot"]["schemaVersion"], "web-capture-v1")
+        self.assertEqual(compacted["webSnapshot"]["capture"]["renderer"], "http-ssr")
+        self.assertEqual(compacted["tables"][0]["kind"], "html_table")
+        self.assertEqual(compacted["tables"][0]["headers"], ["#", "Route Name", "Grade"])
 
 
 if __name__ == "__main__":

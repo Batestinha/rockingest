@@ -2,7 +2,7 @@
 
 Climbing Guide Ingest is a local climbing-focused parser, review, and parser-improvement system.
 
-Its job is to ingest guidebook PDFs and images, extract climbing entities as candidate claims, have an LLM review those claims against the source material, repeatedly campaign documents until the parser output is considered trustworthy, and then insert approved candidates into the canonical climbing database only after human approval.
+Its job is to ingest guidebook PDFs, images, and immutable captures of monitored websites; extract climbing entities as candidate claims; have an LLM review those claims against the source material; repeatedly campaign documents until the parser output is considered trustworthy; and then insert approved candidates into the canonical climbing database only after human approval.
 
 The central rule is simple: parser output is never truth. Parser output is evidence-backed candidate data. LLM review can make the parser better and can prepare candidate decisions, but canonical records are created only through explicit review decisions.
 
@@ -10,7 +10,7 @@ The central rule is simple: parser output is never truth. Parser output is evide
 
 The app is designed around this loop:
 
-1. Source documents are uploaded and kept immutable.
+1. Files are uploaded or websites are captured into immutable source snapshots.
 2. The ingestion worker parses pages, OCR text, layout, tables, routes, grades, access notes, hazards, parking, approaches, and related climbing entities.
 3. Parser output is stored as `candidate_entities`, extraction artifacts, rendered-page evidence, citations, warnings, and confidence metadata.
 4. Local Codex/LLM review checks parser claims against source text, rendered page images, citations, and table evidence.
@@ -40,6 +40,7 @@ Direct parser-claim approval is disabled. Candidate promotion is expected to hap
 - `apps/api`: Fastify API for documents, candidates, runtime review data, training campaigns, parser gaps, auto-patch runs, runtime settings, and promotion workflows.
 - `packages/core`: shared Zod schemas, candidate payload types, and grade/aspect normalization helpers.
 - `workers/ingestion`: Python ingestion worker, deterministic parsers, OCR/layout handling, runtime review helpers, parser-gap automation, and parser evals.
+- `workers/web_capture`: network-isolated website discovery, SSR HTML capture, semantic change detection, immutable snapshot packaging, and monitoring scheduler.
 - `workers/auto_patch`: container packaging for the parser patch worker.
 - `db/migrations`: Postgres/PostGIS schema for source documents, candidates, reviews, campaigns, parser gaps, auto-patch runs, and canonical climbing tables.
 - `ops`: Caddy, Tailscale, deployer, and systemd operational support.
@@ -52,6 +53,7 @@ The default Compose stack runs:
 - Postgres/PostGIS database.
 - API service on port `4100`.
 - Ingestion worker.
+- Website capture and monitoring worker.
 - Codex runtime review worker.
 - Codex candidate review worker.
 - Auto-patch worker.
@@ -74,6 +76,45 @@ Useful API areas:
 - `GET /api/documents/:id/pages`
 - `GET /api/candidates`
 - `GET /api/candidates/:id`
+
+### Monitor And Ingest Websites
+
+A monitored web source is a stable URL plus a bounded crawl policy. The capture worker observes `robots.txt`, discovers same-origin pages from sitemaps and `rel=next`, extracts semantic SSR HTML and tables, and optionally freezes explicitly allowed images or linked guide assets. It never lets the ingestion parser fetch a live URL.
+
+Each check compares semantic page content and captured-asset hashes with the latest complete snapshot. Volatile scripts and presentation markup do not by themselves queue another ingestion. A meaningful addition, modification, or removal creates a new content-addressed ZIP source document and a new ingestion run; an unchanged check retains a manifest-backed observation without duplicating the ZIP or queuing ingestion. Existing snapshots and their run-scoped pages remain immutable.
+
+Register a daily monitored source:
+
+```bash
+curl -fsS -X POST http://localhost:4100/api/web-sources \
+  -H 'content-type: application/json' \
+  -d '{
+    "displayName":"Cabo da Roca",
+    "startUrl":"https://www.cabodaroca.pt/",
+    "checkIntervalMinutes":1440,
+    "sourceRights":"unknown",
+    "crawlConfig":{
+      "discoveryMode":"sitemap",
+      "followNext":true,
+      "maxPages":200,
+      "captureAssets":true,
+      "allowedAssetHosts":["static.wixstatic.com"]
+    }
+  }'
+```
+
+Useful API areas:
+
+- `GET|POST /api/web-sources`
+- `GET|PATCH|DELETE /api/web-sources/:id`
+- `GET|POST /api/web-sources/:id/checks`
+- `GET /api/web-sources/:id/snapshots`
+- `GET /api/web-sources/:id/changes`
+- `POST /api/web-sources/:id/changes/:changeId/review`
+
+Change records are review proposals, including explicit safety-sensitive flags. Reviewing a website change does not mutate canonical climbing records. Candidates created from a snapshot still cross the normal candidate-review and final-promotion boundary.
+
+The current capture mode consumes server-rendered HTML (`http_ssr`). It does not execute browser JavaScript. Sites whose useful content exists only after client-side rendering need a future browser-capture adapter; the frozen snapshot/parser contract is designed to accept that adapter without giving the ingestion worker network access.
 
 ### LLM Runtime Review
 
@@ -210,6 +251,12 @@ Run the ingestion worker locally:
 npm run worker:dev
 ```
 
+Run the website capture worker locally:
+
+```bash
+PYTHONPATH=workers/web_capture/src python3 -m climbing_web_capture
+```
+
 ## Operations
 
 Use `docs/OPERATIONS.md` for deployment, health checks, safe mode, parser-gap closure, backup/restore, and release procedures.
@@ -234,6 +281,7 @@ The deployer rebuilds the services in `AUTO_PATCH_DEPLOY_SERVICES`, defaulting t
 ## Current Gaps
 
 - The web review console is not currently implemented.
+- Browser-rendered capture for JavaScript-only websites is not currently implemented; monitored capture supports semantic server-rendered HTML.
 - Topo image promotion is not implemented.
 - Canonical data browsing/editing APIs are not currently exposed as a separate product surface.
 - The final-stamp candidate approval flow should be treated as the canonical promotion boundary for future UI work.

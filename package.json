@@ -4,7 +4,8 @@
   "type": "module",
   "workspaces": [
     "packages/core",
-    "apps/api"
+    "apps/api",
+    "apps/development-mobile"
   ],
   "scripts": {
     "db:migrate": "npm --workspace @climbing-guide/api run db:migrate",
@@ -12,17 +13,22 @@
     "dev": "docker compose up --build",
     "dev:api": "npm --workspace @climbing-guide/api run dev",
     "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build",
-    "typecheck": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run typecheck",
-    "test": "npm --workspaces run test",
+    "typecheck": "npm --workspace @climbing-guide/core run build && npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
     "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
     "eval:parser": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures workers/ingestion/evals/fixtures workers/ingestion/evals/generated --allow-empty",
     "auto-patch:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.auto_patch",
     "tailscale": "docker compose --profile tailscale up -d tailscale",
     "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint",
-    "worker:dev": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker"
+    "worker:dev": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker",
+    "mobile:typecheck": "npm --workspace @climbing-guide/development-mobile run typecheck",
+    "mobile:android": "npm --workspace @climbing-guide/development-mobile run android"
   },
   "engines": {
     "node": ">=20",
     "npm": ">=10"
+  },
+  "op-sqlite": {
+    "sqlcipher": true
   }
 }

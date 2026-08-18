@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://guide.example/</loc></url>
+  <url><loc>https://guide.example/private/operator</loc></url>
+  <url><loc>https://cdn.example/not-a-page</loc></url>
+</urlset>

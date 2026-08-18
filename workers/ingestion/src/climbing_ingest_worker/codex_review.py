@@ -128,6 +128,7 @@ def export_review_contexts(
                 image_storage_path=row.get("image_storage_path"),
                 text_content=row.get("text_content"),
                 artifact=artifact,
+                source_page_id=str(row["source_page_id"]),
             )
             decision = triage_page_for_runtime_review(
                 page,
@@ -474,7 +475,7 @@ def _load_page_rows(
               FROM training_campaign_documents cd
               JOIN source_documents d ON d.id = cd.source_document_id
               JOIN ingestion_runs r ON r.id = cd.latest_ingestion_run_id
-              JOIN source_pages p ON p.source_document_id = d.id
+              JOIN source_pages p ON p.ingestion_run_id = r.id
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
@@ -510,7 +511,7 @@ def _load_page_rows(
                 COUNT(rr.id)::int AS existing_review_count
               FROM ingestion_runs r
               JOIN source_documents d ON d.id = r.source_document_id
-              JOIN source_pages p ON p.source_document_id = d.id
+              JOIN source_pages p ON p.ingestion_run_id = r.id
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
@@ -553,7 +554,7 @@ def _load_page_rows(
                 COUNT(rr.id)::int AS existing_review_count
               FROM latest_run r
               JOIN source_documents d ON d.id = r.source_document_id
-              JOIN source_pages p ON p.source_document_id = d.id
+              JOIN source_pages p ON p.ingestion_run_id = r.id
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
@@ -604,7 +605,7 @@ def _load_job_for_review(conn: Any, record: Mapping[str, Any]) -> IngestionJob:
           d.original_filename
         FROM ingestion_runs r
         JOIN source_documents d ON d.id = r.source_document_id
-        JOIN source_pages p ON p.source_document_id = d.id
+        JOIN source_pages p ON p.ingestion_run_id = r.id
         WHERE r.id = %s
           AND d.id = %s
           AND p.id = %s
@@ -731,7 +732,7 @@ def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
               AND EXISTS (
                 SELECT 1
                 FROM source_pages p
-                WHERE p.source_document_id = d.id
+                WHERE p.ingestion_run_id = m.ingestion_run_id
                   AND NOT EXISTS (
                     SELECT 1
                     FROM llm_runtime_reviews rr

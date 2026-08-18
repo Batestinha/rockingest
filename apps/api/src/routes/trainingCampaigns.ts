@@ -1559,7 +1559,9 @@ async function loadCampaignHistory(client: QueryClient, campaignId: string): Pro
       JOIN training_campaign_iterations i ON i.id = m.iteration_id
       JOIN source_documents doc ON doc.id = m.source_document_id
       LEFT JOIN ingestion_runs r ON r.id = m.ingestion_run_id
-      LEFT JOIN source_pages p ON p.source_document_id = m.source_document_id
+      LEFT JOIN source_pages p
+        ON p.source_document_id = m.source_document_id
+       AND p.ingestion_run_id = m.ingestion_run_id
       LEFT JOIN candidate_counts ON candidate_counts.ingestion_run_id = m.ingestion_run_id AND candidate_counts.source_page_id = p.id
       LEFT JOIN review_counts ON review_counts.ingestion_run_id = m.ingestion_run_id AND review_counts.source_page_id = p.id
       LEFT JOIN codex_counts ON codex_counts.ingestion_run_id = m.ingestion_run_id AND codex_counts.source_page_id = p.id
@@ -1856,8 +1858,8 @@ async function collectCompletedRunMetrics(
 ): Promise<Record<string, unknown>> {
   const codexFeedback = await syncCodexCandidateFeedbackForRun(client, ingestionRunId);
   const pages = await client.query(
-    "SELECT COUNT(*)::int AS count FROM source_pages WHERE source_document_id = $1",
-    [documentId]
+    "SELECT COUNT(*)::int AS count FROM source_pages WHERE ingestion_run_id = $1",
+    [ingestionRunId]
   );
   const reviews = await client.query(
     `
@@ -1932,6 +1934,7 @@ async function collectCompletedRunMetrics(
         SELECT id
         FROM source_pages
         WHERE source_document_id = $1
+          AND ingestion_run_id = $2
           AND text_content ~* '(nome\\s+grau|emon.*uarg|cotação|cotacao|n[ºo._ ]*da[ _]*via|sector\\s+[0-9]+|setor\\s+[0-9]+|tecto do cavalo)'
       )
       SELECT COUNT(*)::int AS count

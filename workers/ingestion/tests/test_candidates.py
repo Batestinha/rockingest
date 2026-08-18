@@ -18,7 +18,13 @@ class CandidateExtractionTest(unittest.TestCase):
         )
 
     def page(
-        self, text: str, *, artifact: dict | None = None, page_number: int = 1, image_storage_path: str | None = None
+        self,
+        text: str,
+        *,
+        artifact: dict | None = None,
+        page_number: int = 1,
+        image_storage_path: str | None = None,
+        source_page_id: str | None = None,
     ) -> PageArtifact:
         return PageArtifact(
             page_number=page_number,
@@ -27,6 +33,7 @@ class CandidateExtractionTest(unittest.TestCase):
             image_storage_path=image_storage_path,
             text_content=text,
             artifact=artifact or {},
+            source_page_id=source_page_id,
         )
 
     def test_extracts_sport_route(self) -> None:
@@ -212,6 +219,98 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertIn("parking", entity_types)
         self.assertIn("access_note", entity_types)
         self.assertIn("hazard_note", entity_types)
+
+    def test_web_comments_extract_open_access_and_concise_portuguese_hazards(self) -> None:
+        comments = " ".join(
+            [
+                "Restrições Sem restrições.",
+                "Outros comentários Apesar das graduações baixas, estas vias não devem ser subestimadas.",
+                "A rocha é muito quebradiça e a proteção com friends e nuts é escassa, espaçada.",
+                "Houve um grande desmoronamento na face direita da falésia.",
+                "Devido a esses fatores, a sensação de exposição nesta parede é significativa.",
+            ]
+        )
+        normalized_dom_path = "main:nth-of-type(1) > section:nth-of-type(3) > div:nth-of-type(4)"
+        artifact = {
+            "source": {
+                "kind": "web_snapshot",
+                "sourceUrl": "https://www.cabodaroca.pt/sectores/cinzentos",
+            },
+            "textBlocks": [
+                {"kind": "html_text", "blockKey": "heading", "tag": "h1", "text": "Guincho"},
+                {
+                    "kind": "normalized_html_text",
+                    "blockKey": "comments-body",
+                    "tag": "div",
+                    "text": comments,
+                    "normalizedHtmlDomPath": normalized_dom_path,
+                    "normalizedHtmlSha256": "d" * 64,
+                    "normalizedHtmlStoragePath": f"blobs/sha256/dd/{'d' * 64}",
+                    "sectionKey": "cinzentos:section:3",
+                    "sectionHeading": "COMENTÁRIOS",
+                },
+            ],
+        }
+
+        candidates = extract_candidates(self.job, self.page(comments, artifact=artifact))
+        access_notes = [candidate for candidate in candidates if candidate["entity_type"] == "access_note"]
+        hazards = [candidate for candidate in candidates if candidate["entity_type"] == "hazard_note"]
+
+        self.assertEqual(len(access_notes), 1)
+        self.assertEqual(access_notes[0]["raw_payload"]["status"]["value"], "open")
+        self.assertEqual(access_notes[0]["raw_payload"]["note"]["value"], "Restrições Sem restrições.")
+        hazard_notes = [candidate["raw_payload"]["note"]["value"] for candidate in hazards]
+        self.assertTrue(any("quebradiça" in note and "escassa" in note for note in hazard_notes))
+        self.assertTrue(any("desmoronamento" in note for note in hazard_notes))
+        self.assertTrue(any("exposição" in note for note in hazard_notes))
+        self.assertTrue(all(len(note) < 180 for note in hazard_notes))
+        restriction_locator = access_notes[0]["source_citations"][0]["sourceLocator"]
+        self.assertEqual(restriction_locator["normalizedHtmlDomPath"], normalized_dom_path)
+        self.assertEqual(restriction_locator["normalizedHtmlSha256"], "d" * 64)
+        self.assertEqual(restriction_locator["textStartCharacter"], 0)
+        self.assertEqual(restriction_locator["sectionHeading"], "COMENTÁRIOS")
+
+    def test_access_status_does_not_match_ban_inside_portuguese_abandonando(self) -> None:
+        candidates = extract_candidates(
+            self.job,
+            self.page("Os escaladores foram gradualmente abandonando estas lajes em favor de falésias mais sólidas."),
+        )
+
+        self.assertEqual([candidate for candidate in candidates if candidate["entity_type"] == "access_note"], [])
+
+    def test_web_note_provenance_prefers_exact_body_over_heading_substring(self) -> None:
+        approach = "Dirigir até Forte do Guincho e estacionar, seguindo depois pelo trilho marcado."
+        artifact = {
+            "source": {
+                "kind": "web_snapshot",
+                "sourceUrl": "https://www.cabodaroca.pt/sectores/cinzentos",
+            },
+            "textBlocks": [
+                {
+                    "kind": "html_text",
+                    "blockKey": "page-heading",
+                    "tag": "h1",
+                    "text": "Guincho",
+                    "domPath": "body > main > h1",
+                },
+                {
+                    "kind": "normalized_html_text",
+                    "blockKey": "approach-body",
+                    "tag": "div",
+                    "text": approach,
+                    "normalizedHtmlDomPath": "main:nth-of-type(1) > section:nth-of-type(3) > div:nth-of-type(2)",
+                    "normalizedHtmlSha256": "e" * 64,
+                },
+            ],
+        }
+
+        candidates = extract_candidates(self.job, self.page(approach, artifact=artifact))
+        approach_candidate = next(candidate for candidate in candidates if candidate["entity_type"] == "approach")
+        locator = approach_candidate["source_citations"][0]["sourceLocator"]
+
+        self.assertEqual(locator["blockKey"], "approach-body")
+        self.assertNotIn("domPath", locator)
+        self.assertIn("normalizedHtmlDomPath", locator)
 
     def test_rejects_topo_label_noise(self) -> None:
         candidates = extract_candidates(self.job, self.page("4 **** 7b\n**** 6\n7 6b ****"))
@@ -1006,6 +1105,212 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(citation["pageHeight"], 1400)
         self.assertEqual(citation["textBlock"]["selfRef"], "#/texts/20")
         self.assertEqual(citation["textBlock"]["boundingBox"]["x"], 0.03133333333333334)
+
+    def test_html_table_uses_semantic_headers_and_web_citation_provenance(self) -> None:
+        row_text = "1 Força na Verga Hard-grito 6c Traditional"
+        artifact = {
+            "source": {
+                "kind": "web_snapshot",
+                "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1",
+                "canonicalUrl": "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1",
+                "capturedAt": "2026-08-10T10:15:00Z",
+                "snapshotSha256": "a" * 64,
+                "contentSha256": "b" * 64,
+                "semanticSha256": "c" * 64,
+            },
+            "textBlocks": [
+                {
+                    "kind": "html_text",
+                    "blockKey": "route-row-1",
+                    "text": row_text,
+                    "domPath": "main > table > tbody > tr:nth-child(1)",
+                    "boundingBox": {"x": 0.1, "y": 0.2, "width": 0.8, "height": 0.05},
+                }
+            ],
+            "tables": [
+                {
+                    "kind": "html_table",
+                    "tableKey": "routes-page-1",
+                    "renderedTableKey": "routes-page-1",
+                    "extractor": "web-snapshot-dom",
+                    "headers": ["#", "Sub Sector", "Route Name", "Grade", "Style"],
+                    "rows": [
+                        {
+                            "rowIndex": 0,
+                            "text": row_text,
+                            "domPath": "main > table > tbody > tr:nth-child(1)",
+                            "cells": [
+                                {"columnIndex": 0, "text": "1"},
+                                {"columnIndex": 1, "text": "Força na Verga"},
+                                {"columnIndex": 2, "text": "Hard-grito"},
+                                {"columnIndex": 3, "text": "6c"},
+                                {"columnIndex": 4, "text": "Traditional"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        candidates = extract_candidates(
+            self.job,
+            self.page(
+                "Espinhaço route table",
+                artifact=artifact,
+                source_page_id="33333333-3333-3333-3333-333333333333",
+            ),
+        )
+
+        route = next(candidate for candidate in candidates if candidate["display_name"] == "Hard-grito")
+        self.assertEqual(route["entity_type"], "sport_route")
+        self.assertEqual(route["raw_payload"]["grade"]["value"], "6c")
+        self.assertEqual(route["normalized_payload"]["extractionSubsource"], "html_table")
+        self.assertEqual(route["normalized_payload"]["tableContext"]["subsector"], "Força na Verga")
+        citation = route["source_citations"][0]
+        self.assertEqual(citation["sourcePageId"], "33333333-3333-3333-3333-333333333333")
+        self.assertEqual(citation["sourceUrl"], "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1")
+        self.assertEqual(citation["capturedAt"], "2026-08-10T10:15:00Z")
+        self.assertEqual(citation["snapshotSha256"], "a" * 64)
+        self.assertEqual(citation["contentSha256"], "b" * 64)
+        self.assertEqual(citation["semanticSha256"], "c" * 64)
+        self.assertEqual(citation["sourceLocator"]["kind"], "html_table")
+        self.assertEqual(citation["sourceLocator"]["tableKey"], "routes-page-1")
+        self.assertEqual(citation["sourceLocator"]["domPath"], "main > table > tbody > tr:nth-child(1)")
+        grade_citation = route["raw_payload"]["grade"]["citation"]
+        self.assertEqual(grade_citation["sourceLocator"]["tableKey"], "routes-page-1")
+        self.assertEqual(grade_citation["sourceLocator"]["rowIndex"], 0)
+
+    def test_html_table_explicit_route_metadata_overrides_page_boulder_prose(self) -> None:
+        headers = ["#", "Sub Sector", "Route Name", "Grade", "Quality", "Style", "Type"]
+
+        def table_row(row_index: int, values: list[str]) -> dict:
+            return {
+                "rowIndex": row_index,
+                "text": " | ".join(values),
+                "domPath": f"main > table > tbody > tr:nth-child({row_index})",
+                "cells": [
+                    {"columnIndex": column_index, "text": value}
+                    for column_index, value in enumerate(values)
+                ],
+            }
+
+        rows = [
+            table_row(
+                1,
+                [
+                    "1",
+                    "Cinzentos",
+                    "Passamão / Corrimão da lagoa Copiar",
+                    "III",
+                    "1",
+                    "Traditional",
+                    "Single",
+                ],
+            ),
+            table_row(2, ["2", "Cinzentos", "Via da crista", "III+", "1", "Traditional", "Single"]),
+            table_row(
+                3,
+                [
+                    "3",
+                    "Cinzentos",
+                    "Via da lagoa dos ouriços",
+                    "III+ (+V top rope variants)",
+                    "1",
+                    "Traditional",
+                    "Single",
+                ],
+            ),
+            table_row(
+                4,
+                ["4", "Cinzentos", "Via à esquerda dos tectos", "IV", "1", "Traditional", "Single"],
+            ),
+        ]
+        artifact = {
+            "source": {
+                "kind": "web_snapshot",
+                "sourceUrl": "https://www.cabodaroca.pt/sectores/cinzentos",
+            },
+            "tables": [
+                {
+                    "kind": "html_table",
+                    "tableKey": "cinzentos-page-1",
+                    "headers": headers,
+                    "rows": rows,
+                }
+            ],
+        }
+
+        candidates = extract_candidates(
+            self.job,
+            self.page(
+                "Perto do Forte do Guincho existem também alguns blocos com problemas estabelecidos.",
+                artifact=artifact,
+            ),
+        )
+        routes = [
+            candidate
+            for candidate in candidates
+            if candidate["entity_type"] in {"sport_route", "boulder_problem"}
+        ]
+        by_name = {candidate["display_name"]: candidate for candidate in routes}
+
+        self.assertEqual(len(routes), 4)
+        self.assertEqual(
+            set(by_name),
+            {
+                "Passamão / Corrimão da lagoa",
+                "Via da crista",
+                "Via da lagoa dos ouriços",
+                "Via à esquerda dos tectos",
+            },
+        )
+        self.assertTrue(all(candidate["entity_type"] == "sport_route" for candidate in routes))
+        self.assertEqual(by_name["Passamão / Corrimão da lagoa"]["raw_payload"]["grade"]["value"], "iii")
+        self.assertEqual(by_name["Via da crista"]["raw_payload"]["grade"]["value"], "iii+")
+        self.assertEqual(by_name["Via da lagoa dos ouriços"]["raw_payload"]["grade"]["value"], "iii+")
+        self.assertTrue(
+            any(
+                "Copiar" in citation["sourceText"]
+                for citation in by_name["Passamão / Corrimão da lagoa"]["source_citations"]
+            )
+        )
+
+    def test_html_table_explicit_boulder_metadata_keeps_unknown_grade_problem(self) -> None:
+        values = ["7", "Boulder Abano", "Bloco do Abano 7", "?", "0", "Boulder", "Boulder"]
+        artifact = {
+            "source": {
+                "kind": "web_snapshot",
+                "sourceUrl": "https://www.cabodaroca.pt/sectores/cinzentos?comp-m5wmiij0_page=2",
+            },
+            "tables": [
+                {
+                    "kind": "html_table",
+                    "tableKey": "cinzentos-page-2",
+                    "headers": ["#", "Sub Sector", "Route Name", "Grade", "Quality", "Style", "Type"],
+                    "rows": [
+                        {
+                            "rowIndex": 1,
+                            "text": " | ".join(values),
+                            "cells": [
+                                {"columnIndex": column_index, "text": value}
+                                for column_index, value in enumerate(values)
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+
+        candidates = extract_candidates(self.job, self.page("Guincho", artifact=artifact, page_number=2))
+        routes = [
+            candidate
+            for candidate in candidates
+            if candidate["entity_type"] in {"sport_route", "boulder_problem"}
+        ]
+
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(routes[0]["entity_type"], "boulder_problem")
+        self.assertEqual(routes[0]["display_name"], "Bloco do Abano 7")
+        self.assertEqual(routes[0]["raw_payload"]["grade"]["value"], "?")
 
 
 if __name__ == "__main__":

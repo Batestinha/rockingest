@@ -1,0 +1,880 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
+
+import httpx
+
+from .config import WebCaptureConfig
+from .discovery import RobotsRules, discover_sitemaps, fetch_robots
+from .fetcher import FetchError, SafeHttpFetcher
+from .html_extract import ExtractedHtml, extract_html
+from .models import (
+    WEB_SNAPSHOT_EVIDENCE_SCHEMA_VERSION,
+    WEB_SNAPSHOT_SCHEMA_VERSION,
+    CaptureResult,
+    CapturedAsset,
+    CapturedPage,
+    CheckJob,
+    DiscoveryArtifact,
+    PreviousPage,
+    has_safety_sensitive_content,
+    utc_now,
+)
+from .storage import ContentAddressedStore, StoredContent, canonical_json_bytes, sha256_bytes
+from .url_safety import UnsafeUrlError, UrlPolicy, canonicalize_url
+
+logger = logging.getLogger("climbing_web_capture")
+HTML_MEDIA_TYPES = {"text/html", "application/xhtml+xml"}
+
+
+def _bounded_integer(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return min(maximum, max(minimum, parsed))
+
+
+def _boolean(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
+@dataclass(frozen=True)
+class CaptureLimits:
+    discovery_mode: str
+    follow_next: bool
+    capture_assets: bool
+    max_pages: int
+    max_sitemaps: int
+    max_sitemap_depth: int
+    max_response_bytes: int
+    max_total_bytes: int
+    max_assets_per_page: int
+    max_asset_bytes: int
+    max_total_asset_bytes: int
+
+    @classmethod
+    def from_job(cls, config: WebCaptureConfig, crawl_config: dict[str, Any]) -> "CaptureLimits":
+        discovery_mode = str(crawl_config.get("discoveryMode") or "sitemap").strip().lower()
+        if discovery_mode not in {"single", "sitemap"}:
+            discovery_mode = "sitemap"
+        return cls(
+            discovery_mode=discovery_mode,
+            follow_next=_boolean(crawl_config.get("followNext"), True),
+            capture_assets=_boolean(crawl_config.get("captureAssets"), True),
+            max_pages=_bounded_integer(crawl_config.get("maxPages"), config.max_pages, 1, config.max_pages),
+            max_sitemaps=_bounded_integer(
+                crawl_config.get("maxSitemaps"),
+                config.max_sitemaps,
+                1,
+                config.max_sitemaps,
+            ),
+            max_sitemap_depth=_bounded_integer(
+                crawl_config.get("maxSitemapDepth"),
+                config.max_sitemap_depth,
+                0,
+                config.max_sitemap_depth,
+            ),
+            max_response_bytes=_bounded_integer(
+                crawl_config.get("maxResponseBytes"),
+                config.max_response_bytes,
+                64 * 1024,
+                config.max_response_bytes,
+            ),
+            max_total_bytes=_bounded_integer(
+                crawl_config.get("maxTotalBytes"),
+                config.max_total_bytes,
+                1024 * 1024,
+                config.max_total_bytes,
+            ),
+            max_assets_per_page=_bounded_integer(crawl_config.get("maxAssetsPerPage"), 24, 0, 200),
+            max_asset_bytes=_bounded_integer(
+                crawl_config.get("maxAssetBytes"),
+                min(12 * 1024 * 1024, config.max_response_bytes),
+                64 * 1024,
+                max(config.max_response_bytes, 64 * 1024),
+            ),
+            max_total_asset_bytes=_bounded_integer(
+                crawl_config.get("maxTotalAssetBytes"),
+                min(128 * 1024 * 1024, config.max_total_bytes),
+                0,
+                config.max_total_bytes,
+            ),
+        )
+
+
+class CaptureFailure(RuntimeError):
+    pass
+
+
+class WebCaptureEngine:
+    def __init__(
+        self,
+        *,
+        config: WebCaptureConfig,
+        store: ContentAddressedStore,
+        client_factory: Callable[[UrlPolicy], httpx.Client | None] | None = None,
+        resolver: Callable[[str, int], Iterable[str]] | None = None,
+        now: Callable[[], datetime] = utc_now,
+        sleeper: Callable[[float], None] | None = None,
+    ) -> None:
+        self.config = config
+        self.store = store
+        self.client_factory = client_factory
+        self.resolver = resolver
+        self.now = now
+        self.sleeper = sleeper
+
+    def capture(self, job: CheckJob, previous_pages: list[PreviousPage]) -> CaptureResult:
+        limits = CaptureLimits.from_job(self.config, job.crawl_config)
+        start_url = canonicalize_url(job.start_url)
+        page_extra_hosts = self._configured_hosts(job.crawl_config.get("allowedHosts"))
+        asset_extra_hosts = self._configured_hosts(
+            job.crawl_config.get("allowedAssetHosts") or job.crawl_config.get("assetHosts")
+        )
+        start_host = urlsplit(start_url).hostname
+        assert start_host is not None
+        page_hosts = frozenset({start_host, *page_extra_hosts})
+        # Asset hosts are intentionally distinct: authorizing a CDN must not
+        # expand the set of pages or sitemaps that the crawler may traverse.
+        asset_hosts = frozenset({start_host, *asset_extra_hosts})
+        policy_kwargs: dict[str, Any] = {}
+        if self.resolver is not None:
+            policy_kwargs["resolver"] = self.resolver
+        page_policy = UrlPolicy.for_start_url(start_url, sorted(page_hosts), **policy_kwargs)
+        asset_policy = UrlPolicy.for_start_url(start_url, sorted(asset_hosts), **policy_kwargs)
+        page_fetcher = self._fetcher(page_policy, limits)
+        asset_fetcher = self._fetcher(asset_policy, limits)
+        try:
+            return self._capture_with_fetcher(
+                job,
+                start_url,
+                limits,
+                page_fetcher,
+                asset_fetcher,
+                previous_pages,
+                page_hosts=page_hosts,
+                asset_hosts=asset_hosts,
+            )
+        finally:
+            page_fetcher.close()
+            asset_fetcher.close()
+
+    def _fetcher(self, policy: UrlPolicy, limits: CaptureLimits) -> SafeHttpFetcher:
+        client = self.client_factory(policy) if self.client_factory else None
+        fetcher_kwargs: dict[str, Any] = {}
+        if self.sleeper is not None:
+            fetcher_kwargs["sleeper"] = self.sleeper
+        return SafeHttpFetcher(
+            policy=policy,
+            user_agent=self.config.user_agent,
+            max_response_bytes=limits.max_response_bytes,
+            max_redirects=self.config.max_redirects,
+            minimum_request_interval_seconds=self.config.minimum_request_interval_seconds,
+            connect_timeout_seconds=self.config.connect_timeout_seconds,
+            read_timeout_seconds=self.config.read_timeout_seconds,
+            write_timeout_seconds=self.config.write_timeout_seconds,
+            pool_timeout_seconds=self.config.pool_timeout_seconds,
+            client=client,
+            **fetcher_kwargs,
+        )
+
+    def _capture_with_fetcher(
+        self,
+        job: CheckJob,
+        start_url: str,
+        limits: CaptureLimits,
+        page_fetcher: SafeHttpFetcher,
+        asset_fetcher: SafeHttpFetcher,
+        previous_pages: list[PreviousPage],
+        *,
+        page_hosts: frozenset[str],
+        asset_hosts: frozenset[str],
+    ) -> CaptureResult:
+        retrieved_at = self.now()
+        warnings: list[str] = []
+        total_bytes = 0
+        total_asset_bytes = 0
+        discovery_artifacts: list[DiscoveryArtifact] = []
+        scope_complete = True
+        user_agent_token = self.config.user_agent.split("/", 1)[0].split(" ", 1)[0]
+
+        robots_by_origin: dict[str, RobotsRules] = {}
+
+        def page_robots_for_url(url: str) -> RobotsRules:
+            nonlocal total_bytes
+            origin = self._origin(url)
+            existing = robots_by_origin.get(origin)
+            if existing is not None:
+                return existing
+            rules = fetch_robots(page_fetcher, url, user_agent_token)
+            robots_by_origin[origin] = rules
+            stored = self.store.put_blob(rules.result.content)
+            artifact_kind = "robots" if origin == self._origin(start_url) else "page_robots"
+            discovery_artifacts.append(self._discovery_artifact(artifact_kind, rules.result, stored))
+            total_bytes += len(rules.result.content)
+            return rules
+
+        def validate_page_redirect(url: str) -> float:
+            redirect_robots = page_robots_for_url(url)
+            if not redirect_robots.can_fetch(url):
+                raise FetchError(f"Robots policy disallows redirected page URL {url}.")
+            return redirect_robots.crawl_delay_seconds
+
+        robots = page_robots_for_url(start_url)
+        if not robots.can_fetch(start_url):
+            raise CaptureFailure(f"robots.txt disallows the configured start URL {start_url}.")
+
+        page_urls: list[str] = [start_url]
+        if limits.discovery_mode == "sitemap":
+            discovered, sitemap_results, discovery_warnings = discover_sitemaps(
+                fetcher=page_fetcher,
+                robots=robots,
+                start_url=start_url,
+                max_sitemaps=limits.max_sitemaps,
+                max_depth=limits.max_sitemap_depth,
+                robots_for_url=page_robots_for_url,
+            )
+            page_urls.extend(discovered)
+            warnings.extend(discovery_warnings)
+            if any("limit" in warning.casefold() or "invalid" in warning.casefold() for warning in discovery_warnings):
+                scope_complete = False
+            for result in sitemap_results:
+                stored = self.store.put_blob(result.content)
+                discovery_artifacts.append(self._discovery_artifact("sitemap", result, stored))
+                total_bytes += len(result.content)
+
+        scoped_page_urls: list[str] = []
+        for page_url in dict.fromkeys(page_urls):
+            if urlsplit(page_url).hostname not in page_hosts:
+                warnings.append(f"Skipped sitemap page outside allowed page hosts: {page_url}")
+                continue
+            scoped_page_urls.append(page_url)
+        page_urls = scoped_page_urls
+        if len(page_urls) > limits.max_pages:
+            warnings.append(f"Page count limit ({limits.max_pages}) reached during sitemap discovery.")
+            page_urls = page_urls[: limits.max_pages]
+            scope_complete = False
+
+        previous_by_url = {page.normalized_url: page for page in previous_pages}
+        pages: list[CapturedPage] = []
+        visited: set[str] = set()
+        queue = list(page_urls)
+        while queue and len(visited) < limits.max_pages:
+            requested_url = queue.pop(0)
+            try:
+                normalized_url = page_fetcher.policy.validate(requested_url)
+            except UnsafeUrlError as error:
+                warnings.append(f"Skipped unsafe page URL {requested_url}: {error}")
+                scope_complete = False
+                continue
+            if normalized_url in visited:
+                continue
+            if urlsplit(normalized_url).hostname not in page_hosts:
+                warnings.append(f"Skipped pagination URL outside allowed page hosts: {normalized_url}")
+                continue
+            visited.add(normalized_url)
+            try:
+                page_robots = page_robots_for_url(normalized_url)
+            except (FetchError, UnsafeUrlError, ValueError) as error:
+                warnings.append(f"Could not establish robots policy for page {normalized_url}: {error}")
+                scope_complete = False
+                continue
+            if not page_robots.can_fetch(normalized_url):
+                warnings.append(f"Skipped robots-disallowed page {normalized_url}.")
+                continue
+            previous = previous_by_url.get(normalized_url)
+            conditional_headers = self._conditional_headers(previous)
+            try:
+                result = page_fetcher.fetch(
+                    normalized_url,
+                    conditional_headers=conditional_headers,
+                    extra_delay_seconds=page_robots.crawl_delay_seconds,
+                    redirect_validator=validate_page_redirect,
+                )
+                if urlsplit(result.final_url).hostname not in page_hosts:
+                    raise CaptureFailure(
+                        f"Page redirect escaped allowed page hosts: {normalized_url} -> {result.final_url}."
+                    )
+                if result.status_code == 304:
+                    if previous is None:
+                        raise CaptureFailure(f"Received 304 for {normalized_url} without prior evidence.")
+                    page = self._page_from_previous(previous, result, retrieved_at)
+                elif result.status_code in {404, 410}:
+                    warnings.append(f"Page {normalized_url} returned HTTP {result.status_code}.")
+                    continue
+                elif not 200 <= result.status_code < 300:
+                    warnings.append(f"Page {normalized_url} returned HTTP {result.status_code}.")
+                    scope_complete = False
+                    continue
+                elif result.media_type not in HTML_MEDIA_TYPES:
+                    warnings.append(
+                        f"Skipped non-HTML sitemap page {normalized_url} with media type {result.media_type}."
+                    )
+                    continue
+                else:
+                    page = self._page_from_result(result, normalized_url, retrieved_at, previous)
+                    total_bytes += len(result.content)
+
+                if limits.capture_assets and limits.max_assets_per_page:
+                    assets, asset_bytes, discovery_bytes, asset_warnings = self._capture_assets(
+                        page,
+                        asset_fetcher,
+                        robots_by_origin,
+                        discovery_artifacts,
+                        user_agent_token,
+                        asset_hosts,
+                        limits,
+                        remaining_total_bytes=max(
+                            0,
+                            min(
+                                limits.max_total_bytes - total_bytes,
+                                limits.max_total_asset_bytes - total_asset_bytes,
+                            ),
+                        ),
+                    )
+                    page.relevant_assets = assets
+                    total_bytes += asset_bytes
+                    total_bytes += discovery_bytes
+                    total_asset_bytes += asset_bytes
+                    page.warnings.extend(asset_warnings)
+                pages.append(page)
+                if limits.follow_next:
+                    for next_url in page.next_links:
+                        if next_url not in visited and next_url not in queue:
+                            queue.append(next_url)
+            except (FetchError, CaptureFailure, OSError, ValueError) as error:
+                warnings.append(f"Could not capture {normalized_url}: {error}")
+                scope_complete = False
+
+            if total_bytes > limits.max_total_bytes:
+                warnings.append(f"Total capture byte limit ({limits.max_total_bytes}) reached.")
+                scope_complete = False
+                break
+
+        if queue:
+            warnings.append(f"Page count limit ({limits.max_pages}) reached while following pagination.")
+            scope_complete = False
+        if not pages:
+            raise CaptureFailure("Capture produced no reviewable HTML pages.")
+
+        # Page-scoped asset and evidence warnings must also be visible in the
+        # check summary; otherwise an operator can see a clean check even when
+        # referenced PDFs or topo images were deliberately skipped.
+        warnings.extend(
+            f"{page.normalized_url}: {warning}"
+            for page in pages
+            for warning in page.warnings
+        )
+        warnings = list(dict.fromkeys(warnings))
+
+        current_by_url = {page.normalized_url: page for page in pages}
+        changes = self._changes(previous_by_url, current_by_url, include_removals=scope_complete)
+        snapshot_sha256 = self._snapshot_sha256(start_url, pages)
+        semantic_sha256 = self._source_semantic_sha256(start_url, pages)
+        canonical_url = next(
+            (
+                page.canonical_url
+                for page in pages
+                if page.normalized_url == start_url and page.canonical_url
+            ),
+            pages[0].canonical_url or pages[0].final_url,
+        )
+        status = "completed" if scope_complete else "partial"
+        capture_result = CaptureResult(
+            source_url=start_url,
+            canonical_url=canonical_url,
+            retrieved_at=retrieved_at,
+            pages=pages,
+            discovery_artifacts=discovery_artifacts,
+            changes=changes,
+            snapshot_sha256=snapshot_sha256,
+            semantic_sha256=semantic_sha256,
+            status=status,
+            warnings=warnings,
+        )
+        self._finalize_files(capture_result, job, limits)
+        return capture_result
+
+    @staticmethod
+    def _conditional_headers(previous: PreviousPage | None) -> dict[str, str]:
+        if previous is None:
+            return {}
+        headers: dict[str, str] = {}
+        etag = previous.response_headers.get("etag")
+        last_modified = previous.response_headers.get("last-modified")
+        if isinstance(etag, str) and etag:
+            headers["If-None-Match"] = etag
+        if isinstance(last_modified, str) and last_modified:
+            headers["If-Modified-Since"] = last_modified
+        return headers
+
+    def _page_from_result(
+        self,
+        result: Any,
+        normalized_url: str,
+        captured_at: datetime,
+        previous: PreviousPage | None,
+    ) -> CapturedPage:
+        raw = self.store.put_blob(result.content)
+        extracted = extract_html(result.content, result.final_url, self._encoding(result.headers))
+        normalized = self.store.put_blob(extracted.normalized_html)
+        return self._captured_page(
+            result=result,
+            normalized_url=normalized_url,
+            captured_at=captured_at,
+            extracted=extracted,
+            raw=raw,
+            normalized=normalized,
+            previous=previous,
+        )
+
+    def _page_from_previous(
+        self,
+        previous: PreviousPage,
+        result: Any,
+        captured_at: datetime,
+    ) -> CapturedPage:
+        content = previous.content_storage_path.read_bytes()
+        if sha256_bytes(content) != previous.content_sha256:
+            raise CaptureFailure(f"Stored prior evidence failed SHA-256 validation for {previous.normalized_url}.")
+        extracted = extract_html(content, previous.final_url, self._encoding(previous.response_headers))
+        normalized = self.store.put_blob(extracted.normalized_html)
+        raw = StoredContent(
+            previous.content_sha256,
+            previous.content_storage_path,
+            len(content),
+            f"blobs/sha256/{previous.content_sha256[:2]}/{previous.content_sha256}",
+        )
+        combined_headers = {str(key): str(value) for key, value in previous.response_headers.items()}
+        combined_headers.update(result.headers)
+        reused_result = type(result)(
+            requested_url=result.requested_url,
+            final_url=previous.final_url,
+            status_code=previous.http_status,
+            headers=combined_headers,
+            content=content,
+            redirect_chain=result.redirect_chain,
+        )
+        return self._captured_page(
+            result=reused_result,
+            normalized_url=previous.normalized_url,
+            captured_at=captured_at,
+            extracted=extracted,
+            raw=raw,
+            normalized=normalized,
+            previous=previous,
+        )
+
+    @staticmethod
+    def _captured_page(
+        *,
+        result: Any,
+        normalized_url: str,
+        captured_at: datetime,
+        extracted: ExtractedHtml,
+        raw: StoredContent,
+        normalized: StoredContent,
+        previous: PreviousPage | None,
+    ) -> CapturedPage:
+        return CapturedPage(
+            requested_url=result.requested_url,
+            normalized_url=normalized_url,
+            final_url=result.final_url,
+            canonical_url=extracted.canonical_url,
+            title=extracted.title,
+            locale=extracted.locale,
+            hreflang=extracted.hreflang,
+            http_status=result.status_code,
+            media_type=result.media_type,
+            response_headers=result.headers,
+            raw_sha256=raw.sha256,
+            raw_storage_path=raw.storage_path,
+            raw_size_bytes=raw.size_bytes,
+            normalized_sha256=normalized.sha256,
+            normalized_storage_path=normalized.storage_path,
+            normalized_size_bytes=normalized.size_bytes,
+            normalized_text=extracted.normalized_text,
+            text_blocks=extracted.text_blocks,
+            tables=extracted.tables,
+            next_links=extracted.next_links,
+            asset_links=extracted.asset_links,
+            semantic_sha256=extracted.semantic_sha256,
+            captured_at=captured_at,
+            previous_page_version_id=previous.page_version_id if previous else None,
+        )
+
+    def _capture_assets(
+        self,
+        page: CapturedPage,
+        fetcher: SafeHttpFetcher,
+        robots_by_origin: dict[str, RobotsRules],
+        discovery_artifacts: list[DiscoveryArtifact],
+        user_agent_token: str,
+        allowed_asset_hosts: frozenset[str],
+        limits: CaptureLimits,
+        *,
+        remaining_total_bytes: int,
+    ) -> tuple[list[CapturedAsset], int, int, list[str]]:
+        assets: list[CapturedAsset] = []
+        warnings: list[str] = []
+        used_bytes = 0
+        discovery_bytes = 0
+
+        def asset_robots_for_url(url: str) -> RobotsRules:
+            nonlocal discovery_bytes
+            origin = self._origin(url)
+            existing = robots_by_origin.get(origin)
+            if existing is not None:
+                return existing
+            rules = fetch_robots(fetcher, url, user_agent_token)
+            robots_by_origin[origin] = rules
+            stored_robots = self.store.put_blob(rules.result.content)
+            discovery_artifacts.append(
+                self._discovery_artifact("asset_robots", rules.result, stored_robots)
+            )
+            discovery_bytes += len(rules.result.content)
+            return rules
+
+        def validate_asset_redirect(url: str) -> float:
+            redirect_robots = asset_robots_for_url(url)
+            if not redirect_robots.can_fetch(url):
+                raise FetchError(f"Robots policy disallows redirected asset URL {url}.")
+            return redirect_robots.crawl_delay_seconds
+
+        for asset_link in page.asset_links[: limits.max_assets_per_page]:
+            asset_url = asset_link["url"]
+            asset_host = urlsplit(asset_url).hostname
+            if asset_host not in allowed_asset_hosts:
+                warnings.append(f"Referenced asset host is not explicitly allowed: {asset_url}")
+                continue
+            try:
+                asset_robots = asset_robots_for_url(asset_url)
+            except (FetchError, UnsafeUrlError, ValueError) as error:
+                warnings.append(f"Could not establish robots policy for asset {asset_url}: {error}")
+                continue
+            if not asset_robots.can_fetch(asset_url):
+                warnings.append(f"Referenced asset is robots-disallowed: {asset_url}")
+                continue
+            if used_bytes >= remaining_total_bytes:
+                warnings.append("Asset capture stopped at the total capture byte limit.")
+                break
+            try:
+                result = fetcher.fetch(
+                    asset_url,
+                    extra_delay_seconds=asset_robots.crawl_delay_seconds,
+                    max_response_bytes=min(limits.max_asset_bytes, remaining_total_bytes - used_bytes),
+                    redirect_validator=validate_asset_redirect,
+                )
+                if urlsplit(result.final_url).hostname not in allowed_asset_hosts:
+                    raise FetchError(
+                        f"Asset redirect escaped allowed asset hosts: {asset_url} -> {result.final_url}."
+                    )
+                if not 200 <= result.status_code < 300:
+                    warnings.append(f"Asset {asset_url} returned HTTP {result.status_code}.")
+                    continue
+                if not (
+                    result.media_type.startswith("image/")
+                    or result.media_type
+                    in {"application/pdf", "application/vnd.google-earth.kml+xml", "application/vnd.google-earth.kmz"}
+                ):
+                    warnings.append(f"Asset {asset_url} has unsupported media type {result.media_type}.")
+                    continue
+                stored = self.store.put_blob(result.content)
+                used_bytes += len(result.content)
+                assets.append(
+                    CapturedAsset(
+                        kind=asset_link["kind"],
+                        url=asset_url,
+                        final_url=result.final_url,
+                        media_type=result.media_type,
+                        sha256=stored.sha256,
+                        storage_path=stored.storage_path,
+                        size_bytes=stored.size_bytes,
+                        response_headers=result.headers,
+                    )
+                )
+            except (FetchError, UnsafeUrlError, ValueError) as error:
+                warnings.append(f"Could not capture asset {asset_url}: {error}")
+        return assets, used_bytes, discovery_bytes, warnings
+
+    @staticmethod
+    def _configured_hosts(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        hosts: list[str] = []
+        for item in value:
+            host = str(item).strip().lower().rstrip(".")
+            if not host:
+                continue
+            try:
+                hosts.append(host.encode("idna").decode("ascii"))
+            except UnicodeError:
+                continue
+        return list(dict.fromkeys(hosts))
+
+    @staticmethod
+    def _origin(url: str) -> str:
+        parsed = urlsplit(canonicalize_url(url))
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+    @staticmethod
+    def _encoding(headers: dict[str, Any]) -> str:
+        content_type = str(headers.get("content-type") or "")
+        for part in content_type.split(";")[1:]:
+            key, separator, value = part.strip().partition("=")
+            if separator and key.casefold() == "charset" and value.strip():
+                return value.strip().strip('"\'')
+        return "utf-8"
+
+    @staticmethod
+    def _discovery_artifact(kind: str, result: Any, stored: StoredContent) -> DiscoveryArtifact:
+        return DiscoveryArtifact(
+            kind=kind,
+            url=result.final_url,
+            status_code=result.status_code,
+            media_type=result.media_type,
+            sha256=stored.sha256,
+            storage_path=stored.storage_path,
+            size_bytes=stored.size_bytes,
+            headers=result.headers,
+        )
+
+    @staticmethod
+    def _snapshot_sha256(source_url: str, pages: list[CapturedPage]) -> str:
+        payload = {
+            "schemaVersion": WEB_SNAPSHOT_EVIDENCE_SCHEMA_VERSION,
+            "sourceUrl": source_url,
+            "pages": sorted(
+                (
+                    {
+                        "normalizedHtmlSha256": page.normalized_sha256,
+                        "rawHtmlSha256": page.raw_sha256,
+                        "url": page.normalized_url,
+                    }
+                    for page in pages
+                ),
+                key=lambda item: item["url"],
+            ),
+        }
+        return sha256_bytes(canonical_json_bytes(payload))
+
+    @staticmethod
+    def _source_semantic_sha256(source_url: str, pages: list[CapturedPage]) -> str:
+        payload = {
+            "sourceUrl": source_url,
+            "pages": sorted(
+                (
+                    {
+                        "changeFingerprintSha256": page.change_fingerprint_sha256,
+                        "url": page.normalized_url,
+                    }
+                    for page in pages
+                ),
+                key=lambda item: item["url"],
+            ),
+        }
+        return sha256_bytes(canonical_json_bytes(payload))
+
+    @staticmethod
+    def _is_safety_sensitive(page: CapturedPage) -> bool:
+        return page.safety_sensitive
+
+    def _changes(
+        self,
+        previous_by_url: dict[str, PreviousPage],
+        current_by_url: dict[str, CapturedPage],
+        *,
+        include_removals: bool,
+    ) -> list[dict[str, Any]]:
+        changes: list[dict[str, Any]] = []
+        for url in sorted(current_by_url):
+            current = current_by_url[url]
+            previous = previous_by_url.get(url)
+            previous_fingerprint = previous.change_fingerprint_sha256 if previous else None
+            if previous is None:
+                change_type = "added"
+            elif previous_fingerprint == current.change_fingerprint_sha256:
+                continue
+            else:
+                change_type = "modified"
+            safety_sensitive = self._is_safety_sensitive(current)
+            changes.append(
+                {
+                    "normalizedUrl": url,
+                    "changeType": change_type,
+                    "previousPageVersionId": previous.page_version_id if previous else None,
+                    "previousSemanticSha256": previous.semantic_sha256 if previous else None,
+                    "previousChangeFingerprintSha256": previous_fingerprint,
+                    "currentSemanticSha256": current.semantic_sha256,
+                    "currentChangeFingerprintSha256": current.change_fingerprint_sha256,
+                    "safetySensitive": safety_sensitive,
+                    "riskClass": "high" if safety_sensitive else "low",
+                }
+            )
+        if include_removals:
+            for url in sorted(set(previous_by_url) - set(current_by_url)):
+                previous = previous_by_url[url]
+                safety_sensitive = previous.safety_sensitive or has_safety_sensitive_content(
+                    url,
+                    previous.title,
+                )
+                changes.append(
+                    {
+                        "normalizedUrl": url,
+                        "changeType": "removed",
+                        "previousPageVersionId": previous.page_version_id,
+                        "previousSemanticSha256": previous.semantic_sha256,
+                        "previousChangeFingerprintSha256": previous.change_fingerprint_sha256,
+                        "currentSemanticSha256": None,
+                        "currentChangeFingerprintSha256": None,
+                        "safetySensitive": safety_sensitive,
+                        "riskClass": "high" if safety_sensitive else "low",
+                    }
+                )
+        return changes
+
+    def _finalize_files(self, result: CaptureResult, job: CheckJob, limits: CaptureLimits) -> None:
+        manifest = self._manifest(result, job, limits)
+        manifest_stored = self.store.put_manifest(manifest)
+        result.manifest = manifest
+        result.manifest_sha256 = manifest_stored.sha256
+        result.manifest_storage_path = manifest_stored.storage_path
+
+        # Unchanged observations remain first-class immutable snapshots, but do
+        # not need another ZIP containing the same content-addressed evidence.
+        # The standalone manifest and page-version metadata retain references
+        # to the discovery, HTML, normalized HTML, and asset blobs.
+        if not result.changed:
+            return
+
+        evidence: dict[str, StoredContent] = {}
+        for item in result.discovery_artifacts:
+            stored = StoredContent(
+                item.sha256,
+                item.storage_path,
+                item.size_bytes,
+                f"blobs/sha256/{item.sha256[:2]}/{item.sha256}",
+            )
+            evidence[stored.archive_path] = stored
+        for page in result.pages:
+            for sha256, path, size in (
+                (page.raw_sha256, page.raw_storage_path, page.raw_size_bytes),
+                (page.normalized_sha256, page.normalized_storage_path, page.normalized_size_bytes),
+            ):
+                stored = StoredContent(sha256, path, size, f"blobs/sha256/{sha256[:2]}/{sha256}")
+                evidence[stored.archive_path] = stored
+            for asset in page.relevant_assets:
+                stored = StoredContent(
+                    asset.sha256,
+                    asset.storage_path,
+                    asset.size_bytes,
+                    f"blobs/sha256/{asset.sha256[:2]}/{asset.sha256}",
+                )
+                evidence[stored.archive_path] = stored
+        archive = self.store.put_archive(manifest_content=manifest_stored, evidence=evidence.values())
+        result.archive_sha256 = archive.sha256
+        result.archive_storage_path = archive.storage_path
+
+    def _manifest(self, result: CaptureResult, job: CheckJob, limits: CaptureLimits) -> dict[str, Any]:
+        return {
+            "schemaVersion": WEB_SNAPSHOT_SCHEMA_VERSION,
+            "sourceUrl": result.source_url,
+            "canonicalUrl": result.canonical_url,
+            "retrievedAt": result.retrieved_at.isoformat(),
+            "snapshotSha256": result.snapshot_sha256,
+            "semanticSha256": result.semantic_sha256,
+            "status": result.status,
+            "capture": {
+                "renderer": "http-ssr",
+                "userAgent": self.config.user_agent,
+                "discoveryMode": limits.discovery_mode,
+                "followNext": limits.follow_next,
+                "captureAssets": limits.capture_assets,
+                "maxPages": limits.max_pages,
+                "maxResponseBytes": limits.max_response_bytes,
+                "maxTotalBytes": limits.max_total_bytes,
+                "maxTotalAssetBytes": limits.max_total_asset_bytes,
+            },
+            "rights": {"classification": job.source_rights},
+            "discoveryArtifacts": [self._manifest_discovery(item) for item in result.discovery_artifacts],
+            "pages": [self._manifest_page(index, page) for index, page in enumerate(result.pages, start=1)],
+            "changes": result.changes,
+            "warnings": result.warnings,
+        }
+
+    @staticmethod
+    def _manifest_discovery(item: DiscoveryArtifact) -> dict[str, Any]:
+        return {
+            "kind": item.kind,
+            "url": item.url,
+            "statusCode": item.status_code,
+            "mediaType": item.media_type,
+            "sha256": item.sha256,
+            "sizeBytes": item.size_bytes,
+            "storagePath": f"blobs/sha256/{item.sha256[:2]}/{item.sha256}",
+            "responseHeaders": item.headers,
+        }
+
+    @staticmethod
+    def _manifest_page(page_number: int, page: CapturedPage) -> dict[str, Any]:
+        return {
+            "pageNumber": page_number,
+            "pageKey": page.page_key,
+            "url": page.requested_url,
+            "normalizedUrl": page.normalized_url,
+            "finalUrl": page.final_url,
+            "canonicalUrl": page.canonical_url,
+            "sourceTitle": page.title,
+            "locale": page.locale,
+            "hreflang": page.hreflang,
+            "statusCode": page.http_status,
+            "contentType": page.media_type,
+            "capturedAt": page.captured_at.isoformat(),
+            "etag": page.response_headers.get("etag"),
+            "lastModified": page.response_headers.get("last-modified"),
+            "responseHeaders": page.response_headers,
+            "rawHtml": {
+                "mediaType": page.media_type,
+                "sha256": page.raw_sha256,
+                "sizeBytes": page.raw_size_bytes,
+                "storagePath": f"blobs/sha256/{page.raw_sha256[:2]}/{page.raw_sha256}",
+            },
+            "normalizedHtml": {
+                "mediaType": "text/html; profile=semantic-normalized-v1",
+                "sha256": page.normalized_sha256,
+                "sizeBytes": page.normalized_size_bytes,
+                "storagePath": f"blobs/sha256/{page.normalized_sha256[:2]}/{page.normalized_sha256}",
+            },
+            "semanticSha256": page.semantic_sha256,
+            "relevantAssetSha256s": page.relevant_asset_sha256s,
+            "changeFingerprintSha256": page.change_fingerprint_sha256,
+            "normalizedText": page.normalized_text,
+            "textBlocks": page.text_blocks,
+            "tables": page.tables,
+            "links": {"next": page.next_links, "assets": page.asset_links},
+            "relevantAssets": [
+                {
+                    "kind": asset.kind,
+                    "url": asset.url,
+                    "finalUrl": asset.final_url,
+                    "mediaType": asset.media_type,
+                    "sha256": asset.sha256,
+                    "sizeBytes": asset.size_bytes,
+                    "storagePath": f"blobs/sha256/{asset.sha256[:2]}/{asset.sha256}",
+                }
+                for asset in page.relevant_assets
+            ],
+            "warnings": page.warnings,
+        }

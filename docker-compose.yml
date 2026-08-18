@@ -71,6 +71,46 @@ services:
       api:
         condition: service_started
 
+  web_capture:
+    build:
+      context: .
+      dockerfile: workers/web_capture/Dockerfile
+    restart: unless-stopped
+    cpus: "${WEB_CAPTURE_CPUS:-0.5}"
+    mem_limit: ${WEB_CAPTURE_MEM_LIMIT:-768m}
+    memswap_limit: ${WEB_CAPTURE_MEMSWAP_LIMIT:-1024m}
+    pids_limit: 96
+    cap_drop:
+      - ALL
+    cap_add:
+      # The entrypoint uses these only to adopt the bind-mounted capture
+      # directory's numeric owner, then execs the worker without capabilities.
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: postgres://climbing:climbing@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      WEB_CAPTURE_POLL_INTERVAL_SECONDS: ${WEB_CAPTURE_POLL_INTERVAL_SECONDS:-5}
+      WEB_CAPTURE_USER_AGENT: ${WEB_CAPTURE_USER_AGENT:-ClimbingGuideWebCapture/0.1 (+local-private-review-app)}
+      WEB_CAPTURE_MAX_PAGES: ${WEB_CAPTURE_MAX_PAGES:-200}
+      WEB_CAPTURE_MAX_RESPONSE_BYTES: ${WEB_CAPTURE_MAX_RESPONSE_BYTES:-8388608}
+      WEB_CAPTURE_MAX_TOTAL_BYTES: ${WEB_CAPTURE_MAX_TOTAL_BYTES:-268435456}
+      WEB_CAPTURE_MIN_REQUEST_INTERVAL_SECONDS: ${WEB_CAPTURE_MIN_REQUEST_INTERVAL_SECONDS:-0.25}
+      WEB_CAPTURE_CHECK_LEASE_SECONDS: ${WEB_CAPTURE_CHECK_LEASE_SECONDS:-600}
+      WEB_CAPTURE_HEARTBEAT_INTERVAL_SECONDS: ${WEB_CAPTURE_HEARTBEAT_INTERVAL_SECONDS:-60}
+      WEB_CAPTURE_MAX_CHECK_ATTEMPTS: ${WEB_CAPTURE_MAX_CHECK_ATTEMPTS:-3}
+    volumes:
+      - ./storage:/app/storage:z
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
   auto_patch:
     build:
       context: .

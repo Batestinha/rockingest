@@ -52,6 +52,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         )
 
         self.assertIn("rr.deterministic_parser_version = %s", conn.query)
+        self.assertIn("JOIN source_pages p ON p.ingestion_run_id = r.id", conn.query)
         self.assertEqual(conn.params, [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, "campaign-1", 1])
 
     def test_normalize_review_result_adds_codex_metadata(self) -> None:

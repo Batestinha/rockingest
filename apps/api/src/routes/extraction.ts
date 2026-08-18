@@ -138,13 +138,7 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
           p.image_storage_path,
           r.id AS ingestion_run_id
         FROM source_pages p
-        LEFT JOIN LATERAL (
-          SELECT id
-          FROM ingestion_runs
-          WHERE source_document_id = p.source_document_id
-          ORDER BY created_at DESC
-          LIMIT 1
-        ) r ON true
+        JOIN ingestion_runs r ON r.id = p.ingestion_run_id
         WHERE p.id = $1
       `,
       [params.id]
@@ -200,6 +194,7 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
       for (const candidate of result.candidates) {
         const payload = CandidatePayloadSchema.parse(candidate);
         const citations = collectCitations(payload);
+        const fingerprint = candidateFingerprint(payload, row.page_number);
         if (!citations.length) {
           citations.push({
             sourceDocumentId: row.source_document_id,
@@ -224,6 +219,7 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
               confidence
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT DO NOTHING
             RETURNING id
           `,
           [
@@ -240,13 +236,29 @@ export async function registerExtractionRoutes(app: FastifyInstance): Promise<vo
               promptVersion: result.promptVersion,
               task: body.task,
               warnings: result.warnings,
-              candidateFingerprint: candidateFingerprint(payload, row.page_number)
+              candidateFingerprint: fingerprint
             },
             citations,
             result.confidence ?? null
           ]
         );
-        insertedCandidateIds.push(inserted.rows[0].id as string);
+        const existing = inserted.rows[0] ?? (
+          await pool.query(
+            `
+              SELECT id
+              FROM candidate_entities
+              WHERE ingestion_run_id = $1
+                AND normalized_payload->>'candidateFingerprint' = $2
+              ORDER BY created_at ASC, id ASC
+              LIMIT 1
+            `,
+            [row.ingestion_run_id, fingerprint]
+          )
+        ).rows[0];
+        if (!existing) {
+          throw new Error("Candidate insert was skipped without an existing fingerprint match.");
+        }
+        insertedCandidateIds.push(existing.id as string);
       }
     }
 

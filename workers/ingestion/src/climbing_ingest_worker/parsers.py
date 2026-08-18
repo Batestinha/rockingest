@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+import shutil
+import zipfile
 from dataclasses import dataclass
-from pathlib import Path
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 
@@ -13,6 +19,7 @@ class PageArtifact:
     image_storage_path: str | None
     text_content: str | None
     artifact: dict[str, Any]
+    source_page_id: str | None = None
 
 
 class DocumentParser(Protocol):
@@ -21,7 +28,14 @@ class DocumentParser(Protocol):
     def can_parse(self, media_type: str, path: Path) -> bool:
         ...
 
-    def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
+    def parse(
+        self,
+        media_type: str,
+        path: Path,
+        storage_dir: Path,
+        source_document_id: str,
+        ingestion_run_id: str | None = None,
+    ) -> list[PageArtifact]:
         ...
 
 
@@ -37,8 +51,15 @@ def normalize_bbox(left: float, top: float, width: float, height: float, page_wi
     }
 
 
-def page_image_path(storage_dir: Path, source_document_id: str, page_number: int) -> Path:
+def page_image_path(
+    storage_dir: Path,
+    source_document_id: str,
+    page_number: int,
+    ingestion_run_id: str | None = None,
+) -> Path:
     page_dir = storage_dir / "pages" / source_document_id
+    if ingestion_run_id:
+        page_dir /= ingestion_run_id
     page_dir.mkdir(parents=True, exist_ok=True)
     return page_dir / f"page-{page_number:04d}.png"
 
@@ -253,6 +274,942 @@ def _docling_error_summary(errors: Any) -> list[str]:
     return warnings
 
 
+WEB_SNAPSHOT_MEDIA_TYPE = "application/vnd.climbing-guide.web-snapshot+zip"
+WEB_SNAPSHOT_SCHEMA_VERSION = "web-capture-v1"
+WEB_SNAPSHOT_EVIDENCE_VERSION = "web-capture-evidence-v1"
+WEB_SNAPSHOT_MANIFEST_ENTRY = "manifest.json"
+MAX_WEB_SNAPSHOT_ENTRIES = 50_000
+MAX_WEB_SNAPSHOT_ENTRY_BYTES = 256 * 1024 * 1024
+MAX_WEB_SNAPSHOT_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+MAX_WEB_SNAPSHOT_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_WEB_TEXT_CHARS = 2_000_000
+WEB_TEXT_SEGMENT_CHARS = 50_000
+
+
+def _web_string(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _web_positive_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value > 0:
+        return value
+    return None
+
+
+def _web_nonnegative_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    return None
+
+
+def _safe_zip_entry_name(value: Any) -> str:
+    name = _web_string(value)
+    if name is None:
+        raise ValueError("Web snapshot evidence reference is missing storagePath.")
+    if "\\" in name:
+        raise ValueError(f"Web snapshot ZIP entry uses an unsafe path: {name}")
+    parsed = PurePosixPath(name)
+    if parsed.is_absolute() or not parsed.parts or any(part in {"", ".", ".."} for part in parsed.parts):
+        raise ValueError(f"Web snapshot ZIP entry uses an unsafe path: {name}")
+    return str(parsed)
+
+
+def _sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _sha256_path(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _web_evidence_ref(value: Any, *, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"Web snapshot page is missing {label} evidence metadata.")
+    storage_path = _safe_zip_entry_name(value.get("storagePath"))
+    sha256 = _web_string(value.get("sha256"))
+    if sha256 is None or len(sha256) != 64 or any(character not in "0123456789abcdefABCDEF" for character in sha256):
+        raise ValueError(f"Web snapshot {label} evidence has an invalid sha256.")
+    size_bytes = value.get("sizeBytes")
+    if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes < 0:
+        raise ValueError(f"Web snapshot {label} evidence has an invalid sizeBytes.")
+    expected_storage_path = f"blobs/sha256/{sha256[:2].lower()}/{sha256.lower()}"
+    if storage_path != expected_storage_path:
+        raise ValueError(
+            f"Web snapshot {label} evidence storagePath is not content-addressed by its sha256."
+        )
+    return {**value, "storagePath": storage_path, "sha256": sha256.lower(), "sizeBytes": size_bytes}
+
+
+def _verify_web_evidence_entry(
+    archive: zipfile.ZipFile,
+    archive_entries: dict[str, zipfile.ZipInfo],
+    value: Any,
+    *,
+    label: str,
+    verified: dict[str, tuple[str, int]],
+) -> dict[str, Any]:
+    reference = _web_evidence_ref(value, label=label)
+    entry_name = reference["storagePath"]
+    expected_hash = reference["sha256"]
+    expected_size = reference["sizeBytes"]
+    info = archive_entries.get(entry_name)
+    if info is None:
+        raise ValueError(f"Web snapshot {label} evidence is missing from the archive: {entry_name}")
+    if info.file_size != expected_size:
+        raise ValueError(
+            f"Web snapshot {label} evidence size mismatch for {entry_name}: expected {expected_size}, got {info.file_size}."
+        )
+
+    existing = verified.get(entry_name)
+    if existing is not None:
+        if existing != (expected_hash, expected_size):
+            raise ValueError(f"Web snapshot entry {entry_name} is referenced with conflicting evidence metadata.")
+        return reference
+
+    digest = hashlib.sha256()
+    actual_size = 0
+    with archive.open(info, "r") as source:
+        while chunk := source.read(1024 * 1024):
+            actual_size += len(chunk)
+            if actual_size > MAX_WEB_SNAPSHOT_ENTRY_BYTES:
+                raise ValueError(f"Web snapshot evidence entry is too large: {entry_name}")
+            digest.update(chunk)
+    actual_hash = digest.hexdigest()
+    if actual_size != expected_size or actual_hash != expected_hash:
+        raise ValueError(f"Web snapshot {label} evidence hash mismatch for {entry_name}.")
+    if entry_name.startswith("blobs/sha256/") and PurePosixPath(entry_name).name.lower() != expected_hash:
+        raise ValueError(f"Web snapshot content-addressed entry name does not match its sha256: {entry_name}")
+    verified[entry_name] = (expected_hash, expected_size)
+    return reference
+
+
+def web_snapshot_evidence_sha256(manifest: dict[str, Any]) -> str:
+    pages = manifest.get("pages")
+    if not isinstance(pages, list):
+        raise ValueError("Web snapshot manifest pages must be an array.")
+
+    evidence_pages: list[dict[str, str]] = []
+    for index, page in enumerate(pages, start=1):
+        if not isinstance(page, dict):
+            raise ValueError(f"Web snapshot page {index} must be an object.")
+        page_url = (
+            _web_string(page.get("normalizedUrl"))
+            or _web_string(page.get("canonicalUrl"))
+            or _web_string(page.get("finalUrl"))
+            or _web_string(page.get("url"))
+        )
+        raw_html = page.get("rawHtml")
+        normalized_html = page.get("normalizedHtml")
+        raw_hash = _web_string(raw_html.get("sha256")) if isinstance(raw_html, dict) else None
+        normalized_hash = _web_string(normalized_html.get("sha256")) if isinstance(normalized_html, dict) else None
+        if page_url is None or raw_hash is None or normalized_hash is None:
+            raise ValueError(f"Web snapshot page {index} is missing URL or HTML evidence hashes.")
+        evidence_pages.append(
+            {
+                "url": page_url,
+                "rawHtmlSha256": raw_hash.lower(),
+                "normalizedHtmlSha256": normalized_hash.lower(),
+            }
+        )
+
+    evidence_payload = {
+        "schemaVersion": WEB_SNAPSHOT_EVIDENCE_VERSION,
+        "sourceUrl": _web_string(manifest.get("sourceUrl")) or "",
+        "pages": sorted(evidence_pages, key=lambda item: item["url"]),
+    }
+    encoded = json.dumps(
+        evidence_payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return _sha256_bytes(encoded)
+
+
+def _web_bbox(value: Any) -> dict[str, float] | None:
+    if not isinstance(value, dict):
+        return None
+    normalized: dict[str, float] = {}
+    for key in ("x", "y", "width", "height"):
+        number = _number(value.get(key))
+        if number is None:
+            return None
+        normalized[key] = max(0.0, min(1.0, number))
+    return normalized
+
+
+def _normalize_web_text_blocks(value: Any, *, page_key: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    blocks: list[dict[str, Any]] = []
+    for block_index, raw_block in enumerate(value):
+        if not isinstance(raw_block, dict):
+            continue
+        text = _web_string(raw_block.get("text"))
+        if text is None:
+            continue
+        block: dict[str, Any] = {
+            "kind": _web_string(raw_block.get("kind")) or "html_text",
+            "blockKey": _web_string(raw_block.get("blockKey")) or f"{page_key}:block:{block_index}",
+            "text": text,
+            "confidence": _number(raw_block.get("confidence")) or 0.98,
+        }
+        for key in (
+            "tag",
+            "domPath",
+            "normalizedHtmlDomPath",
+            "normalizedHtmlSha256",
+            "normalizedHtmlStoragePath",
+            "cssSelector",
+            "xpath",
+            "role",
+            "label",
+            "headingLevel",
+            "elementId",
+            "derivedFrom",
+            "sectionKey",
+            "sectionHeading",
+        ):
+            if raw_block.get(key) is not None:
+                block[key] = raw_block[key]
+        bbox = _web_bbox(raw_block.get("boundingBox"))
+        if bbox is not None:
+            block["boundingBox"] = bbox
+        blocks.append(block)
+    return blocks
+
+
+WEB_HTML_BLOCK_TAGS = {
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "p",
+    "li",
+    "dt",
+    "dd",
+    "blockquote",
+    "figcaption",
+    "caption",
+    "pre",
+}
+WEB_HTML_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+
+
+@dataclass
+class _WebHtmlFrame:
+    tag: str
+    dom_path: str
+    order: int
+    in_table: bool
+    semantic_ancestor: bool
+    child_tag_counts: dict[str, int]
+    content_parts: list[str]
+    direct_text_parts: list[str]
+    selected_descendant: bool = False
+    has_table_descendant: bool = False
+
+
+class _NormalizedHtmlBlockParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.frames: list[_WebHtmlFrame] = []
+        self.root_tag_counts: dict[str, int] = {}
+        self.nodes: list[dict[str, Any]] = []
+        self._order = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
+        normalized_tag = tag.casefold()
+        counts = self.frames[-1].child_tag_counts if self.frames else self.root_tag_counts
+        index = counts.get(normalized_tag, 0) + 1
+        counts[normalized_tag] = index
+        path_part = f"{normalized_tag}:nth-of-type({index})"
+        dom_path = f"{self.frames[-1].dom_path} > {path_part}" if self.frames else path_part
+        if normalized_tag in WEB_HTML_VOID_TAGS:
+            if normalized_tag == "br" and self.frames:
+                self.frames[-1].content_parts.append(" ")
+                self.frames[-1].direct_text_parts.append(" ")
+            return
+        semantic_ancestor = any(frame.tag in WEB_HTML_BLOCK_TAGS for frame in self.frames)
+        self.frames.append(
+            _WebHtmlFrame(
+                tag=normalized_tag,
+                dom_path=dom_path,
+                order=self._order,
+                in_table=any(frame.in_table for frame in self.frames) or normalized_tag == "table",
+                semantic_ancestor=semantic_ancestor,
+                child_tag_counts={},
+                content_parts=[],
+                direct_text_parts=[],
+                has_table_descendant=normalized_tag == "table",
+            )
+        )
+        self._order += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag.casefold() not in WEB_HTML_VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_data(self, data: str) -> None:
+        if not self.frames:
+            return
+        self.frames[-1].content_parts.append(data)
+        self.frames[-1].direct_text_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        normalized_tag = tag.casefold()
+        matching_index = next(
+            (index for index in range(len(self.frames) - 1, -1, -1) if self.frames[index].tag == normalized_tag),
+            None,
+        )
+        if matching_index is None:
+            return
+        while len(self.frames) > matching_index:
+            self._close_frame()
+
+    def close(self) -> None:
+        super().close()
+        while self.frames:
+            self._close_frame()
+
+    def _close_frame(self) -> None:
+        frame = self.frames.pop()
+        text = _clean_text(" ".join(frame.content_parts))
+        direct_text = _clean_text(" ".join(frame.direct_text_parts))
+        selected = False
+        if text and not frame.in_table and not frame.semantic_ancestor and not frame.has_table_descendant:
+            if frame.tag in WEB_HTML_BLOCK_TAGS:
+                selected = True
+            elif frame.tag == "div" and (direct_text or not frame.selected_descendant):
+                selected = True
+        if selected:
+            node: dict[str, Any] = {
+                "tag": frame.tag,
+                "text": direct_text if direct_text and frame.selected_descendant else text,
+                "domPath": frame.dom_path,
+                "order": frame.order,
+            }
+            heading_match = re.fullmatch(r"h(?P<level>[1-6])", frame.tag)
+            if heading_match:
+                node["headingLevel"] = int(heading_match.group("level"))
+            self.nodes.append(node)
+        if self.frames:
+            parent = self.frames[-1]
+            if text:
+                parent.content_parts.append(text)
+            parent.selected_descendant = parent.selected_descendant or frame.selected_descendant or selected
+            parent.has_table_descendant = parent.has_table_descendant or frame.has_table_descendant
+
+
+def _derived_web_text_blocks(
+    normalized_html: bytes,
+    *,
+    page_key: str,
+    normalized_html_sha256: str,
+    normalized_html_storage_path: str,
+) -> list[dict[str, Any]]:
+    parser = _NormalizedHtmlBlockParser()
+    parser.feed(normalized_html.decode("utf-8", errors="replace"))
+    parser.close()
+    blocks: list[dict[str, Any]] = []
+    for block_index, node in enumerate(sorted(parser.nodes, key=lambda item: int(item["order"]))):
+        if re.fullmatch(r"(?:p[aá]gina|page)\s+\d+\s+(?:de|of)\s+\d+", str(node["text"]), re.IGNORECASE):
+            continue
+        block: dict[str, Any] = {
+            "kind": "normalized_html_text",
+            "blockKey": f"{page_key}:normalized-html:block:{block_index}",
+            "tag": node["tag"],
+            "text": node["text"],
+            "normalizedHtmlDomPath": node["domPath"],
+            "normalizedHtmlSha256": normalized_html_sha256,
+            "normalizedHtmlStoragePath": normalized_html_storage_path,
+            "derivedFrom": "normalized_html",
+            "confidence": 0.96,
+        }
+        if node.get("headingLevel") is not None:
+            block["headingLevel"] = node["headingLevel"]
+        blocks.append(block)
+    return blocks
+
+
+def _merge_web_text_blocks(
+    captured_blocks: list[dict[str, Any]],
+    derived_blocks: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    unused_captured = list(range(len(captured_blocks)))
+    ordered_blocks: list[dict[str, Any]] = []
+    for derived in derived_blocks:
+        derived_text = _clean_text(derived.get("text"))
+        derived_tag = str(derived.get("tag") or "").casefold()
+        matched_index = next(
+            (
+                index
+                for index in unused_captured
+                if _clean_text(captured_blocks[index].get("text")) == derived_text
+                and (
+                    not derived_tag
+                    or not captured_blocks[index].get("tag")
+                    or str(captured_blocks[index].get("tag")).casefold() == derived_tag
+                )
+            ),
+            None,
+        )
+        if matched_index is None:
+            ordered_blocks.append(dict(derived))
+            continue
+        captured = captured_blocks[matched_index]
+        unused_captured.remove(matched_index)
+        ordered_blocks.append(
+            {
+                **derived,
+                **captured,
+                "normalizedHtmlDomPath": derived["normalizedHtmlDomPath"],
+                "normalizedHtmlSha256": derived["normalizedHtmlSha256"],
+                "normalizedHtmlStoragePath": derived["normalizedHtmlStoragePath"],
+            }
+        )
+    all_blocks = [*ordered_blocks, *(captured_blocks[index] for index in unused_captured)]
+    return all_blocks, ordered_blocks
+
+
+def _web_sections(blocks: list[dict[str, Any]], *, page_key: str) -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for block in blocks:
+        heading_level = block.get("headingLevel")
+        if isinstance(heading_level, int) and 1 <= heading_level <= 6:
+            section_key = f"{page_key}:section:{len(sections)}"
+            current = {
+                "kind": "html_section",
+                "sectionKey": section_key,
+                "heading": block["text"],
+                "headingLevel": heading_level,
+                "headingBlockKey": block["blockKey"],
+                "domPath": block.get("domPath"),
+                "normalizedHtmlDomPath": block.get("normalizedHtmlDomPath"),
+                "bodyBlockKeys": [],
+                "bodyText": "",
+            }
+            sections.append(current)
+            block["sectionKey"] = section_key
+            block["sectionHeading"] = block["text"]
+            continue
+        if current is None:
+            continue
+        current["bodyBlockKeys"].append(block["blockKey"])
+        body_texts = [value for value in (current["bodyText"], block.get("text")) if value]
+        current["bodyText"] = "\n".join(body_texts)
+        block["sectionKey"] = current["sectionKey"]
+        block["sectionHeading"] = current["heading"]
+    return sections
+
+
+def _web_block_text(blocks: list[dict[str, Any]]) -> str:
+    return "\n".join(
+        text
+        for text in (_clean_text(block.get("text")) for block in blocks)
+        if text
+    )
+
+
+def _normalize_web_headers(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    headers: list[str] = []
+    for item in value:
+        if isinstance(item, dict):
+            text = _web_string(item.get("text")) or ""
+        else:
+            text = _web_string(item) or ""
+        headers.append(text)
+    return headers
+
+
+def _normalize_web_table(value: Any, *, page_key: str, table_index: int) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    headers = _normalize_web_headers(value.get("headers"))
+    raw_rows = value.get("rows") if isinstance(value.get("rows"), list) else []
+    rows: list[dict[str, Any]] = []
+    for fallback_row_index, raw_row in enumerate(raw_rows):
+        if not isinstance(raw_row, dict):
+            continue
+        row_index = raw_row.get("rowIndex")
+        if not isinstance(row_index, int) or isinstance(row_index, bool) or row_index < 0:
+            row_index = fallback_row_index
+        raw_cells = raw_row.get("cells") if isinstance(raw_row.get("cells"), list) else []
+        cells: list[dict[str, Any]] = []
+        for fallback_column_index, raw_cell in enumerate(raw_cells):
+            if not isinstance(raw_cell, dict):
+                continue
+            column_index = raw_cell.get("columnIndex")
+            if not isinstance(column_index, int) or isinstance(column_index, bool) or column_index < 0:
+                column_index = fallback_column_index
+            cell: dict[str, Any] = {
+                "rowIndex": row_index,
+                "columnIndex": column_index,
+                "text": _clean_text(raw_cell.get("text")),
+            }
+            for key in (
+                "header",
+                "colSpan",
+                "rowSpan",
+                "domPath",
+                "cssSelector",
+                "xpath",
+                "role",
+                "elementId",
+            ):
+                if raw_cell.get(key) is not None:
+                    cell[key] = raw_cell[key]
+            bbox = _web_bbox(raw_cell.get("boundingBox"))
+            if bbox is not None:
+                cell["boundingBox"] = bbox
+            cells.append(cell)
+        row_text = _web_string(raw_row.get("text")) or " ".join(cell["text"] for cell in cells if cell["text"])
+        row: dict[str, Any] = {
+            "rowIndex": row_index,
+            "text": row_text,
+            "cells": sorted(cells, key=lambda cell: int(cell["columnIndex"])),
+        }
+        for key in ("domPath", "cssSelector", "xpath", "elementId"):
+            if raw_row.get(key) is not None:
+                row[key] = raw_row[key]
+        bbox = _web_bbox(raw_row.get("boundingBox"))
+        if bbox is not None:
+            row["boundingBox"] = bbox
+        elif cells:
+            derived_bbox = _row_bbox(cells)
+            if derived_bbox is not None:
+                row["boundingBox"] = derived_bbox
+        rows.append(row)
+
+    table_key = (
+        _web_string(value.get("tableKey"))
+        or _web_string(value.get("renderedTableKey"))
+        or f"{page_key}:table:{table_index}"
+    )
+    manifest_table_index = _web_nonnegative_int(value.get("tableIndex"))
+    table: dict[str, Any] = {
+        "kind": _web_string(value.get("kind")) or "html_table",
+        "tableKey": table_key,
+        "renderedTableKey": table_key,
+        "extractor": "web-snapshot-dom",
+        "extractorVersion": WEB_SNAPSHOT_SCHEMA_VERSION,
+        "tableIndex": manifest_table_index if manifest_table_index is not None else table_index,
+        "headers": headers,
+        "rows": rows,
+        "text": _web_string(value.get("text")) or "\n".join(row["text"] for row in rows if row["text"]),
+        "confidence": _number(value.get("confidence")) or 0.98,
+    }
+    for key in ("domPath", "cssSelector", "xpath", "elementId", "caption", "title"):
+        if value.get(key) is not None:
+            table[key] = value[key]
+    bbox = _web_bbox(value.get("boundingBox"))
+    if bbox is not None:
+        table["boundingBox"] = bbox
+    return table
+
+
+def _web_content_segments(text: str, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not text:
+        return []
+    segments: list[dict[str, Any]] = []
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + WEB_TEXT_SEGMENT_CHARS)
+        if end < len(text):
+            newline = text.rfind("\n", start, end)
+            if newline > start:
+                end = newline + 1
+        segments.append(
+            {
+                "segmentIndex": len(segments),
+                "startCharacter": start,
+                "endCharacter": end,
+            }
+        )
+        start = end
+
+    if blocks:
+        cursor = 0
+        for block_index, block in enumerate(blocks):
+            block_text = str(block.get("text") or "")
+            position = text.find(block_text, cursor)
+            if position < 0:
+                continue
+            block_end = position + len(block_text)
+            for segment in segments:
+                if position < int(segment["endCharacter"]) and block_end > int(segment["startCharacter"]):
+                    segment.setdefault("blockIndexes", []).append(block_index)
+            cursor = block_end
+    return segments
+
+
+def _web_image_dimensions(path: Path) -> tuple[int | None, int | None]:
+    try:
+        from PIL import Image
+
+        with Image.open(path) as image:
+            width, height = image.size
+            return int(width), int(height)
+    except Exception:
+        return None, None
+
+
+class WebSnapshotParser:
+    name = "web-snapshot"
+
+    def can_parse(self, media_type: str, path: Path) -> bool:
+        return media_type == WEB_SNAPSHOT_MEDIA_TYPE or path.name.lower().endswith(".web-snapshot.zip")
+
+    def parse(
+        self,
+        media_type: str,
+        path: Path,
+        storage_dir: Path,
+        source_document_id: str,
+        ingestion_run_id: str | None = None,
+    ) -> list[PageArtifact]:
+        with zipfile.ZipFile(path, "r") as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_WEB_SNAPSHOT_ENTRIES:
+                raise ValueError("Web snapshot archive contains too many entries.")
+            archive_entries: dict[str, zipfile.ZipInfo] = {}
+            total_size = 0
+            for info in infos:
+                entry_name = _safe_zip_entry_name(info.filename)
+                if entry_name in archive_entries:
+                    raise ValueError(f"Web snapshot archive contains a duplicate entry: {entry_name}")
+                if info.flag_bits & 0x1:
+                    raise ValueError(f"Web snapshot archive contains an encrypted entry: {entry_name}")
+                if info.file_size > MAX_WEB_SNAPSHOT_ENTRY_BYTES:
+                    raise ValueError(f"Web snapshot archive entry is too large: {entry_name}")
+                total_size += info.file_size
+                if total_size > MAX_WEB_SNAPSHOT_TOTAL_BYTES:
+                    raise ValueError("Web snapshot archive is too large when uncompressed.")
+                archive_entries[entry_name] = info
+
+            manifest_info = archive_entries.get(WEB_SNAPSHOT_MANIFEST_ENTRY)
+            if manifest_info is None:
+                raise ValueError("Web snapshot archive is missing manifest.json.")
+            if manifest_info.file_size > MAX_WEB_SNAPSHOT_MANIFEST_BYTES:
+                raise ValueError("Web snapshot manifest is too large.")
+            try:
+                manifest = json.loads(archive.read(manifest_info).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError("Web snapshot manifest is not valid UTF-8 JSON.") from error
+            if not isinstance(manifest, dict):
+                raise ValueError("Web snapshot manifest must be a JSON object.")
+            if manifest.get("schemaVersion") != WEB_SNAPSHOT_SCHEMA_VERSION:
+                raise ValueError(
+                    f"Unsupported web snapshot schemaVersion: {manifest.get('schemaVersion')!r}."
+                )
+            capture_metadata = manifest.get("capture")
+            if not isinstance(capture_metadata, dict):
+                raise ValueError("Web snapshot manifest is missing capture metadata.")
+            capture_renderer = _web_string(capture_metadata.get("renderer"))
+            if capture_renderer != "http-ssr":
+                raise ValueError(
+                    f"Unsupported web snapshot capture renderer: {capture_renderer!r}."
+                )
+
+            snapshot_sha256 = _web_string(manifest.get("snapshotSha256"))
+            if snapshot_sha256 is None or snapshot_sha256.lower() != web_snapshot_evidence_sha256(manifest):
+                raise ValueError("Web snapshot evidence-set digest does not match snapshotSha256.")
+            snapshot_sha256 = snapshot_sha256.lower()
+            retrieved_at = _web_string(manifest.get("retrievedAt"))
+            root_source_url = _web_string(manifest.get("canonicalUrl")) or _web_string(manifest.get("sourceUrl"))
+            pages = manifest.get("pages")
+            if not isinstance(pages, list) or not pages:
+                raise ValueError("Web snapshot manifest must contain at least one page.")
+
+            verified: dict[str, tuple[str, int]] = {}
+            discovery_artifacts = manifest.get("discoveryArtifacts", [])
+            if not isinstance(discovery_artifacts, list):
+                raise ValueError("Web snapshot discoveryArtifacts must be an array.")
+            for discovery_index, discovery_artifact in enumerate(discovery_artifacts):
+                if not isinstance(discovery_artifact, dict):
+                    raise ValueError(f"Web snapshot discovery artifact {discovery_index} must be an object.")
+                _verify_web_evidence_entry(
+                    archive,
+                    archive_entries,
+                    discovery_artifact,
+                    label=f"discovery artifact {discovery_index}",
+                    verified=verified,
+                )
+
+            artifacts: list[PageArtifact] = []
+            used_page_numbers: set[int] = set()
+            for fallback_page_number, raw_page in enumerate(pages, start=1):
+                if not isinstance(raw_page, dict):
+                    raise ValueError(f"Web snapshot page {fallback_page_number} must be an object.")
+                page_number = _web_positive_int(raw_page.get("pageNumber")) or fallback_page_number
+                if page_number in used_page_numbers:
+                    raise ValueError(f"Web snapshot contains duplicate pageNumber {page_number}.")
+                used_page_numbers.add(page_number)
+
+                raw_html = _verify_web_evidence_entry(
+                    archive,
+                    archive_entries,
+                    raw_page.get("rawHtml"),
+                    label=f"page {page_number} rawHtml",
+                    verified=verified,
+                )
+                normalized_html = _verify_web_evidence_entry(
+                    archive,
+                    archive_entries,
+                    raw_page.get("normalizedHtml"),
+                    label=f"page {page_number} normalizedHtml",
+                    verified=verified,
+                )
+                screenshot_value = raw_page.get("screenshot")
+                screenshot = None
+                image_storage_path: str | None = None
+                image_width: int | None = None
+                image_height: int | None = None
+                if screenshot_value is not None:
+                    screenshot = _verify_web_evidence_entry(
+                        archive,
+                        archive_entries,
+                        screenshot_value,
+                        label=f"page {page_number} screenshot",
+                        verified=verified,
+                    )
+                    rendered_path = page_image_path(
+                        storage_dir,
+                        source_document_id,
+                        page_number,
+                        ingestion_run_id,
+                    )
+                    if not rendered_path.exists() or _sha256_path(rendered_path) != screenshot["sha256"]:
+                        temporary_path = rendered_path.with_suffix(".png.partial")
+                        with archive.open(archive_entries[screenshot["storagePath"]], "r") as source, temporary_path.open("wb") as target:
+                            shutil.copyfileobj(source, target, length=1024 * 1024)
+                        temporary_path.replace(rendered_path)
+                    image_storage_path = str(rendered_path)
+                    image_width = _web_positive_int(screenshot.get("width"))
+                    image_height = _web_positive_int(screenshot.get("height"))
+                    if image_width is None or image_height is None:
+                        detected_width, detected_height = _web_image_dimensions(rendered_path)
+                        image_width = image_width or detected_width
+                        image_height = image_height or detected_height
+
+                page_index = fallback_page_number - 1
+                page_key = _web_string(raw_page.get("pageKey")) or f"page-{page_number:04d}"
+                captured_text_blocks = _normalize_web_text_blocks(raw_page.get("textBlocks"), page_key=page_key)
+                normalized_html_bytes = archive.read(archive_entries[normalized_html["storagePath"]])
+                derived_text_blocks = _derived_web_text_blocks(
+                    normalized_html_bytes,
+                    page_key=page_key,
+                    normalized_html_sha256=normalized_html["sha256"],
+                    normalized_html_storage_path=normalized_html["storagePath"],
+                )
+                text_blocks, ordered_text_blocks = _merge_web_text_blocks(captured_text_blocks, derived_text_blocks)
+                sections = _web_sections(ordered_text_blocks, page_key=page_key)
+                normalized_text = raw_page.get("normalizedText")
+                if not isinstance(normalized_text, str):
+                    normalized_text = "\n".join(str(block["text"]) for block in text_blocks)
+                block_text = _web_block_text(ordered_text_blocks)
+                text_content_source = "capture_normalized_text"
+                if block_text:
+                    normalized_text = block_text
+                    text_content_source = "normalized_html_blocks"
+                warnings = [warning for warning in raw_page.get("warnings", []) if isinstance(warning, str)] \
+                    if isinstance(raw_page.get("warnings"), list) else []
+                if len(normalized_text) > MAX_WEB_TEXT_CHARS:
+                    warnings.append(
+                        f"Normalized page text exceeded {MAX_WEB_TEXT_CHARS} characters and was truncated deterministically."
+                    )
+                    normalized_text = normalized_text[:MAX_WEB_TEXT_CHARS]
+                content_segments = _web_content_segments(normalized_text, text_blocks)
+
+                tables: list[dict[str, Any]] = []
+                raw_tables = raw_page.get("tables") if isinstance(raw_page.get("tables"), list) else []
+                for table_index, raw_table in enumerate(raw_tables):
+                    table = _normalize_web_table(raw_table, page_key=page_key, table_index=table_index)
+                    if table is not None:
+                        tables.append(table)
+
+                raw_links = raw_page.get("links") if isinstance(raw_page.get("links"), dict) else {}
+                raw_relevant_assets = raw_page.get("relevantAssets", [])
+                if not isinstance(raw_relevant_assets, list):
+                    raise ValueError(f"Web snapshot page {page_number} relevantAssets must be an array.")
+                relevant_assets: list[dict[str, Any]] = []
+                for asset_index, raw_asset in enumerate(raw_relevant_assets):
+                    if not isinstance(raw_asset, dict):
+                        raise ValueError(
+                            f"Web snapshot page {page_number} relevant asset {asset_index} must be an object."
+                        )
+                    asset_reference = _verify_web_evidence_entry(
+                        archive,
+                        archive_entries,
+                        raw_asset,
+                        label=f"page {page_number} relevant asset {asset_index}",
+                        verified=verified,
+                    )
+                    relevant_assets.append({**raw_asset, **asset_reference})
+
+                raw_assets = raw_page.get("imageRegions")
+                if not isinstance(raw_assets, list):
+                    raw_assets = raw_links.get("assets") if isinstance(raw_links.get("assets"), list) else []
+                raw_assets = [*relevant_assets, *raw_assets]
+                image_regions: list[dict[str, Any]] = []
+                seen_image_regions: set[str] = set()
+                for asset_index, raw_asset in enumerate(raw_assets):
+                    if isinstance(raw_asset, str):
+                        identity = raw_asset
+                        if identity not in seen_image_regions:
+                            image_regions.append({"kind": "html_image", "sourceUrl": raw_asset})
+                            seen_image_regions.add(identity)
+                        continue
+                    if not isinstance(raw_asset, dict):
+                        continue
+                    kind = _web_string(raw_asset.get("kind")) or "html_image"
+                    asset_media_type = _web_string(raw_asset.get("mediaType"))
+                    if kind != "image" and kind != "html_image" and not (
+                        asset_media_type and asset_media_type.casefold().startswith("image/")
+                    ):
+                        continue
+                    asset_url = _web_string(raw_asset.get("finalUrl")) or _web_string(raw_asset.get("url")) or ""
+                    asset_hash = _web_string(raw_asset.get("sha256")) or ""
+                    identity = asset_url or asset_hash or f"index:{asset_index}"
+                    if identity in seen_image_regions:
+                        continue
+                    seen_image_regions.add(identity)
+                    region: dict[str, Any] = {
+                        "kind": "html_image" if kind == "image" else kind,
+                        "imageKey": _web_string(raw_asset.get("imageKey")) or f"{page_key}:image:{asset_index}",
+                    }
+                    for source_key, output_key in (
+                        ("url", "sourceUrl"),
+                        ("sourceUrl", "sourceUrl"),
+                        ("finalUrl", "finalUrl"),
+                        ("mediaType", "mediaType"),
+                        ("alt", "alt"),
+                        ("title", "title"),
+                        ("domPath", "domPath"),
+                        ("cssSelector", "cssSelector"),
+                        ("sha256", "sha256"),
+                    ):
+                        if raw_asset.get(source_key) is not None and output_key not in region:
+                            region[output_key] = raw_asset[source_key]
+                    bbox = _web_bbox(raw_asset.get("boundingBox"))
+                    if bbox is not None:
+                        region["boundingBox"] = bbox
+                    if raw_asset.get("storagePath") is not None and raw_asset.get("sha256") is not None:
+                        asset_reference = _verify_web_evidence_entry(
+                            archive,
+                            archive_entries,
+                            raw_asset,
+                            label=f"page {page_number} image asset {asset_index}",
+                            verified=verified,
+                        )
+                        region["archiveStoragePath"] = asset_reference["storagePath"]
+                        region["sha256"] = asset_reference["sha256"]
+                    image_regions.append(region)
+
+                requested_url = _web_string(raw_page.get("url"))
+                normalized_url = _web_string(raw_page.get("normalizedUrl"))
+                final_url = _web_string(raw_page.get("finalUrl"))
+                canonical_url = _web_string(raw_page.get("canonicalUrl"))
+                source_url = final_url or normalized_url or requested_url or canonical_url
+                final_url = final_url or source_url
+                source_title = _web_string(raw_page.get("sourceTitle")) or _web_string(raw_page.get("title"))
+                captured_at = _web_string(raw_page.get("capturedAt")) or retrieved_at
+                source_metadata = {
+                    "kind": "web_snapshot",
+                    "pageKey": page_key,
+                    "rootSourceUrl": root_source_url,
+                    "sourceUrl": source_url,
+                    "requestedUrl": requested_url,
+                    "normalizedUrl": normalized_url,
+                    "finalUrl": final_url,
+                    "canonicalUrl": canonical_url or source_url,
+                    "sourceTitle": source_title,
+                    "capturedAt": captured_at,
+                    "snapshotSha256": snapshot_sha256,
+                    "contentSha256": raw_html["sha256"],
+                    "semanticSha256": _web_string(raw_page.get("semanticSha256")),
+                    "rawHtmlSha256": raw_html["sha256"],
+                    "normalizedHtmlSha256": normalized_html["sha256"],
+                    "locale": _web_string(raw_page.get("locale")),
+                    "statusCode": raw_page.get("statusCode"),
+                    "contentType": _web_string(raw_page.get("contentType")),
+                    "captureRenderer": capture_renderer,
+                    "etag": _web_string(raw_page.get("etag")),
+                    "lastModified": _web_string(raw_page.get("lastModified")),
+                }
+                source_metadata = {key: value for key, value in source_metadata.items() if value is not None}
+                status_code = raw_page.get("statusCode")
+                successful_status = isinstance(status_code, int) and 200 <= status_code < 400
+                confidence = 0.98 if successful_status and (normalized_text.strip() or tables) else 0.55
+                if isinstance(status_code, int) and not successful_status:
+                    warnings.append(f"Captured page returned HTTP status {status_code}.")
+
+                artifacts.append(
+                    PageArtifact(
+                        page_number=page_number,
+                        width=image_width,
+                        height=image_height,
+                        image_storage_path=image_storage_path,
+                        text_content=normalized_text or None,
+                        artifact={
+                            "parser": self.name,
+                            "mode": "http_ssr_dom",
+                            "mediaType": media_type,
+                            "source": source_metadata,
+                            "regions": [],
+                            "textBlocks": text_blocks,
+                            "sections": sections,
+                            "tables": tables,
+                            "imageRegions": image_regions,
+                            "warnings": warnings,
+                            "confidence": confidence,
+                            "webSnapshot": {
+                                "schemaVersion": WEB_SNAPSHOT_SCHEMA_VERSION,
+                                "capture": capture_metadata,
+                                "snapshotSha256": snapshot_sha256,
+                                "pageKey": page_key,
+                                "pageIndex": page_index,
+                                "pageCount": len(pages),
+                                "textContentSource": text_content_source,
+                                "discoveryArtifactCount": len(discovery_artifacts),
+                                "contentSegments": content_segments,
+                                "hreflang": raw_page.get("hreflang") if isinstance(raw_page.get("hreflang"), list) else [],
+                                "nextLinks": raw_links.get("next") if isinstance(raw_links.get("next"), list) else [],
+                                "assetLinks": raw_links.get("assets") if isinstance(raw_links.get("assets"), list) else [],
+                                "relevantAssets": relevant_assets,
+                                "rawHtml": raw_html,
+                                "normalizedHtml": normalized_html,
+                                "screenshot": screenshot,
+                            },
+                        },
+                    )
+                )
+
+            unreferenced_entries = sorted(
+                set(archive_entries).difference({WEB_SNAPSHOT_MANIFEST_ENTRY, *verified})
+            )
+            if unreferenced_entries:
+                preview = ", ".join(unreferenced_entries[:3])
+                raise ValueError(f"Web snapshot archive contains unreferenced evidence entries: {preview}")
+
+            return sorted(artifacts, key=lambda artifact: artifact.page_number)
+
+
 class DoclingParser:
     name = "docling"
     supported_suffixes = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
@@ -330,13 +1287,19 @@ class DoclingParser:
         storage_dir: Path,
         source_document_id: str,
         page_number: int,
+        ingestion_run_id: str | None = None,
     ) -> tuple[str | None, int | None, int | None]:
         image = _obj_value(page, "image")
         pil_image = _obj_value(image, "pil_image")
         if pil_image is None:
             return None, None, None
 
-        rendered_path = page_image_path(storage_dir, source_document_id, page_number)
+        rendered_path = page_image_path(
+            storage_dir,
+            source_document_id,
+            page_number,
+            ingestion_run_id,
+        )
         pil_image.save(rendered_path, format="PNG")
         width, height = getattr(pil_image, "size", (None, None))
         return str(rendered_path), int(width) if width else None, int(height) if height else None
@@ -419,7 +1382,14 @@ class DoclingParser:
 
         return text_blocks_by_page, tables_by_page
 
-    def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
+    def parse(
+        self,
+        media_type: str,
+        path: Path,
+        storage_dir: Path,
+        source_document_id: str,
+        ingestion_run_id: str | None = None,
+    ) -> list[PageArtifact]:
         converter = self._converter()
         result = converter.convert(path)
         document = getattr(result, "document", None)
@@ -443,6 +1413,7 @@ class DoclingParser:
                 storage_dir=storage_dir,
                 source_document_id=source_document_id,
                 page_number=page_number,
+                ingestion_run_id=ingestion_run_id,
             )
             if image_storage_path is None and media_type.startswith("image/") and page_number == 1:
                 image_storage_path = str(path)
@@ -505,7 +1476,14 @@ class FallbackParser:
     def can_parse(self, media_type: str, path: Path) -> bool:
         return True
 
-    def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
+    def parse(
+        self,
+        media_type: str,
+        path: Path,
+        storage_dir: Path,
+        source_document_id: str,
+        ingestion_run_id: str | None = None,
+    ) -> list[PageArtifact]:
         return [
             PageArtifact(
                 page_number=1,
@@ -529,13 +1507,26 @@ class FallbackParser:
 
 def default_parsers() -> list[DocumentParser]:
     return [
+        WebSnapshotParser(),
         DoclingParser(),
         FallbackParser(),
     ]
 
 
-def parse_document(media_type: str, path: Path, storage_dir: Path, source_document_id: str) -> list[PageArtifact]:
+def parse_document(
+    media_type: str,
+    path: Path,
+    storage_dir: Path,
+    source_document_id: str,
+    ingestion_run_id: str | None = None,
+) -> list[PageArtifact]:
     for parser in default_parsers():
         if parser.can_parse(media_type, path):
-            return parser.parse(media_type, path, storage_dir, source_document_id)
+            return parser.parse(
+                media_type,
+                path,
+                storage_dir,
+                source_document_id,
+                ingestion_run_id,
+            )
     raise RuntimeError(f"No parser available for {media_type} at {path}")

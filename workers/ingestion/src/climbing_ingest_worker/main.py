@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from .candidates import extract_candidates
@@ -27,6 +29,14 @@ from .rendered_tables import extract_rendered_tables, should_extract_rendered_ta
 
 logger = logging.getLogger("climbing_ingest_worker")
 RENDERED_TABLE_PRESSURE_WAIT_SECONDS = 90.0
+
+
+def source_file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def budget_artifact_payload(decision: LlmBudgetDecision, *, reasons: tuple[str, ...]) -> dict[str, object]:
@@ -78,6 +88,10 @@ def process_job(db: Database, job: IngestionJob) -> None:
     source_path = Path(job.storage_path)
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
+    if job.source_sha256 and source_file_sha256(source_path) != job.source_sha256.casefold():
+        raise ValueError(
+            f"Immutable source evidence hash mismatch for source document {job.source_document_id}."
+        )
 
     config = get_config()
     runtime_settings = db.read_worker_runtime_settings()
@@ -98,7 +112,13 @@ def process_job(db: Database, job: IngestionJob) -> None:
         message="Document parsing started.",
         payload={"storagePath": job.storage_path},
     )
-    page_artifacts = parse_document(job.media_type, source_path, config.storage_dir, job.source_document_id)
+    page_artifacts = parse_document(
+        job.media_type,
+        source_path,
+        config.storage_dir,
+        job.source_document_id,
+        job.run_id,
+    )
     db.write_campaign_event(
         job=job,
         event_type="document_parse_completed",
@@ -202,6 +222,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
             text_content=artifact.text_content,
             artifact=artifact.artifact,
         )
+        artifact = replace(artifact, source_page_id=page_id)
         db.write_campaign_event(
             job=job,
             source_page_id=page_id,

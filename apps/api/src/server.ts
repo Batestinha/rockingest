@@ -14,6 +14,7 @@ import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 import { registerTailscaleRoutes } from "./routes/tailscale.js";
 import { advanceAutonomousCampaignsOnce, registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
+import { registerWebSourceRoutes } from "./routes/webSources.js";
 
 const app = Fastify({
   logger: true
@@ -41,6 +42,7 @@ await registerRuntimeSettingsRoutes(app);
 await registerLlmUsageRoutes(app);
 await registerTailscaleRoutes(app);
 await registerTrainingCampaignRoutes(app);
+await registerWebSourceRoutes(app);
 
 function envBoolean(value: string | undefined): boolean {
   return ["1", "true", "yes", "on"].includes(String(value ?? "").toLowerCase());

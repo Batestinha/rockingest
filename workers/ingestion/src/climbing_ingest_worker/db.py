@@ -10,6 +10,24 @@ if TYPE_CHECKING:
     import psycopg
 
 
+WEB_SNAPSHOT_PAGE_LOOKUP_SQL = """
+    SELECT wsp.id
+    FROM web_snapshot_pages wsp
+    JOIN web_snapshots ws ON ws.id = wsp.web_snapshot_id
+    WHERE ws.source_document_id = %s
+      AND (
+        (%s::text IS NOT NULL AND wsp.page_key = %s)
+        OR wsp.page_number = %s
+        OR (%s::text IS NOT NULL AND wsp.source_url = %s)
+      )
+    ORDER BY
+      CASE WHEN %s::text IS NOT NULL AND wsp.page_key = %s THEN 0 ELSE 1 END,
+      CASE WHEN wsp.page_number = %s THEN 0 ELSE 1 END,
+      wsp.created_at ASC
+    LIMIT 1
+"""
+
+
 @dataclass(frozen=True)
 class IngestionJob:
     run_id: str
@@ -17,6 +35,7 @@ class IngestionJob:
     storage_path: str
     media_type: str
     original_filename: str
+    source_sha256: str | None = None
 
 
 def _safe_int(value: Any) -> int | None:
@@ -89,7 +108,8 @@ class Database:
                       d.id AS source_document_id,
                       d.storage_path,
                       d.media_type,
-                      d.original_filename
+                      d.original_filename,
+                      d.sha256 AS source_sha256
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
                     WHERE r.status = 'queued'
@@ -125,6 +145,7 @@ class Database:
                     storage_path=str(row["storage_path"]),
                     media_type=str(row["media_type"]),
                     original_filename=str(row["original_filename"]),
+                    source_sha256=str(row["source_sha256"]),
                 )
 
     def requeue_interrupted_jobs(self) -> list[IngestionJob]:
@@ -137,7 +158,8 @@ class Database:
                       d.id AS source_document_id,
                       d.storage_path,
                       d.media_type,
-                      d.original_filename
+                      d.original_filename,
+                      d.sha256 AS source_sha256
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
                     WHERE r.status = 'processing'
@@ -153,6 +175,7 @@ class Database:
                         storage_path=str(row["storage_path"]),
                         media_type=str(row["media_type"]),
                         original_filename=str(row["original_filename"]),
+                        source_sha256=str(row["source_sha256"]),
                     )
                     for row in rows
                 ]
@@ -192,10 +215,10 @@ class Database:
                 conn.execute(
                     """
                     DELETE FROM candidate_entities
-                    WHERE source_document_id = %s
+                    WHERE ingestion_run_id = %s
                       AND review_state = 'pending'
                     """,
-                    [job.source_document_id],
+                    [job.run_id],
                 )
 
     def read_worker_runtime_settings(self) -> WorkerRuntimeSettings:
@@ -333,20 +356,56 @@ class Database:
 
         with self.connect() as conn:
             with conn.transaction():
+                source = artifact.get("source") if isinstance(artifact.get("source"), dict) else {}
+                source_url = (
+                    _safe_string(source.get("sourceUrl"))
+                    or _safe_string(source.get("finalUrl"))
+                    or _safe_string(source.get("normalizedUrl"))
+                    or _safe_string(source.get("canonicalUrl"))
+                )
+                source_title = _safe_string(source.get("sourceTitle")) or _safe_string(source.get("title"))
+                web_snapshot_page_id = _safe_string(source.get("webSnapshotPageId"))
+                if web_snapshot_page_id is None and source.get("kind") == "web_snapshot":
+                    page_key = _safe_string(source.get("pageKey"))
+                    snapshot_page = conn.execute(
+                        WEB_SNAPSHOT_PAGE_LOOKUP_SQL,
+                        [
+                            job.source_document_id,
+                            page_key,
+                            page_key,
+                            page_number,
+                            source_url,
+                            source_url,
+                            page_key,
+                            page_key,
+                            page_number,
+                        ],
+                    ).fetchone()
+                    if snapshot_page is not None:
+                        web_snapshot_page_id = str(snapshot_page["id"])
+
                 page = conn.execute(
                     """
                     INSERT INTO source_pages (
+                      ingestion_run_id,
                       source_document_id,
+                      web_snapshot_page_id,
                       page_number,
+                      source_url,
+                      source_title,
                       width,
                       height,
                       image_storage_path,
                       text_content,
                       artifact
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (source_document_id, page_number) DO UPDATE
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (ingestion_run_id, page_number) DO UPDATE
                     SET
+                      source_document_id = EXCLUDED.source_document_id,
+                      web_snapshot_page_id = EXCLUDED.web_snapshot_page_id,
+                      source_url = EXCLUDED.source_url,
+                      source_title = EXCLUDED.source_title,
                       width = EXCLUDED.width,
                       height = EXCLUDED.height,
                       image_storage_path = EXCLUDED.image_storage_path,
@@ -355,8 +414,12 @@ class Database:
                     RETURNING id
                     """,
                     [
+                        job.run_id,
                         job.source_document_id,
+                        web_snapshot_page_id,
                         page_number,
+                        source_url,
+                        source_title,
                         width,
                         height,
                         image_storage_path,
@@ -367,38 +430,74 @@ class Database:
 
                 assert page is not None
                 page_id = str(page["id"])
-                conn.execute(
+                page_layout_rows = conn.execute(
                     """
-                    INSERT INTO extraction_artifacts (
-                      ingestion_run_id,
-                      source_page_id,
-                      artifact_type,
-                      extractor_name,
-                      extractor_version,
-                      payload,
-                      confidence
-                    )
-                    VALUES (%s, %s, 'page_layout', %s, '0.1.0', %s, %s)
+                    SELECT id
+                    FROM extraction_artifacts
+                    WHERE ingestion_run_id = %s
+                      AND source_page_id = %s
+                      AND artifact_type = 'page_layout'
+                    ORDER BY created_at ASC, id ASC
+                    FOR UPDATE
                     """,
-                    [
-                        job.run_id,
-                        page_id,
-                        str(artifact.get("parser", "unknown-parser")),
-                        Jsonb(artifact),
-                        artifact.get("confidence"),
-                    ],
-                )
-
-                tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
-                if tables:
+                    [job.run_id, page_id],
+                ).fetchall()
+                if page_layout_rows:
+                    retained_page_layout_id = page_layout_rows[0]["id"]
                     conn.execute(
                         """
-                        DELETE FROM rendered_page_tables
-                        WHERE ingestion_run_id = %s
-                          AND source_page_id = %s
+                        UPDATE extraction_artifacts
+                        SET extractor_name = %s,
+                            extractor_version = '0.1.0',
+                            payload = %s,
+                            confidence = %s
+                        WHERE id = %s
                         """,
-                        [job.run_id, page_id],
+                        [
+                            str(artifact.get("parser", "unknown-parser")),
+                            Jsonb(artifact),
+                            artifact.get("confidence"),
+                            retained_page_layout_id,
+                        ],
                     )
+                    duplicate_page_layout_ids = [row["id"] for row in page_layout_rows[1:]]
+                    if duplicate_page_layout_ids:
+                        conn.execute(
+                            "DELETE FROM extraction_artifacts WHERE id = ANY(%s)",
+                            [duplicate_page_layout_ids],
+                        )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO extraction_artifacts (
+                          ingestion_run_id,
+                          source_page_id,
+                          artifact_type,
+                          extractor_name,
+                          extractor_version,
+                          payload,
+                          confidence
+                        )
+                        VALUES (%s, %s, 'page_layout', %s, '0.1.0', %s, %s)
+                        """,
+                        [
+                            job.run_id,
+                            page_id,
+                            str(artifact.get("parser", "unknown-parser")),
+                            Jsonb(artifact),
+                            artifact.get("confidence"),
+                        ],
+                    )
+
+                tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+                conn.execute(
+                    """
+                    DELETE FROM rendered_page_tables
+                    WHERE ingestion_run_id = %s
+                      AND source_page_id = %s
+                    """,
+                    [job.run_id, page_id],
+                )
                 for table_index, table_payload in enumerate(tables):
                     if not isinstance(table_payload, dict):
                         continue
@@ -760,6 +859,7 @@ class Database:
 
         with self.connect() as conn:
             with conn.transaction():
+                candidate_fingerprint = _safe_string(normalized_payload.get("candidateFingerprint"))
                 candidate = conn.execute(
                     """
                     INSERT INTO candidate_entities (
@@ -774,6 +874,7 @@ class Database:
                       confidence
                     )
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
                     RETURNING id
                     """,
                     [
@@ -788,7 +889,20 @@ class Database:
                         confidence,
                     ],
                 ).fetchone()
-                assert candidate is not None
+                if candidate is None and candidate_fingerprint is not None:
+                    candidate = conn.execute(
+                        """
+                        SELECT id
+                        FROM candidate_entities
+                        WHERE ingestion_run_id = %s
+                          AND normalized_payload->>'candidateFingerprint' = %s
+                        ORDER BY created_at ASC, id ASC
+                        LIMIT 1
+                        """,
+                        [job.run_id, candidate_fingerprint],
+                    ).fetchone()
+                if candidate is None:
+                    raise RuntimeError("Candidate insert was skipped without an existing fingerprint match.")
                 return str(candidate["id"])
 
     def complete_job(self, job: IngestionJob) -> None:

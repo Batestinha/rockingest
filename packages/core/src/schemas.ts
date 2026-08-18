@@ -11,6 +11,12 @@ export const SourceCitationSchema = z.object({
   sourceDocumentId: z.string().uuid().optional(),
   sourcePageId: z.string().uuid().optional(),
   pageNumber: z.number().int().positive().optional(),
+  sourceUrl: z.string().url().optional(),
+  capturedAt: z.string().datetime({ offset: true }).optional(),
+  snapshotSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  contentSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  semanticSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  sourceLocator: z.record(z.string(), z.unknown()).optional(),
   sourceText: z.string().optional(),
   boundingBox: BoundingBoxSchema.optional(),
   confidence: z.number().min(0).max(1).optional()

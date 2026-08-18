@@ -57,7 +57,19 @@ function routeCandidate() {
     entityType: "sport_route",
     name: {
       value: "Midnight Arete",
-      citation: { sourceDocumentId, sourcePageId, pageNumber: 1, sourceText, confidence: 0.9 }
+      citation: {
+        sourceDocumentId,
+        sourcePageId,
+        pageNumber: 1,
+        sourceUrl: "https://example.com/routes",
+        capturedAt: "2026-08-10T09:30:00Z",
+        snapshotSha256: "a".repeat(64),
+        contentSha256: "b".repeat(64),
+        semanticSha256: "c".repeat(64),
+        sourceLocator: { kind: "html_table_cell", rowIndex: 1, column: "name" },
+        sourceText,
+        confidence: 0.9
+      }
     },
     grade: {
       raw: "6B+",
@@ -106,6 +118,13 @@ describe("candidate promotion", () => {
     assert.ok(citationInserts.some((call) => call.values[5] === "grade"));
     assert.ok(citationInserts.every((call) => call.values[0] === "routes"));
     assert.ok(citationInserts.every((call) => call.values[1] === "44444444-4444-4444-4444-444444444444"));
+    const nameCitation = citationInserts.find((call) => call.values[5] === "name");
+    assert.ok(nameCitation);
+    assert.equal(nameCitation.values[9], "https://example.com/routes");
+    assert.equal(nameCitation.values[11], "a".repeat(64));
+    assert.equal(nameCitation.values[12], "b".repeat(64));
+    assert.equal(nameCitation.values[13], "c".repeat(64));
+    assert.deepEqual(nameCitation.values[14], { kind: "html_table_cell", rowIndex: 1, column: "name" });
   });
 
   it("reuses an existing review promotion without inserting duplicates", async () => {

@@ -225,6 +225,8 @@ def _compact_table_rows(rows: Any) -> list[dict[str, Any]]:
             {
                 "rowIndex": row.get("rowIndex"),
                 "text": _truncate_text(text, MAX_RUNTIME_REVIEW_ROW_TEXT_CHARS),
+                "boundingBox": row.get("boundingBox") if isinstance(row.get("boundingBox"), dict) else None,
+                "domPath": row.get("domPath") if isinstance(row.get("domPath"), str) else None,
             }
         )
     return compacted
@@ -238,6 +240,59 @@ def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
     for key in ("confidence", "mode", "parser", "mediaType", "warnings"):
         if key in artifact:
             compacted[key] = artifact[key]
+
+    source = artifact.get("source")
+    if isinstance(source, dict):
+        compacted["source"] = {
+            key: source.get(key)
+            for key in (
+                "kind",
+                "pageKey",
+                "rootSourceUrl",
+                "sourceUrl",
+                "requestedUrl",
+                "normalizedUrl",
+                "finalUrl",
+                "canonicalUrl",
+                "sourceTitle",
+                "capturedAt",
+                "snapshotSha256",
+                "contentSha256",
+                "semanticSha256",
+                "rawHtmlSha256",
+                "normalizedHtmlSha256",
+                "locale",
+                "statusCode",
+                "contentType",
+                "captureRenderer",
+            )
+            if source.get(key) is not None
+        }
+
+    web_snapshot = artifact.get("webSnapshot")
+    if isinstance(web_snapshot, dict):
+        compacted["webSnapshot"] = {
+            key: web_snapshot.get(key)
+            for key in (
+                "schemaVersion",
+                "snapshotSha256",
+                "pageKey",
+                "pageIndex",
+                "pageCount",
+                "discoveryArtifactCount",
+                "contentSegments",
+                "hreflang",
+                "nextLinks",
+            )
+            if web_snapshot.get(key) is not None
+        }
+        capture = web_snapshot.get("capture")
+        if isinstance(capture, dict):
+            compacted["webSnapshot"]["capture"] = {
+                key: capture.get(key)
+                for key in ("renderer", "discoveryMode", "followNext", "captureAssets")
+                if capture.get(key) is not None
+            }
 
     rendered = artifact.get("renderedTableExtraction")
     if isinstance(rendered, dict):
@@ -258,10 +313,15 @@ def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
     if isinstance(tables, list):
         compacted["tables"] = [
             {
+                "kind": table.get("kind"),
+                "tableKey": table.get("tableKey") or table.get("renderedTableKey"),
                 "renderedTableKey": table.get("renderedTableKey"),
                 "orientationDegrees": table.get("orientationDegrees"),
                 "tableIndex": table.get("tableIndex"),
                 "title": table.get("title"),
+                "headers": table.get("headers") if isinstance(table.get("headers"), list) else [],
+                "domPath": table.get("domPath") if isinstance(table.get("domPath"), str) else None,
+                "boundingBox": table.get("boundingBox") if isinstance(table.get("boundingBox"), dict) else None,
                 "warnings": table.get("warnings") if isinstance(table.get("warnings"), list) else [],
                 "rows": _compact_table_rows(table.get("rows")),
             }
@@ -623,6 +683,114 @@ def collect_citations(value: Any, citations: list[dict[str, Any]] | None = None)
     return citations
 
 
+def _normalized_locator_text(value: Any) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
+def _web_source_locator(page: PageArtifact, source_text: Any) -> dict[str, Any] | None:
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    source = artifact.get("source") if isinstance(artifact.get("source"), dict) else {}
+    if source.get("kind") != "web_snapshot":
+        return None
+
+    normalized_source_text = _normalized_locator_text(source_text)
+    if normalized_source_text:
+        text_blocks = artifact.get("textBlocks") if isinstance(artifact.get("textBlocks"), list) else []
+        for block in text_blocks:
+            if not isinstance(block, dict):
+                continue
+            normalized_block_text = _normalized_locator_text(block.get("text"))
+            if not normalized_block_text or (
+                normalized_source_text not in normalized_block_text
+                and normalized_block_text not in normalized_source_text
+            ):
+                continue
+            locator = {
+                key: block[key]
+                for key in ("kind", "blockKey", "domPath", "cssSelector", "xpath", "role", "elementId")
+                if block.get(key) is not None
+            }
+            if locator:
+                return locator
+
+        tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
+        for table in tables:
+            if not isinstance(table, dict):
+                continue
+            rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+            for row_index, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    continue
+                normalized_row_text = _normalized_locator_text(row.get("text"))
+                if not normalized_row_text or (
+                    normalized_source_text not in normalized_row_text
+                    and normalized_row_text not in normalized_source_text
+                ):
+                    continue
+                return {
+                    key: value
+                    for key, value in {
+                        "kind": table.get("kind") or "html_table",
+                        "tableKey": table.get("tableKey") or table.get("renderedTableKey"),
+                        "rowIndex": row.get("rowIndex", row_index),
+                        "domPath": row.get("domPath") or table.get("domPath"),
+                        "cssSelector": row.get("cssSelector") or table.get("cssSelector"),
+                        "xpath": row.get("xpath") or table.get("xpath"),
+                    }.items()
+                    if value is not None
+                }
+
+        page_text = page.text_content or ""
+        character_start = page_text.casefold().find(str(source_text or "").casefold())
+        if character_start >= 0:
+            return {
+                "kind": "web_page_text",
+                "pageKey": source.get("pageKey"),
+                "characterStart": character_start,
+                "characterEnd": character_start + len(str(source_text or "")),
+            }
+
+    source_url = source.get("sourceUrl") or source.get("finalUrl") or source.get("normalizedUrl") or source.get("canonicalUrl")
+    locator = {
+        "kind": "web_page",
+        "pageKey": source.get("pageKey"),
+        "sourceUrl": source_url,
+    }
+    return {key: value for key, value in locator.items() if value is not None}
+
+
+def _enrich_page_citation(
+    citation: dict[str, Any],
+    *,
+    job: IngestionJob,
+    page_id: str,
+    page: PageArtifact,
+) -> dict[str, Any]:
+    enriched = dict(citation)
+    enriched.setdefault("sourceDocumentId", job.source_document_id)
+    enriched.setdefault("sourcePageId", page_id)
+    enriched.setdefault("pageNumber", page.page_number)
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    source = artifact.get("source") if isinstance(artifact.get("source"), dict) else {}
+    source_url = source.get("sourceUrl") or source.get("finalUrl") or source.get("normalizedUrl") or source.get("canonicalUrl")
+    if isinstance(source_url, str) and source_url.strip():
+        enriched.setdefault("sourceUrl", source_url)
+    for source_key, citation_key in (
+        ("capturedAt", "capturedAt"),
+        ("snapshotSha256", "snapshotSha256"),
+        ("contentSha256", "contentSha256"),
+        ("semanticSha256", "semanticSha256"),
+    ):
+        value = source.get(source_key)
+        if isinstance(value, str) and value.strip():
+            enriched.setdefault(citation_key, value)
+    if not isinstance(enriched.get("sourceLocator"), dict):
+        locator = _web_source_locator(page, enriched.get("sourceText"))
+        if locator:
+            enriched["sourceLocator"] = locator
+    return enriched
+
+
 def with_deterministic_provenance(candidate: dict[str, Any], page: PageArtifact) -> dict[str, Any]:
     payload = candidate.get("raw_payload") if isinstance(candidate.get("raw_payload"), dict) else {}
     entity_type = str(candidate.get("entity_type") or payload.get("entityType") or "unknown")
@@ -671,6 +839,11 @@ def llm_candidate_to_row(
                 "confidence": result.get("confidence"),
             }
         ]
+    citations = [
+        _enrich_page_citation(citation, job=job, page_id=page_id, page=page)
+        for citation in citations
+        if isinstance(citation, dict)
+    ]
 
     fingerprint = candidate_fingerprint(
         entity_type=entity_type,

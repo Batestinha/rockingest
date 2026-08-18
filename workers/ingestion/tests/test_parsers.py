@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from climbing_ingest_worker.parsers import DoclingParser, parse_document
+from climbing_ingest_worker.parsers import (
+    WEB_SNAPSHOT_MEDIA_TYPE,
+    DoclingParser,
+    WebSnapshotParser,
+    parse_document,
+    web_snapshot_evidence_sha256,
+)
 
 
 class FakeImage:
@@ -128,6 +138,306 @@ class DoclingParserTest(unittest.TestCase):
 
         self.assertEqual(pages[0].artifact["parser"], "docling")
         self.assertEqual(pages[0].text_content, "1 Midnight Arete 6b+")
+
+
+class WebSnapshotParserTest(unittest.TestCase):
+    tiny_png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+
+    def _write_snapshot(
+        self,
+        root: Path,
+        *,
+        normalized_text: str = "1 | Força na Verga | Hard-grito | 6c | Traditional",
+        normalized_html_override: bytes | None = None,
+        text_blocks_override: list[dict[str, object]] | None = None,
+        raw_hash_override: str | None = None,
+        capture_renderer: str = "http-ssr",
+    ) -> Path:
+        raw_html = b"<html><body><table><tr><td>Hard-grito</td></tr></table></body></html>"
+        normalized_html = normalized_html_override or b"<main><table><tr><td>Hard-grito</td></tr></table></main>"
+        robots_txt = b"User-agent: *\nAllow: /\n"
+        relevant_image = b"captured-image-evidence"
+
+        def reference(value: bytes, *, hash_override: str | None = None) -> dict[str, object]:
+            sha256 = hash_override or hashlib.sha256(value).hexdigest()
+            return {
+                "storagePath": f"blobs/sha256/{sha256[:2]}/{sha256}",
+                "sha256": sha256,
+                "sizeBytes": len(value),
+            }
+
+        raw_reference = reference(raw_html, hash_override=raw_hash_override)
+        normalized_reference = reference(normalized_html)
+        screenshot_reference = reference(self.tiny_png)
+        discovery_reference = reference(robots_txt)
+        relevant_image_reference = reference(relevant_image)
+        page = {
+            "pageNumber": 1,
+            "pageKey": "sector-espinhaco-page-1",
+            "url": "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1",
+            "normalizedUrl": "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1",
+            "finalUrl": "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1",
+            "canonicalUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceTitle": "Espinhaço routes",
+            "statusCode": 200,
+            "contentType": "text/html; charset=utf-8",
+            "capturedAt": "2026-08-10T10:16:00Z",
+            "rawHtml": raw_reference,
+            "normalizedHtml": normalized_reference,
+            "normalizedText": normalized_text,
+            "semanticSha256": "c" * 64,
+            "textBlocks": text_blocks_override if text_blocks_override is not None else [
+                {
+                    "kind": "html_text",
+                    "text": normalized_text,
+                    "domPath": "main > table > tbody > tr:nth-child(1)",
+                    "boundingBox": {"x": 0.1, "y": 0.2, "width": 0.8, "height": 0.1},
+                }
+            ],
+            "tables": [
+                {
+                    "kind": "html_table",
+                    "tableIndex": 0,
+                    "domPath": "main > table",
+                    "headers": ["#", "Sub Sector", "Route Name", "Grade", "Style"],
+                    "rows": [
+                        {
+                            "rowIndex": 0,
+                            "domPath": "main > table > tbody > tr:nth-child(1)",
+                            "cells": [
+                                {"columnIndex": 0, "text": "1"},
+                                {"columnIndex": 1, "text": "Força na Verga"},
+                                {"columnIndex": 2, "text": "Hard-grito"},
+                                {"columnIndex": 3, "text": "6c"},
+                                {"columnIndex": 4, "text": "Traditional"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "links": {
+                "next": ["https://www.cabodaroca.pt/sectores/espinhaco?table_page=2"],
+                "assets": [
+                    {
+                        "kind": "image",
+                        "url": "https://www.cabodaroca.pt/assets/espinhaco.jpg",
+                        "alt": "Espinhaço topo",
+                    }
+                ],
+            },
+            "relevantAssets": [
+                {
+                    **relevant_image_reference,
+                    "kind": "image",
+                    "url": "https://www.cabodaroca.pt/assets/espinhaco.jpg",
+                    "finalUrl": "https://www.cabodaroca.pt/assets/espinhaco.jpg",
+                    "mediaType": "image/jpeg",
+                }
+            ],
+            "screenshot": {**screenshot_reference, "width": 1, "height": 1},
+            "warnings": [],
+        }
+        manifest = {
+            "schemaVersion": "web-capture-v1",
+            "sourceUrl": "https://www.cabodaroca.pt/",
+            "canonicalUrl": "https://www.cabodaroca.pt/",
+            "retrievedAt": "2026-08-10T10:15:00Z",
+            "capture": {"renderer": capture_renderer},
+            "discoveryArtifacts": [
+                {
+                    **discovery_reference,
+                    "kind": "robots",
+                    "url": "https://www.cabodaroca.pt/robots.txt",
+                    "statusCode": 200,
+                    "mediaType": "text/plain",
+                }
+            ],
+            "pages": [page],
+        }
+        manifest["snapshotSha256"] = web_snapshot_evidence_sha256(manifest)
+        archive_path = root / "cabodaroca.web-snapshot.zip"
+        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+            archive.writestr(str(raw_reference["storagePath"]), raw_html)
+            archive.writestr(str(normalized_reference["storagePath"]), normalized_html)
+            archive.writestr(str(screenshot_reference["storagePath"]), self.tiny_png)
+            archive.writestr(str(discovery_reference["storagePath"]), robots_txt)
+            archive.writestr(str(relevant_image_reference["storagePath"]), relevant_image)
+        return archive_path
+
+    def test_parse_verifies_snapshot_and_normalizes_browser_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root)
+            pages = parse_document(
+                WEB_SNAPSHOT_MEDIA_TYPE,
+                source,
+                root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )
+
+            self.assertEqual(len(pages), 1)
+            page = pages[0]
+            self.assertEqual(page.artifact["parser"], "web-snapshot")
+            self.assertEqual(page.artifact["mode"], "http_ssr_dom")
+            self.assertEqual(page.artifact["source"]["captureRenderer"], "http-ssr")
+            self.assertEqual(page.artifact["source"]["sourceTitle"], "Espinhaço routes")
+            self.assertEqual(
+                page.artifact["source"]["sourceUrl"],
+                "https://www.cabodaroca.pt/sectores/espinhaco?table_page=1",
+            )
+            self.assertEqual(
+                page.artifact["source"]["canonicalUrl"],
+                "https://www.cabodaroca.pt/sectores/espinhaco",
+            )
+            self.assertEqual(page.artifact["source"]["capturedAt"], "2026-08-10T10:16:00Z")
+            self.assertEqual(page.artifact["source"]["contentSha256"], page.artifact["source"]["rawHtmlSha256"])
+            self.assertEqual(page.artifact["source"]["semanticSha256"], "c" * 64)
+            self.assertEqual(page.artifact["textBlocks"][0]["domPath"], "main > table > tbody > tr:nth-child(1)")
+            self.assertEqual(page.artifact["tables"][0]["kind"], "html_table")
+            self.assertEqual(page.artifact["tables"][0]["headers"][2], "Route Name")
+            self.assertEqual(page.artifact["webSnapshot"]["nextLinks"], ["https://www.cabodaroca.pt/sectores/espinhaco?table_page=2"])
+            self.assertEqual(page.artifact["webSnapshot"]["discoveryArtifactCount"], 1)
+            self.assertEqual(page.artifact["imageRegions"][0]["archiveStoragePath"], page.artifact["webSnapshot"]["relevantAssets"][0]["storagePath"])
+            self.assertIn("11111111-1111-1111-1111-111111111111", page.image_storage_path or "")
+            self.assertEqual(Path(page.image_storage_path or "").read_bytes(), self.tiny_png)
+
+    def test_parse_supplements_leaf_div_sections_from_immutable_normalized_html(self) -> None:
+        approach = "Dirigir até Forte do Guincho e estacionar. Em seguida, seguir o trilho bem marcado."
+        comments = (
+            "Restrições Sem restrições. Outros comentários A rocha é muito quebradiça e a proteção "
+            "é escassa e espaçada."
+        )
+        normalized_html = (
+            "<main><section><h1>Guincho</h1></section><section>"
+            f"<h2>COMO CHEGAR</h2><div><div>{approach}</div></div>"
+            f"<h2>COMENTÁRIOS</h2><div><div>{comments}</div></div>"
+            "<table><tbody><tr><td><div>Hard-grito</div></td></tr></tbody></table>"
+            "</section></main>"
+        ).encode("utf-8")
+        captured_blocks = [
+            {"kind": "html_text", "tag": "h1", "text": "Guincho", "domPath": "body > main > h1"},
+            {
+                "kind": "html_text",
+                "tag": "h2",
+                "text": "COMO CHEGAR",
+                "domPath": "body > main > section:nth-of-type(2) > h2:nth-of-type(1)",
+            },
+            {
+                "kind": "html_text",
+                "tag": "h2",
+                "text": "COMENTÁRIOS",
+                "domPath": "body > main > section:nth-of-type(2) > h2:nth-of-type(2)",
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(
+                root,
+                normalized_text=f"Guincho COMO CHEGAR {approach} COMENTÁRIOS {comments} Hard-grito",
+                normalized_html_override=normalized_html,
+                text_blocks_override=captured_blocks,
+            )
+            page = parse_document(
+                WEB_SNAPSHOT_MEDIA_TYPE,
+                source,
+                root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )[0]
+
+        self.assertEqual(
+            page.text_content,
+            "\n".join(["Guincho", "COMO CHEGAR", approach, "COMENTÁRIOS", comments]),
+        )
+        self.assertEqual(page.artifact["webSnapshot"]["textContentSource"], "normalized_html_blocks")
+        by_text = {block["text"]: block for block in page.artifact["textBlocks"]}
+        approach_block = by_text[approach]
+        self.assertEqual(approach_block["kind"], "normalized_html_text")
+        self.assertNotIn("domPath", approach_block)
+        self.assertEqual(
+            approach_block["normalizedHtmlDomPath"],
+            "main:nth-of-type(1) > section:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1)",
+        )
+        self.assertEqual(approach_block["normalizedHtmlSha256"], hashlib.sha256(normalized_html).hexdigest())
+        self.assertIn("blobs/sha256/", approach_block["normalizedHtmlStoragePath"])
+        self.assertNotIn("Hard-grito", by_text)
+        sections = {section["heading"]: section for section in page.artifact["sections"]}
+        self.assertEqual(sections["COMO CHEGAR"]["bodyText"], approach)
+        self.assertEqual(sections["COMENTÁRIOS"]["bodyText"], comments)
+
+    def test_evidence_digest_matches_capture_contract(self) -> None:
+        manifest = {
+            "sourceUrl": "https://www.cabodaroca.pt/start",
+            "canonicalUrl": "https://www.cabodaroca.pt/canonical-root",
+            "pages": [
+                {
+                    "normalizedUrl": "https://www.cabodaroca.pt/sector?page=2",
+                    "canonicalUrl": "https://www.cabodaroca.pt/sector",
+                    "rawHtml": {"sha256": "a" * 64},
+                    "normalizedHtml": {"sha256": "b" * 64},
+                }
+            ],
+        }
+        expected_payload = {
+            "schemaVersion": "web-capture-evidence-v1",
+            "sourceUrl": "https://www.cabodaroca.pt/start",
+            "pages": [
+                {
+                    "url": "https://www.cabodaroca.pt/sector?page=2",
+                    "rawHtmlSha256": "a" * 64,
+                    "normalizedHtmlSha256": "b" * 64,
+                }
+            ],
+        }
+        expected = hashlib.sha256(
+            json.dumps(expected_payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        self.assertEqual(web_snapshot_evidence_sha256(manifest), expected)
+
+    def test_parse_rejects_content_hash_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root, raw_hash_override="0" * 64)
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                WebSnapshotParser().parse(
+                    WEB_SNAPSHOT_MEDIA_TYPE,
+                    source,
+                    root / "storage",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+
+    def test_parse_rejects_unsupported_capture_renderer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root, capture_renderer="headless-browser")
+            with self.assertRaisesRegex(ValueError, "Unsupported web snapshot capture renderer"):
+                WebSnapshotParser().parse(
+                    WEB_SNAPSHOT_MEDIA_TYPE,
+                    source,
+                    root / "storage",
+                    "22222222-2222-2222-2222-222222222222",
+                )
+
+    def test_long_text_has_deterministic_review_segments(self) -> None:
+        long_text = "A" * 120_000
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root, normalized_text=long_text)
+            page = WebSnapshotParser().parse(
+                WEB_SNAPSHOT_MEDIA_TYPE,
+                source,
+                root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+            )[0]
+
+        segments = page.artifact["webSnapshot"]["contentSegments"]
+        self.assertEqual([(item["startCharacter"], item["endCharacter"]) for item in segments], [(0, 50000), (50000, 100000), (100000, 120000)])
 
 
 if __name__ == "__main__":

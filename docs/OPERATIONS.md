@@ -5,14 +5,29 @@
 Run the app from the repository root:
 
 ```bash
+./ops/web_capture/prepare-storage.sh
 docker compose up -d --build
 ```
+
+The storage preparation is non-destructive: it creates or validates only
+`storage/web-capture` and never changes permissions on the wider `storage/`
+tree. The capture container starts with only `SETUID`/`SETGID`, adopts that
+directory's numeric owner, clears supplementary groups, and then runs the
+worker with no effective capabilities. Files use ordinary shared-readable
+0644/0755 modes so the ingestion worker can consume immutable snapshots.
+
+If an older installation has a root-owned `storage/web-capture`, stop the
+capture worker, back up storage, and assign only that subtree to the intended
+non-root host account. Do not recursively chmod the shared storage root or
+delete existing capture evidence. Re-run `prepare-storage.sh` before starting
+the service.
 
 Expected services:
 
 - `db`: Postgres/PostGIS, healthy before the API starts.
 - `api`: Fastify API on port `4100`.
 - `worker`: ingestion worker.
+- `web_capture`: monitored website discovery and immutable snapshot worker.
 - `console`: Caddy proxy on `${WEB_PORT:-5174}` with an API proxy and placeholder root response.
 - `tailscale`: private console access sidecar.
 
@@ -33,11 +48,33 @@ Use service-scoped logs first:
 ```bash
 docker compose logs --tail 120 api
 docker compose logs --tail 120 worker
+docker compose logs --tail 120 web_capture
 docker compose logs --tail 120 console
 docker compose logs --tail 120 tailscale
 ```
 
 Safe-mode pauses are logged by the API scheduler and worker. A pause is expected when `automation.safeModeEnabled=true` or host pressure exceeds the configured thresholds.
+
+## Monitored Website Sources
+
+Website checks are queued through `/api/web-sources/:id/checks` or by the source's `checkIntervalMinutes`. Pausing a source prevents new scheduled checks; archiving it also cancels queued checks. Neither action deletes completed snapshots or review evidence.
+
+Processing checks hold a renewable lease. If the capture process or host stops unexpectedly, an expired lease is reclaimed up to `WEB_CAPTURE_MAX_CHECK_ATTEMPTS`; stale work therefore cannot permanently block monitoring. Successful unchanged checks retain a manifest-backed observation but do not duplicate a ZIP or queue another ingestion run.
+
+Inspect a source and its most recent capture state:
+
+```bash
+curl -fsS http://localhost:4100/api/web-sources/<source-id>
+curl -fsS http://localhost:4100/api/web-sources/<source-id>/checks
+curl -fsS 'http://localhost:4100/api/web-sources/<source-id>/changes?reviewStatus=pending'
+docker compose logs --tail 120 web_capture
+```
+
+Crawler scope is fail-closed. Page traversal is limited to the start host and explicit `allowedHosts`; cross-origin images or documents require separate `allowedAssetHosts`. All hosts must resolve only to public addresses, redirects are revalidated, nonstandard ports and URL credentials are rejected, response/page/asset byte limits are enforced, and each origin's `robots.txt` is consulted. Do not broaden an allowlist merely to make a failing crawl pass; verify the site owns or intentionally references the host first.
+
+`sourceRights` defaults to `unknown` and must be reviewed according to local use and source terms. Captures currently use server-rendered HTML only and do not execute JavaScript.
+
+Meaningful page or asset changes create a new immutable source document and ingestion run. Review the resulting web change records and ordinary candidates independently. Approval of a web change records an operator decision only; it never promotes or edits canonical climbing data.
 
 ## Automation Safe Mode
 
@@ -72,7 +109,7 @@ The app blocks manual status changes while a gap is in `patching` or `pr_opened`
 
 ## Backup and Restore
 
-Back up both Postgres and local object storage. The database contains review decisions, runtime settings, campaign state, candidates, and canonical records. `storage/` contains source documents, rendered pages, artifacts, and local review exports.
+Back up both Postgres and local object storage. The database contains review decisions, runtime settings, campaign state, monitored-source/check/snapshot history, candidates, and canonical records. `storage/` contains source documents, web capture evidence, rendered pages, artifacts, and local review exports.
 
 Database backup:
 
@@ -109,6 +146,7 @@ tar -xzf backups/climbing-guide-storage.tgz
 - `/health` returns `{"ok":true}`.
 - The console placeholder loads on `${WEB_PORT:-5174}` and `/api/*` proxies correctly.
 - Upload, ingest, review, and promote API paths work manually.
+- A fixture or approved monitored website can complete an initial check, create a frozen snapshot, queue ingestion, and record an unchanged follow-up without another ingestion run.
 - The original PDF convergence campaign is `passed`.
 - No `eligible` high-severity parser gaps remain without an explicit `patching`, `merged`, `rejected`, or `superseded` decision.
 - Secrets live in runtime settings or local env files, not in git.

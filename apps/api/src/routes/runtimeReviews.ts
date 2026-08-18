@@ -408,6 +408,7 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
       const suggestedValue = nonEmptyRecord(row.suggestedValue);
       if (suggestedValue) {
         const payload = CandidatePayloadSchema.parse(suggestedValue);
+        const fingerprint = candidateFingerprint(payload, row.pageNumber as number | undefined);
         const citations = collectCitations(payload);
         const findingCitation = nonEmptyRecord(row.citation);
         if (findingCitation) {
@@ -436,6 +437,7 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
               confidence
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL)
+            ON CONFLICT DO NOTHING
             RETURNING id
           `,
           [
@@ -452,12 +454,28 @@ export async function registerRuntimeReviewRoutes(app: FastifyInstance): Promise
               provider: row.provider,
               model: row.model,
               promptVersion: row.promptVersion,
-              candidateFingerprint: candidateFingerprint(payload, row.pageNumber as number | undefined)
+              candidateFingerprint: fingerprint
             },
             citations
           ]
         );
-        createdCandidateId = inserted.rows[0]?.id as string;
+        const existingCandidate = inserted.rows[0] ?? (
+          await client.query(
+            `
+              SELECT id
+              FROM candidate_entities
+              WHERE ingestion_run_id = $1
+                AND normalized_payload->>'candidateFingerprint' = $2
+              ORDER BY created_at ASC, id ASC
+              LIMIT 1
+            `,
+            [row.ingestionRunId, fingerprint]
+          )
+        ).rows[0];
+        if (!existingCandidate) {
+          throw new Error("Candidate insert was skipped without an existing fingerprint match.");
+        }
+        createdCandidateId = existingCandidate.id as string;
       }
 
       await client.query(

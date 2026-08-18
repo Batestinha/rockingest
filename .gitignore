@@ -14,6 +14,8 @@ __pycache__/
 storage/originals/*
 storage/pages/*
 storage/artifacts/*
+storage/web-capture/*
 !storage/originals/.gitkeep
 !storage/pages/.gitkeep
 !storage/artifacts/.gitkeep
+!storage/web-capture/.gitkeep

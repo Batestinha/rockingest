@@ -892,9 +892,15 @@ async function writeSourceCitations(client: QueryClient, candidate: CandidateFor
           field_name,
           source_text,
           bounding_box,
-          confidence
+          confidence,
+          source_url,
+          captured_at,
+          snapshot_sha256,
+          content_sha256,
+          semantic_sha256,
+          source_locator
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
       `,
       [
         result.canonicalTable,
@@ -905,7 +911,13 @@ async function writeSourceCitations(client: QueryClient, candidate: CandidateFor
         item.fieldName ?? null,
         item.citation.sourceText ?? null,
         item.citation.boundingBox ?? null,
-        item.citation.confidence ?? null
+        item.citation.confidence ?? null,
+        item.citation.sourceUrl ?? null,
+        item.citation.capturedAt ?? null,
+        item.citation.snapshotSha256 ?? null,
+        item.citation.contentSha256 ?? null,
+        item.citation.semanticSha256 ?? null,
+        item.citation.sourceLocator ?? null
       ]
     );
   }

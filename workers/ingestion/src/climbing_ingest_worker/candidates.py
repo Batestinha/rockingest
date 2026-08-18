@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from .db import IngestionJob
@@ -14,12 +15,16 @@ LENGTH_RE = r"(?P<length>\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)\b"
 
 
 def citation(job: IngestionJob, page: PageArtifact, source_text: str, confidence: float) -> dict[str, Any]:
-    return {
+    value: dict[str, Any] = {
         "sourceDocumentId": job.source_document_id,
         "pageNumber": page.page_number,
         "sourceText": source_text,
         "confidence": confidence,
     }
+    if page.source_page_id:
+        value["sourcePageId"] = page.source_page_id
+    _apply_citation_visual_provenance(page, value, source_text)
+    return value
 
 
 def _normalize_note_display_name(value: str) -> str:
@@ -37,6 +42,7 @@ def _matching_text_block_provenance(page: PageArtifact, source_text: str) -> dic
     if not normalized_source:
         return None
 
+    best_match: tuple[tuple[int, int, int], dict[str, Any], str] | None = None
     for block in text_blocks:
         if not isinstance(block, dict):
             continue
@@ -44,24 +50,51 @@ def _matching_text_block_provenance(page: PageArtifact, source_text: str) -> dic
         normalized_block = _normalize_provenance_match_text(block_text)
         if not normalized_block:
             continue
-        if normalized_block != normalized_source and normalized_source not in normalized_block and normalized_block not in normalized_source:
+        if normalized_block == normalized_source:
+            score = (3, 0, len(normalized_block))
+        elif normalized_source in normalized_block:
+            score = (2, -abs(len(normalized_block) - len(normalized_source)), len(normalized_block))
+        elif normalized_block in normalized_source:
+            score = (1, len(normalized_block), -abs(len(normalized_block) - len(normalized_source)))
+        else:
             continue
+        if best_match is None or score > best_match[0]:
+            best_match = (score, block, block_text)
 
-        provenance: dict[str, Any] = {}
-        for source_key, output_key in [
-            ("kind", "kind"),
-            ("label", "label"),
-            ("doclingType", "doclingType"),
-            ("selfRef", "selfRef"),
-            ("boundingBox", "boundingBox"),
-            ("confidence", "confidence"),
-        ]:
-            value = block.get(source_key)
-            if value is not None:
-                provenance[output_key] = value
-        return provenance or None
+    if best_match is None:
+        return None
 
-    return None
+    _score, block, block_text = best_match
+    provenance: dict[str, Any] = {}
+    for source_key, output_key in [
+        ("kind", "kind"),
+        ("blockKey", "blockKey"),
+        ("label", "label"),
+        ("doclingType", "doclingType"),
+        ("selfRef", "selfRef"),
+        ("domPath", "domPath"),
+        ("normalizedHtmlDomPath", "normalizedHtmlDomPath"),
+        ("normalizedHtmlSha256", "normalizedHtmlSha256"),
+        ("normalizedHtmlStoragePath", "normalizedHtmlStoragePath"),
+        ("derivedFrom", "derivedFrom"),
+        ("sectionKey", "sectionKey"),
+        ("sectionHeading", "sectionHeading"),
+        ("cssSelector", "cssSelector"),
+        ("xpath", "xpath"),
+        ("role", "role"),
+        ("elementId", "elementId"),
+        ("boundingBox", "boundingBox"),
+        ("confidence", "confidence"),
+    ]:
+        value = block.get(source_key)
+        if value is not None:
+            provenance[output_key] = value
+
+    source_start = block_text.casefold().find(source_text.casefold())
+    if source_start >= 0:
+        provenance["textStartCharacter"] = source_start
+        provenance["textEndCharacter"] = source_start + len(source_text)
+    return provenance or None
 
 
 def _apply_citation_visual_provenance(page: PageArtifact, citation_value: dict[str, Any], source_text: str) -> None:
@@ -70,13 +103,64 @@ def _apply_citation_visual_provenance(page: PageArtifact, citation_value: dict[s
     if page.image_storage_path:
         citation_value.setdefault("imageStoragePath", page.image_storage_path)
 
-    source_page_id = getattr(page, "source_page_id", None) or getattr(page, "sourcePageId", None)
+    source_page_id = page.source_page_id or getattr(page, "sourcePageId", None)
     if source_page_id:
         citation_value.setdefault("sourcePageId", source_page_id)
+
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    source = artifact.get("source") if isinstance(artifact.get("source"), dict) else {}
+    source_url = source.get("sourceUrl") or source.get("finalUrl") or source.get("normalizedUrl") or source.get("canonicalUrl")
+    if isinstance(source_url, str) and source_url.strip():
+        citation_value.setdefault("sourceUrl", source_url)
+    for source_key, citation_key in (
+        ("capturedAt", "capturedAt"),
+        ("snapshotSha256", "snapshotSha256"),
+        ("contentSha256", "contentSha256"),
+        ("semanticSha256", "semanticSha256"),
+    ):
+        value = source.get(source_key)
+        if isinstance(value, str) and value.strip():
+            citation_value.setdefault(citation_key, value)
 
     text_block = _matching_text_block_provenance(page, source_text)
     if text_block:
         citation_value.setdefault("textBlock", text_block)
+        if isinstance(text_block.get("boundingBox"), dict):
+            citation_value.setdefault("boundingBox", text_block["boundingBox"])
+        locator = {
+            key: text_block[key]
+            for key in (
+                "kind",
+                "blockKey",
+                "domPath",
+                "normalizedHtmlDomPath",
+                "normalizedHtmlSha256",
+                "normalizedHtmlStoragePath",
+                "textStartCharacter",
+                "textEndCharacter",
+                "sectionKey",
+                "sectionHeading",
+                "cssSelector",
+                "xpath",
+                "role",
+                "elementId",
+            )
+            if text_block.get(key) is not None
+        }
+        if locator:
+            citation_value.setdefault("sourceLocator", locator)
+    if source.get("kind") == "web_snapshot" and not isinstance(citation_value.get("sourceLocator"), dict):
+        page_locator = {
+            key: value
+            for key, value in {
+                "kind": "web_page",
+                "pageKey": source.get("pageKey"),
+                "sourceUrl": source_url,
+            }.items()
+            if value is not None
+        }
+        if page_locator:
+            citation_value["sourceLocator"] = page_locator
 
 
 def _apply_payload_citation_visual_provenance(page: PageArtifact, value: Any) -> None:
@@ -566,10 +650,135 @@ def _table_chunk_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
     return groups
 
 
-def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
+def _normalized_table_header(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value.casefold())
+    ascii_text = "".join(character for character in normalized if not unicodedata.combining(character))
+    return re.sub(r"[^a-z0-9#]+", " ", ascii_text).strip()
+
+
+def _semantic_header_index(headers: list[str], aliases: set[str]) -> int | None:
+    normalized_headers = [_normalized_table_header(header) for header in headers]
+    for index, header in enumerate(normalized_headers):
+        if header in aliases:
+            return index
+    return None
+
+
+SEMANTIC_ROMAN_GRADE_RE = re.compile(
+    r"^\s*(?P<grade>(?:XII|XI|X|IX|VIII|VII|VI|IV|V|III|II|I)[+-]?)(?=$|[\s(/])",
+    re.IGNORECASE,
+)
+
+
+def _semantic_grade_from_table_cell(value: str) -> tuple[str | None, bool]:
+    # A named Grade column is stronger evidence than the OCR-oriented grade
+    # heuristics. In particular, traditional routes can legitimately use low
+    # UIAA/Roman grades (I-III), and a parenthetical variant must not replace
+    # the leading/main grade.
+    roman_match = SEMANTIC_ROMAN_GRADE_RE.match(value)
+    if roman_match:
+        return roman_match.group("grade"), False
+    return _grade_from_table_cell(value)
+
+
+def _clean_semantic_route_name(value: str) -> str:
+    cleaned = _clean_table_name(value)
+    # Some rendered data grids include a nested copy-button label in the route
+    # name cell's inner text. Preserve the full row in citations, but do not
+    # treat that UI affordance as part of the candidate name.
+    return re.sub(
+        r"\s+(?:copiar|copy)(?:\s+(?:link|liga[cç][aã]o|url))?$",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+
+
+def _semantic_route_entity_type(style: str, route_type: str) -> str | None:
+    values = [value.strip() for value in (style, route_type) if value.strip()]
+    meaningful_values = [
+        value
+        for value in values
+        if _normalized_table_header(value) not in {"", "unknown", "none", "n a", "na"}
+        and not re.fullmatch(r"[?\-–—]+", value)
+    ]
+    if not meaningful_values:
+        return None
+
+    context = " ".join(_normalized_table_header(value) for value in meaningful_values)
+    if re.search(r"\b(?:boulder|bloc|bloco|blocos|problem|problema)\b", context):
+        return "boulder_problem"
+    # A populated Style/Type taxonomy explicitly describing something other
+    # than a boulder should not be overridden by unrelated prose elsewhere on
+    # the page. The current candidate schema represents single-pitch/trad rows
+    # with the generic sport_route entity type.
+    return "sport_route"
+
+
+def _semantic_table_row_group(row: dict[str, Any], headers: Any) -> dict[str, Any] | None:
+    if not isinstance(headers, list):
+        return None
+    header_texts = [str(header.get("text") or "") if isinstance(header, dict) else str(header or "") for header in headers]
+    name_index = _semantic_header_index(
+        header_texts,
+        {"route name", "route", "name", "nome da via", "nome via", "via"},
+    )
+    grade_index = _semantic_header_index(
+        header_texts,
+        {"grade", "grau", "difficulty", "dificuldade"},
+    )
+    if name_index is None or grade_index is None:
+        return None
+
+    values = _table_row_values(row)
+    if name_index >= len(values) or grade_index >= len(values):
+        return None
+    name = _clean_semantic_route_name(values[name_index])
+    raw_grade = values[grade_index].strip()
+    grade, sit_start = _semantic_grade_from_table_cell(raw_grade)
+    if not name or (grade is None and not is_project_grade(raw_grade)):
+        return None
+
+    label_index = _semantic_header_index(header_texts, {"#", "no", "number", "numero", "n"})
+    label = _normalize_table_label(values[label_index]) if label_index is not None and label_index < len(values) else None
+    style_index = _semantic_header_index(header_texts, {"style", "estilo", "climbing style"})
+    type_index = _semantic_header_index(header_texts, {"type", "tipo", "route type"})
+    subsector_index = _semantic_header_index(
+        header_texts,
+        {"sub sector", "subsector", "sub setor", "subsetor", "sector", "setor"},
+    )
+    style = values[style_index].strip() if style_index is not None and style_index < len(values) else ""
+    route_type = values[type_index].strip() if type_index is not None and type_index < len(values) else ""
+    subsector = values[subsector_index].strip() if subsector_index is not None and subsector_index < len(values) else ""
+    route_entity_type = _semantic_route_entity_type(style, route_type)
+    return {
+        "label": label,
+        "name": name,
+        "grade": grade or raw_grade,
+        "sitStart": sit_start,
+        "sourceText": _table_row_full_text(row),
+        "routeEntityType": route_entity_type,
+        "isBoulder": route_entity_type == "boulder_problem",
+        "tableContext": {
+            key: value
+            for key, value in {
+                "subsector": subsector or None,
+                "style": style or None,
+                "type": route_type or None,
+            }.items()
+            if value is not None
+        },
+    }
+
+
+def _table_row_groups(row: dict[str, Any], *, headers: Any = None) -> list[dict[str, Any]]:
     values = _table_row_values(row)
     if _is_table_header(values):
         return []
+
+    semantic_group = _semantic_table_row_group(row, headers)
+    if semantic_group is not None:
+        return [semantic_group]
 
     chunk_groups = _table_chunk_groups(row)
     if chunk_groups:
@@ -639,13 +848,29 @@ def _table_row_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _table_provenance(table: dict[str, Any], row: dict[str, Any], row_index: int) -> dict[str, Any]:
+    extraction_kind = str(table.get("kind") or "rendered_table")
+    table_key = table.get("tableKey") or table.get("renderedTableKey")
+    resolved_row_index = row.get("rowIndex", row_index)
     provenance: dict[str, Any] = {
-        "extractionKind": "rendered_table",
-        "renderedTableKey": table.get("renderedTableKey"),
-        "renderedTableRowIndex": row.get("rowIndex", row_index),
+        "extractionKind": extraction_kind,
+        "tableKey": table_key,
+        "renderedTableKey": table.get("renderedTableKey") or table_key,
+        "renderedTableRowIndex": resolved_row_index,
         "orientationDegrees": table.get("orientationDegrees"),
         "extractor": table.get("extractor"),
         "extractorVersion": table.get("extractorVersion"),
+        "sourceLocator": {
+            key: value
+            for key, value in {
+                "kind": extraction_kind,
+                "tableKey": table_key,
+                "rowIndex": resolved_row_index,
+                "domPath": row.get("domPath") or table.get("domPath"),
+                "cssSelector": row.get("cssSelector") or table.get("cssSelector"),
+                "xpath": row.get("xpath") or table.get("xpath"),
+            }.items()
+            if value is not None
+        },
     }
     if isinstance(row.get("boundingBox"), dict):
         provenance["boundingBox"] = row["boundingBox"]
@@ -656,13 +881,27 @@ def _with_table_provenance(candidate: dict[str, Any], provenance: dict[str, Any]
     for citation_item in candidate.get("source_citations", []):
         if isinstance(citation_item, dict):
             citation_item.update(provenance)
+    _apply_table_provenance_to_payload(candidate.get("raw_payload"), provenance)
     normalized_payload = dict(candidate.get("normalized_payload") or {})
-    normalized_payload["extractionSubsource"] = "rendered_table"
+    normalized_payload["extractionSubsource"] = provenance.get("extractionKind") or "rendered_table"
+    normalized_payload["tableKey"] = provenance.get("tableKey")
     normalized_payload["renderedTableKey"] = provenance.get("renderedTableKey")
     normalized_payload["renderedTableRowIndex"] = provenance.get("renderedTableRowIndex")
     normalized_payload["orientationDegrees"] = provenance.get("orientationDegrees")
     candidate["normalized_payload"] = normalized_payload
     return candidate
+
+
+def _apply_table_provenance_to_payload(value: Any, provenance: dict[str, Any]) -> None:
+    if isinstance(value, dict):
+        citation_value = value.get("citation")
+        if isinstance(citation_value, dict):
+            citation_value.update(provenance)
+        for child in value.values():
+            _apply_table_provenance_to_payload(child, provenance)
+    elif isinstance(value, list):
+        for child in value:
+            _apply_table_provenance_to_payload(child, provenance)
 
 
 def make_route_candidate(
@@ -1207,7 +1446,7 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
             if not isinstance(row, dict):
                 continue
             provenance = _table_provenance(table, row, row_index)
-            for group in _table_row_groups(row):
+            for group in _table_row_groups(row, headers=table.get("headers")):
                 source_text = str(group.get("sourceText") or _table_row_text(row))
                 if isinstance(group.get("line"), str):
                     candidate = extract_route_candidate(
@@ -1219,15 +1458,22 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                 else:
                     grade = str(group.get("grade") or "")
                     sit_start = bool(group.get("sitStart"))
-                    is_boulder = (
-                        table_boulder_context
-                        or sit_start
-                        or bool(re.fullmatch(r"(?:VIII|VII|VI|IV|V)\+?", grade, re.IGNORECASE))
-                    )
+                    explicit_entity_type = group.get("routeEntityType")
+                    if explicit_entity_type in {"sport_route", "boulder_problem"}:
+                        entity_type = str(explicit_entity_type)
+                    else:
+                        is_boulder = (
+                            table_boulder_context
+                            or bool(group.get("isBoulder"))
+                            or sit_start
+                            or bool(re.fullmatch(r"(?:VIII|VII|VI|IV|V)\+?", grade, re.IGNORECASE))
+                        )
+                        entity_type = "boulder_problem" if is_boulder else "sport_route"
+                    is_boulder = entity_type == "boulder_problem"
                     candidate = make_route_candidate(
                         job,
                         page,
-                        entity_type="boulder_problem" if is_boulder else "sport_route",
+                        entity_type=entity_type,
                         name=str(group.get("name") or ""),
                         grade=grade,
                         source_text=source_text,
@@ -1238,6 +1484,8 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                         source_label=str(group.get("label")) if group.get("label") is not None else None,
                     )
                 if candidate:
+                    if isinstance(group.get("tableContext"), dict) and group["tableContext"]:
+                        candidate.setdefault("normalized_payload", {})["tableContext"] = group["tableContext"]
                     candidates.append(_with_table_provenance(candidate, provenance))
 
     return candidates
@@ -1288,6 +1536,66 @@ def extract_multipitch_candidate(job: IngestionJob, page: PageArtifact, lines: l
     }
 
 
+ACCESS_OPEN_RE = re.compile(
+    r"\b(?:no\s+restrictions?|access\s+(?:is\s+)?open|acesso\s+livre|sem\s+restri(?:ç(?:ão|ões)|c(?:ao|oes)))\b",
+    re.IGNORECASE,
+)
+ACCESS_RESTRICTED_RE = re.compile(
+    r"\b(?:closed|banned?|restricted|restrit[oa]s?|interdit[oa]s?|proibid[oa]s?|privad[oa]s?|encerrad[oa]s?)\b",
+    re.IGNORECASE,
+)
+ACCESS_SIGNAL_RE = re.compile(
+    r"\b(?:access|accesses|acesso|acessos|gps|coordenad\w*|restri(?:ç(?:ão|ões)|c(?:ao|oes)))\b",
+    re.IGNORECASE,
+)
+HAZARD_SIGNAL_RES = (
+    re.compile(r"\b(?:rockfalls?|loose\s+rocks?|danger|dangerous|perigo|queda|alerta|obstruid\w*|desorient\w*)\b", re.IGNORECASE),
+    re.compile(r"\bdesmoronamento\w*\b", re.IGNORECASE),
+    re.compile(r"\bm[aá]\s+qualidade\s+da\s+rocha\b", re.IGNORECASE),
+    re.compile(r"\brocha\b[^.!?]{0,120}\bquebradi[cç][oa]s?\b", re.IGNORECASE),
+    re.compile(r"\bprote[cç][aã]o\b[^.!?]{0,180}\b(?:escass[oa]s?|espa[cç]ad[oa]s?)\b", re.IGNORECASE),
+    re.compile(r"\bexposi[cç][aã]o\b", re.IGNORECASE),
+)
+APPROACH_SIGNAL_RE = re.compile(
+    r"\b(?:approach|aproxima\w*|trilhos?|trails?|caminho|seguir|desde|dire[cç][aã]o|estrada)\b",
+    re.IGNORECASE,
+)
+PARKING_SIGNAL_RE = re.compile(
+    r"\b(?:parking|park\s+at|trailhead|estacionar(?:-se)?|estacionamento|parar\s+o\s+carro|parque)\b",
+    re.IGNORECASE,
+)
+WEB_NOTE_LABEL_SPLIT_RE = re.compile(
+    r"\s+(?=(?:Condi[cç][aã]o\s+das\s+ancoragens|Altura\s+das\s+vias|Restri[cç][oõ]es|Outros\s+coment[aá]rios)\b)",
+)
+WEB_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ0-9])")
+
+
+def _has_hazard_signal(value: str) -> bool:
+    return any(pattern.search(value) for pattern in HAZARD_SIGNAL_RES)
+
+
+def _candidate_text_lines(page: PageArtifact, text: str) -> list[str]:
+    raw_lines = [line.strip() for line in text.splitlines() if line.strip()]
+    artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    source = artifact.get("source") if isinstance(artifact.get("source"), dict) else {}
+    if source.get("kind") != "web_snapshot":
+        return raw_lines
+
+    lines: list[str] = []
+    for raw_line in raw_lines:
+        labeled_parts = [part.strip() for part in WEB_NOTE_LABEL_SPLIT_RE.split(raw_line) if part.strip()]
+        for part in labeled_parts:
+            should_split_sentences = len(part) >= 360 or bool(
+                re.match(r"Outros\s+coment[aá]rios\b", part, re.IGNORECASE)
+            )
+            if not should_split_sentences:
+                lines.append(part)
+                continue
+            sentences = [sentence.strip() for sentence in WEB_SENTENCE_SPLIT_RE.split(part) if sentence.strip()]
+            lines.extend(sentences if len(sentences) > 1 else [part])
+    return lines
+
+
 def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> dict[str, Any] | None:
     cleaned = line.strip()
     lowered = cleaned.lower()
@@ -1303,15 +1611,19 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
         return None
 
     coordinate_match = re.search(r"\bGPS\b|[-+]?\d{1,2}\.\d{4,}\s*,\s*[-+]?\d{1,3}\.\d{4,}", cleaned, re.IGNORECASE)
-    access_keywords = ["access", "acesso", "gps", "coordenad", "closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]
-    hazard_keywords = ["rockfall", "loose", "danger", "perigo", "queda", "desorientar", "alerta", "obstruid"]
-    approach_keywords = ["approach", "aproxima", "trilho", "trilhos", "trail", "caminho", "seguir", "desde", "direcção", "direccao", "estrada"]
-    parking_keywords = ["parking", "park at", "trailhead", "estacionar", "estacionamento", "parar o carro", "parque"]
-    all_keywords = access_keywords + hazard_keywords + approach_keywords + parking_keywords
+    access_signal = bool(ACCESS_SIGNAL_RE.search(cleaned) or ACCESS_OPEN_RE.search(cleaned) or ACCESS_RESTRICTED_RE.search(cleaned))
+    hazard_signal = _has_hazard_signal(cleaned)
+    approach_signal = bool(APPROACH_SIGNAL_RE.search(cleaned))
+    parking_signal = bool(PARKING_SIGNAL_RE.search(cleaned))
 
-    if any(keyword in lowered for keyword in all_keywords) or coordinate_match:
-        if any(keyword in lowered for keyword in access_keywords) or coordinate_match:
-            status = "restricted" if any(keyword in lowered for keyword in ["closed", "ban", "banned", "restricted", "restrito", "interdito", "proibido", "privado", "privada"]) else "unknown"
+    if access_signal or hazard_signal or approach_signal or parking_signal or coordinate_match:
+        if access_signal or coordinate_match:
+            if ACCESS_OPEN_RE.search(cleaned):
+                status = "open"
+            elif ACCESS_RESTRICTED_RE.search(cleaned):
+                status = "restricted"
+            else:
+                status = "unknown"
             entity_type = "access_note"
             payload = {
                 "entityType": entity_type,
@@ -1321,7 +1633,7 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
             if coordinate_match:
                 payload["locationText"] = field(job, page, cleaned, cleaned, 0.68)
             confidence = 0.72
-        elif any(keyword in lowered for keyword in hazard_keywords):
+        elif hazard_signal:
             entity_type = "hazard_note"
             payload = {
                 "entityType": entity_type,
@@ -1329,14 +1641,14 @@ def extract_note_candidate(job: IngestionJob, page: PageArtifact, line: str) -> 
                 "note": field(job, page, cleaned, cleaned, 0.72),
             }
             confidence = 0.72
-        elif any(keyword in lowered for keyword in approach_keywords):
+        elif approach_signal:
             entity_type = "approach"
             payload = {
                 "entityType": entity_type,
                 "description": field(job, page, cleaned, cleaned, 0.65),
             }
             confidence = 0.65
-        elif any(keyword in lowered for keyword in parking_keywords):
+        elif parking_signal:
             entity_type = "parking"
             payload = {
                 "entityType": entity_type,
@@ -1677,7 +1989,7 @@ def _is_reviewable_project_placeholder_candidate(candidate: dict[str, Any]) -> b
 
 def extract_candidates(job: IngestionJob, page: PageArtifact) -> list[dict[str, Any]]:
     text = page.text_content or ""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = _candidate_text_lines(page, text)
     candidates: dict[str, dict[str, Any]] = {}
     boulder_context = page_has_boulder_context(text)
     sector_list_context = page_has_sector_list_context(text)
