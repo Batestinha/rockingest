@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import unittest
@@ -17,12 +18,14 @@ from climbing_ingest_worker.auto_patch import (
     active_campaign_eligible_cluster_exists_sql,
     active_patch_run_suppresses_queue_sql,
     apply_file_replacements,
+    assert_read_only_dependency_tree,
     build_file_replacement_prompt,
     build_patch_prompt,
     candidate_expectation,
     changed_files,
     codex_feedback_decision,
     codex_exec_args,
+    create_verification_report_file,
     enforce_parser_version_bump,
     ensure_parser_version_bump,
     eval_report_path,
@@ -37,15 +40,18 @@ from climbing_ingest_worker.auto_patch import (
     parse_file_replacements,
     is_requeueable_interrupted_run,
     retryable_patch_synthesis_error,
+    read_verification_report_file,
+    resolve_verification_executable,
     risk_level_for_parser_gap,
     run_command,
+    run_verification,
     shadow_report,
     should_queue_local_merge,
     slug,
     synthesize_patch,
     worktree_paths_for_branch_from_porcelain,
 )
-from climbing_ingest_worker.codex_environment import CodexChildProcessConfig
+from climbing_ingest_worker.codex_environment import CodexChildProcessConfig, codex_popen_kwargs
 
 
 def make_patch_run(
@@ -581,6 +587,263 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
 
             self.assertEqual(eval_report_path(config, worktree), work_dir / "run-1-eval-report.json")
 
+    def test_verification_report_handoff_accepts_only_the_precreated_regular_file(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            parent = Path(temp_dir)
+            child = CodexChildProcessConfig(os.geteuid(), os.getegid(), {})
+            report = create_verification_report_file(parent, child)
+            report.write_text('{"ok": true}\n', encoding="utf-8")
+
+            self.assertEqual(read_verification_report_file(report, child), b'{"ok": true}\n')
+
+            controller_secret = parent / "controller-secret.txt"
+            controller_secret.write_text("controller secret\n", encoding="utf-8")
+            report.unlink()
+            report.symlink_to(controller_secret)
+            with self.assertRaises(OSError):
+                read_verification_report_file(report, child)
+
+    def test_verification_executable_is_absolute_even_for_relative_path_entries(self) -> None:
+        child = CodexChildProcessConfig(12002, 12003, {})
+        with patch(
+            "climbing_ingest_worker.auto_patch.shutil.which",
+            return_value="relative-tool",
+        ), patch(
+            "climbing_ingest_worker.auto_patch.assert_read_only_dependency_tree",
+        ) as validate:
+            executable = resolve_verification_executable("tool", {"PATH": ".:/usr/bin"}, child)
+
+        self.assertTrue(Path(executable).is_absolute())
+        validate.assert_called_once_with(Path(executable), child)
+
+    def test_verification_uses_secret_free_child_and_disposable_build_tree(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            subprocess.run(
+                ["git", "init"],
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            source = root / "workers" / "ingestion" / "tests" / "test_candidates.py"
+            source.parent.mkdir(parents=True)
+            source.write_text("controller-owned model output\n", encoding="utf-8")
+            fixture = root / "workers" / "ingestion" / "evals" / "generated" / "fixture.json"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text("{}\n", encoding="utf-8")
+            dependency = root / "node_modules" / "example" / "index.js"
+            dependency.parent.mkdir(parents=True)
+            dependency.write_text("module.exports = {};\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", str(source.relative_to(root))],
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            config = AutoPatchConfig(
+                database_url="postgres://controller-secret",
+                repo_root=root,
+                work_dir=root / "artifacts",
+                run_once=True,
+                python_executable="python",
+                codex_command=["codex"],
+                codex_timeout_seconds=60,
+            )
+            child = CodexChildProcessConfig(
+                uid=os.geteuid(),
+                gid=os.getegid(),
+                environment={
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/root",
+                    "CODEX_HOME": "/root/.codex",
+                    "LANG": "C.UTF-8",
+                    "HTTPS_PROXY": "http://controller:secret@proxy.invalid:8080",
+                },
+            )
+            invocations: list[str] = []
+
+            def fake_run(args: list[str], **kwargs: object) -> dict[str, object]:
+                name = args[2] if args[:2] == ["npm", "run"] else args[1] if args[:1] == ["npm"] else args[-1]
+                invocations.append(name)
+                isolated_worktree = Path(str(kwargs["cwd"]))
+                command_root = isolated_worktree.parent
+                read_only_workspace = (
+                    "unittest" in args or "climbing_ingest_worker.eval_parser" in args
+                )
+                self.assertNotEqual(isolated_worktree, root)
+                self.assertTrue((isolated_worktree / "node_modules").is_symlink())
+                self.assertEqual((isolated_worktree / "node_modules").resolve(), (root / "node_modules").resolve())
+                self.assertEqual(
+                    (isolated_worktree / source.relative_to(root)).read_text(encoding="utf-8"),
+                    "controller-owned model output\n",
+                )
+                environment = kwargs["env"]
+                self.assertIsInstance(environment, dict)
+                assert isinstance(environment, dict)
+                self.assertNotIn("DATABASE_URL", environment)
+                self.assertNotIn("GH_TOKEN", environment)
+                self.assertNotIn("CODEX_HOME", environment)
+                self.assertNotIn("HTTPS_PROXY", environment)
+                self.assertEqual(environment["HOME"], str(command_root / "runtime" / "home"))
+                self.assertEqual(environment["TMPDIR"], str(command_root / "runtime" / "tmp"))
+                self.assertEqual(environment["ROCKDEV_ISOLATED_VERIFICATION"], "1")
+                self.assertFalse(kwargs["inherit_environment"])
+                self.assertEqual(kwargs["user"], child.uid)
+                self.assertEqual(kwargs["group"], child.gid)
+                self.assertEqual(kwargs["extra_groups"], ())
+                self.assertEqual(kwargs["umask"], 0o077)
+                self.assertTrue(kwargs["kill_process_group_on_exit"])
+                isolated_source = isolated_worktree / source.relative_to(root)
+                if read_only_workspace:
+                    self.assertEqual(stat.S_IMODE(isolated_source.stat().st_mode) & 0o222, 0)
+                    self.assertEqual(
+                        stat.S_IMODE(isolated_source.parent.stat().st_mode) & 0o022,
+                        0,
+                    )
+                else:
+                    isolated_source.write_text(
+                        "untrusted verification edit\n",
+                        encoding="utf-8",
+                    )
+                if "--output" in args:
+                    output = Path(args[args.index("--output") + 1])
+                    output.write_text('{"ok": true}\n', encoding="utf-8")
+                return {"ok": True, "stdout": "", "stderr": "", "exitCode": 0}
+
+            with patch(
+                "climbing_ingest_worker.auto_patch.codex_child_process_config",
+                return_value=child,
+            ), patch(
+                "climbing_ingest_worker.auto_patch.assert_read_only_dependency_tree",
+                side_effect=lambda path, _child: path.resolve(),
+            ), patch(
+                "climbing_ingest_worker.auto_patch.run_command",
+                side_effect=fake_run,
+            ), patch(
+                "climbing_ingest_worker.auto_patch.verification_exec_path",
+                return_value=Path("/usr/bin/true"),
+            ):
+                report = run_verification(config, root, [fixture], full=True)
+
+            self.assertTrue(report["ok"])
+            self.assertEqual(len(invocations), 5)
+            self.assertEqual(source.read_text(encoding="utf-8"), "controller-owned model output\n")
+            self.assertEqual(
+                eval_report_path(config, root).read_text(encoding="utf-8"),
+                '{"ok": true}\n',
+            )
+            self.assertEqual(stat.S_IMODE(eval_report_path(config, root).stat().st_mode), 0o600)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires privilege to launch a distinct UID/GID")
+    def test_verification_child_cannot_read_controller_environment(self) -> None:
+        with TemporaryDirectory(dir="/opt") as temp_dir:
+            root = Path(temp_dir)
+            root.chmod(0o755)
+            subprocess.run(
+                ["git", "init"],
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            marker = root / "tracked.txt"
+            marker.write_text("tracked\n", encoding="utf-8")
+            fixture = root / "fixture.json"
+            fixture.write_text("{}\n", encoding="utf-8")
+            verifier = root / "verification_exec.py"
+            shutil.copy2(
+                Path(__file__).parents[1] / "src" / "climbing_ingest_worker" / "verification_exec.py",
+                verifier,
+            )
+            subprocess.run(
+                ["git", "add", "tracked.txt", "fixture.json"],
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            config = AutoPatchConfig(
+                database_url="postgres://controller-secret",
+                repo_root=root,
+                work_dir=root / "artifacts",
+                run_once=True,
+                python_executable="python",
+                codex_command=["codex"],
+                codex_timeout_seconds=60,
+            )
+            command = """
+test "$(id -u)" = 12002
+test "$(id -g)" = 12003
+if [ "${DATABASE_URL+x}" = x ]; then exit 21; fi
+if [ "${GH_TOKEN+x}" = x ]; then exit 23; fi
+if [ "${POSTGRES_PASSWORD+x}" = x ]; then exit 24; fi
+if [ "${TOPOMARE_API_ORIGIN+x}" = x ]; then exit 25; fi
+if [ "${TAILSCALE_AUTHKEY+x}" = x ]; then exit 26; fi
+if [ "${HTTPS_PROXY+x}" = x ]; then exit 27; fi
+if cat "/proc/$PPID/environ" >/dev/null 2>&1; then exit 22; fi
+if python -c 'import socket; socket.socket()' >/dev/null 2>&1; then exit 28; fi
+if printf unsafe > tracked.txt 2>/dev/null; then exit 29; fi
+if rm tracked.txt 2>/dev/null; then exit 30; fi
+printf '{"ok": true}\n' > "$1"
+"""
+            with patch.dict(
+                os.environ,
+                {
+                    "CODEX_CHILD_UID": "12002",
+                    "CODEX_CHILD_GID": "12003",
+                    "DATABASE_URL": "postgres://controller-secret",
+                    "GH_TOKEN": "github-controller-secret",
+                    "POSTGRES_PASSWORD": "database-controller-secret",
+                    "TOPOMARE_API_ORIGIN": "https://controller.invalid",
+                    "TAILSCALE_AUTHKEY": "tailscale-controller-secret",
+                    "HTTPS_PROXY": "http://controller:secret@proxy.invalid:8080",
+                    "PATH": "/usr/bin:/bin",
+                },
+                clear=True,
+            ), patch(
+                "climbing_ingest_worker.auto_patch.verification_commands",
+                side_effect=lambda _config, _worktree, _fixtures, *, eval_output: [
+                    (
+                        "parser-eval",
+                        ["/bin/sh", "-eu", "-c", command, "verification-child", str(eval_output)],
+                        None,
+                        30,
+                    )
+                ],
+            ), patch(
+                "climbing_ingest_worker.auto_patch.verification_exec_path",
+                return_value=verifier,
+            ):
+                report = run_verification(config, root, [fixture], full=False)
+
+            self.assertTrue(report["ok"], report)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires root-owned dependency fixtures")
+    def test_dependency_validator_rejects_child_owned_input(self) -> None:
+        with TemporaryDirectory(dir="/opt") as temp_dir:
+            root = Path(temp_dir)
+            dependency = root / "dependency.js"
+            dependency.write_text("module.exports = {};\n", encoding="utf-8")
+            root.chmod(0o755)
+            dependency.chmod(0o644)
+            child = CodexChildProcessConfig(12002, 12003, {})
+
+            self.assertEqual(assert_read_only_dependency_tree(root, child), root.resolve())
+            write_attempt = subprocess.run(
+                ["/bin/sh", "-c", 'printf unsafe >> "$1"', "verification-child", str(dependency)],
+                check=False,
+                capture_output=True,
+                text=True,
+                **codex_popen_kwargs(child),
+            )
+            self.assertNotEqual(write_attempt.returncode, 0)
+            self.assertEqual(dependency.read_text(encoding="utf-8"), "module.exports = {};\n")
+            os.chown(dependency, child.uid, child.gid)
+            with self.assertRaisesRegex(RuntimeError, "owned by the child UID"):
+                assert_read_only_dependency_tree(root, child)
+
     def test_codex_exec_args_use_workspace_write_noninteractive_mode(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -616,6 +879,13 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
     def test_synthesize_patch_invokes_codex_command(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
+            subprocess.run(
+                ["git", "init"],
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             source_path = (
                 root
                 / "workers"
@@ -627,12 +897,19 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             source_path.parent.mkdir(parents=True)
             source_path.write_text("controller-owned source\n", encoding="utf-8")
             git_marker = root / ".git" / "controller-marker"
-            git_marker.parent.mkdir()
             git_marker.write_text("controller-owned git metadata\n", encoding="utf-8")
             dependency_shim = root / "node_modules" / ".bin" / "npm"
             dependency_shim.parent.mkdir(parents=True)
             dependency_shim.write_text("controller-owned dependency\n", encoding="utf-8")
+            (root / "controller-secret.txt").write_text("untracked controller secret\n", encoding="utf-8")
             (root / "controller-link").symlink_to(git_marker)
+            subprocess.run(
+                ["git", "add", str(source_path.relative_to(root)), "controller-link"],
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             config = AutoPatchConfig(
                 database_url="postgres://user:pass@localhost:5432/test",
                 repo_root=root,
@@ -659,6 +936,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 self.assertFalse((isolated_worktree / ".git").exists())
                 self.assertFalse((isolated_worktree / "node_modules").exists())
                 self.assertFalse((isolated_worktree / "controller-link").exists())
+                self.assertFalse((isolated_worktree / "controller-secret.txt").exists())
                 isolated_source = isolated_worktree / source_path.relative_to(root)
                 isolated_source.write_text("untrusted direct edit\n", encoding="utf-8")
                 (isolated_worktree / ".git").mkdir()

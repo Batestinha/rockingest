@@ -6,6 +6,7 @@ import re
 import shutil
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .codex_environment import (
+    CodexChildProcessConfig,
     codex_child_process_config,
     prepare_codex_workspace,
 )
@@ -402,6 +404,10 @@ def run_command(
     input_text: str | None = None,
 ) -> dict[str, Any]:
     started = time.time()
+    # The outer verifier already owns a controller-created process group and
+    # its seccomp filter intentionally rejects setsid/setpgid.  Nested trusted
+    # test helpers must remain in that group so the controller can reap them.
+    inside_isolated_verification = os.environ.get("ROCKDEV_ISOLATED_VERIFICATION") == "1"
     process = subprocess.Popen(
         args,
         cwd=cwd,
@@ -410,7 +416,8 @@ def run_command(
         stdin=subprocess.PIPE if input_text is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        start_new_session=True,
+        start_new_session=not inside_isolated_verification,
+        close_fds=True,
         user=user,
         group=group,
         extra_groups=extra_groups,
@@ -1230,10 +1237,172 @@ def eval_report_path(config: AutoPatchConfig, worktree: Path) -> Path:
     return config.work_dir / f"{worktree.name}-eval-report.json"
 
 
-def verification_commands(config: AutoPatchConfig, worktree: Path, fixture_paths: list[Path]) -> list[tuple[str, list[str], dict[str, str] | None, int]]:
+def _child_mode_bits(path_stat: os.stat_result, child: CodexChildProcessConfig) -> int:
+    mode = stat.S_IMODE(path_stat.st_mode)
+    if path_stat.st_uid == child.uid:
+        return (mode >> 6) & 0o7
+    if path_stat.st_gid == child.gid:
+        return (mode >> 3) & 0o7
+    return mode & 0o7
+
+
+def _assert_read_only_dependency_node(path: Path, path_stat: os.stat_result, child: CodexChildProcessConfig) -> None:
+    if path_stat.st_uid == child.uid:
+        raise RuntimeError(f"Verification dependency is owned by the child UID: {path}")
+    child_bits = _child_mode_bits(path_stat, child)
+    if child_bits & stat.S_IWOTH:
+        raise RuntimeError(f"Verification dependency is writable by the child: {path}")
+    if stat.S_ISDIR(path_stat.st_mode):
+        if child_bits & (stat.S_IROTH | stat.S_IXOTH) != (stat.S_IROTH | stat.S_IXOTH):
+            raise RuntimeError(f"Verification dependency directory is not readable by the child: {path}")
+    elif stat.S_ISREG(path_stat.st_mode):
+        if not child_bits & stat.S_IROTH:
+            raise RuntimeError(f"Verification dependency file is not readable by the child: {path}")
+    else:
+        raise RuntimeError(f"Unsupported verification dependency node: {path}")
+
+
+def _assert_dependency_ancestors(path: Path, child: CodexChildProcessConfig) -> None:
+    for ancestor in path.parents:
+        ancestor_stat = ancestor.stat()
+        if ancestor_stat.st_uid == child.uid:
+            raise RuntimeError(f"Verification dependency ancestor is owned by the child UID: {ancestor}")
+        child_bits = _child_mode_bits(ancestor_stat, child)
+        writable = bool(child_bits & stat.S_IWOTH)
+        sticky = bool(ancestor_stat.st_mode & stat.S_ISVTX)
+        if writable and not sticky:
+            raise RuntimeError(f"Verification dependency ancestor is writable by the child: {ancestor}")
+        if child_bits & (stat.S_IROTH | stat.S_IXOTH) != (stat.S_IROTH | stat.S_IXOTH):
+            raise RuntimeError(f"Verification dependency ancestor is not readable by the child: {ancestor}")
+
+
+def assert_read_only_dependency_tree(root: Path, child: CodexChildProcessConfig) -> Path:
+    """Reject dependency inputs the untrusted verification UID could mutate."""
+
+    _assert_dependency_ancestors(root.absolute(), child)
+    resolved_root = root.resolve(strict=True)
+    _assert_dependency_ancestors(resolved_root, child)
+    pending = [resolved_root]
+    visited_directories: set[tuple[int, int]] = set()
+    while pending:
+        path = pending.pop()
+        path_stat = path.stat()
+        _assert_read_only_dependency_node(path, path_stat, child)
+        if not stat.S_ISDIR(path_stat.st_mode):
+            continue
+        identity = (path_stat.st_dev, path_stat.st_ino)
+        if identity in visited_directories:
+            continue
+        visited_directories.add(identity)
+        with os.scandir(path) as entries:
+            for entry in entries:
+                entry_path = Path(entry.path)
+                if entry.is_symlink():
+                    resolved = entry_path.resolve(strict=True)
+                    _assert_dependency_ancestors(resolved, child)
+                    pending.append(resolved)
+                else:
+                    pending.append(entry_path)
+    return resolved_root
+
+
+VERIFICATION_INHERITED_ENVIRONMENT_KEYS = {
+    "PATH",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LC_COLLATE",
+    "LC_MESSAGES",
+    "LC_MONETARY",
+    "LC_NUMERIC",
+    "LC_TIME",
+}
+
+
+def verification_child_environment(
+    child: CodexChildProcessConfig,
+    isolated_root: Path,
+    command_environment: dict[str, str] | None,
+) -> dict[str, str]:
+    extra = command_environment or {}
+    unexpected = set(extra) - {"PYTHONPATH"}
+    if unexpected:
+        raise RuntimeError(f"Unsupported verification environment key(s): {', '.join(sorted(unexpected))}")
+    environment = {
+        key: value
+        for key, value in child.environment.items()
+        if key in VERIFICATION_INHERITED_ENVIRONMENT_KEYS
+    }
+    environment.update(
+        {
+            "HOME": str(isolated_root / "home"),
+            "TMP": str(isolated_root / "tmp"),
+            "TEMP": str(isolated_root / "tmp"),
+            "TMPDIR": str(isolated_root / "tmp"),
+            "XDG_CACHE_HOME": str(isolated_root / "cache"),
+            "NPM_CONFIG_CACHE": str(isolated_root / "cache" / "npm"),
+            "NPM_CONFIG_USERCONFIG": "/dev/null",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONNOUSERSITE": "1",
+            "ROCKDEV_ISOLATED_VERIFICATION": "1",
+            **extra,
+        }
+    )
+    return environment
+
+
+def resolve_verification_executable(
+    command: str,
+    environment: dict[str, str],
+    child: CodexChildProcessConfig,
+) -> str:
+    candidate = Path(command)
+    if not candidate.is_absolute():
+        resolved = shutil.which(command, path=environment.get("PATH"))
+        if resolved is None:
+            raise RuntimeError(f"Verification executable was not found on the isolated PATH: {command}")
+        candidate = Path(resolved)
+    candidate = candidate.absolute()
+    assert_read_only_dependency_tree(candidate, child)
+    return str(candidate)
+
+
+def prepare_read_only_verification_workspace(workspace: Path) -> None:
+    """Expose a controller-owned source snapshot read-only to the child UID."""
+
+    root = workspace.resolve(strict=True)
+    if workspace.is_symlink() or not root.is_dir():
+        raise RuntimeError(f"Verification workspace must be a real directory: {workspace}")
+
+    paths = [root]
+    paths.extend(path for path in root.rglob("*") if not path.is_symlink())
+    for path in paths:
+        path_stat = path.lstat()
+        if stat.S_ISDIR(path_stat.st_mode):
+            os.chmod(path, 0o755, follow_symlinks=False)
+        elif stat.S_ISREG(path_stat.st_mode):
+            executable = bool(stat.S_IMODE(path_stat.st_mode) & 0o111)
+            os.chmod(path, 0o555 if executable else 0o444, follow_symlinks=False)
+        else:
+            raise RuntimeError(f"Unsupported node in verification workspace: {path}")
+
+
+def verification_commands(
+    config: AutoPatchConfig,
+    worktree: Path,
+    fixture_paths: list[Path],
+    *,
+    eval_output: Path | None = None,
+) -> list[tuple[str, list[str], dict[str, str] | None, int]]:
     python_env = {"PYTHONPATH": str(worktree / "workers" / "ingestion" / "src")}
     fixtures_arg = [str(path) for path in fixture_paths]
-    eval_output = eval_report_path(config, worktree)
+    eval_output = eval_output or eval_report_path(config, worktree)
     commands: list[tuple[str, list[str], dict[str, str] | None, int]] = [
         ("worker-tests", [config.python_executable, "-m", "unittest", "discover", "-s", "workers/ingestion/tests"], python_env, 300),
         ("typecheck", ["npm", "run", "typecheck"], None, 600),
@@ -1258,17 +1427,162 @@ def verification_commands(config: AutoPatchConfig, worktree: Path, fixture_paths
     return commands
 
 
+MAX_VERIFICATION_REPORT_BYTES = 16 * 1024 * 1024
+
+
+def verification_exec_path(config: AutoPatchConfig) -> Path:
+    return config.repo_root / "workers" / "ingestion" / "src" / "climbing_ingest_worker" / "verification_exec.py"
+
+
+def create_verification_report_file(parent: Path, child: CodexChildProcessConfig) -> Path:
+    descriptor, raw_path = tempfile.mkstemp(prefix="eval-report-", suffix=".json", dir=parent)
+    try:
+        os.fchown(descriptor, child.uid, child.gid)
+        os.fchmod(descriptor, 0o600)
+    finally:
+        os.close(descriptor)
+    return Path(raw_path)
+
+
+def read_verification_report_file(path: Path, child: CodexChildProcessConfig) -> bytes:
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
+    descriptor = os.open(path, flags)
+    try:
+        before = os.fstat(descriptor)
+        mode = stat.S_IMODE(before.st_mode)
+        if not stat.S_ISREG(before.st_mode):
+            raise RuntimeError("Verification report handoff is not a regular file.")
+        if before.st_uid != child.uid or before.st_gid != child.gid:
+            raise RuntimeError("Verification report handoff has an unexpected owner.")
+        if before.st_nlink != 1:
+            raise RuntimeError("Verification report handoff must have exactly one link.")
+        if mode & 0o077:
+            raise RuntimeError("Verification report handoff is accessible outside the child owner.")
+        if before.st_size <= 0 or before.st_size > MAX_VERIFICATION_REPORT_BYTES:
+            raise RuntimeError("Verification report handoff has an invalid size.")
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            payload = handle.read(MAX_VERIFICATION_REPORT_BYTES + 1)
+        after = os.fstat(descriptor)
+        if len(payload) != before.st_size or after.st_size != before.st_size:
+            raise RuntimeError("Verification report changed during controller handoff.")
+        decoded = json.loads(payload.decode("utf-8"))
+        if not isinstance(decoded, dict):
+            raise RuntimeError("Verification report handoff must contain one JSON object.")
+        return payload
+    finally:
+        os.close(descriptor)
+
+
 def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: list[Path], *, full: bool) -> dict[str, Any]:
-    commands = verification_commands(config, worktree, fixture_paths)
-    if not full:
-        commands = [command for command in commands if command[0] == "parser-eval"]
-    results = []
-    for name, args, env, timeout in commands:
-        result = run_command(args, cwd=worktree, env=env, timeout_seconds=timeout)
-        result["name"] = name
-        results.append(result)
-        if not result["ok"]:
-            break
+    child = codex_child_process_config()
+    dependency_roots: list[Path] = [worktree]
+    git_metadata = config.repo_root / ".git"
+    if git_metadata.exists():
+        dependency_roots.append(git_metadata)
+    venv = config.repo_root / ".venv"
+    if venv.exists():
+        dependency_roots.append(venv)
+    python_path = Path(config.python_executable)
+    if python_path.is_absolute() and python_path.exists() and not venv.exists():
+        dependency_roots.append(python_path)
+
+    node_modules: Path | None = None
+    if full:
+        for candidate in (worktree / "node_modules", config.repo_root / "node_modules"):
+            if candidate.exists():
+                node_modules = candidate
+                break
+        if node_modules is None:
+            raise RuntimeError("Full auto-patch verification requires a read-only node_modules dependency tree.")
+        dependency_roots.append(node_modules)
+
+    validated_dependencies = {
+        dependency: assert_read_only_dependency_tree(dependency, child)
+        for dependency in dependency_roots
+    }
+    persistent_eval_output = eval_report_path(config, worktree) if fixture_paths else None
+    if persistent_eval_output is not None:
+        persistent_eval_output.unlink(missing_ok=True)
+
+    command_names = ["worker-tests", "typecheck", "js-tests", "build"] if full else []
+    if fixture_paths:
+        command_names.append("parser-eval")
+    verifier_script = verification_exec_path(config)
+    assert_read_only_dependency_tree(verifier_script, child)
+
+    results: list[dict[str, Any]] = []
+    report_payload: bytes | None = None
+    with tempfile.TemporaryDirectory(prefix="auto-patch-verification-") as temp_dir:
+        isolated_root = Path(temp_dir)
+        isolated_root.chmod(0o711)
+        for index, command_name in enumerate(command_names, start=1):
+            command_root = isolated_root / f"{index:02d}-{command_name}"
+            isolated_worktree = command_root / "workspace"
+            runtime_root = command_root / "runtime"
+            copy_codex_patch_workspace(
+                worktree,
+                isolated_worktree,
+                additional_paths=tuple(fixture_paths),
+            )
+            isolated_fixture_paths = [
+                isolated_worktree / path.resolve(strict=True).relative_to(worktree.resolve(strict=True))
+                for path in fixture_paths
+            ]
+            if node_modules is not None:
+                (isolated_worktree / "node_modules").symlink_to(
+                    validated_dependencies[node_modules],
+                    target_is_directory=True,
+                )
+            for directory in ("home", "tmp", "cache", "cache/npm"):
+                (runtime_root / directory).mkdir(parents=True, exist_ok=True)
+            if command_name in {"worker-tests", "parser-eval"}:
+                prepare_read_only_verification_workspace(isolated_worktree)
+            else:
+                prepare_codex_workspace(isolated_worktree, child, writable=True)
+            prepare_codex_workspace(runtime_root, child, writable=True)
+
+            isolated_eval_output = (
+                create_verification_report_file(isolated_root, child)
+                if command_name == "parser-eval"
+                else isolated_root / "unused-eval-report.json"
+            )
+            commands = {
+                name: (args, command_environment, timeout)
+                for name, args, command_environment, timeout in verification_commands(
+                    config,
+                    isolated_worktree,
+                    isolated_fixture_paths,
+                    eval_output=isolated_eval_output,
+                )
+            }
+            args, command_environment, timeout = commands[command_name]
+            environment = verification_child_environment(child, runtime_root, command_environment)
+            executable = resolve_verification_executable(args[0], environment, child)
+            launcher = resolve_verification_executable(config.python_executable, environment, child)
+            isolated_args = [launcher, "-I", str(verifier_script), "--", executable, *args[1:]]
+            result = run_command(
+                isolated_args,
+                cwd=isolated_worktree,
+                env=environment,
+                inherit_environment=False,
+                user=child.uid,
+                group=child.gid,
+                extra_groups=(),
+                umask=0o077,
+                kill_process_group_on_exit=True,
+                timeout_seconds=timeout,
+            )
+            result["name"] = command_name
+            results.append(result)
+            if command_name == "parser-eval" and result["ok"]:
+                report_payload = read_verification_report_file(isolated_eval_output, child)
+            if not result["ok"]:
+                break
+            shutil.rmtree(command_root)
+
+    if persistent_eval_output is not None and report_payload is not None:
+        persistent_eval_output.touch(mode=0o600)
+        persistent_eval_output.write_bytes(report_payload)
     return {
         "ok": all(result["ok"] for result in results),
         "commands": results,
@@ -1563,18 +1877,55 @@ def codex_exec_args(
     return args
 
 
-def copy_codex_patch_workspace(worktree: Path, destination: Path) -> None:
-    """Copy source context without controller-owned execution or Git metadata."""
+def copy_codex_patch_workspace(
+    worktree: Path,
+    destination: Path,
+    *,
+    additional_paths: tuple[Path, ...] = (),
+) -> None:
+    """Copy tracked source plus explicit fixtures into a disposable workspace."""
 
-    def ignore_unsafe_entries(directory: str, names: list[str]) -> list[str]:
-        ignored: list[str] = []
-        for name in names:
-            entry = Path(directory) / name
-            if name in {".git", "node_modules"} or entry.is_symlink():
-                ignored.append(name)
-        return ignored
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=worktree,
+        check=False,
+        capture_output=True,
+    )
+    if tracked.returncode != 0:
+        details = tracked.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(details or "Could not enumerate tracked files for the isolated Codex workspace.")
 
-    shutil.copytree(worktree, destination, ignore=ignore_unsafe_entries)
+    relative_paths = {
+        Path(raw.decode("utf-8", errors="strict"))
+        for raw in tracked.stdout.split(b"\0")
+        if raw
+    }
+    for path in additional_paths:
+        if path.is_symlink():
+            raise RuntimeError(f"Isolated workspace input must not be a symlink: {path}")
+        try:
+            relative = path.resolve(strict=True).relative_to(worktree.resolve(strict=True))
+        except (OSError, ValueError) as error:
+            raise RuntimeError(f"Isolated workspace input is outside the worktree: {path}") from error
+        if ".git" in relative.parts or "node_modules" in relative.parts:
+            raise RuntimeError(f"Unsafe isolated workspace input: {path}")
+        relative_paths.add(relative)
+
+    destination.mkdir(parents=True)
+    for relative in sorted(relative_paths, key=lambda path: path.as_posix()):
+        if relative.is_absolute() or ".." in relative.parts:
+            raise RuntimeError(f"Unsafe tracked path in isolated workspace: {relative}")
+        if ".git" in relative.parts or "node_modules" in relative.parts:
+            continue
+        source = worktree / relative
+        if source.is_symlink():
+            continue
+        source_stat = source.lstat()
+        if not stat.S_ISREG(source_stat.st_mode):
+            raise RuntimeError(f"Unsupported tracked workspace entry: {relative}")
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target, follow_symlinks=False)
 
 
 def run_codex_exec(
