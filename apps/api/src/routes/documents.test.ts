@@ -4,8 +4,11 @@ import test from "node:test";
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide_test";
 
 const {
+  catalogSnapshotSealedAfterDocumentLock,
+  catalogSnapshotDeletionConflict,
   existingUploadDecision,
   insertImmutableUploadedDocument,
+  lockDocumentForDeletion,
   webSnapshotDeletionConflict
 } = await import("./documents.js");
 
@@ -127,13 +130,15 @@ test("reuses an existing file upload but explicitly conflicts with a web snapsho
 });
 
 test("does not silently replace an explicitly deleted immutable original", () => {
-  const decision = existingUploadDecision({
-    sourceKind: "file_upload",
-    metadata: { originalDeletedAt: "2026-08-10T14:00:00Z" }
-  });
-  assert.equal(decision.kind, "conflict");
-  if (decision.kind === "conflict") {
-    assert.equal(decision.code, "SOURCE_ORIGINAL_DELETED");
+  for (const originalDeletedAt of ["2026-08-10T14:00:00Z", null]) {
+    const decision = existingUploadDecision({
+      sourceKind: "file_upload",
+      metadata: { originalDeletedAt }
+    });
+    assert.equal(decision.kind, "conflict");
+    if (decision.kind === "conflict") {
+      assert.equal(decision.code, "SOURCE_ORIGINAL_DELETED");
+    }
   }
 });
 
@@ -191,4 +196,39 @@ test("keeps generic deletion available for ordinary file-upload documents", () =
     webSnapshotDeletionConflict({ sourceKind: "file_upload", metadata: {} }, "original_only"),
     null
   );
+});
+
+test("blocks both deletion modes before filesystem I/O when Catalog sealed the source", () => {
+  for (const mode of ["original_only", "document_and_ingestion_data"] as const) {
+    const conflict = catalogSnapshotDeletionConflict({ catalogSnapshotSealed: true }, mode);
+    assert.ok(conflict);
+    assert.equal(conflict.code, "CATALOG_SOURCE_EVIDENCE_IMMUTABLE");
+    assert.equal(conflict.requestedMode, mode);
+  }
+  assert.equal(catalogSnapshotDeletionConflict({ catalogSnapshotSealed: false }, "original_only"), null);
+});
+
+test("checks Catalog sealing in a fresh statement after the document lock", async () => {
+  const document = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", sourceKind: "file_upload" };
+  const client = new ScriptedClient([
+    { rowCount: 1, rows: [document] },
+    { rowCount: 1, rows: [{ catalogSnapshotSealed: true }] }
+  ]);
+
+  assert.deepEqual(await lockDocumentForDeletion(client, document.id), {
+    ...document,
+    catalogSnapshotSealed: true
+  });
+  assert.equal(client.calls.length, 2);
+  assert.match(client.calls[0]?.statement ?? "", /FOR UPDATE OF d/u);
+  assert.doesNotMatch(client.calls[0]?.statement ?? "", /catalog_proposal_snapshots/u);
+  assert.match(client.calls[1]?.statement ?? "", /SELECT EXISTS/u);
+  assert.match(client.calls[1]?.statement ?? "", /catalog_proposal_snapshots/u);
+  assert.deepEqual(client.calls[1]?.values, [document.id]);
+
+  const directClient = new ScriptedClient([{
+    rowCount: 1,
+    rows: [{ catalogSnapshotSealed: false }]
+  }]);
+  assert.equal(await catalogSnapshotSealedAfterDocumentLock(directClient, document.id), false);
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CandidatePayloadSchema } from "@climbing-guide/core";
+import { z } from "zod";
 import {
   CatalogProposalApiClient,
   CatalogPublicationError,
@@ -20,7 +21,23 @@ const finalReviewerId = "77777777-7777-4777-8777-777777777777";
 const submittedByUserId = "88888888-8888-4888-8888-888888888888";
 const snapshotId = "99999999-9999-4999-8999-999999999999";
 const centralProposalId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const webSnapshotId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const webSourceId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const webSourceCheckId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const webSnapshotPageId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+const webPageVersionId = "abababab-abab-4bab-8bab-abababababab";
 const sourceSha256 = "b".repeat(64);
+
+function submissionAuthorization(userId = submittedByUserId): Response {
+  return new Response(JSON.stringify({
+    schemaVersion: 1,
+    authorized: true,
+    applicationKey: "climbing-ingest",
+    permissionKey: "climbing_ingest.submit",
+    accountStatus: "ACTIVE",
+    topomareUserId: userId
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}
 
 const reviewedArea = CandidatePayloadSchema.parse({
   entityType: "area",
@@ -39,7 +56,7 @@ function finalStampRow(overrides: Record<string, unknown> = {}): Record<string, 
   return {
     finalStampProposalId,
     proposalStatus: "applied",
-    finalizedAt: new Date("2026-08-17T12:00:00.000Z"),
+    finalizedAt: "2026-08-17T12:00:00.000000Z",
     finalReviewerId,
     proposedDecision: {
       candidateId,
@@ -69,8 +86,14 @@ function finalStampRow(overrides: Record<string, unknown> = {}): Record<string, 
     documentFilename: "serra-azul.pdf",
     documentMediaType: "application/pdf",
     documentSha256: sourceSha256,
+    documentStoragePath: "/storage/source/serra-azul.pdf",
     documentSourceRights: "personal_use",
-    documentCreatedAt: new Date("2026-08-01T09:00:00.000Z"),
+    documentSourceKind: "file_upload",
+    documentCapturedAt: "2026-07-31T08:30:00.000000Z",
+    documentCreatedAt: "2026-08-01T09:00:00.000000Z",
+    documentMetadata: {},
+    webSnapshot: null,
+    webSnapshotPage: null,
     pageNumber: 12,
     pageText: "Serra Azul\nBouldering",
     pageArtifact: { parserVersion: "worker-heuristic-v2", warnings: [] },
@@ -98,8 +121,8 @@ class PublicationDb implements DbClient {
     if (statement === "BEGIN" || statement === "COMMIT" || statement === "ROLLBACK") {
       return { rowCount: null, rows: [] };
     }
-    if (statement.includes("pg_advisory_xact_lock")) {
-      return { rowCount: 1, rows: [{ pg_advisory_xact_lock: null }] };
+    if (statement.includes("pg_advisory_lock") || statement.includes("pg_advisory_unlock")) {
+      return { rowCount: 1, rows: [{ locked: true }] };
     }
     if (statement.includes("FROM catalog_proposal_snapshots s")) {
       return this.snapshot
@@ -112,10 +135,29 @@ class PublicationDb implements DbClient {
     if (statement.includes("INSERT INTO catalog_proposal_snapshots")) {
       this.snapshot = {
         snapshotId,
-        submittedByUserId: values[3],
-        envelope: JSON.parse(values[6] as string),
-        envelopeSha256: values[7],
-        evidence: JSON.parse(values[8] as string),
+        finalStampProposalId: values[0],
+        finalDecisionId: values[1],
+        candidateId: values[2],
+        ingestionRunId: values[3],
+        sourcePageId: values[4],
+        sourceDocumentId: values[5],
+        sourceDocumentKind: values[6],
+        sourceDocumentSha256: values[7],
+        sourceDocumentCapturedAt: values[8],
+        webSnapshotId: values[9],
+        webSnapshotManifestSha256: values[10],
+        webSnapshotArchiveSha256: values[11],
+        webSnapshotPageId: values[12],
+        webPageVersionId: values[13],
+        submittedByUserId: values[14],
+        sourceVersion: values[15],
+        idempotencyKey: values[16],
+        envelope: JSON.parse(values[17] as string),
+        envelopeCanonicalJson: values[18],
+        envelopeSha256: values[19],
+        evidence: JSON.parse(values[20] as string),
+        evidenceCanonicalJson: values[21],
+        evidenceSha256: values[22],
         centralProposalId: null,
         centralState: null,
         centralPayloadSha256: null,
@@ -198,9 +240,12 @@ describe("climbing ingest Catalog publication", () => {
   });
 
   it("sends one exact authenticated envelope and rejects non-contract receipts", async () => {
-    let request: { input: string | URL; init?: RequestInit } | undefined;
+    const requests: Array<{ input: string | URL; init?: RequestInit }> = [];
     const fetcher: Fetch = async (input, init) => {
-      request = { input, ...(init ? { init } : {}) };
+      requests.push({ input, ...(init ? { init } : {}) });
+      if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
+        return submissionAuthorization();
+      }
       const envelope = JSON.parse(String(init?.body));
       return new Response(JSON.stringify({
         id: centralProposalId,
@@ -213,16 +258,25 @@ describe("climbing ingest Catalog publication", () => {
     const publication = await catalogPublicationInternals.buildPublication(
       { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
       finalStampProposalId,
-      { submittedByUserId, selection: { visibility: "MEMBERS" } }
+      { selection: { visibility: "MEMBERS" } },
+      submittedByUserId
     );
+    const authorized = await client.authorizeSubmission("Bearer test-token");
+    assert.equal(authorized.topomareUserId, submittedByUserId);
     const response = await client.submit(publication.envelope, "Bearer test-token");
     assert.equal(response.id, centralProposalId);
-    assert.equal(String(request?.input), "https://api.topomare.test/v1/catalog/proposals");
-    assert.equal((request?.init?.headers as Record<string, string>).authorization, "Bearer test-token");
-    assert.equal(JSON.parse(String(request?.init?.body)).sourceSystem, "CLIMBING_INGEST");
+    assert.equal(String(requests[0]?.input), "https://api.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
+    assert.equal(requests[0]?.init?.method, "GET");
+    assert.equal(String(requests[1]?.input), "https://api.topomare.test/v1/catalog/proposals");
+    assert.equal((requests[1]?.init?.headers as Record<string, string>).authorization, "Bearer test-token");
+    assert.equal(JSON.parse(String(requests[1]?.init?.body)).sourceSystem, "CLIMBING_INGEST");
+    assert.equal(
+      JSON.parse(String(requests[1]?.init?.body)).provenance[0].observedAt,
+      "2026-07-31T08:30:00.000000Z"
+    );
     await assert.rejects(
       () => client.submit(publication.envelope, "Basic not-allowed"),
-      (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_rejected"
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "authentication_required"
     );
     const invalidReceipt = new CatalogProposalApiClient("https://api.topomare.test", async () => (
       new Response(JSON.stringify({ id: centralProposalId, state: "UNKNOWN" }), {
@@ -238,10 +292,100 @@ describe("climbing ingest Catalog publication", () => {
     assert.throws(() => new CatalogProposalApiClient("https://api.topomare.test/path", fetcher));
   });
 
+  it("seals exact monitored-web capture, manifest, archive, and page-version provenance", async () => {
+    const capturedAt = "2026-08-14T10:11:12.123456Z";
+    const publication = await catalogPublicationInternals.buildPublication(
+      {
+        query: async () => ({
+          rowCount: 1,
+          rows: [finalStampRow({
+            documentFilename: "serra-azul-web-snapshot.tar.zst",
+            documentMediaType: "application/vnd.topomare.web-snapshot+tar+zstd",
+            documentSourceKind: "web_snapshot",
+            documentCapturedAt: capturedAt,
+            documentCreatedAt: "2026-08-14T10:12:00.000000Z",
+            webSnapshot: {
+              id: webSnapshotId,
+              webSourceId,
+              webSourceCheckId,
+              status: "completed",
+              manifestSha256: "a".repeat(64),
+              archiveSha256: sourceSha256,
+              capturedAt,
+              metadata: {
+                schemaVersion: "climbing-web-snapshot-v1",
+                canonicalUrl: "https://example.test/serra-azul"
+              }
+            },
+            webSnapshotPage: {
+              id: webSnapshotPageId,
+              webPageVersionId,
+              pageKey: "https://example.test/serra-azul",
+              sourceUrl: "https://example.test/serra-azul",
+              sourceTitle: "Serra Azul",
+              contentSha256: "c".repeat(64),
+              semanticSha256: "d".repeat(64),
+              changeFingerprintSha256: "e".repeat(64),
+              capturedAt
+            }
+          })]
+        })
+      },
+      finalStampProposalId,
+      { selection: { visibility: "MEMBERS" } },
+      submittedByUserId
+    );
+
+    assert.equal(publication.envelope.provenance[0]?.observedAt, capturedAt);
+    const citation = JSON.parse(publication.envelope.provenance[0]?.citation ?? "null") as Record<string, unknown>;
+    assert.equal(citation.sourceKind, "web_snapshot");
+    assert.equal(citation.webSnapshotId, webSnapshotId);
+    assert.equal(citation.webSnapshotManifestSha256, "a".repeat(64));
+    assert.equal(citation.webSnapshotArchiveSha256, sourceSha256);
+    assert.equal(citation.webSnapshotPageId, webSnapshotPageId);
+    assert.equal(citation.webPageVersionId, webPageVersionId);
+    assert.equal((publication.evidence.webSnapshot as Record<string, unknown>).archiveSha256, sourceSha256);
+    assert.equal((publication.evidence.webSnapshotPage as Record<string, unknown>).contentSha256, "c".repeat(64));
+    assert.equal(publication.sourceBinding.webSnapshotId, webSnapshotId);
+
+    await assert.rejects(
+      () => catalogPublicationInternals.buildPublication(
+        {
+          query: async () => ({
+            rowCount: 1,
+            rows: [finalStampRow({
+              documentSourceKind: "web_snapshot",
+              webSnapshot: {
+                id: webSnapshotId,
+                webSourceId,
+                webSourceCheckId,
+                status: "completed",
+                manifestSha256: "a".repeat(64),
+                archiveSha256: "f".repeat(64),
+                capturedAt: "2026-07-31T08:30:00.000000Z",
+                metadata: {}
+              },
+              webSnapshotPage: null
+            })]
+          })
+        },
+        finalStampProposalId,
+        { selection: { visibility: "MEMBERS" } },
+        submittedByUserId
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "not_finalized"
+    );
+  });
+
   it("seals source evidence once, records two audit events, and replays idempotently", async () => {
     const db = new PublicationDb();
     let centralCalls = 0;
-    const fetcher: Fetch = async (_input, init) => {
+    let authorizationCalls = 0;
+    const fetcher: Fetch = async (input, init) => {
+      if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
+        authorizationCalls += 1;
+        return submissionAuthorization();
+      }
       centralCalls += 1;
       const envelope = JSON.parse(String(init?.body));
       return new Response(JSON.stringify({
@@ -255,7 +399,7 @@ describe("climbing ingest Catalog publication", () => {
       { connect: async () => db },
       new CatalogProposalApiClient("https://api.topomare.test", fetcher)
     );
-    const body = { submittedByUserId, selection: { visibility: "MEMBERS" } };
+    const body = { selection: { visibility: "MEMBERS" } };
     const created = await service.submit(finalStampProposalId, body, "Bearer reviewer-token");
     const replayed = await service.submit(finalStampProposalId, body, "Bearer reviewer-token");
 
@@ -264,11 +408,78 @@ describe("climbing ingest Catalog publication", () => {
     assert.equal(created.snapshotId, snapshotId);
     assert.equal(replayed.centralProposalId, centralProposalId);
     assert.equal(centralCalls, 2);
-    assert.equal(db.calls.filter((call) => call.statement.includes("pg_advisory_xact_lock")).length, 2);
+    assert.equal(authorizationCalls, 2);
+    assert.equal(db.calls.filter((call) => call.statement.includes("pg_advisory_lock")).length, 2);
     assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_snapshots")).length, 1);
     assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_submission_receipts")).length, 1);
     assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_audit_events")).length, 2);
     assert.equal(db.released, true);
+
+    assert.ok(db.snapshot);
+    const sealedSnapshot = structuredClone(db.snapshot);
+    const corruptions: Array<(snapshot: Record<string, unknown>) => void> = [
+      (snapshot) => { snapshot.evidenceSha256 = "f".repeat(64); },
+      (snapshot) => { snapshot.finalStampProposalId = sourceDocumentId; },
+      (snapshot) => { snapshot.candidateId = sourceDocumentId; },
+      (snapshot) => { snapshot.sourcePageId = sourceDocumentId; },
+      (snapshot) => { snapshot.envelopeCanonicalJson = `${String(snapshot.envelopeCanonicalJson)} `; }
+    ];
+    for (const corrupt of corruptions) {
+      db.snapshot = structuredClone(sealedSnapshot);
+      corrupt(db.snapshot);
+      await assert.rejects(
+        () => service.submit(finalStampProposalId, body, "Bearer reviewer-token"),
+        (error: unknown) => error instanceof CatalogPublicationError && error.code === "snapshot_conflict"
+      );
+    }
+    assert.equal(centralCalls, 2);
+    assert.equal(authorizationCalls, 2 + corruptions.length);
+  });
+
+  it("authenticates and authorizes centrally before connecting to or sealing the local database", async () => {
+    let connections = 0;
+    const serviceForStatus = (status: number) => new CatalogPublicationService(
+        {
+          connect: async () => {
+            connections += 1;
+            return new PublicationDb();
+          }
+        },
+        new CatalogProposalApiClient("https://api.topomare.test", async () => (
+          new Response(JSON.stringify({ error: status === 401 ? "unauthorized" : "permission_denied" }), {
+            status,
+            headers: { "content-type": "application/json" }
+          })
+        ))
+      );
+
+    await assert.rejects(
+      () => serviceForStatus(401).submit(
+        finalStampProposalId,
+        { selection: { visibility: "MEMBERS" } },
+        "Bearer expired-or-forged-token"
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "authentication_required"
+    );
+    await assert.rejects(
+      () => serviceForStatus(403).submit(
+        finalStampProposalId,
+        { selection: { visibility: "MEMBERS" } },
+        "Bearer unauthorized-user"
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "permission_denied"
+    );
+    assert.equal(connections, 0);
+
+    await assert.rejects(
+      () => serviceForStatus(403).submit(
+        finalStampProposalId,
+        { submittedByUserId, selection: { visibility: "MEMBERS" } },
+        "Bearer unauthorized-user"
+      ),
+      (error: unknown) => error instanceof z.ZodError
+    );
+    assert.equal(connections, 0);
   });
 
   it("fails closed before contacting Catalog when Final Stamp is incomplete", async () => {
@@ -276,34 +487,60 @@ describe("climbing ingest Catalog publication", () => {
       () => catalogPublicationInternals.buildPublication(
         { query: async () => ({ rowCount: 1, rows: [finalStampRow({ finalizedAt: null })] }) },
         finalStampProposalId,
-        { submittedByUserId, selection: { visibility: "PRIVATE" } }
+        { selection: { visibility: "PRIVATE" } },
+        submittedByUserId
       ),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "not_finalized"
     );
   });
 
-  it("rolls back without sealing evidence when the central payload digest differs", async () => {
+  it("refuses to seal a source whose immutable original bytes were deleted", async () => {
+    for (const originalDeletedAt of ["2026-08-18T12:00:00Z", null]) {
+      await assert.rejects(
+        () => catalogPublicationInternals.buildPublication(
+          {
+            query: async () => ({
+              rowCount: 1,
+              rows: [finalStampRow({
+                documentMetadata: { originalDeletedAt }
+              })]
+            })
+          },
+          finalStampProposalId,
+          { selection: { visibility: "PRIVATE" } },
+          submittedByUserId
+        ),
+        (error: unknown) => error instanceof CatalogPublicationError && error.code === "not_finalized"
+      );
+    }
+  });
+
+  it("keeps the sealed retry evidence without recording a receipt when the central payload digest differs", async () => {
     const db = new PublicationDb();
     const service = new CatalogPublicationService(
       { connect: async () => db },
-      new CatalogProposalApiClient("https://api.topomare.test", async () => (
-        new Response(JSON.stringify({
-          id: centralProposalId,
-          state: "SUBMITTED",
-          payloadSha256: "c".repeat(64),
-          created: true
-        }), { status: 201, headers: { "content-type": "application/json" } })
+      new CatalogProposalApiClient("https://api.topomare.test", async (input) => (
+        String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")
+          ? submissionAuthorization()
+          : new Response(JSON.stringify({
+              id: centralProposalId,
+              state: "SUBMITTED",
+              payloadSha256: "c".repeat(64),
+              created: true
+            }), { status: 201, headers: { "content-type": "application/json" } })
       ))
     );
     await assert.rejects(
       () => service.submit(
         finalStampProposalId,
-        { submittedByUserId, selection: { visibility: "MEMBERS" } },
+        { selection: { visibility: "MEMBERS" } },
         "Bearer reviewer-token"
       ),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
     );
-    assert.equal(db.snapshot, null);
-    assert.ok(db.calls.some((call) => call.statement === "ROLLBACK"));
+    assert.ok(db.snapshot);
+    assert.equal(db.receipt, null);
+    assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_snapshots")).length, 1);
+    assert.equal(db.calls.filter((call) => call.statement.includes("INSERT INTO catalog_proposal_submission_receipts")).length, 0);
   });
 });

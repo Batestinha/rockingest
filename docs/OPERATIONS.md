@@ -116,12 +116,39 @@ curl -fsS -X POST \
   "http://localhost:4100/api/codex/candidate-decision-proposals/<final-stamp-id>/catalog-proposal" \
   -H "authorization: Bearer <topomare-user-access-token>" \
   -H "content-type: application/json" \
-  -d '{"submittedByUserId":"<topomare-user-id>","selection":{"visibility":"MEMBERS"}}'
+  -d '{"selection":{"visibility":"MEMBERS"}}'
 ```
 
 Crags and sectors additionally require `parentCatalogEntityId`; boulder problems require `boulderCatalogEntityId`. Updates require both `targetCatalogEntityId` and `baseCatalogVersion`. The reviewed name, grade, and description are derived from the final-stamped payload and cannot be caller-authored at this boundary.
 
-The API holds no bearer-token copy. It seals the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection only after the central API accepts the authenticated request. Replays use the same central idempotency key and must match the immutable local snapshot and receipt.
+The API holds no bearer-token copy. Before opening a local transaction, it asks Central for the strict v1 ACTIVE-account and effective-`climbing_ingest.submit` projection, then derives the actor UUID from that response. Only then does it seal the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection. Replays use the same central idempotency key and must match the immutable local snapshot and receipt, including recovery when Central persisted the proposal but its response was lost.
+
+Migration `023_catalog_proposal_source_evidence.sql` deliberately refuses to run if migration 022 already contains snapshot rows: the missing relation bindings and exact JSON bytes cannot be guessed safely. Before releasing a build containing migration 023, run this preflight against every target database and retain its output with the release evidence:
+
+```bash
+docker compose exec -T db psql -U climbing -d climbing_guide_ingest -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+DECLARE
+  legacy_snapshot_count bigint := 0;
+BEGIN
+  IF to_regclass('public.catalog_proposal_snapshots') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.catalog_proposal_snapshots'
+      INTO legacy_snapshot_count;
+  END IF;
+  IF legacy_snapshot_count <> 0 THEN
+    RAISE EXCEPTION
+      'migration 023 release blocked: % legacy migration-022 Catalog snapshot rows require a reviewed offline reissue plan',
+      legacy_snapshot_count;
+  END IF;
+  RAISE NOTICE 'migration 023 preflight passed: zero legacy Catalog snapshot rows';
+END;
+$$;
+SQL
+```
+
+A nonzero result is a release stop: keep that deployment on its current version, preserve a database backup and row inventory, and design and test a separate offline Catalog reissue procedure. There is no supported in-place replay, row deletion, or guard bypass for that state. A missing table or a zero count is the only supported migration-023 release input.
+
+An `original_only` document deletion commits `metadata.originalDeletedAt` with `originalDeletionStatus: "pending"` before touching storage. Catalog sealing and upload reuse fail closed as soon as that logical marker is durable. Successful byte removal advances the marker to `completed`; a storage failure leaves `pending` and the same deletion request is the idempotent recovery action.
 
 ## Backup and Restore
 

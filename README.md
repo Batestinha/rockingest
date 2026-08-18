@@ -153,7 +153,7 @@ Related API areas:
 - `POST /api/codex/candidate-decision-proposals/:id/finalize`
 - `POST /api/codex/candidate-decision-proposals/:id/catalog-proposal`
 
-Catalog publication currently maps reviewed areas, crags, sectors, and boulder problems into Catalog proposal schema version 1. Hierarchy and boulder parents are explicit Catalog entity selections. Other candidate types fail closed until the central versioned contract represents them. Publication requires the final-stamp reviewer’s Topomare bearer identity; no access token is persisted locally.
+Catalog publication currently maps reviewed areas, crags, sectors, and boulder problems into Catalog proposal schema version 1. Hierarchy and boulder parents are explicit Catalog entity selections. Other candidate types fail closed until the central versioned contract represents them. Before any local evidence is sealed, Central must authenticate the server-forwarded bearer and affirm an ACTIVE account with effective `climbing_ingest.submit`; the Topomare actor UUID is derived only from that strict projection, never from the request body. The reviewed browser workflow uses the dedicated confidential BFF/session boundary at `https://ingest.topomare.de` (plus one exact configured Tailscale origin), so no access token is exposed to the browser or persisted locally.
 
 ### Document Campaigns
 
@@ -283,6 +283,6 @@ The deployer rebuilds the services in `AUTO_PATCH_DEPLOY_SERVICES`, defaulting t
 
 - The web review console is not currently implemented.
 - Browser-rendered capture for JavaScript-only websites is not currently implemented; monitored capture supports semantic server-rendered HTML.
-- The publication UI still needs schema-aware Catalog parent/boulder selectors and a bearer-authenticated submit action; raw JSON must not be used for this workflow.
+- The publication UI still needs schema-aware Catalog parent/boulder selectors and a BFF-session submit action; raw JSON and browser-held bearer tokens must not be used for this workflow.
 - Catalog proposal schema version 1 does not represent walls, sport or multipitch routes, pitches, approaches, parking, access/hazard notes, or ingest topo images. Those types fail closed.
 - Canonical browsing, review, and publication belong to the central Topomare Catalog surface rather than this extraction service.

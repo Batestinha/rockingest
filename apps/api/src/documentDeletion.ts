@@ -24,7 +24,10 @@ export function documentOriginalDeletedAt(metadata: unknown): string | null {
 }
 
 export function documentOriginalAvailable(metadata: unknown): boolean {
-  return documentOriginalDeletedAt(metadata) === null;
+  return !metadata
+    || typeof metadata !== "object"
+    || Array.isArray(metadata)
+    || !Object.hasOwn(metadata, "originalDeletedAt");
 }
 
 export function uniqueStoragePaths(paths: readonly unknown[]): string[] {

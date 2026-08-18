@@ -5,7 +5,6 @@ import type { CatalogPublicationService } from "../catalogPublication.js";
 import { registerCatalogPublicationRoutes } from "./catalogPublications.js";
 
 const proposalId = "11111111-1111-4111-8111-111111111111";
-const userId = "22222222-2222-4222-8222-222222222222";
 
 describe("Catalog publication route", () => {
   it("fails closed when the central Catalog is not configured", async () => {
@@ -15,7 +14,7 @@ describe("Catalog publication route", () => {
       method: "POST",
       url: `/api/codex/candidate-decision-proposals/${proposalId}/catalog-proposal`,
       headers: { authorization: "Bearer reviewer-token" },
-      payload: { submittedByUserId: userId, selection: { visibility: "MEMBERS" } }
+      payload: { selection: { visibility: "MEMBERS" } }
     });
     assert.equal(response.statusCode, 503);
     assert.equal(response.json().error, "catalog_not_configured");
@@ -42,20 +41,28 @@ describe("Catalog publication route", () => {
     const missingAuth = await app.inject({
       method: "POST",
       url: `/api/codex/candidate-decision-proposals/${proposalId}/catalog-proposal`,
-      payload: { submittedByUserId: userId, selection: { visibility: "MEMBERS" } }
+      payload: { selection: { visibility: "MEMBERS" } }
     });
     assert.equal(missingAuth.statusCode, 401);
+
+    const wrongScheme = await app.inject({
+      method: "POST",
+      url: `/api/codex/candidate-decision-proposals/${proposalId}/catalog-proposal`,
+      headers: { authorization: "Basic reviewer-token" },
+      payload: { selection: { visibility: "MEMBERS" } }
+    });
+    assert.equal(wrongScheme.statusCode, 401);
 
     const response = await app.inject({
       method: "POST",
       url: `/api/codex/candidate-decision-proposals/${proposalId}/catalog-proposal`,
       headers: { authorization: "Bearer reviewer-token" },
-      payload: { submittedByUserId: userId, selection: { visibility: "MEMBERS" } }
+      payload: { selection: { visibility: "MEMBERS" } }
     });
     assert.equal(response.statusCode, 201);
     assert.deepEqual(calls, [[
       proposalId,
-      { submittedByUserId: userId, selection: { visibility: "MEMBERS" } },
+      { selection: { visibility: "MEMBERS" } },
       "Bearer reviewer-token"
     ]]);
     await app.close();

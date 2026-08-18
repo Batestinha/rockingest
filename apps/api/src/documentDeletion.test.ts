@@ -12,7 +12,9 @@ test("detects original file deletion metadata", () => {
   assert.equal(documentOriginalAvailable({}), true);
   assert.equal(documentOriginalDeletedAt({}), null);
   assert.equal(documentOriginalAvailable({ originalDeletedAt: "2026-07-17T12:00:00Z" }), false);
+  assert.equal(documentOriginalAvailable({ originalDeletedAt: null }), false);
   assert.equal(documentOriginalDeletedAt({ originalDeletedAt: "2026-07-17T12:00:00Z" }), "2026-07-17T12:00:00Z");
+  assert.equal(documentOriginalDeletedAt({ originalDeletedAt: null }), null);
 });
 
 test("deduplicates non-empty storage paths", () => {

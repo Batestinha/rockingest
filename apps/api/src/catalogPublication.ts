@@ -9,7 +9,12 @@ const StableIdentifierSchema = z
   .min(1)
   .max(255)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u);
+const CanonicalUtcTimestampSchema = z
+  .string()
+  .datetime({ offset: true })
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u);
 const VisibilitySchema = z.enum(["PRIVATE", "MEMBERS", "PUBLIC"]);
+const SourceKindSchema = z.enum(["file_upload", "web_snapshot"]);
 const CatalogStateSchema = z.enum([
   "SUBMITTED",
   "IN_REVIEW",
@@ -44,7 +49,6 @@ export const CatalogPublicationSelectionSchema = z.object({
 });
 
 export const CatalogPublicationRequestSchema = z.object({
-  submittedByUserId: UuidSchema,
   selection: CatalogPublicationSelectionSchema
 }).strict();
 
@@ -99,7 +103,17 @@ const CentralProposalResponseSchema = z.object({
   created: z.boolean()
 }).strict();
 
+export const CentralCatalogSubmissionAuthorizationSchema = z.object({
+  schemaVersion: z.literal(1),
+  authorized: z.literal(true),
+  applicationKey: z.literal("climbing-ingest"),
+  permissionKey: z.literal("climbing_ingest.submit"),
+  accountStatus: z.literal("ACTIVE"),
+  topomareUserId: UuidSchema
+}).strict();
+
 export type CentralProposalResponse = z.infer<typeof CentralProposalResponseSchema>;
+export type CentralCatalogSubmissionAuthorization = z.infer<typeof CentralCatalogSubmissionAuthorizationSchema>;
 
 const ArtifactSchema = z.object({
   id: UuidSchema,
@@ -111,10 +125,33 @@ const ArtifactSchema = z.object({
   createdAt: z.coerce.date()
 }).strict();
 
+const WebSnapshotRowSchema = z.object({
+  id: UuidSchema,
+  webSourceId: UuidSchema,
+  webSourceCheckId: UuidSchema,
+  status: z.enum(["completed", "partial"]),
+  manifestSha256: Sha256Schema,
+  archiveSha256: Sha256Schema,
+  capturedAt: CanonicalUtcTimestampSchema,
+  metadata: z.unknown()
+}).strict();
+
+const WebSnapshotPageRowSchema = z.object({
+  id: UuidSchema,
+  webPageVersionId: UuidSchema,
+  pageKey: z.string().trim().min(1).max(500),
+  sourceUrl: z.string().url().max(2_000),
+  sourceTitle: z.string().max(1_000).nullable(),
+  contentSha256: Sha256Schema,
+  semanticSha256: Sha256Schema,
+  changeFingerprintSha256: Sha256Schema,
+  capturedAt: CanonicalUtcTimestampSchema
+}).strict();
+
 const FinalStampRowSchema = z.object({
   finalStampProposalId: UuidSchema,
   proposalStatus: z.string(),
-  finalizedAt: z.coerce.date().nullable(),
+  finalizedAt: CanonicalUtcTimestampSchema.nullable(),
   finalReviewerId: UuidSchema.nullable(),
   proposedDecision: z.unknown(),
   safetyReport: z.unknown(),
@@ -134,8 +171,14 @@ const FinalStampRowSchema = z.object({
   documentFilename: z.string().min(1),
   documentMediaType: z.string().min(1),
   documentSha256: Sha256Schema,
+  documentStoragePath: z.string().min(1),
   documentSourceRights: z.string().min(1),
-  documentCreatedAt: z.coerce.date(),
+  documentSourceKind: SourceKindSchema,
+  documentCapturedAt: CanonicalUtcTimestampSchema,
+  documentCreatedAt: CanonicalUtcTimestampSchema,
+  documentMetadata: z.unknown(),
+  webSnapshot: WebSnapshotRowSchema.nullable(),
+  webSnapshotPage: WebSnapshotPageRowSchema.nullable(),
   pageNumber: z.number().int().positive().nullable(),
   pageText: z.string().nullable(),
   pageArtifact: z.unknown().nullable(),
@@ -144,13 +187,56 @@ const FinalStampRowSchema = z.object({
 
 const ExistingSnapshotRowSchema = z.object({
   snapshotId: UuidSchema,
+  finalStampProposalId: UuidSchema,
+  finalDecisionId: UuidSchema,
+  candidateId: UuidSchema,
   submittedByUserId: UuidSchema,
+  sourceVersion: StableIdentifierSchema,
+  idempotencyKey: StableIdentifierSchema,
+  ingestionRunId: UuidSchema,
+  sourcePageId: UuidSchema.nullable(),
+  sourceDocumentId: UuidSchema,
+  sourceDocumentKind: SourceKindSchema,
+  sourceDocumentSha256: Sha256Schema,
+  sourceDocumentCapturedAt: CanonicalUtcTimestampSchema,
+  webSnapshotId: UuidSchema.nullable(),
+  webSnapshotManifestSha256: Sha256Schema.nullable(),
+  webSnapshotArchiveSha256: Sha256Schema.nullable(),
+  webSnapshotPageId: UuidSchema.nullable(),
+  webPageVersionId: UuidSchema.nullable(),
   envelope: ClimbingIngestCatalogEnvelopeSchema,
+  envelopeCanonicalJson: z.string().min(1),
   envelopeSha256: Sha256Schema,
   evidence: z.object({
     schemaVersion: z.literal("climbing-ingest-catalog-snapshot-v1"),
+    finalStamp: z.object({
+      proposalId: UuidSchema,
+      finalDecisionId: UuidSchema
+    }).passthrough(),
+    candidate: z.object({
+      id: UuidSchema,
+      ingestionRunId: UuidSchema
+    }).passthrough(),
+    sourceDocument: z.object({
+      id: UuidSchema,
+      sourceKind: SourceKindSchema,
+      sha256: Sha256Schema,
+      capturedAt: CanonicalUtcTimestampSchema
+    }).passthrough(),
+    webSnapshot: z.object({
+      id: UuidSchema,
+      manifestSha256: Sha256Schema,
+      archiveSha256: Sha256Schema
+    }).passthrough().nullable(),
+    webSnapshotPage: z.object({
+      id: UuidSchema,
+      webPageVersionId: UuidSchema
+    }).passthrough().nullable(),
+    sourcePage: z.object({ id: UuidSchema }).passthrough().nullable(),
     selection: CatalogPublicationSelectionSchema
   }).passthrough(),
+  evidenceCanonicalJson: z.string().min(1),
+  evidenceSha256: Sha256Schema,
   centralProposalId: UuidSchema.nullable(),
   centralState: CatalogStateSchema.nullable(),
   centralPayloadSha256: Sha256Schema.nullable(),
@@ -182,6 +268,8 @@ export class CatalogPublicationError extends Error {
       | "unsupported_entity_type"
       | "invalid_mapping"
       | "snapshot_conflict"
+      | "authentication_required"
+      | "permission_denied"
       | "central_rejected"
       | "central_response_invalid",
     message: string
@@ -217,11 +305,58 @@ export class CatalogProposalApiClient {
     this.#timeoutMs = timeoutMs;
   }
 
+  async authorizeSubmission(authorization: string): Promise<CentralCatalogSubmissionAuthorization> {
+    requireBearerAuthorization(authorization);
+
+    let response: Response;
+    try {
+      response = await this.#fetch(
+        `${this.#origin}/v1/integrations/climbing-ingest/submission-authorization`,
+        {
+          method: "GET",
+          headers: { accept: "application/json", authorization },
+          redirect: "error",
+          signal: AbortSignal.timeout(this.#timeoutMs)
+        }
+      );
+    } catch {
+      throw new CatalogPublicationError(
+        "central_rejected",
+        "Central account authorization is unavailable or timed out."
+      );
+    }
+    const responseBody: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      if (response.status === 401) {
+        throw new CatalogPublicationError(
+          "authentication_required",
+          "Central rejected the bearer identity."
+        );
+      }
+      if (response.status === 403) {
+        throw new CatalogPublicationError(
+          "permission_denied",
+          "Central denied climbing_ingest.submit for this account."
+        );
+      }
+      throw new CatalogPublicationError(
+        "central_rejected",
+        `Central account authorization failed with HTTP ${response.status}.`
+      );
+    }
+    const parsed = CentralCatalogSubmissionAuthorizationSchema.safeParse(responseBody);
+    if (!parsed.success) {
+      throw new CatalogPublicationError(
+        "central_response_invalid",
+        "Central returned an invalid Catalog submission authorization."
+      );
+    }
+    return parsed.data;
+  }
+
   async submit(envelopeInput: ClimbingIngestCatalogEnvelope, authorization: string): Promise<CentralProposalResponse> {
     const envelope = ClimbingIngestCatalogEnvelopeSchema.parse(envelopeInput);
-    if (!/^Bearer [^\s]+$/u.test(authorization)) {
-      throw new CatalogPublicationError("central_rejected", "A single bearer token is required for Catalog submission.");
-    }
+    requireBearerAuthorization(authorization);
 
     let response: Response;
     try {
@@ -274,14 +409,27 @@ export class CatalogPublicationService {
   async submit(finalStampProposalId: string, bodyInput: unknown, authorization: string): Promise<CatalogPublicationResult> {
     const proposalId = UuidSchema.parse(finalStampProposalId);
     const body = CatalogPublicationRequestSchema.parse(bodyInput);
+    // Resolve both identity and effective submit permission before acquiring any
+    // local lock or sealing immutable evidence. The request body cannot author
+    // the Topomare actor identity.
+    const authorizationProjection = await this.catalogApi.authorizeSubmission(authorization);
+    const actorUserId = authorizationProjection.topomareUserId;
     const client = await this.pool.connect();
+    let transactionOpen = false;
+    let advisoryLockHeld = false;
     try {
+      await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [proposalId]);
+      advisoryLockHeld = true;
+
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [proposalId]);
+      transactionOpen = true;
       const existing = await loadExistingSnapshot(client, proposalId);
       const publication = existing
-        ? publicationFromExistingSnapshot(existing, body)
-        : await buildPublication(client, proposalId, body);
+        ? publicationFromExistingSnapshot(existing, proposalId, body, actorUserId)
+        : await buildPublication(client, proposalId, body, actorUserId);
+      const sealed = existing ?? await sealSnapshot(client, publication, actorUserId);
+      await client.query("COMMIT");
+      transactionOpen = false;
 
       const central = await this.catalogApi.submit(publication.envelope, authorization);
       if (central.payloadSha256 !== publication.envelopeSha256) {
@@ -291,9 +439,19 @@ export class CatalogPublicationService {
         );
       }
 
-      const stored = existing ?? await sealSnapshot(client, publication, body.submittedByUserId);
-      await recordSubmissionReceipt(client, stored, central, body.submittedByUserId);
+      await client.query("BEGIN");
+      transactionOpen = true;
+      const stored = await loadExistingSnapshot(client, proposalId);
+      if (stored === null || stored.snapshotId !== sealed.snapshotId) {
+        throw new CatalogPublicationError("snapshot_conflict", "The sealed Catalog snapshot disappeared before receipt recording.");
+      }
+      const replayedPublication = publicationFromExistingSnapshot(stored, proposalId, body, actorUserId);
+      if (replayedPublication.envelopeSha256 !== publication.envelopeSha256) {
+        throw new CatalogPublicationError("snapshot_conflict", "The sealed Catalog envelope changed before receipt recording.");
+      }
+      await recordSubmissionReceipt(client, stored, central, actorUserId);
       await client.query("COMMIT");
+      transactionOpen = false;
       return {
         snapshotId: stored.snapshotId,
         centralProposalId: central.id,
@@ -302,11 +460,25 @@ export class CatalogPublicationService {
         replayed: !central.created
       };
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
+      if (transactionOpen) {
+        await client.query("ROLLBACK").catch(() => undefined);
+      }
       throw error;
     } finally {
+      if (advisoryLockHeld) {
+        await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [proposalId]).catch(() => undefined);
+      }
       client.release();
     }
+  }
+}
+
+function requireBearerAuthorization(authorization: string): void {
+  if (!/^Bearer [^\s]+$/u.test(authorization)) {
+    throw new CatalogPublicationError(
+      "authentication_required",
+      "A single bearer token is required for Catalog submission."
+    );
   }
 }
 
@@ -334,6 +506,10 @@ function canonicalJson(value: unknown): string {
 
 function sha256(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
+}
+
+function sha256Utf8(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
 function extractedValue(payload: CandidatePayload, key: string): unknown {
@@ -444,19 +620,33 @@ interface BuiltPublication {
   envelopeSha256: string;
   evidence: Record<string, unknown>;
   evidenceSha256: string;
+  sourceBinding: {
+    ingestionRunId: string;
+    sourcePageId: string | null;
+    sourceDocumentId: string;
+    sourceDocumentKind: z.infer<typeof SourceKindSchema>;
+    sourceDocumentSha256: string;
+    sourceDocumentCapturedAt: string;
+    webSnapshotId: string | null;
+    webSnapshotManifestSha256: string | null;
+    webSnapshotArchiveSha256: string | null;
+    webSnapshotPageId: string | null;
+    webPageVersionId: string | null;
+  };
 }
 
 async function buildPublication(
   client: QueryClient,
   finalStampProposalId: string,
-  body: CatalogPublicationRequest
+  body: CatalogPublicationRequest,
+  actorUserId: string
 ): Promise<BuiltPublication> {
   const result = await client.query(
     `
       SELECT
         p.id::text AS "finalStampProposalId",
         p.status AS "proposalStatus",
-        p.finalized_at AS "finalizedAt",
+        to_char(p.finalized_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "finalizedAt",
         p.final_reviewer_id::text AS "finalReviewerId",
         p.proposed_decision_json AS "proposedDecision",
         p.safety_report_json AS "safetyReport",
@@ -476,8 +666,33 @@ async function buildPublication(
         d.original_filename AS "documentFilename",
         d.media_type AS "documentMediaType",
         d.sha256 AS "documentSha256",
+        d.storage_path AS "documentStoragePath",
         d.source_rights AS "documentSourceRights",
-        d.created_at AS "documentCreatedAt",
+        d.source_kind AS "documentSourceKind",
+        to_char(d.captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "documentCapturedAt",
+        to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "documentCreatedAt",
+        d.metadata AS "documentMetadata",
+        CASE WHEN ws.id IS NULL THEN NULL ELSE json_build_object(
+          'id', ws.id::text,
+          'webSourceId', ws.web_source_id::text,
+          'webSourceCheckId', ws.web_source_check_id::text,
+          'status', ws.status,
+          'manifestSha256', ws.manifest_sha256,
+          'archiveSha256', ws.archive_sha256,
+          'capturedAt', to_char(ws.captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+          'metadata', ws.metadata_json
+        ) END AS "webSnapshot",
+        CASE WHEN wsp.id IS NULL THEN NULL ELSE json_build_object(
+          'id', wsp.id::text,
+          'webPageVersionId', wpv.id::text,
+          'pageKey', wsp.page_key,
+          'sourceUrl', wsp.source_url,
+          'sourceTitle', wsp.source_title,
+          'contentSha256', wpv.content_sha256,
+          'semanticSha256', wpv.semantic_sha256,
+          'changeFingerprintSha256', wpv.change_fingerprint_sha256,
+          'capturedAt', to_char(wpv.captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+        ) END AS "webSnapshotPage",
         sp.page_number AS "pageNumber",
         sp.text_content AS "pageText",
         sp.artifact AS "pageArtifact",
@@ -500,6 +715,9 @@ async function buildPublication(
       JOIN candidate_entities c ON c.id = p.candidate_entity_id
       JOIN source_documents d ON d.id = c.source_document_id
       LEFT JOIN source_pages sp ON sp.id = c.source_page_id
+      LEFT JOIN web_snapshots ws ON ws.source_document_id = d.id
+      LEFT JOIN web_snapshot_pages wsp ON wsp.id = sp.web_snapshot_page_id
+      LEFT JOIN web_page_versions wpv ON wpv.id = wsp.web_page_version_id
       WHERE p.id = $1
       FOR UPDATE OF p, rd, c, d
     `,
@@ -509,6 +727,31 @@ async function buildPublication(
     throw new CatalogPublicationError("not_found", "Final-stamp proposal was not found.");
   }
   const row = FinalStampRowSchema.parse(result.rows[0]);
+  if (
+    typeof row.documentMetadata === "object"
+    && row.documentMetadata !== null
+    && !Array.isArray(row.documentMetadata)
+    && Object.hasOwn(row.documentMetadata, "originalDeletedAt")
+  ) {
+    throw new CatalogPublicationError("not_finalized", "The immutable source bytes were deleted before Catalog sealing.");
+  }
+  if (row.documentSourceKind === "file_upload") {
+    if (row.webSnapshot !== null || row.webSnapshotPage !== null) {
+      throw new CatalogPublicationError("not_finalized", "File-upload evidence cannot be bound to a web snapshot.");
+    }
+  } else {
+    if (
+      row.webSnapshot === null
+      || row.webSnapshot.archiveSha256 !== row.documentSha256
+      || row.webSnapshot.capturedAt !== row.documentCapturedAt
+      || (row.sourcePageId !== null && row.webSnapshotPage === null)
+    ) {
+      throw new CatalogPublicationError(
+        "not_finalized",
+        "Web-snapshot evidence is incomplete or does not match the immutable source document."
+      );
+    }
+  }
   if (
     row.proposalStatus !== "applied"
     || row.finalizedAt === null
@@ -531,14 +774,13 @@ async function buildPublication(
 
   const artifactEvidence = row.artifacts.map((artifact) => ({
     ...artifact,
-    createdAt: artifact.createdAt.toISOString(),
-    payloadSha256: sha256(artifact.payload)
+    createdAt: artifact.createdAt.toISOString()
   }));
   const evidenceBase = {
     schemaVersion: "climbing-ingest-catalog-snapshot-v1" as const,
     finalStamp: {
       proposalId: row.finalStampProposalId,
-      finalizedAt: row.finalizedAt.toISOString(),
+      finalizedAt: row.finalizedAt,
       finalReviewerId: row.finalReviewerId,
       finalDecisionId: row.finalDecisionId,
       finalDecision: row.finalDecision,
@@ -560,16 +802,43 @@ async function buildPublication(
       filename: row.documentFilename,
       mediaType: row.documentMediaType,
       sha256: row.documentSha256,
+      storagePath: row.documentStoragePath,
       sourceRights: row.documentSourceRights,
-      createdAt: row.documentCreatedAt.toISOString()
+      sourceKind: row.documentSourceKind,
+      capturedAt: row.documentCapturedAt,
+      createdAt: row.documentCreatedAt
     },
+    webSnapshot: row.webSnapshot
+      ? {
+          id: row.webSnapshot.id,
+          webSourceId: row.webSnapshot.webSourceId,
+          webSourceCheckId: row.webSnapshot.webSourceCheckId,
+          status: row.webSnapshot.status,
+          manifestSha256: row.webSnapshot.manifestSha256,
+          archiveSha256: row.webSnapshot.archiveSha256,
+          capturedAt: row.webSnapshot.capturedAt,
+          metadata: row.webSnapshot.metadata
+        }
+      : null,
+    webSnapshotPage: row.webSnapshotPage
+      ? {
+          id: row.webSnapshotPage.id,
+          webPageVersionId: row.webSnapshotPage.webPageVersionId,
+          pageKey: row.webSnapshotPage.pageKey,
+          sourceUrl: row.webSnapshotPage.sourceUrl,
+          sourceTitle: row.webSnapshotPage.sourceTitle,
+          contentSha256: row.webSnapshotPage.contentSha256,
+          semanticSha256: row.webSnapshotPage.semanticSha256,
+          changeFingerprintSha256: row.webSnapshotPage.changeFingerprintSha256,
+          capturedAt: row.webSnapshotPage.capturedAt
+        }
+      : null,
     sourcePage: row.sourcePageId
       ? {
           id: row.sourcePageId,
           pageNumber: row.pageNumber,
           textSha256: sha256(row.pageText ?? ""),
-          artifact: row.pageArtifact,
-          artifactSha256: sha256(row.pageArtifact)
+          artifact: row.pageArtifact
         }
       : null,
     extractionArtifacts: artifactEvidence,
@@ -584,7 +853,7 @@ async function buildPublication(
     sourceRecordId: `candidate:${row.candidateId}`,
     sourceVersion,
     idempotencyKey,
-    submittedByUserId: body.submittedByUserId,
+    submittedByUserId: actorUserId,
     changes: [catalogChange(row.candidateId, reviewedPayload, body.selection)],
     provenance: [{
       kind: "SOURCE_DOCUMENT",
@@ -593,11 +862,18 @@ async function buildPublication(
         candidateId: row.candidateId,
         finalStampProposalId: row.finalStampProposalId,
         sourceDocumentId: row.sourceDocumentId,
+        sourceKind: row.documentSourceKind,
+        sourceCapturedAt: row.documentCapturedAt,
         sourcePageId: row.sourcePageId,
         pageNumber: row.pageNumber,
+        webSnapshotId: row.webSnapshot?.id ?? null,
+        webSnapshotManifestSha256: row.webSnapshot?.manifestSha256 ?? null,
+        webSnapshotArchiveSha256: row.webSnapshot?.archiveSha256 ?? null,
+        webSnapshotPageId: row.webSnapshotPage?.id ?? null,
+        webPageVersionId: row.webSnapshotPage?.webPageVersionId ?? null,
         evidenceSha256
       }),
-      observedAt: row.documentCreatedAt.toISOString()
+      observedAt: row.documentCapturedAt
     }]
   });
   return {
@@ -607,7 +883,20 @@ async function buildPublication(
     envelope,
     envelopeSha256: sha256(envelope),
     evidence: evidenceBase,
-    evidenceSha256
+    evidenceSha256,
+    sourceBinding: {
+      ingestionRunId: row.ingestionRunId,
+      sourcePageId: row.sourcePageId,
+      sourceDocumentId: row.sourceDocumentId,
+      sourceDocumentKind: row.documentSourceKind,
+      sourceDocumentSha256: row.documentSha256,
+      sourceDocumentCapturedAt: row.documentCapturedAt,
+      webSnapshotId: row.webSnapshot?.id ?? null,
+      webSnapshotManifestSha256: row.webSnapshot?.manifestSha256 ?? null,
+      webSnapshotArchiveSha256: row.webSnapshot?.archiveSha256 ?? null,
+      webSnapshotPageId: row.webSnapshotPage?.id ?? null,
+      webPageVersionId: row.webSnapshotPage?.webPageVersionId ?? null
+    }
   };
 }
 
@@ -616,10 +905,29 @@ async function loadExistingSnapshot(client: QueryClient, finalStampProposalId: s
     `
       SELECT
         s.id::text AS "snapshotId",
+        s.final_stamp_proposal_id::text AS "finalStampProposalId",
+        s.final_decision_id::text AS "finalDecisionId",
+        s.candidate_entity_id::text AS "candidateId",
         s.submitted_by_topomare_user_id::text AS "submittedByUserId",
+        s.source_version AS "sourceVersion",
+        s.idempotency_key AS "idempotencyKey",
+        s.ingestion_run_id::text AS "ingestionRunId",
+        s.source_page_id::text AS "sourcePageId",
+        s.source_document_id::text AS "sourceDocumentId",
+        s.source_document_kind AS "sourceDocumentKind",
+        s.source_document_sha256 AS "sourceDocumentSha256",
+        to_char(s.source_document_captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "sourceDocumentCapturedAt",
+        s.web_snapshot_id::text AS "webSnapshotId",
+        s.web_snapshot_manifest_sha256 AS "webSnapshotManifestSha256",
+        s.web_snapshot_archive_sha256 AS "webSnapshotArchiveSha256",
+        s.web_snapshot_page_id::text AS "webSnapshotPageId",
+        s.web_page_version_id::text AS "webPageVersionId",
         s.envelope_json AS envelope,
+        s.envelope_canonical_json AS "envelopeCanonicalJson",
         s.envelope_sha256 AS "envelopeSha256",
         s.evidence_json AS evidence,
+        s.evidence_canonical_json AS "evidenceCanonicalJson",
+        s.evidence_sha256 AS "evidenceSha256",
         r.central_proposal_id::text AS "centralProposalId",
         r.central_state AS "centralState",
         r.central_payload_sha256 AS "centralPayloadSha256",
@@ -636,12 +944,74 @@ async function loadExistingSnapshot(client: QueryClient, finalStampProposalId: s
 
 function publicationFromExistingSnapshot(
   snapshot: z.infer<typeof ExistingSnapshotRowSchema>,
-  body: CatalogPublicationRequest
+  requestedFinalStampProposalId: string,
+  body: CatalogPublicationRequest,
+  actorUserId: string
 ): BuiltPublication {
+  const expectedIdempotencyKey = `climbing-ingest:final-stamp:${requestedFinalStampProposalId}`;
+  const expectedSourceVersion = `review:${requestedFinalStampProposalId}:sha256:${snapshot.evidenceSha256}`;
+  let citationInput: unknown = null;
+  try {
+    citationInput = JSON.parse(snapshot.envelope.provenance[0]?.citation ?? "null");
+  } catch {
+    citationInput = null;
+  }
+  const citation = z.object({
+    candidateId: UuidSchema,
+    finalStampProposalId: UuidSchema,
+    sourceDocumentId: UuidSchema,
+    sourceKind: SourceKindSchema,
+    sourceCapturedAt: CanonicalUtcTimestampSchema,
+    sourcePageId: UuidSchema.nullable(),
+    pageNumber: z.number().int().positive().nullable(),
+    webSnapshotId: UuidSchema.nullable(),
+    webSnapshotManifestSha256: Sha256Schema.nullable(),
+    webSnapshotArchiveSha256: Sha256Schema.nullable(),
+    webSnapshotPageId: UuidSchema.nullable(),
+    webPageVersionId: UuidSchema.nullable(),
+    evidenceSha256: Sha256Schema
+  }).strict().safeParse(citationInput);
   if (
-    snapshot.submittedByUserId !== body.submittedByUserId
+    snapshot.finalStampProposalId !== requestedFinalStampProposalId
+    || snapshot.submittedByUserId !== actorUserId
+    || snapshot.idempotencyKey !== expectedIdempotencyKey
+    || snapshot.sourceVersion !== expectedSourceVersion
     || canonicalJson(snapshot.evidence.selection) !== canonicalJson(body.selection)
-    || sha256(snapshot.envelope) !== snapshot.envelopeSha256
+    || canonicalJson(snapshot.envelope) !== snapshot.envelopeCanonicalJson
+    || canonicalJson(snapshot.evidence) !== snapshot.evidenceCanonicalJson
+    || sha256Utf8(snapshot.envelopeCanonicalJson) !== snapshot.envelopeSha256
+    || sha256Utf8(snapshot.evidenceCanonicalJson) !== snapshot.evidenceSha256
+    || snapshot.envelope.submittedByUserId !== actorUserId
+    || snapshot.envelope.idempotencyKey !== expectedIdempotencyKey
+    || snapshot.envelope.sourceVersion !== expectedSourceVersion
+    || snapshot.envelope.sourceRecordId !== `candidate:${snapshot.candidateId}`
+    || snapshot.evidence.finalStamp.proposalId !== requestedFinalStampProposalId
+    || snapshot.evidence.finalStamp.finalDecisionId !== snapshot.finalDecisionId
+    || snapshot.evidence.candidate.id !== snapshot.candidateId
+    || snapshot.evidence.candidate.ingestionRunId !== snapshot.ingestionRunId
+    || snapshot.evidence.sourcePage?.id !== (snapshot.sourcePageId ?? undefined)
+    || snapshot.evidence.sourceDocument.id !== snapshot.sourceDocumentId
+    || snapshot.evidence.sourceDocument.sourceKind !== snapshot.sourceDocumentKind
+    || snapshot.evidence.sourceDocument.sha256 !== snapshot.sourceDocumentSha256
+    || snapshot.evidence.sourceDocument.capturedAt !== snapshot.sourceDocumentCapturedAt
+    || snapshot.evidence.webSnapshot?.id !== (snapshot.webSnapshotId ?? undefined)
+    || snapshot.evidence.webSnapshot?.manifestSha256 !== (snapshot.webSnapshotManifestSha256 ?? undefined)
+    || snapshot.evidence.webSnapshot?.archiveSha256 !== (snapshot.webSnapshotArchiveSha256 ?? undefined)
+    || snapshot.evidence.webSnapshotPage?.id !== (snapshot.webSnapshotPageId ?? undefined)
+    || snapshot.evidence.webSnapshotPage?.webPageVersionId !== (snapshot.webPageVersionId ?? undefined)
+    || !citation.success
+    || citation.data.candidateId !== snapshot.candidateId
+    || citation.data.finalStampProposalId !== requestedFinalStampProposalId
+    || citation.data.sourceDocumentId !== snapshot.sourceDocumentId
+    || citation.data.sourceKind !== snapshot.sourceDocumentKind
+    || citation.data.sourceCapturedAt !== snapshot.sourceDocumentCapturedAt
+    || citation.data.sourcePageId !== snapshot.sourcePageId
+    || citation.data.webSnapshotId !== snapshot.webSnapshotId
+    || citation.data.webSnapshotManifestSha256 !== snapshot.webSnapshotManifestSha256
+    || citation.data.webSnapshotArchiveSha256 !== snapshot.webSnapshotArchiveSha256
+    || citation.data.webSnapshotPageId !== snapshot.webSnapshotPageId
+    || citation.data.webPageVersionId !== snapshot.webPageVersionId
+    || citation.data.evidenceSha256 !== snapshot.evidenceSha256
   ) {
     throw new CatalogPublicationError(
       "snapshot_conflict",
@@ -649,13 +1019,26 @@ function publicationFromExistingSnapshot(
     );
   }
   return {
-    finalStampProposalId: snapshot.envelope.idempotencyKey.replace("climbing-ingest:final-stamp:", ""),
-    finalDecisionId: "00000000-0000-0000-0000-000000000000",
-    candidateId: snapshot.envelope.sourceRecordId.replace("candidate:", ""),
+    finalStampProposalId: snapshot.finalStampProposalId,
+    finalDecisionId: snapshot.finalDecisionId,
+    candidateId: snapshot.candidateId,
     envelope: snapshot.envelope,
     envelopeSha256: snapshot.envelopeSha256,
     evidence: snapshot.evidence,
-    evidenceSha256: snapshot.envelope.sourceVersion.split(":sha256:")[1] ?? ""
+    evidenceSha256: snapshot.evidenceSha256,
+    sourceBinding: {
+      ingestionRunId: snapshot.ingestionRunId,
+      sourcePageId: snapshot.sourcePageId,
+      sourceDocumentId: snapshot.sourceDocumentId,
+      sourceDocumentKind: snapshot.sourceDocumentKind,
+      sourceDocumentSha256: snapshot.sourceDocumentSha256,
+      sourceDocumentCapturedAt: snapshot.sourceDocumentCapturedAt,
+      webSnapshotId: snapshot.webSnapshotId,
+      webSnapshotManifestSha256: snapshot.webSnapshotManifestSha256,
+      webSnapshotArchiveSha256: snapshot.webSnapshotArchiveSha256,
+      webSnapshotPageId: snapshot.webSnapshotPageId,
+      webPageVersionId: snapshot.webPageVersionId
+    }
   };
 }
 
@@ -670,25 +1053,54 @@ async function sealSnapshot(
         final_stamp_proposal_id,
         final_decision_id,
         candidate_entity_id,
+        ingestion_run_id,
+        source_page_id,
+        source_document_id,
+        source_document_kind,
+        source_document_sha256,
+        source_document_captured_at,
+        web_snapshot_id,
+        web_snapshot_manifest_sha256,
+        web_snapshot_archive_sha256,
+        web_snapshot_page_id,
+        web_page_version_id,
         submitted_by_topomare_user_id,
         source_version,
         idempotency_key,
         envelope_json,
+        envelope_canonical_json,
         envelope_sha256,
         evidence_json,
+        evidence_canonical_json,
         evidence_sha256
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10)
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+        $13, $14, $15, $16, $17, $18::jsonb, $19, $20, $21::jsonb, $22, $23
+      )
       RETURNING id::text AS "snapshotId"
     `,
     [
       publication.finalStampProposalId,
       publication.finalDecisionId,
       publication.candidateId,
+      publication.sourceBinding.ingestionRunId,
+      publication.sourceBinding.sourcePageId,
+      publication.sourceBinding.sourceDocumentId,
+      publication.sourceBinding.sourceDocumentKind,
+      publication.sourceBinding.sourceDocumentSha256,
+      publication.sourceBinding.sourceDocumentCapturedAt,
+      publication.sourceBinding.webSnapshotId,
+      publication.sourceBinding.webSnapshotManifestSha256,
+      publication.sourceBinding.webSnapshotArchiveSha256,
+      publication.sourceBinding.webSnapshotPageId,
+      publication.sourceBinding.webPageVersionId,
       actorUserId,
       publication.envelope.sourceVersion,
       publication.envelope.idempotencyKey,
       canonicalJson(publication.envelope),
+      canonicalJson(publication.envelope),
       publication.envelopeSha256,
+      canonicalJson(publication.evidence),
       canonicalJson(publication.evidence),
       publication.evidenceSha256
     ]
@@ -708,10 +1120,19 @@ async function sealSnapshot(
   );
   return ExistingSnapshotRowSchema.parse({
     snapshotId,
+    finalStampProposalId: publication.finalStampProposalId,
+    finalDecisionId: publication.finalDecisionId,
+    candidateId: publication.candidateId,
     submittedByUserId: actorUserId,
+    sourceVersion: publication.envelope.sourceVersion,
+    idempotencyKey: publication.envelope.idempotencyKey,
+    ...publication.sourceBinding,
     envelope: publication.envelope,
+    envelopeCanonicalJson: canonicalJson(publication.envelope),
     envelopeSha256: publication.envelopeSha256,
     evidence: publication.evidence,
+    evidenceCanonicalJson: canonicalJson(publication.evidence),
+    evidenceSha256: publication.evidenceSha256,
     centralProposalId: null,
     centralState: null,
     centralPayloadSha256: null,
@@ -765,5 +1186,6 @@ export const catalogPublicationInternals = {
   canonicalJson,
   sha256,
   catalogChange,
-  buildPublication
+  buildPublication,
+  sealSnapshot
 };

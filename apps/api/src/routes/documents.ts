@@ -46,6 +46,12 @@ export interface WebSnapshotDeletionConflict {
   webSnapshotId: string | null;
 }
 
+export interface CatalogSnapshotDeletionConflict {
+  code: "CATALOG_SOURCE_EVIDENCE_IMMUTABLE";
+  message: string;
+  requestedMode: DocumentDeletionMode;
+}
+
 function safeFilename(filename: string): string {
   return path.basename(filename).replace(/[^a-zA-Z0-9._-]+/g, "_");
 }
@@ -80,7 +86,7 @@ function uploadedDocumentSelection(alias: string): string {
     ${alias}.status,
     ${alias}.metadata,
     (${alias}.metadata->>'originalDeletedAt') AS "originalDeletedAt",
-    ((${alias}.metadata->>'originalDeletedAt') IS NULL) AS "originalAvailable",
+    (NOT (${alias}.metadata ? 'originalDeletedAt')) AS "originalAvailable",
     ${alias}.created_at AS "createdAt",
     ${alias}.updated_at AS "updatedAt"
   `;
@@ -188,6 +194,82 @@ export function webSnapshotDeletionConflict(
     webSourceId,
     webSnapshotId
   };
+}
+
+export function catalogSnapshotDeletionConflict(
+  document: Record<string, unknown>,
+  requestedMode: DocumentDeletionMode
+): CatalogSnapshotDeletionConflict | null {
+  return document.catalogSnapshotSealed === true
+    ? {
+        code: "CATALOG_SOURCE_EVIDENCE_IMMUTABLE",
+        message: "Source bytes sealed into a Catalog proposal cannot be deleted through the document API.",
+        requestedMode
+      }
+    : null;
+}
+
+export async function catalogSnapshotSealedAfterDocumentLock(
+  client: DocumentQueryClient,
+  documentId: string
+): Promise<boolean> {
+  const result = await client.query(
+    `
+      SELECT EXISTS (
+        SELECT 1
+        FROM catalog_proposal_snapshots catalog_snapshot
+        WHERE catalog_snapshot.source_document_id = $1
+      ) AS "catalogSnapshotSealed"
+    `,
+    [documentId]
+  );
+  return result.rows[0]?.catalogSnapshotSealed === true;
+}
+
+export async function lockDocumentForDeletion(
+  client: DocumentQueryClient,
+  documentId: string
+): Promise<Record<string, unknown> | null> {
+  const documentResult = await client.query(
+    `
+      SELECT
+        d.id,
+        d.original_filename AS "originalFilename",
+        d.media_type AS "mediaType",
+        d.sha256,
+        d.storage_path AS "storagePath",
+        d.source_rights AS "sourceRights",
+        d.source_kind AS "sourceKind",
+        d.captured_at AS "capturedAt",
+        d.status,
+        d.metadata,
+        (d.metadata->>'originalDeletedAt') AS "originalDeletedAt",
+        (NOT (d.metadata ? 'originalDeletedAt')) AS "originalAvailable",
+        d.created_at AS "createdAt",
+        d.updated_at AS "updatedAt",
+        snapshot.id::text AS "webSnapshotId",
+        snapshot.web_source_id::text AS "webSourceId",
+        snapshot.web_source_check_id::text AS "webSourceCheckId",
+        web_source.display_name AS "webSourceName",
+        web_source.monitoring_status AS "webSourceMonitoringStatus"
+      FROM source_documents d
+      LEFT JOIN web_snapshots snapshot ON snapshot.source_document_id = d.id
+      LEFT JOIN web_sources web_source ON web_source.id = snapshot.web_source_id
+      WHERE d.id = $1
+      FOR UPDATE OF d
+    `,
+    [documentId]
+  );
+  const document = documentResult.rows[0];
+  if (!document) {
+    return null;
+  }
+
+  // This must be a separate statement after SELECT ... FOR UPDATE returns.
+  // Under READ COMMITTED it gets a fresh snapshot after any concurrent
+  // Catalog sealer that held the document row lock has committed.
+  document.catalogSnapshotSealed = await catalogSnapshotSealedAfterDocumentLock(client, documentId);
+  return document;
 }
 
 async function writeImmutableUpload(storagePath: string, content: Buffer): Promise<void> {
@@ -300,7 +382,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
         d.status,
         d.metadata,
         (d.metadata->>'originalDeletedAt') AS "originalDeletedAt",
-        ((d.metadata->>'originalDeletedAt') IS NULL) AS "originalAvailable",
+        (NOT (d.metadata ? 'originalDeletedAt')) AS "originalAvailable",
         d.created_at AS "createdAt",
         d.updated_at AS "updatedAt",
         display_run.id AS "displayIngestionRunId",
@@ -519,7 +601,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
             status,
             metadata,
             (metadata->>'originalDeletedAt') AS "originalDeletedAt",
-            ((metadata->>'originalDeletedAt') IS NULL) AS "originalAvailable",
+            (NOT (metadata ? 'originalDeletedAt')) AS "originalAvailable",
             created_at AS "createdAt",
             updated_at AS "updatedAt"
         `,
@@ -542,48 +624,25 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
     const client = await pool.connect();
     let purgePaths: string[] = [];
     let deletedDocument: Record<string, unknown> | null = null;
+    let transactionOpen = false;
+    let deletionLockHeld = false;
 
     try {
+      await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`document-deletion:${params.id}`]);
+      deletionLockHeld = true;
       await client.query("BEGIN");
-      const documentResult = await client.query(
-        `
-          SELECT
-            d.id,
-            d.original_filename AS "originalFilename",
-            d.media_type AS "mediaType",
-            d.sha256,
-            d.storage_path AS "storagePath",
-            d.source_rights AS "sourceRights",
-            d.source_kind AS "sourceKind",
-            d.captured_at AS "capturedAt",
-            d.status,
-            d.metadata,
-            (d.metadata->>'originalDeletedAt') AS "originalDeletedAt",
-            ((d.metadata->>'originalDeletedAt') IS NULL) AS "originalAvailable",
-            d.created_at AS "createdAt",
-            d.updated_at AS "updatedAt",
-            snapshot.id::text AS "webSnapshotId",
-            snapshot.web_source_id::text AS "webSourceId",
-            snapshot.web_source_check_id::text AS "webSourceCheckId",
-            web_source.display_name AS "webSourceName",
-            web_source.monitoring_status AS "webSourceMonitoringStatus"
-          FROM source_documents d
-          LEFT JOIN web_snapshots snapshot ON snapshot.source_document_id = d.id
-          LEFT JOIN web_sources web_source ON web_source.id = snapshot.web_source_id
-          WHERE d.id = $1
-          FOR UPDATE OF d
-        `,
-        [params.id]
-      );
-      const document = documentResult.rows[0];
+      transactionOpen = true;
+      const document = await lockDocumentForDeletion(client, params.id);
       if (!document) {
         await client.query("ROLLBACK");
+        transactionOpen = false;
         return reply.code(404).send({ error: "Source document not found." });
       }
 
       const immutableSnapshotConflict = webSnapshotDeletionConflict(document, body.mode);
       if (immutableSnapshotConflict) {
         await client.query("ROLLBACK");
+        transactionOpen = false;
         return reply.code(409).send({
           error: immutableSnapshotConflict.message,
           code: immutableSnapshotConflict.code,
@@ -592,6 +651,17 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
           webSnapshotId: immutableSnapshotConflict.webSnapshotId,
           webSourceName: document.webSourceName ?? null,
           webSourceMonitoringStatus: document.webSourceMonitoringStatus ?? null
+        });
+      }
+
+      const immutableCatalogConflict = catalogSnapshotDeletionConflict(document, body.mode);
+      if (immutableCatalogConflict) {
+        await client.query("ROLLBACK");
+        transactionOpen = false;
+        return reply.code(409).send({
+          error: immutableCatalogConflict.message,
+          code: immutableCatalogConflict.code,
+          requestedMode: immutableCatalogConflict.requestedMode
         });
       }
 
@@ -608,6 +678,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       );
       if (activeRun.rowCount) {
         await client.query("ROLLBACK");
+        transactionOpen = false;
         return reply.code(409).send({
           error: "Document has an active ingestion run. Pause or abort the campaign/run before deleting.",
           ingestionRun: activeRun.rows[0]
@@ -615,24 +686,25 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       }
 
       if (body.mode === "original_only") {
-        const fileDeletion = await deleteStoredFiles(config.STORAGE_DIR, [String(document.storagePath)]);
-        if (deletionFailed(fileDeletion)) {
+        const originalStoragePath = String(document.storagePath);
+        if (!isStoragePathInsideRoot(config.STORAGE_DIR, originalStoragePath)) {
           await client.query("ROLLBACK");
-          return reply.code(fileDeletion.skippedUnsafePaths.length ? 403 : 500).send({
-            error: "Could not delete original file.",
-            fileDeletion
+          transactionOpen = false;
+          return reply.code(403).send({
+            error: "Document references storage outside the configured storage directory.",
+            skippedUnsafePaths: [originalStoragePath]
           });
         }
-
-        const updatedDocument = await client.query(
+        const deletionIntent = await client.query(
           `
             UPDATE source_documents
             SET
               metadata = metadata
                 || jsonb_build_object(
-                  'originalDeletedAt', now(),
+                  'originalDeletedAt', COALESCE(metadata->>'originalDeletedAt', clock_timestamp()::text),
                   'originalDeletionMode', 'original_only',
-                  'ingestionDataPreserved', true
+                  'ingestionDataPreserved', true,
+                  'originalDeletionStatus', 'pending'
                 ),
               updated_at = now()
             WHERE id = $1
@@ -647,17 +719,67 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
               status,
               metadata,
               (metadata->>'originalDeletedAt') AS "originalDeletedAt",
-              ((metadata->>'originalDeletedAt') IS NULL) AS "originalAvailable",
+              (NOT (metadata ? 'originalDeletedAt')) AS "originalAvailable",
               created_at AS "createdAt",
               updated_at AS "updatedAt"
           `,
           [params.id]
         );
         await client.query("COMMIT");
+        transactionOpen = false;
+
+        const fileDeletion = await deleteStoredFiles(config.STORAGE_DIR, [originalStoragePath]);
+        if (deletionFailed(fileDeletion)) {
+          return reply.code(fileDeletion.skippedUnsafePaths.length ? 403 : 500).send({
+            error: "Original deletion is durably pending because the file could not be removed. Retry the same request.",
+            document: deletionIntent.rows[0],
+            fileDeletion
+          });
+        }
+
+        await client.query("BEGIN");
+        transactionOpen = true;
+        const completedDocument = await client.query(
+          `
+            UPDATE source_documents
+            SET
+              metadata = metadata
+                || jsonb_build_object(
+                  'originalDeletionStatus', 'completed',
+                  'originalDeletionCompletedAt', COALESCE(
+                    metadata->>'originalDeletionCompletedAt',
+                    clock_timestamp()::text
+                  )
+                ),
+              updated_at = now()
+            WHERE id = $1
+              AND metadata ? 'originalDeletedAt'
+            RETURNING
+              id,
+              original_filename AS "originalFilename",
+              media_type AS "mediaType",
+              sha256,
+              source_rights AS "sourceRights",
+              source_kind AS "sourceKind",
+              captured_at AS "capturedAt",
+              status,
+              metadata,
+              (metadata->>'originalDeletedAt') AS "originalDeletedAt",
+              (NOT (metadata ? 'originalDeletedAt')) AS "originalAvailable",
+              created_at AS "createdAt",
+              updated_at AS "updatedAt"
+          `,
+          [params.id]
+        );
+        if (!completedDocument.rowCount) {
+          throw new Error("Durable original-deletion intent disappeared before completion recording.");
+        }
+        await client.query("COMMIT");
+        transactionOpen = false;
         return {
           mode: body.mode,
           preservedIngestionData: true,
-          document: updatedDocument.rows[0],
+          document: completedDocument.rows[0],
           fileDeletion
         };
       }
@@ -700,6 +822,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       const skippedUnsafePaths = purgePaths.filter((storagePath) => !isStoragePathInsideRoot(config.STORAGE_DIR, storagePath));
       if (skippedUnsafePaths.length > 0) {
         await client.query("ROLLBACK");
+        transactionOpen = false;
         return reply.code(403).send({
           error: "Document references storage outside the configured storage directory.",
           skippedUnsafePaths
@@ -727,10 +850,19 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       );
       deletedDocument = deletedResult.rows[0] ?? document;
       await client.query("COMMIT");
+      transactionOpen = false;
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (transactionOpen) {
+        await client.query("ROLLBACK").catch(() => undefined);
+      }
       throw error;
     } finally {
+      if (deletionLockHeld) {
+        await client.query(
+          "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+          [`document-deletion:${params.id}`]
+        ).catch(() => undefined);
+      }
       client.release();
     }
 

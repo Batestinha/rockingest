@@ -23,7 +23,7 @@ export async function registerCatalogPublicationRoutes(
       return reply.code(400).send({ error: "invalid_proposal_id", issues: params.error.issues });
     }
     const authorization = request.headers.authorization;
-    if (!authorization) {
+    if (!authorization || !/^Bearer [^\s]+$/u.test(authorization)) {
       return reply.code(401).send({ error: "catalog_authentication_required" });
     }
 
@@ -35,7 +35,11 @@ export async function registerCatalogPublicationRoutes(
         return reply.code(400).send({ error: "invalid_catalog_publication", issues: error.issues });
       }
       if (error instanceof CatalogPublicationError) {
-        const statusCode = error.code === "not_found"
+        const statusCode = error.code === "authentication_required"
+          ? 401
+          : error.code === "permission_denied"
+          ? 403
+          : error.code === "not_found"
           ? 404
           : error.code === "not_finalized" || error.code === "invalid_mapping" || error.code === "unsupported_entity_type"
           ? 409
