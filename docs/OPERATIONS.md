@@ -123,6 +123,80 @@ Crags and sectors additionally require `parentCatalogEntityId`; boulder problems
 
 The API holds no bearer-token copy. Before opening a local transaction, it asks Central for the strict v1 ACTIVE-account and effective-`climbing_ingest.submit` projection, then derives the actor UUID from that response. Only then does it seal the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection. Replays use the same central idempotency key and must match the immutable local snapshot and receipt, including recovery when Central persisted the proposal but its response was lost.
 
+## Migration ledger integrity and legacy adoption
+
+The steady migration runner owns `public.schema_migrations` outside the numbered migration sequence. No file under `db/migrations/` may create, alter, or write that table. The runner:
+
+- reads every directory entry in deterministic filename order and rejects invalid names, gaps, duplicate versions, symbolic links, non-regular files, or invalid UTF-8;
+- hashes the exact file bytes with SHA-256, without decoding/re-encoding or normalizing newlines;
+- takes one session advisory lock before loading the manifest and holds it through ledger inspection and every migration;
+- accepts only a strict hashed receipt prefix whose filenames and lowercase 64-hex digests exactly match disk; and
+- commits each new numbered SQL file and its receipt in one transaction.
+
+An absent ledger or a genuinely empty legacy ledger can be made strict safely. Any nonempty ledger with no `sha256` column, a null digest, a changed digest, an unknown/missing receipt, or invalid append-only guards stops startup before numbered SQL runs. There is no automatic backfill or compatibility mode.
+
+### One-time offline adoption of a populated filename-only ledger
+
+Backfilled hashes are an operator attestation about the reviewed files on disk, not proof of which historical bytes an old runner executed. Adoption therefore requires an offline, database-specific plan and a separate exact approval artifact. Perform it once per target database:
+
+1. Stop every API instance, deployment restart loop, one-off migration job, and old migration runner that can reach the database. The new advisory lock cannot serialize an already-running legacy runner that does not take that lock.
+2. Take and verify a database backup. Keep the deployed application and migration files unchanged until adoption completes.
+3. From the exact release checkout, install dependencies and use a dedicated migration owner with only the DDL privileges this schema requires. Require verified TLS (`sslmode=verify-full`) for a remote database. Inject the one-shot URL from a secret manager or read it without shell-history exposure; do not type it on a command line. The command intentionally ignores `DATABASE_URL` and all application configuration:
+
+   ```bash
+   (
+     trap 'unset CLIMBING_INGEST_MIGRATION_DATABASE_URL' EXIT HUP INT TERM
+     read -rsp 'Migration database URL: ' CLIMBING_INGEST_MIGRATION_DATABASE_URL
+     echo
+     export CLIMBING_INGEST_MIGRATION_DATABASE_URL
+     npm run db:migration-ledger:adopt -- plan --output migration-ledger-plan.json
+   )
+   ```
+
+   The output file is mode `0600`, canonical JSON. It contains a credential-free database fingerprint (cluster system identifier, database OID/name, and server version), the exact legacy filename/timestamp inventory, and the ordered raw-byte manifest. The command prints its plan and manifest digests but never the database URL.
+4. Review the database identity, every legacy receipt, every filename, byte size, and digest against the release and backup evidence. Create `migration-ledger-approval.json` with exactly the following sorted keys, two-space JSON indentation, and one final newline. Replace only the three marked values; never put a URL, password, token, or other credential in either artifact:
+
+   ```json
+   {
+     "acknowledgement": "I verified the plan, stopped every application and legacy migration runner, and approve the exact database-specific adoption identified by approvedPlanSha256.",
+     "action": "approve-climbing-ingest-migration-ledger-adoption",
+     "approvedAt": "<UTC timestamp from new Date().toISOString()>",
+     "approvedPlanSha256": "<exact planSha256 printed by the plan command>",
+     "formatVersion": 1,
+     "operator": "<stable-operator-id>"
+   }
+   ```
+
+   The operator identifier may contain only letters, digits, `.`, `_`, `@`, or `-`. Compute the digest of the exact approval bytes:
+
+   ```bash
+   sha256sum migration-ledger-approval.json
+   ```
+
+5. Apply the exact artifacts, supplying the lowercase digest printed by `sha256sum`:
+
+   ```bash
+   (
+     trap 'unset CLIMBING_INGEST_MIGRATION_DATABASE_URL' EXIT HUP INT TERM
+     read -rsp 'Migration database URL: ' CLIMBING_INGEST_MIGRATION_DATABASE_URL
+     echo
+     export CLIMBING_INGEST_MIGRATION_DATABASE_URL
+     npm run db:migration-ledger:adopt -- apply \
+       --plan migration-ledger-plan.json \
+       --approval migration-ledger-approval.json \
+       --approval-sha256 <approval-sha256>
+   )
+   ```
+
+   Apply takes the same session advisory lock as normal startup, begins a transaction, takes `ACCESS EXCLUSIVE` on the ledger, reloads the disk manifest and live database plan, and requires byte-for-byte equality with the approved plan. Only then does it backfill digests, enforce exact receipt constraints and append-only guards, and store the exact plan and approval bytes plus their digests in immutable `public.schema_migration_adoptions` evidence. Any changed file, receipt, database identity, plan, approval, or evidence row rolls the whole transaction back. Reapplying the same unchanged plan and approval is idempotent.
+6. Retain both credential-free artifacts and the command output with the backup/release evidence. The command subshell has already removed the dedicated URL. Remove local artifact copies if the release evidence store owns them, and only then restart the new application:
+
+   ```bash
+   npm run db:migrate
+   ```
+
+If adoption refuses, do not edit the ledger or bypass its guards. Preserve the database, artifacts, release checkout, and error text for investigation. Generate a new plan only after understanding and approving the changed state.
+
 Migration `023_catalog_proposal_source_evidence.sql` deliberately refuses to run if migration 022 already contains snapshot rows: the missing relation bindings and exact JSON bytes cannot be guessed safely. Before releasing a build containing migration 023, run this preflight against every target database and retain its output with the release evidence:
 
 ```bash

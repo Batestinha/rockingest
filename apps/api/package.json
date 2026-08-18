@@ -13,11 +13,13 @@
     "codex:criteria:export": "tsx src/export-codex-acceptance-criteria-contexts.ts",
     "codex:criteria:import": "tsx src/import-codex-acceptance-criteria.ts",
     "db:migrate": "tsx src/migrate.ts",
+    "db:migration-ledger:adopt": "tsx src/adoptMigrationLedger.ts",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "npm --workspace @climbing-guide/core run build && npm run build && node --test dist/**/*.test.js dist/*.test.js"
+    "test": "npm --workspace @climbing-guide/core run build && npm run build && node --test dist/**/*.test.js dist/*.test.js",
+    "test:migration-ledger:postgres": "npm run build && MIGRATION_LEDGER_TEST_REQUIRED=1 node --test dist/migrationLedger.integration.test.js"
   },
   "dependencies": {
     "@climbing-guide/core": "file:../../packages/core",

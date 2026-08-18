@@ -211,6 +211,8 @@ Run database migrations:
 npm run db:migrate
 ```
 
+The migration runner hashes each numbered SQL file's raw bytes and verifies the complete applied ledger before it runs pending SQL. A nonempty legacy `schema_migrations` table without SHA-256 receipts is intentionally refused; ordinary startup never guesses or backfills historical receipts. Follow the offline, approval-bound adoption runbook in `docs/OPERATIONS.md` before deploying this runner to such a database.
+
 Run the API locally:
 
 ```bash
@@ -230,9 +232,12 @@ The API is exposed on `http://localhost:4100`. The console placeholder is expose
 ```bash
 npm run typecheck
 npm test
+npm run test:migration-ledger:postgres
 npm run test:worker
 npm run build
 ```
+
+`test:migration-ledger:postgres` is a required release gate for migration-runner changes. Set `MIGRATION_LEDGER_TEST_DATABASE_URL` to the administrative database of a dedicated disposable PostGIS instance; unlike the generic unit suite, this command fails rather than skips when that URL is absent. It creates and drops uniquely named test databases and must never target a shared or persistent server.
 
 Parser evals:
 

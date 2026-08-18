@@ -1,28 +1,11 @@
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
 import { closeDb, pool } from "./db.js";
+import {
+  findMigrationDirectory,
+  runMigrationLedger
+} from "./migrationLedger.js";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function migrationDirectory(): Promise<string> {
-  const candidates = [
-    path.resolve(process.cwd(), "db/migrations"),
-    path.resolve(process.cwd(), "../../db/migrations"),
-    path.resolve(process.cwd(), "../../../db/migrations")
-  ];
-
-  for (const candidate of candidates) {
-    try {
-      await readdir(candidate);
-      return candidate;
-    } catch {
-      continue;
-    }
-  }
-
-  throw new Error(`Could not find db/migrations from ${process.cwd()}`);
 }
 
 async function waitForDatabase(): Promise<void> {
@@ -42,38 +25,22 @@ async function waitForDatabase(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const migrationsDir = await migrationDirectory();
-  const files = (await readdir(migrationsDir)).filter((file) => file.endsWith(".sql")).sort();
+  const migrationsDir = await findMigrationDirectory();
 
   await waitForDatabase();
 
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      filename text PRIMARY KEY,
-      applied_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
-
-  for (const file of files) {
-    const existing = await pool.query("SELECT filename FROM schema_migrations WHERE filename = $1", [file]);
-    if (existing.rowCount) {
-      continue;
-    }
-
-    const sql = await readFile(path.join(migrationsDir, file), "utf8");
-    const client = await pool.connect();
+  const lockClient = await pool.connect();
+  try {
+    const migrationClient = await pool.connect();
     try {
-      await client.query("BEGIN");
-      await client.query(sql);
-      await client.query("INSERT INTO schema_migrations (filename) VALUES ($1)", [file]);
-      await client.query("COMMIT");
-      console.log(`Applied ${file}`);
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
+      await runMigrationLedger(lockClient, migrationClient, migrationsDir, (filename) => {
+        console.log(`Applied ${filename}`);
+      });
     } finally {
-      client.release();
+      migrationClient.release();
     }
+  } finally {
+    lockClient.release();
   }
 }
 
