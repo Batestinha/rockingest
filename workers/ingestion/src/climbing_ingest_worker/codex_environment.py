@@ -159,13 +159,38 @@ def stage_codex_home(
     child_home = runtime_root / "home"
     child_codex_home = child_home / ".codex"
     child_tmp = runtime_root / "tmp"
-    child_codex_home.mkdir(parents=True)
-    child_tmp.mkdir()
+    runtime_root.mkdir(mode=0o700)
+    child_home.mkdir(mode=0o700)
+    child_codex_home.mkdir(mode=0o700)
+    child_tmp.mkdir(mode=0o700)
     destination = child_codex_home / "auth.json"
-    with source_auth.open("rb") as source_handle, destination.open("xb") as destination_handle:
-        while chunk := source_handle.read(1024 * 1024):
-            destination_handle.write(chunk)
-    destination.chmod(0o600)
+    source_descriptor = os.open(source_auth, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    destination_descriptor: int | None = None
+    try:
+        opened_source_stat = os.fstat(source_descriptor)
+        if (opened_source_stat.st_dev, opened_source_stat.st_ino, opened_source_stat.st_size) != (
+            source_auth_stat.st_dev,
+            source_auth_stat.st_ino,
+            source_auth_stat.st_size,
+        ):
+            raise RuntimeError("Codex auth input changed before it was copied")
+        destination_descriptor = os.open(
+            destination,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600,
+        )
+        while chunk := os.read(source_descriptor, 1024 * 1024):
+            view = memoryview(chunk)
+            while view:
+                written = os.write(destination_descriptor, view)
+                if written <= 0:
+                    raise RuntimeError("Could not finish the bounded Codex auth copy")
+                view = view[written:]
+        os.fchmod(destination_descriptor, 0o600)
+    finally:
+        if destination_descriptor is not None:
+            os.close(destination_descriptor)
+        os.close(source_descriptor)
 
     environment = dict(config.environment)
     environment.update(
