@@ -33,10 +33,87 @@ import os
 import sys
 
 arguments = sys.argv[1:]
+log_path = os.environ.get("FAKE_DOCKER_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as log:
+        log.write(" ".join(arguments) + "\\n")
 if arguments[:2] == ["image", "inspect"]:
     reference = arguments[-1]
     override = os.environ.get("FAKE_DOCKER_ID_OVERRIDE")
     print(override or (reference if reference.startswith("sha256:") else os.environ["FAKE_DOCKER_DEFAULT_ID"]))
+    raise SystemExit(0)
+legacy_enabled = os.environ.get("FAKE_LEGACY_TAILSCALE") == "1"
+container_id = "1" * 64
+api_container_id = "2" * 64
+legacy_volumes = {
+    "tailscale-state": "climbing-guide-ingest_tailscale-state",
+    "tailscale-status": "climbing-guide-ingest_tailscale-status",
+}
+if arguments[:3] == ["container", "ls", "--all"]:
+    service_name = next(
+        (value.rsplit("=", 1)[-1] for value in arguments if value.startswith("label=com.docker.compose.service=")),
+        None,
+    )
+    if legacy_enabled and service_name == "tailscale":
+        print(container_id)
+    if legacy_enabled and service_name == "api":
+        print(api_container_id)
+    raise SystemExit(0)
+if arguments[:2] == ["container", "inspect"]:
+    inspected = []
+    for inspected_id in arguments[2:]:
+        service = "api" if inspected_id == api_container_id else "tailscale"
+        if os.environ.get("FAKE_LEGACY_LABEL_MISMATCH") == service:
+            service = "wrong-service"
+        mounts = []
+        if inspected_id == api_container_id:
+            mounts.append({
+                "Type": "volume",
+                "Name": legacy_volumes["tailscale-status"],
+            })
+        inspected.append({
+            "Id": inspected_id,
+            "Config": {"Labels": {
+                "com.docker.compose.project": "climbing-guide-ingest",
+                "com.docker.compose.service": service,
+            }},
+            "Mounts": mounts,
+        })
+    print(json.dumps(inspected))
+    raise SystemExit(0)
+if arguments[:3] == ["container", "rm", "--force"]:
+    if os.environ.get("FAKE_LEGACY_REMOVE_FAILURE") == "container":
+        raise SystemExit("simulated retired container removal failure")
+    raise SystemExit(0)
+if arguments[:3] == ["volume", "ls", "--quiet"]:
+    logical_name = next(
+        (value.rsplit("=", 1)[-1] for value in arguments if value.startswith("label=com.docker.compose.volume=")),
+        None,
+    )
+    if legacy_enabled and logical_name in legacy_volumes:
+        print(legacy_volumes[logical_name])
+    raise SystemExit(0)
+if arguments[:2] == ["volume", "inspect"]:
+    inspected = []
+    for name in arguments[2:]:
+        logical_name = next(key for key, value in legacy_volumes.items() if value == name)
+        label_name = (
+            "wrong-volume"
+            if os.environ.get("FAKE_LEGACY_LABEL_MISMATCH") == logical_name
+            else logical_name
+        )
+        inspected.append({
+            "Name": name,
+            "Labels": {
+                "com.docker.compose.project": "climbing-guide-ingest",
+                "com.docker.compose.volume": label_name,
+            },
+        })
+    print(json.dumps(inspected))
+    raise SystemExit(0)
+if arguments[:2] == ["volume", "rm"]:
+    if os.environ.get("FAKE_LEGACY_REMOVE_FAILURE") in arguments[2:]:
+        raise SystemExit("simulated retired volume removal failure")
     raise SystemExit(0)
 if arguments[:1] != ["compose"]:
     raise SystemExit("unexpected fake docker command: " + " ".join(arguments))
@@ -70,6 +147,8 @@ if "config" in arguments:
     print(json.dumps({"services": {name: {"image": image} for name, image in images.items()}}))
     raise SystemExit(0)
 if "up" in arguments:
+    if "--remove-orphans" not in arguments:
+        raise SystemExit("release Compose up omitted --remove-orphans")
     for name in (
         "CLIMBING_INGEST_API_IMAGE",
         "CLIMBING_INGEST_WEB_IMAGE",
@@ -153,7 +232,7 @@ test("records canonical exact local images and injects only the verified refs", 
 
   const launched = invoke(f, [
     "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
-    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans"
   ], {
     CLIMBING_INGEST_API_IMAGE: "mutable:override",
     CLIMBING_INGEST_WEB_IMAGE: "mutable:override"
@@ -162,6 +241,118 @@ test("records canonical exact local images and injects only the verified refs", 
   const lines = launched.stdout.trim().split("\n");
   assert.deepEqual(lines.slice(0, 5), Array(5).fill(imageId));
   assert.match(lines[5], /^sha256:[0-9a-f]{64}$/u);
+});
+
+test("release run retires only label-verified legacy Tailscale resources before orphan-safe up", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const dockerLog = path.join(f.root, "docker.log");
+
+  const recorded = invoke(f, recordArgs(f, "local-rehearsal", imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  await writeFile(dockerLog, "");
+
+  const launched = invoke(f, [
+    "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans", "worker"
+  ], {
+    FAKE_DOCKER_LOG: dockerLog,
+    FAKE_LEGACY_TAILSCALE: "1"
+  });
+  assert.equal(launched.status, 0, launched.stderr);
+  assert.match(
+    launched.stderr,
+    /Retired legacy Tailscale resources: 1 sidecar container\(s\), 1 API mount-holder\(s\), 2 volume\(s\)\./u
+  );
+
+  const commands = (await readFile(dockerLog, "utf8")).trim().split("\n");
+  const indexOfPrefix = (prefix) => commands.findIndex((command) => command.startsWith(prefix));
+  const tailscaleDiscovery = commands.findIndex((command) => (
+    command.startsWith("container ls --all --quiet --no-trunc")
+    && command.includes("label=com.docker.compose.service=tailscale")
+  ));
+  const tailscaleInspection = commands.indexOf(`container inspect ${"1".repeat(64)}`);
+  const stateDiscovery = commands.findIndex((command) => (
+    command.startsWith("volume ls --quiet")
+    && command.includes("label=com.docker.compose.volume=tailscale-state")
+  ));
+  const statusDiscovery = commands.findIndex((command) => (
+    command.startsWith("volume ls --quiet")
+    && command.includes("label=com.docker.compose.volume=tailscale-status")
+  ));
+  const apiDiscovery = commands.findIndex((command) => (
+    command.startsWith("container ls --all --quiet --no-trunc")
+    && command.includes("label=com.docker.compose.service=api")
+  ));
+  const apiInspection = commands.indexOf(`container inspect ${"2".repeat(64)}`);
+  const containerRemoval = indexOfPrefix("container rm --force ");
+  const stateRemoval = commands.indexOf("volume rm climbing-guide-ingest_tailscale-state");
+  const statusRemoval = commands.indexOf("volume rm climbing-guide-ingest_tailscale-status");
+  const composeUp = commands.findIndex((command) => command.includes(" up -d --no-build --pull never"));
+
+  for (const index of [
+    tailscaleDiscovery,
+    tailscaleInspection,
+    stateDiscovery,
+    statusDiscovery,
+    apiDiscovery,
+    apiInspection,
+    containerRemoval,
+    stateRemoval,
+    statusRemoval,
+    composeUp
+  ]) {
+    assert.ok(index >= 0, commands.join("\n"));
+  }
+  assert.ok(tailscaleDiscovery < tailscaleInspection);
+  assert.ok(tailscaleInspection < stateDiscovery);
+  assert.ok(stateDiscovery < statusDiscovery);
+  assert.ok(statusDiscovery < apiDiscovery);
+  assert.ok(apiDiscovery < apiInspection);
+  assert.ok(apiInspection < containerRemoval, "every target must be inspected before mutation");
+  assert.match(commands[containerRemoval], new RegExp(`${"1".repeat(64)} ${"2".repeat(64)}$`, "u"));
+  assert.ok(containerRemoval < stateRemoval);
+  assert.ok(stateRemoval < statusRemoval);
+  assert.ok(statusRemoval < composeUp);
+  assert.match(commands[composeUp], /--remove-orphans/u);
+  assert.match(commands[composeUp], /--remove-orphans worker api$/u);
+  for (const command of commands.filter((value) => (
+    value.startsWith("container ls ") || value.startsWith("volume ls ")
+  ))) {
+    assert.match(
+      command,
+      /label=com\.docker\.compose\.project=climbing-guide-ingest/u,
+      "retirement discovery must never cross into the WABP Compose project"
+    );
+  }
+  assert.ok(!commands.some((command) => /whatsapp|wabp/iu.test(command)));
+});
+
+test("release run fails before mutation when a retired Tailscale label is unexpected", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const dockerLog = path.join(f.root, "docker.log");
+
+  const recorded = invoke(f, recordArgs(f, "local-rehearsal", imageId));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  await writeFile(dockerLog, "");
+
+  const rejected = invoke(f, [
+    "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans"
+  ], {
+    FAKE_DOCKER_LOG: dockerLog,
+    FAKE_LEGACY_TAILSCALE: "1",
+    FAKE_LEGACY_LABEL_MISMATCH: "tailscale-status"
+  });
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /exact retired tailscale-status Compose labels/iu);
+
+  const commands = (await readFile(dockerLog, "utf8")).trim().split("\n");
+  assert.ok(commands.some((command) => command.startsWith("volume inspect ")));
+  assert.ok(!commands.some((command) => command.startsWith("container rm ")));
+  assert.ok(!commands.some((command) => command.startsWith("volume rm ")));
+  assert.ok(!commands.some((command) => command.includes(" up -d ")));
 });
 
 test("fails closed for tampering, mutable refs, changed image resolution, and unsafe compose", async (t) => {
@@ -186,13 +377,14 @@ test("fails closed for tampering, mutable refs, changed image resolution, and un
     "--", "docker", "compose", "up", "-d", "--build"
   ]);
   assert.notEqual(unsafeCompose.status, 0);
-  assert.match(unsafeCompose.stderr, /exact 'up -d --no-build --pull never'/u);
+  assert.match(unsafeCompose.stderr, /exact 'up -d --no-build --pull never --remove-orphans'/u);
 
   for (const command of [
     ["sh", "-c", "docker compose up -d --no-build --pull never"],
     ["docker", "compose", "-f", "/tmp/other.yml", "up", "-d", "--no-build", "--pull", "never"],
-    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never", "unknown_service"],
-    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--pull", "always"]
+    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never"],
+    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans", "unknown_service"],
+    ["docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans", "--pull", "always"]
   ]) {
     const rejected = invoke(f, [
       "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
@@ -203,7 +395,7 @@ test("fails closed for tampering, mutable refs, changed image resolution, and un
 
   const composeEnvironmentOverride = invoke(f, [
     "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
-    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans"
   ], { COMPOSE_FILE: "/tmp/other.yml" });
   assert.notEqual(composeEnvironmentOverride.status, 0);
   assert.match(composeEnvironmentOverride.stderr, /COMPOSE_FILE/u);
@@ -211,7 +403,7 @@ test("fails closed for tampering, mutable refs, changed image resolution, and un
   await writeFile(path.join(f.root, ".env"), "COMPOSE_FILE=/tmp/other.yml\n");
   const dotenvOverride = invoke(f, [
     "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
-    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans"
   ]);
   assert.notEqual(dotenvOverride.status, 0);
   assert.match(dotenvOverride.stderr, /\.env may not define COMPOSE_/u);
@@ -219,7 +411,7 @@ test("fails closed for tampering, mutable refs, changed image resolution, and un
 
   const renderMismatch = invoke(f, [
     "run", "--manifest", f.manifest, "--mode", "local-rehearsal", "--repo-root", f.root,
-    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never"
+    "--", "docker", "compose", "up", "-d", "--no-build", "--pull", "never", "--remove-orphans"
   ], { FAKE_COMPOSE_API_IMAGE: otherImageId });
   assert.notEqual(renderMismatch.status, 0);
   assert.match(renderMismatch.stderr, /Rendered Compose image for migrate/u);
@@ -274,6 +466,7 @@ test("auto-patch deployment is manifest-gated and cannot build or pull at cutove
     assert.match(deployer, /ops\/release\/image_manifest\.py/u);
     assert.match(deployer, /--no-build/u);
     assert.match(deployer, /--pull["',\s]+never/u);
+    assert.match(deployer, /--remove-orphans/u);
     assert.doesNotMatch(deployer, /(?:^|["'\s])--build(?:["'\s]|$)/u);
   }
 

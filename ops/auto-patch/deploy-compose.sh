@@ -28,4 +28,4 @@ python3 ops/release/image_manifest.py run \
   --manifest-sha256 "$release_manifest_sha256" \
   --mode "$release_mode" \
   --repo-root . \
-  -- docker compose --profile "$profile" up -d --no-build --pull never $services
+  -- docker compose --profile "$profile" up -d --no-build --pull never --remove-orphans $services

@@ -19,6 +19,8 @@ SCHEMA_VERSION = 1
 MAX_MANIFEST_BYTES = 128 * 1024
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 SOURCE_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+VOLUME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 REGISTRY_DIGEST_RE = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
 )
@@ -32,6 +34,8 @@ IMAGE_SPECS = (
 )
 COMPOSE_PROJECT_NAME = "climbing-guide-ingest"
 COMPOSE_PROFILE = "auto-patch"
+RETIRED_TAILSCALE_SERVICE = "tailscale"
+RETIRED_TAILSCALE_VOLUMES = ("tailscale-state", "tailscale-status")
 COMPOSE_SERVICES = {
     "db",
     "migrate",
@@ -375,10 +379,11 @@ def validate_release_command(command: list[str]) -> tuple[bool, list[str]]:
     if remaining[:2] == ["--profile", COMPOSE_PROFILE]:
         profile_enabled = True
         remaining = remaining[2:]
-    required = ["up", "-d", "--no-build", "--pull", "never"]
+    required = ["up", "-d", "--no-build", "--pull", "never", "--remove-orphans"]
     if remaining[: len(required)] != required:
         fail(
-            "Release commands must use exact 'up -d --no-build --pull never' ordering."
+            "Release commands must use exact "
+            "'up -d --no-build --pull never --remove-orphans' ordering."
         )
     services = remaining[len(required) :]
     if len(services) != len(set(services)) or any(
@@ -479,6 +484,207 @@ def verify_rendered_compose(
             fail(f"Rendered external image for {service_name} is not the reviewed digest.")
 
 
+def parse_json_list(raw: str, resource_kind: str) -> list[dict[str, Any]]:
+    try:
+        values = json.loads(raw)
+    except json.JSONDecodeError as error:
+        fail(f"Docker returned invalid {resource_kind} inspection JSON: {error}")
+    if not isinstance(values, list) or any(not isinstance(value, dict) for value in values):
+        fail(f"Docker returned an invalid {resource_kind} inspection result.")
+    return values
+
+
+def discover_compose_service_containers(
+    repo_root: Path,
+    environment: dict[str, str],
+    service_name: str,
+    mounted_volume_names: set[str] | None = None,
+) -> list[str]:
+    raw = run_checked(
+        [
+            "docker", "container", "ls", "--all", "--quiet", "--no-trunc",
+            "--filter", f"label=com.docker.compose.project={COMPOSE_PROJECT_NAME}",
+            "--filter", f"label=com.docker.compose.service={service_name}",
+        ],
+        cwd=repo_root,
+        environment=environment,
+    )
+    container_ids = raw.splitlines() if raw else []
+    if len(container_ids) != len(set(container_ids)) or any(
+        not CONTAINER_ID_RE.fullmatch(container_id) for container_id in container_ids
+    ):
+        fail(f"Docker returned a duplicate or invalid {service_name} container ID.")
+    if not container_ids:
+        return []
+
+    inspected = parse_json_list(
+        run_checked(
+            ["docker", "container", "inspect", *container_ids],
+            cwd=repo_root,
+            environment=environment,
+        ),
+        "container",
+    )
+    inspected_by_id: dict[str, dict[str, Any]] = {}
+    for value in inspected:
+        container_id = value.get("Id")
+        if not isinstance(container_id, str) or container_id in inspected_by_id:
+            fail(f"Docker returned a missing or duplicate {service_name} inspection ID.")
+        inspected_by_id[container_id] = value
+    if set(inspected_by_id) != set(container_ids):
+        fail(f"Docker container inspection did not match the {service_name} discovery set.")
+    selected_container_ids = []
+    for container_id in container_ids:
+        inspected_container = inspected_by_id[container_id]
+        config = inspected_container.get("Config")
+        labels = config.get("Labels") if isinstance(config, dict) else None
+        if not isinstance(labels, dict) or (
+            labels.get("com.docker.compose.project") != COMPOSE_PROJECT_NAME
+            or labels.get("com.docker.compose.service") != service_name
+        ):
+            fail(
+                "Refusing to remove a container without the exact expected "
+                f"{service_name} Compose labels."
+            )
+        if mounted_volume_names is not None:
+            mounts = inspected_container.get("Mounts")
+            if not isinstance(mounts, list) or any(
+                not isinstance(mount, dict) for mount in mounts
+            ):
+                fail(f"Docker returned invalid {service_name} container mounts.")
+            if not any(
+                mount.get("Type") == "volume"
+                and mount.get("Name") in mounted_volume_names
+                for mount in mounts
+            ):
+                continue
+        selected_container_ids.append(container_id)
+    return selected_container_ids
+
+
+def discover_retired_tailscale_volumes(
+    repo_root: Path,
+    environment: dict[str, str],
+    logical_name: str,
+) -> list[str]:
+    raw = run_checked(
+        [
+            "docker", "volume", "ls", "--quiet",
+            "--filter", f"label=com.docker.compose.project={COMPOSE_PROJECT_NAME}",
+            "--filter", f"label=com.docker.compose.volume={logical_name}",
+        ],
+        cwd=repo_root,
+        environment=environment,
+    )
+    volume_names = raw.splitlines() if raw else []
+    if len(volume_names) != len(set(volume_names)) or any(
+        not VOLUME_NAME_RE.fullmatch(volume_name) for volume_name in volume_names
+    ):
+        fail(f"Docker returned a duplicate or invalid retired {logical_name} volume name.")
+    if not volume_names:
+        return []
+
+    inspected = parse_json_list(
+        run_checked(
+            ["docker", "volume", "inspect", *volume_names],
+            cwd=repo_root,
+            environment=environment,
+        ),
+        "volume",
+    )
+    inspected_by_name: dict[str, dict[str, Any]] = {}
+    for value in inspected:
+        volume_name = value.get("Name")
+        if not isinstance(volume_name, str) or volume_name in inspected_by_name:
+            fail("Docker returned a missing or duplicate retired volume inspection name.")
+        inspected_by_name[volume_name] = value
+    if set(inspected_by_name) != set(volume_names):
+        fail(f"Docker volume inspection did not match the retired {logical_name} discovery set.")
+    for volume_name in volume_names:
+        labels = inspected_by_name[volume_name].get("Labels")
+        if not isinstance(labels, dict) or (
+            labels.get("com.docker.compose.project") != COMPOSE_PROJECT_NAME
+            or labels.get("com.docker.compose.volume") != logical_name
+        ):
+            fail(
+                "Refusing to remove a volume without the exact retired "
+                f"{logical_name} Compose labels."
+            )
+    return volume_names
+
+
+def discover_retired_tailscale_resources(
+    repo_root: Path,
+    environment: dict[str, str],
+) -> tuple[list[str], list[str], dict[str, list[str]]]:
+    """Resolve and inspect every resource before the first retirement mutation.
+
+    The old API container also mounted tailscale-status. Removing that exact,
+    stateless mount holder before deleting the volumes lets the release retain
+    exec-style signal and exit behavior when it starts the replacement API.
+    """
+
+    tailscale_container_ids = discover_compose_service_containers(
+        repo_root,
+        environment,
+        RETIRED_TAILSCALE_SERVICE,
+    )
+    volumes = {
+        logical_name: discover_retired_tailscale_volumes(
+            repo_root,
+            environment,
+            logical_name,
+        )
+        for logical_name in RETIRED_TAILSCALE_VOLUMES
+    }
+    legacy_api_container_ids = (
+        discover_compose_service_containers(
+            repo_root,
+            environment,
+            "api",
+            set(volumes["tailscale-status"]),
+        )
+        if volumes["tailscale-status"]
+        else []
+    )
+    return tailscale_container_ids, legacy_api_container_ids, volumes
+
+
+def remove_retired_tailscale_mount_holders(
+    repo_root: Path,
+    environment: dict[str, str],
+    tailscale_container_ids: list[str],
+    legacy_api_container_ids: list[str],
+) -> None:
+    container_ids = [*tailscale_container_ids, *legacy_api_container_ids]
+    if len(container_ids) != len(set(container_ids)):
+        fail("Retired Tailscale mount-holder discovery returned a duplicate container.")
+    if container_ids:
+        run_checked(
+            ["docker", "container", "rm", "--force", *container_ids],
+            cwd=repo_root,
+            environment=environment,
+        )
+
+
+def remove_retired_tailscale_volumes(
+    repo_root: Path,
+    environment: dict[str, str],
+    volumes: dict[str, list[str]],
+) -> int:
+    removed_volume_count = 0
+    for logical_name in RETIRED_TAILSCALE_VOLUMES:
+        volume_names = volumes[logical_name]
+        if volume_names:
+            run_checked(
+                ["docker", "volume", "rm", *volume_names],
+                cwd=repo_root,
+                environment=environment,
+            )
+            removed_volume_count += len(volume_names)
+    return removed_volume_count
+
+
 def run_command(args: argparse.Namespace) -> None:
     command = args.command
     if command and command[0] == "--":
@@ -500,14 +706,47 @@ def run_command(args: argparse.Namespace) -> None:
     environment["CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST"] = str(manifest_path)
     environment["CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256"] = file_digest
     verify_rendered_compose(payload, repo_root, environment)
+    (
+        retired_container_ids,
+        legacy_api_container_ids,
+        retired_volumes,
+    ) = discover_retired_tailscale_resources(repo_root, environment)
+    release_services = list(services)
+    if (
+        legacy_api_container_ids
+        and release_services
+        and "api" not in release_services
+    ):
+        # The retired API model mounted tailscale-status. A service-scoped first
+        # upgrade must recreate API so Docker releases that named volume.
+        release_services.append("api")
     release_command = canonical_compose_argv(
         repo_root,
         profile_enabled,
-        services,
-        ["up", "-d", "--no-build", "--pull", "never"],
+        release_services,
+        ["up", "-d", "--no-build", "--pull", "never", "--remove-orphans"],
     )
     print(
         f"Verified {payload['mode']} release manifest {file_digest} for {payload['sourceCommit']}.",
+        file=sys.stderr,
+        flush=True,
+    )
+    remove_retired_tailscale_mount_holders(
+        repo_root,
+        environment,
+        retired_container_ids,
+        legacy_api_container_ids,
+    )
+    retired_volume_count = remove_retired_tailscale_volumes(
+        repo_root,
+        environment,
+        retired_volumes,
+    )
+    print(
+        "Retired legacy Tailscale resources: "
+        f"{len(retired_container_ids)} sidecar container(s), "
+        f"{len(legacy_api_container_ids)} API mount-holder(s), "
+        f"{retired_volume_count} volume(s).",
         file=sys.stderr,
         flush=True,
     )
@@ -550,7 +789,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = subparsers.add_parser(
         "run",
-        help="Verify, inject exact image refs, and replace this process with a release command.",
+        help="Verify, inject exact image refs, retire legacy networking, and run the release.",
     )
     run.add_argument("--manifest", type=path_argument, required=True)
     run.add_argument("--mode", choices=MODES, required=True)

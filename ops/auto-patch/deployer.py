@@ -135,7 +135,7 @@ def release_compose_command(config: DeployerConfig) -> list[str]:
         "--repo-root", str(config.repo_root),
         "--",
         "docker", "compose", "--profile", config.compose_profile,
-        "up", "-d", "--no-build", "--pull", "never", *config.services,
+        "up", "-d", "--no-build", "--pull", "never", "--remove-orphans", *config.services,
     ]
 
 

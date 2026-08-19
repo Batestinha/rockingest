@@ -413,6 +413,14 @@ Immediately before cutover, start from the exact clean commit and make the
 manifest path, detached digest, and non-downgradable operator-selected mode
 available to the wrapper:
 
+This public-only release permanently retires the former Tailscale sidecar.
+Before the first launch from an older Compose deployment, remove the legacy
+`climbing-guide-ingest` device in the Tailscale admin console if it is still
+registered and retain any separately required audit evidence. The wrapper
+then removes the local sidecar container and destroys its `tailscale-state`
+and `tailscale-status` named volumes; those node keys and status files are not
+part of the application backup and cannot be recovered through this runbook.
+
 ```bash
 export CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST=/protected/release-evidence/climbing-ingest-production-images.json
 export CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256=sha256:<detached-manifest-digest>
@@ -427,7 +435,7 @@ python3 ops/release/image_manifest.py run \
   --manifest "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST" \
   --manifest-sha256 "$CLIMBING_INGEST_RELEASE_IMAGE_MANIFEST_SHA256" \
   --mode "$CLIMBING_INGEST_RELEASE_MODE" \
-  -- docker compose up -d --no-build --pull never
+  -- docker compose up -d --no-build --pull never --remove-orphans
 ```
 
 The `run` process repeats all verification, injects the five exact manifest
@@ -443,6 +451,26 @@ local ID, dirty or different source commit, altered manifest, wrong mode,
 detached-digest mismatch, model drift, or duplicate/unknown command argument
 stops before Compose runs. The external PostGIS image must also already be
 present for `--pull never`.
+
+After those checks pass, the wrapper discovers only containers carrying the
+exact Compose project/service labels
+`climbing-guide-ingest`/`tailscale` and volumes carrying that exact project
+label plus the logical names `tailscale-state` or `tailscale-status`. It
+inspects every discovered target and verifies the labels again before the
+first removal, then force-removes the retired container. The final Compose
+model no longer mounts the status volume, but the old API container may still
+hold it even while stopped. The wrapper therefore also selects only an exact
+project/service-labelled `api` container that actually mounts the discovered
+status volume. It removes those stateless mount holders, destroys both
+sensitive volumes, and then replaces its process with Compose `up` using
+`--remove-orphans`. Any inspection or removal failure stops before new
+services start; a retry safely continues the monotonic retirement, and an
+already retired installation is a valid no-op.
+If this first upgrade was requested with a service subset that omits `api`, the
+wrapper adds `api` to that one Compose invocation so the old status-volume
+mount is released; subsequent service-scoped releases remain unchanged.
+The cleanup does not contact the Tailscale control plane; the stale
+device-record removal described above remains an operator action.
 
 The auto-patch deployer requires the same three exported variables. After its
 fast-forward update it additionally checks that `HEAD` is the exact queued
@@ -604,7 +632,8 @@ authorize restoring over a live volume or shortening the quiescence window.
 - The rendered model contains no worker-source or generated API-dist bind mount; all three automation services are confined to the explicit `auto-patch` profile and the exact automation image.
 - Postgres has no published host port and no fixed/example credential remains in the rendered Compose model.
 - The external release manifest and detached digest verify against the exact clean source commit and all five locally available image IDs.
-- The manifest-gated `docker compose up -d --no-build --pull never` starts the default stack without rebuilding or pulling.
+- The manifest wrapper reports the retired Tailscale sidecar/API mount-holder/state/status volume counts, the exact old resources are absent, and the legacy device record is removed from the Tailscale admin console.
+- The manifest-gated `docker compose up -d --no-build --pull never --remove-orphans` starts the default stack without rebuilding or pulling.
 - `/health` returns `{"ok":true}`.
 - The review workbench loads on `${WEB_PORT:-5174}` through Caddy and only the canonical gateway publishes it.
 - The exact eight Central mappings and four review paths (queue, source image, Final Stamp, submit) work; a legacy path such as console `/api/documents` returns 404.
