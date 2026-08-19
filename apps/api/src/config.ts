@@ -1,11 +1,13 @@
 import "dotenv/config";
 import { z } from "zod";
+import { TOPOMARE_INTERNAL_API_ORIGIN } from "./topomareBrowser.js";
 
 export const CLIMBING_INGEST_CANONICAL_ORIGIN = "https://rockingest.topomare.de" as const;
 
-const ExactHttpsOriginSchema = z.string().url().superRefine((value, context) => {
+const ExactTransportOriginSchema = z.string().url().superRefine((value, context) => {
   const parsed = new URL(value);
-  if (
+  const isExactInternalOrigin = value === TOPOMARE_INTERNAL_API_ORIGIN;
+  if (!isExactInternalOrigin && (
     parsed.protocol !== "https:"
     || parsed.username
     || parsed.password
@@ -14,10 +16,10 @@ const ExactHttpsOriginSchema = z.string().url().superRefine((value, context) => 
     || parsed.search
     || parsed.hash
     || parsed.origin !== value
-  ) {
+  )) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "must be one exact credential-free HTTPS origin without a port or path"
+      message: "must be exact internal Central or one credential-free HTTPS origin without a port or path"
     });
   }
 });
@@ -27,7 +29,7 @@ const EnvSchema = z.object({
   API_HOST: z.string().default("0.0.0.0"),
   API_PORT: z.coerce.number().int().positive().default(4100),
   STORAGE_DIR: z.string().default("./storage"),
-  TOPOMARE_API_ORIGIN: ExactHttpsOriginSchema,
+  TOPOMARE_API_ORIGIN: ExactTransportOriginSchema,
   TOPOMARE_API_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5_000)
 }).superRefine((value, context) => {
   if (value.TOPOMARE_API_ORIGIN === CLIMBING_INGEST_CANONICAL_ORIGIN) {

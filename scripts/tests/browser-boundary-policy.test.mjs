@@ -46,6 +46,17 @@ test("public runtime does not publish Postgres or run its browser-facing service
   assert.match(migrateBlock, /service_healthy/u);
   assert.match(apiBlock, /postgres:\/\/climbing_runtime:/u);
   assert.match(apiBlock, /service_completed_successfully/u);
+  assert.match(apiBlock, /TOPOMARE_API_ORIGIN: http:\/\/topomare-central-api:3200/u);
+  assert.match(apiBlock, /networks:\s+default: \{\}\s+topomare-browser-control: \{\}/u);
+  assert.equal(
+    (compose.match(/topomare-browser-control/gu) ?? []).length,
+    3,
+    "only the ingest API and exact external-network declaration may name browser control"
+  );
+  assert.match(
+    compose,
+    /topomare-browser-control:\s+name: topomare-browser-control\s+external: true/u
+  );
   assert.doesNotMatch(apiBlock, /climbing_bootstrap|climbing_migrator/u);
   assert.doesNotMatch(workerBlock, /climbing_bootstrap|climbing_migrator/u);
   assert.match(consoleBlock, /build:\s+context: \.\s+dockerfile: apps\/web\/Dockerfile/u);

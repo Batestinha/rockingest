@@ -1,10 +1,11 @@
-import type { IncomingHttpHeaders } from "node:http";
+import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { z } from "zod";
 
 export const TOPOMARE_SESSION_COOKIE = "__Host-topomare-session" as const;
 export const TOPOMARE_CSRF_COOKIE = "__Host-topomare-csrf" as const;
 export const TOPOMARE_LOGIN_COOKIE = "__Host-topomare-login" as const;
 export const TOPOMARE_CSRF_HEADER = "x-topomare-csrf" as const;
+export const TOPOMARE_INTERNAL_API_ORIGIN = "http://topomare-central-api:3200" as const;
 
 export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
   { method: "GET", externalPath: "/api/v1/auth/login", centralPath: "/v1/auth/login" },
@@ -72,6 +73,48 @@ export class TopomareBrowserError extends Error {
   }
 }
 
+function requestWithExactHost(input: {
+  origin: string;
+  pathAndQuery: string;
+  method: "GET" | "POST";
+  headers: Headers;
+  body?: string;
+  timeoutMs: number;
+}): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const requestHeaders: Record<string, string> = {};
+    input.headers.forEach((value, name) => {
+      requestHeaders[name] = value;
+    });
+    const request = httpRequest(new URL(input.pathAndQuery, input.origin), {
+      method: input.method,
+      headers: requestHeaders,
+      signal: AbortSignal.timeout(input.timeoutMs)
+    }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("error", reject);
+      response.on("end", () => {
+        const status = response.statusCode ?? 502;
+        const headers = new Headers();
+        for (let index = 0; index < response.rawHeaders.length; index += 2) {
+          const name = response.rawHeaders[index];
+          const value = response.rawHeaders[index + 1];
+          if (name !== undefined && value !== undefined) headers.append(name, value);
+        }
+        const responseBody = status === 204 || status === 304 ? null : Buffer.concat(chunks);
+        resolve(new Response(responseBody, {
+          status,
+          ...(response.statusMessage === undefined ? {} : { statusText: response.statusMessage }),
+          headers
+        }));
+      });
+    });
+    request.on("error", reject);
+    request.end(input.body);
+  });
+}
+
 function oneHeader(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
@@ -132,7 +175,7 @@ export interface TopomareUpstreamRequest {
 export class TopomareBrowserUpstream {
   readonly #origin: string;
   readonly #allowedOriginsByHost: ReadonlyMap<string, string>;
-  readonly #fetch: typeof fetch;
+  readonly #fetch: typeof fetch | undefined;
   readonly #timeoutMs: number;
 
   constructor(input: {
@@ -142,7 +185,8 @@ export class TopomareBrowserUpstream {
     timeoutMs?: number;
   }) {
     const parsedOrigin = new URL(input.origin);
-    if (
+    const isExactInternalOrigin = input.origin === TOPOMARE_INTERNAL_API_ORIGIN;
+    if (!isExactInternalOrigin && (
       parsedOrigin.protocol !== "https:"
       || parsedOrigin.username
       || parsedOrigin.password
@@ -151,8 +195,10 @@ export class TopomareBrowserUpstream {
       || parsedOrigin.search
       || parsedOrigin.hash
       || parsedOrigin.origin !== input.origin
-    ) {
-      throw new Error("Topomare transport origin must be one exact credential-free HTTPS origin.");
+    )) {
+      throw new Error(
+        "Topomare transport origin must be exact internal Central or one credential-free HTTPS origin."
+      );
     }
     if (
       input.browserOrigins.length !== 1
@@ -183,7 +229,7 @@ export class TopomareBrowserUpstream {
     }
     this.#origin = parsedOrigin.origin;
     this.#allowedOriginsByHost = originsByHost;
-    this.#fetch = input.fetcher ?? fetch;
+    this.#fetch = input.fetcher;
     this.#timeoutMs = timeoutMs;
   }
 
@@ -232,7 +278,17 @@ export class TopomareBrowserUpstream {
     if (input.contentType) headers.set("content-type", input.contentType);
 
     try {
-      return await this.#fetch(`${this.#origin}${input.pathAndQuery}`, {
+      if (this.#origin === TOPOMARE_INTERNAL_API_ORIGIN && this.#fetch === undefined) {
+        return await requestWithExactHost({
+          origin: this.#origin,
+          pathAndQuery: input.pathAndQuery,
+          method: input.method,
+          headers,
+          ...(input.body === undefined ? {} : { body: input.body }),
+          timeoutMs: this.#timeoutMs
+        });
+      }
+      return await (this.#fetch ?? fetch)(`${this.#origin}${input.pathAndQuery}`, {
         method: input.method,
         headers,
         ...(input.body === undefined ? {} : { body: input.body }),
@@ -299,4 +355,4 @@ export class TopomareBrowserUpstream {
   }
 }
 
-export const topomareBrowserInternals = { cookieValue };
+export const topomareBrowserInternals = { cookieValue, requestWithExactHost };

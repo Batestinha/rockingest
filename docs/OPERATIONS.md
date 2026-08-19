@@ -238,7 +238,15 @@ The app blocks manual status changes while a gap is in `patching` or `pr_opened`
 
 ## Catalog Proposal Submission
 
-Set `TOPOMARE_API_ORIGIN` to the exact credential-free HTTPS transport origin of the central Topomare API. The sole browser origin is fixed at `https://rockingest.topomare.de`; the transport origin must differ, and Central must accept only that exact browser origin. `TOPOMARE_API_TIMEOUT_MS` bounds each Central request to 500–30000 ms (default 5000).
+Production Compose fixes Central transport to exact internal origin
+`http://topomare-central-api:3200`. Only the climbing-ingest API joins the
+external, internal-only `topomare-browser-control` network created by the
+Central release; Central publishes that alias only from its API container.
+Start Central first and verify this network/alias before starting ingest. The
+sole browser origin remains `https://rockingest.topomare.de`; no browser can
+address the internal transport. `TOPOMARE_API_TIMEOUT_MS` bounds each Central
+request to 500–30000 ms (default 5000). Local tests may still supply an exact
+credential-free HTTPS transport origin.
 
 Open the console, sign in through Topomare, inspect the visible source and extraction evidence, apply the Final Stamp, search the canonical Catalog for the exact update target and hierarchy parent, choose visibility, and confirm the immutable submission. There is no supported curl/bearer or raw-JSON browser workflow.
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import Fastify from "fastify";
 import { registerTopomareBrowserRoutes } from "./routes/topomareBrowser.js";
 import {
+  TOPOMARE_INTERNAL_API_ORIGIN,
   requireBrowserMutationCsrf,
   topomareBrowserInternals,
   TopomareBrowserError,
@@ -18,6 +20,79 @@ function createUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
 }
 
 describe("Topomare climbing-ingest browser boundary", () => {
+  it("accepts only the exact internal Central HTTP transport", async () => {
+    const requests: string[] = [];
+    const upstream = new TopomareBrowserUpstream({
+      origin: TOPOMARE_INTERNAL_API_ORIGIN,
+      browserOrigins: ["https://rockingest.topomare.de"],
+      fetcher: async (input) => {
+        requests.push(String(input));
+        return new Response(JSON.stringify({ authenticated: true, user: {
+          id: "00000000-0000-4000-8000-000000000001",
+          displayName: "Reviewer"
+        } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+    await upstream.requireSession(upstream.context({ host: "rockingest.topomare.de" }));
+    assert.deepEqual(requests, [`${TOPOMARE_INTERNAL_API_ORIGIN}/v1/auth/session`]);
+
+    for (const origin of [
+      "http://topomare-central-api",
+      "http://topomare-central-api:3201",
+      "http://topomare-central-api:3200/path"
+    ]) {
+      assert.throws(() => new TopomareBrowserUpstream({
+        origin,
+        browserOrigins: ["https://rockingest.topomare.de"]
+      }), /exact internal Central/u);
+    }
+  });
+
+  it("preserves the public Host on the real internal HTTP wire", async () => {
+    let receivedHost: string | undefined;
+    let receivedCookie: string | undefined;
+    const server = createServer((request, response) => {
+      receivedHost = request.headers.host;
+      receivedCookie = request.headers.cookie;
+      response.setHeader("content-type", "application/json");
+      response.setHeader("set-cookie", [
+        "__Host-topomare-session=session; Secure; HttpOnly; Path=/; SameSite=Lax",
+        "__Host-topomare-csrf=csrf; Secure; Path=/; SameSite=Lax"
+      ]);
+      response.end('{"ok":true}');
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const response = await topomareBrowserInternals.requestWithExactHost({
+        origin: `http://127.0.0.1:${address.port}`,
+        pathAndQuery: "/v1/auth/session",
+        method: "GET",
+        headers: new Headers({
+          accept: "application/json",
+          cookie: "__Host-topomare-session=session",
+          host: "rockingest.topomare.de"
+        }),
+        timeoutMs: 1_000
+      });
+      assert.equal(receivedHost, "rockingest.topomare.de");
+      assert.equal(receivedCookie, "__Host-topomare-session=session");
+      assert.deepEqual(response.headers.getSetCookie(), [
+        "__Host-topomare-session=session; Secure; HttpOnly; Path=/; SameSite=Lax",
+        "__Host-topomare-csrf=csrf; Secure; Path=/; SameSite=Lax"
+      ]);
+      assert.deepEqual(await response.json(), { ok: true });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (
+        error ? reject(error) : resolve()
+      )));
+    }
+  });
+
   it("rejects every alternate browser-origin configuration", () => {
     for (const browserOrigins of [
       ["https://climbing-guide-ingest.example.ts.net"],
