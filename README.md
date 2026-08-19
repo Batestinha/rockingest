@@ -147,7 +147,7 @@ npm --workspace @climbing-guide/api run codex:candidates:export -- --output /tmp
 npm --workspace @climbing-guide/api run codex:candidates:import -- --file /tmp/codex-candidate-decisions.json
 ```
 
-The normal browser workflow is available at `https://ingest.topomare.de` and at the one configured exact Tailscale HTTPS origin. It shows provenance, citations, source-page text, extraction/model context, risk and safety warnings before the human action. Catalog search results are schema-aware hierarchy selectors; raw JSON is not an editing or submission path.
+The normal browser workflow is available at `https://rockingest.topomare.de` and at the one configured exact Tailscale HTTPS origin. It shows provenance, citations, source-page text, extraction/model context, risk and safety warnings before the human action. Catalog search results are schema-aware hierarchy selectors; raw JSON is not an editing or submission path.
 
 Internal diagnostic API areas (not exposed by the public console):
 

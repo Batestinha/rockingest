@@ -32,9 +32,9 @@ const webSnapshotPageId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const webPageVersionId = "abababab-abab-4bab-8bab-abababababab";
 const sourceSha256 = "b".repeat(64);
 const browserContext: TopomareBrowserRequestContext = {
-  host: "ingest.topomare.de",
-  expectedOrigin: "https://ingest.topomare.de",
-  origin: "https://ingest.topomare.de",
+  host: "rockingest.topomare.de",
+  expectedOrigin: "https://rockingest.topomare.de",
+  origin: "https://rockingest.topomare.de",
   cookie: "__Host-topomare-session=session-token; __Host-topomare-csrf=csrf-token",
   csrf: "csrf-token",
   browserAuthorizationPresent: false
@@ -43,7 +43,7 @@ const browserContext: TopomareBrowserRequestContext = {
 function topomareUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
     fetcher
   });
 }
@@ -320,12 +320,12 @@ describe("climbing ingest Catalog publication", () => {
     );
     assert.throws(() => new TopomareBrowserUpstream({
       origin: "http://api.topomare.test",
-      browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+      browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
       fetcher
     }));
     assert.throws(() => new TopomareBrowserUpstream({
       origin: "https://api.topomare.test/path",
-      browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+      browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
       fetcher
     }));
   });

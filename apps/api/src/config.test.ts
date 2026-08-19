@@ -20,7 +20,7 @@ test("requires exact canonical transport and Tailscale origins", () => {
     parsed.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN,
     valid.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN
   );
-  assert.equal(CLIMBING_INGEST_CANONICAL_ORIGIN, "https://ingest.topomare.de");
+  assert.equal(CLIMBING_INGEST_CANONICAL_ORIGIN, "https://rockingest.topomare.de");
 
   for (const TOPOMARE_API_ORIGIN of [
     "http://api.topomare.test",

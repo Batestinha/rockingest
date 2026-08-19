@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { z } from "zod";
 
-export const CLIMBING_INGEST_CANONICAL_ORIGIN = "https://ingest.topomare.de" as const;
+export const CLIMBING_INGEST_CANONICAL_ORIGIN = "https://rockingest.topomare.de" as const;
 
 const ExactHttpsOriginSchema = z.string().url().superRefine((value, context) => {
   const parsed = new URL(value);

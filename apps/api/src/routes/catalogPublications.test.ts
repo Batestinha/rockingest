@@ -19,7 +19,7 @@ const proposalId = "11111111-1111-4111-8111-111111111111";
 function upstream(): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
     fetcher: async () => new Response(null, { status: 500 })
   });
 }
@@ -53,7 +53,7 @@ describe("Catalog publication route", () => {
     const missingCsrf = await app.inject({
       method: "POST",
       url,
-      headers: { host: "ingest.topomare.de", origin: "https://ingest.topomare.de" },
+      headers: { host: "rockingest.topomare.de", origin: "https://rockingest.topomare.de" },
       payload
     });
     assert.equal(missingCsrf.statusCode, 403);
@@ -63,8 +63,8 @@ describe("Catalog publication route", () => {
       method: "POST",
       url,
       headers: {
-        host: "ingest.topomare.de",
-        origin: "https://ingest.topomare.de",
+        host: "rockingest.topomare.de",
+        origin: "https://rockingest.topomare.de",
         cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
         "x-topomare-csrf": "csrf",
         authorization: "Bearer forbidden"
@@ -78,8 +78,8 @@ describe("Catalog publication route", () => {
       method: "POST",
       url,
       headers: {
-        host: "ingest.topomare.de",
-        origin: "https://ingest.topomare.de",
+        host: "rockingest.topomare.de",
+        origin: "https://rockingest.topomare.de",
         cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
         "x-topomare-csrf": "csrf"
       },
@@ -90,9 +90,9 @@ describe("Catalog publication route", () => {
     assert.equal(calls[0]?.[0], proposalId);
     assert.deepEqual(calls[0]?.[1], payload);
     assert.deepEqual(calls[0]?.[2], {
-      host: "ingest.topomare.de",
-      expectedOrigin: "https://ingest.topomare.de",
-      origin: "https://ingest.topomare.de",
+      host: "rockingest.topomare.de",
+      expectedOrigin: "https://rockingest.topomare.de",
+      origin: "https://rockingest.topomare.de",
       cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
       csrf: "csrf",
       browserAuthorizationPresent: false

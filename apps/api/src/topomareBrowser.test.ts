@@ -12,7 +12,7 @@ import {
 function createUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
     fetcher
   });
 }
@@ -21,8 +21,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
   it("binds Host, Origin, cookies and exact CSRF without accepting browser bearer auth", () => {
     const upstream = createUpstream(async () => new Response(null, { status: 500 }));
     const context = upstream.context({
-      host: "ingest.topomare.de",
-      origin: "https://ingest.topomare.de",
+      host: "rockingest.topomare.de",
+      origin: "https://rockingest.topomare.de",
       cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf-value",
       "x-topomare-csrf": "csrf-value"
     });
@@ -80,8 +80,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
       method: "GET",
       url: "/api/v1/catalog/search?q=Serra%20Azul&limit=5",
       headers: {
-        host: "ingest.topomare.de",
-        origin: "https://ingest.topomare.de",
+        host: "rockingest.topomare.de",
+        origin: "https://rockingest.topomare.de",
         cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
         "x-topomare-csrf": "csrf",
         authorization: "Bearer browser-value-must-be-stripped"
@@ -91,8 +91,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
     assert.deepEqual(response.json(), { ok: true });
     assert.equal(requests[0]?.url, "https://api.topomare.test/v1/catalog/search?q=Serra%20Azul&limit=5");
     const requestHeaders = new Headers(requests[0]?.init?.headers);
-    assert.equal(requestHeaders.get("host"), "ingest.topomare.de");
-    assert.equal(requestHeaders.get("origin"), "https://ingest.topomare.de");
+    assert.equal(requestHeaders.get("host"), "rockingest.topomare.de");
+    assert.equal(requestHeaders.get("origin"), "https://rockingest.topomare.de");
     assert.equal(requestHeaders.get("cookie"), "__Host-topomare-session=session; __Host-topomare-csrf=csrf");
     assert.equal(requestHeaders.get("x-topomare-csrf"), "csrf");
     assert.equal(requestHeaders.get("authorization"), null);
@@ -105,7 +105,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     const unknownRoute = await app.inject({
       method: "GET",
       url: "/api/v1/catalog/not-allowlisted",
-      headers: { host: "ingest.topomare.de" }
+      headers: { host: "rockingest.topomare.de" }
     });
     assert.equal(unknownRoute.statusCode, 404);
     assert.equal(requests.length, 1);
@@ -114,8 +114,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
       method: "POST",
       url: "/api/v1/catalog/proposals",
       headers: {
-        host: "ingest.topomare.de",
-        origin: "https://ingest.topomare.de",
+        host: "rockingest.topomare.de",
+        origin: "https://rockingest.topomare.de",
         cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
         "x-topomare-csrf": "csrf"
       },
@@ -130,8 +130,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
       method: "POST",
       url: "/api/v1/catalog/proposals",
       headers: {
-        host: "ingest.topomare.de",
-        origin: "https://ingest.topomare.de",
+        host: "rockingest.topomare.de",
+        origin: "https://rockingest.topomare.de",
         cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
         "x-topomare-csrf": "csrf"
       },

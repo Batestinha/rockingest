@@ -18,9 +18,9 @@ import {
 const databaseUrl = process.env.CATALOG_PUBLICATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
 const browserContext: TopomareBrowserRequestContext = {
-  host: "ingest.topomare.de",
-  expectedOrigin: "https://ingest.topomare.de",
-  origin: "https://ingest.topomare.de",
+  host: "rockingest.topomare.de",
+  expectedOrigin: "https://rockingest.topomare.de",
+  origin: "https://rockingest.topomare.de",
   cookie: "__Host-topomare-session=session-token; __Host-topomare-csrf=csrf-token",
   csrf: "csrf-token",
   browserAuthorizationPresent: false
@@ -29,7 +29,7 @@ const browserContext: TopomareBrowserRequestContext = {
 function catalogClient(fetcher: typeof fetch): CatalogProposalApiClient {
   return new CatalogProposalApiClient(new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://ingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
     fetcher
   }));
 }

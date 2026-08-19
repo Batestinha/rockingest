@@ -78,7 +78,7 @@ docker run --rm -i --network "$network" --read-only --cap-drop ALL --security-op
 import assert from "node:assert/strict";
 import http from "node:http";
 const hostname = process.argv[2];
-const commonHeaders = { host: "ingest.topomare.de" };
+const commonHeaders = { host: "rockingest.topomare.de" };
 
 function request(path, input = {}) {
   return new Promise((resolve, reject) => {
@@ -121,7 +121,7 @@ assert.match(index.body, /<div id="root"><\/div>/u);
 
 const session = await request("/api/v1/auth/session?check=exact", {
   headers: {
-    origin: "https://ingest.topomare.de",
+    origin: "https://rockingest.topomare.de",
     authorization: "Bearer must-be-removed"
   }
 });
@@ -129,8 +129,8 @@ assert.equal(session.status, 200);
 assert.deepEqual(JSON.parse(session.body), {
   method: "GET",
   url: "/api/v1/auth/session?check=exact",
-  host: "ingest.topomare.de",
-  origin: "https://ingest.topomare.de",
+  host: "rockingest.topomare.de",
+  origin: "https://rockingest.topomare.de",
   csrf: null,
   authorization: null
 });
@@ -139,7 +139,7 @@ const proposalId = "11111111-1111-4111-8111-111111111111";
 const mutation = await request(`/api/review/catalog-proposals/${proposalId}/finalize`, {
   method: "POST",
   headers: {
-    origin: "https://ingest.topomare.de",
+    origin: "https://rockingest.topomare.de",
     "x-topomare-csrf": "exact-csrf",
     authorization: "Bearer must-be-removed",
     "content-type": "application/json"
