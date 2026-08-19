@@ -154,8 +154,11 @@ export class TopomareBrowserUpstream {
     ) {
       throw new Error("Topomare transport origin must be one exact credential-free HTTPS origin.");
     }
-    if (input.browserOrigins.length !== 2 || new Set(input.browserOrigins).size !== 2) {
-      throw new Error("Climbing-ingest requires exactly two distinct browser origins.");
+    if (
+      input.browserOrigins.length !== 1
+      || input.browserOrigins[0] !== "https://rockingest.topomare.de"
+    ) {
+      throw new Error("Climbing-ingest requires only its exact canonical public origin.");
     }
     const originsByHost = new Map<string, string>();
     for (const originValue of input.browserOrigins) {

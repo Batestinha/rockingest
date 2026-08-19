@@ -66,7 +66,6 @@ if "config" in arguments:
         "auto_patch": automation,
         "codex_runtime_review": automation,
         "codex_candidate_review": automation,
-        "tailscale": "tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0",
     }
     print(json.dumps({"services": {name: {"image": image} for name, image in images.items()}}))
     raise SystemExit(0)
@@ -291,7 +290,7 @@ test("auto-patch deployment is manifest-gated and cannot build or pull at cutove
     ["web_capture", "auto_patch", "CLIMBING_INGEST_WEB_CAPTURE_IMAGE"],
     ["auto_patch", "codex_runtime_review", "CLIMBING_INGEST_AUTOMATION_IMAGE"],
     ["codex_runtime_review", "codex_candidate_review", "CLIMBING_INGEST_AUTOMATION_IMAGE"],
-    ["codex_candidate_review", "tailscale", "CLIMBING_INGEST_AUTOMATION_IMAGE"]
+    ["codex_candidate_review", undefined, "CLIMBING_INGEST_AUTOMATION_IMAGE"]
   ];
   for (const [service, nextService, variable] of expectedMappings) {
     assert.ok(

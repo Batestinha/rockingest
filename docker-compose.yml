@@ -38,7 +38,6 @@ services:
     environment:
       DATABASE_URL: postgres://climbing_migrator:${CLIMBING_INGEST_MIGRATOR_PASSWORD:?Set a distinct random URL-safe migrator password}@db:5432/climbing_guide_ingest
       TOPOMARE_API_ORIGIN: ${TOPOMARE_API_ORIGIN:-}
-      TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: ${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}
       TOPOMARE_API_TIMEOUT_MS: ${TOPOMARE_API_TIMEOUT_MS:-5000}
     command:
       - sh
@@ -66,15 +65,12 @@ services:
     environment:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
-      TAILSCALE_STATUS_DIR: /var/run/app-tailscale
       TOPOMARE_API_ORIGIN: ${TOPOMARE_API_ORIGIN:-}
-      TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN: ${TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN:-}
       TOPOMARE_API_TIMEOUT_MS: ${TOPOMARE_API_TIMEOUT_MS:-5000}
     ports:
       - "127.0.0.1:${API_PORT:-4100}:4100"
     volumes:
       - ./storage:/app/storage:z
-      - tailscale-status:/var/run/app-tailscale:ro
     depends_on:
       db:
         condition: service_healthy
@@ -374,26 +370,6 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  tailscale:
-    # tailscale/tailscale:latest, reviewed 2026-08-18
-    image: tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0
-    hostname: ${TAILSCALE_HOSTNAME:-climbing-guide-ingest}
-    entrypoint: ["/bin/sh", "/usr/local/bin/tailscale-start.sh"]
-    environment:
-      TS_STATE_DIR: /var/lib/tailscale
-      TAILSCALE_AUTHKEY: ${TAILSCALE_AUTHKEY:-}
-      TAILSCALE_HOSTNAME: ${TAILSCALE_HOSTNAME:-climbing-guide-ingest}
-      TAILSCALE_STATUS_DIR: /var/run/app-tailscale
-      TAILSCALE_SERVE_TARGET: http://console:8080
-    volumes:
-      - tailscale-state:/var/lib/tailscale
-      - tailscale-status:/var/run/app-tailscale
-      - ./ops/tailscale/start.sh:/usr/local/bin/tailscale-start.sh:ro,z
-    depends_on:
-      - console
-
 volumes:
   db-data:
-  tailscale-state:
-  tailscale-status:
   auto-patch-work:

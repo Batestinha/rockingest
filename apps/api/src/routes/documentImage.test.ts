@@ -6,7 +6,6 @@ import test from "node:test";
 
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_test";
 process.env.TOPOMARE_API_ORIGIN ??= "https://api.topomare.test";
-process.env.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN ??= "https://ingest.example-tailnet.ts.net";
 
 const { openStorageFileInsideRoot } = await import("./documents.js");
 

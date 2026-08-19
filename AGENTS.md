@@ -17,7 +17,7 @@ This is a local/private climbing guide ingestion and review app. The importer tr
 ## Web UI Changes
 
 - Treat changes under `apps/web`, API routes that feed the review console, runtime settings surfaced in the console, and parser-gap/auto-patch controls as web-UI-affecting changes.
-- Web-UI-affecting changes must also update the Tailscale-served console path. Rebuild/restart the Compose services that serve that path (`web`, `console`, and `tailscale`, plus `api`/worker services when their code or contracts changed) and verify Tailscale still serves `http://console:8080` before handoff.
+- Web-UI-affecting changes must also update the canonical public console path. Rebuild/restart the Compose services that serve that path (`web` and `console`, plus `api`/worker services when their code or contracts changed) and verify the loopback console before handoff.
 - Web UI additions should use Ant Design components, `lucide-react` icons, and existing shared local patterns before adding bespoke UI.
 - Raw JSON editing must not be a normal review UI path. Use forms, selectors, lists, toggles, and schema-aware controls for editing candidate data or runtime settings. Read-only JSON inspection is acceptable for diagnostic artifacts and reports.
 - Keep extraction provenance visible. Candidate and review screens should show source document/page context, extraction source, confidence, provider/model/prompt version when available, warnings, and citations before approval actions.
@@ -33,7 +33,7 @@ This is a local/private climbing guide ingestion and review app. The importer tr
 
 - For frontend-only work, run at least `npm --workspace @climbing-guide/web run typecheck`. For shared type/API changes, run `npm run typecheck` and the relevant API tests. For worker/parser changes, run `npm run test:worker`.
 - If a change affects files required inside Docker images or runtime wiring, verify with the appropriate Compose rebuild before handoff.
-- Do not reset the Postgres database, storage directories, Tailscale state, or other persistent volumes unless explicitly asked.
+- Do not reset the Postgres database, storage directories, or other persistent volumes unless explicitly asked.
 
 ## Auto-Patch Safety
 

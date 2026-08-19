@@ -44,7 +44,7 @@ Direct parser-claim approval is disabled. The Codex candidate decision/final-sta
 - `workers/web_capture`: network-isolated website discovery, SSR HTML capture, semantic change detection, immutable snapshot packaging, and monitoring scheduler.
 - `workers/auto_patch`: container packaging for the parser patch worker.
 - `db/migrations`: Postgres/PostGIS schema for source documents, candidates, reviews, campaigns, parser gaps, auto-patch runs, and immutable Catalog proposal evidence/receipts. Historical local climbing tables are not a publication authority.
-- `ops`: Caddy, Tailscale, deployer, and systemd operational support.
+- `ops`: Caddy, deployer, and systemd operational support.
 - `storage`: local development object storage for originals, page renders, review exports, and artifacts.
 
 ## Current Runtime Shape
@@ -60,7 +60,6 @@ The default Compose stack runs:
 - Auto-patch worker.
 - Static `web` service containing the review workbench.
 - Caddy `console` service that exposes only the exact browser-session/Catalog mappings and schema-aware review routes, then serves the web app.
-- Optional Tailscale sidecar serving `http://console:8080`.
 
 The public console deliberately does not proxy legacy document, worker, runtime, or automation API routes. Those remain internal/loopback operator surfaces. Unknown `/api/*` paths fail with 404 at Caddy.
 
@@ -147,7 +146,7 @@ npm --workspace @climbing-guide/api run codex:candidates:export -- --output /tmp
 npm --workspace @climbing-guide/api run codex:candidates:import -- --file /tmp/codex-candidate-decisions.json
 ```
 
-The normal browser workflow is available at `https://rockingest.topomare.de` and at the one configured exact Tailscale HTTPS origin. It shows provenance, citations, source-page text, extraction/model context, risk and safety warnings before the human action. Catalog search results are schema-aware hierarchy selectors; raw JSON is not an editing or submission path.
+The normal browser workflow is available only at `https://rockingest.topomare.de`. It shows provenance, citations, source-page text, extraction/model context, risk and safety warnings before the human action. Catalog search results are schema-aware hierarchy selectors; raw JSON is not an editing or submission path.
 
 Internal diagnostic API areas (not exposed by the public console):
 
@@ -254,7 +253,7 @@ and Codex automation. Production manifests accept only fully qualified
 exact `sha256:...` image IDs. See `docs/OPERATIONS.md` for the record, verify,
 and manifest-gated launch commands.
 
-The API is exposed only on `http://127.0.0.1:4100`. The review console is exposed only on loopback `WEB_PORT`, defaulting to `http://127.0.0.1:5174`; the canonical HTTPS gateway and Tailscale Serve target that console.
+The API is exposed only on `http://127.0.0.1:4100`. The review console is exposed only on loopback `WEB_PORT`, defaulting to `http://127.0.0.1:5174`; only the canonical HTTPS gateway publishes that console.
 
 ## Build And Test
 

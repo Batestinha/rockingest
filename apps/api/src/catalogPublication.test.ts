@@ -43,7 +43,7 @@ const browserContext: TopomareBrowserRequestContext = {
 function topomareUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de"],
     fetcher
   });
 }
@@ -320,12 +320,12 @@ describe("climbing ingest Catalog publication", () => {
     );
     assert.throws(() => new TopomareBrowserUpstream({
       origin: "http://api.topomare.test",
-      browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+      browserOrigins: ["https://rockingest.topomare.de"],
       fetcher
     }));
     assert.throws(() => new TopomareBrowserUpstream({
       origin: "https://api.topomare.test/path",
-      browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+      browserOrigins: ["https://rockingest.topomare.de"],
       fetcher
     }));
   });

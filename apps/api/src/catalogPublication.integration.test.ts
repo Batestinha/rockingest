@@ -29,7 +29,7 @@ const browserContext: TopomareBrowserRequestContext = {
 function catalogClient(fetcher: typeof fetch): CatalogProposalApiClient {
   return new CatalogProposalApiClient(new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de"],
     fetcher
   }));
 }

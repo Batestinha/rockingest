@@ -101,11 +101,9 @@ migrator_url="postgresql://climbing_migrator:${migrator_password}@127.0.0.1:${pu
   cd -- "${repository_root}"
   DATABASE_URL="${migrator_url}" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     npm --workspace @climbing-guide/api run db:migrate >/dev/null
   DATABASE_URL="${migrator_url}" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     npm --workspace @climbing-guide/api run db:runtime-access >/dev/null
 )
 
@@ -165,7 +163,6 @@ set +e
   cd -- "${repository_root}"
   DATABASE_URL="${migrator_url}" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     npm --workspace @climbing-guide/api run db:runtime-access >/dev/null 2>&1
 )
 drift_status=$?
@@ -212,7 +209,6 @@ fi
   DATABASE_URL="postgresql://climbing_runtime:${runtime_password}@127.0.0.1:${published_port}/climbing_guide_ingest" \
   CATALOG_PUBLICATION_TEST_DATABASE_URL="postgresql://climbing_runtime:${runtime_password}@127.0.0.1:${published_port}/climbing_guide_ingest" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     node --test apps/api/dist/catalogPublication.integration.test.js
 )
 
@@ -266,7 +262,6 @@ done
   cd -- "${legacy_application_root}"
   DATABASE_URL="postgresql://climbing:${legacy_password}@127.0.0.1:${legacy_port}/climbing_guide_ingest" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     node "${repository_root}/apps/api/dist/migrate.js" >/dev/null
 )
 
@@ -345,11 +340,9 @@ docker exec "${legacy_container_name}" /usr/local/bin/adopt-climbing-ingest-role
   cd -- "${repository_root}"
   DATABASE_URL="postgresql://climbing_migrator:${migrator_password}@127.0.0.1:${legacy_port}/climbing_guide_ingest" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     node apps/api/dist/migrate.js >/dev/null
   DATABASE_URL="postgresql://climbing_migrator:${migrator_password}@127.0.0.1:${legacy_port}/climbing_guide_ingest" \
   TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     npm --workspace @climbing-guide/api run db:runtime-access >/dev/null
 )
 

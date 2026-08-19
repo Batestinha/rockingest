@@ -10,7 +10,6 @@ import {
 
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_test";
 process.env.TOPOMARE_API_ORIGIN ??= "https://api.topomare.test";
-process.env.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN ??= "https://ingest.example-tailnet.ts.net";
 
 const { registerCatalogPublicationRoutes } = await import("./catalogPublications.js");
 
@@ -19,7 +18,7 @@ const proposalId = "11111111-1111-4111-8111-111111111111";
 function upstream(): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de"],
     fetcher: async () => new Response(null, { status: 500 })
   });
 }

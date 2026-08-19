@@ -13,7 +13,6 @@ import { registerLlmUsageRoutes } from "./routes/llmUsage.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
-import { registerTailscaleRoutes } from "./routes/tailscale.js";
 import { registerTopomareBrowserRoutes } from "./routes/topomareBrowser.js";
 import { advanceAutonomousCampaignsOnce, registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
 import { registerWebSourceRoutes } from "./routes/webSources.js";
@@ -33,10 +32,7 @@ app.get("/health", async () => ({ ok: true }));
 
 const topomareBrowser = new TopomareBrowserUpstream({
   origin: config.TOPOMARE_API_ORIGIN,
-  browserOrigins: [
-    CLIMBING_INGEST_CANONICAL_ORIGIN,
-    config.TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN
-  ],
+  browserOrigins: [CLIMBING_INGEST_CANONICAL_ORIGIN],
   timeoutMs: config.TOPOMARE_API_TIMEOUT_MS
 });
 const catalogPublicationService = new CatalogPublicationService(
@@ -64,7 +60,6 @@ await registerParserGapRoutes(app);
 await registerAutoPatchRoutes(app);
 await registerRuntimeSettingsRoutes(app);
 await registerLlmUsageRoutes(app);
-await registerTailscaleRoutes(app);
 await registerTrainingCampaignRoutes(app);
 await registerWebSourceRoutes(app);
 

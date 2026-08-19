@@ -42,7 +42,6 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             "GH_TOKEN": "github-controller-secret",
             "POSTGRES_PASSWORD": "database-controller-secret",
             "TOPOMARE_API_ORIGIN": "https://controller.invalid",
-            "TAILSCALE_AUTHKEY": "tailscale-controller-secret",
             "CONTROLLER_SECRET": "must-not-leak",
         }
 
@@ -68,7 +67,6 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 "GH_TOKEN",
                 "POSTGRES_PASSWORD",
                 "TOPOMARE_API_ORIGIN",
-                "TAILSCALE_AUTHKEY",
             }.isdisjoint(child.environment)
         )
         self.assertEqual(

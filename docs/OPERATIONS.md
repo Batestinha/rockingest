@@ -157,7 +157,6 @@ Expected services:
 - `web_capture`: monitored website discovery and immutable snapshot worker.
 - `web`: immutable static review-workbench image.
 - `console`: Caddy on loopback `${WEB_PORT:-5174}` with the exact public browser API allowlist and web proxy.
-- `tailscale`: private console access sidecar.
 - optional profile `auto-patch`: isolated patch, runtime-review, and
   candidate-review controllers with UID-10002 Codex subprocesses.
 
@@ -181,7 +180,6 @@ docker compose logs --tail 120 worker
 docker compose logs --tail 120 web_capture
 docker compose logs --tail 120 web
 docker compose logs --tail 120 console
-docker compose logs --tail 120 tailscale
 ```
 
 Safe-mode pauses are logged by the API scheduler and worker. A pause is expected when `automation.safeModeEnabled=true` or host pressure exceeds the configured thresholds.
@@ -240,13 +238,13 @@ The app blocks manual status changes while a gap is in `patching` or `pr_opened`
 
 ## Catalog Proposal Submission
 
-Set `TOPOMARE_API_ORIGIN` to the exact credential-free HTTPS transport origin of the central Topomare API and set `TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN` to the one reviewed exact two-label `*.ts.net` HTTPS browser origin. The canonical browser origin is fixed at `https://rockingest.topomare.de`. These three origins must be distinct and Central must be configured with the same two browser origins. `TOPOMARE_API_TIMEOUT_MS` bounds each Central request to 500–30000 ms (default 5000).
+Set `TOPOMARE_API_ORIGIN` to the exact credential-free HTTPS transport origin of the central Topomare API. The sole browser origin is fixed at `https://rockingest.topomare.de`; the transport origin must differ, and Central must accept only that exact browser origin. `TOPOMARE_API_TIMEOUT_MS` bounds each Central request to 500–30000 ms (default 5000).
 
 Open the console, sign in through Topomare, inspect the visible source and extraction evidence, apply the Final Stamp, search the canonical Catalog for the exact update target and hierarchy parent, choose visibility, and confirm the immutable submission. There is no supported curl/bearer or raw-JSON browser workflow.
 
 Crags and sectors additionally require `parentCatalogEntityId`; boulder problems require `boulderCatalogEntityId`. Updates require both `targetCatalogEntityId` and `baseCatalogVersion`. The reviewed name, grade, and description are derived from the final-stamped payload and cannot be caller-authored at this boundary.
 
-Central is the confidential OIDC BFF. Its host-only Secure cookies are independent on the canonical and Tailscale hosts. POST logout, Final Stamp, and Catalog submission require the readable `__Host-topomare-csrf` cookie to match `X-Topomare-CSRF` and require the exact request Origin. The ingest proxy removes browser Authorization and forwards only the eight versioned Central mappings declared in `CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1`; Caddy blocks every other public API path. The raw Catalog mapping is not an authoring boundary: it accepts only a canonical envelope that already has an exact immutable local snapshot and submission receipt. Initial submission and lost-response recovery can run only through the local Final Stamp service.
+Central is the confidential OIDC BFF. Its Secure cookies are host-only on the canonical public origin. POST logout, Final Stamp, and Catalog submission require the readable `__Host-topomare-csrf` cookie to match `X-Topomare-CSRF` and require the exact request Origin. The ingest proxy removes browser Authorization and forwards only the eight versioned Central mappings declared in `CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1`; Caddy blocks every other public API path. The raw Catalog mapping is not an authoring boundary: it accepts only a canonical envelope that already has an exact immutable local snapshot and submission receipt. Initial submission and lost-response recovery can run only through the local Final Stamp service.
 
 Before opening a local transaction, the API asks Central for the strict v1 ACTIVE-account and effective-`climbing_ingest.submit` projection, then derives the actor UUID from that response. Only then does it seal the exact envelope, source-document digest, page/artifact digests, extraction metadata, citations, final decision, and mapping selection. Replays use the same central idempotency key and must match the immutable local snapshot and receipt, including recovery when Central persisted the proposal but its response was lost.
 
@@ -438,13 +436,13 @@ values), accepts only the exact Compose-up grammar shown above, and constructs
 the actual command with this checkout's absolute `docker-compose.yml` plus the
 fixed `climbing-guide-ingest` project name. It rejects caller or `.env`
 `COMPOSE_*` controls, renders the full model (including the optional automation
-profile), and requires all eleven service images to equal the five manifest
-references or the pinned PostGIS/Tailscale digests before exec. It never
+profile), and requires all ten service images to equal the five manifest
+references or the pinned PostGIS digest before exec. It never
 builds, pulls, tags, or otherwise changes an image. A missing image, changed
 local ID, dirty or different source commit, altered manifest, wrong mode,
 detached-digest mismatch, model drift, or duplicate/unknown command argument
-stops before Compose runs. External PostGIS and Tailscale images must also
-already be present for `--pull never`.
+stops before Compose runs. The external PostGIS image must also already be
+present for `--pull never`.
 
 The auto-patch deployer requires the same three exported variables. After its
 fast-forward update it additionally checks that `HEAD` is the exact queued
@@ -465,7 +463,7 @@ database or storage and keep it stopped through the final checksum manifest:
 
 ```bash
 docker compose stop api worker web_capture auto_patch codex_runtime_review codex_candidate_review migrate
-unexpected=$(docker compose ps --services --status running | grep -Ev '^(db|console|web|tailscale)$' || true)
+unexpected=$(docker compose ps --services --status running | grep -Ev '^(db|console|web)$' || true)
 test -z "$unexpected" || { printf 'writer still running: %s\n' "$unexpected" >&2; exit 1; }
 ```
 
@@ -608,9 +606,9 @@ authorize restoring over a live volume or shortening the quiescence window.
 - The external release manifest and detached digest verify against the exact clean source commit and all five locally available image IDs.
 - The manifest-gated `docker compose up -d --no-build --pull never` starts the default stack without rebuilding or pulling.
 - `/health` returns `{"ok":true}`.
-- The review workbench loads on `${WEB_PORT:-5174}` through Caddy and Tailscale Serve still targets `http://console:8080`.
+- The review workbench loads on `${WEB_PORT:-5174}` through Caddy and only the canonical gateway publishes it.
 - The exact eight Central mappings and four review paths (queue, source image, Final Stamp, submit) work; a legacy path such as console `/api/documents` returns 404.
-- Canonical and exact Tailscale login/session/logout, CSRF-negative, permission-revocation, Catalog search, Final Stamp, and proposal replay paths pass.
+- Canonical login/session/logout, alternate-host rejection, CSRF-negative, permission-revocation, Catalog search, Final Stamp, and proposal replay paths pass.
 - Upload and ingest work through the loopback/internal operator API; review, Final Stamp, and authenticated Catalog proposal work through the console.
 - A fixture or approved monitored website can complete an initial check, create a frozen snapshot, queue ingestion, and record an unchanged follow-up without another ingestion run.
 - The original PDF convergence campaign is `passed`.

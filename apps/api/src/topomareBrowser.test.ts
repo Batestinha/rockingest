@@ -12,12 +12,29 @@ import {
 function createUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
     origin: "https://api.topomare.test",
-    browserOrigins: ["https://rockingest.topomare.de", "https://ingest.example-tailnet.ts.net"],
+    browserOrigins: ["https://rockingest.topomare.de"],
     fetcher
   });
 }
 
 describe("Topomare climbing-ingest browser boundary", () => {
+  it("rejects every alternate browser-origin configuration", () => {
+    for (const browserOrigins of [
+      ["https://climbing-guide-ingest.example.ts.net"],
+      ["https://*.topomare.de"],
+      ["https://rockingest.topomare.de", "https://climbing-guide-ingest.example.ts.net"]
+    ]) {
+      assert.throws(
+        () => new TopomareBrowserUpstream({
+          origin: "https://api.topomare.test",
+          browserOrigins,
+          fetcher: async () => new Response(null, { status: 500 })
+        }),
+        /only its exact canonical public origin/u
+      );
+    }
+  });
+
   it("binds Host, Origin, cookies and exact CSRF without accepting browser bearer auth", () => {
     const upstream = createUpstream(async () => new Response(null, { status: 500 }));
     const context = upstream.context({

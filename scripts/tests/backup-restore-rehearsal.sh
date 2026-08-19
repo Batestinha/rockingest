@@ -203,7 +203,6 @@ run_api_tool() {
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
     --env DATABASE_URL="${database_url}" \
     --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
-    --env TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
     --env TOPOMARE_API_TIMEOUT_MS=5000 \
     --volume "${fixture_directory}:/app/rehearsal:ro,z" \
     "${api_image_id}" "$@"
@@ -244,7 +243,6 @@ docker run --rm \
   --env DATABASE_URL="${source_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
   --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  --env TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
   --volume "${source_storage}:/app/storage:z" \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/backup-rehearsal-seed.mjs \
@@ -262,7 +260,6 @@ source_api_id=$(docker run --detach --name "${source_api}" \
   --env DATABASE_URL="${source_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
   --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  --env TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
   --env TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true \
   --volume "${source_storage}:/app/storage:z" \
   "${api_image_id}")
@@ -410,7 +407,6 @@ docker run --rm \
   --env DATABASE_URL="${restore_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
   --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  --env TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
   --volume "${restore_storage}:/app/storage:ro,z" \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/verify-restored-storage.mjs
@@ -441,7 +437,6 @@ restore_api_id=$(docker run --detach --name "${restore_api}" \
   --env DATABASE_URL="${restore_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
   --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
-  --env TOPOMARE_CLIMBING_INGEST_TAILSCALE_ORIGIN=https://ingest.example-tailnet.ts.net \
   --env TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true \
   --volume "${restore_storage}:/app/storage:z" \
   "${api_image_id}")

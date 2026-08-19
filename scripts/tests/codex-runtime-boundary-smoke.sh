@@ -67,7 +67,6 @@ docker run --rm --init --user 0:0 --network none --read-only --cap-drop ALL \
   -e GH_TOKEN=ghp_must_not_cross \
   -e POSTGRES_BOOTSTRAP_PASSWORD=must-not-cross \
   -e TOPOMARE_API_ORIGIN=https://must-not-cross.invalid \
-  -e TAILSCALE_AUTHKEY=tskey-must-not-cross \
   -v "${runtime_root}/codex-controller:/root/.codex:ro,z" \
   -i "${automation_image_id}" /app/.venv/bin/python - <<'PY'
 from __future__ import annotations
@@ -93,7 +92,6 @@ forbidden = (
     "GH_TOKEN",
     "POSTGRES_BOOTSTRAP_PASSWORD",
     "TOPOMARE_API_ORIGIN",
-    "TAILSCALE_AUTHKEY",
 )
 child_program = r'''
 import json

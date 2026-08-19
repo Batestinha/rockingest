@@ -33,7 +33,6 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     GH_TOKEN: "github-controller-secret",
     POSTGRES_PASSWORD: "database-controller-secret",
     TOPOMARE_API_ORIGIN: "https://controller.invalid",
-    TAILSCALE_AUTHKEY: "tailscale-controller-secret",
     CONTROLLER_SECRET: "must-not-leak"
   }, { uid: 0, gid: 0 });
 
@@ -44,7 +43,6 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     "GH_TOKEN",
     "POSTGRES_PASSWORD",
     "TOPOMARE_API_ORIGIN",
-    "TAILSCALE_AUTHKEY",
     "CONTROLLER_SECRET"
   ]) {
     assert.equal(child.env[secret], undefined);

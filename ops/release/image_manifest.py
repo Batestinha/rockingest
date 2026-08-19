@@ -43,7 +43,6 @@ COMPOSE_SERVICES = {
     "auto_patch",
     "codex_runtime_review",
     "codex_candidate_review",
-    "tailscale",
 }
 COMPOSE_IMAGE_SERVICES = {
     "api": ("migrate", "api"),
@@ -54,7 +53,6 @@ COMPOSE_IMAGE_SERVICES = {
 }
 PINNED_EXTERNAL_IMAGES = {
     "db": "postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5",
-    "tailscale": "tailscale/tailscale@sha256:25cde9ad76020b0e29229136d0c38b5962e9a0e1774ffac9b0df68e4a37d6cf0",
 }
 TOP_LEVEL_KEYS = {"schemaVersion", "mode", "sourceCommit", "images", "integrity"}
 IMAGE_KEYS = {"environmentVariable", "configuredRef", "imageId"}

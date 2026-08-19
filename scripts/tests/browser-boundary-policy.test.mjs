@@ -59,7 +59,6 @@ test("public runtime does not publish Postgres or run its browser-facing service
 
 test("every external release image and build base is digest-pinned", () => {
   assert.match(compose, /image: postgis\/postgis@sha256:[0-9a-f]{64}/u);
-  assert.match(compose, /image: tailscale\/tailscale@sha256:[0-9a-f]{64}/u);
   assert.doesNotMatch(compose, /^\s*image:\s*[^\n]*:latest\s*$/mu);
 
   for (const dockerfile of dockerfiles) {
@@ -75,7 +74,10 @@ test("Codex automation uses image-contained code and a distinct reaped child ide
   const workerBlock = compose.slice(compose.indexOf("  worker:"), compose.indexOf("\n  web_capture:"));
   const autoPatchBlock = compose.slice(compose.indexOf("  auto_patch:"), compose.indexOf("\n  codex_runtime_review:"));
   const runtimeReviewBlock = compose.slice(compose.indexOf("  codex_runtime_review:"), compose.indexOf("\n  codex_candidate_review:"));
-  const candidateReviewBlock = compose.slice(compose.indexOf("  codex_candidate_review:"), compose.indexOf("\n  tailscale:"));
+  const candidateReviewBlock = compose.slice(
+    compose.indexOf("  codex_candidate_review:"),
+    compose.indexOf("\nvolumes:")
+  );
 
   assert.doesNotMatch(workerBlock, /workers\/ingestion\/src:/u);
   assert.doesNotMatch(autoPatchBlock, /workers\/ingestion\/src:/u);
