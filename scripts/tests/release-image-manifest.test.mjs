@@ -42,9 +42,13 @@ if arguments[:2] == ["image", "inspect"]:
     override = os.environ.get("FAKE_DOCKER_ID_OVERRIDE")
     print(override or (reference if reference.startswith("sha256:") else os.environ["FAKE_DOCKER_DEFAULT_ID"]))
     raise SystemExit(0)
+if arguments[:2] == ["info", "--format"]:
+    print(json.dumps(os.environ.get("FAKE_DOCKER_ENGINE_ID", "engine-test-1")))
+    raise SystemExit(0)
 legacy_enabled = os.environ.get("FAKE_LEGACY_TAILSCALE") == "1"
 container_id = "1" * 64
 api_container_id = "2" * 64
+other_container_id = "3" * 64
 legacy_volumes = {
     "tailscale-state": "climbing-guide-ingest_tailscale-state",
     "tailscale-status": "climbing-guide-ingest_tailscale-status",
@@ -54,15 +58,25 @@ if arguments[:3] == ["container", "ls", "--all"]:
         (value.rsplit("=", 1)[-1] for value in arguments if value.startswith("label=com.docker.compose.service=")),
         None,
     )
-    if legacy_enabled and service_name == "tailscale":
-        print(container_id)
-    if legacy_enabled and service_name == "api":
-        print(api_container_id)
+    selected = []
+    if legacy_enabled and service_name in (None, "tailscale"):
+        selected.append(container_id)
+    if legacy_enabled and service_name in (None, "api"):
+        selected.append(api_container_id)
+    if service_name is None and os.environ.get("FAKE_OTHER_PROJECT_CONTAINER") == "1":
+        selected.append(other_container_id)
+    print("\\n".join(selected))
     raise SystemExit(0)
 if arguments[:2] == ["container", "inspect"]:
     inspected = []
     for inspected_id in arguments[2:]:
-        service = "api" if inspected_id == api_container_id else "tailscale"
+        service = (
+            "api"
+            if inspected_id == api_container_id
+            else "worker"
+            if inspected_id == other_container_id
+            else "tailscale"
+        )
         if os.environ.get("FAKE_LEGACY_LABEL_MISMATCH") == service:
             service = "wrong-service"
         mounts = []
@@ -71,8 +85,13 @@ if arguments[:2] == ["container", "inspect"]:
                 "Type": "volume",
                 "Name": legacy_volumes["tailscale-status"],
             })
+        if inspected_id == container_id:
+            mounts.extend({"Type": "volume", "Name": name} for name in legacy_volumes.values())
         inspected.append({
             "Id": inspected_id,
+            "State": {
+                "Running": os.environ.get("FAKE_RUNNING_SERVICE") == service,
+            },
             "Config": {"Labels": {
                 "com.docker.compose.project": "climbing-guide-ingest",
                 "com.docker.compose.service": service,
@@ -81,7 +100,7 @@ if arguments[:2] == ["container", "inspect"]:
         })
     print(json.dumps(inspected))
     raise SystemExit(0)
-if arguments[:3] == ["container", "rm", "--force"]:
+if arguments[:2] == ["container", "rm"]:
     if os.environ.get("FAKE_LEGACY_REMOVE_FAILURE") == "container":
         raise SystemExit("simulated retired container removal failure")
     raise SystemExit(0)
@@ -353,6 +372,203 @@ test("release run fails before mutation when a retired Tailscale label is unexpe
   assert.ok(!commands.some((command) => command.startsWith("container rm ")));
   assert.ok(!commands.some((command) => command.startsWith("volume rm ")));
   assert.ok(!commands.some((command) => command.includes(" up -d ")));
+});
+
+test("standalone Tailscale cleanup writes a private read-only plan without mutation", async (t) => {
+  const f = await fixture();
+  const evidenceRoot = await mkdtemp(path.join(tmpdir(), "climbing-tailscale-cleanup-evidence-"));
+  t.after(() => Promise.all([
+    rm(f.root, { recursive: true, force: true }),
+    rm(evidenceRoot, { recursive: true, force: true })
+  ]));
+  const planPath = path.join(evidenceRoot, "retire-legacy-tailscale-plan.json");
+  const dockerLog = path.join(f.root, "docker.log");
+  await writeFile(dockerLog, "");
+
+  const planned = invoke(f, [
+    "retire-legacy-tailscale-plan",
+    "--repo-root", f.root,
+    "--output", planPath
+  ], {
+    FAKE_DOCKER_LOG: dockerLog,
+    FAKE_LEGACY_TAILSCALE: "1"
+  });
+  assert.equal(planned.status, 0, planned.stderr);
+  const summary = JSON.parse(planned.stdout);
+  assert.equal(summary.action, "retire-climbing-ingest-legacy-tailscale");
+  assert.match(summary.planSha256, /^sha256:[0-9a-f]{64}$/u);
+  assert.deepEqual(summary.targetCounts, { containers: 2, volumes: 2 });
+  assert.equal((await stat(planPath)).mode & 0o777, 0o600);
+
+  const plan = JSON.parse(await readFile(planPath, "utf8"));
+  assert.equal(plan.formatVersion, 1);
+  assert.equal(plan.sourceCommit, sourceCommit);
+  assert.equal(plan.dockerEngineId, "engine-test-1");
+  assert.deepEqual(plan.targets.containers, [
+    { id: "1".repeat(64), role: "retired-tailscale-sidecar", service: "tailscale" },
+    { id: "2".repeat(64), role: "legacy-api-status-volume-holder", service: "api" }
+  ]);
+  assert.deepEqual(plan.targets.volumes, [
+    { logicalName: "tailscale-state", name: "climbing-guide-ingest_tailscale-state" },
+    { logicalName: "tailscale-status", name: "climbing-guide-ingest_tailscale-status" }
+  ]);
+  assert.match(plan.integrity.payloadSha256, /^sha256:[0-9a-f]{64}$/u);
+
+  const commands = (await readFile(dockerLog, "utf8")).trim().split("\n");
+  assert.ok(commands.includes("info --format {{json .ID}}"));
+  assert.ok(commands.some((command) => (
+    command.startsWith("container ls --all --quiet --no-trunc")
+    && command.includes("label=com.docker.compose.project=climbing-guide-ingest")
+  )));
+  assert.ok(!commands.some((command) => command.startsWith("container rm ")));
+  assert.ok(!commands.some((command) => command.startsWith("volume rm ")));
+  assert.ok(!commands.some((command) => command.startsWith("image ")));
+  assert.ok(!commands.some((command) => command.startsWith("compose ")));
+
+  const overwrite = invoke(f, [
+    "retire-legacy-tailscale-plan",
+    "--repo-root", f.root,
+    "--output", planPath
+  ], { FAKE_LEGACY_TAILSCALE: "1" });
+  assert.notEqual(overwrite.status, 0);
+  assert.match(overwrite.stderr, /Refusing to overwrite/iu);
+
+  const inCheckout = invoke(f, [
+    "retire-legacy-tailscale-plan",
+    "--repo-root", f.root,
+    "--output", path.join(f.root, "forbidden-plan.json")
+  ], { FAKE_LEGACY_TAILSCALE: "1" });
+  assert.notEqual(inCheckout.status, 0);
+  assert.match(inCheckout.stderr, /outside the mutable source checkout/iu);
+
+  const dirtyPlanPath = path.join(evidenceRoot, "dirty-plan.json");
+  await writeFile(dockerLog, "");
+  const dirty = invoke(f, [
+    "retire-legacy-tailscale-plan",
+    "--repo-root", f.root,
+    "--output", dirtyPlanPath
+  ], {
+    FAKE_DOCKER_LOG: dockerLog,
+    FAKE_GIT_STATUS: " M reviewed-source.py",
+    FAKE_LEGACY_TAILSCALE: "1"
+  });
+  assert.notEqual(dirty.status, 0);
+  assert.match(dirty.stderr, /source checkout is dirty/iu);
+  assert.equal(await readFile(dockerLog, "utf8"), "");
+  await assert.rejects(stat(dirtyPlanPath), /ENOENT/u);
+});
+
+test("standalone Tailscale cleanup applies only an unchanged hash-bound stopped plan", async (t) => {
+  const f = await fixture();
+  const evidenceRoot = await mkdtemp(path.join(tmpdir(), "climbing-tailscale-cleanup-evidence-"));
+  t.after(() => Promise.all([
+    rm(f.root, { recursive: true, force: true }),
+    rm(evidenceRoot, { recursive: true, force: true })
+  ]));
+  const planPath = path.join(evidenceRoot, "retire-legacy-tailscale-plan.json");
+  const dockerLog = path.join(f.root, "docker.log");
+  const planned = invoke(f, [
+    "retire-legacy-tailscale-plan",
+    "--repo-root", f.root,
+    "--output", planPath
+  ], { FAKE_LEGACY_TAILSCALE: "1" });
+  assert.equal(planned.status, 0, planned.stderr);
+  const planSha256 = JSON.parse(planned.stdout).planSha256;
+
+  await writeFile(dockerLog, "");
+  const wrongSentinel = invoke(f, [
+    "retire-legacy-tailscale-apply",
+    "--repo-root", f.root,
+    "--plan", planPath,
+    "--plan-sha256", planSha256,
+    "--confirm", "yes"
+  ], { FAKE_DOCKER_LOG: dockerLog, FAKE_LEGACY_TAILSCALE: "1" });
+  assert.notEqual(wrongSentinel.status, 0);
+  assert.match(wrongSentinel.stderr, /exact --confirm sentinel/iu);
+  assert.equal(await readFile(dockerLog, "utf8"), "");
+
+  const wrongDigest = invoke(f, [
+    "retire-legacy-tailscale-apply",
+    "--repo-root", f.root,
+    "--plan", planPath,
+    "--plan-sha256", `sha256:${"f".repeat(64)}`,
+    "--confirm", "RETIRE_STOPPED_CLIMBING_INGEST_LEGACY_TAILSCALE"
+  ], { FAKE_DOCKER_LOG: dockerLog, FAKE_LEGACY_TAILSCALE: "1" });
+  assert.notEqual(wrongDigest.status, 0);
+  assert.match(wrongDigest.stderr, /detached digest mismatch/iu);
+  assert.equal(await readFile(dockerLog, "utf8"), "");
+
+  const changedEngine = invoke(f, [
+    "retire-legacy-tailscale-apply",
+    "--repo-root", f.root,
+    "--plan", planPath,
+    "--plan-sha256", planSha256,
+    "--confirm", "RETIRE_STOPPED_CLIMBING_INGEST_LEGACY_TAILSCALE"
+  ], {
+    FAKE_DOCKER_LOG: dockerLog,
+    FAKE_DOCKER_ENGINE_ID: "engine-test-2",
+    FAKE_LEGACY_TAILSCALE: "1"
+  });
+  assert.notEqual(changedEngine.status, 0);
+  assert.match(changedEngine.stderr, /Docker engine changed/iu);
+  let commands = (await readFile(dockerLog, "utf8")).trim().split("\n");
+  assert.ok(!commands.some((command) => command.startsWith("container rm ")));
+  assert.ok(!commands.some((command) => command.startsWith("volume rm ")));
+
+  await writeFile(dockerLog, "");
+  const applied = invoke(f, [
+    "retire-legacy-tailscale-apply",
+    "--repo-root", f.root,
+    "--plan", planPath,
+    "--plan-sha256", planSha256,
+    "--confirm", "RETIRE_STOPPED_CLIMBING_INGEST_LEGACY_TAILSCALE"
+  ], { FAKE_DOCKER_LOG: dockerLog, FAKE_LEGACY_TAILSCALE: "1" });
+  assert.equal(applied.status, 0, applied.stderr);
+  const receipt = JSON.parse(applied.stdout);
+  assert.equal(receipt.result, "retired");
+  assert.deepEqual(receipt.retiredCounts, { containers: 2, volumes: 2 });
+
+  commands = (await readFile(dockerLog, "utf8")).trim().split("\n");
+  const containerRemoval = commands.indexOf(`container rm ${"1".repeat(64)} ${"2".repeat(64)}`);
+  const stateRemoval = commands.indexOf("volume rm climbing-guide-ingest_tailscale-state");
+  const statusRemoval = commands.indexOf("volume rm climbing-guide-ingest_tailscale-status");
+  assert.ok(containerRemoval >= 0, commands.join("\n"));
+  assert.ok(stateRemoval > containerRemoval, commands.join("\n"));
+  assert.ok(statusRemoval > stateRemoval, commands.join("\n"));
+  assert.ok(!commands.some((command) => command.startsWith("container rm --force")));
+  assert.ok(!commands.some((command) => command.includes("db-data")));
+  assert.ok(!commands.some((command) => /whatsapp|wabp/iu.test(command)));
+  assert.ok(!commands.some((command) => command.startsWith("image ")));
+  assert.ok(!commands.some((command) => command.startsWith("compose ")));
+});
+
+test("standalone Tailscale cleanup refuses running project containers before mutation", async (t) => {
+  const f = await fixture();
+  const evidenceRoot = await mkdtemp(path.join(tmpdir(), "climbing-tailscale-cleanup-evidence-"));
+  t.after(() => Promise.all([
+    rm(f.root, { recursive: true, force: true }),
+    rm(evidenceRoot, { recursive: true, force: true })
+  ]));
+  const planPath = path.join(evidenceRoot, "retire-legacy-tailscale-plan.json");
+  const dockerLog = path.join(f.root, "docker.log");
+  await writeFile(dockerLog, "");
+
+  const rejected = invoke(f, [
+    "retire-legacy-tailscale-plan",
+    "--repo-root", f.root,
+    "--output", planPath
+  ], {
+    FAKE_DOCKER_LOG: dockerLog,
+    FAKE_LEGACY_TAILSCALE: "1",
+    FAKE_OTHER_PROJECT_CONTAINER: "1",
+    FAKE_RUNNING_SERVICE: "worker"
+  });
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /every climbing-guide-ingest container to remain stopped/iu);
+  const commands = (await readFile(dockerLog, "utf8")).trim().split("\n");
+  assert.ok(!commands.some((command) => command.startsWith("container rm ")));
+  assert.ok(!commands.some((command) => command.startsWith("volume rm ")));
+  await assert.rejects(stat(planPath), /ENOENT/u);
 });
 
 test("fails closed for tampering, mutable refs, changed image resolution, and unsafe compose", async (t) => {

@@ -16,11 +16,13 @@ from typing import Any, NoReturn
 
 
 SCHEMA_VERSION = 1
+CLEANUP_PLAN_SCHEMA_VERSION = 1
 MAX_MANIFEST_BYTES = 128 * 1024
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 SOURCE_COMMIT_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 VOLUME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+DOCKER_ENGINE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$")
 REGISTRY_DIGEST_RE = re.compile(
     r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$"
 )
@@ -36,6 +38,28 @@ COMPOSE_PROJECT_NAME = "climbing-guide-ingest"
 COMPOSE_PROFILE = "auto-patch"
 RETIRED_TAILSCALE_SERVICE = "tailscale"
 RETIRED_TAILSCALE_VOLUMES = ("tailscale-state", "tailscale-status")
+RETIRED_TAILSCALE_VOLUME_NAMES = {
+    logical_name: f"{COMPOSE_PROJECT_NAME}_{logical_name}"
+    for logical_name in RETIRED_TAILSCALE_VOLUMES
+}
+CLEANUP_PLAN_ACTION = "retire-climbing-ingest-legacy-tailscale"
+CLEANUP_APPLY_CONFIRMATION = "RETIRE_STOPPED_CLIMBING_INGEST_LEGACY_TAILSCALE"
+CLEANUP_CONTAINER_ROLES = (
+    ("retired-tailscale-sidecar", RETIRED_TAILSCALE_SERVICE),
+    ("legacy-api-status-volume-holder", "api"),
+)
+CLEANUP_PLAN_TOP_LEVEL_KEYS = {
+    "action",
+    "composeProject",
+    "dockerEngineId",
+    "formatVersion",
+    "integrity",
+    "sourceCommit",
+    "targets",
+}
+CLEANUP_PLAN_TARGET_KEYS = {"containers", "volumes"}
+CLEANUP_CONTAINER_KEYS = {"id", "role", "service"}
+CLEANUP_VOLUME_KEYS = {"logicalName", "name"}
 COMPOSE_SERVICES = {
     "db",
     "migrate",
@@ -282,7 +306,7 @@ def verify_manifest(
     return payload, file_digest
 
 
-def write_new_manifest(path: Path, content: bytes) -> None:
+def write_new_private_file(path: Path, content: bytes, evidence_kind: str) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     try:
         descriptor = os.open(path, flags, 0o600)
@@ -291,7 +315,30 @@ def write_new_manifest(path: Path, content: bytes) -> None:
             output.flush()
             os.fsync(output.fileno())
     except OSError as error:
-        fail(f"Refusing to overwrite or unable to create manifest {path}: {error}")
+        fail(
+            f"Refusing to overwrite or unable to create {evidence_kind} {path}: {error}"
+        )
+
+
+def write_new_manifest(path: Path, content: bytes) -> None:
+    write_new_private_file(path, content, "manifest")
+
+
+def external_evidence_path(path: Path, repo_root: Path, *, must_exist: bool) -> Path:
+    resolved_repo_root = repo_root.resolve()
+    try:
+        if must_exist:
+            if stat.S_ISLNK(path.lstat().st_mode):
+                fail(f"Cleanup evidence path must not be a symbolic link: {path}")
+            resolved = path.resolve(strict=True)
+        else:
+            parent = path.parent.resolve(strict=True)
+            resolved = parent / path.name
+    except OSError as error:
+        fail(f"Cannot resolve external release-evidence path {path}: {error}")
+    if resolved == resolved_repo_root or resolved.is_relative_to(resolved_repo_root):
+        fail("Cleanup evidence must stay outside the mutable source checkout.")
+    return resolved
 
 
 def record_command(args: argparse.Namespace) -> None:
@@ -494,11 +541,97 @@ def parse_json_list(raw: str, resource_kind: str) -> list[dict[str, Any]]:
     return values
 
 
+def docker_engine_id(repo_root: Path, environment: dict[str, str]) -> str:
+    raw = run_checked(
+        ["docker", "info", "--format", "{{json .ID}}"],
+        cwd=repo_root,
+        environment=environment,
+    )
+    try:
+        engine_id = json.loads(raw)
+    except json.JSONDecodeError as error:
+        fail(f"Docker returned an invalid engine ID: {error}")
+    if not isinstance(engine_id, str) or not DOCKER_ENGINE_ID_RE.fullmatch(engine_id):
+        fail("Docker returned an empty or invalid engine ID.")
+    return engine_id
+
+
+def require_compose_project_stopped(
+    repo_root: Path,
+    environment: dict[str, str],
+) -> None:
+    """Refuse cleanup while any exact-project container is running.
+
+    Apply still uses non-forced removal so a start between this inspection and
+    removal is rejected by Docker instead of being turned into an implicit stop.
+    """
+
+    raw = run_checked(
+        [
+            "docker", "container", "ls", "--all", "--quiet", "--no-trunc",
+            "--filter", f"label=com.docker.compose.project={COMPOSE_PROJECT_NAME}",
+        ],
+        cwd=repo_root,
+        environment=environment,
+    )
+    container_ids = raw.splitlines() if raw else []
+    if len(container_ids) != len(set(container_ids)) or any(
+        not CONTAINER_ID_RE.fullmatch(container_id) for container_id in container_ids
+    ):
+        fail("Docker returned a duplicate or invalid Compose-project container ID.")
+    if not container_ids:
+        return
+
+    inspected = parse_json_list(
+        run_checked(
+            ["docker", "container", "inspect", *container_ids],
+            cwd=repo_root,
+            environment=environment,
+        ),
+        "container",
+    )
+    inspected_by_id: dict[str, dict[str, Any]] = {}
+    for value in inspected:
+        container_id = value.get("Id")
+        if not isinstance(container_id, str) or container_id in inspected_by_id:
+            fail("Docker returned a missing or duplicate Compose-project inspection ID.")
+        inspected_by_id[container_id] = value
+    if set(inspected_by_id) != set(container_ids):
+        fail("Docker container inspection did not match the Compose-project discovery set.")
+
+    running_services: list[str] = []
+    for container_id in container_ids:
+        inspected_container = inspected_by_id[container_id]
+        config = inspected_container.get("Config")
+        labels = config.get("Labels") if isinstance(config, dict) else None
+        if not isinstance(labels, dict) or (
+            labels.get("com.docker.compose.project") != COMPOSE_PROJECT_NAME
+        ):
+            fail("Docker returned a container without the exact climbing-ingest project label.")
+        state = inspected_container.get("State")
+        running = state.get("Running") if isinstance(state, dict) else None
+        if not isinstance(running, bool):
+            fail("Docker returned an invalid Compose-project container running state.")
+        if running:
+            service = labels.get("com.docker.compose.service")
+            running_services.append(service if isinstance(service, str) else container_id)
+    if running_services:
+        fail(
+            "Cleanup requires every climbing-guide-ingest container to remain stopped; "
+            f"running services: {sorted(running_services)}."
+        )
+
+
 def discover_compose_service_containers(
     repo_root: Path,
     environment: dict[str, str],
     service_name: str,
     mounted_volume_names: set[str] | None = None,
+    *,
+    require_stopped: bool = False,
+    allowed_named_volume_names: set[str] | None = None,
+    required_named_volume_names: set[str] | None = None,
+    maximum_count: int | None = None,
 ) -> list[str]:
     raw = run_checked(
         [
@@ -546,19 +679,36 @@ def discover_compose_service_containers(
                 "Refusing to remove a container without the exact expected "
                 f"{service_name} Compose labels."
             )
+        state = inspected_container.get("State")
+        running = state.get("Running") if isinstance(state, dict) else None
+        if require_stopped and running is not False:
+            fail(f"Refusing to remove a running or state-ambiguous {service_name} container.")
+        mounts = inspected_container.get("Mounts")
+        if not isinstance(mounts, list) or any(
+            not isinstance(mount, dict) for mount in mounts
+        ):
+            fail(f"Docker returned invalid {service_name} container mounts.")
+        named_volume_names = {
+            mount.get("Name")
+            for mount in mounts
+            if mount.get("Type") == "volume" and isinstance(mount.get("Name"), str)
+        }
         if mounted_volume_names is not None:
-            mounts = inspected_container.get("Mounts")
-            if not isinstance(mounts, list) or any(
-                not isinstance(mount, dict) for mount in mounts
-            ):
-                fail(f"Docker returned invalid {service_name} container mounts.")
-            if not any(
-                mount.get("Type") == "volume"
-                and mount.get("Name") in mounted_volume_names
-                for mount in mounts
-            ):
+            if not named_volume_names.intersection(mounted_volume_names):
                 continue
+        if (
+            allowed_named_volume_names is not None
+            and not named_volume_names.issubset(allowed_named_volume_names)
+        ):
+            fail(f"Refusing {service_name} cleanup with an unexpected named-volume mount.")
+        if (
+            required_named_volume_names is not None
+            and not required_named_volume_names.issubset(named_volume_names)
+        ):
+            fail(f"Refusing {service_name} cleanup without every required legacy volume mount.")
         selected_container_ids.append(container_id)
+    if maximum_count is not None and len(selected_container_ids) > maximum_count:
+        fail(f"Refusing cleanup of more than {maximum_count} {service_name} container(s).")
     return selected_container_ids
 
 
@@ -581,6 +731,14 @@ def discover_retired_tailscale_volumes(
         not VOLUME_NAME_RE.fullmatch(volume_name) for volume_name in volume_names
     ):
         fail(f"Docker returned a duplicate or invalid retired {logical_name} volume name.")
+    expected_volume_name = RETIRED_TAILSCALE_VOLUME_NAMES[logical_name]
+    if any(volume_name != expected_volume_name for volume_name in volume_names):
+        fail(
+            f"Refusing retired {logical_name} cleanup for any name other than "
+            f"{expected_volume_name!r}."
+        )
+    if len(volume_names) > 1:
+        fail(f"Refusing cleanup of more than one exact retired {logical_name} volume.")
     if not volume_names:
         return []
 
@@ -648,6 +806,312 @@ def discover_retired_tailscale_resources(
         else []
     )
     return tailscale_container_ids, legacy_api_container_ids, volumes
+
+
+def discover_cleanup_targets(
+    repo_root: Path,
+    environment: dict[str, str],
+) -> dict[str, list[dict[str, str]]]:
+    """Build the only resource set the standalone cleanup may remove."""
+
+    require_compose_project_stopped(repo_root, environment)
+    volumes = {
+        logical_name: discover_retired_tailscale_volumes(
+            repo_root,
+            environment,
+            logical_name,
+        )
+        for logical_name in RETIRED_TAILSCALE_VOLUMES
+    }
+    exact_legacy_volume_names = set(RETIRED_TAILSCALE_VOLUME_NAMES.values())
+    tailscale_container_ids = discover_compose_service_containers(
+        repo_root,
+        environment,
+        RETIRED_TAILSCALE_SERVICE,
+        require_stopped=True,
+        allowed_named_volume_names=exact_legacy_volume_names,
+        required_named_volume_names=exact_legacy_volume_names,
+        maximum_count=1,
+    )
+    if tailscale_container_ids and any(
+        not volumes[logical_name] for logical_name in RETIRED_TAILSCALE_VOLUMES
+    ):
+        fail(
+            "Refusing sidecar cleanup until both exact label-verified legacy "
+            "Tailscale volumes are present in the plan."
+        )
+    status_volume_names = set(volumes["tailscale-status"])
+    legacy_api_container_ids = (
+        discover_compose_service_containers(
+            repo_root,
+            environment,
+            "api",
+            status_volume_names,
+            require_stopped=True,
+            allowed_named_volume_names=status_volume_names,
+            required_named_volume_names=status_volume_names,
+            maximum_count=1,
+        )
+        if status_volume_names
+        else []
+    )
+    if set(tailscale_container_ids).intersection(legacy_api_container_ids):
+        fail("Cleanup target discovery returned one container in two roles.")
+
+    containers: list[dict[str, str]] = []
+    for role, service in CLEANUP_CONTAINER_ROLES:
+        container_ids = (
+            tailscale_container_ids
+            if service == RETIRED_TAILSCALE_SERVICE
+            else legacy_api_container_ids
+        )
+        containers.extend(
+            {"id": container_id, "role": role, "service": service}
+            for container_id in container_ids
+        )
+    volume_targets = [
+        {"logicalName": logical_name, "name": volume_name}
+        for logical_name in RETIRED_TAILSCALE_VOLUMES
+        for volume_name in volumes[logical_name]
+    ]
+    return {"containers": containers, "volumes": volume_targets}
+
+
+def cleanup_plan_payload(
+    repo_root: Path,
+    environment: dict[str, str],
+) -> dict[str, Any]:
+    source_commit = git_head(repo_root)
+    require_clean_checkout(repo_root)
+    return {
+        "action": CLEANUP_PLAN_ACTION,
+        "composeProject": COMPOSE_PROJECT_NAME,
+        "dockerEngineId": docker_engine_id(repo_root, environment),
+        "formatVersion": CLEANUP_PLAN_SCHEMA_VERSION,
+        "sourceCommit": source_commit,
+        "targets": discover_cleanup_targets(repo_root, environment),
+    }
+
+
+def validate_cleanup_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    if set(plan) != CLEANUP_PLAN_TOP_LEVEL_KEYS:
+        fail(
+            "Cleanup plan must contain exactly these top-level keys: "
+            f"{sorted(CLEANUP_PLAN_TOP_LEVEL_KEYS)}"
+        )
+    if plan["formatVersion"] != CLEANUP_PLAN_SCHEMA_VERSION:
+        fail(
+            f"Unsupported cleanup-plan formatVersion {plan['formatVersion']!r}; "
+            f"expected {CLEANUP_PLAN_SCHEMA_VERSION}."
+        )
+    if plan["action"] != CLEANUP_PLAN_ACTION:
+        fail(f"Cleanup plan action must be {CLEANUP_PLAN_ACTION!r}.")
+    if plan["composeProject"] != COMPOSE_PROJECT_NAME:
+        fail(f"Cleanup plan composeProject must be {COMPOSE_PROJECT_NAME!r}.")
+    source_commit = plan["sourceCommit"]
+    if not isinstance(source_commit, str) or not SOURCE_COMMIT_RE.fullmatch(source_commit):
+        fail("Cleanup plan sourceCommit must be a lowercase 40- or 64-hex Git object ID.")
+    engine_id = plan["dockerEngineId"]
+    if not isinstance(engine_id, str) or not DOCKER_ENGINE_ID_RE.fullmatch(engine_id):
+        fail("Cleanup plan dockerEngineId is invalid.")
+
+    targets = plan["targets"]
+    if not isinstance(targets, dict) or set(targets) != CLEANUP_PLAN_TARGET_KEYS:
+        fail(
+            "Cleanup plan targets must contain exactly these keys: "
+            f"{sorted(CLEANUP_PLAN_TARGET_KEYS)}"
+        )
+    containers = targets["containers"]
+    if not isinstance(containers, list) or any(
+        not isinstance(container, dict) or set(container) != CLEANUP_CONTAINER_KEYS
+        for container in containers
+    ):
+        fail("Cleanup plan containers have an invalid shape.")
+    allowed_roles = {role: service for role, service in CLEANUP_CONTAINER_ROLES}
+    role_order = {role: index for index, (role, _) in enumerate(CLEANUP_CONTAINER_ROLES)}
+    seen_roles: set[str] = set()
+    seen_container_ids: set[str] = set()
+    container_order: list[int] = []
+    for container in containers:
+        role = container["role"]
+        service = container["service"]
+        container_id = container["id"]
+        if (
+            not isinstance(role, str)
+            or role not in allowed_roles
+            or service != allowed_roles[role]
+            or role in seen_roles
+            or not isinstance(container_id, str)
+            or not CONTAINER_ID_RE.fullmatch(container_id)
+            or container_id in seen_container_ids
+        ):
+            fail("Cleanup plan contains a duplicate or unauthorized container target.")
+        seen_roles.add(role)
+        seen_container_ids.add(container_id)
+        container_order.append(role_order[role])
+    if container_order != sorted(container_order):
+        fail("Cleanup plan container targets are not in canonical role order.")
+
+    volumes = targets["volumes"]
+    if not isinstance(volumes, list) or any(
+        not isinstance(volume, dict) or set(volume) != CLEANUP_VOLUME_KEYS
+        for volume in volumes
+    ):
+        fail("Cleanup plan volumes have an invalid shape.")
+    logical_order = {
+        logical_name: index
+        for index, logical_name in enumerate(RETIRED_TAILSCALE_VOLUMES)
+    }
+    seen_logical_names: set[str] = set()
+    volume_order: list[int] = []
+    for volume in volumes:
+        logical_name = volume["logicalName"]
+        name = volume["name"]
+        if (
+            not isinstance(logical_name, str)
+            or logical_name not in logical_order
+            or logical_name in seen_logical_names
+            or name != RETIRED_TAILSCALE_VOLUME_NAMES[logical_name]
+        ):
+            fail("Cleanup plan contains a duplicate or unauthorized volume target.")
+        seen_logical_names.add(logical_name)
+        volume_order.append(logical_order[logical_name])
+    if volume_order != sorted(volume_order):
+        fail("Cleanup plan volume targets are not in canonical logical-name order.")
+
+    integrity = plan["integrity"]
+    if not isinstance(integrity, dict) or set(integrity) != INTEGRITY_KEYS:
+        fail(f"Cleanup plan integrity must contain exactly these keys: {sorted(INTEGRITY_KEYS)}")
+    if integrity["algorithm"] != "sha256":
+        fail("Cleanup plan integrity.algorithm must be 'sha256'.")
+    recorded_digest = integrity["payloadSha256"]
+    if not isinstance(recorded_digest, str) or not IMAGE_ID_RE.fullmatch(recorded_digest):
+        fail("Cleanup plan integrity.payloadSha256 must be a lowercase sha256 digest.")
+    payload = {key: plan[key] for key in sorted(set(plan) - {"integrity"})}
+    expected_digest = f"sha256:{payload_digest(payload)}"
+    if recorded_digest != expected_digest:
+        fail(
+            "Cleanup plan integrity mismatch: "
+            f"recorded {recorded_digest!r}, expected {expected_digest!r}."
+        )
+    return payload
+
+
+def load_cleanup_plan(
+    path: Path,
+    expected_file_digest: str,
+) -> tuple[dict[str, Any], str]:
+    try:
+        metadata = path.lstat()
+    except OSError as error:
+        fail(f"Cannot inspect cleanup plan {path}: {error}")
+    if stat.S_IMODE(metadata.st_mode) not in {0o400, 0o600}:
+        fail("Cleanup plan mode must be exactly 0400 or 0600.")
+    plan, raw = load_manifest(path)
+    file_digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    validated_expected_digest = validate_expected_manifest_digest(expected_file_digest)
+    if validated_expected_digest is None:
+        fail("Cleanup apply requires the detached --plan-sha256 digest.")
+    if file_digest != validated_expected_digest:
+        fail(
+            f"Cleanup plan detached digest mismatch: actual {file_digest!r}, "
+            f"expected {validated_expected_digest!r}."
+        )
+    return validate_cleanup_plan(plan), file_digest
+
+
+def cleanup_plan_command(args: argparse.Namespace) -> None:
+    repo_root = args.repo_root.resolve()
+    output_path = external_evidence_path(args.output, repo_root, must_exist=False)
+    payload = cleanup_plan_payload(repo_root, os.environ.copy())
+    plan = {
+        **payload,
+        "integrity": {
+            "algorithm": "sha256",
+            "payloadSha256": f"sha256:{payload_digest(payload)}",
+        },
+    }
+    content = canonical_manifest_bytes(plan)
+    write_new_private_file(output_path, content, "cleanup plan")
+    file_digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
+    loaded_payload, loaded_file_digest = load_cleanup_plan(output_path, file_digest)
+    if loaded_payload != payload or loaded_file_digest != file_digest:
+        fail("Cleanup plan did not verify after its exclusive write.")
+    print(
+        json.dumps(
+            {
+                "action": CLEANUP_PLAN_ACTION,
+                "plan": str(output_path),
+                "planSha256": file_digest,
+                "sourceCommit": payload["sourceCommit"],
+                "targetCounts": {
+                    "containers": len(payload["targets"]["containers"]),
+                    "volumes": len(payload["targets"]["volumes"]),
+                },
+            },
+            sort_keys=True,
+        )
+    )
+
+
+def cleanup_apply_command(args: argparse.Namespace) -> None:
+    if args.confirm != CLEANUP_APPLY_CONFIRMATION:
+        fail(
+            "Cleanup apply requires the exact --confirm sentinel "
+            f"{CLEANUP_APPLY_CONFIRMATION!r}."
+        )
+    repo_root = args.repo_root.resolve()
+    plan_path = external_evidence_path(args.plan, repo_root, must_exist=True)
+    payload, file_digest = load_cleanup_plan(plan_path, args.plan_sha256)
+    current_head = git_head(repo_root)
+    require_clean_checkout(repo_root)
+    if payload["sourceCommit"] != current_head:
+        fail(
+            f"Cleanup plan records source {payload['sourceCommit']}, but the checkout is at "
+            f"{current_head}."
+        )
+    current_payload = cleanup_plan_payload(repo_root, os.environ.copy())
+    if canonical_payload_bytes(current_payload) != canonical_payload_bytes(payload):
+        fail("Cleanup targets or Docker engine changed after planning; create and approve a new plan.")
+
+    containers = payload["targets"]["containers"]
+    container_ids = [container["id"] for container in containers]
+    if container_ids:
+        # Deliberately omit --force. Docker must reject a target that started
+        # after the final state inspection instead of stopping it implicitly.
+        run_checked(
+            ["docker", "container", "rm", *container_ids],
+            cwd=repo_root,
+            environment=os.environ.copy(),
+        )
+    removed_volume_count = remove_retired_tailscale_volumes(
+        repo_root,
+        os.environ.copy(),
+        {
+            logical_name: [
+                volume["name"]
+                for volume in payload["targets"]["volumes"]
+                if volume["logicalName"] == logical_name
+            ]
+            for logical_name in RETIRED_TAILSCALE_VOLUMES
+        },
+    )
+    print(
+        json.dumps(
+            {
+                "action": CLEANUP_PLAN_ACTION,
+                "plan": str(plan_path),
+                "planSha256": file_digest,
+                "result": "retired",
+                "sourceCommit": current_head,
+                "retiredCounts": {
+                    "containers": len(container_ids),
+                    "volumes": removed_volume_count,
+                },
+            },
+            sort_keys=True,
+        )
+    )
 
 
 def remove_retired_tailscale_mount_holders(
@@ -801,6 +1265,30 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--repo-root", type=path_argument, default=Path.cwd())
     run.add_argument("command", nargs=argparse.REMAINDER)
     run.set_defaults(handler=run_command)
+
+    cleanup_plan = subparsers.add_parser(
+        "retire-legacy-tailscale-plan",
+        help=(
+            "Write a private, hash-sealed dry-run plan for stopped legacy "
+            "climbing-ingest Tailscale resources."
+        ),
+    )
+    cleanup_plan.add_argument("--output", type=path_argument, required=True)
+    cleanup_plan.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    cleanup_plan.set_defaults(handler=cleanup_plan_command)
+
+    cleanup_apply = subparsers.add_parser(
+        "retire-legacy-tailscale-apply",
+        help=(
+            "Apply one exact approved cleanup plan without invoking Compose or "
+            "starting any service."
+        ),
+    )
+    cleanup_apply.add_argument("--plan", type=path_argument, required=True)
+    cleanup_apply.add_argument("--plan-sha256", required=True)
+    cleanup_apply.add_argument("--confirm", required=True)
+    cleanup_apply.add_argument("--repo-root", type=path_argument, default=Path.cwd())
+    cleanup_apply.set_defaults(handler=cleanup_apply_command)
     return parser
 
 

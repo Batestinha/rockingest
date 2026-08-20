@@ -253,6 +253,11 @@ and Codex automation. Production manifests accept only fully qualified
 exact `sha256:...` image IDs. See `docs/OPERATIONS.md` for the record, verify,
 and manifest-gated launch commands.
 
+When the retired stack is already stopped and launch images are not yet ready,
+the same runbook provides a separate hash-bound plan/apply command that removes
+only the exact legacy climbing-ingest Tailscale resources. That cleanup path
+never invokes Compose or starts ingest.
+
 The API is exposed only on `http://127.0.0.1:4100`. The review console is exposed only on loopback `WEB_PORT`, defaulting to `http://127.0.0.1:5174`; only the canonical HTTPS gateway publishes that console.
 
 ## Build And Test

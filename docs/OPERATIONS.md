@@ -480,6 +480,60 @@ mount is released; subsequent service-scoped releases remain unchanged.
 The cleanup does not contact the Tailscale control plane; the stale
 device-record removal described above remains an operator action.
 
+### Cleanup-only retirement while ingest remains stopped
+
+If the legacy stack is already stopped but production images or the release
+environment are not ready, retire only its local Tailscale material with the
+two-step cleanup workflow. This path does not require an image manifest,
+inspect an image, render Compose, invoke Compose, or start a service. Remove
+the old `climbing-guide-ingest` device in the Tailscale admin console first;
+that control-plane action is still separate.
+
+Create the mandatory dry-run plan from the exact clean release commit. The
+output must be a new path outside the checkout:
+
+```bash
+umask 077
+python3 ops/release/image_manifest.py retire-legacy-tailscale-plan \
+  --output /protected/release-evidence/climbing-ingest-tailscale-retirement-plan.json
+```
+
+The command binds canonical mode-0600 JSON to the clean source commit, local
+Docker engine ID, exact stopped resource IDs/names, and an internal payload
+digest. It fails if any container bearing the exact
+`com.docker.compose.project=climbing-guide-ingest` label is running. Its only
+container candidates are one exact-label `tailscale` sidecar and one
+exact-label `api` container that mounts the exact legacy status volume. Its
+only volume candidates are the exact project-labelled
+`climbing-guide-ingest_tailscale-state` and
+`climbing-guide-ingest_tailscale-status` volumes. Review the complete plan and
+retain the printed `planSha256` separately.
+
+Apply exactly those unchanged targets with both the detached digest and the
+literal confirmation sentinel:
+
+```bash
+python3 ops/release/image_manifest.py retire-legacy-tailscale-apply \
+  --plan /protected/release-evidence/climbing-ingest-tailscale-retirement-plan.json \
+  --plan-sha256 'sha256:<exact-plan-file-digest>' \
+  --confirm RETIRE_STOPPED_CLIMBING_INGEST_LEGACY_TAILSCALE
+```
+
+Apply rechecks the clean commit, plan bytes, Docker engine ID, exact labels,
+mounts, names, and stopped state before the first removal. It deliberately
+uses non-forced container removal, so a target that starts during the final
+check is refused instead of stopped. It never selects the database container,
+`db-data`, the bind-mounted `storage/` tree, or another Compose project such as
+WABP. Retain the canonical one-line apply result with the plan and digest.
+
+The sidecar node key and status bytes are permanently destroyed and are not
+recoverable from the application database/storage backup. Removing the
+stopped legacy API container removes only that replaceable container/mount
+holder; it does not delete bind-mounted evidence or the database volume. If an
+apply stops after a partial Docker failure, do not guess or reuse the stale
+plan: inspect the remaining stopped state, create and approve a new plan, and
+apply that exact digest.
+
 The auto-patch deployer requires the same three exported variables. After its
 fast-forward update it additionally checks that `HEAD` is the exact queued
 deployment commit, then enters the same manifest wrapper. A merged patch that
@@ -640,7 +694,7 @@ authorize restoring over a live volume or shortening the quiescence window.
 - The rendered model contains no worker-source or generated API-dist bind mount; all three automation services are confined to the explicit `auto-patch` profile and the exact automation image.
 - Postgres has no published host port and no fixed/example credential remains in the rendered Compose model.
 - The external release manifest and detached digest verify against the exact clean source commit and all five locally available image IDs.
-- The manifest wrapper reports the retired Tailscale sidecar/API mount-holder/state/status volume counts, the exact old resources are absent, and the legacy device record is removed from the Tailscale admin console.
+- The manifest wrapper or the hash-bound cleanup-only apply reports the retired Tailscale sidecar/API mount-holder/state/status volume counts, the exact old resources are absent, and the legacy device record is removed from the Tailscale admin console.
 - The manifest-gated `docker compose up -d --no-build --pull never --remove-orphans` starts the default stack without rebuilding or pulling.
 - `/health` returns `{"ok":true}`.
 - The review workbench loads on `${WEB_PORT:-5174}` through Caddy and only the canonical gateway publishes it.
