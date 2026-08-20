@@ -4,16 +4,18 @@ import { describe, it } from "node:test";
 import Fastify from "fastify";
 import { registerTopomareBrowserRoutes } from "./routes/topomareBrowser.js";
 import {
-  TOPOMARE_INTERNAL_API_ORIGIN,
+  PLATFORM_INTERNAL_API_ORIGIN,
+  ROCKDB_INTERNAL_API_ORIGIN,
   requireBrowserMutationCsrf,
   topomareBrowserInternals,
   TopomareBrowserError,
   TopomareBrowserUpstream
 } from "./topomareBrowser.js";
 
-function createUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
+function createUpstream(fetcher: typeof fetch, provider: "platform" | "rockdb" = "platform"): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
-    origin: "https://api.topomare.test",
+    provider,
+    origin: provider === "platform" ? "https://platform.topomare.test" : "https://rockdb.topomare.test",
     browserOrigins: ["https://rockingest.topomare.de"],
     fetcher
   });
@@ -23,7 +25,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
   it("accepts only the exact internal Central HTTP transport", async () => {
     const requests: string[] = [];
     const upstream = new TopomareBrowserUpstream({
-      origin: TOPOMARE_INTERNAL_API_ORIGIN,
+      provider: "platform",
+      origin: PLATFORM_INTERNAL_API_ORIGIN,
       browserOrigins: ["https://rockingest.topomare.de"],
       fetcher: async (input) => {
         requests.push(String(input));
@@ -34,18 +37,24 @@ describe("Topomare climbing-ingest browser boundary", () => {
       }
     });
     await upstream.requireSession(upstream.context({ host: "rockingest.topomare.de" }));
-    assert.deepEqual(requests, [`${TOPOMARE_INTERNAL_API_ORIGIN}/v1/auth/session`]);
+    assert.deepEqual(requests, [`${PLATFORM_INTERNAL_API_ORIGIN}/v1/auth/session`]);
 
     for (const origin of [
-      "http://topomare-central-api",
-      "http://topomare-central-api:3201",
-      "http://topomare-central-api:3200/path"
+      "http://platform-api",
+      "http://platform-api:3201",
+      "http://platform-api:3200/path"
     ]) {
       assert.throws(() => new TopomareBrowserUpstream({
+        provider: "platform",
         origin,
         browserOrigins: ["https://rockingest.topomare.de"]
-      }), /exact internal Central/u);
+      }), /exact internal origin/u);
     }
+    assert.doesNotThrow(() => new TopomareBrowserUpstream({
+      provider: "rockdb",
+      origin: ROCKDB_INTERNAL_API_ORIGIN,
+      browserOrigins: ["https://rockingest.topomare.de"]
+    }));
   });
 
   it("preserves the public Host on the real internal HTTP wire", async () => {
@@ -101,6 +110,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     ]) {
       assert.throws(
         () => new TopomareBrowserUpstream({
+          provider: "platform",
           origin: "https://api.topomare.test",
           browserOrigins,
           fetcher: async () => new Response(null, { status: 500 })
@@ -148,7 +158,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
 
   it("proxies only the eight exact mappings and preserves the browser boundary headers", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
-    const upstream = createUpstream(async (input, init) => {
+    const fetcher: typeof fetch = async (input, init) => {
       requests.push({ url: String(input), ...(init ? { init } : {}) });
       const headers = new Headers({
         "cache-control": "no-store",
@@ -158,10 +168,12 @@ describe("Topomare climbing-ingest browser boundary", () => {
       headers.append("set-cookie", "__Host-topomare-session=session; Secure; HttpOnly; Path=/; SameSite=Lax");
       headers.append("set-cookie", "__Host-topomare-csrf=csrf; Secure; Path=/; SameSite=Lax");
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
-    });
+    };
+    const platform = createUpstream(fetcher, "platform");
+    const rockdb = createUpstream(fetcher, "rockdb");
     const app = Fastify();
     const guardedBodies: unknown[] = [];
-    await registerTopomareBrowserRoutes(app, upstream, async (body) => {
+    await registerTopomareBrowserRoutes(app, { platform, rockdb }, async (body) => {
       guardedBodies.push(body);
       return (body as { schemaVersion?: unknown } | undefined)?.schemaVersion === 1
         ? '{"canonical":true}'
@@ -181,7 +193,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { ok: true });
-    assert.equal(requests[0]?.url, "https://api.topomare.test/v1/catalog/search?q=Serra%20Azul&limit=5");
+    assert.equal(requests[0]?.url, "https://rockdb.topomare.test/v1/catalog/search?q=Serra%20Azul&limit=5");
     const requestHeaders = new Headers(requests[0]?.init?.headers);
     assert.equal(requestHeaders.get("host"), "rockingest.topomare.de");
     assert.equal(requestHeaders.get("origin"), "https://rockingest.topomare.de");
@@ -190,9 +202,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     assert.equal(requestHeaders.get("authorization"), null);
     assert.equal(response.headers["cache-control"], "no-store");
     assert.equal(response.headers.location, "/after-login");
-    const responseCookies = response.headers["set-cookie"];
-    assert.ok(Array.isArray(responseCookies));
-    assert.equal(responseCookies.length, 2);
+    assert.equal(response.headers["set-cookie"], undefined);
 
     const unknownRoute = await app.inject({
       method: "GET",
@@ -240,6 +250,16 @@ describe("Topomare climbing-ingest browser boundary", () => {
     assert.equal(unknownHost.statusCode, 400);
     assert.equal(unknownHost.json().error, "untrusted_host");
     assert.equal(requests.length, 2);
+
+    const sessionResponse = await app.inject({
+      method: "GET",
+      url: "/api/v1/auth/session",
+      headers: { host: "rockingest.topomare.de" }
+    });
+    const sessionCookies = sessionResponse.headers["set-cookie"];
+    assert.ok(Array.isArray(sessionCookies));
+    assert.equal(sessionCookies.length, 2);
+    assert.equal(requests[2]?.url, "https://platform.topomare.test/v1/auth/session");
     await app.close();
   });
 });

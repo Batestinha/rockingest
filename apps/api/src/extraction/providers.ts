@@ -6,7 +6,7 @@ import {
   type LlmUsageMetadata,
   type StructuredExtractionRequest,
   type StructuredExtractionResult
-} from "@climbing-guide/core";
+} from "@topomare/rockingest-core";
 import type { RuntimeSettings } from "../runtimeSettings.js";
 
 export interface StructuredExtractor {

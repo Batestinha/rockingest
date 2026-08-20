@@ -75,6 +75,37 @@ BEGIN
 END;
 $$;
 
+DO $$
+DECLARE
+  legacy_relation text;
+BEGIN
+  FOREACH legacy_relation IN ARRAY ARRAY[
+    'areas', 'crags', 'sectors', 'walls', 'routes', 'pitches',
+    'route_aliases', 'topo_images', 'route_topo_links', 'approaches',
+    'parking_locations', 'access_notes', 'hazard_notes', 'source_citations'
+  ]
+  LOOP
+    IF to_regclass(format('public.%I', legacy_relation)) IS NOT NULL THEN
+      RAISE EXCEPTION 'Rockingest runtime refused legacy canonical relation public.%', legacy_relation;
+    END IF;
+  END LOOP;
+
+  IF EXISTS (
+    SELECT 1
+      FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'review_decisions'
+       AND column_name IN ('canonical_table', 'canonical_id')
+  ) THEN
+    RAISE EXCEPTION 'Rockingest runtime refused legacy canonical review pointers';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') THEN
+    RAISE EXCEPTION 'Rockingest runtime refused the retired local Catalog PostGIS dependency';
+  END IF;
+END;
+$$;
+
 BEGIN;
 
 DO $$

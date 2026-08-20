@@ -9,10 +9,10 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/development-mobile/package.json apps/development-mobile/package.json
 
-RUN npm ci --workspace @climbing-guide/web --include-workspace-root
+RUN npm ci --workspace @topomare/rockingest-web --include-workspace-root
 
 COPY apps/web apps/web
-RUN npm --workspace @climbing-guide/web run build
+RUN npm --workspace @topomare/rockingest-web run build
 
 # caddy:2-alpine
 FROM caddy@sha256:224f38ecbc1996eb5c70d8c1c1aa28ea6821371278a0e971993d315e036ed734

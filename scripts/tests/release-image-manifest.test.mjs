@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const tool = path.join(repoRoot, "ops/release/image_manifest.py");
+const tool = path.join(repoRoot, "ops/development/local_image_manifest.py");
 const sourceCommit = "a".repeat(40);
 const imageId = `sha256:${"b".repeat(64)}`;
 const otherImageId = `sha256:${"c".repeat(64)}`;
@@ -139,7 +139,7 @@ if arguments[:1] != ["compose"]:
 expected_prefix = [
     "compose",
     "--file",
-    os.path.join(os.getcwd(), "docker-compose.yml"),
+    os.path.join(os.getcwd(), "compose.development.yaml"),
     "--project-name",
     "climbing-guide-ingest",
 ]
@@ -180,7 +180,7 @@ if "up" in arguments:
     raise SystemExit(0)
 raise SystemExit("unexpected fake compose command: " + " ".join(arguments))
 `);
-  await writeFile(path.join(root, "docker-compose.yml"), "services: {}\n");
+  await writeFile(path.join(root, "compose.development.yaml"), "services: {}\n");
   await Promise.all([git, docker].map((file) => chmod(file, 0o755)));
   return {
     root,
@@ -676,7 +676,7 @@ test("auto-patch deployment is manifest-gated and cannot build or pull at cutove
   const [pythonDeployer, shellDeployer, compose] = await Promise.all([
     readFile(path.join(repoRoot, "ops/auto-patch/deployer.py"), "utf8"),
     readFile(path.join(repoRoot, "ops/auto-patch/deploy-compose.sh"), "utf8"),
-    readFile(path.join(repoRoot, "docker-compose.yml"), "utf8")
+    readFile(path.join(repoRoot, "compose.development.yaml"), "utf8")
   ]);
   for (const deployer of [pythonDeployer, shellDeployer]) {
     assert.match(deployer, /ops\/release\/image_manifest\.py/u);

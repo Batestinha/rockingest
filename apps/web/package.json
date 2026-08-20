@@ -1,5 +1,5 @@
 {
-  "name": "@climbing-guide/web",
+  "name": "@topomare/rockingest-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@climbing-guide/core": "0.1.0",
+    "@topomare/rockingest-core": "0.1.0",
     "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "react": "^19.2.0",

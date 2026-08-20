@@ -12,7 +12,7 @@ async function readStdin(): Promise<string> {
 }
 
 function usage(): never {
-  throw new Error("Usage: npm --workspace @climbing-guide/api run codex:criteria:import -- --file <path|->");
+  throw new Error("Usage: npm --workspace @topomare/rockingest-api run codex:criteria:import -- --file <path|->");
 }
 
 function fileArg(argv: string[]): string {

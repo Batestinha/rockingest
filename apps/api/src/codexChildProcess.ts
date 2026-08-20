@@ -9,7 +9,7 @@ const MAX_POSIX_ID = 2_147_483_647;
 const MAX_CODEX_AUTH_BYTES = 16 * 1024 * 1024;
 export const MAX_CODEX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-export const CODEX_REVIEW_PERMISSION_PROFILE = "rockdev-read-only-review" as const;
+export const CODEX_REVIEW_PERMISSION_PROFILE = "rockingest-read-only-review" as const;
 
 export const CODEX_CHILD_ENVIRONMENT_KEYS = [
   "PATH",

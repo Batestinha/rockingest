@@ -13,7 +13,7 @@ interface CliOptions {
 function usage(): never {
   throw new Error(
     [
-      "Usage: npm --workspace @climbing-guide/api run codex:candidates:export -- [options]",
+      "Usage: npm --workspace @topomare/rockingest-api run codex:candidates:export -- [options]",
       "Options:",
       "  --output <path>       Write JSON to a file instead of stdout",
       "  --state <state>       pending, needs_more_context, or all",

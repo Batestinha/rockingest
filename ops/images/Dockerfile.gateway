@@ -1,0 +1,10 @@
+FROM caddy@sha256:224f38ecbc1996eb5c70d8c1c1aa28ea6821371278a0e971993d315e036ed734
+
+ENV XDG_CONFIG_HOME=/tmp/caddy-config \
+    XDG_DATA_HOME=/tmp/caddy-data
+
+COPY ops/caddy/Caddyfile /etc/caddy/Caddyfile
+RUN setcap -r /usr/bin/caddy
+
+USER 10001:10001
+EXPOSE 8080

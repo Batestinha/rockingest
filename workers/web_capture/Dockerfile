@@ -11,4 +11,4 @@ RUN pip install --no-cache-dir .
 
 WORKDIR /app
 ENTRYPOINT ["python", "/usr/local/bin/web-capture-storage-entrypoint.py"]
-CMD ["climbing-web-capture-worker"]
+CMD ["rockingest-web-capture-worker"]

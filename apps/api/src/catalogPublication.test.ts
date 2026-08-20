@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CandidatePayloadSchema } from "@climbing-guide/core";
+import { CandidatePayloadSchema } from "@topomare/rockingest-core";
 import { z } from "zod";
 import {
   CatalogProposalApiClient,
@@ -40,16 +40,20 @@ const browserContext: TopomareBrowserRequestContext = {
   browserAuthorizationPresent: false
 };
 
-function topomareUpstream(fetcher: typeof fetch): TopomareBrowserUpstream {
+function topomareUpstream(fetcher: typeof fetch, provider: "platform" | "rockdb"): TopomareBrowserUpstream {
   return new TopomareBrowserUpstream({
-    origin: "https://api.topomare.test",
+    provider,
+    origin: provider === "platform" ? "https://platform.topomare.test" : "https://rockdb.topomare.test",
     browserOrigins: ["https://rockingest.topomare.de"],
     fetcher
   });
 }
 
 function catalogClient(fetcher: typeof fetch): CatalogProposalApiClient {
-  return new CatalogProposalApiClient(topomareUpstream(fetcher));
+  return new CatalogProposalApiClient(
+    topomareUpstream(fetcher, "platform"),
+    topomareUpstream(fetcher, "rockdb")
+  );
 }
 
 function submissionAuthorization(userId = submittedByUserId): Response {
@@ -289,9 +293,9 @@ describe("climbing ingest Catalog publication", () => {
     assert.equal(authorized.topomareUserId, submittedByUserId);
     const response = await client.submit(publication.envelope, browserContext);
     assert.equal(response.id, centralProposalId);
-    assert.equal(String(requests[0]?.input), "https://api.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
+    assert.equal(String(requests[0]?.input), "https://platform.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
     assert.equal(requests[0]?.init?.method, "GET");
-    assert.equal(String(requests[1]?.input), "https://api.topomare.test/v1/catalog/proposals");
+    assert.equal(String(requests[1]?.input), "https://rockdb.topomare.test/v1/catalog/proposals");
     const submittedHeaders = new Headers(requests[1]?.init?.headers);
     assert.equal(submittedHeaders.get("authorization"), null);
     assert.equal(submittedHeaders.get("host"), browserContext.host);
@@ -319,11 +323,13 @@ describe("climbing ingest Catalog publication", () => {
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
     );
     assert.throws(() => new TopomareBrowserUpstream({
+      provider: "rockdb",
       origin: "http://api.topomare.test",
       browserOrigins: ["https://rockingest.topomare.de"],
       fetcher
     }));
     assert.throws(() => new TopomareBrowserUpstream({
+      provider: "rockdb",
       origin: "https://api.topomare.test/path",
       browserOrigins: ["https://rockingest.topomare.de"],
       fetcher

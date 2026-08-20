@@ -1,4 +1,4 @@
-import type { LlmEstimatedCost, LlmUsageMetadata, LlmUsageTokens } from "@climbing-guide/core";
+import type { LlmEstimatedCost, LlmUsageMetadata, LlmUsageTokens } from "@topomare/rockingest-core";
 import type { OpenAiPricingSettings } from "../runtimeSettings.js";
 
 function record(value: unknown): Record<string, unknown> | null {

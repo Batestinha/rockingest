@@ -1,4 +1,4 @@
-import { CandidatePayloadSchema, type CandidatePayload } from "@climbing-guide/core";
+import { CandidatePayloadSchema, type CandidatePayload } from "@topomare/rockingest-core";
 import { z } from "zod";
 import { findOrCreateReviewer, type QueryClient } from "./reviewers.js";
 
@@ -584,11 +584,9 @@ async function recordCodexDecision(input: {
         reviewer_id,
         decision,
         edited_payload,
-        canonical_table,
-        canonical_id,
         notes
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5)
       RETURNING id
     `,
     [
@@ -596,8 +594,6 @@ async function recordCodexDecision(input: {
       input.reviewerId,
       input.appliedDecision,
       input.editedPayload,
-      null,
-      null,
       decisionNotes({
         decision: input.decision,
         appliedDecision: input.appliedDecision,

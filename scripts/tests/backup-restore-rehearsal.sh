@@ -202,8 +202,9 @@ run_api_tool() {
     --pids-limit 64 \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
     --env DATABASE_URL="${database_url}" \
-    --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
-    --env TOPOMARE_API_TIMEOUT_MS=5000 \
+    --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
+    --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
+    --env PROVIDER_TIMEOUT_MS=5000 \
     --volume "${fixture_directory}:/app/rehearsal:ro,z" \
     "${api_image_id}" "$@"
 }
@@ -242,7 +243,8 @@ docker run --rm \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
   --env DATABASE_URL="${source_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
-  --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
+  --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
+  --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
   --volume "${source_storage}:/app/storage:z" \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/backup-rehearsal-seed.mjs \
@@ -259,7 +261,8 @@ source_api_id=$(docker run --detach --name "${source_api}" \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
   --env DATABASE_URL="${source_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
-  --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
+  --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
+  --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
   --env TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true \
   --volume "${source_storage}:/app/storage:z" \
   "${api_image_id}")
@@ -406,7 +409,8 @@ docker run --rm \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
   --env DATABASE_URL="${restore_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
-  --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
+  --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
+  --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
   --volume "${restore_storage}:/app/storage:ro,z" \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/verify-restored-storage.mjs
@@ -436,7 +440,8 @@ restore_api_id=$(docker run --detach --name "${restore_api}" \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
   --env DATABASE_URL="${restore_runtime_url}" \
   --env STORAGE_DIR=/app/storage \
-  --env TOPOMARE_API_ORIGIN=https://api.topomare.test \
+  --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
+  --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
   --env TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true \
   --volume "${restore_storage}:/app/storage:z" \
   "${api_image_id}")

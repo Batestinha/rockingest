@@ -1,7 +1,7 @@
 import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
-import { CLIMBING_INGEST_CANONICAL_ORIGIN, config } from "./config.js";
+import { ROCKINGEST_CANONICAL_ORIGIN, config } from "./config.js";
 import { closeDb, pool } from "./db.js";
 import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
@@ -30,19 +30,26 @@ await app.register(multipart, {
 
 app.get("/health", async () => ({ ok: true }));
 
-const topomareBrowser = new TopomareBrowserUpstream({
-  origin: config.TOPOMARE_API_ORIGIN,
-  browserOrigins: [CLIMBING_INGEST_CANONICAL_ORIGIN],
-  timeoutMs: config.TOPOMARE_API_TIMEOUT_MS
+const platformBrowser = new TopomareBrowserUpstream({
+  provider: "platform",
+  origin: config.PLATFORM_API_ORIGIN,
+  browserOrigins: [ROCKINGEST_CANONICAL_ORIGIN],
+  timeoutMs: config.PROVIDER_TIMEOUT_MS
+});
+const rockdbBrowser = new TopomareBrowserUpstream({
+  provider: "rockdb",
+  origin: config.ROCKDB_API_ORIGIN,
+  browserOrigins: [ROCKINGEST_CANONICAL_ORIGIN],
+  timeoutMs: config.PROVIDER_TIMEOUT_MS
 });
 const catalogPublicationService = new CatalogPublicationService(
   pool,
-  new CatalogProposalApiClient(topomareBrowser)
+  new CatalogProposalApiClient(platformBrowser, rockdbBrowser)
 );
 
 await registerTopomareBrowserRoutes(
   app,
-  topomareBrowser,
+  { platform: platformBrowser, rockdb: rockdbBrowser },
   (body, context) => catalogPublicationService.exactReceiptedReplayBody(body, context)
 );
 
@@ -51,7 +58,7 @@ await registerCandidateRoutes(app);
 await registerCatalogPublicationRoutes(
   app,
   catalogPublicationService,
-  topomareBrowser
+  platformBrowser
 );
 await registerCodexDecisionRoutes(app);
 await registerExtractionRoutes(app);

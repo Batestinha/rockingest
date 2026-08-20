@@ -1,4 +1,4 @@
-import { CandidatePayloadSchema, type CandidatePayload, type SourceCitation } from "@climbing-guide/core";
+import { CandidatePayloadSchema, type CandidatePayload, type SourceCitation } from "@topomare/rockingest-core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";

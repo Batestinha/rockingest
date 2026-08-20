@@ -2,9 +2,31 @@
 set -Eeuo pipefail
 umask 077
 
-migrator_password=${CLIMBING_INGEST_MIGRATOR_PASSWORD:?missing migrator database password}
-runtime_password=${CLIMBING_INGEST_RUNTIME_PASSWORD:?missing runtime database password}
-bootstrap_password=${POSTGRES_PASSWORD:?missing bootstrap database password}
+read_secret() {
+  local value_name=$1 file_name=$2 value file
+  value=${!value_name-}
+  file=${!file_name-}
+  if [[ -n ${value} && -n ${file} ]]; then
+    printf '%s and %s are mutually exclusive\n' "${value_name}" "${file_name}" >&2
+    exit 78
+  fi
+  if [[ -n ${file} ]]; then
+    [[ ${file} == /* && -f ${file} && ! -L ${file} ]] || {
+      printf '%s must name one absolute regular non-symlink secret file\n' "${file_name}" >&2
+      exit 78
+    }
+    value=$(<"${file}")
+  fi
+  [[ -n ${value} ]] || {
+    printf '%s or %s is required\n' "${value_name}" "${file_name}" >&2
+    exit 78
+  }
+  printf '%s' "${value}"
+}
+
+migrator_password=$(read_secret CLIMBING_INGEST_MIGRATOR_PASSWORD CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE)
+runtime_password=$(read_secret CLIMBING_INGEST_RUNTIME_PASSWORD CLIMBING_INGEST_RUNTIME_PASSWORD_FILE)
+bootstrap_password=$(read_secret POSTGRES_PASSWORD POSTGRES_PASSWORD_FILE)
 
 for password_name in bootstrap_password migrator_password runtime_password; do
   password=${!password_name}
@@ -59,3 +81,10 @@ SQL
   --dbname "${POSTGRES_DB}"
 
 unset bootstrap_password migrator_password runtime_password password password_name
+unset -f read_secret
+
+marker_path=${PGDATA:?missing PGDATA}/.rockingest-initialized
+marker_temp=${marker_path}.tmp.$$
+printf '%s\n' ROCKINGEST_POSTGRES_INITIALIZED_V1 > "${marker_temp}"
+chmod 0600 "${marker_temp}"
+mv -f "${marker_temp}" "${marker_path}"

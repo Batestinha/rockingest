@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CandidatePayloadSchema } from "@climbing-guide/core";
+import { CandidatePayloadSchema } from "@topomare/rockingest-core";
 import {
   applyCodexCandidateDecisionInTransaction,
   CodexCandidateDecisionSchema,

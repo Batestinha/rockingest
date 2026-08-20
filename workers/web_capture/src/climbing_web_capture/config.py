@@ -38,7 +38,7 @@ class WebCaptureConfig:
     storage_dir: Path
     poll_interval_seconds: float = 5.0
     run_once: bool = False
-    user_agent: str = "ClimbingGuideWebCapture/0.1 (+local-private-review-app)"
+    user_agent: str = "RockingestWebCapture/0.1 (+local-private-review-app)"
     connect_timeout_seconds: float = 10.0
     read_timeout_seconds: float = 30.0
     write_timeout_seconds: float = 10.0
@@ -71,7 +71,7 @@ class WebCaptureConfig:
             run_once=_boolean("WEB_CAPTURE_RUN_ONCE", False),
             user_agent=os.getenv(
                 "WEB_CAPTURE_USER_AGENT",
-                "ClimbingGuideWebCapture/0.1 (+local-private-review-app)",
+                "RockingestWebCapture/0.1 (+local-private-review-app)",
             ).strip(),
             connect_timeout_seconds=_number("WEB_CAPTURE_CONNECT_TIMEOUT_SECONDS", 10.0, 1.0, 60.0),
             read_timeout_seconds=_number("WEB_CAPTURE_READ_TIMEOUT_SECONDS", 30.0, 1.0, 180.0),

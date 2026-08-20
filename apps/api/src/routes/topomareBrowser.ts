@@ -15,22 +15,28 @@ const FORWARDED_RESPONSE_HEADERS = [
   "retry-after"
 ] as const;
 
-function rawCentralPath(request: FastifyRequest, externalPath: string, centralPath: string): string {
+function rawUpstreamPath(request: FastifyRequest, externalPath: string, upstreamPath: string): string {
   const rawUrl = request.raw.url ?? externalPath;
   const suffix = rawUrl.slice(externalPath.length);
   if (!rawUrl.startsWith(externalPath) || (suffix !== "" && !suffix.startsWith("?"))) {
     throw new TopomareBrowserError("central_rejected", "Invalid browser proxy path.", 400);
   }
-  return `${centralPath}${suffix}`;
+  return `${upstreamPath}${suffix}`;
 }
 
-async function relayResponse(response: Response, reply: FastifyReply): Promise<FastifyReply> {
+async function relayResponse(
+  response: Response,
+  reply: FastifyReply,
+  allowSetCookie: boolean
+): Promise<FastifyReply> {
   for (const name of FORWARDED_RESPONSE_HEADERS) {
     const value = response.headers.get(name);
     if (value !== null) reply.header(name, value);
   }
-  const setCookies = response.headers.getSetCookie();
-  if (setCookies.length) reply.header("set-cookie", setCookies);
+  if (allowSetCookie) {
+    const setCookies = response.headers.getSetCookie();
+    if (setCookies.length) reply.header("set-cookie", setCookies);
+  }
   reply.code(response.status);
   if (response.status === 204 || response.status === 304) return reply.send();
   return reply.send(Buffer.from(await response.arrayBuffer()));
@@ -49,7 +55,7 @@ function errorResponse(error: unknown, reply: FastifyReply): FastifyReply {
     return reply.code(status).send({
       error: "catalog_replay_denied",
       message: status === 502
-        ? "Central Catalog replay authorization is unavailable."
+        ? "RockDB replay authorization is unavailable."
         : "The authenticated browser is not authorized for Catalog replay."
     });
   }
@@ -58,7 +64,10 @@ function errorResponse(error: unknown, reply: FastifyReply): FastifyReply {
 
 export async function registerTopomareBrowserRoutes(
   app: FastifyInstance,
-  upstream: TopomareBrowserUpstream,
+  upstreams: Readonly<{
+    platform: TopomareBrowserUpstream;
+    rockdb: TopomareBrowserUpstream;
+  }>,
   exactReceiptedCatalogReplayBody: (
     body: unknown,
     context: ReturnType<TopomareBrowserUpstream["context"]>
@@ -72,9 +81,10 @@ export async function registerTopomareBrowserRoutes(
       handler: async (request, reply) => {
         reply.header("cache-control", "no-store");
         try {
+          const upstream = upstreams[mapping.provider];
           const context = upstream.context(request.headers);
           let exactReplayBody: string | null = null;
-          if (mapping.centralPath === "/v1/catalog/proposals") {
+          if (mapping.upstreamPath === "/v1/catalog/proposals") {
             exactReplayBody = await exactReceiptedCatalogReplayBody(request.body, context);
             if (exactReplayBody === null) {
               throw new TopomareBrowserError(
@@ -89,11 +99,15 @@ export async function registerTopomareBrowserRoutes(
             : undefined);
           const response = await upstream.fetch({
             method: mapping.method,
-            pathAndQuery: rawCentralPath(request, mapping.externalPath, mapping.centralPath),
+            pathAndQuery: rawUpstreamPath(request, mapping.externalPath, mapping.upstreamPath),
             context,
             ...(body === undefined ? {} : { body, contentType: "application/json" })
           });
-          return await relayResponse(response, reply);
+          return await relayResponse(
+            response,
+            reply,
+            mapping.provider === "platform" && mapping.upstreamPath.startsWith("/v1/auth/")
+          );
         } catch (error) {
           return errorResponse(error, reply);
         }
@@ -102,4 +116,4 @@ export async function registerTopomareBrowserRoutes(
   }
 }
 
-export const topomareBrowserRouteInternals = { rawCentralPath };
+export const topomareBrowserRouteInternals = { rawUpstreamPath };

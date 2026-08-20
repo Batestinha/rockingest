@@ -870,11 +870,6 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
           SELECT DISTINCT dp.storage_path AS "storagePath"
           FROM document_paths dp
           WHERE dp.storage_path IS NOT NULL
-            AND NOT EXISTS (
-              SELECT 1
-              FROM topo_images ti
-              WHERE ti.storage_path = dp.storage_path
-            )
         `,
         [params.id]
       );

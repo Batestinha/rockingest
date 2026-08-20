@@ -1,6 +1,17 @@
 import { createHash } from "node:crypto";
-import { CandidatePayloadSchema, type CandidatePayload } from "@climbing-guide/core";
+import { CandidatePayloadSchema, type CandidatePayload } from "@topomare/rockingest-core";
 import { z } from "zod";
+import {
+  ClimbingIngestCatalogEnvelopeSchema,
+  ROCKDB_CATALOG_PROPOSALS_V1_PATH,
+  type ClimbingIngestCatalogEnvelope
+} from "./rockdbProposalContract.js";
+export {
+  ClimbingIngestCatalogEnvelopeSchema,
+  ROCKDB_CATALOG_PROPOSAL_CONTRACT,
+  ROCKDB_CATALOG_PROPOSALS_V1_PATH,
+  type ClimbingIngestCatalogEnvelope
+} from "./rockdbProposalContract.js";
 import {
   requireBrowserMutationCsrf,
   TopomareBrowserError,
@@ -31,11 +42,6 @@ const CatalogStateSchema = z.enum([
   "WITHDRAWN"
 ]);
 
-const CatalogReferenceSchema = z.object({
-  kind: z.literal("CATALOG"),
-  catalogEntityId: UuidSchema
-}).strict();
-
 const CatalogTargetShape = {
   targetCatalogEntityId: UuidSchema.optional(),
   baseCatalogVersion: z.number().int().positive().optional()
@@ -59,48 +65,6 @@ export const CatalogPublicationRequestSchema = z.object({
   selection: CatalogPublicationSelectionSchema
 }).strict();
 
-const PlaceChangeSchema = z.object({
-  entityKind: z.literal("PLACE"),
-  localRef: StableIdentifierSchema,
-  targetCatalogEntityId: UuidSchema.optional(),
-  baseCatalogVersion: z.number().int().positive().optional(),
-  placeKind: z.enum(["REGION", "AREA", "CRAG", "SECTOR", "BOULDER"]),
-  parent: CatalogReferenceSchema.optional(),
-  name: z.string().trim().min(1).max(240),
-  aliases: z.array(z.string().trim().min(1).max(240)).max(50),
-  visibility: VisibilitySchema
-}).strict();
-
-const ProblemChangeSchema = z.object({
-  entityKind: z.literal("PROBLEM"),
-  localRef: StableIdentifierSchema,
-  targetCatalogEntityId: UuidSchema.optional(),
-  baseCatalogVersion: z.number().int().positive().optional(),
-  boulder: CatalogReferenceSchema,
-  name: z.string().trim().min(1).max(240),
-  gradeSystem: z.string().trim().min(1).max(50).optional(),
-  gradeValue: z.string().trim().min(1).max(50).optional(),
-  description: z.string().trim().max(10_000).optional(),
-  visibility: VisibilitySchema
-}).strict();
-
-export const ClimbingIngestCatalogEnvelopeSchema = z.object({
-  schemaVersion: z.literal(1),
-  sourceSystem: z.literal("CLIMBING_INGEST"),
-  sourceRecordId: StableIdentifierSchema,
-  sourceVersion: StableIdentifierSchema,
-  idempotencyKey: StableIdentifierSchema,
-  submittedByUserId: UuidSchema,
-  changes: z.array(z.union([PlaceChangeSchema, ProblemChangeSchema])).length(1),
-  provenance: z.array(z.object({
-    kind: z.literal("SOURCE_DOCUMENT"),
-    reference: StableIdentifierSchema,
-    citation: z.string().trim().min(1).max(2_000),
-    observedAt: z.string().datetime({ offset: true })
-  }).strict()).min(1).max(1_000)
-}).strict();
-
-export type ClimbingIngestCatalogEnvelope = z.infer<typeof ClimbingIngestCatalogEnvelopeSchema>;
 export type CatalogPublicationRequest = z.infer<typeof CatalogPublicationRequestSchema>;
 
 const CentralProposalResponseSchema = z.object({
@@ -278,32 +242,35 @@ export class CatalogPublicationError extends Error {
 }
 
 export class CatalogProposalApiClient {
-  constructor(private readonly upstream: TopomareBrowserUpstream) {}
+  constructor(
+    private readonly platform: TopomareBrowserUpstream,
+    private readonly rockdb: TopomareBrowserUpstream
+  ) {}
 
   async authorizeSubmission(
     context: TopomareBrowserRequestContext
   ): Promise<CentralCatalogSubmissionAuthorization> {
     try {
-      return await this.upstream.requireSubmissionAuthorization(context);
+      return await this.platform.requireSubmissionAuthorization(context);
     } catch (error) {
       if (error instanceof TopomareBrowserError && error.statusCode === 401) {
-        throw new CatalogPublicationError("authentication_required", "Central rejected the browser session.");
+        throw new CatalogPublicationError("authentication_required", "Platform rejected the browser session.");
       }
       if (error instanceof TopomareBrowserError && error.statusCode === 403) {
         throw new CatalogPublicationError(
           "permission_denied",
-          "Central denied climbing_ingest.submit for this browser session."
+          "Platform denied climbing_ingest.submit for this browser session."
         );
       }
       if (error instanceof TopomareBrowserError && error.code === "central_response_invalid") {
         throw new CatalogPublicationError(
           "central_response_invalid",
-          "Central returned an invalid Catalog submission authorization."
+          "Platform returned an invalid Rockingest submission authorization."
         );
       }
       throw new CatalogPublicationError(
         "central_rejected",
-        "Central account authorization is unavailable or timed out."
+        "Platform account authorization is unavailable or timed out."
       );
     }
   }
@@ -317,21 +284,21 @@ export class CatalogProposalApiClient {
 
     let response: Response;
     try {
-      response = await this.upstream.fetch({
+      response = await this.rockdb.fetch({
         method: "POST",
-        pathAndQuery: "/v1/catalog/proposals",
+        pathAndQuery: ROCKDB_CATALOG_PROPOSALS_V1_PATH,
         context,
         body: canonicalJson(envelope),
         contentType: "application/json"
       });
     } catch (error) {
       if (error instanceof TopomareBrowserError && error.statusCode === 401) {
-        throw new CatalogPublicationError("authentication_required", "Central rejected the browser session.");
+        throw new CatalogPublicationError("authentication_required", "RockDB rejected the browser session.");
       }
       if (error instanceof TopomareBrowserError && error.statusCode === 403) {
-        throw new CatalogPublicationError("permission_denied", "Central denied Catalog submission.");
+        throw new CatalogPublicationError("permission_denied", "RockDB denied Catalog proposal submission.");
       }
-      throw new CatalogPublicationError("central_rejected", "Central Catalog is unavailable or timed out.");
+      throw new CatalogPublicationError("central_rejected", "RockDB is unavailable or timed out.");
     }
     const responseBody: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -341,11 +308,11 @@ export class CatalogProposalApiClient {
       const detail = centralError.success
         ? centralError.data.message ?? centralError.data.error ?? `HTTP ${response.status}`
         : `HTTP ${response.status}`;
-      throw new CatalogPublicationError("central_rejected", `Central Catalog rejected the proposal: ${detail}`);
+      throw new CatalogPublicationError("central_rejected", `RockDB rejected the proposal: ${detail}`);
     }
     const parsed = CentralProposalResponseSchema.safeParse(responseBody);
     if (!parsed.success) {
-      throw new CatalogPublicationError("central_response_invalid", "Central Catalog returned an invalid proposal receipt.");
+      throw new CatalogPublicationError("central_response_invalid", "RockDB returned an invalid proposal receipt.");
     }
     return parsed.data;
   }
@@ -447,7 +414,7 @@ export class CatalogPublicationService {
       if (central.payloadSha256 !== publication.envelopeSha256) {
         throw new CatalogPublicationError(
           "central_response_invalid",
-          "Central Catalog receipt does not match the submitted immutable envelope."
+          "RockDB receipt does not match the submitted immutable envelope."
         );
       }
 
@@ -1153,7 +1120,7 @@ async function recordSubmissionReceipt(
       snapshot.centralProposalId !== central.id
       || snapshot.centralPayloadSha256 !== central.payloadSha256
     ) {
-      throw new CatalogPublicationError("snapshot_conflict", "Central Catalog replay does not match the immutable local receipt.");
+      throw new CatalogPublicationError("snapshot_conflict", "RockDB replay does not match the immutable local receipt.");
     }
     return;
   }

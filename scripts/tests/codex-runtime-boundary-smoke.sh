@@ -66,7 +66,8 @@ docker run --rm --init --user 0:0 --network none --read-only --cap-drop ALL \
   -e DATABASE_URL=postgres://must-not-cross \
   -e GH_TOKEN=ghp_must_not_cross \
   -e POSTGRES_BOOTSTRAP_PASSWORD=must-not-cross \
-  -e TOPOMARE_API_ORIGIN=https://must-not-cross.invalid \
+  -e PLATFORM_API_ORIGIN=https://must-not-cross.invalid \
+  -e ROCKDB_API_ORIGIN=https://must-not-cross.invalid \
   -v "${runtime_root}/codex-controller:/root/.codex:ro,z" \
   -i "${automation_image_id}" /app/.venv/bin/python - <<'PY'
 from __future__ import annotations
@@ -91,7 +92,8 @@ forbidden = (
     "DATABASE_URL",
     "GH_TOKEN",
     "POSTGRES_BOOTSTRAP_PASSWORD",
-    "TOPOMARE_API_ORIGIN",
+    "PLATFORM_API_ORIGIN",
+    "ROCKDB_API_ORIGIN",
 )
 child_program = r'''
 import json

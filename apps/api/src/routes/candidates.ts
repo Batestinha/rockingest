@@ -2,7 +2,7 @@ import {
   CandidateEntityTypeSchema,
   CandidatePayloadSchema,
   type StructuredExtractionRequest
-} from "@climbing-guide/core";
+} from "@topomare/rockingest-core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
@@ -287,11 +287,9 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
             reviewer_id,
             decision,
             edited_payload,
-            canonical_table,
-            canonical_id,
             notes
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          VALUES ($1, $2, $3, $4, $5)
           RETURNING id, decision, created_at AS "createdAt"
         `,
         [
@@ -299,8 +297,6 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
           reviewerId,
           body.decision,
           editedPayload,
-          null,
-          null,
           body.notes ?? null
         ]
       );

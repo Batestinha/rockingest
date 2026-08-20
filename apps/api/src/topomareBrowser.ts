@@ -5,21 +5,25 @@ export const TOPOMARE_SESSION_COOKIE = "__Host-topomare-session" as const;
 export const TOPOMARE_CSRF_COOKIE = "__Host-topomare-csrf" as const;
 export const TOPOMARE_LOGIN_COOKIE = "__Host-topomare-login" as const;
 export const TOPOMARE_CSRF_HEADER = "x-topomare-csrf" as const;
-export const TOPOMARE_INTERNAL_API_ORIGIN = "http://topomare-central-api:3200" as const;
+export const PLATFORM_INTERNAL_API_ORIGIN = "http://platform-api:3200" as const;
+export const ROCKDB_INTERNAL_API_ORIGIN = "http://rockdb-api:3200" as const;
+
+export type RockingestProvider = "platform" | "rockdb";
 
 export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
-  { method: "GET", externalPath: "/api/v1/auth/login", centralPath: "/v1/auth/login" },
-  { method: "GET", externalPath: "/api/v1/auth/callback", centralPath: "/v1/auth/callback" },
-  { method: "GET", externalPath: "/api/v1/auth/session", centralPath: "/v1/auth/session" },
-  { method: "POST", externalPath: "/api/v1/auth/logout", centralPath: "/v1/auth/logout" },
+  { provider: "platform", method: "GET", externalPath: "/api/v1/auth/login", upstreamPath: "/v1/auth/login" },
+  { provider: "platform", method: "GET", externalPath: "/api/v1/auth/callback", upstreamPath: "/v1/auth/callback" },
+  { provider: "platform", method: "GET", externalPath: "/api/v1/auth/session", upstreamPath: "/v1/auth/session" },
+  { provider: "platform", method: "POST", externalPath: "/api/v1/auth/logout", upstreamPath: "/v1/auth/logout" },
   {
+    provider: "platform",
     method: "GET",
     externalPath: "/api/v1/integrations/climbing-ingest/submission-authorization",
-    centralPath: "/v1/integrations/climbing-ingest/submission-authorization"
+    upstreamPath: "/v1/integrations/climbing-ingest/submission-authorization"
   },
-  { method: "GET", externalPath: "/api/v1/catalog/search", centralPath: "/v1/catalog/search" },
-  { method: "GET", externalPath: "/api/v1/catalog/tree", centralPath: "/v1/catalog/tree" },
-  { method: "POST", externalPath: "/api/v1/catalog/proposals", centralPath: "/v1/catalog/proposals" }
+  { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/search", upstreamPath: "/v1/catalog/search" },
+  { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/tree", upstreamPath: "/v1/catalog/tree" },
+  { provider: "rockdb", method: "POST", externalPath: "/api/v1/catalog/proposals", upstreamPath: "/v1/catalog/proposals" }
 ] as const;
 
 const UuidSchema = z.string().uuid();
@@ -173,19 +177,24 @@ export interface TopomareUpstreamRequest {
 }
 
 export class TopomareBrowserUpstream {
+  readonly #provider: RockingestProvider;
   readonly #origin: string;
   readonly #allowedOriginsByHost: ReadonlyMap<string, string>;
   readonly #fetch: typeof fetch | undefined;
   readonly #timeoutMs: number;
 
   constructor(input: {
+    provider: RockingestProvider;
     origin: string;
     browserOrigins: readonly string[];
     fetcher?: typeof fetch;
     timeoutMs?: number;
   }) {
     const parsedOrigin = new URL(input.origin);
-    const isExactInternalOrigin = input.origin === TOPOMARE_INTERNAL_API_ORIGIN;
+    const exactInternalOrigin = input.provider === "platform"
+      ? PLATFORM_INTERNAL_API_ORIGIN
+      : ROCKDB_INTERNAL_API_ORIGIN;
+    const isExactInternalOrigin = input.origin === exactInternalOrigin;
     if (!isExactInternalOrigin && (
       parsedOrigin.protocol !== "https:"
       || parsedOrigin.username
@@ -197,7 +206,7 @@ export class TopomareBrowserUpstream {
       || parsedOrigin.origin !== input.origin
     )) {
       throw new Error(
-        "Topomare transport origin must be exact internal Central or one credential-free HTTPS origin."
+        `Rockingest ${input.provider} transport origin must be its exact internal origin or one credential-free HTTPS origin.`
       );
     }
     if (
@@ -227,6 +236,7 @@ export class TopomareBrowserUpstream {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30_000) {
       throw new Error("Topomare upstream timeout must be an integer from 500 through 30000.");
     }
+    this.#provider = input.provider;
     this.#origin = parsedOrigin.origin;
     this.#allowedOriginsByHost = originsByHost;
     this.#fetch = input.fetcher;
@@ -257,9 +267,11 @@ export class TopomareBrowserUpstream {
   }
 
   async fetch(input: TopomareUpstreamRequest): Promise<Response> {
-    const centralPath = input.pathAndQuery.split("?", 1)[0];
+    const upstreamPath = input.pathAndQuery.split("?", 1)[0];
     const mapping = TOPOMARE_BROWSER_ROUTE_MAPPINGS.find((candidate) => (
-      candidate.method === input.method && candidate.centralPath === centralPath
+      candidate.provider === this.#provider
+      && candidate.method === input.method
+      && candidate.upstreamPath === upstreamPath
     ));
     if (!mapping || input.pathAndQuery.includes("#")) {
       throw new Error("Topomare upstream request is outside the allowlisted browser boundary.");
@@ -278,7 +290,10 @@ export class TopomareBrowserUpstream {
     if (input.contentType) headers.set("content-type", input.contentType);
 
     try {
-      if (this.#origin === TOPOMARE_INTERNAL_API_ORIGIN && this.#fetch === undefined) {
+      const internalOrigin = this.#provider === "platform"
+        ? PLATFORM_INTERNAL_API_ORIGIN
+        : ROCKDB_INTERNAL_API_ORIGIN;
+      if (this.#origin === internalOrigin && this.#fetch === undefined) {
         return await requestWithExactHost({
           origin: this.#origin,
           pathAndQuery: input.pathAndQuery,
@@ -298,7 +313,7 @@ export class TopomareBrowserUpstream {
     } catch {
       throw new TopomareBrowserError(
         "central_unavailable",
-        "Central Topomare browser session service is unavailable or timed out.",
+        `${this.#provider === "platform" ? "Platform" : "RockDB"} is unavailable or timed out.`,
         502
       );
     }
@@ -311,7 +326,7 @@ export class TopomareBrowserUpstream {
     if (!response.ok) {
       throw new TopomareBrowserError(
         "central_rejected",
-        "Central rejected the climbing-ingest browser session.",
+        "Platform rejected the Rockingest browser session.",
         response.status === 401 ? 401 : response.status === 403 ? 403 : 502
       );
     }
@@ -319,7 +334,7 @@ export class TopomareBrowserUpstream {
     if (!parsed.success) {
       throw new TopomareBrowserError(
         "central_response_invalid",
-        "Central returned an invalid climbing-ingest browser session.",
+        "Platform returned an invalid Rockingest browser session.",
         502
       );
     }
@@ -339,7 +354,7 @@ export class TopomareBrowserUpstream {
     if (!response.ok) {
       throw new TopomareBrowserError(
         "central_rejected",
-        "Central denied climbing-ingest submission authorization.",
+        "Platform denied Rockingest submission authorization.",
         response.status === 401 ? 401 : response.status === 403 ? 403 : 502
       );
     }
@@ -347,7 +362,7 @@ export class TopomareBrowserUpstream {
     if (!parsed.success) {
       throw new TopomareBrowserError(
         "central_response_invalid",
-        "Central returned an invalid climbing-ingest submission authorization.",
+        "Platform returned an invalid Rockingest submission authorization.",
         502
       );
     }

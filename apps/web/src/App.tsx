@@ -413,7 +413,7 @@ function MappingPanel({ proposal, onSubmitted }: {
             message={receipt.replayed ? "Exact replay confirmed" : "Proposal submitted"}
             description={(
               <Space direction="vertical" size={2}>
-                <Text>Central state: {receipt.centralState}</Text>
+                <Text>RockDB state: {receipt.centralState}</Text>
                 <Text copyable={{ text: receipt.centralProposalId }}>Proposal {receipt.centralProposalId}</Text>
                 <Text copyable={{ text: receipt.envelopeSha256 }}>Envelope SHA-256 {receipt.envelopeSha256}</Text>
               </Space>

@@ -5,7 +5,8 @@ import path from "node:path";
 import test from "node:test";
 
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_test";
-process.env.TOPOMARE_API_ORIGIN ??= "https://api.topomare.test";
+process.env.PLATFORM_API_ORIGIN ??= "https://platform.topomare.test";
+process.env.ROCKDB_API_ORIGIN ??= "https://rockdb.topomare.test";
 
 const { openStorageFileInsideRoot } = await import("./documents.js");
 

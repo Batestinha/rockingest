@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import {
+  ClimbingIngestCatalogEnvelopeSchema,
+  ROCKDB_CATALOG_PROPOSALS_V1_PATH
+} from "../apps/api/src/rockdbProposalContract.js";
+import {
+  TOPOMARE_BROWSER_ROUTE_MAPPINGS,
+  TOPOMARE_CSRF_COOKIE,
+  TOPOMARE_CSRF_HEADER,
+  TOPOMARE_LOGIN_COOKIE,
+  TOPOMARE_SESSION_COOKIE,
+  TopomareSubmissionAuthorizationSchema
+} from "../apps/api/src/topomareBrowser.js";
+
+function requiredRoot(name: string): string {
+  const value = process.env[name];
+  if (!value || !resolve(value).startsWith("/")) {
+    throw new Error(`${name} must be an absolute reviewed source-tree path.`);
+  }
+  return resolve(value);
+}
+
+const platformRoot = requiredRoot("TOPOMARE_PLATFORM_ROOT");
+const rockdbRoot = requiredRoot("ROCKDB_ROOT");
+
+const platform = await import(pathToFileURL(resolve(
+  platformRoot,
+  "packages/contracts/src/climbing-ingest.ts"
+)).href) as {
+  CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1: {
+    requestBinding: Record<string, unknown>;
+    credentials: Record<string, string>;
+    routes: Record<string, { method: "GET" | "POST"; externalPath: string; centralPath: string }>;
+  };
+  ClimbingIngestSubmissionAuthorizationV1Schema: { parse(value: unknown): unknown };
+};
+
+const boundary = platform.CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1;
+const localPlatformRoutes = TOPOMARE_BROWSER_ROUTE_MAPPINGS
+  .filter((mapping) => mapping.provider === "platform")
+  .map(({ method, externalPath, upstreamPath }) => ({
+    method,
+    externalPath,
+    centralPath: upstreamPath
+  }));
+assert.deepEqual(localPlatformRoutes, Object.values(boundary.routes));
+assert.deepEqual(boundary.requestBinding, {
+  preserveExactHost: true,
+  preserveOrigin: true,
+  stripExternalApiPrefix: "/api",
+  browserAuthorizationHeader: "FORBIDDEN"
+});
+assert.deepEqual(boundary.credentials, {
+  sessionCookieName: TOPOMARE_SESSION_COOKIE,
+  loginCookieName: TOPOMARE_LOGIN_COOKIE,
+  csrfCookieName: TOPOMARE_CSRF_COOKIE,
+  csrfHeaderName: TOPOMARE_CSRF_HEADER
+});
+const authorizationFixture = TopomareSubmissionAuthorizationSchema.parse({
+  schemaVersion: 1,
+  authorized: true,
+  applicationKey: "climbing-ingest",
+  permissionKey: "climbing_ingest.submit",
+  topomareUserId: "11111111-1111-4111-8111-111111111111",
+  accountStatus: "ACTIVE"
+});
+assert.deepEqual(
+  platform.ClimbingIngestSubmissionAuthorizationV1Schema.parse(authorizationFixture),
+  authorizationFixture
+);
+
+const rockdb = await import(pathToFileURL(resolve(
+  rockdbRoot,
+  "packages/contracts/src/catalog.ts"
+)).href) as {
+  CatalogProposalEnvelopeV1Schema: { parse(value: unknown): unknown };
+};
+const envelopeFixture = ClimbingIngestCatalogEnvelopeSchema.parse({
+  schemaVersion: 1,
+  sourceSystem: "CLIMBING_INGEST",
+  sourceRecordId: "candidate:11111111-1111-4111-8111-111111111111",
+  sourceVersion: `sha256:${"a".repeat(64)}`,
+  idempotencyKey: `climbing-ingest:${"b".repeat(64)}`,
+  submittedByUserId: "11111111-1111-4111-8111-111111111111",
+  changes: [{
+    entityKind: "PLACE",
+    localRef: "candidate:11111111-1111-4111-8111-111111111111",
+    placeKind: "AREA",
+    name: "Fixture Area",
+    aliases: [],
+    visibility: "PRIVATE"
+  }],
+  provenance: [{
+    kind: "SOURCE_DOCUMENT",
+    reference: `sha256:${"c".repeat(64)}`,
+    citation: "Contract fixture only.",
+    observedAt: "2026-08-20T00:00:00.000000Z"
+  }]
+});
+assert.deepEqual(rockdb.CatalogProposalEnvelopeV1Schema.parse(envelopeFixture), envelopeFixture);
+assert.equal(ROCKDB_CATALOG_PROPOSALS_V1_PATH, "/v1/catalog/proposals");
+
+console.log("Rockingest exactly matches the pinned Platform and RockDB producer contracts.");

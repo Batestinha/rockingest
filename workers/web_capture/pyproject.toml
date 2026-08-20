@@ -1,5 +1,5 @@
 [project]
-name = "climbing-guide-web-capture-worker"
+name = "rockingest-web-capture-worker"
 version = "0.1.0"
 description = "Safe, immutable website capture and monitoring worker for climbing guide sources"
 requires-python = ">=3.12"
@@ -10,7 +10,7 @@ dependencies = [
 ]
 
 [project.scripts]
-climbing-web-capture-worker = "climbing_web_capture.main:main"
+rockingest-web-capture-worker = "climbing_web_capture.main:main"
 
 [build-system]
 requires = ["hatchling"]

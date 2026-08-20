@@ -1,5 +1,5 @@
 {
-  "name": "climbing-guide-ingest",
+  "name": "rockingest",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -9,28 +9,28 @@
     "apps/development-mobile"
   ],
   "scripts": {
-    "db:migrate": "npm --workspace @climbing-guide/api run db:migrate",
-    "db:migration-ledger:adopt": "npm --workspace @climbing-guide/api run db:migration-ledger:adopt --",
-    "db:runtime-access": "npm --workspace @climbing-guide/api run db:runtime-access",
-    "config:import-env": "npm --workspace @climbing-guide/api run config:import-env",
-    "dev": "docker compose up --build",
-    "dev:api": "npm --workspace @climbing-guide/api run dev",
-    "build": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run build && npm --workspace @climbing-guide/web run build",
-    "typecheck": "npm --workspace @climbing-guide/core run build && npm run typecheck --workspaces --if-present",
+    "db:migrate": "npm --workspace @topomare/rockingest-api run db:migrate",
+    "db:migration-ledger:adopt": "npm --workspace @topomare/rockingest-api run db:migration-ledger:adopt --",
+    "db:runtime-access": "npm --workspace @topomare/rockingest-api run db:runtime-access",
+    "config:import-env": "npm --workspace @topomare/rockingest-api run config:import-env",
+    "dev": "docker compose -f compose.development.yaml up --build",
+    "dev:api": "npm --workspace @topomare/rockingest-api run dev",
+    "build": "npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-api run build && npm --workspace @topomare/rockingest-web run build",
+    "typecheck": "npm --workspace @topomare/rockingest-core run build && npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present && node --test scripts/tests/*.test.mjs",
-    "test:migration-ledger:postgres": "npm --workspace @climbing-guide/api run test:migration-ledger:postgres",
+    "test:migration-ledger:postgres": "npm --workspace @topomare/rockingest-api run test:migration-ledger:postgres",
     "test:database-roles": "bash scripts/tests/database-role-test.sh",
     "test:backup-restore-rehearsal": "bash scripts/tests/backup-restore-rehearsal.sh",
     "test:codex-runtime-boundary": "bash scripts/tests/codex-runtime-boundary-smoke.sh",
     "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
-    "test:topomare-browser-contract": "tsx scripts/verify-topomare-browser-contract.ts",
+    "test:provider-contracts": "tsx scripts/verify-provider-contracts.ts",
     "test:browser-runtime": "bash scripts/tests/browser-boundary-smoke.sh",
     "eval:parser": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures workers/ingestion/evals/fixtures workers/ingestion/evals/generated --allow-empty",
     "auto-patch:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.auto_patch",
-    "lint": "npm --workspace @climbing-guide/core run build && npm --workspace @climbing-guide/api run lint && npm --workspace @climbing-guide/web run typecheck",
+    "lint": "npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-api run lint && npm --workspace @topomare/rockingest-web run typecheck",
     "worker:dev": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker",
-    "mobile:typecheck": "npm --workspace @climbing-guide/development-mobile run typecheck",
-    "mobile:android": "npm --workspace @climbing-guide/development-mobile run android"
+    "mobile:typecheck": "npm --workspace @topomare/rockingest-development-mobile run typecheck",
+    "mobile:android": "npm --workspace @topomare/rockingest-development-mobile run android"
   },
   "engines": {
     "node": ">=20",

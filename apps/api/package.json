@@ -1,5 +1,5 @@
 {
-  "name": "@climbing-guide/api",
+  "name": "@topomare/rockingest-api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -19,11 +19,11 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "TOPOMARE_API_ORIGIN=https://api.topomare.test npm --workspace @climbing-guide/core run build && TOPOMARE_API_ORIGIN=https://api.topomare.test npm run build && TOPOMARE_API_ORIGIN=https://api.topomare.test node --test dist/**/*.test.js dist/*.test.js",
+    "test": "PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test npm --workspace @topomare/rockingest-core run build && PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test npm run build && PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test node --test dist/**/*.test.js dist/*.test.js",
     "test:migration-ledger:postgres": "npm run build && MIGRATION_LEDGER_TEST_REQUIRED=1 node --test dist/migrationLedger.integration.test.js"
   },
   "dependencies": {
-    "@climbing-guide/core": "file:../../packages/core",
+    "@topomare/rockingest-core": "file:../../packages/core",
     "@fastify/multipart": "^9.0.0",
     "dotenv": "^16.4.0",
     "fastify": "^5.0.0",

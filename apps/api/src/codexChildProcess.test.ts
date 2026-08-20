@@ -32,7 +32,8 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     DATABASE_URL: "postgres://controller-secret",
     GH_TOKEN: "github-controller-secret",
     POSTGRES_PASSWORD: "database-controller-secret",
-    TOPOMARE_API_ORIGIN: "https://controller.invalid",
+    PLATFORM_API_ORIGIN: "https://platform-controller.invalid",
+    ROCKDB_API_ORIGIN: "https://rockdb-controller.invalid",
     CONTROLLER_SECRET: "must-not-leak"
   }, { uid: 0, gid: 0 });
 
@@ -42,7 +43,8 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     "DATABASE_URL",
     "GH_TOKEN",
     "POSTGRES_PASSWORD",
-    "TOPOMARE_API_ORIGIN",
+    "PLATFORM_API_ORIGIN",
+    "ROCKDB_API_ORIGIN",
     "CONTROLLER_SECRET"
   ]) {
     assert.equal(child.env[secret], undefined);
@@ -56,7 +58,7 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     LANG: "C.UTF-8",
     HTTPS_PROXY: "http://model-proxy.invalid:8080"
   });
-  assert.equal(CODEX_REVIEW_PERMISSION_PROFILE, "rockdev-read-only-review");
+  assert.equal(CODEX_REVIEW_PERMISSION_PROFILE, "rockingest-read-only-review");
 });
 
 test("Codex child identity rejects root, malformed, and parent identities", () => {

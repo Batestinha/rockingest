@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const caddyfile = await readFile(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
-const compose = await readFile(new URL("../../docker-compose.yml", import.meta.url), "utf8");
+const compose = await readFile(new URL("../../compose.development.yaml", import.meta.url), "utf8");
 const dockerfiles = await Promise.all([
   "../../apps/api/Dockerfile",
   "../../apps/web/Dockerfile",
@@ -46,7 +46,8 @@ test("public runtime does not publish Postgres or run its browser-facing service
   assert.match(migrateBlock, /service_healthy/u);
   assert.match(apiBlock, /postgres:\/\/climbing_runtime:/u);
   assert.match(apiBlock, /service_completed_successfully/u);
-  assert.match(apiBlock, /TOPOMARE_API_ORIGIN: http:\/\/topomare-central-api:3200/u);
+  assert.match(apiBlock, /PLATFORM_API_ORIGIN: http:\/\/platform-api:3200/u);
+  assert.match(apiBlock, /ROCKDB_API_ORIGIN: http:\/\/rockdb-api:3200/u);
   assert.match(apiBlock, /networks:\s+default: \{\}\s+topomare-browser-control: \{\}/u);
   assert.equal(
     (compose.match(/topomare-browser-control/gu) ?? []).length,

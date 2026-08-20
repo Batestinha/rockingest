@@ -784,7 +784,8 @@ test "$(id -g)" = 12003
 if [ "${DATABASE_URL+x}" = x ]; then exit 21; fi
 if [ "${GH_TOKEN+x}" = x ]; then exit 23; fi
 if [ "${POSTGRES_PASSWORD+x}" = x ]; then exit 24; fi
-if [ "${TOPOMARE_API_ORIGIN+x}" = x ]; then exit 25; fi
+if [ "${PLATFORM_API_ORIGIN+x}" = x ]; then exit 25; fi
+if [ "${ROCKDB_API_ORIGIN+x}" = x ]; then exit 26; fi
 if [ "${HTTPS_PROXY+x}" = x ]; then exit 27; fi
 if cat "/proc/$PPID/environ" >/dev/null 2>&1; then exit 22; fi
 if python -c 'import socket; socket.socket()' >/dev/null 2>&1; then exit 28; fi
@@ -800,7 +801,8 @@ printf '{"ok": true}\n' > "$1"
                     "DATABASE_URL": "postgres://controller-secret",
                     "GH_TOKEN": "github-controller-secret",
                     "POSTGRES_PASSWORD": "database-controller-secret",
-                    "TOPOMARE_API_ORIGIN": "https://controller.invalid",
+                    "PLATFORM_API_ORIGIN": "https://controller.invalid",
+                    "ROCKDB_API_ORIGIN": "https://controller.invalid",
                     "HTTPS_PROXY": "http://controller:secret@proxy.invalid:8080",
                     "PATH": "/usr/bin:/bin",
                 },

@@ -41,7 +41,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             "DATABASE_URL": "postgres://controller-secret",
             "GH_TOKEN": "github-controller-secret",
             "POSTGRES_PASSWORD": "database-controller-secret",
-            "TOPOMARE_API_ORIGIN": "https://controller.invalid",
+            "PLATFORM_API_ORIGIN": "https://controller.invalid",
+            "ROCKDB_API_ORIGIN": "https://controller.invalid",
             "CONTROLLER_SECRET": "must-not-leak",
         }
 
@@ -66,7 +67,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 "DATABASE_URL",
                 "GH_TOKEN",
                 "POSTGRES_PASSWORD",
-                "TOPOMARE_API_ORIGIN",
+                "PLATFORM_API_ORIGIN",
+                "ROCKDB_API_ORIGIN",
             }.isdisjoint(child.environment)
         )
         self.assertEqual(

@@ -1,3 +1,6 @@
+# DEVELOPMENT ONLY: local builds, host ports, and source/evidence mounts are intentional.
+name: rockingest-development
+
 services:
   db:
     # postgis/postgis:16-3.4
@@ -21,7 +24,7 @@ services:
       retries: 20
 
   migrate:
-    image: ${CLIMBING_INGEST_API_IMAGE:-climbing-guide-ingest-api:local}
+    image: ${ROCKINGEST_API_IMAGE:-rockingest-api:local}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -37,7 +40,7 @@ services:
       - /tmp:size=32m,mode=1777
     environment:
       DATABASE_URL: postgres://climbing_migrator:${CLIMBING_INGEST_MIGRATOR_PASSWORD:?Set a distinct random URL-safe migrator password}@db:5432/climbing_guide_ingest
-      TOPOMARE_API_TIMEOUT_MS: ${TOPOMARE_API_TIMEOUT_MS:-5000}
+      PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-5000}
     command:
       - sh
       - -euc
@@ -47,7 +50,7 @@ services:
         condition: service_healthy
 
   api:
-    image: ${CLIMBING_INGEST_API_IMAGE:-climbing-guide-ingest-api:local}
+    image: ${ROCKINGEST_API_IMAGE:-rockingest-api:local}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -64,8 +67,9 @@ services:
     environment:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
-      TOPOMARE_API_ORIGIN: http://topomare-central-api:3200
-      TOPOMARE_API_TIMEOUT_MS: ${TOPOMARE_API_TIMEOUT_MS:-5000}
+      PLATFORM_API_ORIGIN: http://platform-api:3200
+      ROCKDB_API_ORIGIN: http://rockdb-api:3200
+      PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-5000}
     ports:
       - "127.0.0.1:${API_PORT:-4100}:4100"
     networks:
@@ -80,7 +84,7 @@ services:
         condition: service_completed_successfully
 
   console:
-    image: ${CLIMBING_INGEST_WEB_IMAGE:-climbing-guide-ingest-web:local}
+    image: ${ROCKINGEST_WEB_IMAGE:-rockingest-web:local}
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -108,7 +112,7 @@ services:
       - web
 
   web:
-    image: ${CLIMBING_INGEST_WEB_IMAGE:-climbing-guide-ingest-web:local}
+    image: ${ROCKINGEST_WEB_IMAGE:-rockingest-web:local}
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -122,7 +126,7 @@ services:
       - /tmp:size=32m,mode=1777
 
   worker:
-    image: ${CLIMBING_INGEST_WORKER_IMAGE:-climbing-guide-ingest-worker:local}
+    image: ${ROCKINGEST_INGESTION_IMAGE:-rockingest-ingestion:local}
     build:
       context: .
       dockerfile: workers/ingestion/Dockerfile
@@ -160,7 +164,7 @@ services:
         condition: service_started
 
   web_capture:
-    image: ${CLIMBING_INGEST_WEB_CAPTURE_IMAGE:-climbing-guide-ingest-web-capture:local}
+    image: ${ROCKINGEST_WEB_CAPTURE_IMAGE:-rockingest-web-capture:local}
     build:
       context: .
       dockerfile: workers/web_capture/Dockerfile
@@ -182,7 +186,7 @@ services:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
       WEB_CAPTURE_POLL_INTERVAL_SECONDS: ${WEB_CAPTURE_POLL_INTERVAL_SECONDS:-5}
-      WEB_CAPTURE_USER_AGENT: ${WEB_CAPTURE_USER_AGENT:-ClimbingGuideWebCapture/0.1 (+local-private-review-app)}
+      WEB_CAPTURE_USER_AGENT: ${WEB_CAPTURE_USER_AGENT:-RockingestWebCapture/0.1 (+local-private-review-app)}
       WEB_CAPTURE_MAX_PAGES: ${WEB_CAPTURE_MAX_PAGES:-200}
       WEB_CAPTURE_MAX_RESPONSE_BYTES: ${WEB_CAPTURE_MAX_RESPONSE_BYTES:-8388608}
       WEB_CAPTURE_MAX_TOTAL_BYTES: ${WEB_CAPTURE_MAX_TOTAL_BYTES:-268435456}
@@ -203,7 +207,7 @@ services:
         condition: service_started
 
   auto_patch:
-    image: ${CLIMBING_INGEST_AUTOMATION_IMAGE:-climbing-guide-ingest-automation:local}
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
     build:
       context: .
       dockerfile: workers/auto_patch/Dockerfile
@@ -266,7 +270,7 @@ services:
         condition: service_started
 
   codex_runtime_review:
-    image: ${CLIMBING_INGEST_AUTOMATION_IMAGE:-climbing-guide-ingest-automation:local}
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
     build:
       context: .
       dockerfile: workers/auto_patch/Dockerfile
@@ -320,7 +324,7 @@ services:
         condition: service_completed_successfully
 
   codex_candidate_review:
-    image: ${CLIMBING_INGEST_AUTOMATION_IMAGE:-climbing-guide-ingest-automation:local}
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
     build:
       context: .
       dockerfile: workers/auto_patch/Dockerfile

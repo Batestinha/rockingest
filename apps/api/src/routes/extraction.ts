@@ -4,7 +4,7 @@ import {
   StructuredExtractionRequestSchema,
   type CandidatePayload,
   type SourceCitation
-} from "@climbing-guide/core";
+} from "@topomare/rockingest-core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";

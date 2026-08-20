@@ -34,7 +34,7 @@ IMAGE_SPECS = (
     ("webCapture", "CLIMBING_INGEST_WEB_CAPTURE_IMAGE"),
     ("automation", "CLIMBING_INGEST_AUTOMATION_IMAGE"),
 )
-COMPOSE_PROJECT_NAME = "climbing-guide-ingest"
+COMPOSE_PROJECT_NAME = "rockingest-development"
 COMPOSE_PROFILE = "auto-patch"
 RETIRED_TAILSCALE_SERVICE = "tailscale"
 RETIRED_TAILSCALE_VOLUMES = ("tailscale-state", "tailscale-status")
@@ -444,7 +444,7 @@ def validate_release_command(command: list[str]) -> tuple[bool, list[str]]:
 
 
 def canonical_compose_path(repo_root: Path) -> Path:
-    compose_path = repo_root / "docker-compose.yml"
+    compose_path = repo_root / "compose.development.yaml"
     try:
         metadata = compose_path.lstat()
     except OSError as error:
@@ -617,7 +617,7 @@ def require_compose_project_stopped(
             running_services.append(service if isinstance(service, str) else container_id)
     if running_services:
         fail(
-            "Cleanup requires every climbing-guide-ingest container to remain stopped; "
+            "Cleanup requires every rockingest-development container to remain stopped; "
             f"running services: {sorted(running_services)}."
         )
 

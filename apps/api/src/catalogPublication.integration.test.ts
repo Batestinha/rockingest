@@ -27,11 +27,20 @@ const browserContext: TopomareBrowserRequestContext = {
 };
 
 function catalogClient(fetcher: typeof fetch): CatalogProposalApiClient {
-  return new CatalogProposalApiClient(new TopomareBrowserUpstream({
-    origin: "https://api.topomare.test",
-    browserOrigins: ["https://rockingest.topomare.de"],
-    fetcher
-  }));
+  return new CatalogProposalApiClient(
+    new TopomareBrowserUpstream({
+      provider: "platform",
+      origin: "https://platform.topomare.test",
+      browserOrigins: ["https://rockingest.topomare.de"],
+      fetcher
+    }),
+    new TopomareBrowserUpstream({
+      provider: "rockdb",
+      origin: "https://rockdb.topomare.test",
+      browserOrigins: ["https://rockingest.topomare.de"],
+      fetcher
+    })
+  );
 }
 
 databaseTest("recovers the exact sealed snapshot after a post-Catalog transport loss", async () => {

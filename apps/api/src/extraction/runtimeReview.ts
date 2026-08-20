@@ -4,7 +4,7 @@ import {
   RuntimeReviewResultSchema,
   type RuntimeReviewRequest,
   type RuntimeReviewResult
-} from "@climbing-guide/core";
+} from "@topomare/rockingest-core";
 import type { RuntimeSettings } from "../runtimeSettings.js";
 
 export interface RuntimeReviewer {

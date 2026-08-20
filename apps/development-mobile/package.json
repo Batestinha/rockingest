@@ -1,5 +1,5 @@
 {
-  "name": "@climbing-guide/development-mobile",
+  "name": "@topomare/rockingest-development-mobile",
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
