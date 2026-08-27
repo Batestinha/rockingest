@@ -352,11 +352,11 @@ docker run --rm --network none --user 0:0 \
   printf 'restored storage root is not ACL-mask mode 0770\n' >&2
   exit 1
 }
-restored_acl=$(getfacl -cp "${restore_storage}")
+restored_acl=$(getfacl -cpn "${restore_storage}")
 grep -Fx 'user:10001:rwx' <<<"${restored_acl}" >/dev/null
-grep -Fx 'user:root:r-x' <<<"${restored_acl}" >/dev/null
+grep -Fx 'user:0:r-x' <<<"${restored_acl}" >/dev/null
 grep -Fx 'default:user:10001:rwx' <<<"${restored_acl}" >/dev/null
-grep -Fx 'default:user:root:r-x' <<<"${restored_acl}" >/dev/null
+grep -Fx 'default:user:0:r-x' <<<"${restored_acl}" >/dev/null
 
 start_database "${restore_database}" \
   --volume "${backup_directory}:/backup:ro,z"

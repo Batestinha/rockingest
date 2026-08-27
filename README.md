@@ -83,18 +83,39 @@ host application scripts, checkout mounts, Docker sockets, host networking,
 and published app ports are forbidden. Secrets are individual read-only files;
 mutable evidence and database state use exact external volumes.
 
+Platform remains the sole public gateway. It reaches
+`127.0.0.1:$ROCKINGEST_GATEWAY_LOOPBACK_PORT`; Rockingest API reaches
+Platform and RockDB only as `platform-api:3200` and `rockdb-api:3200` over the
+separate `topomare-providers-v1` network. No provider call loops through public
+DNS or a host gateway.
+
 Before release, create a private environment file from
-`ops/production/.env.example` and run the validator in release CI or a reviewed
-operator image:
+`ops/production/.env.example`. Build from the exact current tracked-and-untracked
+source-tree identity on a release workstation, publish each archive without
+overwriting an existing tree tag, and copy the emitted digest references into
+that environment:
 
 ```bash
-node ops/production/validate.mjs /protected/rockingest-release.env
-node --test ops/production/validate.test.mjs
+npm run build:production-release -- --output /absolute/new-release-directory
+npm run publish:production-release -- \
+  --inventory /absolute/new-release-directory/inventory.json \
+  --receipts /absolute/new-receipt-directory
 ```
 
-Those Node commands are static release checks, not production host runtime. A
-production host may only invoke Docker with the validated Compose and release
-receipt:
+Then run the validator in release CI or a reviewed operator image:
+
+```bash
+npm run audit:production
+npm run production:validate -- release --env /protected/rockingest-release.env
+npm run production:validate:test
+```
+
+The audit intentionally follows the two image-producing workspaces; the
+development-only Expo/mobile matrix is tested separately and is not installed
+in either production image. These commands are static release checks, not
+production host runtime. A
+production host may only invoke Docker with the validated Compose and immutable
+image references:
 
 ```bash
 docker compose --env-file /protected/rockingest-release.env \
@@ -108,9 +129,10 @@ docker compose --env-file /protected/rockingest-release.env \
 The validator rejects development Compose, builds, source/bind mounts, host
 aliases/namespaces, mutable images, inline database URLs, merged providers,
 missing resource limits, and documentation placeholders. The evidence volume
-must be pre-provisioned for UID/GID 10001. The automation Git volume must be
-fresh and release-specific so Docker copy-up seeds only the immutable image
-snapshot.
+must be pre-provisioned for UID/GID 10001. Optional model-assisted review and
+auto-patch services are isolated behind profiles in the same sole production
+Compose input; their credentials, volumes, image, and model-egress network are
+not mounted into core services.
 
 ## Local development
 
@@ -140,12 +162,16 @@ Do not run these host commands as production application processes.
 
 ## Cutover safety
 
-Migration `024_retire_local_catalog_ownership.sql` scans every legacy local
-canonical table and aborts if any row exists. Cutover owners must export,
-reconcile, and independently verify any such data in RockDB before rerunning.
-The migration does not use `CASCADE`; unexpected dependencies also stop the
-cutover. Historical migration 001 is retained only for ledger continuity and
-is neutralized by 024 in the final schema.
+Migration `024_retire_local_catalog_ownership.sql` takes exact exclusive locks,
+scans every legacy local canonical table, and aborts if any row exists. Cutover
+owners must export, reconcile, and independently verify any such data in RockDB
+before rerunning. It also refuses sealed snapshots whose submitter differs from
+the Final Stamp reviewer. The migration does not use `CASCADE`; unexpected
+dependencies stop the cutover. Historical migration 001 is retained only for
+ledger continuity and is neutralized by 024 in the final schema. Its
+bootstrap-owned PostGIS extension is retained for append-only migration-ledger
+continuity; this is the final production boundary, not a prerequisite for a
+replacement bootstrap. The non-superuser migrator is never elevated to remove it.
 
 See [architecture](docs/architecture.md), [ownership and host inventory](docs/ownership-inventory.md),
 and [lineage provenance](docs/provenance/LINEAGE.md) for the complete boundary.

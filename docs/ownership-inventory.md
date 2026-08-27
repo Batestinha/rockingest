@@ -39,8 +39,6 @@ Rockingest does not own any of those paths or their remotes/data.
 - `climbing-guide-ingest_auto-patch-work` — historical automation volume.
 - `topomare-browser-control` — historical shared browser-control network.
 - loopback ports 4100 and 5174 — development API/web defaults.
-- `/protected/release-evidence/climbing-ingest-images.json` — formerly
-  documented host release-evidence path.
 
 Host deployer definitions were intentionally excluded from active Rockingest
 operations. Production scheduling may invoke only a reviewed container
@@ -51,9 +49,13 @@ owner-run cutover task and was not performed here.
 ## Production resources to provision
 
 - Rockingest database and immutable-evidence volumes (evidence UID/GID 10001).
-- Fresh release-specific automation Git metadata and work volumes.
-- Private app/database, reviewed provider/edge, and restricted egress networks.
-- Six distinct root-protected secret files in `ops/production/.env.example`.
+- Private app/database, loopback edge publication, exact shared provider, and restricted capture-egress networks.
+- Six distinct protected secret files in `ops/production/.env.example`; the
+  automation credential is never mounted into core services.
+
+Optional automation adds a release-specific Git metadata volume, a work volume,
+a model-egress network, and one controller credential declared by the same
+reviewed production environment.
 
 RockDB and Platform databases, source trees, secrets, and storage volumes are
 explicitly outside Rockingest ownership.

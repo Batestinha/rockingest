@@ -24,9 +24,10 @@
   },
   "dependencies": {
     "@topomare/rockingest-core": "file:../../packages/core",
-    "@fastify/multipart": "^9.0.0",
+    "@fastify/multipart": "^10.1.1",
     "dotenv": "^16.4.0",
-    "fastify": "^5.0.0",
+    "fastify": "^5.12.1",
+    "find-my-way": "^9.9.0",
     "pg": "^8.13.0",
     "zod": "^3.25.0"
   },

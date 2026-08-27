@@ -40,3 +40,12 @@ test("requires exact distinct Platform and RockDB transports", () => {
   }
   assert.throws(() => parseApiConfig({ ...valid, ROCKDB_API_ORIGIN: valid.PLATFORM_API_ORIGIN }));
 });
+
+test("uses the same bounded provider timeout accepted by release validation", () => {
+  assert.equal(parseApiConfig(valid).PROVIDER_TIMEOUT_MS, 5_000);
+  assert.equal(parseApiConfig({ ...valid, PROVIDER_TIMEOUT_MS: "500" }).PROVIDER_TIMEOUT_MS, 500);
+  assert.equal(parseApiConfig({ ...valid, PROVIDER_TIMEOUT_MS: "30000" }).PROVIDER_TIMEOUT_MS, 30_000);
+  for (const PROVIDER_TIMEOUT_MS of ["499", "30001", "500.5", "not-a-timeout"]) {
+    assert.throws(() => parseApiConfig({ ...valid, PROVIDER_TIMEOUT_MS }));
+  }
+});

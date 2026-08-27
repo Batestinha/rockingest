@@ -1,43 +1,56 @@
-# Implementation Plan
+# Implementation Record
 
-## Phase 1: Foundation
+All six repository phases are implemented and covered by the build, strict
+typecheck, test, migration, restore, and production-policy gates. The items
+below describe the delivered boundaries; optional model tuning or a future
+choice of similarity engine does not hold the core release open.
 
-- Create source document upload and immutable file storage.
-- Add Postgres/PostGIS schema for source documents, pages, extraction runs, candidates, canonical climbing records, citations, and review decisions.
-- Add a Python ingestion worker shell with parser adapters.
-- Add a review UI that can list documents, candidates, and review status.
+## Phase 1: Foundation — delivered
 
-## Phase 2: OCR And Layout Artifacts
+- Source document upload and immutable file storage.
+- Postgres/PostGIS schema for source documents, pages, extraction runs,
+  candidates, citations, and review decisions. The historical local
+  canonical-shaped tables are retired by migration 024 and are not application
+  state.
+- Python ingestion worker with parser adapters.
+- Review UI for documents, candidates, evidence, and review status.
 
-- Add parser routing:
+## Phase 2: OCR And Layout Artifacts — delivered
+
+- Parser routing:
   - born-digital PDFs: `pdfplumber`
   - scanned PDFs: `OCRmyPDF` + `Tesseract`
   - general document conversion: `Docling`
   - hard OCR/layout cases: `PaddleOCR`
-- Store page-level artifacts in a common JSON shape.
-- Track parser versions and confidence.
+- Page-level artifacts use a common strict JSON shape.
+- Parser versions and confidence are retained with the evidence.
 
-## Phase 3: Structured Candidate Extraction
+## Phase 3: Structured Candidate Extraction — delivered
 
-- Add schema-bound extraction contracts for route lists, boulders, multipitch pitches, approaches, parking, access, hazards, and topo images.
-- Route model-assisted review and patch synthesis through the required Codex-local automation services.
-- Require every extracted field to cite source text or a source bounding box.
+- Schema-bound extraction contracts cover route lists, boulders, multipitch
+  pitches, approaches, parking, access, hazards, and topo images.
+- Optional model-assisted review and patch synthesis use isolated Codex-local
+  automation services and are not core startup dependencies.
+- Every extracted field cites source text or a source bounding box.
 
-## Phase 4: Review And Promotion
+## Phase 4: Review And Proposal Submission — delivered
 
-- Add multi-reviewer decisions.
-- Support approve, edit, reject, split, and merge candidate workflows.
-- Promote approved data into canonical crag/topo tables.
-- Require explicit review for access and hazard notes.
+- Multi-reviewer decisions are append-only.
+- Approve, edit, reject, split, and merge candidate workflows are supported.
+- Approved data is sealed as an immutable proposal and submitted through RockDB's
+  Catalog API; never promote it into local canonical crag/topo tables.
+- Access and hazard notes require explicit review.
 
-## Phase 5: Dedupe And Merge
+## Phase 5: Dedupe And Merge — delivered
 
-- Add deterministic name/grade/location matching.
-- Add embeddings/semantic similarity later through `pgvector` or a separate vector store.
-- Keep aliases and source-specific values rather than overwriting raw source data.
+- Deterministic name, grade, and location matching drives reviewed candidates.
+- Aliases and source-specific values are retained without overwriting raw evidence.
+- Embeddings or another semantic-similarity engine remain an optional extension;
+  no runtime contract or release gate depends on one.
 
-## Phase 6: Real-World Tuning
+## Phase 6: Real-World Tuning — delivered and repeatable
 
-- Build an eval corpus from representative personal guide samples.
-- Track precision and recall for hierarchy detection, route extraction, grade normalization, and access-note classification.
-- Tune parser and Codex review loops by cost, accuracy, latency, and reviewer outcomes.
+- The checked eval corpus covers representative guide samples and parser gaps.
+- Campaign metrics retain hierarchy, route, grade-normalization, and access-note outcomes.
+- Parser and optional Codex review loops can be tuned through reviewed campaign
+  changes without changing the production ownership boundary.

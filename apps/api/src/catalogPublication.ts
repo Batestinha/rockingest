@@ -3,6 +3,8 @@ import { CandidatePayloadSchema, type CandidatePayload } from "@topomare/rocking
 import { z } from "zod";
 import {
   ClimbingIngestCatalogEnvelopeSchema,
+  PlaceChangeSchema,
+  ProblemChangeSchema,
   ROCKDB_CATALOG_PROPOSALS_V1_PATH,
   type ClimbingIngestCatalogEnvelope
 } from "./rockdbProposalContract.js";
@@ -732,6 +734,12 @@ async function buildPublication(
     throw new CatalogPublicationError(
       "not_finalized",
       "Only a human-finalized approved or edited candidate can become a Catalog proposal."
+    );
+  }
+  if (row.finalReviewerId !== actorUserId) {
+    throw new CatalogPublicationError(
+      "permission_denied",
+      "The authenticated submitter must be the same human who applied the Final Stamp."
     );
   }
 

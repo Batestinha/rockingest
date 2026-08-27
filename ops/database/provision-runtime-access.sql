@@ -100,8 +100,34 @@ BEGIN
     RAISE EXCEPTION 'Rockingest runtime refused legacy canonical review pointers';
   END IF;
 
-  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') THEN
-    RAISE EXCEPTION 'Rockingest runtime refused the retired local Catalog PostGIS dependency';
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_extension extension_record
+      JOIN pg_namespace namespace ON namespace.oid = extension_record.extnamespace
+     WHERE extension_record.extname = 'postgis'
+       AND pg_get_userbyid(extension_record.extowner) = 'climbing'
+       AND namespace.nspname = 'public'
+  ) THEN
+    RAISE EXCEPTION 'Rockingest historical migration chain requires the bootstrap-owned public PostGIS extension';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_trigger trigger_record
+      JOIN pg_proc function_record ON function_record.oid = trigger_record.tgfoid
+      JOIN pg_namespace namespace ON namespace.oid = function_record.pronamespace
+      JOIN pg_language language ON language.oid = function_record.prolang
+     WHERE trigger_record.tgrelid = 'public.catalog_proposal_snapshots'::regclass
+       AND trigger_record.tgname = 'catalog_proposal_snapshots_require_final_reviewer_submitter'
+       AND trigger_record.tgenabled = 'O'
+       AND trigger_record.tgtype = 7
+       AND NOT trigger_record.tgisinternal
+       AND function_record.proname = 'require_final_reviewer_catalog_submitter'
+       AND namespace.nspname = 'public'
+       AND language.lanname = 'plpgsql'
+       AND NOT function_record.prosecdef
+  ) THEN
+    RAISE EXCEPTION 'Catalog Final Stamp submitter trigger is missing or invalid';
   END IF;
 END;
 $$;

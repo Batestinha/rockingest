@@ -115,8 +115,6 @@ try {
       UNION ALL
       SELECT 'extraction_artifact:' || id::text, storage_path
       FROM extraction_artifacts WHERE storage_path IS NOT NULL
-      UNION ALL
-      SELECT 'topo_image:' || id::text, storage_path FROM topo_images
       ORDER BY ref
     `
   );

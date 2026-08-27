@@ -22,7 +22,8 @@ const ingestionRunId = "44444444-4444-4444-8444-444444444444";
 const sourceDocumentId = "55555555-5555-4555-8555-555555555555";
 const sourcePageId = "66666666-6666-4666-8666-666666666666";
 const finalReviewerId = "77777777-7777-4777-8777-777777777777";
-const submittedByUserId = "88888888-8888-4888-8888-888888888888";
+const submittedByUserId = finalReviewerId;
+const differentAuthorizedUserId = "88888888-8888-4888-8888-888888888888";
 const snapshotId = "99999999-9999-4999-8999-999999999999";
 const centralProposalId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const webSnapshotId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -374,7 +375,10 @@ describe("climbing ingest Catalog publication", () => {
     receipted = false;
     assert.equal(await service.exactReceiptedReplayBody(publication.envelope, browserContext), null);
     assert.equal(
-      await service.exactReceiptedReplayBody({ ...publication.envelope, submittedByUserId: finalReviewerId }, browserContext),
+      await service.exactReceiptedReplayBody({
+        ...publication.envelope,
+        submittedByUserId: differentAuthorizedUserId
+      }, browserContext),
       null
     );
   });
@@ -569,7 +573,7 @@ describe("climbing ingest Catalog publication", () => {
     assert.equal(connections, 0);
   });
 
-  it("fails closed before contacting Catalog when Final Stamp is incomplete", async () => {
+  it("fails closed when the Final Stamp is incomplete or belongs to another human", async () => {
     await assert.rejects(
       () => catalogPublicationInternals.buildPublication(
         { query: async () => ({ rowCount: 1, rows: [finalStampRow({ finalizedAt: null })] }) },
@@ -578,6 +582,16 @@ describe("climbing ingest Catalog publication", () => {
         submittedByUserId
       ),
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "not_finalized"
+    );
+
+    await assert.rejects(
+      () => catalogPublicationInternals.buildPublication(
+        { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
+        finalStampProposalId,
+        { selection: { visibility: "PRIVATE" } },
+        differentAuthorizedUserId
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "permission_denied"
     );
   });
 

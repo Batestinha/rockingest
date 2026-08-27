@@ -11,7 +11,7 @@ services:
   database:
     image: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
     pull_policy: never
-    restart: unless-stopped
+    restart: on-failure
     environment:
       POSTGRES_DB: climbing_guide_ingest
       POSTGRES_USER: climbing
@@ -104,7 +104,7 @@ services:
   api:
     <<: *hardened
     image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
-    restart: unless-stopped
+    restart: on-failure
     user: "10001:10001"
     entrypoint: [/bin/sh, -euc]
     command:
@@ -146,7 +146,7 @@ services:
   web:
     <<: *hardened
     image: "${ROCKINGEST_WEB_IMAGE:?set digest-pinned Rockingest web image}"
-    restart: unless-stopped
+    restart: on-failure
     user: "10001:10001"
     networks: [app]
     tmpfs:
@@ -158,9 +158,11 @@ services:
   gateway:
     <<: *hardened
     image: "${ROCKINGEST_GATEWAY_IMAGE:?set digest-pinned Rockingest gateway image}"
-    restart: unless-stopped
+    restart: on-failure
     user: "10001:10001"
     networks: [app, edge]
+    ports:
+      - "127.0.0.1:${ROCKINGEST_GATEWAY_LOOPBACK_PORT:?set Rockingest gateway loopback port}:8080"
     depends_on: [api, web]
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700
@@ -171,7 +173,7 @@ services:
   ingestion-worker:
     <<: *hardened
     image: "${ROCKINGEST_INGESTION_IMAGE:?set digest-pinned Rockingest ingestion image}"
-    restart: unless-stopped
+    restart: on-failure
     user: "10001:10001"
     entrypoint: [/bin/sh, -euc]
     command:
@@ -211,7 +213,7 @@ services:
   web-capture:
     <<: *hardened
     image: "${ROCKINGEST_WEB_CAPTURE_IMAGE:?set digest-pinned Rockingest capture image}"
-    restart: unless-stopped
+    restart: on-failure
     user: "10001:10001"
     entrypoint: [/bin/sh, -euc]
     command:
@@ -251,7 +253,7 @@ services:
     <<: *hardened
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [auto-patch]
-    restart: unless-stopped
+    restart: on-failure
     user: "0:0"
     cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
@@ -286,8 +288,7 @@ services:
     networks: [database, model-egress]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700]
     pids_limit: 128
     mem_limit: 2g
     cpus: 1.0
@@ -296,7 +297,7 @@ services:
     <<: *hardened
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [codex-review]
-    restart: unless-stopped
+    restart: on-failure
     user: "0:0"
     cap_add: [CHOWN, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
@@ -334,7 +335,7 @@ services:
     <<: *hardened
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [codex-review]
-    restart: unless-stopped
+    restart: on-failure
     user: "0:0"
     cap_add: [CHOWN, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
@@ -407,8 +408,7 @@ networks:
     name: "${ROCKINGEST_PROVIDER_NETWORK:?set reviewed provider network}"
     external: true
   edge:
-    name: "${ROCKINGEST_EDGE_NETWORK:?set reviewed edge network}"
-    external: true
+    name: "${ROCKINGEST_EDGE_NETWORK:?set exact private publication network}"
   capture-egress:
     name: "${ROCKINGEST_CAPTURE_EGRESS_NETWORK:?set restricted capture egress network}"
     external: true

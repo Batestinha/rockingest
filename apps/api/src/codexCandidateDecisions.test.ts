@@ -235,8 +235,8 @@ describe("Codex candidate decisions", () => {
         }
         if (statement.includes("INSERT INTO review_decisions")) {
           assert.equal(values[2], "approved");
-          assert.equal(values[4], null);
-          assert.equal(values[5], null);
+          assert.equal(values[3], null);
+          assert.match(String(values[4]), /route name and grade match/u);
           return { rowCount: 1, rows: [{ id: decisionId }] };
         }
         if (statement.includes("UPDATE candidate_entities")) {
@@ -300,9 +300,7 @@ describe("Codex candidate decisions", () => {
         if (statement.includes("INSERT INTO review_decisions")) {
           assert.equal(values[2], "needs_more_context");
           assert.equal(values[3], null);
-          assert.equal(values[4], null);
-          assert.equal(values[5], null);
-          assert.match(String(values[6]), /schema validation/);
+          assert.match(String(values[4]), /schema validation/);
           return { rowCount: 1, rows: [{ id: decisionId }] };
         }
         if (statement.includes("UPDATE candidate_entities")) {
@@ -385,9 +383,7 @@ describe("Codex candidate decisions", () => {
         if (statement.includes("INSERT INTO review_decisions")) {
           assert.equal(values[2], "needs_more_context");
           assert.equal(values[3], null);
-          assert.equal(values[4], null);
-          assert.equal(values[5], null);
-          assert.doesNotMatch(String(values[6]), /schema validation/);
+          assert.doesNotMatch(String(values[4]), /schema validation/);
           return { rowCount: 1, rows: [{ id: decisionId }] };
         }
         if (statement.includes("UPDATE candidate_entities")) {
@@ -466,8 +462,7 @@ describe("Codex candidate decisions", () => {
         if (statement.includes("INSERT INTO review_decisions")) {
           assert.equal(values[2], "needs_more_context");
           assert.equal(values[3], null);
-          assert.equal(values[4], null);
-          assert.equal(values[5], null);
+          assert.match(String(values[4]), /parent hierarchy is not visible/u);
           return { rowCount: 1, rows: [{ id: decisionId }] };
         }
         if (statement.includes("UPDATE candidate_entities")) {

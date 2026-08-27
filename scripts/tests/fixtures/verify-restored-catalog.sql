@@ -7,9 +7,9 @@ DECLARE
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM schema_migrations
-    WHERE filename = '023_catalog_proposal_source_evidence.sql'
+    WHERE filename = '024_retire_local_catalog_ownership.sql'
   ) THEN
-    RAISE EXCEPTION 'migration 023 receipt is absent; legacy snapshot inventory cannot be classified safely';
+    RAISE EXCEPTION 'migration 024 receipt is absent; Catalog boundary invariants cannot be classified safely';
   END IF;
 
   SELECT count(*) INTO bad
@@ -35,6 +35,10 @@ BEGIN
      OR snapshot.source_version IS DISTINCT FROM snapshot.envelope_json ->> 'sourceVersion'
      OR snapshot.idempotency_key IS DISTINCT FROM snapshot.envelope_json ->> 'idempotencyKey'
      OR snapshot.envelope_json ->> 'submittedByUserId'
+          IS DISTINCT FROM snapshot.submitted_by_topomare_user_id::text
+     OR proposal.final_reviewer_id IS DISTINCT FROM snapshot.submitted_by_topomare_user_id
+     OR decision.reviewer_id IS DISTINCT FROM snapshot.submitted_by_topomare_user_id
+     OR snapshot.evidence_json #>> '{finalStamp,finalReviewerId}'
           IS DISTINCT FROM snapshot.submitted_by_topomare_user_id::text
      OR snapshot.envelope_json ->> 'sourceRecordId'
           IS DISTINCT FROM 'candidate:' || snapshot.candidate_entity_id::text

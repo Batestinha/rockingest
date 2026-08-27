@@ -59,7 +59,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
   const reviewerId = randomUUID();
   const decisionId = randomUUID();
   const proposalId = randomUUID();
-  const submittedByUserId = randomUUID();
+  const submittedByUserId = reviewerId;
   const centralProposalId = randomUUID();
   const sourceSha256 = createHash("sha256").update(sourceDocumentId).digest("hex");
   const capturedAt = "2026-08-18T11:22:33.123456Z";

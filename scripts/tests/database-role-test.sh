@@ -148,10 +148,25 @@ SELECT
      WHERE namespace.nspname = 'public'
        AND acl.grantee = 0
   ),
-  (SELECT count(*) = 23 AND bool_and(sha256 ~ '^[0-9a-f]{64}$') FROM schema_migrations);
+  (SELECT pg_get_userbyid(extowner) = 'climbing'
+     FROM pg_extension WHERE extname = 'postgis'),
+  (SELECT count(*) = 1 AND bool_and(t.tgenabled = 'O')
+     FROM pg_trigger t
+     JOIN pg_proc p ON p.oid = t.tgfoid
+     JOIN pg_namespace n ON n.oid = p.pronamespace
+     JOIN pg_language l ON l.oid = p.prolang
+    WHERE t.tgrelid = 'public.catalog_proposal_snapshots'::regclass
+      AND t.tgname = 'catalog_proposal_snapshots_require_final_reviewer_submitter'
+      AND t.tgtype = 7
+      AND NOT t.tgisinternal
+      AND p.proname = 'require_final_reviewer_catalog_submitter'
+      AND n.nspname = 'public'
+      AND l.lanname = 'plpgsql'
+      AND NOT p.prosecdef),
+  (SELECT count(*) = 24 AND bool_and(sha256 ~ '^[0-9a-f]{64}$') FROM schema_migrations);
 SQL
 )
-[[ ${role_contract} == 't|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
+[[ ${role_contract} == 't|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t|t' ]] || {
   printf 'unexpected database role contract: %s\n' "${role_contract}" >&2
   exit 1
 }
@@ -280,7 +295,7 @@ mv -- "${legacy_backup}.partial" "${legacy_backup}"
 
 # Recreate the exact former filename-only ledger shape, then prove the only
 # executable offline ordering: legacy owner plan/apply, role adoption, and
-# finally migration 023 under the new non-superuser migrator.
+# finally migrations 023 and 024 under the new non-superuser migrator.
 docker exec -i -e "PGPASSWORD=${legacy_password}" "${legacy_container_name}" \
   psql -U climbing -d climbing_guide_ingest --set=ON_ERROR_STOP=1 >/dev/null <<'SQL'
 BEGIN;
@@ -355,12 +370,27 @@ SELECT
   (SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
                AND NOT rolreplication AND NOT rolbypassrls
      FROM pg_roles WHERE rolname = 'climbing_migrator'),
-  (SELECT count(*) = 23 FROM schema_migrations),
+  (SELECT pg_get_userbyid(extowner) = 'climbing'
+     FROM pg_extension WHERE extname = 'postgis'),
+  (SELECT count(*) = 1 AND bool_and(t.tgenabled = 'O')
+     FROM pg_trigger t
+     JOIN pg_proc p ON p.oid = t.tgfoid
+     JOIN pg_namespace n ON n.oid = p.pronamespace
+     JOIN pg_language l ON l.oid = p.prolang
+    WHERE t.tgrelid = 'public.catalog_proposal_snapshots'::regclass
+      AND t.tgname = 'catalog_proposal_snapshots_require_final_reviewer_submitter'
+      AND t.tgtype = 7
+      AND NOT t.tgisinternal
+      AND p.proname = 'require_final_reviewer_catalog_submitter'
+      AND n.nspname = 'public'
+      AND l.lanname = 'plpgsql'
+      AND NOT p.prosecdef),
+  (SELECT count(*) = 24 FROM schema_migrations),
   NOT has_table_privilege('climbing_runtime', 'public.schema_migrations', 'SELECT'),
   has_table_privilege('climbing_runtime', 'public.runtime_settings', 'SELECT,INSERT,UPDATE,DELETE');
 SQL
 )
-[[ ${adopted_contract} == 'climbing|pg_database_owner|t|t|t|t|t' ]] || {
+[[ ${adopted_contract} == 'climbing|pg_database_owner|t|t|t|t|t|t|t' ]] || {
   printf 'unexpected existing-volume role adoption contract: %s\n' "${adopted_contract}" >&2
   exit 1
 }

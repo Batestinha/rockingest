@@ -23,7 +23,7 @@ const CatalogReferenceSchema = z.object({
   catalogEntityId: UuidSchema
 }).strict();
 
-const PlaceChangeSchema = z.object({
+export const PlaceChangeSchema = z.object({
   entityKind: z.literal("PLACE"),
   localRef: StableIdentifierSchema,
   targetCatalogEntityId: UuidSchema.optional(),
@@ -49,7 +49,7 @@ const PlaceChangeSchema = z.object({
   }
 });
 
-const ProblemChangeSchema = z.object({
+export const ProblemChangeSchema = z.object({
   entityKind: z.literal("PROBLEM"),
   localRef: StableIdentifierSchema,
   targetCatalogEntityId: UuidSchema.optional(),

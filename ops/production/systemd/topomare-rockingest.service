@@ -1,0 +1,14 @@
+[Unit]
+Description=Topomare Rockingest application stack
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/topomare/rockingest/current
+ExecStart=/usr/bin/docker compose --env-file /etc/topomare/rockingest.env --file ops/production/compose.yaml up -d --no-build --pull never
+ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockingest.env --file ops/production/compose.yaml stop
+RemainAfterExit=yes
+TimeoutStartSec=15min
+TimeoutStopSec=5min

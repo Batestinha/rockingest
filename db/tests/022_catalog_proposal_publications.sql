@@ -211,7 +211,7 @@ CREATE TEMP TABLE catalog_fixture_snapshot
 
 WITH canonical AS (
   SELECT
-    $envelope${"changes":[{"aliases":[],"entityKind":"PLACE","localRef":"candidate:10000000-0000-4000-8000-000000000003","name":"Fixture Area","placeKind":"AREA","visibility":"MEMBERS"}],"idempotencyKey":"climbing-ingest:final-stamp:10000000-0000-4000-8000-000000000006","provenance":[{"citation":"{\"candidateId\":\"10000000-0000-4000-8000-000000000003\",\"evidenceSha256\":\"2d4fee3edd9e68e5513a6d427b2b902f986a69485a7d3e2864b518c61b5a38b7\",\"finalStampProposalId\":\"10000000-0000-4000-8000-000000000006\",\"pageNumber\":1,\"sourceCapturedAt\":\"2026-08-14T10:11:12.123456Z\",\"sourceDocumentId\":\"10000000-0000-4000-8000-000000000001\",\"sourceKind\":\"web_snapshot\",\"sourcePageId\":\"10000000-0000-4000-8000-00000000000f\",\"webPageVersionId\":\"10000000-0000-4000-8000-00000000000c\",\"webSnapshotArchiveSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"webSnapshotId\":\"10000000-0000-4000-8000-00000000000d\",\"webSnapshotManifestSha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"webSnapshotPageId\":\"10000000-0000-4000-8000-00000000000e\"}","kind":"SOURCE_DOCUMENT","observedAt":"2026-08-14T10:11:12.123456Z","reference":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"schemaVersion":1,"sourceRecordId":"candidate:10000000-0000-4000-8000-000000000003","sourceSystem":"CLIMBING_INGEST","sourceVersion":"review:10000000-0000-4000-8000-000000000006:sha256:2d4fee3edd9e68e5513a6d427b2b902f986a69485a7d3e2864b518c61b5a38b7","submittedByUserId":"10000000-0000-4000-8000-000000000008"}$envelope$::text AS envelope_text,
+    $envelope${"changes":[{"aliases":[],"entityKind":"PLACE","localRef":"candidate:10000000-0000-4000-8000-000000000003","name":"Fixture Area","placeKind":"AREA","visibility":"MEMBERS"}],"idempotencyKey":"climbing-ingest:final-stamp:10000000-0000-4000-8000-000000000006","provenance":[{"citation":"{\"candidateId\":\"10000000-0000-4000-8000-000000000003\",\"evidenceSha256\":\"2d4fee3edd9e68e5513a6d427b2b902f986a69485a7d3e2864b518c61b5a38b7\",\"finalStampProposalId\":\"10000000-0000-4000-8000-000000000006\",\"pageNumber\":1,\"sourceCapturedAt\":\"2026-08-14T10:11:12.123456Z\",\"sourceDocumentId\":\"10000000-0000-4000-8000-000000000001\",\"sourceKind\":\"web_snapshot\",\"sourcePageId\":\"10000000-0000-4000-8000-00000000000f\",\"webPageVersionId\":\"10000000-0000-4000-8000-00000000000c\",\"webSnapshotArchiveSha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"webSnapshotId\":\"10000000-0000-4000-8000-00000000000d\",\"webSnapshotManifestSha256\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"webSnapshotPageId\":\"10000000-0000-4000-8000-00000000000e\"}","kind":"SOURCE_DOCUMENT","observedAt":"2026-08-14T10:11:12.123456Z","reference":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"schemaVersion":1,"sourceRecordId":"candidate:10000000-0000-4000-8000-000000000003","sourceSystem":"CLIMBING_INGEST","sourceVersion":"review:10000000-0000-4000-8000-000000000006:sha256:2d4fee3edd9e68e5513a6d427b2b902f986a69485a7d3e2864b518c61b5a38b7","submittedByUserId":"10000000-0000-4000-8000-000000000004"}$envelope$::text AS envelope_text,
     $evidence${"candidate":{"entityType":"area","id":"10000000-0000-4000-8000-000000000003","ingestionRunId":"10000000-0000-4000-8000-000000000002","normalizedPayload":{"extractionSource":"deterministic","parserVersion":"fixture-v1"},"rawPayload":{"entityType":"area","name":{"value":"Fixture Area"}},"reviewedPayload":{"entityType":"area","name":{"value":"Fixture Area"}},"sourceCitations":[]},"extractionArtifacts":[],"finalStamp":{"finalDecision":"approved","finalDecisionId":"10000000-0000-4000-8000-000000000005","finalReviewerId":"10000000-0000-4000-8000-000000000004","finalizedAt":"2026-08-14T10:20:00.000Z","notes":"Explicit final stamp fixture","proposalId":"10000000-0000-4000-8000-000000000006","proposedDecision":{"candidateId":"10000000-0000-4000-8000-000000000003","decision":"approved"},"safetyReport":{}},"schemaVersion":"climbing-ingest-catalog-snapshot-v1","selection":{"visibility":"MEMBERS"},"sourceDocument":{"capturedAt":"2026-08-14T10:11:12.123456Z","createdAt":"2026-08-14T10:11:13.654321Z","filename":"catalog-boundary-web-snapshot.tar.zst","id":"10000000-0000-4000-8000-000000000001","mediaType":"application/vnd.topomare.web-snapshot+tar+zstd","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sourceKind":"web_snapshot","sourceRights":"personal_use","storagePath":"/fixture/catalog-boundary-web-snapshot.tar.zst"},"sourcePage":{"artifact":{},"id":"10000000-0000-4000-8000-00000000000f","pageNumber":1,"textSha256":"d6ecd1459ff0bc25fee6b373dd84812f37ac4cc3cfa5ea3fb529adc463ad5096"},"webSnapshot":{"archiveSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","capturedAt":"2026-08-14T10:11:12.123456Z","id":"10000000-0000-4000-8000-00000000000d","manifestSha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","metadata":{"canonicalUrl":"https://example.test/serra-azul","schemaVersion":"climbing-web-snapshot-v1"},"status":"completed","webSourceCheckId":"10000000-0000-4000-8000-00000000000b","webSourceId":"10000000-0000-4000-8000-00000000000a"},"webSnapshotPage":{"capturedAt":"2026-08-14T10:11:12.123456Z","changeFingerprintSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","contentSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","id":"10000000-0000-4000-8000-00000000000e","pageKey":"https://example.test/serra-azul","semanticSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","sourceTitle":"Serra Azul","sourceUrl":"https://example.test/serra-azul","webPageVersionId":"10000000-0000-4000-8000-00000000000c"}}$evidence$::text AS evidence_text
 ), digests AS (
   SELECT
@@ -248,7 +248,7 @@ SELECT
   repeat('a', 64),
   '10000000-0000-4000-8000-00000000000e',
   '10000000-0000-4000-8000-00000000000c',
-  '10000000-0000-4000-8000-000000000008',
+  '10000000-0000-4000-8000-000000000004',
   'review:10000000-0000-4000-8000-000000000006:sha256:' || evidence_sha256,
   'climbing-ingest:final-stamp:10000000-0000-4000-8000-000000000006',
   envelope_text::jsonb,
@@ -285,6 +285,25 @@ $$;
 UPDATE source_documents
 SET metadata = '{}'::jsonb
 WHERE id = '10000000-0000-4000-8000-000000000001';
+
+DO $$
+DECLARE
+  fixture_row catalog_proposal_snapshots%ROWTYPE;
+BEGIN
+  SELECT * INTO STRICT fixture_row FROM catalog_fixture_snapshot;
+  fixture_row.id := '30000000-0000-4000-8000-000000000009';
+  fixture_row.submitted_by_topomare_user_id := '10000000-0000-4000-8000-000000000008';
+  BEGIN
+    INSERT INTO catalog_proposal_snapshots SELECT fixture_row.*;
+    RAISE EXCEPTION 'expected Final Stamp submitter rejection';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM = 'expected Final Stamp submitter rejection' THEN RAISE; END IF;
+    IF SQLERRM <> 'Catalog proposal submitter must be the Final Stamp reviewer' THEN
+      RAISE EXCEPTION 'unexpected Final Stamp submitter error: %', SQLERRM;
+    END IF;
+  END;
+END;
+$$;
 
 INSERT INTO catalog_proposal_snapshots
 SELECT * FROM catalog_fixture_snapshot;
@@ -433,11 +452,11 @@ INSERT INTO catalog_proposal_audit_events (
   snapshot_id, actor_topomare_user_id, action
 ) VALUES (
   '10000000-0000-4000-8000-000000000007',
-  '10000000-0000-4000-8000-000000000008',
+  '10000000-0000-4000-8000-000000000004',
   'catalog.snapshot.sealed'
 ), (
   '10000000-0000-4000-8000-000000000007',
-  '10000000-0000-4000-8000-000000000008',
+  '10000000-0000-4000-8000-000000000004',
   'catalog.proposal.submitted'
 );
 

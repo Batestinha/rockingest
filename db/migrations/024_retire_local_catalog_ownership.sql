@@ -8,6 +8,39 @@ DECLARE
   relation_name text;
   row_present boolean;
 BEGIN
+  -- Hold every legacy relation against concurrent reads/writes until this
+  -- migration commits. A preflight SELECT followed by DROP is otherwise racy:
+  -- a legacy writer can commit a new row while DROP waits for its row lock.
+  -- Lock in one fixed order so independently started migration sessions cannot
+  -- deadlock by acquiring the same set in a different sequence.
+  FOREACH relation_name IN ARRAY ARRAY[
+    'areas',
+    'crags',
+    'sectors',
+    'walls',
+    'routes',
+    'pitches',
+    'route_aliases',
+    'topo_images',
+    'route_topo_links',
+    'approaches',
+    'parking_locations',
+    'access_notes',
+    'hazard_notes',
+    'source_citations',
+    'review_decisions',
+    'codex_candidate_decision_proposals',
+    'catalog_proposal_snapshots'
+  ]
+  LOOP
+    IF to_regclass(format('public.%I', relation_name)) IS NOT NULL THEN
+      EXECUTE format(
+        'LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE',
+        relation_name
+      );
+    END IF;
+  END LOOP;
+
   FOREACH relation_name IN ARRAY ARRAY[
     'areas',
     'crags',
@@ -44,6 +77,18 @@ BEGIN
     RAISE EXCEPTION
       'Rockingest cutover refused: review_decisions retains legacy canonical pointers; export and reconcile them before retrying';
   END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM catalog_proposal_snapshots snapshot
+      JOIN codex_candidate_decision_proposals proposal
+        ON proposal.id = snapshot.final_stamp_proposal_id
+     WHERE proposal.final_reviewer_id IS NULL
+        OR proposal.final_reviewer_id IS DISTINCT FROM snapshot.submitted_by_topomare_user_id
+  ) THEN
+    RAISE EXCEPTION
+      'Rockingest cutover refused: a sealed Catalog snapshot was not submitted by its Final Stamp reviewer';
+  END IF;
 END;
 $$;
 
@@ -66,7 +111,33 @@ ALTER TABLE review_decisions
   DROP COLUMN IF EXISTS canonical_table,
   DROP COLUMN IF EXISTS canonical_id;
 
--- PostGIS was introduced solely for the retired local Catalog tables. Do not
--- use CASCADE: any unexpected dependency is ownership drift and must stop the
--- migration for explicit review.
-DROP EXTENSION IF EXISTS postgis;
+-- PostGIS is retained for historical-chain continuity. Production bootstrap
+-- creates extensions as the cluster bootstrap owner, while numbered migrations
+-- run as the deliberately non-superuser climbing_migrator. That role cannot and
+-- must not acquire cluster-owner authority merely to remove an extension. A
+-- future clean bootstrap can remove PostGIS in a separately reviewed epoch.
+
+CREATE OR REPLACE FUNCTION require_final_reviewer_catalog_submitter()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  final_reviewer uuid;
+BEGIN
+  SELECT proposal.final_reviewer_id
+    INTO STRICT final_reviewer
+    FROM codex_candidate_decision_proposals proposal
+   WHERE proposal.id = NEW.final_stamp_proposal_id
+   FOR SHARE;
+
+  IF final_reviewer IS NULL
+     OR final_reviewer IS DISTINCT FROM NEW.submitted_by_topomare_user_id THEN
+    RAISE EXCEPTION 'Catalog proposal submitter must be the Final Stamp reviewer';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER catalog_proposal_snapshots_require_final_reviewer_submitter
+BEFORE INSERT ON catalog_proposal_snapshots
+FOR EACH ROW EXECUTE FUNCTION require_final_reviewer_catalog_submitter();

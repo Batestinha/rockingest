@@ -1,6 +1,6 @@
 # Historical migrations create then retire PostGIS-owned local Catalog tables.
-# The extension-capable base remains required until the migration chain is
-# replaced by a separately reviewed clean bootstrap.
+# The extension-capable base is the permanent compatibility input for the
+# append-only migration ledger; runtime roles cannot mutate extension objects.
 FROM postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
 
 COPY ops/database/postgres-init.sh /docker-entrypoint-initdb.d/010-rockingest-roles.sh
