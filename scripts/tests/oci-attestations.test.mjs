@@ -17,6 +17,15 @@ function statement(predicateType, subjectDigest, predicate) {
   });
 }
 
+function subjectlessStatement(predicateType, predicate) {
+  return blob({
+    _type: "https://in-toto.io/Statement/v1",
+    subject: [],
+    predicateType,
+    predicate
+  });
+}
+
 test("finds real digest-addressed SPDX and SLSA attestations in an OCI graph", async () => {
   const subject = blob({ schemaVersion: 2, layers: [] });
   const sbomLayer = statement("https://spdx.dev/Document", subject.digest, {
@@ -66,6 +75,79 @@ test("finds real digest-addressed SPDX and SLSA attestations in an OCI graph", a
   assert.equal(result.sbom.digest, attestation.digest);
   assert.equal(result.sbom.subjectDigest, subject.digest);
   assert.equal(result.provenance.predicateType, "https://slsa.dev/provenance/v0.2");
+});
+
+test("accepts subjectless BuildKit statements bound by an OCI artifact subject", async () => {
+  const subject = blob({ schemaVersion: 2, layers: [] });
+  const sbomLayer = subjectlessStatement("https://spdx.dev/Document", {
+    SPDXID: "SPDXRef-DOCUMENT",
+    spdxVersion: "SPDX-2.3"
+  });
+  const provenanceLayer = subjectlessStatement("https://slsa.dev/provenance/v1", {
+    buildDefinition: { buildType: "https://mobyproject.org/buildkit@v1" },
+    runDetails: { builder: { id: "https://github.com/docker/buildx" } }
+  });
+  const attestation = blob({
+    schemaVersion: 2,
+    subject: { digest: subject.digest },
+    artifactType: "application/vnd.docker.attestation.manifest.v1+json",
+    layers: [
+      {
+        mediaType: "application/vnd.in-toto+json",
+        digest: sbomLayer.digest,
+        annotations: { "in-toto.io/predicate-type": "https://spdx.dev/Document" }
+      },
+      {
+        mediaType: "application/vnd.in-toto+json",
+        digest: provenanceLayer.digest,
+        annotations: { "in-toto.io/predicate-type": "https://slsa.dev/provenance/v1" }
+      }
+    ]
+  });
+  const index = Buffer.from(JSON.stringify({
+    schemaVersion: 2,
+    manifests: [{ digest: subject.digest }, { digest: attestation.digest }]
+  }));
+  const blobs = new Map([
+    [subject.digest, subject.bytes],
+    [attestation.digest, attestation.bytes],
+    [sbomLayer.digest, sbomLayer.bytes],
+    [provenanceLayer.digest, provenanceLayer.bytes]
+  ]);
+
+  const result = await findOciAttestations(
+    index,
+    async (digest) => blobs.get(digest),
+    subject.digest
+  );
+  assert.equal(result.sbom.subjectDigest, subject.digest);
+  assert.equal(result.provenance.subjectDigest, subject.digest);
+});
+
+test("rejects a subjectless statement without an explicit manifest binding", async () => {
+  const root = blob({ schemaVersion: 2, layers: [] });
+  const sbomLayer = subjectlessStatement("https://spdx.dev/Document", {
+    SPDXID: "SPDXRef-DOCUMENT"
+  });
+  const attestation = blob({
+    schemaVersion: 2,
+    artifactType: "application/vnd.docker.attestation.manifest.v1+json",
+    layers: [{ mediaType: "application/vnd.in-toto+json", digest: sbomLayer.digest }]
+  });
+  const index = Buffer.from(JSON.stringify({
+    schemaVersion: 2,
+    manifests: [{ digest: root.digest }, { digest: attestation.digest }]
+  }));
+  const blobs = new Map([
+    [root.digest, root.bytes],
+    [attestation.digest, attestation.bytes],
+    [sbomLayer.digest, sbomLayer.bytes]
+  ]);
+
+  await assert.rejects(
+    findOciAttestations(index, async (digest) => blobs.get(digest), root.digest),
+    /has no digest-bound subject/u
+  );
 });
 
 test("rejects incomplete or digest-tampered attestation graphs", async () => {

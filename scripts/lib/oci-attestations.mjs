@@ -24,21 +24,26 @@ function descriptors(value) {
   return Array.isArray(value) ? value.filter((item) => item && typeof item === "object") : [];
 }
 
-function validStatement(statement, predicateType, subjectDigest) {
+function validStatement(statement, predicateType, subjectDigest, allowManifestSubjectBinding) {
   const predicate = statement.predicate;
   const expectedSubject = subjectDigest.slice("sha256:".length);
+  const statementSubjects = descriptors(statement.subject);
   return inTotoStatementPattern.test(statement._type ?? "")
     && statement.predicateType === predicateType
     && predicate !== null
     && typeof predicate === "object"
     && !Array.isArray(predicate)
     && Object.keys(predicate).length > 0
-    && descriptors(statement.subject).some((subject) => (
-      subject.digest !== null
-      && typeof subject.digest === "object"
-      && !Array.isArray(subject.digest)
-      && subject.digest.sha256 === expectedSubject
-    ));
+    && Array.isArray(statement.subject)
+    && (
+      statementSubjects.some((subject) => (
+        subject.digest !== null
+        && typeof subject.digest === "object"
+        && !Array.isArray(subject.digest)
+        && subject.digest.sha256 === expectedSubject
+      ))
+      || (allowManifestSubjectBinding && statement.subject.length === 0)
+    );
 }
 
 export async function findOciAttestations(indexBytes, readBlob, expectedRootDigest) {
@@ -90,7 +95,13 @@ export async function findOciAttestations(indexBytes, readBlob, expectedRootDige
           : null;
       if (!kind) continue;
       if (!digestPattern.test(subjectDigest ?? "")) throw new Error("OCI attestation has no digest-bound subject");
-      if (!validStatement(statement, predicateType, subjectDigest)) {
+      const allowManifestSubjectBinding = documentSubject !== null || annotationSubject !== null;
+      if (!validStatement(
+        statement,
+        predicateType,
+        subjectDigest,
+        allowManifestSubjectBinding
+      )) {
         throw new Error(`OCI ${kind} attestation statement is incomplete or subject-mismatched`);
       }
       if (found.has(kind)) throw new Error(`OCI layout contains duplicate ${kind} attestations`);
