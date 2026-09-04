@@ -1,61 +1,171 @@
 # Ownership and host-run inventory
 
-Recorded 2026-08-20. This is an inventory, not authorization to move, delete,
-adopt, or clean any listed host resource.
+Recorded 2026-09-03. This inventory describes authority; it does not authorize
+moving, deleting, adopting, or cleaning any pre-existing host resource.
 
-## Standalone repository paths
+## Rockingest repository ownership
 
-- `/home/sidecar/rockingest/apps/api` — Rockingest API and proposal logic.
-- `/home/sidecar/rockingest/apps/web` — browser workbench.
-- `/home/sidecar/rockingest/apps/development-mobile` — development-only client.
-- `/home/sidecar/rockingest/packages/core` — candidate/extraction contracts.
-- `/home/sidecar/rockingest/workers/ingestion` — parser, review, campaign, and
-  auto-patch implementation.
-- `/home/sidecar/rockingest/workers/web_capture` — immutable web capture.
-- `/home/sidecar/rockingest/workers/auto_patch` — automation image definition.
-- `/home/sidecar/rockingest/db` — Rockingest database migrations only.
-- `/home/sidecar/rockingest/ops` — repository-owned image/runtime definitions.
-- `/home/sidecar/rockingest/storage` — development placeholders/evals only in
-  this clone; it is not the authoritative live evidence directory.
+- `apps/api` — browser API, Final Stamp/sealing, strict proposal producer,
+  administration, credential envelopes, metered proxy, and monitoring.
+- `apps/web` — Ant Design/Lucide review and administration workbench.
+- `apps/development-mobile` — development-only client; never a production
+  input.
+- `packages/core` — candidate/extraction contracts, never RockDB canonical
+  tables.
+- `workers/ingestion` — deterministic parsing, Codex review controller,
+  campaigns, and patch orchestration.
+- `workers/web_capture` — bounded immutable website capture.
+- `workers/auto_patch` — isolated release-bound automation image.
+- `db/migrations` — append-only Rockingest workflow/control-plane migrations.
+- `ops/production` — the sole production Compose file, validator, host
+  launchers, systemd definitions, and release price catalog.
+- `ops/backup` — container-only recovery-set capture and isolated verification.
+- `ops/integration` — declarative changes that Platform owners must review and
+  install; Rockingest does not apply them to Platform.
+- `storage` — development fixtures/placeholders in this clone, not live
+  evidence.
 
-## Read-only provenance inputs
+## Explicitly protected provenance
 
-- `/home/sidecar/climbing-guide-ingest` — authoritative newer dirty worktree;
-  includes `/storage` and must not be overwritten or cleaned.
-- `/home/sidecar/climbing-guide-ingest-release-20260818` — extraction baseline.
+Every path matching `/home/sidecar/climbing-guide-ingest*`, including the known
+checkouts below and any live storage beneath them, is read-only provenance and
+outside Rockingest ownership:
+
+- `/home/sidecar/climbing-guide-ingest`
+- `/home/sidecar/climbing-guide-ingest-release-20260818`
 - `/home/sidecar/climbing-guide-ingest-browser-ui-20260818`
 - `/home/sidecar/climbing-guide-ingest-catalog-bridge-20260817`
 - `/home/sidecar/climbing-guide-ingest-integration-20260818`
 - `/home/sidecar/climbing-guide-ingest-migration-ledger-20260818`
 
-Rockingest does not own any of those paths or their remotes/data.
+No fresh deployment step inspects, migrates, mounts, alters, or cleans those
+paths, repositories, volumes, credentials, or remotes.
 
-## Discovered legacy host/runtime paths
+## External authority
 
-- `/run/topomare/climbing-ingest/codex-controller` — former auth directory.
-- `/home/sidecar/climbing-guide-ingest` — former deploy checkout/current dirty authority.
-- `climbing-auto-patch-deployer.service` and `.timer` — former host deployer units.
-- `climbing-guide-ingest_db-data` — historical development DB volume.
-- `climbing-guide-ingest_auto-patch-work` — historical automation volume.
-- `topomare-browser-control` — historical shared browser-control network.
-- loopback ports 4100 and 5174 — development API/web defaults.
+Platform owns:
 
-Host deployer definitions were intentionally excluded from active Rockingest
-operations. Production scheduling may invoke only a reviewed container
-launcher; it may not execute Python/Node/domain shell logic on the host.
-Retiring installed units, volumes, checkouts, credentials, or live data is an
-owner-run cutover task and was not performed here.
+- IAM, session cookies, users, applications, roles, and grants;
+- the `climbing_ingest.submit` and `climbing_ingest.configure` projections;
+- the canonical external origin and commissioning/general route gates;
+- external monitoring/alert delivery, storage-readiness coordination, and
+  restricted-egress enforcement.
 
-## Production resources to provision
+RockDB owns:
 
-- Rockingest database and immutable-evidence volumes (evidence UID/GID 10001).
-- Private app/database, loopback edge publication, exact shared provider, and restricted capture-egress networks.
-- Six distinct protected secret files in `ops/production/.env.example`; the
-  automation credential is never mounted into core services.
+- all canonical Catalog tables and publication state;
+- Catalog search/tree APIs and strict V1 proposal authorization/disposition.
 
-Optional automation adds a release-specific Git metadata volume, a work volume,
-a model-egress network, and one controller credential declared by the same
-reviewed production environment.
+Rockingest owns neither provider's database, volume, source tree, secrets, or
+container lifecycle. The shared `topomare-providers-v1` network is retained as
+a coordinated provider boundary, not adopted by Rockingest.
 
-RockDB and Platform databases, source trees, secrets, and storage volumes are
-explicitly outside Rockingest ownership.
+The S3-compatible service owns object durability and access control. Rockingest
+owns only its scoped Restic repository namespace, encryption password, recovery
+receipts, and prune policy. GitHub owns Actions/GHCR infrastructure;
+Rockingest owns its seven package namespaces, workflow policies, signed
+inventories, and retention inputs.
+
+## Fresh production host resources
+
+Rockingest may provision only the following fresh resources.
+
+### Root-owned configuration and release state
+
+- `/etc/topomare/rockingest/static.env`
+- `/etc/topomare/rockingest/environments/<40-char-commit>.env`
+- `/etc/topomare/rockingest/production.env`, `previous.env`, and
+  `commissioning.env` symlinks
+- `/etc/topomare/rockingest/secrets/*`
+- `/etc/topomare/rockingest/platform-contract.commit`
+- `/etc/topomare/rockingest/rockdb-contract.commit`
+- `/etc/topomare/rockingest/incident-holds/<40-char-commit>`
+- `/opt/topomare/rockingest/releases/<40-char-commit>`
+- `/opt/topomare/rockingest/current`, `previous`, and `commissioning` symlinks
+- `/opt/topomare/rockingest/commissioning-pending` and
+  `previous-retired-at` state markers
+- `/opt/topomare/rockingest/incoming/validation.*` bounded transient trees
+- `/run/topomare/rockingest-ingress-disabled` transient first-deploy marker
+
+Signed releases contain only the minimal Compose/catalog/parser/runtime-image
+metadata and publication evidence. They never contain application secrets or
+the plaintext provider key.
+
+### Reviewed host executables and units
+
+- `/usr/local/bin/cosign` — independently verified signature verifier
+- `/usr/local/libexec/topomare-rockingest-restricted-deploy`
+- `/usr/local/libexec/topomare-rockingest-deploy-release`
+- `/usr/local/libexec/topomare-rockingest-container-launcher`
+- `/usr/local/libexec/topomare-rockingest-provision-storage`
+- `/usr/local/libexec/topomare-rockingest-cleanup`
+- `topomare-rockingest.service`
+- `topomare-rockingest-backup.service` and `.timer`
+- `topomare-rockingest-restore-rehearsal.service` and `.timer`
+
+The host unit runs Docker Compose only. Backup/restore timers call only the
+reviewed container launcher. No host Node, Python, parser, application, Codex,
+or arbitrary deployment shell job is allowed.
+
+### Docker volumes
+
+- `rockingest-database-volume-v1` — fresh PostgreSQL state on the NVMe-backed
+  Docker root
+- `rockingest-immutable-evidence-v1` — bind-backed to encrypted HDD path
+  `/srv/topomare-data/apps/rockingest/evidence`, UID/GID 10001
+- `rockingest-backup-scratch-v1` — bind-backed to encrypted HDD path
+  `/srv/topomare-data/apps/rockingest/restore-scratch`, root-controlled with
+  only traverse access for the pinned database-image PostgreSQL UID
+- `rockingest-automation-git-<40-char-commit>` — deployer-created and labelled
+  Git metadata for exactly one verified release
+- `rockingest-automation-work-v1` — generated worktrees and automation state
+
+No RockDB or Platform storage is mounted. Evidence originals, rendered files,
+and web snapshots are immutable. A database recovery epoch and its evidence
+manifest are one indivisible recovery set.
+
+### Docker networks
+
+- `rockingest-app-v1` — internal
+- `rockingest-database-network-v1` — internal
+- `rockingest-model-client-v1` — internal
+- `rockingest-edge-v1` — gateway publication to loopback only
+- `rockingest-capture-egress-v1` — Platform-filtered, web capture only
+- `rockingest-model-egress-v1` — Platform-filtered, model proxy only
+- `rockingest-github-egress-v1` — Platform-filtered, auto-patch only
+- `rockingest-backup-egress-v1` — Platform-filtered, backup only
+- `topomare-providers-v1` — pre-existing coordinated Platform/RockDB network,
+  joined only by the API
+
+The externally managed egress networks must carry the exact reviewed policy
+labels before Rockingest starts. A Docker network by itself is not an egress
+filter.
+
+### Images and ports
+
+Seven GHCR packages are Rockingest-scoped: `rockingest-database`,
+`rockingest-api`, `rockingest-web`, `rockingest-gateway`,
+`rockingest-ingestion`, `rockingest-web-capture`, and
+`rockingest-automation`. Production refers to immutable digests only. The API
+image supplies migration, ACL, and proxy processes; the database image supplies
+backup/rehearsal without creating additional image identities.
+
+Only two host ports are owned:
+
+- `127.0.0.1:3350` — application gateway for Platform routing
+- `127.0.0.1:3351` — private liveness/readiness/Prometheus target
+
+Historical development loopback ports 4100/5174 are not production inputs.
+
+## Known legacy resources outside fresh deployment
+
+- `/run/topomare/climbing-ingest/codex-controller`
+- `climbing-auto-patch-deployer.service` and `.timer`
+- `climbing-guide-ingest_db-data`
+- `climbing-guide-ingest_auto-patch-work`
+- `topomare-browser-control`
+- any checkout/source-mount based deployment
+
+Retirement of these resources is a separate owner-controlled task. Rockingest
+deployment and cleanup scripts intentionally do not disable, delete, move,
+prune, or adopt them.

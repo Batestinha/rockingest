@@ -1,8 +1,18 @@
 import multipart from "@fastify/multipart";
-import Fastify from "fastify";
+import Fastify, { LogController } from "fastify";
+import { createPublicKey } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
 import { ROCKINGEST_CANONICAL_ORIGIN, config } from "./config.js";
 import { closeDb, pool } from "./db.js";
+import { ModelBudgetStore } from "./modelBudgetStore.js";
+import { registerInternalMutationAuthorization } from "./internalAuthorization.js";
+import {
+  ModelCredentialService,
+  ModelProxyValidationClient
+} from "./modelCredentialService.js";
+import { readRuntimeToken } from "./modelProxyConfig.js";
+import { buildMonitoringApp } from "./monitoring.js";
 import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
 import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.js";
@@ -10,6 +20,7 @@ import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
 import { registerLlmUsageRoutes } from "./routes/llmUsage.js";
+import { registerModelAdministrationRoutes } from "./routes/modelAdministration.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
@@ -19,7 +30,10 @@ import { registerWebSourceRoutes } from "./routes/webSources.js";
 import { TopomareBrowserUpstream } from "./topomareBrowser.js";
 
 const app = Fastify({
-  logger: true
+  logger: true,
+  // Provider credentials are accepted only by one narrow administration
+  // route. Fastify request bodies must never be emitted by access logging.
+  logController: new LogController({ disableRequestLogging: true })
 });
 
 await app.register(multipart, {
@@ -46,6 +60,28 @@ const catalogPublicationService = new CatalogPublicationService(
   pool,
   new CatalogProposalApiClient(platformBrowser, rockdbBrowser)
 );
+const internalMutationToken = config.INTERNAL_MUTATION_TOKEN_FILE
+  ? await readRuntimeToken(config.INTERNAL_MUTATION_TOKEN_FILE)
+  : undefined;
+await registerInternalMutationAuthorization(app, internalMutationToken);
+let modelCredentialService: ModelCredentialService | undefined;
+if (config.MODEL_CREDENTIAL_PUBLIC_KEY_FILE && config.MODEL_PROXY_CONTROL_TOKEN_FILE) {
+  const [modelCredentialPublicKeyBytes, modelProxyControlToken] = await Promise.all([
+    readFile(config.MODEL_CREDENTIAL_PUBLIC_KEY_FILE),
+    readRuntimeToken(config.MODEL_PROXY_CONTROL_TOKEN_FILE)
+  ]);
+  const modelCredentialPublicKey = createPublicKey(modelCredentialPublicKeyBytes);
+  modelCredentialPublicKeyBytes.fill(0);
+  if (modelCredentialPublicKey.asymmetricKeyType !== "x25519") {
+    throw new Error("The model credential public key is not X25519.");
+  }
+  modelCredentialService = new ModelCredentialService(
+    pool,
+    modelCredentialPublicKey,
+    new ModelProxyValidationClient(config.MODEL_PROXY_INTERNAL_ORIGIN, modelProxyControlToken)
+  );
+}
+const modelBudgetStore = new ModelBudgetStore(pool);
 
 await registerTopomareBrowserRoutes(
   app,
@@ -61,14 +97,26 @@ await registerCatalogPublicationRoutes(
   platformBrowser
 );
 await registerCodexDecisionRoutes(app);
-await registerExtractionRoutes(app);
+await registerExtractionRoutes(app, internalMutationToken);
 await registerRuntimeReviewRoutes(app);
 await registerParserGapRoutes(app);
 await registerAutoPatchRoutes(app);
-await registerRuntimeSettingsRoutes(app);
+await registerRuntimeSettingsRoutes(app, internalMutationToken);
 await registerLlmUsageRoutes(app);
 await registerTrainingCampaignRoutes(app);
 await registerWebSourceRoutes(app);
+if (modelCredentialService) {
+  await registerModelAdministrationRoutes(app, {
+    platform: platformBrowser,
+    credentials: modelCredentialService,
+    budget: modelBudgetStore
+  });
+}
+const monitoringApp = buildMonitoringApp({
+  database: pool,
+  storageDir: config.STORAGE_DIR,
+  modelProxyOrigin: config.MODEL_PROXY_INTERNAL_ORIGIN
+});
 
 function envBoolean(value: string | undefined): boolean {
   return ["1", "true", "yes", "on"].includes(String(value ?? "").toLowerCase());
@@ -122,6 +170,7 @@ app.addHook("onClose", async () => {
 });
 
 const shutdown = async () => {
+  await monitoringApp.close();
   await app.close();
   await closeDb();
 };
@@ -133,6 +182,7 @@ process.on("SIGTERM", () => {
   shutdown().finally(() => process.exit(0));
 });
 
+await monitoringApp.listen({ host: config.MONITORING_HOST, port: config.MONITORING_PORT });
 await app.listen({
   host: config.API_HOST,
   port: config.API_PORT

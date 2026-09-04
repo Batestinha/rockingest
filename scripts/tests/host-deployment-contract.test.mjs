@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
+  provisionStorage, releaseWorkflow] = await Promise.all([
+  readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
+  readFile(new URL("../../.github/workflows/complete-production-commissioning.yml", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/integration/platform-route-gate.rockingest.json", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/production/provision-storage.sh", import.meta.url), "utf8"),
+  readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8")
+]);
+
+test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
+  const backup = deploy.indexOf("topomare-rockingest-container-launcher backup");
+  const priorStop = deploy.indexOf('--profile codex-review --profile auto-patch stop', backup);
+  const roleBootstrap = deploy.indexOf("010-rockingest-roles.sh");
+  const migration = deploy.indexOf("--profile migration run --rm migration");
+  const runtimeAccess = deploy.indexOf("--profile runtime-access run --rm runtime-access");
+  const compatibility = deploy.indexOf("compatibility_container=$(", runtimeAccess);
+  assert.ok(backup > 0 && backup < priorStop && priorStop < roleBootstrap);
+  assert.ok(roleBootstrap < migration);
+  assert.ok(migration < runtimeAccess && runtimeAccess < compatibility);
+  assert.match(deploy, /topomare-rockingest-container-launcher backup/u);
+  assert.equal(deploy.match(/--profile runtime-access run --rm runtime-access/gu)?.length, 1);
+  assert.match(deploy, /fetch\('http:\/\/127\.0\.0\.1:4100\/api\/runtime-settings'\)/u);
+  assert.match(deploy, /Array\.isArray\(b\.settings\)/u);
+  assert.match(deploy, /TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true/u);
+  assert.match(deploy, /ROCKINGEST_AUTOMATION_GIT_VOLUME=rockingest-automation-git-%s/u);
+  assert.match(deploy, /ROCKINGEST_RELEASE_COMMIT=%s/u);
+  assert.match(deploy, /ROCKINGEST_RELEASE_TREE=%s/u);
+  assert.match(deploy, /release environment does not bind the signed source identity/u);
+  assert.match(deploy, /topomare\.release=\$commit/u);
+  assert.match(deploy, /release environment does not bind automation Git metadata to its commit/u);
+  assert.match(deploy, /release resource identity drifted/u);
+  assert.match(deploy, /Rockingest bind-backed volume is missing or drifted/u);
+  assert.match(deploy, /Rockingest private network is absent or drifted/u);
+  assert.match(deploy, /runtime_image_lines/u);
+  assert.match(deploy, /current release and environment links must exist as one pair/u);
+  assert.match(deploy, /prior_environment == "\$environment_root\/\$prior_commit\.env"/u);
+  assert.match(deploy, /sha256sum --check --strict SHA256SUMS/u);
+  assert.match(deploy, /retained release shape differs from the reverified signed bundle/u);
+  assert.match(deploy, /retained release bytes differ from the reverified signed bundle/u);
+  assert.match(deploy, /retained release environment differs from its immutable inputs/u);
+  assert.match(deploy, /release environment image differs from the signed inventory/u);
+  assert.match(deploy, /catalog_version.*\.priceCatalog\.version/su);
+  assert.match(deploy, /signed model price catalog is not currently effective/u);
+  assert.match(deploy, /chown 0:10001 -- "\$release_catalog_path"/u);
+  assert.match(deploy, /chmod 0440 -- "\$release_catalog_path"/u);
+  assert.match(deploy, /stat -c %g -- "\$catalog_file"\) == 10001/u);
+  assert.match(deploy, /stat -c %a -- "\$catalog_file"\) == 440/u);
+  for (const role of ["database", "api", "web", "gateway", "ingestion", "web-capture", "automation"]) {
+    assert.match(deploy, new RegExp(`ghcr\\.io/batestinha/rockingest-${role}`, "u"));
+  }
+});
+
+test("deployment proves the live browser and provider boundary before automation", () => {
+  const probeStart = deploy.indexOf("gateway_status() {");
+  const automationStart = deploy.indexOf(
+    '"${compose[@]}" --profile codex-review --profile auto-patch up -d --no-build --pull never',
+    probeStart
+  );
+  assert.ok(probeStart > 0 && automationStart > probeStart);
+  assert.match(deploy, /climbing-ingest\.topomare\.de[\s\S]*climbing-guide-ingest\.topomare\.de/u);
+  assert.match(deploy, /rockingest\.tailnet[\s\S]*127\.0\.0\.1:3350/u);
+  assert.match(deploy, /require_gateway_status 421 \/ --header/u);
+  assert.match(deploy, /require_gateway_status 400 \/api\/v1\/auth\/session/u);
+  assert.match(deploy, /Authorization: Bearer forbidden-browser-probe/u);
+  assert.match(deploy,
+    /require_gateway_status 403 \/api\/admin\/model-credentials\/openai\/revoke/u);
+  assert.match(deploy,
+    /require_gateway_status 401 \/api\/v1\/integrations\/climbing-ingest\/configuration-authorization/u);
+  assert.match(deploy, /require_gateway_status 200 \/api\/v1\/catalog\/tree/u);
+  assert.match(deploy, /require_gateway_status 404 \/api\/not-part-of-browser-boundary/u);
+});
+
+test("failed and first deployments fail closed without reversing migrations", () => {
+  assert.match(deploy, /ln -sfn -- "\$prior_release" "\$current_link"/u);
+  assert.match(deploy, /ln -sfn -- "\$prior_environment" "\$current_environment_link"/u);
+  assert.match(deploy, /deployment failed; applied migrations were not reversed/u);
+  assert.match(deploy, /touch \/run\/topomare\/rockingest-ingress-disabled/u);
+  assert.match(deploy, /prior_gateway_ready=true/u);
+  assert.match(deploy, /--header 'Host: rockingest\.topomare\.de'/u);
+  assert.match(deploy, /rm -f -- \/run\/topomare\/rockingest-ingress-disabled/u);
+  assert.match(deploy, /commissioning-pending/u);
+  assert.match(deploy, /exit 78/u);
+  assert.match(deploy, /for _gate_iteration in \$\(seq 1 60\)/u);
+  assert.match(deploy, /sleep 10/u);
+  assert.match(deploy, /INSERT INTO deployment_receipts/u);
+  assert.match(deploy, /deploymentRequestRecoveredByReceipt/u);
+  assert.match(deploy, /deployment_status = 'not_requested' AND commit_sha = :'commit'/u);
+});
+
+test("ingress activation follows one atomic deployment receipt and parser promotion", () => {
+  const previous = deploy.lastIndexOf('ln -sfn -- "$prior_release" "$previous_link"');
+  const current = deploy.lastIndexOf('ln -sfn -- "$release_path" "$current_link"');
+  const ingress = deploy.lastIndexOf("rm -f -- /run/topomare/rockingest-ingress-disabled");
+  const transaction = deploy.lastIndexOf("BEGIN;");
+  const receipt = deploy.lastIndexOf("INSERT INTO deployment_receipts");
+  const promotion = deploy.lastIndexOf("UPDATE auto_patch_runs");
+  const commit = deploy.lastIndexOf("COMMIT;");
+  const disableRollback = deploy.indexOf("trap - ERR", commit);
+
+  assert.ok(previous > 0 && previous < current && current < transaction);
+  assert.ok(transaction < receipt && receipt < promotion && promotion < commit);
+  assert.ok(commit < disableRollback && disableRollback < ingress);
+  assert.match(deploy, /WITH inserted_receipt AS \(/u);
+  assert.match(deploy, /deployment_receipt_id = \(SELECT id FROM inserted_receipt\)/u);
+  assert.match(deploy, /prior_previous_release/u);
+  assert.match(deploy, /prior_previous_retirement_present/u);
+  assert.match(deploy, /commissioning_was_pending/u);
+});
+
+test("same-commit redelivery preserves previous host and registry rollback identities", () => {
+  assert.match(deploy,
+    /if \[\[ -n \$prior_release && \$prior_release != "\$release_path" \]\]; then/u);
+  assert.match(releaseWorkflow, /current=\$\(gh variable get ROCKINGEST_ACTIVE_IMAGE_DIGESTS/u);
+  assert.match(releaseWorkflow, /select\(type == "array" and all\(\.\[\]; test/u);
+  assert.match(commissioningWorkflow,
+    /select\(type == "array" and length == 7 and all\(\.\[\]; test/u);
+  assert.match(releaseWorkflow, /if \[\[ "\$current" != "\$active" \]\]; then/u);
+  const comparison = releaseWorkflow.indexOf('if [[ "$current" != "$active" ]]');
+  const previousWrite = releaseWorkflow.indexOf("ROCKINGEST_PREVIOUS_IMAGE_DIGESTS", comparison);
+  const activeWrite = releaseWorkflow.indexOf("ROCKINGEST_ACTIVE_IMAGE_DIGESTS", previousWrite);
+  const comparisonEnd = releaseWorkflow.indexOf("          fi", activeWrite);
+  assert.ok(comparison > 0 && comparison < previousWrite
+    && previousWrite < activeWrite && activeWrite < comparisonEnd);
+});
+
+test("delivery and scheduled operations expose no arbitrary host command", () => {
+  assert.match(restrictedLauncher, /SSH_ORIGINAL_COMMAND:-.*rockingest-deploy/u);
+  assert.match(restrictedLauncher, /only the fixed rockingest-deploy operation is accepted/u);
+  assert.match(restrictedLauncher, /dd .*count=17 iflag=fullblock/u);
+  assert.match(restrictedLauncher, /max_envelope_expanded_bytes=20971520/u);
+  assert.match(restrictedLauncher, /max_release_archive_bytes=41943040/u);
+  assert.match(restrictedLauncher, /envelope_entry_types/u);
+  assert.match(restrictedLauncher, /release archive contains a link or special member/u);
+  assert.match(restrictedLauncher, /release archive contains a duplicate path/u);
+  assert.match(restrictedLauncher, /release archive has an invalid member count/u);
+  assert.match(restrictedLauncher, /expected_release_files=\(/u);
+  assert.match(restrictedLauncher, /release files differ from the fixed minimal deployment contract/u);
+  for (const path of [
+    "inventory.json",
+    "ops/production/compose.yaml",
+    "ops/production/model-price-catalog.v1.json",
+    "publication/automation.publication.json",
+    "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
+  ]) {
+    assert.match(restrictedLauncher, new RegExp(path.replaceAll("/", "\\/"), "u"));
+  }
+  assert.match(restrictedLauncher, /\.source == \$inventory\.source/u);
+  assert.match(restrictedLauncher, /readonly cosign=\/usr\/local\/bin\/cosign/u);
+  assert.match(restrictedLauncher, /reviewed cosign binary is unavailable/u);
+  assert.equal(restrictedLauncher.match(/"\$cosign" verify-blob/gu)?.length, 2);
+  assert.doesNotMatch(restrictedLauncher, /(?:^|\n)cosign verify-blob/u);
+  assert.match(containerLauncher, /backup\) mode=backup/u);
+  assert.match(containerLauncher, /restore-rehearsal\) mode=restore-rehearsal/u);
+  assert.match(containerLauncher, /restic-init\) mode=init/u);
+  assert.match(containerLauncher, /arbitrary launcher arguments are forbidden/u);
+});
+
+test("pre-provisioned networks and volumes are rejected when ownership or isolation drifts", () => {
+  assert.match(provisionStorage, /setfacl --modify user:0:r-x,default:user:0:r-x/u);
+  assert.match(provisionStorage, /default:user:0:r-x/u);
+  assert.match(provisionStorage, /user:\$\{restore_postgres_uid\}:--x/u);
+  assert.match(provisionStorage, /setfacl --remove-all --remove-default/u);
+  assert.match(provisionStorage, /expected_evidence_acl=/u);
+  assert.match(provisionStorage, /printf -v expected_restore_acl/u);
+  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 710/su);
+  assert.match(deploy, /mountpoint -q -- \/srv\/topomare-data/u);
+  assert.match(deploy, /Rockingest evidence or restore-scratch host boundary drifted/u);
+  assert.match(deploy, /expected_evidence_acl=/u);
+  assert.match(deploy, /printf -v expected_restore_acl/u);
+  assert.match(deploy, /restore_postgres_uid=999/u);
+  assert.match(deploy, /stat -c %a.*restore_host_path.*== 710/su);
+  assert.match(provisionStorage, /topomare\.owner.*rockingest/su);
+  assert.match(provisionStorage, /existing named volume is not an owned local Rockingest volume/u);
+  assert.match(provisionStorage, /existing network does not match the reviewed Rockingest boundary/u);
+  assert.match(provisionStorage, /\.Internal.*== "\$internal"/su);
+  assert.match(provisionStorage, /\.Attachable.*== false/su);
+});
+
+test("host deployment validates local secrets without accepting CI secret values", () => {
+  assert.match(deploy, /secret_path_keys=\(/u);
+  assert.match(deploy, /service_readable_secret_keys=\(/u);
+  assert.match(deploy, /Rockingest secret directory must be root:root mode 0700/u);
+  assert.match(deploy, /stat -c %u.*== 0/su);
+  assert.match(deploy, /stat -c %g.*expected_secret_gid/su);
+  assert.match(deploy, /stat -c %a.*expected_secret_mode/su);
+  assert.match(deploy, /expected_secret_gid=10001/u);
+  assert.match(deploy, /expected_secret_mode=440/u);
+  assert.match(deploy, /must be a direct child of %s/u);
+  assert.match(deploy, /database passwords must be valid and pairwise distinct/u);
+  assert.match(deploy, /postgresql:\/\/\$role:\$password@database:5432\/climbing_guide_ingest/u);
+  assert.match(deploy, /302a300506032b656e032100\[a-f0-9\]\{64\}/u);
+  assert.match(deploy, /model credential files are not one matching X25519 key pair/u);
+  assert.doesNotMatch(commissioningWorkflow,
+    /ROCKINGEST_(?:BOOTSTRAP|MIGRATOR|RUNTIME|API|MODEL_PROXY|BACKUP)_PASSWORD/u);
+});
+
+test("host deployment rejects embedded Restic credentials and unrelated repository paths", () => {
+  assert.match(deploy, /Restic repository must be one credential-free HTTPS S3 path/u);
+  assert.match(deploy, /restic_scope_present=false/u);
+  assert.match(deploy, /Restic repository path does not identify the Rockingest scope/u);
+});
+
+test("commissioning redelivers only the original successful signed artifact", () => {
+  const download = commissioningWorkflow.indexOf("gh run download");
+  const inventoryMatch = commissioningWorkflow.indexOf("cmp --silent");
+  const delivery = commissioningWorkflow.indexOf("ssh -T");
+  const commissioned = commissioningWorkflow.indexOf("ROCKINGEST_COMMISSIONED");
+  assert.ok(download > 0 && download < inventoryMatch);
+  assert.ok(inventoryMatch < delivery && delivery < commissioned);
+  assert.match(commissioningWorkflow, /\.path == "\.github\/workflows\/release-deploy\.yml"/u);
+  assert.match(commissioningWorkflow, /\.head_sha == \$commit/u);
+  assert.match(commissioningWorkflow, /if \[\[ \$status == 78 \]\]/u);
+  assert.doesNotMatch(commissioningWorkflow, /build-production-release|docker build|actions\/checkout/u);
+});
+
+test("Platform route gate has a narrow commissioning exception while general ingress stays closed", () => {
+  const manifest = JSON.parse(routeGate);
+  assert.ok(Array.isArray(manifest.generalRouteEnableConditions));
+  assert.match(manifest.generalRouteEnableConditions.join("\n"), /current.*successful signed release/u);
+  assert.match(manifest.generalRouteEnableConditions.join("\n"), /ingress-disabled is absent/u);
+  assert.equal(manifest.commissioningGate.audience,
+    "the single Platform owner holding climbing_ingest.configure");
+  assert.equal(manifest.commissioningGate.generalReviewAndCatalogRoutes, "denied");
+  assert.match(manifest.commissioningGate.enableConditions.join("\n"),
+    /ingress-disabled is present.*deny the general route/u);
+});

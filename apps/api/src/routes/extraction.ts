@@ -5,11 +5,12 @@ import {
   type CandidatePayload,
   type SourceCitation
 } from "@topomare/rockingest-core";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { createStructuredExtractor } from "../extraction/providers.js";
 import { createRuntimeReviewer } from "../extraction/runtimeReview.js";
+import { requireInternalBearer } from "../internalAuthorization.js";
 import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const StoredPageExtractionBodySchema = z.object({
@@ -111,16 +112,37 @@ async function runRuntimeReview(body: unknown) {
   return reviewer.review(parsedBody);
 }
 
-export async function registerExtractionRoutes(app: FastifyInstance): Promise<void> {
+function authorizeInternalMutation(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  token: string | undefined
+): FastifyReply | null {
+  if (!token) return reply.code(503).send({ error: "internal_mutation_disabled" });
+  try {
+    requireInternalBearer(request, token);
+    return null;
+  } catch {
+    return reply.code(401).send({ error: "internal_authorization_failed" });
+  }
+}
+
+export async function registerExtractionRoutes(
+  app: FastifyInstance,
+  internalMutationToken?: string
+): Promise<void> {
   app.post("/api/extraction/preview", async (request) => {
     return runStructuredExtraction(request.body);
   });
 
-  app.post("/api/internal/extraction/structured", async (request) => {
+  app.post("/api/internal/extraction/structured", async (request, reply) => {
+    const denied = authorizeInternalMutation(request, reply, internalMutationToken);
+    if (denied) return denied;
     return runStructuredExtraction(request.body);
   });
 
-  app.post("/api/internal/extraction/runtime-review", async (request) => {
+  app.post("/api/internal/extraction/runtime-review", async (request, reply) => {
+    const denied = authorizeInternalMutation(request, reply, internalMutationToken);
+    if (denied) return denied;
     return runRuntimeReview(request.body);
   });
 

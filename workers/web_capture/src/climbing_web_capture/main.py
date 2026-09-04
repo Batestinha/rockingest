@@ -11,6 +11,7 @@ from .config import WebCaptureConfig
 from .db import WebCaptureDatabase
 from .models import CheckJob
 from .storage import ContentAddressedStore
+from .heavy_job import heavy_job_lease
 
 logger = logging.getLogger("climbing_web_capture")
 
@@ -138,11 +139,17 @@ def main() -> None:
     signal.signal(signal.SIGINT, request_shutdown)
 
     while not shutdown.requested:
-        processed = process_one(
-            database=database,
-            engine=engine,
-            heartbeat_interval_seconds=config.heartbeat_interval_seconds,
-        )
+        database.enqueue_due_checks()
+        next_check_id = database.next_runnable_check_id()
+        processed = False
+        if next_check_id is not None:
+            with heavy_job_lease(config.database_url, run_id=next_check_id) as acquired:
+                if acquired:
+                    processed = process_one(
+                        database=database,
+                        engine=engine,
+                        heartbeat_interval_seconds=config.heartbeat_interval_seconds,
+                    )
         if config.run_once:
             return
         if not processed:

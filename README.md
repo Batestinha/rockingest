@@ -1,143 +1,125 @@
 # Rockingest
 
-Rockingest is Topomare's source-ingestion and proposal-production vertical. It
-captures guidebooks and reviewed websites as immutable evidence, extracts
-candidate climbing claims, supports human and model-assisted review, improves
-deterministic parsers through an isolated auto-patch loop, and submits only
-human-final-stamped sealed proposals to RockDB.
+Rockingest is Topomare's immutable source-ingestion and proposal-production
+vertical. It captures guidebooks and reviewed websites, extracts cited
+candidate climbing facts, supports human and model-assisted review, improves
+deterministic parsers through an isolated PR workflow, and submits only sealed,
+human-final-stamped proposals to RockDB.
 
-Rockingest does **not** own canonical Catalog entities. It does not publish a
-Catalog entity, write a RockDB table, copy Platform IAM, or turn parser/model
-output into truth.
+Rockingest never owns canonical Catalog data. RockDB alone owns canonical
+Catalog state, and the only publication boundary is a strict
+`POST /v1/catalog/proposals` V1 request. Platform alone owns identities,
+sessions, applications, roles, and grants.
 
-## Ownership boundary
+## Deployment status
 
-Rockingest owns uploaded guidebook originals, immutable rendered pages,
-extraction artifacts, content-addressed website snapshots, candidates,
-citations, reviews, campaigns, parser gaps, auto-patch records, proposal
-snapshots, and RockDB receipts.
+The fresh-production implementation is present, but deployment remains
+intentionally blocked until Platform publishes and deploys the coordinated
+browser-boundary V2 contract. That contract must use
+`https://rockingest.topomare.de`, preserve `climbing-ingest`,
+`CLIMBING_INGEST`, and `climbing_ingest.submit`, and add:
 
-RockDB alone owns canonical Catalog state. The only write boundary is
-`POST /v1/catalog/proposals` with a strict `CatalogProposalEnvelopeV1`. The
-producer is deliberately narrower than RockDB's contract: Rockingest currently
-emits one reviewed `PLACE` or `PROBLEM` change and source-document provenance.
-The stable wire value remains `sourceSystem: "CLIMBING_INGEST"`.
+- `climbing_ingest.configure`;
+- a Rockingest administrator role granted initially only to the Platform owner;
+- `GET /v1/integrations/climbing-ingest/configuration-authorization` with the
+  same strict opaque-user projection as submission authorization; and
+- provider ownership on the complete Platform/RockDB browser route map.
 
-Platform alone owns identity, browser sessions, application registration, and
-grants. Rockingest consumes only these browser contracts:
+The executable provider verifier fails closed until the pinned Platform commit
+contains that contract. No external Platform or RockDB checkout was changed by
+this repository work.
 
-- `GET /v1/auth/login`
-- `GET /v1/auth/callback`
-- `GET /v1/auth/session`
-- `POST /v1/auth/logout`
-- `GET /v1/integrations/climbing-ingest/submission-authorization`
+## Trust flow
 
-The last path's `applicationKey: "climbing-ingest"` and
-`permissionKey: "climbing_ingest.submit"` are stable Platform wire keys, not
-repository ownership names. Platform and RockDB have separate configured
-origins and route allowlists. The browser's host-bound session cookie, exact
-Origin, and CSRF proof cross Rockingest to both providers so RockDB can bind its
-authorization actor to `envelope.submittedByUserId`. There is no service
-principal substitution, local IAM fallback, bearer-token input, or database
-fallback.
+1. Upload or bounded capture stores immutable source bytes and rendered evidence.
+2. Deterministic parsers create cited candidates, never truth.
+3. Codex reviews run through the metered model proxy and remain proposal evidence.
+4. A human reviewer applies the Final Stamp through an exact Platform session.
+5. Rockingest seals canonical JSON and evidence hashes.
+6. The same opaque Platform user UUID is bound to `submittedByUserId`.
+7. RockDB accepts or rejects the strict V1 proposal and Rockingest stores its receipt.
 
-## Trust workflow
+There is no service delegation, browser bearer identity, direct Catalog SQL,
+dual write, or provider-failure fallback. Access, hazard, closure, and other
+safety-sensitive facts always remain explicit human review items.
 
-1. An upload or bounded web crawl creates immutable source evidence.
-2. Deterministic OCR/layout parsers produce cited candidate claims.
-3. Runtime and candidate review compare claims with source text/images.
-4. Training campaigns retain failures and parser-gap evidence.
-5. Auto-patch operates on an isolated release snapshot and may propose parser
-   and test changes; it never promotes Catalog data.
-6. A human applies the Final Stamp through the Platform session boundary.
-7. Rockingest seals canonical JSON plus evidence hashes locally.
-8. The same human credential submits the exact envelope to RockDB, and
-   Rockingest stores an append-only receipt.
+## Production shape
 
-Source deletion and website-change review do not bypass this sequence. Access,
-hazard, closure, and other safety-sensitive facts remain explicit review items.
+[`ops/production/compose.yaml`](ops/production/compose.yaml) is the only
+production Compose input. It uses seven digest-qualified images: database, API,
+web, gateway, ingestion, web capture, and automation. The API image is also used
+for migration, ACL reconciliation, and the model proxy.
+
+Production has no builds, source mounts, Docker socket, mutable image tags,
+host application runtime, or provider host aliases. The gateway is loopback
+port `3350`; private readiness and Prometheus metrics are loopback port `3351`.
+Platform owns the external route.
+
+All Codex traffic goes through `model-budget-proxy`. Only that service holds the
+X25519 private key and joins model egress. Runtime and candidate review use
+`gpt-5.6-luna` with 8,000 output tokens; patch synthesis uses
+`gpt-5.6-sol` with 16,000. A signed, effective-dated price catalog and locked
+Europe/Lisbon ledgers enforce €20/day and €200/month ceilings using conservative
+worst-case reservations. Missing terminal usage consumes the full reservation.
+
+Heavy ingestion, capture, Codex, backup, and restore work share one PostgreSQL
+advisory lease. Work starts only below load 6 with at least 1.5 GiB
+`MemAvailable`. Compose also fixes each service's CPU, memory, PID, capability,
+filesystem, volume, secret, and network boundary. Each signed release receives
+its own commit-labelled automation Git metadata volume.
+
+## Browser and administration boundary
+
+The public gateway exposes only explicit auth, grant, Catalog, Final Stamp, and
+model-administration paths. Requests preserve the exact human browser cookie;
+mutations require the canonical Host, exact Origin, matching CSRF cookie/header,
+no browser `Authorization` header, and a freshly checked Platform grant.
+
+The administrator can rotate or revoke the OpenAI key and inspect assignments,
+budgets, usage, and recovery readiness. The key is write-only. The API encrypts
+it to a versioned X25519 envelope, and only a validated replacement may become
+active. Audit rows contain the opaque actor UUID, fingerprint, action, and time,
+never plaintext.
+
+## Release and recovery
+
+GitHub-hosted workflows test the repository, build and scan all seven images,
+publish immutable GHCR digests, verify real SPDX/SLSA OCI attestations, and sign
+Inventory V2 plus a minimal deployment bundle with GitHub OIDC. Delivery uses a
+forced-command SSH key; the host accepts no arbitrary command and supplies all
+application secrets locally.
+
+The first delivery stops at an owner-only commissioning gate. The owner enters
+the model key, initializes the Rockingest-scoped Restic repository, takes the
+first database/evidence recovery set, and completes an isolated restore
+rehearsal. The dedicated **Complete production commissioning** workflow then
+downloads the original run's retained artifact and re-delivers those identical
+signed bytes; it does not rebuild. That second pass starts automation and runs
+the ten-minute health gate. Later successful `main` releases deploy
+automatically, after a recovery set and previous-image compatibility check.
+
+See [the operations runbook](docs/OPERATIONS.md),
+[architecture](docs/architecture.md), and
+[ownership inventory](docs/ownership-inventory.md) before provisioning or
+delivery.
 
 ## Repository layout
 
-- `apps/api` — source, candidate, review, campaign, and proposal API.
-- `apps/web` — schema-aware Ant Design review/Final Stamp workbench.
-- `packages/core` — Rockingest candidate and extraction schemas.
-- `workers/ingestion` — OCR, layout, parser, review, campaign, and auto-patch
-  code. The Python module `climbing_ingest_worker` remains a compatibility
-  identifier; installed commands are branded `rockingest-*`.
-- `workers/web_capture` — bounded SSR capture, change detection, immutable
-  snapshot packaging, and scheduler.
-- `db/migrations` — Rockingest evidence/workflow schema. Migration 024 refuses
-  populated legacy Catalog tables and then retires them.
-- `ops/production` — the only production Compose contract and fail-closed
-  validator.
-- `compose.development.yaml` — local-image/source-mount development stack; it
-  is never a production input.
-- `docs/provenance` — lineage and preserved dirty-worktree evidence.
+- `apps/api` — ingestion, review, proposal, administration, metering, and monitoring API.
+- `apps/web` — Ant Design/Lucide review, Final Stamp, and administration UI.
+- `packages/core` — candidate and extraction schemas.
+- `workers/ingestion` — parsing, review, campaigns, and auto-patch controller.
+- `workers/web_capture` — bounded SSR capture and immutable snapshots.
+- `workers/auto_patch` — isolated automation image.
+- `db/migrations` — append-only Rockingest workflow schema.
+- `ops/production` — sole production Compose, host launchers, systemd units, and validator.
+- `ops/integration` — changes Platform owners must review and install.
+- `compose.development.yaml` — development only.
 
-## Production execution
+## Development and checks
 
-Production is image-only. Every service and one-shot uses an exact
-`registry/repository@sha256:<digest>` reference. App source, host Node/Python,
-host application scripts, checkout mounts, Docker sockets, host networking,
-and published app ports are forbidden. Secrets are individual read-only files;
-mutable evidence and database state use exact external volumes.
-
-Platform remains the sole public gateway. It reaches
-`127.0.0.1:$ROCKINGEST_GATEWAY_LOOPBACK_PORT`; Rockingest API reaches
-Platform and RockDB only as `platform-api:3200` and `rockdb-api:3200` over the
-separate `topomare-providers-v1` network. No provider call loops through public
-DNS or a host gateway.
-
-Before release, create a private environment file from
-`ops/production/.env.example`. Build from the exact current tracked-and-untracked
-source-tree identity on a release workstation, publish each archive without
-overwriting an existing tree tag, and copy the emitted digest references into
-that environment:
-
-```bash
-npm run build:production-release -- --output /absolute/new-release-directory
-npm run publish:production-release -- \
-  --inventory /absolute/new-release-directory/inventory.json \
-  --receipts /absolute/new-receipt-directory
-```
-
-Then run the validator in release CI or a reviewed operator image:
-
-```bash
-npm run audit:production
-npm run production:validate -- release --env /protected/rockingest-release.env
-npm run production:validate:test
-```
-
-The audit intentionally follows the two image-producing workspaces; the
-development-only Expo/mobile matrix is tested separately and is not installed
-in either production image. These commands are static release checks, not
-production host runtime. A
-production host may only invoke Docker with the validated Compose and immutable
-image references:
-
-```bash
-docker compose --env-file /protected/rockingest-release.env \
-  -f ops/production/compose.yaml --profile migration run --rm migration
-docker compose --env-file /protected/rockingest-release.env \
-  -f ops/production/compose.yaml --profile runtime-access run --rm runtime-access
-docker compose --env-file /protected/rockingest-release.env \
-  -f ops/production/compose.yaml up -d --no-build --pull never
-```
-
-The validator rejects development Compose, builds, source/bind mounts, host
-aliases/namespaces, mutable images, inline database URLs, merged providers,
-missing resource limits, and documentation placeholders. The evidence volume
-must be pre-provisioned for UID/GID 10001. Optional model-assisted review and
-auto-patch services are isolated behind profiles in the same sole production
-Compose input; their credentials, volumes, image, and model-egress network are
-not mounted into core services.
-
-## Local development
-
-Host Node/Python, local images, source mounts, and loopback ports are permitted
-only in the explicitly named development workflow:
+Copy [`.env.example`](.env.example), provide six distinct URL-safe database
+passwords, and use only the development Compose locally:
 
 ```bash
 cp .env.example .env
@@ -145,33 +127,15 @@ npm install
 docker compose -f compose.development.yaml up --build
 ```
 
-Historical database/role names beginning `climbing_` and the
-`CLIMBING_INGEST`/`climbing-ingest` wire identifiers remain for migration and
-cross-repository compatibility. New package ownership and installed worker
-commands use Rockingest names.
-
-Targeted development checks include:
+Useful targeted checks are:
 
 ```bash
 npm --workspace @topomare/rockingest-api run typecheck
 npm --workspace @topomare/rockingest-web run typecheck
-PYTHONPATH=workers/ingestion/src python -m unittest workers.ingestion.tests.test_parsers
+node --test scripts/tests/*.test.mjs
+PYTHONPATH=workers/ingestion/src python -m unittest discover -s workers/ingestion/tests
 ```
 
-Do not run these host commands as production application processes.
-
-## Cutover safety
-
-Migration `024_retire_local_catalog_ownership.sql` takes exact exclusive locks,
-scans every legacy local canonical table, and aborts if any row exists. Cutover
-owners must export, reconcile, and independently verify any such data in RockDB
-before rerunning. It also refuses sealed snapshots whose submitter differs from
-the Final Stamp reviewer. The migration does not use `CASCADE`; unexpected
-dependencies stop the cutover. Historical migration 001 is retained only for
-ledger continuity and is neutralized by 024 in the final schema. Its
-bootstrap-owned PostGIS extension is retained for append-only migration-ledger
-continuity; this is the final production boundary, not a prerequisite for a
-replacement bootstrap. The non-superuser migrator is never elevated to remove it.
-
-See [architecture](docs/architecture.md), [ownership and host inventory](docs/ownership-inventory.md),
-and [lineage provenance](docs/provenance/LINEAGE.md) for the complete boundary.
+Database, Docker, restore, and image-boundary tests are intentionally isolated
+CI jobs. Do not run development commands as production host services, and never
+alter or clean any `/home/sidecar/climbing-guide-ingest*` path.

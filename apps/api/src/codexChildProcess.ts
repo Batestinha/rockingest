@@ -1,12 +1,11 @@
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
-import { chmod, chown, copyFile, lstat, mkdir, open, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { chmod, chown, lstat, mkdir, open, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const DEFAULT_CODEX_CHILD_UID = 10002;
 const DEFAULT_CODEX_CHILD_GID = 10002;
 const MAX_POSIX_ID = 2_147_483_647;
-const MAX_CODEX_AUTH_BYTES = 16 * 1024 * 1024;
 export const MAX_CODEX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 export const CODEX_REVIEW_PERMISSION_PROFILE = "rockingest-read-only-review" as const;
@@ -14,7 +13,6 @@ export const CODEX_REVIEW_PERMISSION_PROFILE = "rockingest-read-only-review" as 
 export const CODEX_CHILD_ENVIRONMENT_KEYS = [
   "PATH",
   "HOME",
-  "CODEX_HOME",
   "TMP",
   "TEMP",
   "TMPDIR",
@@ -39,7 +37,9 @@ export const CODEX_CHILD_ENVIRONMENT_KEYS = [
   "http_proxy",
   "https_proxy",
   "all_proxy",
-  "no_proxy"
+  "no_proxy",
+  "ROCKINGEST_MODEL_PROXY_TOKEN",
+  "ROCKINGEST_MODEL_PROXY_BASE_URL"
 ] as const;
 
 export interface CodexChildProcessOptions {
@@ -94,58 +94,19 @@ export function codexChildProcessOptions(
   return { uid, gid, env: codexChildEnvironment(source) };
 }
 
-function childModeBits(
-  targetStat: Stats,
-  child: Pick<CodexChildProcessOptions, "uid" | "gid">
-): number {
-  const mode = targetStat.mode & 0o777;
-  if (targetStat.uid === child.uid) {
-    return (mode >> 6) & 0o7;
-  }
-  if (targetStat.gid === child.gid) {
-    return (mode >> 3) & 0o7;
-  }
-  return mode & 0o7;
-}
-
 export async function stageCodexHome(
   child: CodexChildProcessOptions,
   runtimeRoot: string
 ): Promise<NodeJS.ProcessEnv> {
-  const sourceHome = child.env.CODEX_HOME;
-  if (!sourceHome) {
-    throw new Error("CODEX_HOME must identify the controller-only Codex credential source.");
+  const proxyToken = child.env.ROCKINGEST_MODEL_PROXY_TOKEN;
+  const proxyBaseUrl = child.env.ROCKINGEST_MODEL_PROXY_BASE_URL;
+  if (!proxyToken || proxyToken.length < 16 || proxyToken.length > 4096) {
+    throw new Error("A bounded model-proxy token is required for Codex.");
   }
-  const sourceStat = await lstat(sourceHome);
-  if (!sourceStat.isDirectory() || sourceStat.isSymbolicLink()) {
-    throw new Error("CODEX_HOME must be a real controller-owned directory.");
-  }
-  if (sourceStat.uid === child.uid || (childModeBits(sourceStat, child) & 0o2) !== 0) {
-    throw new Error("The Codex credential source must not be controlled by the child UID.");
-  }
-
-  const sourceAuth = path.join(sourceHome, "auth.json");
-  let sourceAuthStat: Stats;
-  try {
-    sourceAuthStat = await lstat(sourceAuth);
-  } catch (error) {
-    if (isErrno(error, "ENOENT")) {
-      throw new Error("CODEX_HOME does not contain auth.json.", { cause: error });
-    }
-    throw error;
-  }
-  const authChildBits = childModeBits(sourceAuthStat, child);
-  if (!sourceAuthStat.isFile() || sourceAuthStat.isSymbolicLink()) {
-    throw new Error("Codex auth input must be a regular file.");
-  }
-  if (sourceAuthStat.uid === child.uid || (authChildBits & 0o6) !== 0) {
-    throw new Error("Codex auth input must remain controller-only.");
-  }
-  if (sourceAuthStat.nlink !== 1) {
-    throw new Error("Codex auth input must have exactly one link.");
-  }
-  if (sourceAuthStat.size <= 0 || sourceAuthStat.size > MAX_CODEX_AUTH_BYTES) {
-    throw new Error("Codex auth input has an invalid size.");
+  if (!proxyBaseUrl) throw new Error("The model-proxy base URL is required for Codex.");
+  const parsedBaseUrl = new URL(proxyBaseUrl);
+  if (!/^https?:$/u.test(parsedBaseUrl.protocol) || parsedBaseUrl.username || parsedBaseUrl.password) {
+    throw new Error("The model-proxy base URL is invalid.");
   }
 
   const childHome = path.join(runtimeRoot, "home");
@@ -153,9 +114,6 @@ export async function stageCodexHome(
   const childTmp = path.join(runtimeRoot, "tmp");
   await mkdir(childCodexHome, { recursive: true, mode: 0o700 });
   await mkdir(childTmp, { mode: 0o700 });
-  const destination = path.join(childCodexHome, "auth.json");
-  await copyFile(sourceAuth, destination, 1);
-  await chmod(destination, 0o600);
 
   return {
     ...child.env,
@@ -223,7 +181,10 @@ export function codexReviewExecCommand(input: {
   cwd: string;
   outputPath: string;
   codexHome: string;
-  model: string | undefined;
+  model: "gpt-5.6-luna";
+  proxyBaseUrl: string;
+  workload: "candidate_review";
+  runId: string;
 }): { executable: string; args: string[] } {
   const executable = input.command[0] ?? "codex";
   const args = [
@@ -233,6 +194,13 @@ export function codexReviewExecCommand(input: {
     "exec",
     "--ignore-user-config",
     "--strict-config",
+    "--json",
+    "-c",
+    'model_provider="rockingest"',
+    "-c",
+    codexModelProviderOverride(input),
+    "-c",
+    'shell_environment_policy={ inherit="all", exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"] }',
     "-c",
     `default_permissions=\"${CODEX_REVIEW_PERMISSION_PROFILE}\"`,
     "-c",
@@ -244,11 +212,30 @@ export function codexReviewExecCommand(input: {
     "--output-last-message",
     input.outputPath
   ];
-  if (input.model) {
-    args.push("-m", input.model);
-  }
+  args.push("-m", input.model);
   args.push("-");
   return { executable, args };
+}
+
+export function codexModelProviderOverride(input: {
+  proxyBaseUrl: string;
+  workload: "runtime_review" | "candidate_review" | "parser_patch";
+  runId: string;
+}): string {
+  const baseUrl = new URL(input.proxyBaseUrl);
+  if (!/^https?:$/u.test(baseUrl.protocol) || baseUrl.username || baseUrl.password) {
+    throw new Error("The Codex model-provider base URL is invalid.");
+  }
+  if (!/^[A-Za-z0-9._:-]{1,200}$/u.test(input.runId)) {
+    throw new Error("The Codex run identifier is invalid.");
+  }
+  return "model_providers.rockingest={"
+    + 'name="Rockingest model budget proxy",'
+    + `base_url=${JSON.stringify(baseUrl.toString().replace(/\/$/u, ""))},`
+    + 'env_key="ROCKINGEST_MODEL_PROXY_TOKEN",wire_api="responses",'
+    + "request_max_retries=0,stream_max_retries=0,"
+    + `http_headers={"x-rockingest-workload"=${JSON.stringify(input.workload)},`
+    + `"x-rockingest-run-id"=${JSON.stringify(input.runId)}}}`;
 }
 
 function isErrno(error: unknown, code: string): error is NodeJS.ErrnoException {

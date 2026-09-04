@@ -83,6 +83,12 @@ async function main() {
     const publishedDigest = run("skopeo", ["inspect", "--format", "{{.Digest}}",
       `docker://${immutableTag}`]).stdout.trim();
     if (publishedDigest !== artifact.digest) fail(`${target.role} registry digest changed`);
+    for (const [kind, attestation] of Object.entries(artifact.attestations)) {
+      const inspected = run("skopeo", ["inspect", "--raw", `docker://${attestation.reference}`]);
+      if (!inspected.stdout?.trim()) {
+        fail(`${target.role} ${kind} attestation is absent or changed after publication`);
+      }
+    }
     const receiptName = `${target.role}.publication.json`;
     await writeFile(join(receiptPath, receiptName), `${JSON.stringify({
       schemaVersion: "rockingest.oci-publication-receipt.v1",
@@ -92,6 +98,8 @@ async function main() {
       immutableTag,
       immutableReference: artifact.reference,
       digest: publishedDigest,
+      attestations: artifact.attestations,
+      attestationsVerified: true,
     }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     receiptNames.push(receiptName);
   }

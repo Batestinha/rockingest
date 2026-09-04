@@ -18,12 +18,16 @@ api_image=${CLIMBING_INGEST_API_IMAGE:-}
 bootstrap_password=backup-bootstrap-password-xxxxxxxxxxxxxxxx
 migrator_password=backup-migrator-password-xxxxxxxxxxxxxxxxx
 runtime_password=backup-runtime-password-xxxxxxxxxxxxxxxxxxx
+backup_role_password=backup-reader-password-xxxxxxxxxxxxxxxxxxxx
+api_password=backup-api-password-xxxxxxxxxxxxxxxxxxxxxxxx
+model_proxy_password=backup-model-proxy-password-xxxxxxxxxxxx
 source_parent=${rehearsal_root}/source
 source_storage=${source_parent}/storage
 restore_parent=${rehearsal_root}/restore
 restore_storage=${restore_parent}/storage
 backup_directory=${rehearsal_root}/backup
 fixture_directory=${rehearsal_root}/fixtures
+runtime_secrets_directory=${rehearsal_root}/runtime-secrets
 init_script=${rehearsal_root}/postgres-init.sh
 operator_uid=$(id -u)
 network_id=
@@ -33,6 +37,7 @@ restore_database_id=
 restore_api_id=
 api_image_id=
 database_image_id=
+api_boundary_args=()
 
 cleanup_container() {
   local container_id=$1
@@ -135,10 +140,51 @@ database_image_id=$(docker image inspect --format '{{.Id}}' "${database_image}")
   exit 78
 }
 
-mkdir -p -- "${source_storage}" "${restore_parent}" "${backup_directory}" "${fixture_directory}"
+mkdir -p -- \
+  "${source_storage}" \
+  "${restore_parent}" \
+  "${backup_directory}" \
+  "${fixture_directory}" \
+  "${runtime_secrets_directory}"
 chmod 0750 "${source_storage}"
 setfacl -m "u:${operator_uid}:rwx,u:0:rx,u:10001:rwx,m:rwx,d:u:${operator_uid}:rwx,d:u:0:rx,d:u:10001:rwx,d:m:rwx" \
   "${source_storage}"
+
+# The API image is deliberately fail-closed in production mode. Give every
+# rehearsal API process valid, disposable boundary files with the same private
+# runtime ownership shape as production; never disable the production checks.
+docker run --rm --network none --user 0:0 --read-only --cap-drop ALL \
+  --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+  --security-opt no-new-privileges:true --pids-limit 32 \
+  --volume "${runtime_secrets_directory}:/secrets:z" \
+  -i "${api_image_id}" node - <<'NODE'
+const { generateKeyPairSync } = require("node:crypto");
+const { chmodSync, chownSync, writeFileSync } = require("node:fs");
+
+const { publicKey } = generateKeyPairSync("x25519");
+const files = new Map([
+  [
+    "/secrets/model-credential-public-key.pem",
+    publicKey.export({ type: "spki", format: "pem" })
+  ],
+  ["/secrets/model-proxy-control-token", "rehearsal-model-control-token-xxxxxxxxxxxxxxxx"],
+  ["/secrets/internal-mutation-token", "rehearsal-internal-mutation-token-xxxxxxxxxxxxxx"]
+]);
+for (const [path, value] of files) {
+  writeFileSync(path, value, { flag: "wx", mode: 0o400 });
+  chmodSync(path, 0o400);
+  chownSync(path, 10001, 10001);
+}
+chmodSync("/secrets", 0o500);
+chownSync("/secrets", 10001, 10001);
+NODE
+api_boundary_args=(
+  --env MODEL_CREDENTIAL_PUBLIC_KEY_FILE=/run/rehearsal-secrets/model-credential-public-key.pem
+  --env MODEL_PROXY_CONTROL_TOKEN_FILE=/run/rehearsal-secrets/model-proxy-control-token
+  --env INTERNAL_MUTATION_TOKEN_FILE=/run/rehearsal-secrets/internal-mutation-token
+  --volume "${runtime_secrets_directory}:/run/rehearsal-secrets:ro,z"
+)
+
 cp -- "${repository_root}/ops/database/postgres-init.sh" "${init_script}"
 for fixture in \
   backup-rehearsal-seed.mjs \
@@ -166,6 +212,9 @@ start_database() {
     --env POSTGRES_PASSWORD="${bootstrap_password}" \
     --env CLIMBING_INGEST_MIGRATOR_PASSWORD="${migrator_password}" \
     --env CLIMBING_INGEST_RUNTIME_PASSWORD="${runtime_password}" \
+    --env CLIMBING_INGEST_BACKUP_PASSWORD="${backup_role_password}" \
+    --env CLIMBING_INGEST_API_PASSWORD="${api_password}" \
+    --env CLIMBING_INGEST_MODEL_PROXY_PASSWORD="${model_proxy_password}" \
     --volume "${init_script}:/docker-entrypoint-initdb.d/010-climbing-ingest-roles.sh:ro,z" \
     "$@" \
     "${database_image_id}")
@@ -205,6 +254,7 @@ run_api_tool() {
     --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
     --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     --env PROVIDER_TIMEOUT_MS=5000 \
+    "${api_boundary_args[@]}" \
     --volume "${fixture_directory}:/app/rehearsal:ro,z" \
     "${api_image_id}" "$@"
 }
@@ -228,7 +278,7 @@ wait_for_api() {
 }
 
 source_migrator_url="postgresql://climbing_migrator:${migrator_password}@${source_database}:5432/climbing_guide_ingest"
-source_runtime_url="postgresql://climbing_runtime:${runtime_password}@${source_database}:5432/climbing_guide_ingest"
+source_api_url="postgresql://climbing_api:${api_password}@${source_database}:5432/climbing_guide_ingest"
 start_database "${source_database}"
 run_api_tool "${source_migrator_url}" sh -euc \
   'node apps/api/dist/migrate.js && node apps/api/dist/reconcileRuntimeAccess.js'
@@ -241,10 +291,11 @@ docker run --rm \
   --security-opt no-new-privileges:true \
   --pids-limit 64 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
-  --env DATABASE_URL="${source_runtime_url}" \
+  --env DATABASE_URL="${source_api_url}" \
   --env STORAGE_DIR=/app/storage \
   --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
   --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
+  "${api_boundary_args[@]}" \
   --volume "${source_storage}:/app/storage:z" \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/backup-rehearsal-seed.mjs \
@@ -259,11 +310,12 @@ source_api_id=$(docker run --detach --name "${source_api}" \
   --security-opt no-new-privileges:true \
   --pids-limit 128 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
-  --env DATABASE_URL="${source_runtime_url}" \
+  --env DATABASE_URL="${source_api_url}" \
   --env STORAGE_DIR=/app/storage \
   --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
   --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
   --env TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true \
+  "${api_boundary_args[@]}" \
   --volume "${source_storage}:/app/storage:z" \
   "${api_image_id}")
 wait_for_api "${source_api}"
@@ -390,7 +442,7 @@ docker exec --user 0 -e "PGPASSWORD=${bootstrap_password}" "${restore_database}"
     --username climbing --dbname climbing_guide_ingest /backup/database.dump
 
 restore_migrator_url="postgresql://climbing_migrator:${migrator_password}@${restore_database}:5432/climbing_guide_ingest"
-restore_runtime_url="postgresql://climbing_runtime:${runtime_password}@${restore_database}:5432/climbing_guide_ingest"
+restore_api_url="postgresql://climbing_api:${api_password}@${restore_database}:5432/climbing_guide_ingest"
 run_api_tool "${restore_migrator_url}" node /app/rehearsal/verify-restored-migration-ledger.mjs
 run_api_tool "${restore_migrator_url}" sh -euc \
   'node apps/api/dist/migrate.js && node apps/api/dist/reconcileRuntimeAccess.js'
@@ -407,10 +459,11 @@ docker run --rm \
   --security-opt no-new-privileges:true \
   --pids-limit 64 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
-  --env DATABASE_URL="${restore_runtime_url}" \
+  --env DATABASE_URL="${restore_api_url}" \
   --env STORAGE_DIR=/app/storage \
   --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
   --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
+  "${api_boundary_args[@]}" \
   --volume "${restore_storage}:/app/storage:ro,z" \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/verify-restored-storage.mjs
@@ -438,11 +491,12 @@ restore_api_id=$(docker run --detach --name "${restore_api}" \
   --security-opt no-new-privileges:true \
   --pids-limit 128 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
-  --env DATABASE_URL="${restore_runtime_url}" \
+  --env DATABASE_URL="${restore_api_url}" \
   --env STORAGE_DIR=/app/storage \
   --env PLATFORM_API_ORIGIN=https://platform.topomare.test \
   --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
   --env TRAINING_CAMPAIGN_AUTONOMY_DISABLED=true \
+  "${api_boundary_args[@]}" \
   --volume "${restore_storage}:/app/storage:z" \
   "${api_image_id}")
 wait_for_api "${restore_api}"

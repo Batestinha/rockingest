@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
+import { requireInternalBearer } from "../internalAuthorization.js";
 import { loadRuntimeSettings, upsertRuntimeSetting, type RuntimeSettings } from "../runtimeSettings.js";
 
 const UpsertSettingBodySchema = z.object({
@@ -23,16 +24,13 @@ function redactSetting(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 function redactEffectiveSettings(settings: RuntimeSettings): RuntimeSettings {
-  const {
-    openAiApiKey: _openAiApiKey,
-    geminiApiKey: _geminiApiKey,
-    anthropicApiKey: _anthropicApiKey,
-    ...llm
-  } = settings.llm;
-  return { ...settings, llm };
+  return settings;
 }
 
-export async function registerRuntimeSettingsRoutes(app: FastifyInstance): Promise<void> {
+export async function registerRuntimeSettingsRoutes(
+  app: FastifyInstance,
+  internalMutationToken?: string
+): Promise<void> {
   app.get("/api/runtime-settings", async () => {
     const rows = await pool.query(
       `
@@ -51,7 +49,15 @@ export async function registerRuntimeSettingsRoutes(app: FastifyInstance): Promi
     return { settings: rows.rows.map(redactSetting), effective: redactEffectiveSettings(effective) };
   });
 
-  app.put("/api/runtime-settings/:key", async (request) => {
+  app.put("/api/runtime-settings/:key", async (request, reply) => {
+    if (!internalMutationToken) {
+      return reply.code(503).send({ error: "internal_mutation_disabled" });
+    }
+    try {
+      requireInternalBearer(request, internalMutationToken);
+    } catch {
+      return reply.code(401).send({ error: "internal_authorization_failed" });
+    }
     const ParamsSchema = z.object({ key: z.string().min(1).max(160) });
     const params = ParamsSchema.parse(request.params);
     const body = UpsertSettingBodySchema.parse(request.body ?? {});

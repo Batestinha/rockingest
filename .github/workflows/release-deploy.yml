@@ -1,0 +1,260 @@
+name: Release and deploy production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deliver the signed bundle to the commissioning or production host
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: rockingest-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: production
+    steps:
+      - name: Check out Rockingest
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Require locked provider commits
+        env:
+          PLATFORM_COMMIT: ${{ vars.TOPOMARE_PLATFORM_CONTRACT_COMMIT }}
+          ROCKDB_COMMIT: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
+        run: |
+          [[ "$PLATFORM_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$ROCKDB_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+
+      - name: Check out locked Platform contract
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Batestinha/topomare-platform
+          ref: ${{ vars.TOPOMARE_PLATFORM_CONTRACT_COMMIT }}
+          token: ${{ secrets.PROVIDER_CONTRACTS_TOKEN }}
+          path: .providers/platform
+          persist-credentials: false
+
+      - name: Check out locked RockDB contract
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Batestinha/rockdb
+          ref: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
+          token: ${{ secrets.PROVIDER_CONTRACTS_TOKEN }}
+          path: .providers/rockdb
+          persist-credentials: false
+
+      - name: Set up Node and Buildx
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Install and verify dependencies and contracts
+        env:
+          TOPOMARE_PLATFORM_ROOT: ${{ github.workspace }}/.providers/platform
+          ROCKDB_ROOT: ${{ github.workspace }}/.providers/rockdb
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm run build
+          npm test
+          npm run audit:production
+          npm run test:provider-contracts
+
+      - name: Verify isolated database roles
+        run: npm run test:database-roles
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the seven-image Inventory V2 release
+        env:
+          TOPOMARE_PLATFORM_CONTRACT_COMMIT: ${{ vars.TOPOMARE_PLATFORM_CONTRACT_COMMIT }}
+          ROCKDB_CONTRACT_COMMIT: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
+        run: node scripts/build-production-release.mjs --output "$RUNNER_TEMP/rockingest-release"
+
+      - name: Scan database image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/database.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Scan API image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/api.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Scan web image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/web.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Scan gateway image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/gateway.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Scan ingestion image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/ingestion.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Scan capture image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/web-capture.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Scan automation image archive
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with: { input: /home/runner/work/_temp/rockingest-release/automation.oci.tar, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+
+      - name: Install Skopeo and Cosign
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Publish all seven immutable digests
+        run: node scripts/publish-production-release.mjs --inventory "$RUNNER_TEMP/rockingest-release/inventory.json" --receipts "$RUNNER_TEMP/publication-receipts"
+
+      - name: Keylessly sign and verify every published image
+        env:
+          COSIGN_EXPERIMENTAL: "1"
+        run: |
+          while IFS= read -r reference; do
+            cosign sign --yes "$reference"
+            cosign verify \
+              --certificate-identity-regexp '^https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main$' \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "$reference" >/dev/null
+          done < <(jq -r '.artifacts[].reference' "$RUNNER_TEMP/rockingest-release/inventory.json")
+
+      - name: Exercise image, browser, child, backup, and restore boundaries
+        run: |
+          automation_reference=$(jq -er '.artifacts[] | select(.role == "automation") | .reference' \
+            "$RUNNER_TEMP/rockingest-release/inventory.json")
+          api_reference=$(jq -er '.artifacts[] | select(.role == "api") | .reference' \
+            "$RUNNER_TEMP/rockingest-release/inventory.json")
+          web_reference=$(jq -er '.artifacts[] | select(.role == "web") | .reference' \
+            "$RUNNER_TEMP/rockingest-release/inventory.json")
+          gateway_reference=$(jq -er '.artifacts[] | select(.role == "gateway") | .reference' \
+            "$RUNNER_TEMP/rockingest-release/inventory.json")
+          capture_reference=$(jq -er '.artifacts[] | select(.role == "web-capture") | .reference' \
+            "$RUNNER_TEMP/rockingest-release/inventory.json")
+          docker pull "$automation_reference"
+          docker pull "$api_reference"
+          docker pull "$web_reference"
+          docker pull "$gateway_reference"
+          docker pull "$capture_reference"
+          docker run --rm --network none \
+            --env PYTHONDONTWRITEBYTECODE=1 \
+            --env PYTHONPATH=/workspace/workers/ingestion/src \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --workdir /workspace \
+            --entrypoint /app/.venv/bin/python \
+            "$automation_reference" \
+            -m unittest discover -s workers/ingestion/tests
+          docker run --rm --network none \
+            --env PYTHONDONTWRITEBYTECODE=1 \
+            --env PYTHONPATH=/workspace/workers/web_capture/src \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --workdir /workspace \
+            --entrypoint python \
+            "$capture_reference" \
+            -m unittest discover -s workers/web_capture/tests
+          CLIMBING_INGEST_AUTOMATION_IMAGE="$automation_reference" npm run test:codex-runtime-boundary
+          CLIMBING_INGEST_API_IMAGE="$api_reference" npm run test:backup-restore-rehearsal
+          ROCKINGEST_WEB_IMAGE="$web_reference" \
+            ROCKINGEST_GATEWAY_IMAGE="$gateway_reference" \
+            npm run test:browser-runtime
+          sudo ops/production/cleanup-rockingest.sh
+
+      - name: Assemble and keylessly sign inventory and minimal bundle
+        run: |
+          node scripts/assemble-production-bundle.mjs \
+            --inventory "$RUNNER_TEMP/rockingest-release/inventory.json" \
+            --receipts "$RUNNER_TEMP/publication-receipts" \
+            --output "$RUNNER_TEMP/bundle-tree"
+          tar -C "$RUNNER_TEMP/bundle-tree" -czf "$RUNNER_TEMP/release.tar.gz" \
+            deployment-manifest.json inventory.json ops publication publication-index.json \
+            runtime-images.env SHA256SUMS workers
+          cosign sign-blob --yes \
+            --output-signature "$RUNNER_TEMP/inventory.sig" \
+            --output-certificate "$RUNNER_TEMP/inventory.pem" \
+            --bundle "$RUNNER_TEMP/inventory.bundle" \
+            "$RUNNER_TEMP/bundle-tree/inventory.json"
+          cosign sign-blob --yes \
+            --output-signature "$RUNNER_TEMP/release.sig" \
+            --output-certificate "$RUNNER_TEMP/release.pem" \
+            --bundle "$RUNNER_TEMP/release.bundle" \
+            "$RUNNER_TEMP/release.tar.gz"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/rockingest-deployment-envelope.tar.gz" \
+            inventory.bundle inventory.pem inventory.sig release.bundle release.pem release.sig release.tar.gz
+
+      - name: Retain signed delivery evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rockingest-signed-deployment-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/rockingest-deployment-envelope.tar.gz
+            ${{ runner.temp }}/rockingest-release/inventory.json
+            ${{ runner.temp }}/publication-receipts
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Deliver through the forced-command SSH boundary
+        id: deploy
+        if: (github.event_name == 'workflow_dispatch' && inputs.deploy) || (github.event_name == 'push' && vars.ROCKINGEST_COMMISSIONED == 'true')
+        env:
+          DEPLOY_HOST: ${{ vars.ROCKINGEST_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.ROCKINGEST_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.ROCKINGEST_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ROCKINGEST_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [[ -n "$DEPLOY_HOST" && -n "$DEPLOY_USER" && -n "$DEPLOY_KEY" && -n "$KNOWN_HOSTS" ]]
+          install -d -m 0700 "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$DEPLOY_KEY" >"$RUNNER_TEMP/ssh/key"
+          printf '%s\n' "$KNOWN_HOSTS" >"$RUNNER_TEMP/ssh/known_hosts"
+          chmod 0600 "$RUNNER_TEMP/ssh/key" "$RUNNER_TEMP/ssh/known_hosts"
+          set +e
+          ssh -T -i "$RUNNER_TEMP/ssh/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" rockingest-deploy \
+            <"$RUNNER_TEMP/rockingest-deployment-envelope.tar.gz"
+          status=$?
+          set -e
+          if [[ $status == 78 ]]; then
+            echo 'deployed=false' >>"$GITHUB_OUTPUT"
+            echo 'Rockingest is awaiting owner credential, backup, and restore commissioning.'
+            exit 0
+          fi
+          [[ $status == 0 ]] || exit "$status"
+          echo 'deployed=true' >>"$GITHUB_OUTPUT"
+
+      - name: Record active and previous registry protections
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          active=$(jq -ce \
+            '[.artifacts[].digest] | select(length == 7 and all(.[]; test("^sha256:[a-f0-9]{64}$")))' \
+            "$RUNNER_TEMP/rockingest-release/inventory.json")
+          current=$(gh variable get ROCKINGEST_ACTIVE_IMAGE_DIGESTS \
+            --repo "$GITHUB_REPOSITORY" --json value --jq .value 2>/dev/null || printf '[]')
+          current=$(jq -ce \
+            'select(type == "array" and all(.[]; test("^sha256:[a-f0-9]{64}$")))' <<<"$current")
+          if [[ "$current" != "$active" ]]; then
+            gh variable set ROCKINGEST_PREVIOUS_IMAGE_DIGESTS \
+              --repo "$GITHUB_REPOSITORY" --body "$current"
+            gh variable set ROCKINGEST_ACTIVE_IMAGE_DIGESTS \
+              --repo "$GITHUB_REPOSITORY" --body "$active"
+          fi
+          gh variable set ROCKINGEST_COMMISSIONED \
+            --repo "$GITHUB_REPOSITORY" --body true

@@ -12,6 +12,9 @@ services:
       POSTGRES_DB: climbing_guide_ingest
       CLIMBING_INGEST_MIGRATOR_PASSWORD: ${CLIMBING_INGEST_MIGRATOR_PASSWORD:?Set a distinct random URL-safe migrator password}
       CLIMBING_INGEST_RUNTIME_PASSWORD: ${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}
+      CLIMBING_INGEST_BACKUP_PASSWORD: ${CLIMBING_INGEST_BACKUP_PASSWORD:?Set a distinct random URL-safe backup password}
+      CLIMBING_INGEST_API_PASSWORD: ${CLIMBING_INGEST_API_PASSWORD:?Set a distinct random URL-safe API password}
+      CLIMBING_INGEST_MODEL_PROXY_PASSWORD: ${CLIMBING_INGEST_MODEL_PROXY_PASSWORD:?Set a distinct random URL-safe model-proxy password}
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./ops/database/postgres-init.sh:/docker-entrypoint-initdb.d/010-climbing-ingest-roles.sh:ro,z
@@ -65,7 +68,7 @@ services:
     tmpfs:
       - /tmp:size=64m,mode=1777
     environment:
-      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      DATABASE_URL: postgres://climbing_api:${CLIMBING_INGEST_API_PASSWORD:?Set a distinct random URL-safe API password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
       PLATFORM_API_ORIGIN: http://platform-api:3200
       ROCKDB_API_ORIGIN: http://rockdb-api:3200
@@ -237,7 +240,7 @@ services:
       AUTO_PATCH_WORKDIR: /tmp/climbing-auto-patch
       AUTO_PATCH_OPEN_PR: ${AUTO_PATCH_OPEN_PR:-}
       AUTO_PATCH_SHADOW_MODE_ENABLED: ${AUTO_PATCH_SHADOW_MODE_ENABLED:-}
-      AUTO_PATCH_MODEL: ${AUTO_PATCH_MODEL:-}
+      AUTO_PATCH_MODEL: ${AUTO_PATCH_MODEL:-gpt-5.6-sol}
       AUTO_PATCH_CODEX_COMMAND: ${AUTO_PATCH_CODEX_COMMAND:-codex}
       AUTO_PATCH_CODEX_TIMEOUT_SECONDS: ${AUTO_PATCH_CODEX_TIMEOUT_SECONDS:-900}
       AUTO_PATCH_BASE_BRANCH: ${AUTO_PATCH_BASE_BRANCH:-}
@@ -246,20 +249,14 @@ services:
       AUTOMATION_SAFE_MODE_REASON: ${AUTOMATION_SAFE_MODE_REASON:-}
       AUTOMATION_MAX_HOST_LOAD_1M: ${AUTOMATION_MAX_HOST_LOAD_1M:-}
       AUTOMATION_MIN_AVAILABLE_MEMORY_MB: ${AUTOMATION_MIN_AVAILABLE_MEMORY_MB:-}
-      HOME: /root
-      CODEX_HOME: /root/.codex
+      HOME: /tmp/controller
       CODEX_CHILD_UID: "10002"
       CODEX_CHILD_GID: "10002"
+      ROCKINGEST_MODEL_PROXY_TOKEN: ${ROCKINGEST_MODEL_PROXY_TOKEN:-}
+      ROCKINGEST_MODEL_PROXY_BASE_URL: ${ROCKINGEST_MODEL_PROXY_BASE_URL:-http://model-budget-proxy:4101/v1}
       GH_TOKEN: ${GH_TOKEN:-}
     volumes:
       - ./.git:/app/.git:z
-      - type: bind
-        source: ${CODEX_CONTROLLER_HOST_HOME:-/run/topomare/climbing-ingest/codex-controller}
-        target: /root/.codex
-        read_only: true
-        bind:
-          create_host_path: false
-          selinux: z
       - auto-patch-work:/tmp/climbing-auto-patch
     depends_on:
       db:
@@ -298,24 +295,18 @@ services:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
       PYTHONPATH: /app/workers/ingestion/src
-      HOME: /root
-      CODEX_HOME: /root/.codex
+      HOME: /tmp/controller
       CODEX_CHILD_UID: "10002"
       CODEX_CHILD_GID: "10002"
       CODEX_REVIEW_COMMAND: ${CODEX_REVIEW_COMMAND:-codex}
-      CODEX_REVIEW_MODEL: ${CODEX_REVIEW_MODEL:-}
+      CODEX_REVIEW_MODEL: ${CODEX_REVIEW_MODEL:-gpt-5.6-luna}
+      ROCKINGEST_MODEL_PROXY_TOKEN: ${ROCKINGEST_MODEL_PROXY_TOKEN:-}
+      ROCKINGEST_MODEL_PROXY_BASE_URL: ${ROCKINGEST_MODEL_PROXY_BASE_URL:-http://model-budget-proxy:4101/v1}
       CODEX_REVIEW_LIMIT: ${CODEX_REVIEW_LIMIT:-1}
       CODEX_REVIEW_TIMEOUT_SECONDS: ${CODEX_REVIEW_TIMEOUT_SECONDS:-900}
       CODEX_REVIEW_POLL_INTERVAL_SECONDS: ${CODEX_REVIEW_POLL_INTERVAL_SECONDS:-20}
     volumes:
       - ./storage:/app/storage:ro,z
-      - type: bind
-        source: ${CODEX_CONTROLLER_HOST_HOME:-/run/topomare/climbing-ingest/codex-controller}
-        target: /root/.codex
-        read_only: true
-        bind:
-          create_host_path: false
-          selinux: z
     command: ["/app/.venv/bin/python", "-m", "climbing_ingest_worker.codex_review", "auto"]
     depends_on:
       db:
@@ -351,24 +342,18 @@ services:
     environment:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
-      HOME: /root
-      CODEX_HOME: /root/.codex
+      HOME: /tmp/controller
       CODEX_CHILD_UID: "10002"
       CODEX_CHILD_GID: "10002"
       CODEX_CANDIDATE_AUTOMATION_COMMAND: ${CODEX_CANDIDATE_AUTOMATION_COMMAND:-codex}
-      CODEX_CANDIDATE_AUTOMATION_MODEL: ${CODEX_CANDIDATE_AUTOMATION_MODEL:-}
+      CODEX_CANDIDATE_AUTOMATION_MODEL: ${CODEX_CANDIDATE_AUTOMATION_MODEL:-gpt-5.6-luna}
+      ROCKINGEST_MODEL_PROXY_TOKEN: ${ROCKINGEST_MODEL_PROXY_TOKEN:-}
+      ROCKINGEST_MODEL_PROXY_BASE_URL: ${ROCKINGEST_MODEL_PROXY_BASE_URL:-http://model-budget-proxy:4101/v1}
       CODEX_CANDIDATE_AUTOMATION_LIMIT: ${CODEX_CANDIDATE_AUTOMATION_LIMIT:-5}
       CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS:-900}
       CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS:-20}
     volumes:
       - ./storage:/app/storage:ro,z
-      - type: bind
-        source: ${CODEX_CONTROLLER_HOST_HOME:-/run/topomare/climbing-ingest/codex-controller}
-        target: /root/.codex
-        read_only: true
-        bind:
-          create_host_path: false
-          selinux: z
     command: ["node", "apps/api/dist/run-codex-candidate-automation.js"]
     depends_on:
       db:

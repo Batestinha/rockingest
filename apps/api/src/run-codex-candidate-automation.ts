@@ -2,12 +2,14 @@ import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { recordCampaignEvent } from "./campaignEvents.js";
 import { pool, closeDb } from "./db.js";
 import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContexts } from "./codexAcceptanceCriteria.js";
 import { applyCodexCandidateDecisionImport, exportCodexCandidateReviewContexts } from "./codexCandidateDecisions.js";
 import { automationPauseReason } from "./automationSafety.js";
 import {
+  MAX_CODEX_OUTPUT_BYTES,
   codexReviewExecCommand,
   codexChildProcessOptions,
   copyStorageFileIntoWorkspace,
@@ -18,6 +20,8 @@ import {
   runWithCodexChildBoundary,
   stageCodexHome
 } from "./codexChildProcess.js";
+import { recordCodexUsageCrossCheck } from "./codexUsageCrossCheck.js";
+import { acquireHeavyJobLease } from "./heavyJobLease.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
 
 interface ActiveCandidateDocument {
@@ -39,7 +43,7 @@ interface CodexCandidateAutomationConfig {
   pollIntervalSeconds: number;
   limit: number;
   timeoutSeconds: number;
-  model: string | undefined;
+  model: "gpt-5.6-luna";
   command: string[];
 }
 
@@ -72,8 +76,9 @@ function loadConfig(): CodexCandidateAutomationConfig {
     pollIntervalSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS", 20, 1),
     limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 25, 1), 100),
     timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60),
-    model: envString("CODEX_CANDIDATE_AUTOMATION_MODEL")
-      ?? envString("AUTO_PATCH_MODEL"),
+    model: (envString("CODEX_CANDIDATE_AUTOMATION_MODEL")
+      ?? envString("AUTO_PATCH_MODEL")
+      ?? "gpt-5.6-luna") as "gpt-5.6-luna",
     command: commandFromEnv()
   };
 }
@@ -307,8 +312,21 @@ async function runCodexExec(
   config: CodexCandidateAutomationConfig,
   promptInput: string | ((workspace: string) => Promise<string>)
 ): Promise<string> {
-  const isolatedRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
+  const runId = randomUUID();
+  const heavyLease = await acquireHeavyJobLease({
+    database: pool,
+    workload: "candidate_review",
+    runId
+  });
+  if (!heavyLease) {
+    throw new Error("Candidate review deferred by the global heavy-job gate.");
+  }
+  let isolatedRoot: string | undefined;
   try {
+    isolatedRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
+    if (config.model !== "gpt-5.6-luna") {
+      throw new Error("Candidate review is release-locked to gpt-5.6-luna.");
+    }
     await chmod(isolatedRoot, 0o711);
     const childOptions = codexChildProcessOptions();
     const workspace = path.join(isolatedRoot, "workspace");
@@ -325,7 +343,10 @@ async function runCodexExec(
       cwd: workspace,
       outputPath,
       codexHome: childEnvironment.CODEX_HOME ?? "",
-      model: config.model
+      model: config.model,
+      proxyBaseUrl: childEnvironment.ROCKINGEST_MODEL_PROXY_BASE_URL ?? "",
+      workload: "candidate_review",
+      runId
     });
 
     const result = await runWithCodexChildBoundary(
@@ -340,6 +361,8 @@ async function runCodexExec(
         });
         let stdout = "";
         let stderr = "";
+        let stdoutBytes = 0;
+        let stderrBytes = 0;
         let settled = false;
         let timeout: NodeJS.Timeout;
         const finish = (callback: () => void) => {
@@ -366,9 +389,21 @@ async function runCodexExec(
         child.stdout.setEncoding("utf-8");
         child.stderr.setEncoding("utf-8");
         child.stdout.on("data", (chunk: string) => {
+          if (settled) return;
+          stdoutBytes += Buffer.byteLength(chunk, "utf8");
+          if (stdoutBytes > MAX_CODEX_OUTPUT_BYTES) {
+            finish(() => reject(new Error("Codex JSONL output exceeded its bounded handoff.")));
+            return;
+          }
           stdout += chunk;
         });
         child.stderr.on("data", (chunk: string) => {
+          if (settled) return;
+          stderrBytes += Buffer.byteLength(chunk, "utf8");
+          if (stderrBytes > MAX_CODEX_OUTPUT_BYTES) {
+            finish(() => reject(new Error("Codex stderr exceeded its bounded handoff.")));
+            return;
+          }
           stderr += chunk;
         });
         child.on("error", (error) => {
@@ -397,6 +432,13 @@ async function runCodexExec(
     if (result.code !== 0) {
       throw new Error(tailText(result.stderr || result.stdout || `codex exec exited with ${result.code}`, 4000));
     }
+    await recordCodexUsageCrossCheck({
+      database: pool,
+      workload: "candidate_review",
+      runId,
+      model: config.model,
+      jsonl: result.stdout
+    });
     const outputStat = await stat(outputPath);
     const output = (
       outputStat.size > 0
@@ -406,12 +448,18 @@ async function runCodexExec(
     if (!output) {
       throw new Error("Codex candidate automation returned an empty response.");
     }
+    await heavyLease.release("completed");
     return output;
+  } catch (error) {
+    await heavyLease.release("failed", error instanceof Error ? error.name : "unknown_error");
+    throw error;
   } finally {
-    try {
-      await reclaimCodexTree(isolatedRoot);
-    } finally {
-      await rm(isolatedRoot, { recursive: true, force: true });
+    if (isolatedRoot) {
+      try {
+        await reclaimCodexTree(isolatedRoot);
+      } finally {
+        await rm(isolatedRoot, { recursive: true, force: true });
+      }
     }
   }
 }

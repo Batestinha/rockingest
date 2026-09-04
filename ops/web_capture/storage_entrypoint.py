@@ -24,6 +24,29 @@ def directory_stat(path: Path, *, required: bool) -> os.stat_result | None:
     return value
 
 
+def adopt_storage_owner(owner: os.stat_result) -> None:
+    """Run as the storage owner without requiring capabilities unnecessarily."""
+
+    current_uid = os.geteuid()
+    current_gid = os.getegid()
+    if current_uid == owner.st_uid and current_gid == owner.st_gid:
+        unexpected_groups = sorted(group for group in os.getgroups() if group != owner.st_gid)
+        if unexpected_groups:
+            fail(f"storage owner process retained unexpected supplementary groups: {unexpected_groups}")
+        return
+    if current_uid != 0:
+        fail(
+            "non-root process identity does not match storage owner "
+            f"({current_uid}:{current_gid} != {owner.st_uid}:{owner.st_gid})"
+        )
+    try:
+        os.setgroups([])
+        os.setgid(owner.st_gid)
+        os.setuid(owner.st_uid)
+    except PermissionError as error:
+        fail(f"could not adopt storage owner {owner.st_uid}:{owner.st_gid}: {error}")
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         fail("no worker command was provided")
@@ -43,12 +66,7 @@ def main() -> None:
             "and assign only storage/web-capture to a non-root service owner"
         )
 
-    try:
-        os.setgroups([])
-        os.setgid(owner.st_gid)
-        os.setuid(owner.st_uid)
-    except PermissionError as error:
-        fail(f"could not adopt storage owner {owner.st_uid}:{owner.st_gid}: {error}")
+    adopt_storage_owner(owner)
 
     # Evidence must remain readable by the ingestion worker sharing this mount.
     os.umask(0o022)

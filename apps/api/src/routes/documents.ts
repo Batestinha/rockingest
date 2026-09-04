@@ -687,12 +687,42 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
     let deletedDocument: Record<string, unknown> | null = null;
     let transactionOpen = false;
     let deletionLockHeld = false;
+    let backupLeaseHeld = false;
 
     try {
       await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`document-deletion:${params.id}`]);
       deletionLockHeld = true;
       await client.query("BEGIN");
       transactionOpen = true;
+      const backupLease = await client.query<{ acquired: boolean }>(`
+        SELECT pg_try_advisory_lock_shared(731058197222968115) AS acquired
+      `);
+      if (!backupLease.rows[0]?.acquired) {
+        await client.query("ROLLBACK");
+        transactionOpen = false;
+        return reply.code(409).send({
+          error: "Evidence deletion is paused while an immutable recovery set is captured.",
+          code: "backup_capture_active"
+        });
+      }
+      backupLeaseHeld = true;
+      // The session-level shared advisory gate already excludes a backup
+      // start. This plain read also detects an orphaned capture row without
+      // granting the API UPDATE authority merely to use a row-locking SELECT.
+      const activeBackup = await client.query(`
+        SELECT id
+          FROM backup_recovery_sets
+         WHERE status = 'capturing'
+         LIMIT 1
+      `);
+      if (activeBackup.rowCount) {
+        await client.query("ROLLBACK");
+        transactionOpen = false;
+        return reply.code(409).send({
+          error: "Evidence deletion is paused while an immutable recovery set is captured.",
+          code: "backup_capture_active"
+        });
+      }
       const document = await lockDocumentForDeletion(client, params.id);
       if (!document) {
         await client.query("ROLLBACK");
@@ -907,12 +937,29 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       deletedDocument = deletedResult.rows[0] ?? document;
       await client.query("COMMIT");
       transactionOpen = false;
+
+      // Keep the session-level shared backup gate until every physical purge
+      // attempt has finished. Otherwise a backup could acquire its exclusive
+      // gate after the database row disappears but before the corresponding
+      // evidence paths have been removed.
+      const fileDeletion = await deleteStoredFiles(config.STORAGE_DIR, purgePaths);
+      return {
+        mode: body.mode,
+        preservedIngestionData: false,
+        document: deletedDocument,
+        fileDeletion
+      };
     } catch (error) {
       if (transactionOpen) {
         await client.query("ROLLBACK").catch(() => undefined);
       }
       throw error;
     } finally {
+      if (backupLeaseHeld) {
+        await client.query(
+          "SELECT pg_advisory_unlock_shared(731058197222968115)"
+        ).catch(() => undefined);
+      }
       if (deletionLockHeld) {
         await client.query(
           "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
@@ -921,14 +968,6 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
       }
       client.release();
     }
-
-    const fileDeletion = await deleteStoredFiles(config.STORAGE_DIR, purgePaths);
-    return {
-      mode: body.mode,
-      preservedIngestionData: false,
-      document: deletedDocument,
-      fileDeletion
-    };
   });
 
   app.get("/api/documents/:id/pages", async (request, reply) => {

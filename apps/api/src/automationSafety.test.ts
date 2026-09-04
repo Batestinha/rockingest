@@ -21,16 +21,19 @@ describe("automation safety", () => {
     });
   });
 
-  it("does not pause on stored safe mode once autonomous settings are resolved", () => {
+  it("honors operator safe mode", () => {
     const settings = resolveRuntimeSettings({
       "automation.safeModeEnabled": true,
       "automation.safeModeReason": "maintenance"
     });
 
-    assert.equal(automationPauseReason(settings, { load1: 0, availableMemoryMb: 4096 }), null);
+    assert.equal(
+      automationPauseReason(settings, { load1: 0, availableMemoryMb: 4096 }),
+      "Automation safe mode is enabled: maintenance"
+    );
   });
 
-  it("does not pause on stored host-pressure thresholds once autonomous settings are resolved", () => {
+  it("pins host-pressure thresholds to the production safety boundary", () => {
     assert.equal(
       automationPauseReason(
         resolveRuntimeSettings({ "automation.maxHostLoad1m": 2 }),
@@ -43,7 +46,7 @@ describe("automation safety", () => {
         resolveRuntimeSettings({ "automation.minAvailableMemoryMb": 2048 }),
         { load1: 0.5, availableMemoryMb: 1024 }
       ),
-      null
+      "Host available memory 1024 MB is below automation minimum 1536 MB."
     );
   });
 });

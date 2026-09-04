@@ -4,41 +4,95 @@ import { lstat, readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
 
-export const schemaVersion = "topomare.deployment-validation.v1";
+export const schemaVersion = "topomare.deployment-validation.v2";
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
-const steadyServices = ["database", "api", "web", "gateway", "ingestion-worker", "web-capture"];
+const steadyServices = [
+  "database", "api", "model-budget-proxy", "web", "gateway", "ingestion-worker", "web-capture"
+];
 const profileServices = new Map([
   ["migration", "migration"],
   ["runtime-access", "runtime-access"],
   ["auto-patch", "auto-patch"],
   ["codex-runtime-review", "codex-review"],
   ["codex-candidate-review", "codex-review"],
+  ["backup", "backup"],
 ]);
 const allServices = [...steadyServices, ...profileServices.keys()];
-const coreImageKeys = [
+const imageKeys = [
   "ROCKINGEST_DATABASE_IMAGE",
   "ROCKINGEST_API_IMAGE",
   "ROCKINGEST_WEB_IMAGE",
   "ROCKINGEST_GATEWAY_IMAGE",
   "ROCKINGEST_INGESTION_IMAGE",
   "ROCKINGEST_WEB_CAPTURE_IMAGE",
+  "ROCKINGEST_AUTOMATION_IMAGE",
 ];
-const imageKeys = [...coreImageKeys, "ROCKINGEST_AUTOMATION_IMAGE"];
-const secretFileOwners = new Map([
-  ["ROCKINGEST_BOOTSTRAP_PASSWORD_FILE", 999],
-  ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", 999],
-  ["ROCKINGEST_RUNTIME_PASSWORD_FILE", 999],
-  ["ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", 10001],
-  ["ROCKINGEST_RUNTIME_DATABASE_URL_FILE", 10001],
+const secretPathKeys = [
+  "ROCKINGEST_BOOTSTRAP_PASSWORD_FILE",
+  "ROCKINGEST_MIGRATOR_PASSWORD_FILE",
+  "ROCKINGEST_RUNTIME_PASSWORD_FILE",
+  "ROCKINGEST_BACKUP_PASSWORD_FILE",
+  "ROCKINGEST_API_PASSWORD_FILE",
+  "ROCKINGEST_MODEL_PROXY_PASSWORD_FILE",
+  "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
+  "ROCKINGEST_RUNTIME_DATABASE_URL_FILE",
+  "ROCKINGEST_API_DATABASE_URL_FILE",
+  "ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE",
+  "ROCKINGEST_BACKUP_DATABASE_URL_FILE",
+  "ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE",
+  "ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE",
+  "ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE",
+  "ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE",
+  "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
+  "ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE",
+  "ROCKINGEST_RESTIC_PASSWORD_FILE",
+  "ROCKINGEST_RESTIC_ACCESS_KEY_ID_FILE",
+  "ROCKINGEST_RESTIC_SECRET_ACCESS_KEY_FILE",
+];
+const serviceReadableSecretPathKeys = new Set([
+  "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
+  "ROCKINGEST_RUNTIME_DATABASE_URL_FILE",
+  "ROCKINGEST_API_DATABASE_URL_FILE",
+  "ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE",
+  "ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE",
+  "ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE",
+  "ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE",
+  "ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE",
+  "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
 ]);
-const secretPathKeys = [...secretFileOwners.keys(), "ROCKINGEST_CODEX_AUTH_FILE"];
 const resourceKeys = [
   "ROCKINGEST_DATABASE_VOLUME", "ROCKINGEST_EVIDENCE_VOLUME",
   "ROCKINGEST_AUTOMATION_GIT_VOLUME", "ROCKINGEST_AUTOMATION_WORK_VOLUME",
   "ROCKINGEST_APP_NETWORK", "ROCKINGEST_DATABASE_NETWORK", "ROCKINGEST_PROVIDER_NETWORK",
   "ROCKINGEST_EDGE_NETWORK", "ROCKINGEST_CAPTURE_EGRESS_NETWORK", "ROCKINGEST_MODEL_EGRESS_NETWORK",
+  "ROCKINGEST_MODEL_CLIENT_NETWORK", "ROCKINGEST_GITHUB_EGRESS_NETWORK",
+  "ROCKINGEST_BACKUP_EGRESS_NETWORK", "ROCKINGEST_BACKUP_SCRATCH_VOLUME",
+];
+const exactResourceValues = new Map([
+  ["ROCKINGEST_DATABASE_VOLUME", "rockingest-database-volume-v1"],
+  ["ROCKINGEST_EVIDENCE_VOLUME", "rockingest-immutable-evidence-v1"],
+  ["ROCKINGEST_AUTOMATION_WORK_VOLUME", "rockingest-automation-work-v1"],
+  ["ROCKINGEST_BACKUP_SCRATCH_VOLUME", "rockingest-backup-scratch-v1"],
+  ["ROCKINGEST_APP_NETWORK", "rockingest-app-v1"],
+  ["ROCKINGEST_DATABASE_NETWORK", "rockingest-database-network-v1"],
+  ["ROCKINGEST_PROVIDER_NETWORK", "topomare-providers-v1"],
+  ["ROCKINGEST_EDGE_NETWORK", "rockingest-edge-v1"],
+  ["ROCKINGEST_CAPTURE_EGRESS_NETWORK", "rockingest-capture-egress-v1"],
+  ["ROCKINGEST_MODEL_EGRESS_NETWORK", "rockingest-model-egress-v1"],
+  ["ROCKINGEST_MODEL_CLIENT_NETWORK", "rockingest-model-client-v1"],
+  ["ROCKINGEST_GITHUB_EGRESS_NETWORK", "rockingest-github-egress-v1"],
+  ["ROCKINGEST_BACKUP_EGRESS_NETWORK", "rockingest-backup-egress-v1"],
+]);
+const exactCatalogSha256 = "6110819b543d59386689753b01158c1a53e8e61383427bdc74fc8140277eddaa";
+const databaseRoleCredentials = [
+  ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
+  ["ROCKINGEST_RUNTIME_PASSWORD_FILE", "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", "climbing_runtime"],
+  ["ROCKINGEST_BACKUP_PASSWORD_FILE", "ROCKINGEST_BACKUP_DATABASE_URL_FILE", "climbing_backup"],
+  ["ROCKINGEST_API_PASSWORD_FILE", "ROCKINGEST_API_DATABASE_URL_FILE", "climbing_api"],
+  ["ROCKINGEST_MODEL_PROXY_PASSWORD_FILE", "ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE", "climbing_model_proxy"],
 ];
 
 function invariant(condition, code) {
@@ -75,6 +129,25 @@ export function validateImageReference(value, key, allowExample = false) {
   return value;
 }
 
+export function validateResticRepository(value) {
+  invariant(typeof value === "string" && value.startsWith("s3:https://"),
+    "restic_repository_invalid");
+  const rawUrl = value.slice(3);
+  invariant(/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(?::[1-9][0-9]{0,4})?\/[A-Za-z0-9._/-]+$/u
+    .test(rawUrl), "restic_repository_invalid");
+  let url;
+  try { url = new URL(rawUrl); } catch { throw new Error("restic_repository_invalid"); }
+  const segments = url.pathname.split("/").filter(Boolean);
+  invariant(url.protocol === "https:" && !url.username && !url.password
+    && !url.search && !url.hash && !url.pathname.endsWith("/")
+    && !url.pathname.includes("//")
+    && !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(rawUrl.slice("https://".length))
+    && !segments.includes(".") && !segments.includes("..")
+    && segments.some((segment) => /^rockingest(?:[._-]|$)/u.test(segment)),
+  "restic_repository_invalid");
+  return value;
+}
+
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
   for (const key of imageKeys) validateImageReference(requireEnvironment(environment, key), key, allowExample);
   invariant(requireEnvironment(environment, "ROCKINGEST_PROVIDER_NETWORK") === "topomare-providers-v1",
@@ -85,11 +158,26 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "http://rockdb-api:3200", "rockdb_provider_origin_invalid");
   invariant(requireEnvironment(environment, "ROCKINGEST_GATEWAY_LOOPBACK_PORT") === "3350",
     "gateway_loopback_port_invalid");
+  invariant(requireEnvironment(environment, "ROCKINGEST_MONITORING_LOOPBACK_PORT") === "3351",
+    "monitoring_loopback_port_invalid");
+  invariant(requireEnvironment(environment, "ROCKINGEST_MODEL_PRICE_CATALOG_SHA256") === exactCatalogSha256,
+    "model_price_catalog_digest_invalid");
+  invariant(requireEnvironment(environment, "ROCKINGEST_MODEL_CLIENT_NETWORK") !==
+    requireEnvironment(environment, "ROCKINGEST_MODEL_EGRESS_NETWORK"), "model_networks_not_isolated");
+  const releaseCommit = requireEnvironment(environment, "ROCKINGEST_RELEASE_COMMIT");
+  const releaseTree = requireEnvironment(environment, "ROCKINGEST_RELEASE_TREE");
+  invariant(/^[a-f0-9]{40}$/u.test(releaseCommit) && /^[a-f0-9]{40}$/u.test(releaseTree),
+    "release_source_identity_invalid");
+  const automationGitVolume = requireEnvironment(environment, "ROCKINGEST_AUTOMATION_GIT_VOLUME");
+  invariant(automationGitVolume === `rockingest-automation-git-${releaseCommit}`,
+    "automation_git_volume_not_release_bound"
+  );
   const timeout = Number(requireEnvironment(environment, "ROCKINGEST_PROVIDER_TIMEOUT_MS"));
   invariant(Number.isInteger(timeout) && timeout >= 500 && timeout <= 30000,
     "provider_timeout_invalid");
   invariant(requireEnvironment(environment, "ROCKINGEST_WEB_CAPTURE_USER_AGENT").includes("Rockingest"),
     "capture_user_agent_invalid");
+  validateResticRepository(requireEnvironment(environment, "ROCKINGEST_RESTIC_REPOSITORY"));
   const paths = [];
   for (const key of secretPathKeys) {
     const path = requireEnvironment(environment, key);
@@ -99,11 +187,58 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(new Set(paths).size === paths.length, "secret_paths_not_distinct");
   const resources = resourceKeys.map((key) => requireEnvironment(environment, key));
   invariant(new Set(resources).size === resources.length, "resource_names_not_distinct");
+  for (const [key, expected] of exactResourceValues) {
+    invariant(requireEnvironment(environment, key) === expected, `resource_identity_invalid:${key}`);
+  }
+}
+
+function singleLineSecret(raw, key) {
+  const value = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+  invariant(value.length > 0 && !/\s/u.test(value), `secret_value_invalid:${key}`);
+  return value;
+}
+
+export function validateDatabaseSecretValues(values) {
+  const passwords = [];
+  const bootstrap = singleLineSecret(values.get("ROCKINGEST_BOOTSTRAP_PASSWORD_FILE") ?? "",
+    "ROCKINGEST_BOOTSTRAP_PASSWORD_FILE");
+  invariant(/^[A-Za-z0-9_-]{32,}$/u.test(bootstrap) && !bootstrap.startsWith("replace-"),
+    "database_password_invalid:climbing");
+  passwords.push(bootstrap);
+
+  for (const [passwordKey, urlKey, role] of databaseRoleCredentials) {
+    const password = singleLineSecret(values.get(passwordKey) ?? "", passwordKey);
+    invariant(/^[A-Za-z0-9_-]{32,}$/u.test(password) && !password.startsWith("replace-"),
+      `database_password_invalid:${role}`);
+    passwords.push(password);
+    const rawUrl = singleLineSecret(values.get(urlKey) ?? "", urlKey);
+    let url;
+    try { url = new URL(rawUrl); } catch { throw new Error(`database_url_invalid:${role}`); }
+    invariant(url.protocol === "postgresql:" && url.username === role && url.password === password &&
+      url.hostname === "database" && url.port === "5432" &&
+      url.pathname === "/climbing_guide_ingest" && !url.search && !url.hash,
+    `database_url_invalid:${role}`);
+  }
+  invariant(new Set(passwords).size === passwords.length, "database_passwords_not_distinct");
 }
 
 function serviceNetworks(service) {
   if (Array.isArray(service.networks)) return service.networks;
   return Object.keys(service.networks ?? {});
+}
+
+function serviceSecrets(service) {
+  return (service.secrets ?? []).map((secret) => (
+    typeof secret === "string" ? secret : String(secret.source ?? "")
+  ));
+}
+
+function memoryBytes(value) {
+  if (typeof value === "number") return value;
+  const match = /^([0-9]+)([kmg])?$/iu.exec(String(value));
+  invariant(match !== null, "compose_memory_invalid");
+  const factors = { k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+  return Number(match[1]) * (match[2] ? factors[match[2].toLowerCase()] : 1);
 }
 
 export function validateRenderedCompose(model, environment, { allowExample = false } = {}) {
@@ -114,8 +249,25 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     const service = model.services?.[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);
     invariant(service.build === undefined, `compose_build_forbidden:${serviceName}`);
+    const imageKey = serviceName === "database" || serviceName === "backup"
+      ? "ROCKINGEST_DATABASE_IMAGE"
+      : ["migration", "runtime-access", "api", "model-budget-proxy"].includes(serviceName)
+        ? "ROCKINGEST_API_IMAGE"
+        : serviceName === "web"
+          ? "ROCKINGEST_WEB_IMAGE"
+          : serviceName === "gateway"
+            ? "ROCKINGEST_GATEWAY_IMAGE"
+            : serviceName === "ingestion-worker"
+              ? "ROCKINGEST_INGESTION_IMAGE"
+              : serviceName === "web-capture"
+                ? "ROCKINGEST_WEB_CAPTURE_IMAGE"
+                : "ROCKINGEST_AUTOMATION_IMAGE";
     validateImageReference(service.image, `${serviceName}.image`, allowExample);
+    invariant(service.image === requireEnvironment(environment, imageKey),
+      `compose_image_mismatch:${serviceName}`);
+    invariant(service.pull_policy === "never", `compose_pull_policy:${serviceName}`);
     invariant(service.privileged !== true, `compose_privileged:${serviceName}`);
+    invariant(service.extra_hosts === undefined, `compose_host_alias_forbidden:${serviceName}`);
     if (serviceName !== "database") {
       invariant(service.read_only === true, `compose_writable_root:${serviceName}`);
       invariant((service.cap_drop ?? []).includes("ALL"), `compose_capabilities:${serviceName}`);
@@ -127,6 +279,13 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
       invariant(!source.includes("docker.sock"), `compose_docker_socket:${serviceName}`);
       invariant(typeof mount !== "object" || mount.type !== "bind", `compose_source_bind:${serviceName}`);
     }
+    for (const [kind, mounts] of [["secret", service.secrets ?? []], ["config", service.configs ?? []]]) {
+      for (const mount of mounts) {
+        if (typeof mount === "string") continue;
+        invariant(mount.uid === undefined && mount.gid === undefined && mount.mode === undefined,
+          `compose_file_${kind}_metadata_forbidden:${serviceName}:${String(mount.source ?? "unknown")}`);
+      }
+    }
     const expectedProfile = profileServices.get(serviceName);
     if (expectedProfile) {
       invariant(JSON.stringify(service.profiles) === JSON.stringify([expectedProfile]),
@@ -137,36 +296,141 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["database", ["database"]],
     ["migration", ["database"]],
     ["runtime-access", ["database"]],
-    ["api", ["app", "database", "providers"]],
+    ["api", ["app", "database", "model-client", "providers"]],
+    ["model-budget-proxy", ["database", "model-client", "model-egress"]],
     ["web", ["app"]],
     ["gateway", ["app", "edge"]],
     ["ingestion-worker", ["app", "database"]],
     ["web-capture", ["capture-egress", "database"]],
-    ["auto-patch", ["database", "model-egress"]],
-    ["codex-runtime-review", ["database", "model-egress"]],
-    ["codex-candidate-review", ["database", "model-egress"]],
+    ["auto-patch", ["database", "github-egress", "model-client"]],
+    ["codex-runtime-review", ["database", "model-client"]],
+    ["codex-candidate-review", ["database", "model-client"]],
+    ["backup", ["backup-egress", "database"]],
   ]);
   for (const [serviceName, expected] of expectedNetworks) {
     invariant(JSON.stringify(serviceNetworks(model.services[serviceName]).sort()) ===
       JSON.stringify([...expected].sort()), `service_networks_invalid:${serviceName}`);
   }
-  invariant(model.networks?.providers?.external === true &&
-    model.networks?.["capture-egress"]?.external === true &&
-    model.networks?.["model-egress"]?.external === true, "external_network_boundary_invalid");
+  invariant([
+    "app", "database", "providers", "edge", "capture-egress", "model-egress",
+    "model-client", "github-egress", "backup-egress"
+  ].every((name) => model.networks?.[name]?.external === true),
+  "external_network_boundary_invalid");
   invariant(model.volumes?.database_data?.external === true &&
     model.volumes?.immutable_evidence?.external === true &&
     model.volumes?.automation_git?.external === true &&
-    model.volumes?.automation_work?.external === true, "durable_volumes_not_external");
-  for (const serviceName of steadyServices) {
-    invariant(!(model.services[serviceName].secrets ?? []).some((secret) =>
-      (typeof secret === "string" ? secret : secret.source) === "codex_auth"),
-    `core_service_automation_secret:${serviceName}`);
+    model.volumes?.automation_work?.external === true &&
+    model.volumes?.backup_scratch?.external === true, "durable_volumes_not_external");
+
+  const secretConsumers = new Map();
+  for (const [serviceName, service] of Object.entries(model.services)) {
+    for (const secret of serviceSecrets(service)) {
+      secretConsumers.set(secret, [...(secretConsumers.get(secret) ?? []), serviceName].sort());
+    }
   }
+  const exactSecretConsumers = new Map([
+    ["bootstrap_password", ["database"]],
+    ["migrator_password", ["database"]],
+    ["runtime_password", ["database"]],
+    ["backup_password", ["database"]],
+    ["api_password", ["database"]],
+    ["model_proxy_password", ["database"]],
+    ["migrator_database_url", ["migration", "runtime-access"]],
+    ["runtime_database_url", [
+      "auto-patch", "codex-candidate-review", "codex-runtime-review",
+      "ingestion-worker", "web-capture"
+    ]],
+    ["api_database_url", ["api"]],
+    ["model_proxy_database_url", ["model-budget-proxy"]],
+    ["model_credential_private_key", ["model-budget-proxy"]],
+    ["model_credential_public_key", ["api"]],
+    ["model_proxy_control_token", ["api", "model-budget-proxy"]],
+    ["model_proxy_client_token", ["auto-patch", "codex-candidate-review", "codex-runtime-review", "model-budget-proxy"]],
+    ["internal_mutation_token", ["api"]],
+    ["github_automation_pat", ["auto-patch"]],
+    ["backup_database_url", ["backup"]],
+    ["restic_repository_password", ["backup"]],
+    ["restic_access_key_id", ["backup"]],
+    ["restic_secret_access_key", ["backup"]],
+  ]);
+  invariant(JSON.stringify([...secretConsumers.keys()].sort()) ===
+    JSON.stringify([...exactSecretConsumers.keys()].sort()), "secret_declaration_set_invalid");
+  for (const [secret, consumers] of exactSecretConsumers) {
+    invariant(JSON.stringify(secretConsumers.get(secret) ?? []) === JSON.stringify([...consumers].sort()),
+      `secret_consumers_invalid:${secret}`);
+  }
+  invariant(!JSON.stringify(model).includes("OPENAI_API_KEY"), "upstream_key_environment_forbidden");
+  invariant(!JSON.stringify(model).includes("CODEX_AUTH"), "codex_auth_mount_forbidden");
+
+  const exactCapabilities = new Map([
+    ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],
+    ["codex-runtime-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
+    ["codex-candidate-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
+    ["backup", ["CHOWN", "DAC_READ_SEARCH", "SETGID", "SETUID"]],
+  ]);
+  for (const [serviceName, expected] of exactCapabilities) {
+    invariant(JSON.stringify([...(model.services[serviceName].cap_add ?? [])].sort()) ===
+      JSON.stringify([...expected].sort()), `compose_cap_add_invalid:${serviceName}`);
+  }
+
+  const apiEnvironment = model.services.api.environment ?? {};
+  invariant(apiEnvironment.NODE_ENV === "production", "api_node_environment_invalid");
+  invariant(apiEnvironment.MODEL_CREDENTIAL_PUBLIC_KEY_FILE === "/run/secrets/model-credential-public-key" &&
+    apiEnvironment.MODEL_PROXY_CONTROL_TOKEN_FILE === "/run/secrets/model-proxy-control-token" &&
+    apiEnvironment.INTERNAL_MUTATION_TOKEN_FILE === "/run/secrets/internal-mutation-token",
+  "api_control_plane_files_invalid");
+  invariant(model.services["model-budget-proxy"].environment?.OPENAI_API_ORIGIN ===
+    "https://api.openai.com", "model_upstream_origin_invalid");
+  invariant(model.services.backup.environment?.XDG_CACHE_HOME === "/tmp/restic-cache",
+    "backup_cache_not_ephemeral");
+  for (const [serviceName, expectedModel, modelKey] of [
+    ["auto-patch", "gpt-5.6-sol", "AUTO_PATCH_MODEL"],
+    ["codex-runtime-review", "gpt-5.6-luna", "CODEX_REVIEW_MODEL"],
+    ["codex-candidate-review", "gpt-5.6-luna", "CODEX_CANDIDATE_AUTOMATION_MODEL"],
+  ]) {
+    const serviceEnvironment = model.services[serviceName].environment ?? {};
+    invariant(serviceEnvironment[modelKey] === expectedModel,
+      `model_assignment_invalid:${serviceName}`);
+    invariant(serviceEnvironment.ROCKINGEST_MODEL_PROXY_BASE_URL ===
+      "http://model-budget-proxy:4101/v1", `model_proxy_origin_invalid:${serviceName}`);
+  }
+  const autoPatchEnvironment = model.services["auto-patch"].environment ?? {};
+  invariant(autoPatchEnvironment.ROCKINGEST_RELEASE_COMMIT ===
+    requireEnvironment(environment, "ROCKINGEST_RELEASE_COMMIT") &&
+    autoPatchEnvironment.ROCKINGEST_RELEASE_TREE ===
+    requireEnvironment(environment, "ROCKINGEST_RELEASE_TREE"),
+  "automation_source_identity_invalid");
+  const autoPatchCommand = JSON.stringify(model.services["auto-patch"].command ?? []);
+  invariant(autoPatchCommand.includes("git -C /app fetch") &&
+    autoPatchCommand.includes("git -C /app update-ref refs/heads/main"),
+  "automation_source_checkout_missing");
+
+  const exactMemory = new Map([
+    ["database", 1024 ** 3],
+    ["api", 512 * 1024 ** 2],
+    ["model-budget-proxy", 256 * 1024 ** 2],
+    ["web", 128 * 1024 ** 2],
+    ["gateway", 128 * 1024 ** 2],
+    ["ingestion-worker", 2560 * 1024 ** 2],
+    ["web-capture", 768 * 1024 ** 2],
+    ["auto-patch", 1536 * 1024 ** 2],
+    ["codex-runtime-review", 1536 * 1024 ** 2],
+    ["codex-candidate-review", 1536 * 1024 ** 2],
+  ]);
+  for (const [serviceName, bytes] of exactMemory) {
+    invariant(memoryBytes(model.services[serviceName].mem_limit) === bytes,
+      `compose_memory_limit_invalid:${serviceName}`);
+  }
+
   for (const [serviceName, service] of Object.entries(model.services)) {
     const ports = service.ports ?? [];
     if (serviceName === "gateway") {
       invariant(ports.length === 1 && ports[0].host_ip === "127.0.0.1" &&
         String(ports[0].published) === "3350", "gateway_publication_invalid");
+    } else if (serviceName === "api") {
+      invariant(ports.length === 1 && ports[0].host_ip === "127.0.0.1" &&
+        String(ports[0].published) === "3351" && String(ports[0].target) === "4102",
+      "monitoring_publication_invalid");
     } else invariant(ports.length === 0, `private_service_published:${serviceName}`);
   }
   validateReleaseEnvironment(environment, { allowExample });
@@ -181,22 +445,64 @@ function command(commandName, arguments_, options = {}) {
 export function renderCompose(environmentPath) {
   return JSON.parse(command("docker", ["compose", "--env-file", environmentPath,
     "--file", composePath, "--profile", "migration", "--profile", "runtime-access",
-    "--profile", "codex-review", "--profile", "auto-patch",
+    "--profile", "codex-review", "--profile", "auto-patch", "--profile", "backup",
     "config", "--format", "json"]));
 }
 
-async function validateSecretFiles(environment) {
-  for (const [key, owner] of secretFileOwners) {
+export function validateSecretFileMetadata(key, metadata) {
+  invariant(secretPathKeys.includes(key), `secret_key_invalid:${key}`);
+  invariant(metadata.isFile() && !metadata.isSymbolicLink(), `secret_file_invalid:${key}`);
+  invariant(metadata.uid === 0, `secret_owner_invalid:${key}`);
+  const serviceReadable = serviceReadableSecretPathKeys.has(key);
+  invariant(metadata.gid === (serviceReadable ? 10001 : 0), `secret_group_invalid:${key}`);
+  invariant((metadata.mode & 0o777) === (serviceReadable ? 0o440 : 0o400),
+    `secret_mode_invalid:${key}`);
+  invariant(metadata.size > 0 && metadata.size <= 16384, `secret_size_invalid:${key}`);
+}
+
+export function validateModelPriceCatalogMetadata(metadata) {
+  invariant(metadata.isFile() && !metadata.isSymbolicLink(), "model_price_catalog_file_invalid");
+  invariant(metadata.uid === 0 && metadata.gid === 10001 && (metadata.mode & 0o777) === 0o440,
+    "model_price_catalog_permissions_invalid");
+  invariant(metadata.size > 0 && metadata.size <= 16384, "model_price_catalog_size_invalid");
+}
+
+async function validatePrivateFiles(environment) {
+  for (const key of secretPathKeys) {
     const metadata = await lstat(requireEnvironment(environment, key));
-    invariant(metadata.isFile() && !metadata.isSymbolicLink(), `secret_file_invalid:${key}`);
-    invariant((metadata.mode & 0o777) === 0o400, `secret_mode_invalid:${key}`);
-    invariant(metadata.uid === owner, `secret_owner_invalid:${key}`);
-    invariant(metadata.size > 0 && metadata.size <= 4096, `secret_size_invalid:${key}`);
+    validateSecretFileMetadata(key, metadata);
   }
+  const databaseSecrets = new Map();
+  for (const key of [
+    "ROCKINGEST_BOOTSTRAP_PASSWORD_FILE",
+    ...databaseRoleCredentials.flatMap(([passwordKey, urlKey]) => [passwordKey, urlKey])
+  ]) {
+    databaseSecrets.set(key, (await readFile(requireEnvironment(environment, key), "utf8")));
+  }
+  validateDatabaseSecretValues(databaseSecrets);
+  const privateKey = createPrivateKey(await readFile(requireEnvironment(
+    environment, "ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE"
+  )));
+  const publicKey = createPublicKey(await readFile(requireEnvironment(
+    environment, "ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE"
+  )));
+  invariant(privateKey.asymmetricKeyType === "x25519" && publicKey.asymmetricKeyType === "x25519",
+    "model_credential_key_type_invalid");
+  invariant(createPublicKey(privateKey).export({ type: "spki", format: "der" }).equals(
+    publicKey.export({ type: "spki", format: "der" })
+  ), "model_credential_key_pair_mismatch");
+
+  const catalogPath = requireEnvironment(environment, "ROCKINGEST_MODEL_PRICE_CATALOG_FILE");
+  const catalogMetadata = await lstat(catalogPath);
+  validateModelPriceCatalogMetadata(catalogMetadata);
+  const catalog = await readFile(catalogPath);
+  invariant(createHash("sha256").update(catalog).digest("hex") ===
+    requireEnvironment(environment, "ROCKINGEST_MODEL_PRICE_CATALOG_SHA256"),
+  "model_price_catalog_file_digest_invalid");
 }
 
 function validateLocalImages(environment) {
-  for (const key of coreImageKeys) {
+  for (const key of imageKeys) {
     const reference = requireEnvironment(environment, key);
     const digests = JSON.parse(command("docker", ["image", "inspect", reference,
       "--format", "{{json .RepoDigests}}"]));
@@ -211,15 +517,21 @@ function parseComposePs(output) {
 }
 
 async function runLive(environmentPath, environment) {
-  const containers = parseComposePs(command("docker", ["compose", "--env-file", environmentPath,
-    "--file", composePath, "ps", "--format", "json"]));
-  for (const service of steadyServices) {
+  const composeArguments = ["compose", "--env-file", environmentPath, "--file", composePath,
+    "--profile", "codex-review", "--profile", "auto-patch"];
+  const containers = parseComposePs(command("docker", [...composeArguments, "ps", "--format", "json"]));
+  for (const service of [...steadyServices, "auto-patch", "codex-runtime-review", "codex-candidate-review"]) {
     const container = containers.find((entry) => entry.Service === service);
     invariant(container?.State === "running", `container_not_running:${service}`);
     invariant(!container.Health || container.Health === "healthy", `container_unhealthy:${service}`);
   }
-  const response = await fetch("http://127.0.0.1:3350/", { signal: AbortSignal.timeout(5000) });
+  const response = await fetch("http://127.0.0.1:3350/", {
+    headers: { host: "rockingest.topomare.de" },
+    signal: AbortSignal.timeout(5000)
+  });
   invariant(response.status < 500, "gateway_loopback_failed");
+  const monitoring = await fetch("http://127.0.0.1:3351/ready", { signal: AbortSignal.timeout(5000) });
+  invariant(monitoring.ok, "monitoring_readiness_failed");
   const providerProbe = [
     "const origins=['http://platform-api:3200','http://rockdb-api:3200'];",
     "for(const origin of origins){const r=await fetch(origin+'/health/ready');if(r.status>=500)process.exit(1)}",
@@ -248,7 +560,7 @@ export async function validateDeployment({ mode, environmentPath, allowExample =
   const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
   validateRenderedCompose(renderCompose(environmentPath), environment, { allowExample });
   if (!allowExample) {
-    await validateSecretFiles(environment);
+    await validatePrivateFiles(environment);
     validateLocalImages(environment);
   }
   if (mode === "live") await runLive(environmentPath, environment);

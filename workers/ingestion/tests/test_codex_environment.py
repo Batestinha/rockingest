@@ -17,9 +17,11 @@ from climbing_ingest_worker.codex_environment import (
     child_uid_process_ids,
     codex_child_process_config,
     codex_popen_kwargs,
+    codex_model_provider_override,
     codex_review_exec_args,
     copy_storage_file_into_workspace,
     prepare_codex_workspace,
+    parse_codex_jsonl_usage,
     reap_child_uid_processes,
     require_child_uid_reaped,
     stage_codex_home,
@@ -44,6 +46,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             "PLATFORM_API_ORIGIN": "https://controller.invalid",
             "ROCKDB_API_ORIGIN": "https://controller.invalid",
             "CONTROLLER_SECRET": "must-not-leak",
+            "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
+            "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
         }
 
         child = codex_child_process_config(source, parent_uid=0, parent_gid=0)
@@ -55,11 +59,12 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             {
                 "PATH": "/usr/local/bin:/usr/bin:/bin",
                 "HOME": "/home/codex-child",
-                "CODEX_HOME": "/home/codex-child/.codex",
                 "TMPDIR": "/tmp/codex-child",
                 "SSL_CERT_FILE": "/etc/ssl/cert.pem",
                 "LANG": "C.UTF-8",
                 "HTTPS_PROXY": "http://model-proxy.invalid:8080",
+                "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
+                "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
             },
         )
         self.assertTrue(
@@ -113,13 +118,21 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 cwd=root,
                 output_path=output_path,
                 codex_home=codex_home,
-                model="gpt-test",
+                model="gpt-5.6-luna",
+                proxy_base_url="http://model-budget-proxy:4101/v1",
+                workload="runtime_review",
+                run_id="00000000-0000-4000-8000-000000000001",
             )
 
         self.assertEqual(args[:5], ["codex", "--wrapper-flag", "--ask-for-approval", "never", "exec"])
         self.assertNotIn("--sandbox", args)
         self.assertIn("--ignore-user-config", args)
         self.assertIn("--strict-config", args)
+        self.assertIn("--json", args)
+        self.assertIn('model_provider="rockingest"', args)
+        self.assertTrue(any('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"' in value for value in args))
+        self.assertTrue(any('"x-rockingest-workload"="runtime_review"' in value for value in args))
+        self.assertTrue(any('exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"]' in value for value in args))
         self.assertIn(f'default_permissions="{CODEX_REVIEW_PERMISSION_PROFILE}"', args)
         self.assertTrue(
             any(
@@ -131,53 +144,81 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             )
         )
         self.assertIn("--ephemeral", args)
-        self.assertEqual(args[-3:], ["-m", "gpt-test", "-"])
+        self.assertEqual(args[-3:], ["-m", "gpt-5.6-luna", "-"])
 
-    def test_controller_auth_is_staged_without_copying_user_config(self) -> None:
+    def test_empty_codex_home_is_staged_with_only_proxy_authentication(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            source_home = root / "controller-codex-home"
-            source_home.mkdir(mode=0o700)
-            source_auth = source_home / "auth.json"
-            source_auth.write_text('{"token":"control-plane-only"}\n', encoding="utf-8")
-            source_auth.chmod(0o600)
-            (source_home / "config.toml").write_text("untrusted = true\n", encoding="utf-8")
             runtime_root = root / "runtime"
             child = CodexChildProcessConfig(
                 12002,
                 12003,
-                {"PATH": "/usr/bin:/bin", "CODEX_HOME": str(source_home), "HOME": "/root"},
+                {
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/root",
+                    "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
+                    "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
+                },
             )
 
             environment = stage_codex_home(child, runtime_root)
             staged_home = Path(environment["CODEX_HOME"])
 
-            self.assertNotEqual(staged_home, source_home)
             self.assertEqual(staged_home.parent, Path(environment["HOME"]))
-            self.assertEqual(
-                (staged_home / "auth.json").read_text(encoding="utf-8"),
-                '{"token":"control-plane-only"}\n',
-            )
-            self.assertEqual(stat.S_IMODE((staged_home / "auth.json").stat().st_mode), 0o600)
+            self.assertEqual(list(staged_home.iterdir()), [])
+            self.assertFalse((staged_home / "auth.json").exists())
             self.assertFalse((staged_home / "config.toml").exists())
-            self.assertEqual(source_auth.read_text(encoding="utf-8"), '{"token":"control-plane-only"}\n')
+            self.assertNotIn("OPENAI_API_KEY", environment)
 
-    def test_staging_rejects_auth_readable_by_the_child_identity(self) -> None:
+    def test_staging_rejects_missing_or_malformed_proxy_boundary(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            source_home = root / "controller-codex-home"
-            source_home.mkdir()
-            source_auth = source_home / "auth.json"
-            source_auth.write_text('{"token":"unsafe"}\n', encoding="utf-8")
-            source_auth.chmod(0o600)
             child = CodexChildProcessConfig(
                 os.geteuid(),
                 os.getegid(),
-                {"CODEX_HOME": str(source_home)},
+                {},
             )
 
-            with self.assertRaisesRegex(RuntimeError, "credential source must not be controlled"):
+            with self.assertRaisesRegex(RuntimeError, "model-proxy token is required"):
                 stage_codex_home(child, root / "runtime")
+            with self.assertRaisesRegex(RuntimeError, "base URL is invalid"):
+                stage_codex_home(
+                    CodexChildProcessConfig(
+                        12002,
+                        12003,
+                        {
+                            "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
+                            "ROCKINGEST_MODEL_PROXY_BASE_URL": "file:///controller-secret",
+                        },
+                    ),
+                    root / "runtime-two",
+                )
+
+    def test_provider_override_and_jsonl_usage_are_strict(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "base URL is invalid"):
+            codex_model_provider_override(
+                proxy_base_url="http://user:secret@proxy.invalid/v1",
+                workload="runtime_review",
+                run_id="run-1",
+            )
+        with self.assertRaisesRegex(RuntimeError, "run identifier is invalid"):
+            codex_model_provider_override(
+                proxy_base_url="http://proxy.invalid/v1",
+                workload="runtime_review",
+                run_id="run-1\nheader",
+            )
+        self.assertEqual(
+            parse_codex_jsonl_usage(
+                json.dumps({"type": "turn.started"})
+                + "\n"
+                + json.dumps({
+                    "type": "turn.completed",
+                    "usage": {"input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3},
+                })
+            ),
+            {"input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3},
+        )
+        self.assertIsNone(parse_codex_jsonl_usage("not-json"))
 
     def test_storage_evidence_copy_is_contained_and_rejects_all_symlink_paths(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -238,6 +279,10 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                     cwd=workspace,
                     output_path=root / "output.txt",
                     codex_home=codex_home,
+                    model="gpt-5.6-luna",
+                    proxy_base_url="http://model-budget-proxy:4101/v1",
+                    workload="runtime_review",
+                    run_id="00000000-0000-4000-8000-000000000001",
                 )
                 if value.startswith(f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}=")
             )
@@ -412,8 +457,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
 if [ -r "$1" ]; then exit 21; fi
 if cat "/proc/$PPID/environ" >/dev/null 2>&1; then exit 22; fi
 if [ "${DATABASE_URL+x}" = x ]; then exit 23; fi
+if [ "${CODEX_HOME+x}" = x ]; then exit 24; fi
 test "$HOME" = /tmp
-test "$CODEX_HOME" = /tmp/codex-home
 """
 
             result = subprocess.run(

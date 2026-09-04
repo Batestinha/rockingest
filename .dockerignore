@@ -4,6 +4,7 @@ dist
 **/dist
 .vite
 .venv
+.providers
 __pycache__
 **/__pycache__
 *.pyc

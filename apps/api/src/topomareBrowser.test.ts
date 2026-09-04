@@ -102,6 +102,35 @@ describe("Topomare climbing-ingest browser boundary", () => {
     }
   });
 
+  it("bounds real internal provider responses before buffering them", async () => {
+    const server = createServer((_request, response) => {
+      response.setHeader("content-type", "application/json");
+      response.end(Buffer.alloc(8 * 1024 * 1024 + 1, 0x20));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      await assert.rejects(
+        topomareBrowserInternals.requestWithExactHost({
+          origin: `http://127.0.0.1:${address.port}`,
+          pathAndQuery: "/v1/auth/session",
+          method: "GET",
+          headers: new Headers({ host: "rockingest.topomare.de" }),
+          timeoutMs: 5_000
+        }),
+        /exceeded the browser boundary/u
+      );
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => (
+        error ? reject(error) : resolve()
+      )));
+    }
+  });
+
   it("rejects every alternate browser-origin configuration", () => {
     for (const browserOrigins of [
       ["https://climbing-guide-ingest.example.ts.net"],
@@ -156,7 +185,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     );
   });
 
-  it("proxies only the eight exact mappings and preserves the browser boundary headers", async () => {
+  it("proxies only the nine exact mappings and preserves the browser boundary headers", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     const fetcher: typeof fetch = async (input, init) => {
       requests.push({ url: String(input), ...(init ? { init } : {}) });
@@ -187,8 +216,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
         host: "rockingest.topomare.de",
         origin: "https://rockingest.topomare.de",
         cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
-        "x-topomare-csrf": "csrf",
-        authorization: "Bearer browser-value-must-be-stripped"
+        "x-topomare-csrf": "csrf"
       }
     });
     assert.equal(response.statusCode, 200);
@@ -203,6 +231,18 @@ describe("Topomare climbing-ingest browser boundary", () => {
     assert.equal(response.headers["cache-control"], "no-store");
     assert.equal(response.headers.location, "/after-login");
     assert.equal(response.headers["set-cookie"], undefined);
+
+    const bearerResponse = await app.inject({
+      method: "GET",
+      url: "/api/v1/catalog/search?q=Serra%20Azul&limit=5",
+      headers: {
+        host: "rockingest.topomare.de",
+        authorization: "Bearer browser-value-must-be-rejected"
+      }
+    });
+    assert.equal(bearerResponse.statusCode, 400);
+    assert.equal(bearerResponse.json().error, "browser_authorization_forbidden");
+    assert.equal(requests.length, 1);
 
     const unknownRoute = await app.inject({
       method: "GET",
@@ -261,5 +301,33 @@ describe("Topomare climbing-ingest browser boundary", () => {
     assert.equal(sessionCookies.length, 2);
     assert.equal(requests[2]?.url, "https://platform.topomare.test/v1/auth/session");
     await app.close();
+  });
+
+  it("requires the strict opaque Platform configuration grant projection", async () => {
+    const fixture = {
+      schemaVersion: 1,
+      authorized: true,
+      applicationKey: "climbing-ingest",
+      permissionKey: "climbing_ingest.configure",
+      topomareUserId: "00000000-0000-4000-8000-000000000001",
+      accountStatus: "ACTIVE"
+    } as const;
+    const context = createUpstream(async () => new Response(null, { status: 500 }))
+      .context({ host: "rockingest.topomare.de" });
+    const valid = createUpstream(async () => new Response(JSON.stringify(fixture), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    }));
+    assert.deepEqual(await valid.requireConfigurationAuthorization(context), fixture);
+
+    const wrongPermission = createUpstream(async () => new Response(JSON.stringify({
+      ...fixture,
+      permissionKey: "climbing_ingest.submit"
+    }), { status: 200, headers: { "content-type": "application/json" } }));
+    await assert.rejects(
+      wrongPermission.requireConfigurationAuthorization(context),
+      (error: unknown) => error instanceof TopomareBrowserError
+        && error.code === "central_response_invalid"
+    );
   });
 });

@@ -18,6 +18,75 @@ export const SubmissionAuthorizationSchema = z.object({
   accountStatus: z.literal("ACTIVE")
 }).strict();
 
+export const ConfigurationAuthorizationSchema = z.object({
+  schemaVersion: z.literal(1),
+  authorized: z.literal(true),
+  applicationKey: z.literal("climbing-ingest"),
+  permissionKey: z.literal("climbing_ingest.configure"),
+  topomareUserId: UuidSchema,
+  accountStatus: z.literal("ACTIVE")
+}).strict();
+
+const CredentialVersionSchema = z.object({
+  version: z.number().int().positive(),
+  fingerprint: z.string().regex(/^sha256:[a-f0-9]{16}$/u),
+  status: z.enum(["pending_validation", "active", "invalid", "superseded", "revoked"]),
+  validationStatus: z.enum(["pending", "valid", "invalid", "unavailable"]),
+  validationCode: z.string().nullable(),
+  createdAt: IsoDateSchema,
+  validatedAt: IsoDateSchema.nullable(),
+  activatedAt: IsoDateSchema.nullable(),
+  revokedAt: IsoDateSchema.nullable()
+}).strict();
+
+export const ModelCredentialStateSchema = z.object({
+  provider: z.literal("openai"),
+  configured: z.boolean(),
+  paused: z.boolean(),
+  pauseReason: z.string().nullable(),
+  updatedAt: IsoDateSchema,
+  active: CredentialVersionSchema.nullable(),
+  recentVersions: z.array(CredentialVersionSchema),
+  assignments: z.array(z.object({
+    workload: z.enum(["runtime_review", "candidate_review", "parser_patch"]),
+    model: z.enum(["gpt-5.6-luna", "gpt-5.6-sol"]),
+    maxOutputTokens: z.number().int().positive()
+  }).strict()),
+  recovery: z.object({
+    backupCompletedAt: IsoDateSchema.nullable(),
+    restoreRehearsalCompletedAt: IsoDateSchema.nullable()
+  }).strict(),
+  automation: z.object({
+    activationReady: z.boolean(),
+    blockers: z.array(z.string())
+  }).strict()
+}).strict();
+
+const BudgetPeriodSchema = z.object({
+  periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+  ceilingMicroEur: z.number().int().nonnegative(),
+  spentMicroEur: z.number().int().nonnegative(),
+  reservedMicroEur: z.number().int().nonnegative(),
+  remainingMicroEur: z.number().int().nonnegative()
+}).strict();
+
+export const ModelBudgetSchema = z.object({
+  timezone: z.literal("Europe/Lisbon"),
+  daily: BudgetPeriodSchema,
+  monthly: BudgetPeriodSchema,
+  recentUsage: z.array(z.object({
+    requestId: UuidSchema,
+    workload: z.string(),
+    runId: z.string(),
+    model: z.string(),
+    responseId: z.string().nullable(),
+    status: z.enum(["reserved", "settled", "uncertain"]),
+    createdAt: IsoDateSchema,
+    reservedMicroEur: z.number().int().nonnegative(),
+    settledMicroEur: z.number().int().nonnegative().nullable()
+  }).strict())
+}).strict();
+
 const SourceDocumentSchema = z.object({
   id: UuidSchema,
   originalFilename: z.string().min(1),
@@ -125,6 +194,8 @@ const CatalogSubmissionSchema = z.object({
 }).strict();
 
 export type Session = z.infer<typeof SessionSchema>;
+export type ModelCredentialState = z.infer<typeof ModelCredentialStateSchema>;
+export type ModelBudget = z.infer<typeof ModelBudgetSchema>;
 export type ReviewProposal = z.infer<typeof ReviewProposalSchema>;
 export type ReviewProposalPage = z.infer<typeof ReviewProposalPageSchema>;
 export type CatalogSearchResult = z.infer<typeof CatalogSearchResultSchema>;
@@ -187,12 +258,49 @@ async function mutationJson<T>(url: string, schema: z.ZodType<T>, body: unknown)
   });
 }
 
+async function mutationJsonWithMethod<T>(
+  method: "POST" | "PUT",
+  url: string,
+  schema: z.ZodType<T>,
+  body: unknown
+): Promise<T> {
+  return requestJson(url, schema, {
+    method,
+    headers: {
+      "content-type": "application/json",
+      "x-topomare-csrf": csrfToken()
+    },
+    body: JSON.stringify(body)
+  });
+}
+
 export const ingestApi = {
   session: () => requestJson("/api/v1/auth/session", SessionSchema),
   submissionAuthorization: () => requestJson(
     "/api/v1/integrations/climbing-ingest/submission-authorization",
     SubmissionAuthorizationSchema
   ),
+  configurationAuthorization: () => requestJson(
+    "/api/v1/integrations/climbing-ingest/configuration-authorization",
+    ConfigurationAuthorizationSchema
+  ),
+  modelCredentialState: () => requestJson(
+    "/api/admin/model-credentials/openai",
+    ModelCredentialStateSchema
+  ),
+  rotateOpenAiCredential: (apiKey: string) => mutationJsonWithMethod(
+    "PUT",
+    "/api/admin/model-credentials/openai",
+    ModelCredentialStateSchema,
+    { apiKey }
+  ),
+  revokeOpenAiCredential: () => mutationJsonWithMethod(
+    "POST",
+    "/api/admin/model-credentials/openai/revoke",
+    ModelCredentialStateSchema,
+    {}
+  ),
+  modelBudget: () => requestJson("/api/admin/model-budget", ModelBudgetSchema),
   proposals: (input: { status: string; query: string; limit: number; offset: number }) => {
     const query = new URLSearchParams({
       status: input.status,

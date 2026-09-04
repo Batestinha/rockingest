@@ -1,0 +1,15 @@
+[Unit]
+Description=Rockingest isolated restore rehearsal
+After=topomare-rockingest.service
+Requires=topomare-rockingest.service
+StartLimitIntervalSec=6h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/topomare-rockingest-container-launcher restore-rehearsal
+TimeoutStartSec=12h
+Restart=on-failure
+RestartSec=15min
+Nice=10
+IOSchedulingClass=idle

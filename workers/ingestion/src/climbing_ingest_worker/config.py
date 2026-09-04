@@ -23,9 +23,9 @@ class WorkerRuntimeSettings:
     automation_safe_mode_enabled: bool = False
     automation_safe_mode_reason: str | None = None
     automation_max_host_load_1m: float = 6.0
-    automation_min_available_memory_mb: int = 1024
-    llm_monthly_budget_eur: float = 25.0
-    llm_daily_budget_eur: float = 5.0
+    automation_min_available_memory_mb: int = 1536
+    llm_monthly_budget_eur: float = 200.0
+    llm_daily_budget_eur: float = 20.0
     llm_assist_mode: Literal["disabled", "selective", "all_pages"] = "disabled"
     llm_max_pages_per_run: int = 20
     llm_max_tasks_per_run: int = 12
@@ -57,10 +57,10 @@ def resolve_worker_runtime_settings(values: Mapping[str, Any] | None = None) -> 
     return WorkerRuntimeSettings(
         automation_safe_mode_enabled=_boolean(settings.get("automation.safeModeEnabled"), False),
         automation_safe_mode_reason=_optional_string(settings.get("automation.safeModeReason")),
-        automation_max_host_load_1m=max(0, _number(settings.get("automation.maxHostLoad1m"), 6.0)),
-        automation_min_available_memory_mb=max(0, int(_number(settings.get("automation.minAvailableMemoryMb"), 1024))),
-        llm_monthly_budget_eur=max(0, _number(settings.get("llm.monthlyBudgetEur"), 25.0)),
-        llm_daily_budget_eur=max(0, _number(settings.get("llm.dailyBudgetEur"), 5.0)),
+        automation_max_host_load_1m=6.0,
+        automation_min_available_memory_mb=1536,
+        llm_monthly_budget_eur=200.0,
+        llm_daily_budget_eur=20.0,
         llm_assist_mode=mode,
         llm_max_pages_per_run=max(0, int(_number(settings.get("worker.llmMaxPagesPerRun"), 20))),
         llm_max_tasks_per_run=max(0, int(_number(settings.get("worker.llmMaxTasksPerRun"), 12))),

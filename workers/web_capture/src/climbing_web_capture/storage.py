@@ -47,7 +47,12 @@ class ContentAddressedStore:
                 handle.flush()
                 os.fsync(handle.fileno())
         except FileExistsError:
-            if path.stat().st_size != len(content) or sha256_bytes(path.read_bytes()) != sha256_bytes(content):
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or path.stat().st_size != len(content)
+                or sha256_bytes(path.read_bytes()) != sha256_bytes(content)
+            ):
                 raise RuntimeError(f"Content-addressed path collision at {path}.")
 
     def put_blob(self, content: bytes) -> StoredContent:
@@ -90,12 +95,20 @@ class ContentAddressedStore:
             digest = self._sha256_file(temporary_path)
             target = self.root / "archives" / "sha256" / digest[:2] / f"{digest}.zip"
             target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists():
-                if target.stat().st_size != temporary_path.stat().st_size or self._sha256_file(target) != digest:
+            try:
+                # Publish without ever replacing an existing immutable path.
+                # A concurrent writer either creates the path first or verifies
+                # the exact same completed archive below.
+                os.link(temporary_path, target)
+            except FileExistsError:
+                if (
+                    target.is_symlink()
+                    or not target.is_file()
+                    or target.stat().st_size != temporary_path.stat().st_size
+                    or self._sha256_file(target) != digest
+                ):
                     raise RuntimeError(f"Content-addressed archive collision at {target}.")
-                temporary_path.unlink()
-            else:
-                os.replace(temporary_path, target)
+            temporary_path.unlink()
             return StoredContent(digest, target, target.stat().st_size, target.name)
         finally:
             if temporary_path.exists():

@@ -18,11 +18,11 @@ class WorkerConfigTest(unittest.TestCase):
     def test_runtime_settings_require_codex_review_without_db_values(self) -> None:
         self.assertEqual(resolve_worker_runtime_settings().llm_assist_mode, "disabled")
         self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "all_pages")
-        self.assertEqual(resolve_worker_runtime_settings().llm_monthly_budget_eur, 25)
-        self.assertEqual(resolve_worker_runtime_settings().llm_daily_budget_eur, 5)
+        self.assertEqual(resolve_worker_runtime_settings().llm_monthly_budget_eur, 200)
+        self.assertEqual(resolve_worker_runtime_settings().llm_daily_budget_eur, 20)
         self.assertFalse(resolve_worker_runtime_settings().automation_safe_mode_enabled)
         self.assertEqual(resolve_worker_runtime_settings().automation_max_host_load_1m, 6)
-        self.assertEqual(resolve_worker_runtime_settings().automation_min_available_memory_mb, 1024)
+        self.assertEqual(resolve_worker_runtime_settings().automation_min_available_memory_mb, 1536)
         self.assertTrue(resolve_worker_runtime_settings().rendered_table_extraction_enabled)
         self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_pages_per_run, 8)
         self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_rotations_per_page, 4)
@@ -106,8 +106,8 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(settings.llm_review_min_candidate_confidence, 1)
         self.assertFalse(settings.llm_review_include_images)
         self.assertEqual(settings.llm_review_min_finding_severity, "high")
-        self.assertEqual(settings.llm_monthly_budget_eur, 40)
-        self.assertEqual(settings.llm_daily_budget_eur, 6)
+        self.assertEqual(settings.llm_monthly_budget_eur, 200)
+        self.assertEqual(settings.llm_daily_budget_eur, 20)
         self.assertEqual(settings.llm_max_spend_per_run_eur, 2.5)
         self.assertEqual(settings.llm_max_spend_per_document_eur, 1.25)
         self.assertEqual(settings.llm_max_spend_per_text_page_eur, 0.04)
@@ -118,10 +118,10 @@ class WorkerConfigTest(unittest.TestCase):
         self.assertEqual(settings.rendered_table_max_pages_per_run, 3)
         self.assertEqual(settings.rendered_table_max_rotations_per_page, 4)
         self.assertEqual(settings.rendered_table_sparse_text_line_threshold, 12)
+        self.assertEqual(settings.automation_max_host_load_1m, 6)
+        self.assertEqual(settings.automation_min_available_memory_mb, 1536)
         self.assertTrue(settings.automation_safe_mode_enabled)
         self.assertEqual(settings.automation_safe_mode_reason, "maintenance")
-        self.assertEqual(settings.automation_max_host_load_1m, 4.5)
-        self.assertEqual(settings.automation_min_available_memory_mb, 1536)
 
 
 if __name__ == "__main__":

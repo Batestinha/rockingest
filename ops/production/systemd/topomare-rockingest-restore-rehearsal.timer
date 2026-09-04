@@ -1,0 +1,11 @@
+[Unit]
+Description=Monthly Rockingest restore rehearsal in Europe/Lisbon
+
+[Timer]
+OnCalendar=*-*-01 03:30:00 Europe/Lisbon
+Persistent=true
+RandomizedDelaySec=0
+Unit=topomare-rockingest-restore-rehearsal.service
+
+[Install]
+WantedBy=timers.target

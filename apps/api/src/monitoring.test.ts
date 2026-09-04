@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { monitoringInternals } from "./monitoring.js";
+
+test("monitoring values contain no request or credential detail", () => {
+  assert.equal(monitoringInternals.ageSeconds("2026-09-03T00:00:00Z", Date.parse("2026-09-03T00:01:00Z")), 60);
+  assert.equal(monitoringInternals.ageSeconds(null), -1);
+  assert.equal(monitoringInternals.isFresh(
+    "2026-09-03T00:00:00Z", 60, Date.parse("2026-09-03T00:01:00Z")
+  ), true);
+  assert.equal(monitoringInternals.isFresh(
+    "2026-09-03T00:00:00Z", 59, Date.parse("2026-09-03T00:01:00Z")
+  ), false);
+  assert.equal(
+    monitoringInternals.metric("rockingest_value", 12, { period: "day" }),
+    'rockingest_value{period="day"} 12'
+  );
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql, /FROM backup_recovery_sets/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql, /FROM heavy_job_attempts/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql, /workload = 'backup'/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql, /state = 'failed'/u);
+});

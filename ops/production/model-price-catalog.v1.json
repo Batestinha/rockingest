@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "rockingest.model-price-catalog.v1",
+  "version": "2026-09-03.1",
+  "effectiveFrom": "2026-09-03T15:00:00.000Z",
+  "validUntil": "2026-10-03T00:00:00.000Z",
+  "currency": "USD",
+  "officialPricingSources": [
+    "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+    "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
+  ],
+  "fx": {
+    "source": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html",
+    "observedAt": "2026-09-03T15:00:00.000Z",
+    "eurPerUsd": 0.86095566,
+    "marginBasisPoints": 1000
+  },
+  "longContext": {
+    "inputTokenThreshold": 272000,
+    "inputMultiplier": 2,
+    "outputMultiplier": 1.5
+  },
+  "cacheWriteInputMultiplier": 1.25,
+  "models": {
+    "gpt-5.6-luna": {
+      "inputUsdPerMillionTokens": 0.2,
+      "cachedInputUsdPerMillionTokens": 0.02,
+      "outputUsdPerMillionTokens": 1.2
+    },
+    "gpt-5.6-sol": {
+      "inputUsdPerMillionTokens": 4,
+      "cachedInputUsdPerMillionTokens": 0.4,
+      "outputUsdPerMillionTokens": 20
+    }
+  }
+}

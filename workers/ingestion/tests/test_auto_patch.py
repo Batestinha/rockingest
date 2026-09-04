@@ -9,7 +9,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from climbing_ingest_worker.auto_patch import (
     AutoPatchConfig,
@@ -28,6 +28,7 @@ from climbing_ingest_worker.auto_patch import (
     codex_feedback_decision,
     codex_exec_args,
     create_verification_report_file,
+    enforce_allowed_changes,
     enforce_parser_version_bump,
     ensure_parser_version_bump,
     eval_report_path,
@@ -36,14 +37,26 @@ from climbing_ingest_worker.auto_patch import (
     git_apply_check_args,
     git_safe_directory_args,
     git_status_path,
+    git_status_paths,
+    github_pr_merge_args,
+    interrupted_run_resume_status,
+    is_cleanup_safe_automation_branch,
     is_runtime_worktree_path,
+    merged_pr_commit_sha,
+    merge_existing_pr,
     next_parser_version,
     normalize_patch_diff,
     parse_file_replacements,
+    pull_request_rollout_state,
+    queue_deployment_request,
     is_requeueable_interrupted_run,
     retryable_patch_synthesis_error,
     read_verification_report_file,
     reap_child_uid_processes,
+    requeue_deferred_claim,
+    require_trusted_pull_request_url,
+    retained_run_worktree_paths,
+    resolve_worktree_base,
     resolve_verification_executable,
     risk_level_for_parser_gap,
     run_command,
@@ -88,6 +101,263 @@ def write_parser_version(root: Path, version: str) -> None:
 
 
 class AutoPatchFixtureTest(unittest.TestCase):
+    def test_human_pull_request_rollout_requires_exact_branch_and_merge_identity(self) -> None:
+        branch = "auto/parser-gap/22222222/route-parser"
+        base = "main"
+        self.assertEqual(
+            pull_request_rollout_state(
+                json.dumps({
+                    "state": "OPEN",
+                    "mergeCommit": None,
+                    "headRefName": branch,
+                    "baseRefName": base,
+                }),
+                expected_branch=branch,
+                expected_base_branch=base,
+            ),
+            ("open", None),
+        )
+        self.assertEqual(
+            pull_request_rollout_state(
+                json.dumps({
+                    "state": "MERGED",
+                    "mergeCommit": {"oid": "a" * 40},
+                    "headRefName": branch,
+                    "baseRefName": base,
+                }),
+                expected_branch=branch,
+                expected_base_branch=base,
+            ),
+            ("merged", "a" * 40),
+        )
+        with self.assertRaisesRegex(RuntimeError, "branch identity"):
+            pull_request_rollout_state(
+                json.dumps({
+                    "state": "MERGED",
+                    "mergeCommit": {"oid": "a" * 40},
+                    "headRefName": "attacker/branch",
+                    "baseRefName": base,
+                }),
+                expected_branch=branch,
+                expected_base_branch=base,
+            )
+        with self.assertRaisesRegex(RuntimeError, "exact merge commit"):
+            pull_request_rollout_state(
+                json.dumps({
+                    "state": "MERGED",
+                    "mergeCommit": {"oid": "a" * 12},
+                    "headRefName": branch,
+                    "baseRefName": base,
+                }),
+                expected_branch=branch,
+                expected_base_branch=base,
+            )
+
+    @patch("climbing_ingest_worker.auto_patch.write_auto_patch_campaign_event")
+    @patch("climbing_ingest_worker.auto_patch.connect")
+    def test_deployment_request_is_exact_and_compare_and_set(self, mocked_connect, mocked_event) -> None:
+        connection = MagicMock()
+        mocked_connect.return_value.__enter__.return_value = connection
+        updated = MagicMock()
+        updated.fetchone.return_value = {"id": "11111111-1111-1111-1111-111111111111"}
+        connection.execute.return_value = updated
+        commit_sha = "a" * 40
+
+        queued = queue_deployment_request(
+            AutoPatchConfig("postgres://test", Path("/repo"), Path("/work"), True, "python", ["codex"], 60),
+            run_id="11111111-1111-1111-1111-111111111111",
+            cluster_id="22222222-2222-2222-2222-222222222222",
+            branch_name="auto/parser-gap/22222222/route-parser",
+            base_branch="main",
+            commit_sha=commit_sha,
+            pr_url="https://github.com/Batestinha/rockingest/pull/1",
+            requested_by="test",
+        )
+
+        self.assertTrue(queued)
+        statement, parameters = connection.execute.call_args.args
+        self.assertIn("deployment_status = 'not_requested'", statement)
+        self.assertIn("commit_sha = %s", statement)
+        self.assertIn("RETURNING id", statement)
+        self.assertEqual(parameters[0], commit_sha)
+        self.assertEqual(json.loads(parameters[1])["sourceCommitSha"], commit_sha)
+        self.assertEqual(parameters[2:], ["11111111-1111-1111-1111-111111111111", commit_sha])
+        mocked_event.assert_called_once()
+
+    @patch("climbing_ingest_worker.auto_patch.connect")
+    def test_deployment_request_rejects_abbreviated_commit_before_database_access(self, mocked_connect) -> None:
+        with self.assertRaisesRegex(RuntimeError, "exact merged commit"):
+            queue_deployment_request(
+                AutoPatchConfig("postgres://test", Path("/repo"), Path("/work"), True, "python", ["codex"], 60),
+                run_id="11111111-1111-1111-1111-111111111111",
+                cluster_id="22222222-2222-2222-2222-222222222222",
+                branch_name="auto/parser-gap/22222222/route-parser",
+                base_branch="main",
+                commit_sha="abc123",
+                pr_url=None,
+                requested_by="test",
+            )
+        mocked_connect.assert_not_called()
+
+    @patch("climbing_ingest_worker.auto_patch.git_output")
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_worktree_main_base_is_fetched_and_resolved_exactly(self, mocked_run_command, mocked_git_output) -> None:
+        commit_sha = "a" * 40
+        mocked_run_command.return_value = {"ok": True, "stdout": "", "stderr": "", "exitCode": 0}
+        mocked_git_output.return_value = commit_sha
+
+        self.assertEqual(
+            resolve_worktree_base(Path("/repo"), "main"),
+            ("refs/remotes/origin/main", commit_sha),
+        )
+        mocked_run_command.assert_called_once_with(
+            [
+                "git",
+                "fetch",
+                "--force",
+                "--no-tags",
+                "--depth=50",
+                "origin",
+                "refs/heads/main:refs/remotes/origin/main",
+            ],
+            cwd=Path("/repo"),
+            timeout_seconds=180,
+        )
+        mocked_git_output.assert_called_once_with(
+            Path("/repo"),
+            "rev-parse",
+            "--verify",
+            "refs/remotes/origin/main^{commit}",
+        )
+
+    @patch("climbing_ingest_worker.auto_patch.git_output")
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_worktree_commit_base_has_no_head_fallback(self, mocked_run_command, mocked_git_output) -> None:
+        mocked_run_command.return_value = {
+            "ok": False,
+            "stdout": "",
+            "stderr": "fetch denied",
+            "exitCode": 1,
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "fetch denied"):
+            resolve_worktree_base(Path("/repo"), "b" * 40)
+
+        mocked_git_output.assert_not_called()
+        self.assertNotIn("HEAD", repr(mocked_run_command.call_args_list))
+
+    @patch("climbing_ingest_worker.auto_patch.git_output")
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_worktree_commit_base_must_resolve_to_requested_identity(self, mocked_run_command, mocked_git_output) -> None:
+        mocked_run_command.return_value = {"ok": True, "stdout": "", "stderr": "", "exitCode": 0}
+        mocked_git_output.return_value = "c" * 40
+
+        with self.assertRaisesRegex(RuntimeError, "resolve exactly"):
+            resolve_worktree_base(Path("/repo"), "b" * 40)
+
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_merged_pr_commit_sha_requires_exact_merged_github_identity(self, mocked_run_command) -> None:
+        commit_sha = "a" * 40
+        head_sha = "b" * 40
+        mocked_run_command.return_value = {
+            "ok": True,
+            "stdout": json.dumps({
+                "state": "MERGED",
+                "mergeCommit": {"oid": commit_sha},
+                "headRefOid": head_sha,
+            }),
+            "stderr": "",
+            "exitCode": 0,
+        }
+
+        self.assertEqual(
+            merged_pr_commit_sha(
+                Path("/repo"),
+                "https://github.com/Batestinha/rockingest/pull/1",
+                head_sha,
+            ),
+            commit_sha,
+        )
+        mocked_run_command.assert_called_once_with(
+            [
+                "gh",
+                "pr",
+                "view",
+                "https://github.com/Batestinha/rockingest/pull/1",
+                "--json",
+                "state,mergeCommit,headRefOid",
+            ],
+            cwd=Path("/repo"),
+            timeout_seconds=60,
+        )
+
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_merged_pr_commit_sha_rejects_open_or_abbreviated_identity(self, mocked_run_command) -> None:
+        for payload in [
+            {"state": "OPEN", "mergeCommit": {"oid": "a" * 40}, "headRefOid": "b" * 40},
+            {"state": "MERGED", "mergeCommit": {"oid": "abc123"}, "headRefOid": "b" * 40},
+            {"state": "MERGED", "mergeCommit": None, "headRefOid": "b" * 40},
+        ]:
+            with self.subTest(payload=payload):
+                mocked_run_command.return_value = {
+                    "ok": True,
+                    "stdout": json.dumps(payload),
+                    "stderr": "",
+                    "exitCode": 0,
+                }
+                with self.assertRaisesRegex(RuntimeError, "exact merged commit"):
+                    merged_pr_commit_sha(
+                        Path("/repo"),
+                        "https://github.com/Batestinha/rockingest/pull/1",
+                        "b" * 40,
+                    )
+
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_merged_pr_commit_sha_rejects_head_drift(self, mocked_run_command) -> None:
+        mocked_run_command.return_value = {
+            "ok": True,
+            "stdout": json.dumps({
+                "state": "MERGED",
+                "mergeCommit": {"oid": "c" * 40},
+                "headRefOid": "b" * 40,
+            }),
+            "stderr": "",
+            "exitCode": 0,
+        }
+        with self.assertRaisesRegex(RuntimeError, "head drifted"):
+            merged_pr_commit_sha(
+                Path("/repo"),
+                "https://github.com/Batestinha/rockingest/pull/1",
+                "a" * 40,
+            )
+
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_pull_request_operations_reject_untrusted_urls_before_execution(self, mocked_run_command) -> None:
+        self.assertEqual(
+            require_trusted_pull_request_url("https://github.com/Batestinha/rockingest/pull/42"),
+            "https://github.com/Batestinha/rockingest/pull/42",
+        )
+        for pr_url in [
+            "https://github.com/Batestinha/rockingest/pull/0",
+            "https://github.com/Batestinha/other/pull/1",
+            "https://github.test/Batestinha/rockingest/pull/1",
+            "https://github.com/Batestinha/rockingest/pull/1?diff=split",
+        ]:
+            with self.subTest(pr_url=pr_url), self.assertRaisesRegex(RuntimeError, "untrusted"):
+                merged_pr_commit_sha(Path("/repo"), pr_url, "a" * 40)
+        mocked_run_command.assert_not_called()
+
+    def test_remote_branch_cleanup_accepts_only_the_generated_namespace(self) -> None:
+        self.assertTrue(is_cleanup_safe_automation_branch("auto/parser-gap/c71a1cd5/route-parser"))
+        for branch in [
+            "main",
+            "auto/rollback/c71a1cd5/run",
+            "auto/parser-gap/../main",
+            "auto/parser-gap/c71a1cd5//route-parser",
+            "auto/parser-gap/C71A1CD5/route-parser",
+        ]:
+            self.assertFalse(is_cleanup_safe_automation_branch(branch))
+
     def test_scores_route_parser_gaps_as_low_risk(self) -> None:
         self.assertEqual(
             risk_level_for_parser_gap(
@@ -152,6 +422,12 @@ class AutoPatchFixtureTest(unittest.TestCase):
             "workers/ingestion/tests/test_candidates.py",
         )
 
+    def test_git_status_paths_preserves_renamed_source_and_destination(self) -> None:
+        self.assertEqual(
+            git_status_paths("R  forbidden/path.py -> workers/ingestion/tests/test_candidates.py"),
+            ["forbidden/path.py", "workers/ingestion/tests/test_candidates.py"],
+        )
+
     def test_git_status_path_handles_compact_modified_line(self) -> None:
         self.assertEqual(
             git_status_path("M workers/ingestion/src/climbing_ingest_worker/candidates.py"),
@@ -206,6 +482,36 @@ class AutoPatchFixtureTest(unittest.TestCase):
                 ["workers/ingestion/evals/generated/fixture.json"],
             )
 
+    def test_allowed_changes_must_remain_regular_files_inside_worktree(self) -> None:
+        relative = "workers/ingestion/src/climbing_ingest_worker/candidates.py"
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / relative
+            target.parent.mkdir(parents=True)
+            target.write_text("candidate = True\n", encoding="utf-8")
+
+            enforce_allowed_changes(root, [relative])
+
+            outside = root.parent / f"{root.name}-outside-secret"
+            outside.write_text("secret\n", encoding="utf-8")
+            self.addCleanup(outside.unlink, missing_ok=True)
+            target.unlink()
+            target.symlink_to(outside)
+            with self.assertRaisesRegex(RuntimeError, "regular non-symlink"):
+                enforce_allowed_changes(root, [relative])
+
+            target.unlink()
+            with self.assertRaisesRegex(RuntimeError, "regular non-symlink"):
+                enforce_allowed_changes(root, [relative])
+
+            target.write_text("candidate = True\n", encoding="utf-8")
+            os.link(target, root / "unexpected-hardlink.py")
+            with self.assertRaisesRegex(RuntimeError, "regular non-symlink"):
+                enforce_allowed_changes(root, [relative])
+
+            with self.assertRaisesRegex(RuntimeError, "disallowed path"):
+                enforce_allowed_changes(root, ["ops/production/compose.yaml"])
+
     def test_requeues_interrupted_patch_run_statuses(self) -> None:
         self.assertTrue(
             is_requeueable_interrupted_run(
@@ -250,6 +556,125 @@ class AutoPatchFixtureTest(unittest.TestCase):
             )
         )
 
+    def test_interrupted_rollout_resumes_its_exact_prior_operation(self) -> None:
+        commit_sha = "a" * 40
+        self.assertEqual(
+            interrupted_run_resume_status(
+                status="claimed",
+                commit_sha=commit_sha,
+                pr_url="https://github.com/Batestinha/rockingest/pull/1",
+                rollback_requested_at=None,
+            ),
+            "auto_merge_queued",
+        )
+        self.assertEqual(
+            interrupted_run_resume_status(
+                status="claimed",
+                commit_sha=commit_sha,
+                pr_url="https://github.com/Batestinha/rockingest/pull/2",
+                rollback_requested_at="2026-09-03T12:00:00Z",
+            ),
+            "rollback_queued",
+        )
+        self.assertIsNone(
+            interrupted_run_resume_status(
+                status="claimed",
+                commit_sha="abbreviated",
+                pr_url=None,
+                rollback_requested_at="2026-09-03T12:00:00Z",
+            )
+        )
+
+    @patch("climbing_ingest_worker.auto_patch.write_auto_patch_campaign_event")
+    @patch("climbing_ingest_worker.auto_patch.connect")
+    def test_heavy_job_deferral_restores_exact_claim_state(self, mocked_connect, mocked_event) -> None:
+        connection = MagicMock()
+        mocked_connect.return_value.__enter__.return_value = connection
+        connection.execute.return_value.fetchone.return_value = {"id": make_patch_run().id}
+        run = make_patch_run()
+
+        self.assertTrue(
+            requeue_deferred_claim(
+                AutoPatchConfig("postgres://test", Path("/repo"), Path("/work"), True, "python", ["codex"], 60),
+                run,
+            )
+        )
+
+        statement, parameters = connection.execute.call_args.args
+        self.assertIn("AND status = 'claimed'", statement)
+        self.assertIn("RETURNING id", statement)
+        self.assertEqual(parameters, ["queued", run.id])
+        mocked_event.assert_called_once()
+
+    def test_heavy_job_deferral_rejects_non_queue_state(self) -> None:
+        run = make_patch_run()
+        run = PatchRun(**{**run.__dict__, "status": "verifying"})
+
+        with self.assertRaisesRegex(RuntimeError, "Cannot defer"):
+            requeue_deferred_claim(
+                AutoPatchConfig("postgres://test", Path("/repo"), Path("/work"), True, "python", ["codex"], 60),
+                run,
+            )
+
+    @patch("climbing_ingest_worker.auto_patch.run_command")
+    def test_auto_merge_retry_accepts_only_an_exact_already_merged_identity(self, mocked_run_command) -> None:
+        commit_sha = "d" * 40
+        head_sha = "a" * 40
+        mocked_run_command.return_value = {
+            "ok": True,
+            "stdout": json.dumps({
+                "state": "MERGED",
+                "mergeCommit": {"oid": commit_sha},
+                "headRefOid": head_sha,
+            }),
+            "stderr": "",
+            "exitCode": 0,
+        }
+
+        self.assertEqual(
+            merge_existing_pr(
+                Path("/repo"),
+                "https://github.com/Batestinha/rockingest/pull/1",
+                head_sha,
+            ),
+            commit_sha,
+        )
+        mocked_run_command.assert_called_once_with(
+            [
+                "gh",
+                "pr",
+                "view",
+                "https://github.com/Batestinha/rockingest/pull/1",
+                "--json",
+                "state,mergeCommit,headRefOid",
+            ],
+            cwd=Path("/repo"),
+            timeout_seconds=60,
+        )
+
+    def test_pull_request_merge_is_bound_to_the_exact_verified_head(self) -> None:
+        commit_sha = "a" * 40
+        self.assertEqual(
+            github_pr_merge_args(
+                "https://github.com/Batestinha/rockingest/pull/12",
+                commit_sha,
+            ),
+            [
+                "gh",
+                "pr",
+                "merge",
+                "https://github.com/Batestinha/rockingest/pull/12",
+                "--squash",
+                "--match-head-commit",
+                commit_sha,
+            ],
+        )
+        with self.assertRaisesRegex(RuntimeError, "exact verified head commit"):
+            github_pr_merge_args(
+                "https://github.com/Batestinha/rockingest/pull/12",
+                "abbreviated",
+            )
+
     def test_worktree_paths_for_branch_from_porcelain_filters_target_branch(self) -> None:
         output = """
 worktree /repo
@@ -270,6 +695,15 @@ branch refs/heads/auto/parser-gap/other/route-parser
             worktree_paths_for_branch_from_porcelain(output, "auto/parser-gap/c71a1cd5/route-parser"),
             ["/tmp/climbing-auto-patch/run-1"],
         )
+
+    def test_retained_worktree_paths_are_exactly_run_owned(self) -> None:
+        run_id = "11111111-1111-4111-8111-111111111111"
+        self.assertEqual(
+            retained_run_worktree_paths(Path("/work"), run_id),
+            (Path("/work") / run_id, Path("/work") / f"{run_id}-auto-merge"),
+        )
+        with self.assertRaisesRegex(RuntimeError, "exact run UUID"):
+            retained_run_worktree_paths(Path("/work"), "../another-release")
 
     def test_normalize_patch_diff_extracts_diff_from_markdown_response(self) -> None:
         response = """Here is the patch:
@@ -324,6 +758,8 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
     def test_apply_file_replacements_writes_allowed_file(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
+            target = root / "workers/ingestion/tests/test_candidates.py"
+            target.parent.mkdir(parents=True)
             apply_file_replacements(
                 root,
                 [
@@ -334,7 +770,24 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 ],
             )
 
-            self.assertEqual((root / "workers/ingestion/tests/test_candidates.py").read_text(encoding="utf-8"), "print('ok')\n")
+            self.assertEqual(target.read_text(encoding="utf-8"), "print('ok')\n")
+
+    def test_apply_file_replacements_does_not_follow_target_symlink(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / "workers/ingestion/tests/test_candidates.py"
+            target.parent.mkdir(parents=True)
+            outside = root / "outside.py"
+            outside.write_text("preserve\n", encoding="utf-8")
+            target.symlink_to(outside)
+
+            with self.assertRaisesRegex(RuntimeError, "not a safe regular file"):
+                apply_file_replacements(
+                    root,
+                    [FileReplacement(path="workers/ingestion/tests/test_candidates.py", content="replace\n")],
+                )
+
+            self.assertEqual(outside.read_text(encoding="utf-8"), "preserve\n")
 
     def test_file_replacement_prompt_uses_full_file_context_and_preservation_guardrails(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -361,7 +814,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         self.assertIn("def existing_parser_behavior", prompt)
         self.assertIn("def test_existing_parser_behavior", prompt)
 
-    def test_local_merge_allows_any_approved_risk_level(self) -> None:
+    def test_local_merge_requires_an_approved_low_risk_run(self) -> None:
         settings = AutoPatchRuntimeSettings(
             enabled=True,
             auto_merge_enabled=True,
@@ -370,8 +823,8 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         )
 
         self.assertTrue(should_queue_local_merge(settings, make_patch_run(approved_for_auto_merge=True)))
-        self.assertTrue(should_queue_local_merge(settings, make_patch_run(risk_level="medium", approved_for_auto_merge=True)))
-        self.assertTrue(should_queue_local_merge(settings, make_patch_run(risk_level="high", approved_for_auto_merge=True)))
+        self.assertFalse(should_queue_local_merge(settings, make_patch_run(risk_level="medium", approved_for_auto_merge=True)))
+        self.assertFalse(should_queue_local_merge(settings, make_patch_run(risk_level="high", approved_for_auto_merge=True)))
         self.assertFalse(should_queue_local_merge(settings, make_patch_run(approved_for_auto_merge=False)))
         self.assertFalse(
             should_queue_local_merge(
@@ -658,7 +1111,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 uid=os.geteuid(),
                 gid=os.getegid(),
                 environment={
-                    "PATH": "/usr/bin:/bin",
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
                     "HOME": "/root",
                     "CODEX_HOME": "/root/.codex",
                     "LANG": "C.UTF-8",
@@ -883,20 +1336,22 @@ printf '{"ok": true}\n' > "$1"
 
             args = codex_exec_args(
                 config,
-                AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
+                AutoPatchRuntimeSettings(provider="codex_local", model="gpt-5.6-sol"),
                 root,
                 output,
                 denied_read_paths=(credentials,),
+                proxy_base_url="http://model-budget-proxy:4101/v1",
+                run_id="11111111-1111-1111-1111-111111111111",
             )
 
         self.assertEqual(args[:4], ["codex", "--ask-for-approval", "never", "exec"])
         self.assertNotIn("--sandbox", args)
         self.assertIn("--ignore-user-config", args)
         self.assertIn("--strict-config", args)
-        self.assertIn('default_permissions="rockdev-auto-patch"', args)
+        self.assertIn('default_permissions="rockingest-auto-patch"', args)
         self.assertTrue(
             any(
-                value.startswith("permissions.rockdev-auto-patch=")
+                value.startswith("permissions.rockingest-auto-patch=")
                 and f'{json.dumps(str(credentials.resolve()))}="deny"' in value
                 and "network={ enabled=false }" in value
                 for value in args
@@ -907,7 +1362,7 @@ printf '{"ok": true}\n' > "$1"
         self.assertIn("--ephemeral", args)
         self.assertIn("--skip-git-repo-check", args)
         self.assertIn("-m", args)
-        self.assertIn("gpt-test", args)
+        self.assertIn("gpt-5.6-sol", args)
         self.assertEqual(args[-1], "-")
 
     def test_synthesize_patch_invokes_codex_command(self) -> None:
@@ -937,11 +1392,6 @@ printf '{"ok": true}\n' > "$1"
             dependency_shim.write_text("controller-owned dependency\n", encoding="utf-8")
             (root / "controller-secret.txt").write_text("untracked controller secret\n", encoding="utf-8")
             (root / "controller-link").symlink_to(git_marker)
-            controller_codex_home = root / "controller-codex-home"
-            controller_codex_home.mkdir()
-            controller_auth = controller_codex_home / "auth.json"
-            controller_auth.write_text('{"token":"model-only"}\n', encoding="utf-8")
-            controller_auth.chmod(0o600)
             subprocess.run(
                 ["git", "add", str(source_path.relative_to(root)), "controller-link"],
                 cwd=root,
@@ -963,8 +1413,8 @@ printf '{"ok": true}\n' > "$1"
                 gid=12003,
                 environment={
                     "PATH": "/usr/bin:/bin",
-                    "HOME": "/root",
-                    "CODEX_HOME": str(controller_codex_home),
+                    "ROCKINGEST_MODEL_PROXY_TOKEN": "proxy-test-token-xxxxxxxx",
+                    "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
                 },
             )
             staged_codex_home: Path | None = None
@@ -999,13 +1449,12 @@ printf '{"ok": true}\n' > "$1"
                 self.assertIsInstance(environment, dict)
                 assert isinstance(environment, dict)
                 staged_codex_home = Path(environment["CODEX_HOME"])
-                self.assertNotEqual(staged_codex_home, controller_codex_home)
                 self.assertEqual(staged_codex_home.parent, Path(environment["HOME"]))
-                self.assertEqual(
-                    (staged_codex_home / "auth.json").read_text(encoding="utf-8"),
-                    '{"token":"model-only"}\n',
-                )
-                self.assertEqual(stat.S_IMODE((staged_codex_home / "auth.json").stat().st_mode), 0o600)
+                self.assertEqual(list(staged_codex_home.iterdir()), [])
+                self.assertEqual(environment["ROCKINGEST_MODEL_PROXY_TOKEN"], "proxy-test-token-xxxxxxxx")
+                self.assertIn("--json", args)
+                self.assertIn("gpt-5.6-sol", args)
+                self.assertTrue(any('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"' in value for value in args))
                 self.assertFalse(kwargs["inherit_environment"])
                 self.assertEqual(kwargs["user"], child.uid)
                 self.assertEqual(kwargs["group"], child.gid)
@@ -1026,10 +1475,12 @@ printf '{"ok": true}\n' > "$1"
                 side_effect=lambda path, _child, **_kwargs: path.read_bytes(),
             ), patch(
                 "climbing_ingest_worker.auto_patch.require_child_uid_reaped",
+            ), patch(
+                "climbing_ingest_worker.auto_patch.record_codex_usage_cross_check",
             ), patch("climbing_ingest_worker.auto_patch.run_command", side_effect=fake_run):
                 diff = synthesize_patch(
                     config,
-                    AutoPatchRuntimeSettings(provider="codex_local", model="gpt-test"),
+                    AutoPatchRuntimeSettings(provider="codex_local", model="gpt-5.6-sol"),
                     make_patch_run(),
                     [],
                     root,

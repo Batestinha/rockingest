@@ -19,6 +19,7 @@ import {
   Typography
 } from "antd";
 import {
+  Settings,
   CheckCircle2,
   Eye,
   LogIn,
@@ -41,6 +42,7 @@ import {
   type Visibility
 } from "./api.js";
 import { CatalogEntitySelect } from "./CatalogEntitySelect.js";
+import { Administration } from "./Administration.js";
 import {
   buildCatalogSelection,
   catalogMappingRule,
@@ -585,7 +587,15 @@ function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload
   );
 }
 
-function Workspace({ session }: { session: Session }) {
+function Workspace({
+  session,
+  canSubmit,
+  canConfigure
+}: {
+  session: Session;
+  canSubmit: boolean;
+  canConfigure: boolean;
+}) {
   const { message } = AntApp.useApp();
   const [status, setStatus] = useState<ProposalStatus>("proposed");
   const [queryDraft, setQueryDraft] = useState("");
@@ -595,9 +605,16 @@ function Workspace({ session }: { session: Session }) {
   const [total, setTotal] = useState(0);
   const [selectedId, setSelectedId] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<"review" | "administration">(
+    canConfigure ? "administration" : "review"
+  );
   const pageSize = 20;
 
   const reload = useCallback(async () => {
+    if (!canSubmit) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const result = await ingestApi.proposals({
@@ -621,7 +638,7 @@ function Workspace({ session }: { session: Session }) {
     } finally {
       setLoading(false);
     }
-  }, [message, page, query, status]);
+  }, [canSubmit, message, page, query, status]);
 
   useEffect(() => { void reload(); }, [reload]);
   const selected = useMemo(
@@ -646,11 +663,27 @@ function Workspace({ session }: { session: Session }) {
           <Title level={3}>Ingest review</Title>
         </div>
         <Space wrap>
+          {canSubmit ? (
+            <Button type={view === "review" ? "primary" : "default"} icon={<Eye size={16} />} onClick={() => setView("review")}>
+              Review
+            </Button>
+          ) : null}
+          {canConfigure ? (
+            <Button
+              type={view === "administration" ? "primary" : "default"}
+              icon={<Settings size={16} />}
+              onClick={() => setView("administration")}
+            >
+              Administration
+            </Button>
+          ) : null}
           <Text className="signed-in-user">{session.user.displayName}</Text>
           <Button icon={<LogOut size={16} />} onClick={() => void logout()}>Sign out</Button>
         </Space>
       </Header>
       <Content className="workspace-content">
+        {view === "administration" && canConfigure ? <Administration /> : (
+          <>
         <Card className="queue-toolbar">
           <div className="toolbar-grid">
             <SearchInput
@@ -728,6 +761,8 @@ function Workspace({ session }: { session: Session }) {
               : <Empty description="Select a proposal to inspect its evidence" />}
           </Card>
         </div>
+          </>
+        )}
       </Content>
     </Layout>
   );
@@ -735,15 +770,28 @@ function Workspace({ session }: { session: Session }) {
 
 function SessionBoundary() {
   const [session, setSession] = useState<Session>();
+  const [access, setAccess] = useState({ canSubmit: false, canConfigure: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    void Promise.all([ingestApi.session(), ingestApi.submissionAuthorization()])
-      .then(([value, authorization]) => {
-        if (authorization.topomareUserId !== value.user.id) {
-          throw new ApiError(502, "identity_projection_mismatch", "Topomare returned inconsistent session identities.");
+    void ingestApi.session()
+      .then(async (value) => {
+        const [submission, configuration] = await Promise.allSettled([
+          ingestApi.submissionAuthorization(),
+          ingestApi.configurationAuthorization()
+        ]);
+        const canSubmit = submission.status === "fulfilled";
+        const canConfigure = configuration.status === "fulfilled";
+        for (const authorization of [submission, configuration]) {
+          if (authorization.status === "fulfilled" && authorization.value.topomareUserId !== value.user.id) {
+            throw new ApiError(502, "identity_projection_mismatch", "Topomare returned inconsistent session identities.");
+          }
         }
+        if (!canSubmit && !canConfigure) {
+          throw new ApiError(403, "application_access_denied", "This account has no Rockingest review or administration grant.");
+        }
+        setAccess({ canSubmit, canConfigure });
         setSession(value);
         setError(undefined);
       })
@@ -777,7 +825,7 @@ function SessionBoundary() {
       </div>
     );
   }
-  return <Workspace session={session} />;
+  return <Workspace session={session} canSubmit={access.canSubmit} canConfigure={access.canConfigure} />;
 }
 
 export function App() {

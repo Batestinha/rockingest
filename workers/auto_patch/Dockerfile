@@ -21,8 +21,9 @@ COPY apps/api/package.json apps/api/package.json
 COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
-RUN npm install
-RUN npm install -g @openai/codex@0.144.5
+RUN npm ci
+RUN npm install -g @openai/codex@0.152.1 \
+  && test "$(codex --version | awk '{print $2}')" = "0.152.1"
 
 COPY packages/core packages/core
 COPY apps/api apps/api
@@ -53,7 +54,7 @@ RUN git init -b main \
 RUN groupadd --gid 10002 codex-child \
   && useradd --uid 10002 --gid 10002 --home-dir /home/codex --create-home \
     --shell /usr/sbin/nologin codex-child \
-  && install -d -o 0 -g 0 -m 0700 /root/.codex \
-  && install -d -o 10002 -g 10002 -m 0700 /home/codex/.codex
+  && install -d -o 10002 -g 10002 -m 0700 /home/codex/.codex \
+  && ln -s python3 /usr/bin/python
 
 CMD ["npm", "run", "auto-patch:worker"]

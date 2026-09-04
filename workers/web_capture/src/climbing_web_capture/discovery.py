@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ElementTree
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
-from urllib.robotparser import RobotFileParser
+from urllib.robotparser import Entry, RobotFileParser
 
 from .fetcher import FetchError, SafeHttpFetcher
 from .models import FetchResult
@@ -14,6 +14,36 @@ from .url_safety import UnsafeUrlError, canonicalize_url
 
 def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1].casefold()
+
+
+def _parse_robots_lines(url: str, lines: list[str]) -> RobotFileParser:
+    """Parse robots rules with RFC longest-match precedence on every Python version.
+
+    Python 3.12's ``RobotFileParser`` evaluates rule lines in source order.  A
+    common and valid policy such as ``Allow: /`` followed by
+    ``Disallow: /private`` therefore permits the private path.  Later Python
+    versions corrected parts of this behavior, but the capture image is
+    release-pinned to Python 3.12.  Sorting each selected group by path length
+    makes the result deterministic and follows the robots exclusion rule that
+    the most specific match wins; an allow rule wins an equal-specificity tie.
+    """
+
+    parser = RobotFileParser()
+    parser.set_url(url)
+    parser.parse(lines)
+
+    def sort_entry(entry: Entry | None) -> None:
+        if entry is None:
+            return
+        entry.rulelines.sort(
+            key=lambda rule: (len(rule.path), bool(rule.allowance)),
+            reverse=True,
+        )
+
+    for entry in parser.entries:
+        sort_entry(entry)
+    sort_entry(parser.default_entry)
+    return parser
 
 
 @dataclass(frozen=True)
@@ -47,16 +77,15 @@ def fetch_robots(fetcher: SafeHttpFetcher, start_url: str, user_agent_token: str
     if result.status_code >= 500:
         raise FetchError(f"Robots policy at {url} is temporarily unavailable ({result.status_code}).")
 
-    parser = RobotFileParser()
-    parser.set_url(url)
     if result.status_code in {401, 403}:
-        parser.parse(["User-agent: *", "Disallow: /"])
+        lines = ["User-agent: *", "Disallow: /"]
     elif result.status_code == 404:
-        parser.parse(["User-agent: *", "Allow: /"])
+        lines = ["User-agent: *", "Allow: /"]
     elif 200 <= result.status_code < 300:
-        parser.parse(result.content.decode("utf-8", errors="replace").splitlines())
+        lines = result.content.decode("utf-8", errors="replace").splitlines()
     else:
-        parser.parse(["User-agent: *", "Allow: /"])
+        lines = ["User-agent: *", "Allow: /"]
+    parser = _parse_robots_lines(url, lines)
     return RobotsRules(url=url, result=result, parser=parser, user_agent_token=user_agent_token)
 
 

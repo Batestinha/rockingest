@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import unittest
+import os
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -178,12 +180,20 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["findings"][0]["findingType"], "context_gap")
 
     def test_run_codex_exec_reports_timeouts(self) -> None:
-        child = CodexChildProcessConfig(12002, 12003, {"PATH": "/usr/bin:/bin"})
+        child = CodexChildProcessConfig(12002, 12003, {
+            "PATH": "/usr/bin:/bin",
+            "ROCKINGEST_MODEL_PROXY_TOKEN": "proxy-test-token-xxxxxxxx",
+            "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
+        })
 
         def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
             codex_home = runtime_root / "home" / ".codex"
             codex_home.mkdir(parents=True)
-            return {"PATH": "/usr/bin:/bin", "HOME": str(codex_home.parent), "CODEX_HOME": str(codex_home)}
+            return {
+                **_child.environment,
+                "HOME": str(codex_home.parent),
+                "CODEX_HOME": str(codex_home),
+            }
 
         def fake_handoff(parent: Path, _child: CodexChildProcessConfig) -> Path:
             output = parent / "output.txt"
@@ -206,18 +216,24 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             return_value={"env": child.environment},
         ), patch(
             "climbing_ingest_worker.codex_review.require_child_uid_reaped",
+        ), patch(
+            "climbing_ingest_worker.codex_review.heavy_job_lease",
+            return_value=nullcontext(True),
+        ), patch.dict(
+            os.environ,
+            {"DATABASE_URL": "postgres://test"},
         ):
             with self.assertRaisesRegex(RuntimeError, "timed out"):
                 _run_codex_exec("{}", timeout_seconds=1, cwd=Path("/"))
 
-    def test_run_codex_exec_stages_auth_and_reaps_only_after_codex_exits(self) -> None:
+    def test_run_codex_exec_uses_empty_proxy_only_home_and_reaps_after_exit(self) -> None:
         child = CodexChildProcessConfig(
             12002,
             12003,
             {
                 "PATH": "/usr/bin:/bin",
-                "HOME": "/home/codex-child",
-                "CODEX_HOME": "/home/codex-child/.codex",
+                "ROCKINGEST_MODEL_PROXY_TOKEN": "proxy-test-token-xxxxxxxx",
+                "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
             },
         )
         events: list[str] = []
@@ -236,6 +252,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             codex_home = runtime_root / "home" / ".codex"
             codex_home.mkdir(parents=True)
             return {
+                **_child.environment,
                 "PATH": "/usr/bin:/bin",
                 "HOME": str(codex_home.parent),
                 "CODEX_HOME": str(codex_home),
@@ -265,6 +282,14 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         ), patch(
             "climbing_ingest_worker.codex_review.require_child_uid_reaped",
             side_effect=lambda _child: events.append("reaped"),
+        ), patch(
+            "climbing_ingest_worker.codex_review.record_codex_usage_cross_check",
+        ), patch(
+            "climbing_ingest_worker.codex_review.heavy_job_lease",
+            return_value=nullcontext(True),
+        ), patch.dict(
+            os.environ,
+            {"DATABASE_URL": "postgres://test"},
         ):
             result = _run_codex_exec("{}", timeout_seconds=60, cwd=Path("/"))
 
@@ -274,9 +299,13 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertNotIn("--sandbox", args)
         self.assertIn("--ignore-user-config", args)
         self.assertIn("--strict-config", args)
+        self.assertIn("--json", args)
         self.assertIn("--ephemeral", args)
-        self.assertTrue(any(value.startswith("permissions.rockdev-read-only-review=") for value in args))
-        self.assertNotEqual(kwargs["env"]["CODEX_HOME"], child.environment["CODEX_HOME"])
+        self.assertIn("gpt-5.6-luna", args)
+        self.assertTrue(any('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"' in value for value in args))
+        self.assertTrue(any(value.startswith("permissions.rockingest-read-only-review=") for value in args))
+        self.assertEqual(kwargs["env"]["ROCKINGEST_MODEL_PROXY_TOKEN"], "proxy-test-token-xxxxxxxx")
+        self.assertTrue(str(kwargs["env"]["CODEX_HOME"]).endswith("/home/.codex"))
         self.assertEqual(kwargs["user"], child.uid)
         self.assertEqual(kwargs["group"], child.gid)
         self.assertEqual(kwargs["extra_groups"], ())

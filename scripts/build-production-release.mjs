@@ -6,7 +6,13 @@ import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { releaseSchemaVersion, releaseTargets } from "./release-build-contract.mjs";
+import {
+  codexCliVersion,
+  releaseSchemaVersion,
+  releaseTargets,
+  validateReleasePriceCatalog
+} from "./release-build-contract.mjs";
+import { readOciArchiveAttestations } from "./lib/oci-attestations.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,6 +44,12 @@ async function sha256File(path) {
   }
 }
 
+function requiredCommit(name) {
+  const value = process.env[name];
+  if (!/^[a-f0-9]{40}$/u.test(value ?? "")) fail(`${name} must be one locked 40-character commit`);
+  return value;
+}
+
 function outputArgument() {
   const arguments_ = process.argv.slice(2);
   if (arguments_.length !== 2 || arguments_[0] !== "--output" ||
@@ -59,6 +71,11 @@ async function buildTarget(target, outputPath) {
   const [archiveMetadata, buildMetadata] = await Promise.all([stat(archivePath), stat(metadataPath)]);
   if (!archiveMetadata.isFile() || archiveMetadata.size < 1 || !buildMetadata.isFile() ||
       buildMetadata.size < 2) fail(`${target.role} output is incomplete`);
+  const attestations = await readOciArchiveAttestations(
+    archivePath,
+    digest,
+    target.repository
+  ).catch((error) => fail(`${target.role} attestations are incomplete: ${error.message}`));
   return {
     role: target.role,
     runtimeKey: target.runtimeKey,
@@ -70,6 +87,7 @@ async function buildTarget(target, outputPath) {
     metadata: `${target.role}.metadata.json`,
     metadataBytes: buildMetadata.size,
     metadataSha256: await sha256File(metadataPath),
+    attestations,
   };
 }
 
@@ -77,6 +95,22 @@ async function main() {
   const outputPath = outputArgument();
   run("docker", ["buildx", "version"], { capture: true });
   const source = await worktreeSourceIdentity(root);
+  const committedTree = run("git", ["rev-parse", "--verify", "HEAD^{tree}"], { capture: true });
+  if (!/^[a-f0-9]{40}$/u.test(committedTree) || source.tree !== committedTree) {
+    fail("production images require the exact committed source tree with no tracked or untracked drift");
+  }
+  const composeSha256 = await sha256File(resolve(root, "ops/production/compose.yaml"));
+  const priceCatalogPath = resolve(root, "ops/production/model-price-catalog.v1.json");
+  const priceCatalog = validateReleasePriceCatalog(
+    JSON.parse(await readFile(priceCatalogPath, "utf8"))
+  );
+  const priceCatalogSha256 = await sha256File(priceCatalogPath);
+  const providerContracts = {
+    browserBoundaryVersion: 2,
+    catalogProposalVersion: 1,
+    platformCommit: requiredCommit("TOPOMARE_PLATFORM_CONTRACT_COMMIT"),
+    rockdbCommit: requiredCommit("ROCKDB_CONTRACT_COMMIT")
+  };
   await mkdir(outputPath, { mode: 0o700 });
   const artifacts = [];
   for (const target of releaseTargets) artifacts.push(await buildTarget(target, outputPath));
@@ -88,6 +122,10 @@ async function main() {
     schemaVersion: releaseSchemaVersion,
     createdAt: new Date().toISOString(),
     source,
+    composeSha256,
+    priceCatalog: { version: priceCatalog.version, sha256: priceCatalogSha256 },
+    codexCliVersion,
+    providerContracts,
     artifacts,
   };
   await writeFile(join(outputPath, "inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`,

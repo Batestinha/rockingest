@@ -1,31 +1,147 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { releaseTargets, validateInventoryShape } from "../release-build-contract.mjs";
+import {
+  releaseTargets,
+  validateInventoryShape,
+  validatePublicationIndex,
+  validatePublicationReceipt,
+  validateReleasePriceCatalog
+} from "../release-build-contract.mjs";
+
+const releaseCatalog = JSON.parse(await readFile(
+  new URL("../../ops/production/model-price-catalog.v1.json", import.meta.url),
+  "utf8"
+));
 
 test("release build covers every core Rockingest production image", () => {
   assert.deepEqual(releaseTargets.map((target) => target.role),
-    ["database", "api", "web", "gateway", "ingestion", "web-capture"]);
+    ["database", "api", "web", "gateway", "ingestion", "web-capture", "automation"]);
   assert.equal(new Set(releaseTargets.map((target) => target.runtimeKey)).size,
     releaseTargets.length);
-  assert.equal(releaseTargets.some((target) => target.role === "auto-patch"), false);
+  assert.equal(releaseTargets.length, 7);
+});
+
+test("release vulnerability policy scans every image before publication", async () => {
+  const workflow = await readFile(
+    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    "utf8"
+  );
+  const actionUses = workflow.match(/uses: aquasecurity\/trivy-action@[a-f0-9]{40}/gu) ?? [];
+  const scanPolicies = [...workflow.matchAll(
+    /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: ([^,]+), severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true \}/gu
+  )].map((match) => match[1]);
+  const expectedArchives = releaseTargets.map((target) =>
+    `/home/runner/work/_temp/rockingest-release/${target.role}.oci.tar`);
+
+  assert.equal(actionUses.length, releaseTargets.length);
+  assert.deepEqual(scanPolicies, expectedArchives);
+  assert.ok(workflow.indexOf(scanPolicies.at(-1)) <
+    workflow.indexOf("Publish all seven immutable digests"));
+});
+
+test("provider contract checkouts cannot enter source identity or image build contexts", async () => {
+  const [gitIgnore, dockerIgnore] = await Promise.all([
+    readFile(new URL("../../.gitignore", import.meta.url), "utf8"),
+    readFile(new URL("../../.dockerignore", import.meta.url), "utf8")
+  ]);
+  assert.match(gitIgnore, /^\.providers\/$/mu);
+  assert.match(dockerIgnore, /^\.providers$/mu);
+});
+
+test("CI and release run Python suites only in pinned worker images", async () => {
+  const [ci, release] = await Promise.all([
+    readFile(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
+    readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8")
+  ]);
+  for (const workflow of [ci, release]) {
+    assert.match(workflow,
+      /npm run typecheck\n\s+npm run lint\n\s+npm run build\n\s+npm test/u);
+    assert.doesNotMatch(workflow, /actions\/setup-python/u);
+    assert.match(workflow, /docker run --rm --network none/u);
+    assert.match(workflow, /--volume "\$GITHUB_WORKSPACE:\/workspace:ro"/u);
+    assert.match(workflow, /--entrypoint \/app\/\.venv\/bin\/python/u);
+    assert.match(workflow, /--entrypoint python/u);
+    assert.match(workflow, /-m unittest discover -s workers\/ingestion\/tests/u);
+    assert.match(workflow, /-m unittest discover -s workers\/web_capture\/tests/u);
+  }
+  assert.match(ci, /rockingest-automation-boundary:\$\{\{ github\.sha \}\}/u);
+  assert.match(ci, /rockingest-web-capture-boundary:\$\{\{ github\.sha \}\}/u);
+  assert.match(release, /"\$automation_reference"/u);
+  assert.match(release, /"\$capture_reference"/u);
+});
+
+test("release preflight rejects malformed, future, and stale price catalogs", () => {
+  assert.doesNotThrow(() => validateReleasePriceCatalog(
+    releaseCatalog,
+    new Date("2026-09-10T00:00:00.000Z")
+  ));
+  assert.throws(() => validateReleasePriceCatalog(
+    releaseCatalog,
+    new Date("2026-09-03T14:59:59.999Z")
+  ), /price_catalog_not_effective/u);
+  assert.throws(() => validateReleasePriceCatalog(
+    releaseCatalog,
+    new Date("2026-10-03T00:00:00.000Z")
+  ), /price_catalog_stale/u);
+  assert.throws(() => validateReleasePriceCatalog({
+    ...releaseCatalog,
+    unexpected: true
+  }, new Date("2026-09-10T00:00:00.000Z")), /price_catalog_shape_invalid/u);
+  assert.throws(() => validateReleasePriceCatalog({
+    ...releaseCatalog,
+    models: {
+      ...releaseCatalog.models,
+      "gpt-5.6-sol": {
+        ...releaseCatalog.models["gpt-5.6-sol"],
+        outputUsdPerMillionTokens: 19
+      }
+    }
+  }, new Date("2026-09-10T00:00:00.000Z")), /price_catalog_rates_invalid:gpt-5\.6-sol/u);
 });
 
 test("release inventory is exact and digest-bound", () => {
-  const artifacts = releaseTargets.map((target, index) => ({
+  const artifacts = releaseTargets.map((target, index) => {
+    const digest = `sha256:${String(index + 1).repeat(64).slice(0, 64)}`;
+    return {
     role: target.role,
     runtimeKey: target.runtimeKey,
-    reference: `${target.repository}@sha256:${String(index + 1).repeat(64).slice(0, 64)}`,
-    digest: `sha256:${String(index + 1).repeat(64).slice(0, 64)}`,
+    reference: `${target.repository}@${digest}`,
+    digest,
     archive: `${target.role}.oci.tar`,
     archiveBytes: 1,
     archiveSha256: "a".repeat(64),
     metadata: `${target.role}.metadata.json`,
     metadataBytes: 2,
     metadataSha256: "b".repeat(64),
-  }));
+    attestations: {
+      sbom: {
+        reference: `${target.repository}@sha256:${"a".repeat(64)}`,
+        digest: `sha256:${"a".repeat(64)}`,
+        predicateType: "https://spdx.dev/Document",
+        subjectDigest: digest
+      },
+      provenance: {
+        reference: `${target.repository}@sha256:${"b".repeat(64)}`,
+        digest: `sha256:${"b".repeat(64)}`,
+        predicateType: "https://slsa.dev/provenance/v0.2",
+        subjectDigest: digest
+      }
+    }
+  }});
   const inventory = {
-    schemaVersion: "rockingest.oci-release-inventory.v1",
+    schemaVersion: "rockingest.oci-release-inventory.v2",
+    createdAt: "2026-09-03T20:00:00.000Z",
     source: { commit: "c".repeat(40), tree: "d".repeat(40) },
+    composeSha256: "e".repeat(64),
+    priceCatalog: { version: "2026-09-03.1", sha256: "f".repeat(64) },
+    codexCliVersion: "0.152.1",
+    providerContracts: {
+      browserBoundaryVersion: 2,
+      catalogProposalVersion: 1,
+      platformCommit: "1".repeat(40),
+      rockdbCommit: "2".repeat(40)
+    },
     artifacts,
   };
   assert.doesNotThrow(() => validateInventoryShape(inventory));
@@ -34,4 +150,58 @@ test("release inventory is exact and digest-bound", () => {
   const changed = structuredClone(inventory);
   changed.artifacts[4].reference = `${releaseTargets[4].repository}@sha256:${"f".repeat(64)}`;
   assert.throws(() => validateInventoryShape(changed), /inventory_artifact_invalid:ingestion/u);
+  const wrongSubject = structuredClone(inventory);
+  wrongSubject.artifacts[0].attestations.provenance.subjectDigest = `sha256:${"f".repeat(64)}`;
+  assert.throws(() => validateInventoryShape(wrongSubject), /inventory_artifact_invalid:database/u);
+  assert.throws(() => validateInventoryShape({ ...inventory, unexpected: true }),
+    /inventory_schema_invalid/u);
+  const extraAttestationField = structuredClone(inventory);
+  extraAttestationField.artifacts[0].attestations.sbom.embeddedSecret = "must-not-enter-inventory";
+  assert.throws(() => validateInventoryShape(extraAttestationField),
+    /inventory_artifact_invalid:database/u);
+});
+
+test("publication evidence is exact, source-bound, and cannot carry extra material", () => {
+  const source = { commit: "c".repeat(40), tree: "d".repeat(40) };
+  const artifacts = releaseTargets.map((target, index) => {
+    const digest = `sha256:${String(index + 1).repeat(64).slice(0, 64)}`;
+    return {
+      role: target.role,
+      runtimeKey: target.runtimeKey,
+      reference: `${target.repository}@${digest}`,
+      digest,
+      attestations: {
+        sbom: { digest: `sha256:${"a".repeat(64)}` },
+        provenance: { digest: `sha256:${"b".repeat(64)}` }
+      }
+    };
+  });
+  const inventory = { source, artifacts };
+  const index = {
+    schemaVersion: "rockingest.oci-publication-index.v1",
+    source,
+    receipts: releaseTargets.map((target) => `${target.role}.publication.json`)
+  };
+  assert.doesNotThrow(() => validatePublicationIndex(index, inventory));
+  assert.throws(() => validatePublicationIndex({ ...index, extra: true }, inventory),
+    /publication_index_invalid/u);
+
+  const target = releaseTargets[0];
+  const artifact = artifacts[0];
+  const receipt = {
+    schemaVersion: "rockingest.oci-publication-receipt.v1",
+    publishedAt: "2026-09-03T20:00:00.000Z",
+    source,
+    role: target.role,
+    immutableTag: `${target.repository}:rockingest-${source.tree}`,
+    immutableReference: artifact.reference,
+    digest: artifact.digest,
+    attestations: artifact.attestations,
+    attestationsVerified: true
+  };
+  assert.doesNotThrow(() => validatePublicationReceipt(receipt, target, artifact, source));
+  assert.throws(() => validatePublicationReceipt({ ...receipt, secret: "forbidden" }, target,
+    artifact, source), /publication_receipt_invalid:database/u);
+  assert.throws(() => validatePublicationReceipt({ ...receipt, immutableTag: `${target.repository}:latest` },
+    target, artifact, source), /publication_receipt_invalid:database/u);
 });

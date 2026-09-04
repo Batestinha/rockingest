@@ -1,14 +1,15 @@
 [Unit]
 Description=Topomare Rockingest application stack
-After=docker.service network-online.target
-Requires=docker.service
+After=docker.service network-online.target srv-topomare\x2ddata.mount
+Requires=docker.service srv-topomare\x2ddata.mount
 Wants=network-online.target
+ConditionPathIsMountPoint=/srv/topomare-data
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/topomare/rockingest/current
-ExecStart=/usr/bin/docker compose --env-file /etc/topomare/rockingest.env --file ops/production/compose.yaml up -d --no-build --pull never
-ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockingest.env --file ops/production/compose.yaml stop
+ExecStart=/usr/bin/docker compose --env-file /etc/topomare/rockingest/production.env --file ops/production/compose.yaml --profile codex-review --profile auto-patch up -d --no-build --pull never
+ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockingest/production.env --file ops/production/compose.yaml --profile codex-review --profile auto-patch stop
 RemainAfterExit=yes
 TimeoutStartSec=15min
 TimeoutStopSec=5min

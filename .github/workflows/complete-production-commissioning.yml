@@ -1,0 +1,134 @@
+name: Complete production commissioning
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful Release and deploy production workflow run ID
+        required: true
+        type: string
+      source_commit:
+        description: Exact 40-character source commit retained by that workflow run
+        required: true
+        type: string
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: rockingest-production
+  cancel-in-progress: false
+
+jobs:
+  complete:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - name: Resolve the exact retained signed delivery
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          run_details=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")
+          jq -e \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg commit "$SOURCE_COMMIT" '
+              .status == "completed"
+              and .conclusion == "success"
+              and .head_sha == $commit
+              and .head_branch == "main"
+              and .head_repository.full_name == $repository
+              and .path == ".github/workflows/release-deploy.yml"
+              and (.event == "push" or .event == "workflow_dispatch")
+            ' <<<"$run_details" >/dev/null
+          install -d -m 0700 "$RUNNER_TEMP/delivery"
+          gh run download "$SOURCE_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "rockingest-signed-deployment-$SOURCE_COMMIT" \
+            --dir "$RUNNER_TEMP/delivery"
+
+      - name: Match the retained inventory to the deployment envelope
+        env:
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          envelope="$RUNNER_TEMP/delivery/rockingest-deployment-envelope.tar.gz"
+          inventory="$RUNNER_TEMP/delivery/rockingest-release/inventory.json"
+          [[ -f "$envelope" && ! -L "$envelope" && -s "$envelope" ]]
+          [[ -f "$inventory" && ! -L "$inventory" && -s "$inventory" ]]
+          mapfile -t actual_entries < <(tar -tzf "$envelope" | LC_ALL=C sort)
+          expected_entries=(
+            inventory.bundle inventory.pem inventory.sig
+            release.bundle release.pem release.sig release.tar.gz
+          )
+          mapfile -t expected_entries < <(printf '%s\n' "${expected_entries[@]}" | LC_ALL=C sort)
+          [[ "${actual_entries[*]}" == "${expected_entries[*]}" ]]
+          tar -xOzf "$envelope" release.tar.gz >"$RUNNER_TEMP/release.tar.gz"
+          tar -xOzf "$RUNNER_TEMP/release.tar.gz" inventory.json >"$RUNNER_TEMP/envelope-inventory.json"
+          cmp --silent "$inventory" "$RUNNER_TEMP/envelope-inventory.json"
+          jq -e --arg commit "$SOURCE_COMMIT" '
+            .schemaVersion == "rockingest.oci-release-inventory.v2"
+            and .source.commit == $commit
+            and .providerContracts.browserBoundaryVersion == 2
+            and .providerContracts.catalogProposalVersion == 1
+            and (.artifacts | type == "array" and length == 7)
+            and ([.artifacts[].role] | sort == [
+              "api", "automation", "database", "gateway", "ingestion", "web", "web-capture"
+            ])
+            and all(.artifacts[];
+              . as $artifact
+              | ($artifact.digest | test("^sha256:[a-f0-9]{64}$"))
+              and ($artifact.reference | endswith("@" + $artifact.digest))
+            )
+          ' "$inventory" >/dev/null
+
+      - name: Redeliver the identical signed envelope through forced SSH
+        env:
+          DEPLOY_HOST: ${{ vars.ROCKINGEST_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.ROCKINGEST_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.ROCKINGEST_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ROCKINGEST_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          [[ -n "$DEPLOY_HOST" && -n "$DEPLOY_USER" && -n "$DEPLOY_KEY" && -n "$KNOWN_HOSTS" ]]
+          install -d -m 0700 "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$DEPLOY_KEY" >"$RUNNER_TEMP/ssh/key"
+          printf '%s\n' "$KNOWN_HOSTS" >"$RUNNER_TEMP/ssh/known_hosts"
+          chmod 0600 "$RUNNER_TEMP/ssh/key" "$RUNNER_TEMP/ssh/known_hosts"
+          set +e
+          ssh -T -i "$RUNNER_TEMP/ssh/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" rockingest-deploy \
+            <"$RUNNER_TEMP/delivery/rockingest-deployment-envelope.tar.gz"
+          status=$?
+          set -e
+          if [[ $status == 78 ]]; then
+            echo '::error::Owner credential, backup, or restore commissioning is still incomplete.'
+            exit 78
+          fi
+          [[ $status == 0 ]] || exit "$status"
+
+      - name: Record active and previous registry protections
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          active=$(jq -c '[.artifacts[].digest]' \
+            "$RUNNER_TEMP/delivery/rockingest-release/inventory.json")
+          current=$(gh variable get ROCKINGEST_ACTIVE_IMAGE_DIGESTS \
+            --repo "$GITHUB_REPOSITORY" --json value --jq .value 2>/dev/null || printf '[]')
+          active=$(jq -ce 'select(type == "array" and length == 7 and all(.[]; test("^sha256:[a-f0-9]{64}$")))' \
+            <<<"$active")
+          current=$(jq -ce 'select(type == "array" and all(.[]; test("^sha256:[a-f0-9]{64}$")))' \
+            <<<"$current")
+          if [[ "$current" != "$active" ]]; then
+            gh variable set ROCKINGEST_PREVIOUS_IMAGE_DIGESTS \
+              --repo "$GITHUB_REPOSITORY" --body "$current"
+            gh variable set ROCKINGEST_ACTIVE_IMAGE_DIGESTS \
+              --repo "$GITHUB_REPOSITORY" --body "$active"
+          fi
+          gh variable set ROCKINGEST_COMMISSIONED \
+            --repo "$GITHUB_REPOSITORY" --body true

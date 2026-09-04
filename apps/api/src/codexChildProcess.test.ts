@@ -9,6 +9,7 @@ import {
   CODEX_REVIEW_PERMISSION_PROFILE,
   childUidProcessIds,
   codexChildProcessOptions,
+  codexModelProviderOverride,
   codexReviewExecCommand,
   codexReviewPermissionProfileOverride,
   copyStorageFileIntoWorkspace,
@@ -35,6 +36,8 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     PLATFORM_API_ORIGIN: "https://platform-controller.invalid",
     ROCKDB_API_ORIGIN: "https://rockdb-controller.invalid",
     CONTROLLER_SECRET: "must-not-leak"
+    ,ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value"
+    ,ROCKINGEST_MODEL_PROXY_BASE_URL: "http://model-budget-proxy:4101/v1"
   }, { uid: 0, gid: 0 });
 
   assert.equal(child.uid, 12002);
@@ -52,11 +55,12 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
   assert.deepEqual(child.env, {
     PATH: "/usr/local/bin:/usr/bin:/bin",
     HOME: "/home/codex-child",
-    CODEX_HOME: "/home/codex-child/.codex",
     TMPDIR: "/tmp/codex-child",
     SSL_CERT_DIR: "/etc/ssl/certs",
     LANG: "C.UTF-8",
-    HTTPS_PROXY: "http://model-proxy.invalid:8080"
+    HTTPS_PROXY: "http://model-proxy.invalid:8080",
+    ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value",
+    ROCKINGEST_MODEL_PROXY_BASE_URL: "http://model-budget-proxy:4101/v1"
   });
   assert.equal(CODEX_REVIEW_PERMISSION_PROFILE, "rockingest-read-only-review");
 });
@@ -83,7 +87,10 @@ test("review argv uses an exact strict read-only profile with recursive auth den
     cwd: "/evidence",
     outputPath: "/handoff/output.txt",
     codexHome,
-    model: "gpt-test"
+    model: "gpt-5.6-luna",
+    proxyBaseUrl: "http://model-budget-proxy:4101/v1",
+    workload: "candidate_review",
+    runId: "00000000-0000-4000-8000-000000000001"
   });
 
   assert.equal(invocation.executable, "codex-wrapper");
@@ -91,6 +98,11 @@ test("review argv uses an exact strict read-only profile with recursive auth den
   assert.equal(invocation.args.includes("--sandbox"), false);
   assert.equal(invocation.args.includes("--ignore-user-config"), true);
   assert.equal(invocation.args.includes("--strict-config"), true);
+  assert.equal(invocation.args.includes("--json"), true);
+  assert.equal(invocation.args.includes('model_provider="rockingest"'), true);
+  assert.equal(invocation.args.some((value) => value.includes('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"')), true);
+  assert.equal(invocation.args.some((value) => value.includes('"x-rockingest-workload"="candidate_review"')), true);
+  assert.equal(invocation.args.some((value) => value.includes('exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"]')), true);
   assert.equal(invocation.args.includes(`default_permissions=\"${CODEX_REVIEW_PERMISSION_PROFILE}\"`), true);
   const profile = invocation.args.find((value) => value.startsWith(`permissions.${CODEX_REVIEW_PERMISSION_PROFILE}=`));
   assert.ok(profile);
@@ -98,21 +110,23 @@ test("review argv uses an exact strict read-only profile with recursive auth den
   assert.match(profile, new RegExp(`${JSON.stringify(path.resolve(codexHome)).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}=\"deny\"`, "u"));
   assert.match(profile, /network=\{ enabled=false \}/u);
   assert.equal(invocation.args.includes("--ephemeral"), true);
-  assert.deepEqual(invocation.args.slice(-3), ["-m", "gpt-test", "-"]);
+  assert.deepEqual(invocation.args.slice(-3), ["-m", "gpt-5.6-luna", "-"]);
 });
 
-test("controller auth is copied into an ephemeral home without user configuration", async () => {
+test("Codex gets an empty ephemeral home and only the scoped proxy credential", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "codex-auth-stage-test-"));
   const sourceHome = path.join(root, "controller-codex-home");
   const runtimeRoot = path.join(root, "runtime");
   try {
-    await mkdir(sourceHome, { mode: 0o700 });
-    await writeFile(path.join(sourceHome, "auth.json"), '{"token":"control-plane-only"}\n', { mode: 0o600 });
-    await writeFile(path.join(sourceHome, "config.toml"), "untrusted = true\n", { mode: 0o600 });
     const child = {
       uid: (process.geteuid?.() ?? process.getuid?.() ?? 1000) + 10000,
       gid: (process.getegid?.() ?? process.getgid?.() ?? 1000) + 10000,
-      env: { PATH: "/usr/bin:/bin", HOME: "/root", CODEX_HOME: sourceHome }
+      env: {
+        PATH: "/usr/bin:/bin",
+        HOME: "/root",
+        ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value",
+        ROCKINGEST_MODEL_PROXY_BASE_URL: "http://model-budget-proxy:4101/v1"
+      }
     };
 
     const environment = await stageCodexHome(child, runtimeRoot);
@@ -120,32 +134,52 @@ test("controller auth is copied into an ephemeral home without user configuratio
     assert.ok(stagedHome);
     assert.notEqual(stagedHome, sourceHome);
     assert.equal(path.dirname(stagedHome), environment.HOME);
-    assert.equal(await readFile(path.join(stagedHome, "auth.json"), "utf-8"), '{"token":"control-plane-only"}\n');
-    assert.equal((await lstat(path.join(stagedHome, "auth.json"))).mode & 0o777, 0o600);
+    assert.deepEqual(await (await import("node:fs/promises")).readdir(stagedHome), []);
+    assert.equal(environment.ROCKINGEST_MODEL_PROXY_TOKEN, "scoped-proxy-token-value");
+    assert.equal(environment.OPENAI_API_KEY, undefined);
+    await assert.rejects(readFile(path.join(stagedHome, "auth.json"), "utf-8"), /ENOENT/u);
     await assert.rejects(readFile(path.join(stagedHome, "config.toml"), "utf-8"), /ENOENT/u);
-    assert.equal(await readFile(path.join(sourceHome, "auth.json"), "utf-8"), '{"token":"control-plane-only"}\n');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("auth staging rejects a persistent credential source controlled by the child identity", async () => {
+test("Codex staging rejects a missing or malformed scoped proxy boundary", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "codex-auth-owner-test-"));
   const sourceHome = path.join(root, "controller-codex-home");
   try {
-    await mkdir(sourceHome);
-    await writeFile(path.join(sourceHome, "auth.json"), '{"token":"unsafe"}\n', { mode: 0o600 });
     await assert.rejects(
       stageCodexHome({
         uid: process.geteuid?.() ?? process.getuid?.() ?? 0,
         gid: process.getegid?.() ?? process.getgid?.() ?? 0,
-        env: { CODEX_HOME: sourceHome }
+        env: {}
       }, path.join(root, "runtime")),
-      /credential source must not be controlled/u
+      /model-proxy token is required/u
     );
+    await assert.rejects(stageCodexHome({
+      uid: 12002,
+      gid: 12003,
+      env: {
+        ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value",
+        ROCKINGEST_MODEL_PROXY_BASE_URL: "file:///controller-secret"
+      }
+    }, path.join(root, "runtime-two")), /base URL is invalid/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("Codex provider override rejects header injection and credentials in URLs", () => {
+  assert.throws(() => codexModelProviderOverride({
+    proxyBaseUrl: "http://user:secret@proxy.invalid/v1",
+    workload: "candidate_review",
+    runId: "run-1"
+  }), /base URL is invalid/u);
+  assert.throws(() => codexModelProviderOverride({
+    proxyBaseUrl: "http://proxy.invalid/v1",
+    workload: "candidate_review",
+    runId: "run-1\nheader"
+  }), /run identifier is invalid/u);
 });
 
 test("storage evidence copy is canonical, contained, and rejects every symlink path", async () => {

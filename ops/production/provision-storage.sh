@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly data_mount=/srv/topomare-data
+readonly evidence_path=/srv/topomare-data/apps/rockingest/evidence
+readonly restore_path=/srv/topomare-data/apps/rockingest/restore-scratch
+readonly evidence_volume=rockingest-immutable-evidence-v1
+readonly restore_volume=rockingest-backup-scratch-v1
+readonly restore_postgres_uid=999
+
+[[ $(id -u) == 0 ]] || { printf 'run as root\n' >&2; exit 77; }
+mountpoint -q -- "$data_mount" || { printf 'encrypted data mount is unavailable\n' >&2; exit 69; }
+available_percent=$(df -P -- "$data_mount" | awk 'NR==2 {gsub(/%/, "", $5); print 100-$5}')
+[[ $available_percent =~ ^[0-9]+$ && $available_percent -ge 15 ]] || {
+  printf 'encrypted data mount must have at least 15%% free\n' >&2
+  exit 75
+}
+
+install -d -o 10001 -g 10001 -m 0750 -- "$evidence_path"
+install -d -o 0 -g 0 -m 0700 -- "$restore_path"
+# Repair, rather than merely augment, the two reviewed ACLs so a stale named
+# principal or inherited default cannot survive reprovisioning.
+/usr/bin/setfacl --remove-all --remove-default -- "$evidence_path" "$restore_path"
+chmod 0750 -- "$evidence_path"
+chmod 0700 -- "$restore_path"
+# Review controllers retain UID 0 only long enough to stage immutable evidence
+# into a disposable child workspace, but intentionally have no DAC-bypass
+# capability. A named ACL grants that controller identity read/traverse access
+# without making the evidence tree available to the Codex child UID.
+/usr/bin/setfacl --modify user:0:r-x,default:user:0:r-x -- "$evidence_path"
+# The database image pins postgres to UID/GID 999. It receives only traverse
+# permission on the root-owned scratch mount; no other service mounts it, and
+# each rehearsal grants the same identity traverse-only access to that run's
+# parent before creating postgres-owned data/socket directories below it.
+/usr/bin/setfacl --modify "user:${restore_postgres_uid}:--x" -- "$restore_path"
+evidence_acl=$(/usr/bin/getfacl -cpn -- "$evidence_path")
+restore_acl=$(/usr/bin/getfacl -cpn -- "$restore_path")
+expected_evidence_acl=$'user::rwx\nuser:0:r-x\ngroup::r-x\nmask::r-x\nother::---\ndefault:user::rwx\ndefault:user:0:r-x\ndefault:group::r-x\ndefault:mask::r-x\ndefault:other::---'
+printf -v expected_restore_acl \
+  'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---' \
+  "$restore_postgres_uid"
+[[ $evidence_acl == "$expected_evidence_acl" \
+   && $restore_acl == "$expected_restore_acl" ]] || {
+  printf 'Rockingest HDD directory ACL drifted\n' >&2
+  exit 65
+}
+[[ $(stat -c %u -- "$evidence_path") == 10001 \
+   && $(stat -c %g -- "$evidence_path") == 10001 \
+   && $(stat -c %a -- "$evidence_path") == 750 \
+   && $(stat -c %u -- "$restore_path") == 0 \
+   && $(stat -c %g -- "$restore_path") == 0 \
+   && $(stat -c %a -- "$restore_path") == 710 ]] || {
+  printf 'Rockingest HDD directory ownership or mode drifted\n' >&2
+  exit 65
+}
+
+ensure_bind_volume() {
+  local volume=$1 source_path=$2
+  if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+    docker volume create \
+      --label topomare.owner=rockingest \
+      --driver local \
+      --opt type=none \
+      --opt "device=$source_path" \
+      --opt o=bind \
+      "$volume" >/dev/null
+  fi
+  local actual_device actual_options actual_type owner driver scope
+  actual_device=$(docker volume inspect "$volume" --format '{{index .Options "device"}}')
+  actual_options=$(docker volume inspect "$volume" --format '{{index .Options "o"}}')
+  actual_type=$(docker volume inspect "$volume" --format '{{index .Options "type"}}')
+  owner=$(docker volume inspect "$volume" --format '{{index .Labels "topomare.owner"}}')
+  driver=$(docker volume inspect "$volume" --format '{{.Driver}}')
+  scope=$(docker volume inspect "$volume" --format '{{.Scope}}')
+  [[ $actual_device == "$source_path" && $actual_options == bind && $actual_type == none \
+     && $owner == rockingest && $driver == local && $scope == local ]] || {
+    printf 'existing volume does not match reviewed bind target: %s\n' "$volume" >&2
+    exit 65
+  }
+}
+
+ensure_volume() {
+  local volume=$1
+  docker volume inspect "$volume" >/dev/null 2>&1 || docker volume create \
+    --label topomare.owner=rockingest "$volume" >/dev/null
+  [[ $(docker volume inspect "$volume" --format '{{index .Labels "topomare.owner"}}') == rockingest \
+     && $(docker volume inspect "$volume" --format '{{.Driver}}') == local \
+     && $(docker volume inspect "$volume" --format '{{.Scope}}') == local ]] || {
+    printf 'existing named volume is not an owned local Rockingest volume: %s\n' "$volume" >&2
+    exit 65
+  }
+}
+
+ensure_network() {
+  local network=$1 internal=$2
+  if ! docker network inspect "$network" >/dev/null 2>&1; then
+    if [[ $internal == true ]]; then
+      docker network create --internal --label topomare.owner=rockingest "$network" >/dev/null
+    else
+      docker network create --label topomare.owner=rockingest "$network" >/dev/null
+    fi
+  fi
+  [[ $(docker network inspect "$network" --format '{{index .Labels "topomare.owner"}}') == rockingest \
+     && $(docker network inspect "$network" --format '{{.Driver}}') == bridge \
+     && $(docker network inspect "$network" --format '{{.Scope}}') == local \
+     && $(docker network inspect "$network" --format '{{.Internal}}') == "$internal" \
+     && $(docker network inspect "$network" --format '{{.Attachable}}') == false \
+     && $(docker network inspect "$network" --format '{{.Ingress}}') == false ]] || {
+    printf 'existing network does not match the reviewed Rockingest boundary: %s\n' "$network" >&2
+    exit 65
+  }
+}
+
+require_restricted_egress_network() {
+  local network=$1 policy_class=$2 owner policy actual_class internal
+  docker network inspect "$network" >/dev/null 2>&1 || {
+    printf 'Platform-managed restricted egress network is absent: %s\n' "$network" >&2
+    exit 69
+  }
+  owner=$(docker network inspect "$network" --format '{{index .Labels "topomare.owner"}}')
+  policy=$(docker network inspect "$network" --format '{{index .Labels "topomare.network-policy"}}')
+  actual_class=$(docker network inspect "$network" --format '{{index .Labels "topomare.egress-class"}}')
+  internal=$(docker network inspect "$network" --format '{{.Internal}}')
+  [[ $owner == rockingest && $policy == restricted-egress-v1 \
+     && $actual_class == "$policy_class" && $internal == false ]] || {
+    printf 'egress network lacks the reviewed Platform policy labels: %s\n' "$network" >&2
+    exit 65
+  }
+}
+
+ensure_bind_volume "$evidence_volume" "$evidence_path"
+ensure_bind_volume "$restore_volume" "$restore_path"
+for volume in rockingest-database-volume-v1 rockingest-automation-work-v1; do
+  ensure_volume "$volume"
+done
+for network in rockingest-app-v1 rockingest-database-network-v1 rockingest-model-client-v1; do
+  ensure_network "$network" true
+done
+ensure_network rockingest-edge-v1 false
+require_restricted_egress_network rockingest-capture-egress-v1 capture
+require_restricted_egress_network rockingest-model-egress-v1 model
+require_restricted_egress_network rockingest-github-egress-v1 github
+require_restricted_egress_network rockingest-backup-egress-v1 backup
+docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {
+  printf 'reviewed provider network is absent\n' >&2
+  exit 69
+}
+
+printf 'Rockingest storage and exact named resources are provisioned.\n'

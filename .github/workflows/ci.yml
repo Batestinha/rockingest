@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rockingest-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out Rockingest
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Require locked provider commits
+        env:
+          PLATFORM_COMMIT: ${{ vars.TOPOMARE_PLATFORM_CONTRACT_COMMIT }}
+          ROCKDB_COMMIT: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
+        run: |
+          [[ "$PLATFORM_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$ROCKDB_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+
+      - name: Check out locked Platform contract
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Batestinha/topomare-platform
+          ref: ${{ vars.TOPOMARE_PLATFORM_CONTRACT_COMMIT }}
+          token: ${{ secrets.PROVIDER_CONTRACTS_TOKEN }}
+          path: .providers/platform
+          persist-credentials: false
+
+      - name: Check out locked RockDB contract
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: Batestinha/rockdb
+          ref: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
+          token: ${{ secrets.PROVIDER_CONTRACTS_TOKEN }}
+          path: .providers/rockdb
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Verify provider-owned V2/V1 contracts
+        env:
+          TOPOMARE_PLATFORM_ROOT: ${{ github.workspace }}/.providers/platform
+          ROCKDB_ROOT: ${{ github.workspace }}/.providers/rockdb
+        run: npm run test:provider-contracts
+
+      - name: Typecheck, lint, build, and unit test
+        run: |
+          npm run typecheck
+          npm run lint
+          npm run build
+          npm test
+
+      - name: Audit production JavaScript dependencies
+        run: npm run audit:production
+
+      - name: Build pinned worker test images
+        run: |
+          docker build --file workers/auto_patch/Dockerfile \
+            --tag rockingest-automation-boundary:${{ github.sha }} .
+          docker build --file workers/web_capture/Dockerfile \
+            --tag rockingest-web-capture-boundary:${{ github.sha }} .
+
+      - name: Run Python worker tests in pinned containers
+        run: |
+          docker run --rm --network none \
+            --env PYTHONDONTWRITEBYTECODE=1 \
+            --env PYTHONPATH=/workspace/workers/ingestion/src \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --workdir /workspace \
+            --entrypoint /app/.venv/bin/python \
+            rockingest-automation-boundary:${{ github.sha }} \
+            -m unittest discover -s workers/ingestion/tests
+          docker run --rm --network none \
+            --env PYTHONDONTWRITEBYTECODE=1 \
+            --env PYTHONPATH=/workspace/workers/web_capture/src \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --workdir /workspace \
+            --entrypoint python \
+            rockingest-web-capture-boundary:${{ github.sha }} \
+            -m unittest discover -s workers/web_capture/tests
+
+      - name: Run isolated database and boundary checks
+        run: |
+          npm run test:database-roles
+          CLIMBING_INGEST_AUTOMATION_IMAGE="$(docker image inspect \
+            --format '{{.Id}}' rockingest-automation-boundary:${{ github.sha }})" \
+            npm run test:codex-runtime-boundary
+
+      - name: Exercise scoped cleanup dry run
+        run: sudo ops/production/cleanup-rockingest.sh

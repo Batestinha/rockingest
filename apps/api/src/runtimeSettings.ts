@@ -27,9 +27,6 @@ export interface RuntimeSettings {
     openAiPricing: OpenAiPricingSettings;
     monthlyBudgetEur: number;
     dailyBudgetEur: number;
-    openAiApiKey?: string;
-    geminiApiKey?: string;
-    anthropicApiKey?: string;
   };
   worker: {
     llmAssistMode: LlmAssistMode;
@@ -83,8 +80,8 @@ type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
 const DEFAULT_SETTINGS: RuntimeSettings = {
   automation: {
     safeModeEnabled: false,
-    maxHostLoad1m: 0,
-    minAvailableMemoryMb: 0
+    maxHostLoad1m: 6,
+    minAvailableMemoryMb: 1536
   },
   llm: {
     provider: "codex_local",
@@ -92,8 +89,8 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     openAiPricing: {
       currency: "usd"
     },
-    monthlyBudgetEur: 25,
-    dailyBudgetEur: 5
+    monthlyBudgetEur: 200,
+    dailyBudgetEur: 20
   },
   worker: {
     llmAssistMode: "disabled",
@@ -122,15 +119,15 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     enabled: true,
     autoQueueEligible: true,
     autoMergeEnabled: true,
-    localMergeEnabled: true,
+    localMergeEnabled: false,
     autoApproveLowRisk: true,
-    openPr: false,
+    openPr: true,
     shadowModeEnabled: true,
     maxRunsPerDay: 0,
     allowedRiskLevel: "high",
     provider: "codex_local",
-    model: "",
-    baseBranch: "auto/parser-gap-improvement-loop",
+    model: "gpt-5.6-sol",
+    baseBranch: "main",
     pollIntervalSeconds: 10
   }
 };
@@ -194,9 +191,6 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
   const provider = DEFAULT_SETTINGS.llm.provider;
   const llmAssistMode = DEFAULT_SETTINGS.worker.llmAssistMode;
   const llmReviewMode = DEFAULT_SETTINGS.worker.llmReviewMode;
-  const openAiApiKey = settingString(values, "llm.openai.apiKey");
-  const geminiApiKey = settingString(values, "llm.gemini.apiKey");
-  const anthropicApiKey = settingString(values, "llm.anthropic.apiKey");
   const openAiInputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.inputCostPerMillionTokens");
   const openAiCachedInputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.cachedInputCostPerMillionTokens");
   const openAiOutputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.outputCostPerMillionTokens");
@@ -212,20 +206,21 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
 
   return {
     automation: {
-      safeModeEnabled: false,
+      safeModeEnabled: settingBoolean(
+        values,
+        "automation.safeModeEnabled",
+        DEFAULT_SETTINGS.automation.safeModeEnabled
+      ),
       ...(automationSafeModeReason ? { safeModeReason: automationSafeModeReason } : {}),
-      maxHostLoad1m: 0,
-      minAvailableMemoryMb: 0
+      maxHostLoad1m: 6,
+      minAvailableMemoryMb: 1536
     },
     llm: {
       provider,
       openAiModel: settingString(values, "llm.openai.model") ?? DEFAULT_SETTINGS.llm.openAiModel,
       openAiPricing,
-      monthlyBudgetEur: settingOptionalNonnegativeNumber(values, "llm.monthlyBudgetEur") ?? DEFAULT_SETTINGS.llm.monthlyBudgetEur,
-      dailyBudgetEur: settingOptionalNonnegativeNumber(values, "llm.dailyBudgetEur") ?? DEFAULT_SETTINGS.llm.dailyBudgetEur,
-      ...(openAiApiKey ? { openAiApiKey } : {}),
-      ...(geminiApiKey ? { geminiApiKey } : {}),
-      ...(anthropicApiKey ? { anthropicApiKey } : {})
+      monthlyBudgetEur: DEFAULT_SETTINGS.llm.monthlyBudgetEur,
+      dailyBudgetEur: DEFAULT_SETTINGS.llm.dailyBudgetEur,
     },
     worker: {
       llmAssistMode,
@@ -312,7 +307,7 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       enabled: true,
       autoQueueEligible: true,
       autoMergeEnabled: true,
-      localMergeEnabled: true,
+      localMergeEnabled: false,
       autoApproveLowRisk: true,
       openPr: settingBoolean(values, "autoPatch.openPr", DEFAULT_SETTINGS.autoPatch.openPr),
       shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", DEFAULT_SETTINGS.autoPatch.shadowModeEnabled),
@@ -349,6 +344,9 @@ export async function upsertRuntimeSetting(
   entry: RuntimeSettingEntry,
   importedFromEnvAt?: Date
 ): Promise<void> {
+  if (["llm.openai.apiKey", "llm.gemini.apiKey", "llm.anthropic.apiKey"].includes(entry.key)) {
+    throw new Error("Provider credentials may only be rotated through the encrypted credential API.");
+  }
   const normalizedEntry = normalizeCodexPinnedSetting(entry);
   await client.query(
     `
@@ -381,15 +379,24 @@ function normalizeCodexPinnedSetting(entry: RuntimeSettingEntry): RuntimeSetting
     case "autoPatch.enabled":
     case "autoPatch.autoQueueEligible":
     case "autoPatch.autoMergeEnabled":
-    case "autoPatch.localMergeEnabled":
     case "autoPatch.autoApproveLowRisk":
       return { ...entry, value: true };
+    case "autoPatch.localMergeEnabled":
+      return { ...entry, value: false };
     case "autoPatch.provider":
       return { ...entry, value: "codex_local" };
     case "autoPatch.maxRunsPerDay":
       return { ...entry, value: 0 };
     case "autoPatch.allowedRiskLevel":
       return { ...entry, value: "high" };
+    case "llm.monthlyBudgetEur":
+      return { ...entry, value: 200 };
+    case "llm.dailyBudgetEur":
+      return { ...entry, value: 20 };
+    case "automation.maxHostLoad1m":
+      return { ...entry, value: 6 };
+    case "automation.minAvailableMemoryMb":
+      return { ...entry, value: 1536 };
     default:
       return entry;
   }
@@ -414,9 +421,6 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     "llm.openai.pricing.inputCostPerMillionTokens": env.OPENAI_INPUT_COST_PER_1M,
     "llm.openai.pricing.cachedInputCostPerMillionTokens": env.OPENAI_CACHED_INPUT_COST_PER_1M,
     "llm.openai.pricing.outputCostPerMillionTokens": env.OPENAI_OUTPUT_COST_PER_1M,
-    "llm.openai.apiKey": env.OPENAI_API_KEY,
-    "llm.gemini.apiKey": env.GEMINI_API_KEY,
-    "llm.anthropic.apiKey": env.ANTHROPIC_API_KEY,
     "automation.safeModeEnabled": env.AUTOMATION_SAFE_MODE_ENABLED,
     "automation.safeModeReason": env.AUTOMATION_SAFE_MODE_REASON,
     "automation.maxHostLoad1m": env.AUTOMATION_MAX_HOST_LOAD_1M,

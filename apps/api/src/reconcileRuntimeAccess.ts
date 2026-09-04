@@ -12,7 +12,7 @@ async function main(): Promise<void> {
   } finally {
     client.release();
   }
-  console.log("Reconciled climbing_runtime database access.");
+  console.log("Reconciled Rockingest application database role access.");
 }
 
 main()

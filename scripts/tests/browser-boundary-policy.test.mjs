@@ -4,6 +4,11 @@ import test from "node:test";
 
 const caddyfile = await readFile(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
 const compose = await readFile(new URL("../../compose.development.yaml", import.meta.url), "utf8");
+const browserSmoke = await readFile(new URL("./browser-boundary-smoke.sh", import.meta.url), "utf8");
+const releaseWorkflow = await readFile(
+  new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+  "utf8"
+);
 const dockerfiles = await Promise.all([
   "../../apps/api/Dockerfile",
   "../../apps/web/Dockerfile",
@@ -18,19 +23,42 @@ const exactRoutes = [
   "/api/v1/auth/session",
   "/api/v1/auth/logout",
   "/api/v1/integrations/climbing-ingest/submission-authorization",
+  "/api/v1/integrations/climbing-ingest/configuration-authorization",
   "/api/v1/catalog/search",
   "/api/v1/catalog/tree",
   "/api/v1/catalog/proposals",
   "/api/review/catalog-proposals",
-  "/api/review/source-pages/"
+  "/api/review/source-pages/",
+  "/api/admin/model-credentials/openai",
+  "/api/admin/model-budget"
 ];
 
 test("Caddy exposes only the reviewed browser API boundary", () => {
   for (const route of exactRoutes) assert.match(caddyfile, new RegExp(route.replaceAll("/", "\\/"), "u"));
+  assert.match(caddyfile, /@nonCanonicalHost not host rockingest\.topomare\.de/u);
+  assert.match(caddyfile, /handle @nonCanonicalHost \{\s+respond [^\n]+ 421/u);
+  assert.ok(caddyfile.indexOf("handle @nonCanonicalHost") <
+    caddyfile.indexOf("handle @browserAuthorization"));
+  assert.match(caddyfile, /@browserAuthorization header Authorization \*/u);
+  assert.match(caddyfile, /handle @browserAuthorization \{\s+respond [^\n]+ 400/u);
   assert.match(caddyfile, /handle \/api\/\* \{\s+respond [^\n]+ 404/u);
   assert.doesNotMatch(caddyfile, /handle \/api\/\* \{\s+reverse_proxy/u);
   assert.match(caddyfile, /header_up -Authorization/u);
   assert.match(caddyfile, /reverse_proxy web:8080/u);
+});
+
+test("published web and gateway images exercise bearer rejection and exact cookie forwarding", () => {
+  assert.match(browserSmoke, /ROCKINGEST_WEB_IMAGE/u);
+  assert.match(browserSmoke, /ROCKINGEST_GATEWAY_IMAGE/u);
+  assert.match(browserSmoke, /assert\.equal\(bearer\.status, 400\)/u);
+  assert.match(browserSmoke, /climbing-ingest\.topomare\.de/u);
+  assert.match(browserSmoke, /rockingest\.tailnet-name\.ts\.net/u);
+  assert.match(browserSmoke, /assert\.equal\(deniedHost\.status, 421\)/u);
+  assert.match(browserSmoke, /cookie: exactCookie/u);
+  assert.match(browserSmoke, /assert\.equal\(mutationEvidence\.cookie, exactCookie\)/u);
+  assert.match(releaseWorkflow, /ROCKINGEST_WEB_IMAGE="\$web_reference"/u);
+  assert.match(releaseWorkflow, /ROCKINGEST_GATEWAY_IMAGE="\$gateway_reference"/u);
+  assert.match(releaseWorkflow, /npm run test:browser-runtime/u);
 });
 
 test("public runtime does not publish Postgres or run its browser-facing services as root", () => {
@@ -44,7 +72,7 @@ test("public runtime does not publish Postgres or run its browser-facing service
   assert.match(dbBlock, /POSTGRES_USER: climbing/u);
   assert.match(migrateBlock, /postgres:\/\/climbing_migrator:/u);
   assert.match(migrateBlock, /service_healthy/u);
-  assert.match(apiBlock, /postgres:\/\/climbing_runtime:/u);
+  assert.match(apiBlock, /postgres:\/\/climbing_api:/u);
   assert.match(apiBlock, /service_completed_successfully/u);
   assert.match(apiBlock, /PLATFORM_API_ORIGIN: http:\/\/platform-api:3200/u);
   assert.match(apiBlock, /ROCKDB_API_ORIGIN: http:\/\/rockdb-api:3200/u);
@@ -58,7 +86,7 @@ test("public runtime does not publish Postgres or run its browser-facing service
     compose,
     /topomare-browser-control:\s+name: topomare-browser-control\s+external: true/u
   );
-  assert.doesNotMatch(apiBlock, /climbing_bootstrap|climbing_migrator/u);
+  assert.doesNotMatch(apiBlock, /climbing_bootstrap|climbing_migrator|climbing_runtime|climbing_model_proxy/u);
   assert.doesNotMatch(workerBlock, /climbing_bootstrap|climbing_migrator/u);
   assert.match(consoleBlock, /build:\s+context: \.\s+dockerfile: apps\/web\/Dockerfile/u);
   for (const block of [migrateBlock, apiBlock, consoleBlock, workerBlock]) {
@@ -107,16 +135,13 @@ test("Codex automation uses image-contained code and a distinct reaped child ide
     assert.match(block, /no-new-privileges:true/u);
     assert.match(block, /CODEX_CHILD_UID: "10002"/u);
     assert.match(block, /CODEX_CHILD_GID: "10002"/u);
-    assert.match(block, /create_host_path: false/u);
-    assert.match(block, /selinux: z/u);
     assert.match(block, /tmpfs:\s+- \/tmp:size=/u);
+    assert.match(block, /ROCKINGEST_MODEL_PROXY_TOKEN:/u);
+    assert.match(block, /ROCKINGEST_MODEL_PROXY_BASE_URL:/u);
   }
   for (const block of [autoPatchBlock, runtimeReviewBlock, candidateReviewBlock]) {
-    assert.match(block, /\n\s+HOME: \/root(?:\n|$)/u);
-    assert.match(block, /\n\s+CODEX_HOME: \/root\/\.codex(?:\n|$)/u);
-    assert.match(block, /source: \$\{CODEX_CONTROLLER_HOST_HOME/u);
-    assert.match(block, /target: \/root\/\.codex/u);
-    assert.doesNotMatch(block, /CODEX_CHILD_HOST_HOME|target: \/home\/codex\/\.codex/u);
+    assert.match(block, /\n\s+HOME: \/tmp\/controller(?:\n|$)/u);
+    assert.doesNotMatch(block, /CODEX_HOME|CODEX_CONTROLLER_HOST_HOME|auth\.json/u);
   }
   for (const block of [runtimeReviewBlock, candidateReviewBlock]) {
     assert.match(block, /read_only: true/u);

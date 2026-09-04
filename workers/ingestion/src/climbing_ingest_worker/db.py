@@ -98,6 +98,19 @@ class Database:
 
         return psycopg.connect(self.database_url, row_factory=dict_row)
 
+    def next_queued_job_id(self) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id::text AS run_id
+                  FROM ingestion_runs
+                 WHERE status = 'queued'
+                 ORDER BY created_at ASC
+                 LIMIT 1
+                """
+            ).fetchone()
+            return str(row["run_id"]) if row else None
+
     def claim_next_job(self) -> IngestionJob | None:
         with self.connect() as conn:
             with conn.transaction():

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "policyKey": "rockingest-restricted-egress-v1",
+  "owner": "rockingest",
+  "networks": [
+    {
+      "name": "rockingest-capture-egress-v1",
+      "class": "capture",
+      "exclusiveServices": ["web-capture"],
+      "destinationPolicy": "public-http-https-after-rockingest-ssrf-validation"
+    },
+    {
+      "name": "rockingest-model-egress-v1",
+      "class": "model",
+      "exclusiveServices": ["model-budget-proxy"],
+      "allowedTcpDestinations": ["api.openai.com:443"]
+    },
+    {
+      "name": "rockingest-github-egress-v1",
+      "class": "github",
+      "exclusiveServices": ["auto-patch"],
+      "allowedTcpDestinations": ["github.com:22", "github.com:443", "api.github.com:443"]
+    },
+    {
+      "name": "rockingest-backup-egress-v1",
+      "class": "backup",
+      "exclusiveServices": ["backup"],
+      "destinationFrom": "ROCKINGEST_RESTIC_REPOSITORY"
+    }
+  ],
+  "requiredLabels": {
+    "topomare.owner": "rockingest",
+    "topomare.network-policy": "restricted-egress-v1",
+    "topomare.egress-class": "<network class>"
+  }
+}

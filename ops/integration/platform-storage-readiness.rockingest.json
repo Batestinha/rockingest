@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "applicationKey": "climbing-ingest",
+  "owner": "rockingest",
+  "requiredMount": "/srv/topomare-data",
+  "requiredPaths": [
+    {
+      "path": "/srv/topomare-data/apps/rockingest/evidence",
+      "uid": 10001,
+      "gid": 10001,
+      "mode": "0750"
+    },
+    {
+      "path": "/srv/topomare-data/apps/rockingest/restore-scratch",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0710"
+    }
+  ],
+  "forbiddenPathPrefixes": [
+    "/srv/topomare-data/apps/rockdb",
+    "/srv/topomare-data/apps/platform",
+    "/home/sidecar/climbing-guide-ingest"
+  ]
+}

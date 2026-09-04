@@ -7,6 +7,7 @@ export const TOPOMARE_LOGIN_COOKIE = "__Host-topomare-login" as const;
 export const TOPOMARE_CSRF_HEADER = "x-topomare-csrf" as const;
 export const PLATFORM_INTERNAL_API_ORIGIN = "http://platform-api:3200" as const;
 export const ROCKDB_INTERNAL_API_ORIGIN = "http://rockdb-api:3200" as const;
+const MAX_PROVIDER_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 export type RockingestProvider = "platform" | "rockdb";
 
@@ -20,6 +21,12 @@ export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
     method: "GET",
     externalPath: "/api/v1/integrations/climbing-ingest/submission-authorization",
     upstreamPath: "/v1/integrations/climbing-ingest/submission-authorization"
+  },
+  {
+    provider: "platform",
+    method: "GET",
+    externalPath: "/api/v1/integrations/climbing-ingest/configuration-authorization",
+    upstreamPath: "/v1/integrations/climbing-ingest/configuration-authorization"
   },
   { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/search", upstreamPath: "/v1/catalog/search" },
   { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/tree", upstreamPath: "/v1/catalog/tree" },
@@ -48,6 +55,26 @@ export const TopomareSubmissionAuthorizationSchema = z.object({
 }).strict();
 
 export type TopomareSubmissionAuthorization = z.infer<typeof TopomareSubmissionAuthorizationSchema>;
+
+export const TopomareConfigurationAuthorizationSchema = z.object({
+  schemaVersion: z.literal(1),
+  authorized: z.literal(true),
+  applicationKey: z.literal("climbing-ingest"),
+  permissionKey: z.literal("climbing_ingest.configure"),
+  topomareUserId: UuidSchema,
+  accountStatus: z.literal("ACTIVE")
+}).strict();
+
+export type TopomareConfigurationAuthorization = z.infer<
+  typeof TopomareConfigurationAuthorizationSchema
+>;
+
+export const ROCKINGEST_BROWSER_BOUNDARY_V2 = Object.freeze({
+  schemaVersion: 2,
+  canonicalOrigin: "https://rockingest.topomare.de",
+  applicationKey: "climbing-ingest",
+  routes: TOPOMARE_BROWSER_ROUTE_MAPPINGS
+});
 
 export interface TopomareBrowserRequestContext {
   host: string;
@@ -96,9 +123,22 @@ function requestWithExactHost(input: {
       signal: AbortSignal.timeout(input.timeoutMs)
     }, (response) => {
       const chunks: Buffer[] = [];
-      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      let responseBytes = 0;
+      let responseRejected = false;
+      response.on("data", (chunk: Buffer) => {
+        if (responseRejected) return;
+        responseBytes += chunk.byteLength;
+        if (responseBytes > MAX_PROVIDER_RESPONSE_BYTES) {
+          responseRejected = true;
+          response.destroy();
+          reject(new Error("Topomare provider response exceeded the browser boundary."));
+          return;
+        }
+        chunks.push(chunk);
+      });
       response.on("error", reject);
       response.on("end", () => {
+        if (responseRejected) return;
         const status = response.statusCode ?? 502;
         const headers = new Headers();
         for (let index = 0; index < response.rawHeaders.length; index += 2) {
@@ -267,6 +307,7 @@ export class TopomareBrowserUpstream {
   }
 
   async fetch(input: TopomareUpstreamRequest): Promise<Response> {
+    requireNoBrowserAuthorization(input.context);
     const upstreamPath = input.pathAndQuery.split("?", 1)[0];
     const mapping = TOPOMARE_BROWSER_ROUTE_MAPPINGS.find((candidate) => (
       candidate.provider === this.#provider
@@ -363,6 +404,34 @@ export class TopomareBrowserUpstream {
       throw new TopomareBrowserError(
         "central_response_invalid",
         "Platform returned an invalid Rockingest submission authorization.",
+        502
+      );
+    }
+    return parsed.data;
+  }
+
+  async requireConfigurationAuthorization(
+    context: TopomareBrowserRequestContext
+  ): Promise<TopomareConfigurationAuthorization> {
+    requireNoBrowserAuthorization(context);
+    const response = await this.fetch({
+      method: "GET",
+      pathAndQuery: "/v1/integrations/climbing-ingest/configuration-authorization",
+      context
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new TopomareBrowserError(
+        "central_rejected",
+        "Platform denied Rockingest configuration authorization.",
+        response.status === 401 ? 401 : response.status === 403 ? 403 : 502
+      );
+    }
+    const parsed = TopomareConfigurationAuthorizationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new TopomareBrowserError(
+        "central_response_invalid",
+        "Platform returned an invalid Rockingest configuration authorization.",
         502
       );
     }

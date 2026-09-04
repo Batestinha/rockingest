@@ -5,8 +5,12 @@ import {
   parseEnvironment,
   renderCompose,
   validateImageReference,
+  validateDatabaseSecretValues,
   validateReleaseEnvironment,
+  validateResticRepository,
   validateRenderedCompose,
+  validateModelPriceCatalogMetadata,
+  validateSecretFileMetadata,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./.env.example", import.meta.url);
@@ -18,12 +22,78 @@ test("documentation release renders only in explicit example mode", () => {
   assert.throws(() => validateReleaseEnvironment(environment), /image_documentation_only/u);
 });
 
-test("images are immutable without requiring source-history metadata", () => {
+test("file-backed secrets use validated host metadata, not ignored Compose fields", () => {
+  const model = renderCompose(environmentPath.pathname);
+  for (const service of Object.values(model.services)) {
+    for (const mount of [...(service.secrets ?? []), ...(service.configs ?? [])]) {
+      if (typeof mount === "string") continue;
+      assert.equal(Object.hasOwn(mount, "uid"), false);
+      assert.equal(Object.hasOwn(mount, "gid"), false);
+      assert.equal(Object.hasOwn(mount, "mode"), false);
+    }
+  }
+
+  const secretMetadata = structuredClone(model);
+  secretMetadata.services.api.secrets[0].mode = 0o440;
+  assert.throws(() => validateRenderedCompose(secretMetadata, environment, { allowExample: true }),
+    /compose_file_secret_metadata_forbidden:api:api_database_url/u);
+
+  const configMetadata = structuredClone(model);
+  configMetadata.services["model-budget-proxy"].configs[0].uid = "10001";
+  assert.throws(() => validateRenderedCompose(configMetadata, environment, { allowExample: true }),
+    /compose_file_config_metadata_forbidden:model-budget-proxy:model_price_catalog/u);
+});
+
+test("host secret metadata separates service-readable and root-only files", () => {
+  const metadata = (gid, mode) => ({
+    uid: 0,
+    gid,
+    mode,
+    size: 32,
+    isFile: () => true,
+    isSymbolicLink: () => false,
+  });
+  assert.doesNotThrow(() => validateSecretFileMetadata(
+    "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", metadata(10001, 0o100440)
+  ));
+  assert.doesNotThrow(() => validateSecretFileMetadata(
+    "ROCKINGEST_BACKUP_DATABASE_URL_FILE", metadata(0, 0o100400)
+  ));
+  assert.throws(() => validateSecretFileMetadata(
+    "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", metadata(0, 0o100400)
+  ), /secret_group_invalid:ROCKINGEST_RUNTIME_DATABASE_URL_FILE/u);
+  assert.throws(() => validateSecretFileMetadata(
+    "ROCKINGEST_RESTIC_PASSWORD_FILE", metadata(0, 0o100440)
+  ), /secret_mode_invalid:ROCKINGEST_RESTIC_PASSWORD_FILE/u);
+});
+
+test("host catalog metadata is readable only by root and the service group", () => {
+  const metadata = (uid, gid, mode, size = 1024) => ({
+    uid,
+    gid,
+    mode,
+    size,
+    isFile: () => true,
+    isSymbolicLink: () => false,
+  });
+  assert.doesNotThrow(() => validateModelPriceCatalogMetadata(metadata(0, 10001, 0o100440)));
+  assert.throws(() => validateModelPriceCatalogMetadata(metadata(0, 0, 0o100400)),
+    /model_price_catalog_permissions_invalid/u);
+  assert.throws(() => validateModelPriceCatalogMetadata(metadata(0, 10001, 0o100444)),
+    /model_price_catalog_permissions_invalid/u);
+  assert.throws(() => validateModelPriceCatalogMetadata(metadata(0, 10001, 0o100440, 0)),
+    /model_price_catalog_size_invalid/u);
+});
+
+test("images and automation Git are bound to one release source identity", () => {
   const reference = `ghcr.io/batestinha/rockingest-api@sha256:${"12".repeat(32)}`;
   assert.equal(validateImageReference(reference, "api"), reference);
   assert.throws(() => validateImageReference("rockingest-api:latest", "api"),
     /image_not_digest_pinned/u);
-  assert.equal(environment.has("ROCKINGEST_SOURCE_COMMIT"), false);
+  assert.match(environment.get("ROCKINGEST_RELEASE_COMMIT") ?? "", /^[a-f0-9]{40}$/u);
+  assert.match(environment.get("ROCKINGEST_RELEASE_TREE") ?? "", /^[a-f0-9]{40}$/u);
+  assert.equal(environment.get("ROCKINGEST_AUTOMATION_GIT_VOLUME"),
+    `rockingest-automation-git-${environment.get("ROCKINGEST_RELEASE_COMMIT")}`);
 });
 
 test("provider origins and names are exact runtime facts", () => {
@@ -31,6 +101,29 @@ test("provider origins and names are exact runtime facts", () => {
   candidate.set("ROCKINGEST_PLATFORM_API_ORIGIN", "https://platform.example.invalid");
   assert.throws(() => validateReleaseEnvironment(candidate, { allowExample: true }),
     /platform_provider_origin_invalid/u);
+});
+
+test("Restic repository URLs keep credentials separate and name the Rockingest scope", () => {
+  assert.equal(
+    validateResticRepository("s3:https://s3.example.invalid/topomare/rockingest-production"),
+    "s3:https://s3.example.invalid/topomare/rockingest-production"
+  );
+  for (const candidate of [
+    "s3:http://s3.example.invalid/rockingest-production",
+    "s3:https://access:secret@s3.example.invalid/rockingest-production",
+    "s3:https://s3.example.invalid/other-production",
+    "s3:https://s3.example.invalid/rockingest-production?token=secret",
+    "s3:https://s3.example.invalid/topomare/../rockingest-production",
+  ]) {
+    assert.throws(() => validateResticRepository(candidate), /restic_repository_invalid/u);
+  }
+});
+
+test("Rockingest resource identities are exact, not operator-selected aliases", () => {
+  const candidate = new Map(environment);
+  candidate.set("ROCKINGEST_DATABASE_NETWORK", "rockingest-database-network-copy");
+  assert.throws(() => validateReleaseEnvironment(candidate, { allowExample: true }),
+    /resource_identity_invalid:ROCKINGEST_DATABASE_NETWORK/u);
 });
 
 test("Compose keeps databases private and publishes only the gateway", () => {
@@ -51,9 +144,11 @@ test("the sole production Compose input contains isolated automation profiles", 
   assert.deepEqual(model.services["auto-patch"].profiles, ["auto-patch"]);
   assert.deepEqual(model.services["codex-runtime-review"].profiles, ["codex-review"]);
   assert.deepEqual(model.services["codex-candidate-review"].profiles, ["codex-review"]);
+  assert.deepEqual(model.services.backup.profiles, ["backup"]);
   assert.deepEqual(Object.keys(model.services).sort(), [
-    "api", "auto-patch", "codex-candidate-review", "codex-runtime-review", "database",
-    "gateway", "ingestion-worker", "migration", "runtime-access", "web", "web-capture",
+    "api", "auto-patch", "backup", "codex-candidate-review", "codex-runtime-review",
+    "database", "gateway", "ingestion-worker", "migration", "model-budget-proxy",
+    "runtime-access", "web", "web-capture",
   ]);
 });
 
@@ -66,8 +161,150 @@ test("automation profiles reject host binds and network-boundary drift", () => {
   assert.throws(() => validateRenderedCompose(hostBind, environment, { allowExample: true }),
     /compose_source_bind:auto-patch/u);
 
-  const providerAccess = structuredClone(model);
-  providerAccess.services["codex-runtime-review"].networks.providers = {};
-  assert.throws(() => validateRenderedCompose(providerAccess, environment, { allowExample: true }),
+  const directEgress = structuredClone(model);
+  directEgress.services["codex-runtime-review"].networks["model-egress"] = {};
+  assert.throws(() => validateRenderedCompose(directEgress, environment, { allowExample: true }),
     /service_networks_invalid:codex-runtime-review/u);
+
+  const composeManagedInternal = structuredClone(model);
+  composeManagedInternal.networks["model-client"].external = false;
+  composeManagedInternal.networks["model-client"].internal = true;
+  assert.throws(() => validateRenderedCompose(composeManagedInternal, environment, { allowExample: true }),
+    /external_network_boundary_invalid/u);
+});
+
+test("only the proxy can decrypt credentials or reach model egress", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const leakedKey = structuredClone(model);
+  leakedKey.services["codex-runtime-review"].secrets.push({
+    source: "model_credential_private_key",
+    target: "private-key"
+  });
+  assert.throws(() => validateRenderedCompose(leakedKey, environment, { allowExample: true }),
+    /secret_consumers_invalid:model_credential_private_key/u);
+
+  const proxyWithoutEgress = structuredClone(model);
+  delete proxyWithoutEgress.services["model-budget-proxy"].networks["model-egress"];
+  assert.throws(() => validateRenderedCompose(proxyWithoutEgress, environment, { allowExample: true }),
+    /service_networks_invalid:model-budget-proxy/u);
+});
+
+test("GitHub and backup credentials have one exact controller each", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const leakedPat = structuredClone(model);
+  leakedPat.services.api.secrets.push({ source: "github_automation_pat", target: "github-pat" });
+  assert.throws(() => validateRenderedCompose(leakedPat, environment, { allowExample: true }),
+    /secret_consumers_invalid:github_automation_pat/u);
+
+  const leakedRestic = structuredClone(model);
+  leakedRestic.services["auto-patch"].secrets.push({
+    source: "restic_repository_password", target: "restic-password"
+  });
+  assert.throws(() => validateRenderedCompose(leakedRestic, environment, { allowExample: true }),
+    /secret_consumers_invalid:restic_repository_password/u);
+
+  const leakedBackupPassword = structuredClone(model);
+  leakedBackupPassword.services.backup.secrets.push({
+    source: "backup_password", target: "backup-role-password"
+  });
+  assert.throws(() => validateRenderedCompose(leakedBackupPassword, environment, { allowExample: true }),
+    /secret_consumers_invalid:backup_password/u);
+});
+
+test("database role credentials have exact least-privilege consumers", () => {
+  const model = renderCompose(environmentPath.pathname);
+
+  const leakedApiPassword = structuredClone(model);
+  leakedApiPassword.services.api.secrets.push({ source: "api_password", target: "api-password" });
+  assert.throws(() => validateRenderedCompose(leakedApiPassword, environment, { allowExample: true }),
+    /secret_consumers_invalid:api_password/u);
+
+  const leakedProxyDatabase = structuredClone(model);
+  leakedProxyDatabase.services["auto-patch"].secrets.push({
+    source: "model_proxy_database_url", target: "model-proxy-database-url"
+  });
+  assert.throws(() => validateRenderedCompose(leakedProxyDatabase, environment, { allowExample: true }),
+    /secret_consumers_invalid:model_proxy_database_url/u);
+
+  const runtimeApi = structuredClone(model);
+  runtimeApi.services.api.secrets = runtimeApi.services.api.secrets.filter(
+    (secret) => secret.source !== "api_database_url"
+  );
+  runtimeApi.services.api.secrets.push({ source: "runtime_database_url", target: "runtime-database-url" });
+  assert.throws(() => validateRenderedCompose(runtimeApi, environment, { allowExample: true }),
+    /secret_declaration_set_invalid/u);
+});
+
+test("database URL files bind each distinct password to its exact role", () => {
+  const password = (name) => `${name}-password-${"x".repeat(40)}`;
+  const entries = [["MIGRATOR", "climbing_migrator"], ["RUNTIME", "climbing_runtime"],
+    ["BACKUP", "climbing_backup"], ["API", "climbing_api"],
+    ["MODEL_PROXY", "climbing_model_proxy"]];
+  const values = new Map([[
+    "ROCKINGEST_BOOTSTRAP_PASSWORD_FILE", `${password("bootstrap")}\n`
+  ]]);
+  for (const [key, role] of entries) {
+    const value = password(key.toLowerCase());
+    values.set(`ROCKINGEST_${key}_PASSWORD_FILE`, `${value}\n`);
+    values.set(`ROCKINGEST_${key}_DATABASE_URL_FILE`,
+      `postgresql://${role}:${value}@database:5432/climbing_guide_ingest\n`);
+  }
+  assert.doesNotThrow(() => validateDatabaseSecretValues(values));
+
+  const wrongRole = new Map(values);
+  wrongRole.set("ROCKINGEST_API_DATABASE_URL_FILE",
+    `postgresql://climbing_runtime:${password("api")}@database:5432/climbing_guide_ingest\n`);
+  assert.throws(() => validateDatabaseSecretValues(wrongRole), /database_url_invalid:climbing_api/u);
+
+  const reusedPassword = new Map(values);
+  reusedPassword.set("ROCKINGEST_API_PASSWORD_FILE", `${password("runtime")}\n`);
+  reusedPassword.set("ROCKINGEST_API_DATABASE_URL_FILE",
+    `postgresql://climbing_api:${password("runtime")}@database:5432/climbing_guide_ingest\n`);
+  assert.throws(() => validateDatabaseSecretValues(reusedPassword), /database_passwords_not_distinct/u);
+});
+
+test("resource and loopback limits are release-locked", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const sharedAutomationGit = new Map(environment);
+  sharedAutomationGit.set("ROCKINGEST_AUTOMATION_GIT_VOLUME", "rockingest-automation-git-shared");
+  assert.throws(() => validateReleaseEnvironment(sharedAutomationGit, { allowExample: true }),
+    /automation_git_volume_not_release_bound/u);
+
+  const wrongAutomationSource = structuredClone(model);
+  wrongAutomationSource.services["auto-patch"].environment.ROCKINGEST_RELEASE_TREE = "f".repeat(40);
+  assert.throws(() => validateRenderedCompose(wrongAutomationSource, environment, { allowExample: true }),
+    /automation_source_identity_invalid/u);
+
+  const excessMemory = structuredClone(model);
+  excessMemory.services["ingestion-worker"].mem_limit = "3g";
+  assert.throws(() => validateRenderedCompose(excessMemory, environment, { allowExample: true }),
+    /compose_memory_limit_invalid:ingestion-worker/u);
+
+  const publicMonitoring = structuredClone(model);
+  publicMonitoring.services.api.ports[0].host_ip = "0.0.0.0";
+  assert.throws(() => validateRenderedCompose(publicMonitoring, environment, { allowExample: true }),
+    /monitoring_publication_invalid/u);
+
+  const excessBackupCapability = structuredClone(model);
+  excessBackupCapability.services.backup.cap_add.push("DAC_OVERRIDE");
+  assert.throws(() => validateRenderedCompose(excessBackupCapability, environment, { allowExample: true }),
+    /compose_cap_add_invalid:backup/u);
+
+  const persistentResticCache = structuredClone(model);
+  persistentResticCache.services.backup.environment.XDG_CACHE_HOME = "/root/.cache";
+  assert.throws(() => validateRenderedCompose(persistentResticCache, environment, { allowExample: true }),
+    /backup_cache_not_ephemeral/u);
+});
+
+test("upstream keys and legacy Codex auth mounts are structurally forbidden", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const upstreamKey = structuredClone(model);
+  upstreamKey.services["auto-patch"].environment.OPENAI_API_KEY = "forbidden";
+  assert.throws(() => validateRenderedCompose(upstreamKey, environment, { allowExample: true }),
+    /upstream_key_environment_forbidden/u);
+
+  const codexAuth = structuredClone(model);
+  codexAuth.services["codex-runtime-review"].environment.CODEX_AUTH_FILE = "/run/secrets/auth";
+  assert.throws(() => validateRenderedCompose(codexAuth, environment, { allowExample: true }),
+    /codex_auth_mount_forbidden/u);
 });

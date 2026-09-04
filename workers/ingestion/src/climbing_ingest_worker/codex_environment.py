@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
+import re
 import signal
 import stat
 import sys
@@ -11,21 +13,21 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 DEFAULT_CODEX_CHILD_UID = 10002
 DEFAULT_CODEX_CHILD_GID = 10002
 MAX_POSIX_ID = 2_147_483_647
-MAX_CODEX_AUTH_BYTES = 16 * 1024 * 1024
 MAX_CODEX_OUTPUT_BYTES = 16 * 1024 * 1024
-CODEX_REVIEW_PERMISSION_PROFILE = "rockdev-read-only-review"
+CODEX_REVIEW_PERMISSION_PROFILE = "rockingest-read-only-review"
 
-# Codex authentication is read from CODEX_HOME. Controller/database credentials
-# are deliberately absent: this list is the complete child environment.
+# The scoped proxy credential is the only secret admitted. Controller,
+# database, GitHub, Platform, RockDB, and upstream OpenAI credentials are
+# deliberately absent: this list is the complete child environment.
 CODEX_CHILD_ENVIRONMENT_KEYS = (
     "PATH",
     "HOME",
-    "CODEX_HOME",
     "TMP",
     "TEMP",
     "TMPDIR",
@@ -51,6 +53,8 @@ CODEX_CHILD_ENVIRONMENT_KEYS = (
     "https_proxy",
     "all_proxy",
     "no_proxy",
+    "ROCKINGEST_MODEL_PROXY_TOKEN",
+    "ROCKINGEST_MODEL_PROXY_BASE_URL",
 )
 
 
@@ -112,49 +116,24 @@ def codex_popen_kwargs(config: CodexChildProcessConfig) -> dict[str, object]:
     }
 
 
-def _child_mode_bits(path_stat: os.stat_result, config: CodexChildProcessConfig) -> int:
-    mode = stat.S_IMODE(path_stat.st_mode)
-    if path_stat.st_uid == config.uid:
-        return (mode >> 6) & 0o7
-    if path_stat.st_gid == config.gid:
-        return (mode >> 3) & 0o7
-    return mode & 0o7
-
-
 def stage_codex_home(
     config: CodexChildProcessConfig,
     runtime_root: Path,
 ) -> dict[str, str]:
-    """Copy controller-only auth into one disposable child-owned Codex home.
+    """Create one empty disposable Codex home for proxy-only authentication."""
 
-    User configuration is deliberately not copied. The matching exec argv must
-    also use ``--ignore-user-config`` and deny this staged CODEX_HOME to tools.
-    """
-
-    raw_source = config.environment.get("CODEX_HOME")
-    if not raw_source:
-        raise RuntimeError("CODEX_HOME must identify the controller-only Codex credential source")
-    source_home = Path(raw_source)
-    source_stat = source_home.lstat()
-    if source_home.is_symlink() or not stat.S_ISDIR(source_stat.st_mode):
-        raise RuntimeError("CODEX_HOME must be a real controller-owned directory")
-    if source_stat.st_uid == config.uid or _child_mode_bits(source_stat, config) & stat.S_IWOTH:
-        raise RuntimeError("The Codex credential source must not be controlled by the child UID")
-
-    source_auth = source_home / "auth.json"
-    try:
-        source_auth_stat = source_auth.lstat()
-    except FileNotFoundError as error:
-        raise RuntimeError("CODEX_HOME does not contain auth.json") from error
-    child_bits = _child_mode_bits(source_auth_stat, config)
-    if source_auth.is_symlink() or not stat.S_ISREG(source_auth_stat.st_mode):
-        raise RuntimeError("Codex auth input must be a regular file")
-    if source_auth_stat.st_uid == config.uid or child_bits & (stat.S_IROTH | stat.S_IWOTH):
-        raise RuntimeError("Codex auth input must remain controller-only")
-    if source_auth_stat.st_nlink != 1:
-        raise RuntimeError("Codex auth input must have exactly one link")
-    if source_auth_stat.st_size <= 0 or source_auth_stat.st_size > MAX_CODEX_AUTH_BYTES:
-        raise RuntimeError("Codex auth input has an invalid size")
+    proxy_token = config.environment.get("ROCKINGEST_MODEL_PROXY_TOKEN", "")
+    proxy_base_url = config.environment.get("ROCKINGEST_MODEL_PROXY_BASE_URL", "")
+    if not 16 <= len(proxy_token) <= 4096:
+        raise RuntimeError("A bounded model-proxy token is required for Codex")
+    parsed_base_url = urlsplit(proxy_base_url)
+    if (
+        parsed_base_url.scheme not in {"http", "https"}
+        or not parsed_base_url.hostname
+        or parsed_base_url.username
+        or parsed_base_url.password
+    ):
+        raise RuntimeError("The model-proxy base URL is invalid")
 
     child_home = runtime_root / "home"
     child_codex_home = child_home / ".codex"
@@ -163,35 +142,6 @@ def stage_codex_home(
     child_home.mkdir(mode=0o700)
     child_codex_home.mkdir(mode=0o700)
     child_tmp.mkdir(mode=0o700)
-    destination = child_codex_home / "auth.json"
-    source_descriptor = os.open(source_auth, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
-    destination_descriptor: int | None = None
-    try:
-        opened_source_stat = os.fstat(source_descriptor)
-        if (opened_source_stat.st_dev, opened_source_stat.st_ino, opened_source_stat.st_size) != (
-            source_auth_stat.st_dev,
-            source_auth_stat.st_ino,
-            source_auth_stat.st_size,
-        ):
-            raise RuntimeError("Codex auth input changed before it was copied")
-        destination_descriptor = os.open(
-            destination,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
-            0o600,
-        )
-        while chunk := os.read(source_descriptor, 1024 * 1024):
-            view = memoryview(chunk)
-            while view:
-                written = os.write(destination_descriptor, view)
-                if written <= 0:
-                    raise RuntimeError("Could not finish the bounded Codex auth copy")
-                view = view[written:]
-        os.fchmod(destination_descriptor, 0o600)
-    finally:
-        if destination_descriptor is not None:
-            os.close(destination_descriptor)
-        os.close(source_descriptor)
-
     environment = dict(config.environment)
     environment.update(
         {
@@ -365,13 +315,41 @@ def codex_review_permission_profile_override(codex_home: Path) -> str:
     )
 
 
+def codex_model_provider_override(*, proxy_base_url: str, workload: str, run_id: str) -> str:
+    parsed = urlsplit(proxy_base_url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        raise RuntimeError("The Codex model-provider base URL is invalid")
+    if workload not in {"runtime_review", "candidate_review", "parser_patch"}:
+        raise RuntimeError("The Codex workload is invalid")
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", run_id):
+        raise RuntimeError("The Codex run identifier is invalid")
+    normalized_url = proxy_base_url.rstrip("/")
+    return (
+        "model_providers.rockingest={"
+        'name="Rockingest model budget proxy",'
+        f"base_url={json.dumps(normalized_url)},"
+        'env_key="ROCKINGEST_MODEL_PROXY_TOKEN",wire_api="responses",'
+        "request_max_retries=0,stream_max_retries=0,"
+        f'http_headers={{"x-rockingest-workload"={json.dumps(workload)},'
+        f'"x-rockingest-run-id"={json.dumps(run_id)}}}}}'
+    )
+
+
 def codex_review_exec_args(
     command: list[str],
     *,
     cwd: Path,
     output_path: Path,
     codex_home: Path,
-    model: str = "",
+    model: str,
+    proxy_base_url: str,
+    workload: str,
+    run_id: str,
 ) -> list[str]:
     args = [
         *command,
@@ -380,6 +358,17 @@ def codex_review_exec_args(
         "exec",
         "--ignore-user-config",
         "--strict-config",
+        "--json",
+        "-c",
+        'model_provider="rockingest"',
+        "-c",
+        codex_model_provider_override(
+            proxy_base_url=proxy_base_url,
+            workload=workload,
+            run_id=run_id,
+        ),
+        "-c",
+        'shell_environment_policy={ inherit="all", exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"] }',
         "-c",
         f'default_permissions="{CODEX_REVIEW_PERMISSION_PROFILE}"',
         "-c",
@@ -391,10 +380,106 @@ def codex_review_exec_args(
         "--output-last-message",
         str(output_path),
     ]
-    if model:
-        args.extend(["-m", model])
+    args.extend(["-m", model])
     args.append("-")
     return args
+
+
+def parse_codex_jsonl_usage(jsonl: str) -> dict[str, int] | None:
+    if len(jsonl.encode("utf-8")) > MAX_CODEX_OUTPUT_BYTES:
+        return None
+    terminal: dict[str, int] | None = None
+    for raw_line in jsonl.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(event, dict) or event.get("type") != "turn.completed":
+            continue
+        usage = event.get("usage")
+        if not isinstance(usage, dict):
+            return None
+        input_tokens = usage.get("input_tokens")
+        cached_input_tokens = usage.get("cached_input_tokens", 0)
+        output_tokens = usage.get("output_tokens")
+        values = (input_tokens, cached_input_tokens, output_tokens)
+        if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in values):
+            return None
+        if cached_input_tokens > input_tokens:
+            return None
+        terminal = {
+            "input_tokens": input_tokens,
+            "cached_input_tokens": cached_input_tokens,
+            "output_tokens": output_tokens,
+        }
+    return terminal
+
+
+def record_codex_usage_cross_check(
+    database_url: str,
+    *,
+    workload: str,
+    run_id: str,
+    model: str,
+    jsonl: str,
+) -> str:
+    import psycopg
+
+    codex = parse_codex_jsonl_usage(jsonl)
+    with psycopg.connect(database_url) as conn:
+        row = conn.execute(
+            """
+            SELECT count(*)::integer,
+                   count(*) FILTER (WHERE status = 'uncertain')::integer,
+                   sum(input_tokens), sum(cached_input_tokens), sum(output_tokens)
+              FROM model_usage_reservations
+             WHERE workload = %s AND run_id = %s AND model = %s
+            """,
+            (workload, run_id, model),
+        ).fetchone()
+        request_count = int(row[0]) if row else 0
+        uncertain_count = int(row[1]) if row else 0
+        proxy_values = tuple(int(value) if value is not None else None for value in (row or (0, 0, None, None, None))[2:5])
+        if codex is None:
+            status = "codex_usage_missing"
+        elif request_count == 0:
+            status = "proxy_usage_missing"
+        elif uncertain_count or any(value is None for value in proxy_values):
+            status = "proxy_usage_uncertain"
+        elif (
+            codex["input_tokens"],
+            codex["cached_input_tokens"],
+            codex["output_tokens"],
+        ) == proxy_values:
+            status = "matched"
+        else:
+            status = "mismatch"
+        conn.execute(
+            """
+            INSERT INTO codex_usage_cross_checks (
+              workload, run_id, model, codex_cli_version,
+              codex_input_tokens, codex_cached_input_tokens, codex_output_tokens,
+              proxy_input_tokens, proxy_cached_input_tokens, proxy_output_tokens,
+              proxy_request_count, comparison_status, jsonl_sha256
+            ) VALUES (%s, %s, %s, '0.152.1', %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                workload,
+                run_id,
+                model,
+                codex.get("input_tokens") if codex else None,
+                codex.get("cached_input_tokens") if codex else None,
+                codex.get("output_tokens") if codex else None,
+                *proxy_values,
+                request_count,
+                status,
+                hashlib.sha256(jsonl.encode("utf-8")).hexdigest(),
+            ),
+        )
+    return status
 
 
 def child_uid_process_ids(uid: int, *, proc_root: Path = Path("/proc")) -> list[int]:

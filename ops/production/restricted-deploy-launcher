@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+readonly incoming_root=/opt/topomare/rockingest/incoming
+readonly deployer=/usr/local/libexec/topomare-rockingest-deploy-release
+readonly cosign=/usr/local/bin/cosign
+readonly signer='https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main'
+readonly issuer='https://token.actions.githubusercontent.com'
+readonly max_envelope_bytes=16777216
+readonly max_envelope_expanded_bytes=20971520
+readonly max_release_archive_bytes=41943040
+
+[[ $(id -u) == 0 ]] || { printf 'restricted deployment requires root\n' >&2; exit 77; }
+[[ ${SSH_ORIGINAL_COMMAND:-} == rockingest-deploy ]] || {
+  printf 'only the fixed rockingest-deploy operation is accepted\n' >&2
+  exit 64
+}
+[[ -x $deployer ]] || { printf 'reviewed host deployer is unavailable\n' >&2; exit 69; }
+[[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
+install -d -o 0 -g 0 -m 0700 -- "$incoming_root"
+validation_dir=$(mktemp -d "$incoming_root/validation.XXXXXXXX")
+envelope="$validation_dir/envelope.tar.gz"
+envelope_tar="$validation_dir/envelope.tar"
+cleanup() {
+  case "$validation_dir" in
+    "$incoming_root"/validation.*) rm -rf -- "$validation_dir" ;;
+    *) printf 'refused unsafe incoming cleanup\n' >&2 ;;
+  esac
+}
+trap cleanup EXIT
+
+dd of="$envelope" bs=1M count=17 iflag=fullblock status=none
+envelope_size=$(stat -c %s -- "$envelope")
+[[ $envelope_size -gt 0 && $envelope_size -le $max_envelope_bytes ]] || {
+  printf 'deployment envelope exceeds the fixed limit\n' >&2
+  exit 65
+}
+if ! gzip -dc -- "$envelope" \
+    | dd of="$envelope_tar" bs=1M count=21 iflag=fullblock status=none; then
+  printf 'deployment envelope could not be decompressed within its fixed limit\n' >&2
+  exit 65
+fi
+envelope_expanded_size=$(stat -c %s -- "$envelope_tar")
+[[ $envelope_expanded_size -gt 0 && $envelope_expanded_size -le $max_envelope_expanded_bytes ]] || {
+  printf 'deployment envelope expands beyond its fixed limit\n' >&2
+  exit 65
+}
+
+mapfile -t envelope_entries < <(tar -tf "$envelope_tar" | LC_ALL=C sort)
+expected_entries=(
+  inventory.bundle inventory.pem inventory.sig
+  release.bundle release.pem release.sig release.tar.gz
+)
+mapfile -t expected_entries < <(printf '%s\n' "${expected_entries[@]}" | LC_ALL=C sort)
+[[ ${envelope_entries[*]} == "${expected_entries[*]}" ]] || {
+  printf 'deployment envelope shape is invalid\n' >&2
+  exit 65
+}
+mapfile -t envelope_entry_types < <(tar -tvf "$envelope_tar" | cut -c1)
+[[ ${#envelope_entry_types[@]} == ${#expected_entries[@]} ]] || exit 65
+for entry_type in "${envelope_entry_types[@]}"; do
+  [[ $entry_type == - ]] || {
+    printf 'deployment envelope contains a non-regular member\n' >&2
+    exit 65
+  }
+done
+tar -xf "$envelope_tar" --no-same-owner --no-same-permissions -C "$validation_dir"
+for name in "${expected_entries[@]}"; do
+  [[ -f $validation_dir/$name && ! -L $validation_dir/$name ]] || exit 65
+done
+
+"$cosign" verify-blob \
+  --certificate "$validation_dir/release.pem" \
+  --signature "$validation_dir/release.sig" \
+  --bundle "$validation_dir/release.bundle" \
+  --certificate-identity "$signer" \
+  --certificate-oidc-issuer "$issuer" \
+  "$validation_dir/release.tar.gz" >/dev/null
+
+release_dir="$validation_dir/release"
+release_tar="$validation_dir/release.tar"
+install -d -o 0 -g 0 -m 0700 -- "$release_dir"
+if ! gzip -dc -- "$validation_dir/release.tar.gz" \
+    | dd of="$release_tar" bs=1M count=41 iflag=fullblock status=none; then
+  printf 'release archive could not be decompressed within its fixed limit\n' >&2
+  exit 65
+fi
+release_archive_size=$(stat -c %s -- "$release_tar")
+[[ $release_archive_size -gt 0 && $release_archive_size -le $max_release_archive_bytes ]] || {
+  printf 'release archive expands beyond its fixed limit\n' >&2
+  exit 65
+}
+mapfile -t release_entries < <(tar -tf "$release_tar")
+mapfile -t release_entry_types < <(tar -tvf "$release_tar" | cut -c1)
+[[ ${#release_entries[@]} -gt 0 && ${#release_entries[@]} -le 128 \
+   && ${#release_entry_types[@]} == ${#release_entries[@]} ]] || {
+  printf 'release archive has an invalid member count\n' >&2
+  exit 65
+}
+expanded_bytes=$(tar -tvf "$release_tar" | awk '$1 ~ /^-/ {sum += $3} END {print sum+0}')
+[[ $expanded_bytes -le 33554432 ]] || { printf 'release archive expands beyond its limit\n' >&2; exit 65; }
+declare -A observed_release_paths=()
+for index in "${!release_entries[@]}"; do
+  archive_path=${release_entries[$index]}
+  entry_type=${release_entry_types[$index]}
+  normalized_path=${archive_path%/}
+  [[ -n $normalized_path && $normalized_path != /* && $normalized_path != ./* \
+     && $normalized_path != *//* \
+     && /$normalized_path/ != */../* && /$normalized_path/ != */./* \
+     && $normalized_path =~ ^[A-Za-z0-9._/-]+$ ]] || {
+    printf 'release archive contains an unsafe path\n' >&2
+    exit 65
+  }
+  [[ -z ${observed_release_paths[$normalized_path]+present} ]] || {
+    printf 'release archive contains a duplicate path\n' >&2
+    exit 65
+  }
+  observed_release_paths[$normalized_path]=1
+  case "$entry_type:$archive_path" in
+    -:*\/|d:*[^/])
+      printf 'release archive member type and path disagree\n' >&2
+      exit 65
+      ;;
+    -:*|d:*\/)
+      ;;
+    *)
+      printf 'release archive contains a link or special member\n' >&2
+      exit 65
+      ;;
+  esac
+done
+tar -xf "$release_tar" --no-same-owner --no-same-permissions -C "$release_dir"
+[[ -z $(find "$release_dir" -type l -print -quit) ]] || exit 65
+[[ -z $(find "$release_dir" \! -type d \! -type f -print -quit) ]] || exit 65
+(cd "$release_dir" && sha256sum --check --strict SHA256SUMS >/dev/null)
+
+mapfile -t actual_release_files < <(
+  cd "$release_dir"
+  find . -type f -printf '%P\n' | LC_ALL=C sort
+)
+mapfile -t declared_release_files < <(
+  jq -er '.files[] | select(type == "string")' "$release_dir/deployment-manifest.json" | LC_ALL=C sort
+)
+expected_release_files=(
+  SHA256SUMS
+  deployment-manifest.json
+  inventory.json
+  ops/production/compose.yaml
+  ops/production/model-price-catalog.v1.json
+  publication/api.publication.json
+  publication/automation.publication.json
+  publication/database.publication.json
+  publication/gateway.publication.json
+  publication/ingestion.publication.json
+  publication/web-capture.publication.json
+  publication/web.publication.json
+  publication-index.json
+  runtime-images.env
+  workers/ingestion/src/climbing_ingest_worker/parser_version.py
+)
+mapfile -t expected_release_files < <(printf '%s\n' "${expected_release_files[@]}" | LC_ALL=C sort)
+[[ ${#actual_release_files[@]} -eq ${#declared_release_files[@]} \
+   && ${#actual_release_files[@]} -eq ${#expected_release_files[@]} \
+   && ${actual_release_files[*]} == "${declared_release_files[*]}" \
+   && ${actual_release_files[*]} == "${expected_release_files[*]}" ]] || {
+  printf 'release files differ from the fixed minimal deployment contract\n' >&2
+  exit 65
+}
+actual_file_count=${#actual_release_files[@]}
+jq -e --argjson fileCount "$actual_file_count" '
+  (.files | length) == $fileCount
+  and .fileCount == $fileCount
+  and (.files | unique | length) == $fileCount
+  and (.files | index("inventory.json") != null)
+  and (.files | index("runtime-images.env") != null)
+  and (.files | index("ops/production/compose.yaml") != null)
+  and (.files | index("ops/production/model-price-catalog.v1.json") != null)
+' "$release_dir/deployment-manifest.json" >/dev/null
+[[ $(sha256sum "$release_dir/inventory.json" | awk '{print $1}') == \
+   $(jq -er .inventorySha256 "$release_dir/deployment-manifest.json") ]] || exit 65
+
+"$cosign" verify-blob \
+  --certificate "$validation_dir/inventory.pem" \
+  --signature "$validation_dir/inventory.sig" \
+  --bundle "$validation_dir/inventory.bundle" \
+  --certificate-identity "$signer" \
+  --certificate-oidc-issuer "$issuer" \
+  "$release_dir/inventory.json" >/dev/null
+
+jq -e --arg signer "$signer" --argjson inventory "$(cat "$release_dir/inventory.json")" '
+  .schemaVersion == "rockingest.deployment-bundle.v1"
+  and .signerIdentity == $signer
+  and (.source.commit | test("^[a-f0-9]{40}$"))
+  and (.source.tree | test("^[a-f0-9]{40}$"))
+  and .source == $inventory.source
+' "$release_dir/deployment-manifest.json" >/dev/null
+
+[[ $(jq -er .schemaVersion "$release_dir/publication-index.json") == \
+   rockingest.oci-publication-index.v1 ]] || exit 65
+jq -e --argjson inventory "$(cat "$release_dir/inventory.json")" '
+  .source == $inventory.source
+  and (.receipts | type) == "array"
+  and (.receipts | length) == 7
+  and (.receipts | unique | length) == 7
+' "$release_dir/publication-index.json" >/dev/null
+for role in database api web gateway ingestion web-capture automation; do
+  receipt="$release_dir/publication/$role.publication.json"
+  [[ -f $receipt && ! -L $receipt ]] || exit 65
+  jq -e --arg name "$role.publication.json" '.receipts | index($name) != null' \
+    "$release_dir/publication-index.json" >/dev/null
+  jq -e --arg role "$role" --argjson inventory "$(cat "$release_dir/inventory.json")" '
+    .role == $role
+    and .schemaVersion == "rockingest.oci-publication-receipt.v1"
+    and .digest == ($inventory.artifacts[] | select(.role == $role) | .digest)
+    and .immutableReference == ($inventory.artifacts[] | select(.role == $role) | .reference)
+    and .attestationsVerified == true
+    and .attestations == ($inventory.artifacts[] | select(.role == $role) | .attestations)
+    and .source == $inventory.source
+  ' "$receipt" >/dev/null
+done
+
+set +e
+"$deployer" "$release_dir"
+status=$?
+set -e
+if [[ $status == 78 ]]; then
+  printf 'Rockingest core is staged; owner commissioning and a second identical deployment are required.\n'
+  exit 78
+fi
+exit "$status"

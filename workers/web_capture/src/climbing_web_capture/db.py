@@ -100,6 +100,32 @@ class WebCaptureDatabase:
             )
             return int(result.rowcount or 0)
 
+    def next_runnable_check_id(self) -> str | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT check_row.id::text AS check_id
+                  FROM web_source_checks check_row
+                  JOIN web_sources source ON source.id = check_row.web_source_id
+                 WHERE (
+                     check_row.status = 'queued'
+                     OR (
+                       check_row.status = 'processing'
+                       AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now())
+                       AND check_row.attempt_count < %s
+                     )
+                   )
+                   AND source.monitoring_status <> 'archived'
+                   AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
+                 ORDER BY CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
+                          check_row.requested_at ASC,
+                          check_row.created_at ASC
+                 LIMIT 1
+                """,
+                [self.max_check_attempts],
+            ).fetchone()
+            return str(row["check_id"]) if row else None
+
     def _retire_unrecoverable_checks(self, connection: Any) -> None:
         connection.execute(
             """

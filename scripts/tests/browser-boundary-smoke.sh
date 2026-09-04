@@ -1,31 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 suffix="${$}"
-network="climbing-ingest-browser-smoke-${suffix}"
-web_container="climbing-ingest-web-smoke-${suffix}"
-api_container="climbing-ingest-api-smoke-${suffix}"
-console_container="climbing-ingest-console-smoke-${suffix}"
-web_image="${CLIMBING_INGEST_WEB_IMAGE:-climbing-guide-ingest-release-web:verification}"
-console_image="${CLIMBING_INGEST_CONSOLE_IMAGE:-$web_image}"
-node_image="${CLIMBING_INGEST_NODE_IMAGE:-node@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3}"
+network="rockingest-browser-smoke-${suffix}"
+web_container="rockingest-web-smoke-${suffix}"
+api_container="rockingest-api-smoke-${suffix}"
+gateway_container="rockingest-gateway-smoke-${suffix}"
+web_image="${ROCKINGEST_WEB_IMAGE:-rockingest-web:verification}"
+gateway_image="${ROCKINGEST_GATEWAY_IMAGE:-rockingest-gateway:verification}"
+node_image="${ROCKINGEST_NODE_IMAGE:-node@sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3}"
 
 cleanup() {
   status="$?"
   if [ "$status" -ne 0 ]; then
-    for container in "$console_container" "$api_container" "$web_container"; do
+    for container in "$gateway_container" "$api_container" "$web_container"; do
       docker inspect "$container" --format '{{.Name}} status={{.State.Status}} exit={{.State.ExitCode}}' >&2 2>/dev/null || true
       docker logs "$container" >&2 2>/dev/null || true
     done
   fi
-  docker rm -f "$console_container" "$api_container" "$web_container" >/dev/null 2>&1 || true
+  docker rm -f "$gateway_container" "$api_container" "$web_container" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
   return "$status"
 }
 trap cleanup EXIT
 
 test "$(docker image inspect --format '{{.Config.User}}' "$web_image")" = "10001:10001"
+test "$(docker image inspect --format '{{.Config.User}}' "$gateway_image")" = "10001:10001"
 docker network create --internal "$network" >/dev/null
 
 docker run -d --name "$web_container" --network "$network" --network-alias web \
@@ -54,27 +54,24 @@ docker run -d --name "$api_container" --network "$network" --network-alias api \
         host: request.headers.host ?? null,
         origin: request.headers.origin ?? null,
         csrf: request.headers["x-topomare-csrf"] ?? null,
+        cookie: request.headers.cookie ?? null,
         authorization: request.headers.authorization ?? null
       }));
     }).listen(4100, "0.0.0.0");
   ' >/dev/null
 
-docker run -d --name "$console_container" --network "$network" \
+docker run -d --name "$gateway_container" --network "$network" \
   --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /config:size=16m,uid=10001,gid=10001,mode=0700 \
-  --tmpfs /data:size=16m,uid=10001,gid=10001,mode=0700 \
-  --tmpfs /tmp:size=16m,uid=10001,gid=10001,mode=0700 \
-  -e XDG_CONFIG_HOME=/config -e XDG_DATA_HOME=/data \
-  -v "$repo_root/ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro,z" \
-  "$console_image" >/dev/null
+  --tmpfs /tmp:size=32m,uid=10001,gid=10001,mode=0700 \
+  "$gateway_image" >/dev/null
 
 test "$(docker exec "$web_container" id -u)" = "10001"
 test "$(docker exec "$web_container" id -g)" = "10001"
-test "$(docker exec "$console_container" id -u)" = "10001"
-test "$(docker exec "$console_container" id -g)" = "10001"
+test "$(docker exec "$gateway_container" id -u)" = "10001"
+test "$(docker exec "$gateway_container" id -g)" = "10001"
 
 docker run --rm -i --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
-  "$node_image" node - "$console_container" <<'NODE'
+  "$node_image" node - "$gateway_container" <<'NODE'
 import assert from "node:assert/strict";
 import http from "node:http";
 const hostname = process.argv[2];
@@ -119,10 +116,29 @@ assert.match(index.headers["content-security-policy"] ?? "", /default-src 'none'
 assert.equal(index.headers["cache-control"], "no-store");
 assert.match(index.body, /<div id="root"><\/div>/u);
 
-const session = await request("/api/v1/auth/session?check=exact", {
+for (const host of [
+  "climbing-ingest.topomare.de",
+  "rockingest.tailnet-name.ts.net",
+  "127.0.0.1:8080"
+]) {
+  const deniedHost = await request("/", { headers: { host } });
+  assert.equal(deniedHost.status, 421);
+  assert.doesNotMatch(deniedHost.body, /<div id="root"><\/div>/u);
+}
+
+const bearer = await request("/api/v1/auth/session?check=exact", {
   headers: {
     origin: "https://rockingest.topomare.de",
     authorization: "Bearer must-be-removed"
+  }
+});
+assert.equal(bearer.status, 400);
+
+const exactCookie = "__Host-topomare-session=opaque-browser-credential.exact";
+const session = await request("/api/v1/auth/session?check=exact", {
+  headers: {
+    origin: "https://rockingest.topomare.de",
+    cookie: exactCookie
   }
 });
 assert.equal(session.status, 200);
@@ -132,6 +148,7 @@ assert.deepEqual(JSON.parse(session.body), {
   host: "rockingest.topomare.de",
   origin: "https://rockingest.topomare.de",
   csrf: null,
+  cookie: exactCookie,
   authorization: null
 });
 
@@ -141,7 +158,7 @@ const mutation = await request(`/api/review/catalog-proposals/${proposalId}/fina
   headers: {
     origin: "https://rockingest.topomare.de",
     "x-topomare-csrf": "exact-csrf",
-    authorization: "Bearer must-be-removed",
+    cookie: exactCookie,
     "content-type": "application/json"
   },
   body: JSON.stringify({ action: "approve" })
@@ -150,14 +167,16 @@ assert.equal(mutation.status, 200);
 const mutationEvidence = JSON.parse(mutation.body);
 assert.equal(mutationEvidence.method, "POST");
 assert.equal(mutationEvidence.csrf, "exact-csrf");
+assert.equal(mutationEvidence.cookie, exactCookie);
 assert.equal(mutationEvidence.authorization, null);
 
 const sourceImage = await request(`/api/review/source-pages/${proposalId}/image`, {
-  headers: { authorization: "Bearer must-be-removed" }
+  headers: { cookie: exactCookie }
 });
 assert.equal(sourceImage.status, 200);
 const sourceImageEvidence = JSON.parse(sourceImage.body);
 assert.equal(sourceImageEvidence.method, "GET");
+assert.equal(sourceImageEvidence.cookie, exactCookie);
 assert.equal(sourceImageEvidence.authorization, null);
 
 const login = await request("/api/v1/auth/login?returnTo=%2F");
@@ -171,4 +190,4 @@ const wrongMethod = await request("/api/v1/auth/session", { method: "POST" });
 assert.equal(wrongMethod.status, 404);
 NODE
 
-echo "Climbing-ingest web image and exact Caddy browser boundary smoke passed."
+echo "Rockingest web/gateway images and exact Caddy browser boundary smoke passed."

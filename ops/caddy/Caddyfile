@@ -1,8 +1,18 @@
 :8080
 
+@nonCanonicalHost not host rockingest.topomare.de
+handle @nonCanonicalHost {
+	respond "Rockingest is available only at its canonical origin." 421
+}
+
+@browserAuthorization header Authorization *
+handle @browserAuthorization {
+	respond "Browser Authorization headers are forbidden for climbing-ingest." 400
+}
+
 @centralGet {
 	method GET
-	path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/catalog/search /api/v1/catalog/tree
+	path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/integrations/climbing-ingest/configuration-authorization /api/v1/catalog/search /api/v1/catalog/tree
 }
 handle @centralGet {
 	reverse_proxy api:4100 {
@@ -45,6 +55,26 @@ handle @reviewList {
 	path_regexp reviewMutation ^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$
 }
 handle @reviewMutation {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
+@adminGet {
+	method GET
+	path /api/admin/model-credentials/openai /api/admin/model-budget
+}
+handle @adminGet {
+	reverse_proxy api:4100 {
+		header_up -Authorization
+	}
+}
+
+@adminMutation {
+	method PUT POST
+	path /api/admin/model-credentials/openai /api/admin/model-credentials/openai/revoke
+}
+handle @adminMutation {
 	reverse_proxy api:4100 {
 		header_up -Authorization
 	}

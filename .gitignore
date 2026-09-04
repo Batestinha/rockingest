@@ -11,6 +11,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .venv/
+.providers/
 storage/originals/*
 storage/pages/*
 storage/artifacts/*

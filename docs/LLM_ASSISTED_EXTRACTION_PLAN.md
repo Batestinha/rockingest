@@ -6,6 +6,28 @@ Make Codex-local automation a required assistant around the ingestion pipeline, 
 
 Codex should not replace deterministic extraction or reviewer approval. It adds reviewable proposals with provenance, confidence, warnings, and clear source citations.
 
+## Production control-plane status
+
+The assistance flow below is implemented through the release-owned metered
+control plane. No ingestion/API/controller process calls OpenAI directly or
+mounts an upstream key. Codex CLI 0.152.1 children use an empty temporary home,
+the internal `model-budget-proxy`, and fixed assignments:
+`gpt-5.6-luna`/8,000 output tokens for recurring runtime and candidate review,
+and `gpt-5.6-sol`/16,000 for parser-patch synthesis.
+
+The proxy alone holds the X25519 private key and restricted model egress. It
+uses an effective-dated release-hashed price catalog and locked conservative
+reservations to enforce the shared €20/day and €200/month Europe/Lisbon limits.
+Missing terminal usage consumes the reservation, and the Codex JSON event
+stream supplies an independent usage cross-check. Missing credential, stale
+pricing, exhausted budget, or accounting mismatch blocks model work; there is
+no fallback. All imported output remains candidate evidence and still requires
+human Final Stamp before a sealed RockDB V1 proposal.
+
+Production activation also remains externally blocked until Platform deploys
+the browser-boundary V2 configuration grant described in
+[`architecture.md`](architecture.md).
+
 ## Current Baseline
 
 - The worker claims queued ingestion runs, parses documents into page artifacts, and writes heuristic candidates.

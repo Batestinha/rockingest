@@ -10,6 +10,7 @@ from .candidates import extract_candidates
 from .config import get_config
 from .db import Database, IngestionJob
 from .host_pressure import automation_pause_reason
+from .heavy_job import heavy_job_lease
 from .llm import (
     RuntimeReviewClient,
     StructuredExtractionClient,
@@ -772,6 +773,7 @@ def run_loop() -> None:
     last_pause_reason: str | None = None
 
     while True:
+        job: IngestionJob | None = None
         try:
             runtime_settings = db.read_worker_runtime_settings()
             pause_reason = automation_pause_reason(
@@ -789,35 +791,54 @@ def run_loop() -> None:
                 time.sleep(config.poll_interval_seconds)
                 continue
             last_pause_reason = None
-            job = db.claim_next_job()
-        except Exception:
-            logger.exception("Database is not ready; retrying")
-            if config.run_once:
-                raise
-            time.sleep(config.poll_interval_seconds)
-            continue
-
-        if job is None:
-            if config.run_once:
-                logger.info("No queued ingestion jobs.")
-                return
-            time.sleep(config.poll_interval_seconds)
-            continue
-
-        try:
-            logger.info("Claimed ingestion run %s for %s", job.run_id, job.original_filename)
-            process_job(db, job)
+            next_run_id = db.next_queued_job_id()
+            if next_run_id is None:
+                if config.run_once:
+                    logger.info("No queued ingestion jobs.")
+                    return
+                time.sleep(config.poll_interval_seconds)
+                continue
+            with heavy_job_lease(
+                config.database_url,
+                workload="ingestion",
+                run_id=next_run_id,
+            ) as acquired:
+                if acquired:
+                    job = db.claim_next_job()
+                    if job is not None:
+                        logger.info("Claimed ingestion run %s for %s", job.run_id, job.original_filename)
+                        process_job(db, job)
+            if not acquired:
+                if config.run_once:
+                    return
+                # The lease context has already closed its database session.
+                time.sleep(config.poll_interval_seconds)
+                continue
+            if job is None:
+                if config.run_once:
+                    return
+                time.sleep(config.poll_interval_seconds)
+                continue
         except Exception as error:
+            if job is None:
+                logger.exception("Database or heavy-job gate is not ready; retrying")
+                if config.run_once:
+                    raise
+                time.sleep(config.poll_interval_seconds)
+                continue
             logger.exception("Failed ingestion run %s", job.run_id)
-            db.write_campaign_event(
-                job=job,
-                event_type="ingestion_run_failed",
-                phase="parser",
-                status="failed",
-                message=f"Ingestion run failed: {error}",
-                payload={"error": str(error)},
-            )
-            db.fail_job(job, str(error))
+            try:
+                db.write_campaign_event(
+                    job=job,
+                    event_type="ingestion_run_failed",
+                    phase="parser",
+                    status="failed",
+                    message=f"Ingestion run failed: {error}",
+                    payload={"error": str(error)},
+                )
+                db.fail_job(job, str(error))
+            except Exception:
+                logger.exception("Could not record failed ingestion run %s", job.run_id)
 
         if config.run_once:
             return

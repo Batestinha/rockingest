@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "jobName": "rockingest-production",
+  "owner": "rockingest",
+  "scheme": "http",
+  "targets": ["127.0.0.1:3351"],
+  "metricsPath": "/metrics",
+  "readinessPath": "/ready",
+  "canonicalOrigin": "https://rockingest.topomare.de"
+}

@@ -1,0 +1,60 @@
+groups:
+  - name: rockingest-production
+    rules:
+      - alert: RockingestReadinessLost
+        expr: rockingest_ready == 0
+        for: 5m
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "Rockingest commissioning or credential readiness is lost" }
+      - alert: RockingestRestartLoop
+        expr: increase(container_restart_count{com_docker_compose_project="rockingest"}[15m]) >= 3
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "A Rockingest container is restarting repeatedly" }
+      - alert: RockingestContainerOOM
+        expr: increase(container_oom_events_total{com_docker_compose_project="rockingest"}[15m]) > 0
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "A constrained Rockingest container was OOM-killed and will be retried" }
+      - alert: RockingestModelBudgetExhausted
+        expr: rockingest_model_budget_micro_eur{state="remaining"} <= 0
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "A Rockingest model budget is exhausted" }
+      - alert: RockingestModelCredentialInvalid
+        expr: rockingest_model_credential_valid == 0 or rockingest_model_proxy_ready == 0
+        for: 5m
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "Rockingest model credentials or metered proxy are not ready" }
+      - alert: RockingestModelUsageMismatch
+        expr: rockingest_codex_usage_crosscheck_failures_24h > 0
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "Codex and proxy usage accounting disagree" }
+      - alert: RockingestHeavyWorkPressurePauses
+        expr: rockingest_heavy_job_attempts_24h{state=~"pressure_paused|oom_retry|failed"} > 0
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "Rockingest heavy work paused or failed" }
+      - alert: RockingestAutomationStuck
+        expr: rockingest_automation_stuck > 0
+        for: 5m
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "Rockingest parser automation is stuck" }
+      - alert: RockingestBackupStale
+        expr: rockingest_backup_age_seconds < 0 or rockingest_backup_age_seconds > 129600
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "Rockingest has no recovery set newer than 36 hours" }
+      - alert: RockingestBackupFailed
+        expr: rockingest_backup_failures_24h > 0
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "A Rockingest backup failed in the last 24 hours" }
+      - alert: RockingestRestoreRehearsalStale
+        expr: rockingest_restore_rehearsal_age_seconds < 0 or rockingest_restore_rehearsal_age_seconds > 3024000
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "Rockingest restore rehearsal is older than 35 days" }
+      - alert: RockingestEvidenceStorage75Percent
+        expr: rockingest_evidence_storage_used_ratio >= 0.75
+        for: 15m
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "Rockingest evidence storage exceeds 75 percent" }
+      - alert: RockingestEvidenceStorage85Percent
+        expr: rockingest_evidence_storage_used_ratio >= 0.85
+        for: 5m
+        labels: { severity: critical, owner: rockingest }
+        annotations: { summary: "Rockingest evidence storage exceeds 85 percent" }

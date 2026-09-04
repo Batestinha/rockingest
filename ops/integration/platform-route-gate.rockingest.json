@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "applicationKey": "climbing-ingest",
+  "owner": "platform",
+  "canonicalOrigin": "https://rockingest.topomare.de",
+  "upstream": "http://127.0.0.1:3350",
+  "generalRouteEnableConditions": [
+    "/opt/topomare/rockingest/current resolves to a successful signed release",
+    "/run/topomare/rockingest-ingress-disabled is absent"
+  ],
+  "commissioningGate": {
+    "marker": "/opt/topomare/rockingest/commissioning-pending",
+    "enableConditions": [
+      "/opt/topomare/rockingest/commissioning resolves to the release named by commissioning-pending",
+      "/etc/topomare/rockingest/commissioning.env resolves to that release environment",
+      "/run/topomare/rockingest-ingress-disabled is present and continues to deny the general route"
+    ],
+    "canonicalOriginOnly": true,
+    "audience": "the single Platform owner holding climbing_ingest.configure",
+    "allowedPaths": [
+      "/",
+      "/assets/*",
+      "/api/v1/auth/login",
+      "/api/v1/auth/callback",
+      "/api/v1/auth/session",
+      "/api/v1/auth/logout",
+      "/api/v1/integrations/climbing-ingest/configuration-authorization",
+      "/api/admin/model-credentials/openai",
+      "/api/admin/model-credentials/openai/revoke",
+      "/api/admin/model-budget"
+    ],
+    "generalReviewAndCatalogRoutes": "denied"
+  },
+  "deniedHostnames": [
+    "climbing-ingest.topomare.de",
+    "climbing-guide-ingest.topomare.de",
+    "rockingest.tailnet"
+  ],
+  "redirectDeniedHostnames": false,
+  "commissioningAccess": "Platform exposes only the canonical-origin paths above to its configured owner; the general application route remains disabled until commissioning-pending is absent"
+}

@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
+from uuid import uuid4
 
 from .codex_environment import (
     codex_review_exec_args,
@@ -25,16 +26,18 @@ from .codex_environment import (
     disposable_codex_directory,
     prepare_codex_workspace,
     read_child_handoff_file,
+    record_codex_usage_cross_check,
     require_child_uid_reaped,
     stage_codex_home,
 )
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
+from .heavy_job import heavy_job_lease
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import PageArtifact
 
 CODEX_REVIEW_PROVIDER = "codex-local"
-CODEX_REVIEW_MODEL = "codex-session"
+CODEX_REVIEW_MODEL = "gpt-5.6-luna"
 CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v1"
 
 ReviewMode = Literal["selective", "all_pages"]
@@ -705,11 +708,14 @@ def _codex_command() -> list[str]:
 
 
 def _codex_model() -> str:
-    return (
+    model = (
         os.environ.get("CODEX_REVIEW_MODEL")
         or os.environ.get("AUTO_PATCH_MODEL")
-        or ""
+        or CODEX_REVIEW_MODEL
     )
+    if model != CODEX_REVIEW_MODEL:
+        raise RuntimeError("Runtime review is release-locked to gpt-5.6-luna")
+    return model
 
 
 def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
@@ -834,6 +840,28 @@ def _stage_runtime_review_images(context: Mapping[str, Any], workspace: Path) ->
 
 
 def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = None) -> str:
+    database_url = os.environ.get("DATABASE_URL", "")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is required for Codex runtime review")
+    run_id = str(uuid4())
+    with heavy_job_lease(database_url, workload="runtime_review", run_id=run_id) as acquired:
+        if not acquired:
+            raise RuntimeError("Runtime review deferred by the global heavy-job gate")
+        return _run_codex_exec_locked(
+            prompt,
+            timeout_seconds=timeout_seconds,
+            cwd=cwd,
+            run_id=run_id,
+        )
+
+
+def _run_codex_exec_locked(
+    prompt: str,
+    *,
+    timeout_seconds: int,
+    cwd: Path | None,
+    run_id: str,
+) -> str:
     cwd = cwd or Path.cwd()
     command = _codex_command()
     model = _codex_model()
@@ -849,6 +877,9 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
             output_path=output_path,
             codex_home=Path(child_environment["CODEX_HOME"]),
             model=model,
+            proxy_base_url=child_environment.get("ROCKINGEST_MODEL_PROXY_BASE_URL", ""),
+            workload="runtime_review",
+            run_id=run_id,
         )
         prepare_codex_workspace(runtime_root, child, writable=True)
         process: subprocess.Popen[str] | None = None
@@ -891,6 +922,14 @@ def _run_codex_exec(prompt: str, *, timeout_seconds: int, cwd: Path | None = Non
                 require_child_uid_reaped(child)
         assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
+        database_url = os.environ.get("DATABASE_URL", "")
+        record_codex_usage_cross_check(
+            database_url,
+            workload="runtime_review",
+            run_id=run_id,
+            model=model,
+            jsonl=stdout,
+        )
         if returncode != 0:
             details = stderr or stdout or f"codex exec exited with {returncode}"
             if len(details) > 4000:

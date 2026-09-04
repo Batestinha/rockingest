@@ -18,22 +18,22 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap-password
       CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator-password
       CLIMBING_INGEST_RUNTIME_PASSWORD_FILE: /run/secrets/runtime-password
+      CLIMBING_INGEST_BACKUP_PASSWORD_FILE: /run/secrets/backup-password
+      CLIMBING_INGEST_API_PASSWORD_FILE: /run/secrets/api-password
+      CLIMBING_INGEST_MODEL_PROXY_PASSWORD_FILE: /run/secrets/model-proxy-password
     secrets:
       - source: bootstrap_password
         target: bootstrap-password
-        uid: "999"
-        gid: "999"
-        mode: 0400
       - source: migrator_password
         target: migrator-password
-        uid: "999"
-        gid: "999"
-        mode: 0400
       - source: runtime_password
         target: runtime-password
-        uid: "999"
-        gid: "999"
-        mode: 0400
+      - source: backup_password
+        target: backup-password
+      - source: api_password
+        target: api-password
+      - source: model_proxy_password
+        target: model-proxy-password
     volumes:
       - type: volume
         source: database_data
@@ -47,7 +47,7 @@ services:
       retries: 30
     stop_grace_period: 60s
     pids_limit: 256
-    mem_limit: 2g
+    mem_limit: 1g
     cpus: 2.0
     security_opt: [no-new-privileges:true]
 
@@ -65,9 +65,6 @@ services:
     secrets:
       - source: migrator_database_url
         target: migrator-database-url
-        uid: "10001"
-        gid: "10001"
-        mode: 0400
     networks: [database]
     depends_on:
       database: { condition: service_healthy }
@@ -90,9 +87,6 @@ services:
     secrets:
       - source: migrator_database_url
         target: migrator-database-url
-        uid: "10001"
-        gid: "10001"
-        mode: 0400
     networks: [database]
     depends_on:
       database: { condition: service_healthy }
@@ -109,7 +103,7 @@ services:
     entrypoint: [/bin/sh, -euc]
     command:
       - |
-        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        export DATABASE_URL="$$(cat /run/secrets/api-database-url)"
         exec node apps/api/dist/server.js
     environment:
       NODE_ENV: production
@@ -119,17 +113,28 @@ services:
       PLATFORM_API_ORIGIN: "${ROCKINGEST_PLATFORM_API_ORIGIN:?set exact Platform origin}"
       ROCKDB_API_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN:?set exact RockDB origin}"
       PROVIDER_TIMEOUT_MS: "${ROCKINGEST_PROVIDER_TIMEOUT_MS:-5000}"
+      MODEL_CREDENTIAL_PUBLIC_KEY_FILE: /run/secrets/model-credential-public-key
+      MODEL_PROXY_INTERNAL_ORIGIN: http://model-budget-proxy:4101
+      MODEL_PROXY_CONTROL_TOKEN_FILE: /run/secrets/model-proxy-control-token
+      INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
+      MONITORING_HOST: 0.0.0.0
+      MONITORING_PORT: "4102"
     secrets:
-      - source: runtime_database_url
-        target: runtime-database-url
-        uid: "10001"
-        gid: "10001"
-        mode: 0400
+      - source: api_database_url
+        target: api-database-url
+      - source: model_credential_public_key
+        target: model-credential-public-key
+      - source: model_proxy_control_token
+        target: model-proxy-control-token
+      - source: internal_mutation_token
+        target: internal-mutation-token
     volumes:
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
-    networks: [app, database, providers]
+    networks: [app, database, providers, model-client]
+    ports:
+      - "127.0.0.1:${ROCKINGEST_MONITORING_LOOPBACK_PORT:?set monitoring loopback port}:4102"
     depends_on:
       database: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700]
@@ -140,8 +145,54 @@ services:
       retries: 5
       start_period: 20s
     pids_limit: 128
-    mem_limit: 768m
+    mem_limit: 512m
     cpus: 1.0
+
+  model-budget-proxy:
+    <<: *hardened
+    image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
+    restart: on-failure
+    user: "10001:10001"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/model-proxy-database-url)"
+        exec node apps/api/dist/model-proxy.js
+    environment:
+      MODEL_PROXY_HOST: 0.0.0.0
+      MODEL_PROXY_PORT: "4101"
+      MODEL_CREDENTIAL_PRIVATE_KEY_FILE: /run/secrets/model-credential-private-key
+      MODEL_PROXY_CONTROL_TOKEN_FILE: /run/secrets/model-proxy-control-token
+      MODEL_PROXY_CLIENT_TOKEN_FILE: /run/secrets/model-proxy-client-token
+      MODEL_PRICE_CATALOG_FILE: /run/configs/model-price-catalog.json
+      MODEL_PRICE_CATALOG_SHA256: "${ROCKINGEST_MODEL_PRICE_CATALOG_SHA256:?set signed price catalog digest}"
+      OPENAI_API_ORIGIN: https://api.openai.com
+      MODEL_UPSTREAM_TIMEOUT_MS: "${ROCKINGEST_MODEL_UPSTREAM_TIMEOUT_MS:-900000}"
+    secrets:
+      - source: model_proxy_database_url
+        target: model-proxy-database-url
+      - source: model_credential_private_key
+        target: model-credential-private-key
+      - source: model_proxy_control_token
+        target: model-proxy-control-token
+      - source: model_proxy_client_token
+        target: model-proxy-client-token
+    configs:
+      - source: model_price_catalog
+        target: /run/configs/model-price-catalog.json
+    networks: [database, model-client, model-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4101/health/live').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    pids_limit: 96
+    mem_limit: 256m
+    cpus: 0.5
 
   web:
     <<: *hardened
@@ -194,9 +245,6 @@ services:
     secrets:
       - source: runtime_database_url
         target: runtime-database-url
-        uid: "10001"
-        gid: "10001"
-        mode: 0400
     volumes:
       - type: volume
         source: immutable_evidence
@@ -207,7 +255,7 @@ services:
       api: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700]
     pids_limit: 128
-    mem_limit: 4g
+    mem_limit: 2560m
     cpus: 2.0
 
   web-capture:
@@ -234,9 +282,6 @@ services:
     secrets:
       - source: runtime_database_url
         target: runtime-database-url
-        uid: "10001"
-        gid: "10001"
-        mode: 0400
     volumes:
       - type: volume
         source: immutable_evidence
@@ -246,7 +291,7 @@ services:
       database: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700]
     pids_limit: 96
-    mem_limit: 1g
+    mem_limit: 768m
     cpus: 0.5
 
   auto-patch:
@@ -260,24 +305,39 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        export ROCKINGEST_MODEL_PROXY_TOKEN="$$(cat /run/secrets/model-proxy-client-token)"
+        export GH_TOKEN="$$(cat /run/secrets/github-automation-pat)"
+        printf '%s\n' "$$ROCKINGEST_RELEASE_COMMIT" | grep -Eq '^[a-f0-9]{40}$$'
+        printf '%s\n' "$$ROCKINGEST_RELEASE_TREE" | grep -Eq '^[a-f0-9]{40}$$'
+        test "$$(git -C /app remote get-url origin)" = https://github.com/Batestinha/rockingest.git
+        gh auth setup-git
+        git -C /app fetch --force --no-tags --depth=2 origin "$$ROCKINGEST_RELEASE_COMMIT"
+        test "$$(git -C /app rev-parse --verify FETCH_HEAD)" = "$$ROCKINGEST_RELEASE_COMMIT"
+        test "$$(git -C /app rev-parse --verify "$$ROCKINGEST_RELEASE_COMMIT^{tree}")" = "$$ROCKINGEST_RELEASE_TREE"
+        git -C /app update-ref refs/heads/main "$$ROCKINGEST_RELEASE_COMMIT"
         exec /app/.venv/bin/python -m climbing_ingest_worker.auto_patch
     environment:
       AUTO_PATCH_REPO_ROOT: /app
       AUTO_PATCH_WORKDIR: /var/lib/rockingest/auto-patch
-      AUTO_PATCH_OPEN_PR: "false"
+      AUTO_PATCH_OPEN_PR: "true"
       AUTO_PATCH_SHADOW_MODE_ENABLED: "true"
       AUTO_PATCH_BASE_BRANCH: main
+      AUTO_PATCH_LOCAL_MERGE_ENABLED: "false"
+      AUTO_PATCH_ALLOWED_RISK_LEVEL: high
+      AUTO_PATCH_MODEL: gpt-5.6-sol
+      ROCKINGEST_MODEL_PROXY_BASE_URL: http://model-budget-proxy:4101/v1
+      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
+      ROCKINGEST_RELEASE_TREE: "${ROCKINGEST_RELEASE_TREE:?set signed release tree}"
       HOME: /tmp/controller
-      CODEX_HOME: /run/controller-codex
       CODEX_CHILD_UID: "10002"
       CODEX_CHILD_GID: "10002"
     secrets:
       - source: runtime_database_url
         target: runtime-database-url
-        mode: 0400
-      - source: codex_auth
-        target: /run/controller-codex/auth.json
-        mode: 0400
+      - source: model_proxy_client_token
+        target: model-proxy-client-token
+      - source: github_automation_pat
+        target: github-automation-pat
     volumes:
       - type: volume
         source: automation_git
@@ -285,12 +345,12 @@ services:
       - type: volume
         source: automation_work
         target: /var/lib/rockingest/auto-patch
-    networks: [database, model-egress]
+    networks: [database, model-client, github-egress]
     depends_on:
       database: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700]
     pids_limit: 128
-    mem_limit: 2g
+    mem_limit: 1536m
     cpus: 1.0
 
   codex-runtime-review:
@@ -304,31 +364,31 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        export ROCKINGEST_MODEL_PROXY_TOKEN="$$(cat /run/secrets/model-proxy-client-token)"
         exec /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto
     environment:
       STORAGE_DIR: /var/lib/rockingest/evidence
       HOME: /tmp/controller
-      CODEX_HOME: /run/controller-codex
       CODEX_CHILD_UID: "10002"
       CODEX_CHILD_GID: "10002"
+      CODEX_REVIEW_MODEL: gpt-5.6-luna
+      ROCKINGEST_MODEL_PROXY_BASE_URL: http://model-budget-proxy:4101/v1
     secrets:
       - source: runtime_database_url
         target: runtime-database-url
-        mode: 0400
-      - source: codex_auth
-        target: /run/controller-codex/auth.json
-        mode: 0400
+      - source: model_proxy_client_token
+        target: model-proxy-client-token
     volumes:
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
         read_only: true
-    networks: [database, model-egress]
+    networks: [database, model-client]
     depends_on:
       database: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700]
     pids_limit: 128
-    mem_limit: 2g
+    mem_limit: 1536m
     cpus: 1.0
 
   codex-candidate-review:
@@ -342,32 +402,76 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        export ROCKINGEST_MODEL_PROXY_TOKEN="$$(cat /run/secrets/model-proxy-client-token)"
         exec node apps/api/dist/run-codex-candidate-automation.js
     environment:
       STORAGE_DIR: /var/lib/rockingest/evidence
       HOME: /tmp/controller
-      CODEX_HOME: /run/controller-codex
       CODEX_CHILD_UID: "10002"
       CODEX_CHILD_GID: "10002"
+      CODEX_CANDIDATE_AUTOMATION_MODEL: gpt-5.6-luna
+      ROCKINGEST_MODEL_PROXY_BASE_URL: http://model-budget-proxy:4101/v1
     secrets:
       - source: runtime_database_url
         target: runtime-database-url
-        mode: 0400
-      - source: codex_auth
-        target: /run/controller-codex/auth.json
-        mode: 0400
+      - source: model_proxy_client_token
+        target: model-proxy-client-token
     volumes:
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
         read_only: true
-    networks: [database, model-egress]
+    networks: [database, model-client]
     depends_on:
       database: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700]
     pids_limit: 128
-    mem_limit: 2g
+    mem_limit: 1536m
     cpus: 1.0
+
+  backup:
+    <<: *hardened
+    image: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
+    profiles: [backup]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, SETGID, SETUID]
+    entrypoint: [/bin/bash, -euo, pipefail, /usr/local/bin/rockingest-backup]
+    environment:
+      BACKUP_MODE: "${ROCKINGEST_BACKUP_MODE:-backup}"
+      DATABASE_URL_FILE: /run/secrets/backup-database-url
+      EVIDENCE_ROOT: /var/lib/rockingest/evidence
+      BACKUP_SCRATCH_ROOT: /var/lib/rockingest/backup-scratch
+      RESTIC_REPOSITORY: "${ROCKINGEST_RESTIC_REPOSITORY:?set Rockingest-scoped Restic repository}"
+      RESTIC_PASSWORD_FILE: /run/secrets/restic-repository-password
+      AWS_ACCESS_KEY_ID_FILE: /run/secrets/restic-access-key-id
+      AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/restic-secret-access-key
+      XDG_CACHE_HOME: /tmp/restic-cache
+      RESTIC_RETENTION_DAYS: "30"
+    secrets:
+      - source: backup_database_url
+        target: backup-database-url
+      - source: restic_repository_password
+        target: restic-repository-password
+      - source: restic_access_key_id
+        target: restic-access-key-id
+      - source: restic_secret_access_key
+        target: restic-secret-access-key
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
+      - type: volume
+        source: backup_scratch
+        target: /var/lib/rockingest/backup-scratch
+    networks: [database, backup-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700]
+    pids_limit: 96
+    mem_limit: 512m
+    cpus: 0.5
 
 secrets:
   bootstrap_password:
@@ -376,12 +480,44 @@ secrets:
     file: "${ROCKINGEST_MIGRATOR_PASSWORD_FILE:?set migrator password file}"
   runtime_password:
     file: "${ROCKINGEST_RUNTIME_PASSWORD_FILE:?set runtime password file}"
+  backup_password:
+    file: "${ROCKINGEST_BACKUP_PASSWORD_FILE:?set backup password file}"
+  api_password:
+    file: "${ROCKINGEST_API_PASSWORD_FILE:?set API password file}"
+  model_proxy_password:
+    file: "${ROCKINGEST_MODEL_PROXY_PASSWORD_FILE:?set model-proxy password file}"
   migrator_database_url:
     file: "${ROCKINGEST_MIGRATOR_DATABASE_URL_FILE:?set migrator database URL file}"
   runtime_database_url:
     file: "${ROCKINGEST_RUNTIME_DATABASE_URL_FILE:?set runtime database URL file}"
-  codex_auth:
-    file: "${ROCKINGEST_CODEX_AUTH_FILE:?set controller-only Codex auth file}"
+  api_database_url:
+    file: "${ROCKINGEST_API_DATABASE_URL_FILE:?set API database URL file}"
+  model_proxy_database_url:
+    file: "${ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE:?set model-proxy database URL file}"
+  model_credential_public_key:
+    file: "${ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE:?set X25519 public key file}"
+  model_credential_private_key:
+    file: "${ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE:?set proxy-only X25519 private key file}"
+  model_proxy_control_token:
+    file: "${ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE:?set proxy control token file}"
+  model_proxy_client_token:
+    file: "${ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE:?set proxy client token file}"
+  internal_mutation_token:
+    file: "${ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE:?set internal mutation token file}"
+  github_automation_pat:
+    file: "${ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE:?set fine-grained automation PAT file}"
+  backup_database_url:
+    file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
+  restic_repository_password:
+    file: "${ROCKINGEST_RESTIC_PASSWORD_FILE:?set Restic repository password file}"
+  restic_access_key_id:
+    file: "${ROCKINGEST_RESTIC_ACCESS_KEY_ID_FILE:?set Restic access key ID file}"
+  restic_secret_access_key:
+    file: "${ROCKINGEST_RESTIC_SECRET_ACCESS_KEY_FILE:?set Restic secret access key file}"
+
+configs:
+  model_price_catalog:
+    file: "${ROCKINGEST_MODEL_PRICE_CATALOG_FILE:?set release-owned model price catalog}"
 
 volumes:
   database_data:
@@ -396,22 +532,35 @@ volumes:
   automation_work:
     name: "${ROCKINGEST_AUTOMATION_WORK_VOLUME:?set automation work volume}"
     external: true
+  backup_scratch:
+    name: "${ROCKINGEST_BACKUP_SCRATCH_VOLUME:?set exact restore scratch volume}"
+    external: true
 
 networks:
   app:
     name: "${ROCKINGEST_APP_NETWORK:?set exact private application network}"
-    internal: true
+    external: true
   database:
     name: "${ROCKINGEST_DATABASE_NETWORK:?set exact private database network}"
-    internal: true
+    external: true
   providers:
     name: "${ROCKINGEST_PROVIDER_NETWORK:?set reviewed provider network}"
     external: true
   edge:
     name: "${ROCKINGEST_EDGE_NETWORK:?set exact private publication network}"
+    external: true
   capture-egress:
     name: "${ROCKINGEST_CAPTURE_EGRESS_NETWORK:?set restricted capture egress network}"
     external: true
   model-egress:
     name: "${ROCKINGEST_MODEL_EGRESS_NETWORK:?set restricted model egress network}"
+    external: true
+  model-client:
+    name: "${ROCKINGEST_MODEL_CLIENT_NETWORK:?set exact internal model client network}"
+    external: true
+  github-egress:
+    name: "${ROCKINGEST_GITHUB_EGRESS_NETWORK:?set restricted GitHub egress network}"
+    external: true
+  backup-egress:
+    name: "${ROCKINGEST_BACKUP_EGRESS_NETWORK:?set restricted backup egress network}"
     external: true

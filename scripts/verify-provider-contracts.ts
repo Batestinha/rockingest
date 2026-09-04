@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import {
   ClimbingIngestCatalogEnvelopeSchema,
   ROCKDB_CATALOG_PROPOSALS_V1_PATH
@@ -11,12 +11,13 @@ import {
   TOPOMARE_CSRF_HEADER,
   TOPOMARE_LOGIN_COOKIE,
   TOPOMARE_SESSION_COOKIE,
+  TopomareConfigurationAuthorizationSchema,
   TopomareSubmissionAuthorizationSchema
 } from "../apps/api/src/topomareBrowser.js";
 
 function requiredRoot(name: string): string {
   const value = process.env[name];
-  if (!value || !resolve(value).startsWith("/")) {
+  if (!value || !isAbsolute(value)) {
     throw new Error(`${name} must be an absolute reviewed source-tree path.`);
   }
   return resolve(value);
@@ -29,23 +30,35 @@ const platform = await import(pathToFileURL(resolve(
   platformRoot,
   "packages/contracts/src/climbing-ingest.ts"
 )).href) as {
-  CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1: {
+  CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V2: {
+    schemaVersion: 2;
+    canonicalOrigin: string;
+    applicationKey: string;
     requestBinding: Record<string, unknown>;
     credentials: Record<string, string>;
-    routes: Record<string, { method: "GET" | "POST"; externalPath: string; centralPath: string }>;
+    routes: Record<string, {
+      provider: "platform" | "rockdb";
+      method: "GET" | "POST";
+      externalPath: string;
+      centralPath: string;
+    }>;
   };
   ClimbingIngestSubmissionAuthorizationV1Schema: { parse(value: unknown): unknown };
+  ClimbingIngestConfigurationAuthorizationV1Schema: { parse(value: unknown): unknown };
 };
 
-const boundary = platform.CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V1;
-const localPlatformRoutes = TOPOMARE_BROWSER_ROUTE_MAPPINGS
-  .filter((mapping) => mapping.provider === "platform")
-  .map(({ method, externalPath, upstreamPath }) => ({
+const boundary = platform.CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V2;
+assert.equal(boundary.schemaVersion, 2);
+assert.equal(boundary.canonicalOrigin, "https://rockingest.topomare.de");
+assert.equal(boundary.applicationKey, "climbing-ingest");
+const localRoutes = TOPOMARE_BROWSER_ROUTE_MAPPINGS
+  .map(({ provider, method, externalPath, upstreamPath }) => ({
+    provider,
     method,
     externalPath,
     centralPath: upstreamPath
   }));
-assert.deepEqual(localPlatformRoutes, Object.values(boundary.routes));
+assert.deepEqual(localRoutes, Object.values(boundary.routes));
 assert.deepEqual(boundary.requestBinding, {
   preserveExactHost: true,
   preserveOrigin: true,
@@ -69,6 +82,18 @@ const authorizationFixture = TopomareSubmissionAuthorizationSchema.parse({
 assert.deepEqual(
   platform.ClimbingIngestSubmissionAuthorizationV1Schema.parse(authorizationFixture),
   authorizationFixture
+);
+const configurationFixture = TopomareConfigurationAuthorizationSchema.parse({
+  schemaVersion: 1,
+  authorized: true,
+  applicationKey: "climbing-ingest",
+  permissionKey: "climbing_ingest.configure",
+  topomareUserId: "11111111-1111-4111-8111-111111111111",
+  accountStatus: "ACTIVE"
+});
+assert.deepEqual(
+  platform.ClimbingIngestConfigurationAuthorizationV1Schema.parse(configurationFixture),
+  configurationFixture
 );
 
 const rockdb = await import(pathToFileURL(resolve(

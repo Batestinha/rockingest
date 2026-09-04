@@ -759,7 +759,7 @@ test("only auto-marks parser feedback useful when it stays outside access and ha
   );
 });
 
-test("autonomous campaign advancement ignores stored automation pause settings", () => {
+test("autonomous campaign advancement honors the operator safety pause", () => {
   const result = automationPauseAdvanceResult(
     resolveRuntimeSettings({
       "automation.safeModeEnabled": true,
@@ -768,5 +768,15 @@ test("autonomous campaign advancement ignores stored automation pause settings",
     { load1: 0.5, availableMemoryMb: 4096 }
   );
 
-  assert.equal(result, null);
+  assert.deepEqual(result, {
+    campaignId: "runtime-settings",
+    action: "automation_paused",
+    error: "Automation safe mode is enabled: operator pause",
+    nextActionSeconds: 60,
+    summary: {
+      safeModeEnabled: true,
+      maxHostLoad1m: 6,
+      minAvailableMemoryMb: 1536
+    }
+  });
 });

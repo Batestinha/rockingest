@@ -15,7 +15,11 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'climbing is absent or is not the bootstrap login superuser';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('climbing_migrator', 'climbing_runtime')) THEN
+  IF EXISTS (SELECT 1 FROM pg_roles
+              WHERE rolname IN (
+                'climbing_migrator', 'climbing_runtime', 'climbing_backup',
+                'climbing_api', 'climbing_model_proxy'
+              )) THEN
     RAISE EXCEPTION 'target roles already exist; inspect the partial adoption before retrying';
   END IF;
 END;
@@ -38,6 +42,21 @@ ALTER ROLE climbing PASSWORD :'bootstrap_password';
 SELECT format(
   'CREATE ROLE climbing_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
   :'runtime_password'
+) \gexec
+
+SELECT format(
+  'CREATE ROLE climbing_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+  :'backup_password'
+) \gexec
+
+SELECT format(
+  'CREATE ROLE climbing_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+  :'api_password'
+) \gexec
+
+SELECT format(
+  'CREATE ROLE climbing_model_proxy LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+  :'model_proxy_password'
 ) \gexec
 
 -- Preserve bootstrap ownership of extension members, the database, and the
@@ -131,16 +150,23 @@ END;
 $$;
 
 REVOKE ALL ON DATABASE climbing_guide_ingest FROM PUBLIC;
-GRANT CONNECT ON DATABASE climbing_guide_ingest TO climbing_migrator, climbing_runtime;
+GRANT CONNECT ON DATABASE climbing_guide_ingest TO
+  climbing_migrator, climbing_runtime, climbing_backup, climbing_api, climbing_model_proxy;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO climbing_migrator;
 GRANT USAGE ON SCHEMA public TO climbing_runtime;
+GRANT USAGE ON SCHEMA public TO climbing_backup;
+GRANT USAGE ON SCHEMA public TO climbing_api;
+GRANT USAGE ON SCHEMA public TO climbing_model_proxy;
 
 DO $$
 BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_roles
-     WHERE rolname IN ('climbing_migrator', 'climbing_runtime')
+     WHERE rolname IN (
+       'climbing_migrator', 'climbing_runtime', 'climbing_backup',
+       'climbing_api', 'climbing_model_proxy'
+     )
        AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
   ) THEN
     RAISE EXCEPTION 'adopted application roles retained an elevated attribute';
