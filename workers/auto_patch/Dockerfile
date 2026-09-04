@@ -29,7 +29,6 @@ COPY packages/core packages/core
 COPY apps/api apps/api
 COPY workers/ingestion workers/ingestion
 COPY db db
-COPY ops/auto-patch ops/auto-patch
 
 RUN rm -f packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo \
   && npm --workspace @topomare/rockingest-core run build \
@@ -46,7 +45,7 @@ RUN python3 -m venv .venv \
 RUN git init -b main \
   && git config user.name Rockingest-Automation \
   && git config user.email rockingest-automation@invalid \
-  && git add .gitignore package.json package-lock.json tsconfig.base.json packages/core apps/api workers/ingestion db ops \
+  && git add .gitignore package.json package-lock.json tsconfig.base.json packages/core apps/api workers/ingestion db \
   && GIT_AUTHOR_DATE=2026-08-20T00:00:00Z GIT_COMMITTER_DATE=2026-08-20T00:00:00Z \
      git commit -m 'Rockingest immutable automation source snapshot' \
   && git remote add origin https://github.com/Batestinha/rockingest.git

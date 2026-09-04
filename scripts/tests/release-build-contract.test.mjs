@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   releaseTargets,
@@ -20,6 +20,26 @@ test("release build covers every core Rockingest production image", () => {
   assert.equal(new Set(releaseTargets.map((target) => target.runtimeKey)).size,
     releaseTargets.length);
   assert.equal(releaseTargets.length, 7);
+});
+
+test("automation image copies only source roots present in the release tree", async () => {
+  const dockerfile = await readFile(
+    new URL("../../workers/auto_patch/Dockerfile", import.meta.url),
+    "utf8"
+  );
+  const copyLines = dockerfile.match(/^COPY\s+[^\n]+$/gmu) ?? [];
+  assert.ok(copyLines.length > 0);
+  for (const line of copyLines) {
+    const fields = line.trim().split(/\s+/u);
+    const sources = fields.slice(1, -1);
+    assert.ok(sources.length > 0);
+    for (const source of sources) {
+      await assert.doesNotReject(() => access(
+        new URL(`../../${source}`, import.meta.url)
+      ), `missing automation image COPY source: ${source}`);
+    }
+  }
+  assert.doesNotMatch(dockerfile, /ops\/auto-patch/u);
 });
 
 test("release vulnerability policy scans every image before publication", async () => {
