@@ -65,6 +65,25 @@ test("release vulnerability policy scans every image before publication", async 
     workflow.indexOf("Publish all seven immutable digests"));
 });
 
+test("release evidence survives an Actions artifact quota failure", async () => {
+  const workflow = await readFile(
+    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    "utf8"
+  );
+  assert.match(workflow, /contents: write/u);
+  assert.match(workflow,
+    /id: retain_evidence\n\s+continue-on-error: true\n\s+uses: actions\/upload-artifact@[a-f0-9]{40}/u);
+  assert.match(workflow, /if: steps\.retain_evidence\.outcome == 'failure'/u);
+  assert.match(workflow,
+    /evidence_tag="rockingest-evidence-\$\{GITHUB_SHA\}-\$\{GITHUB_RUN_ID\}-\$\{GITHUB_RUN_ATTEMPT\}"/u);
+  assert.match(workflow, /--target "\$GITHUB_SHA"/u);
+  assert.match(workflow, /--draft --prerelease/u);
+  assert.match(workflow, /rockingest-deployment-envelope\.tar\.gz/u);
+  assert.match(workflow, /inventory\.json/u);
+  assert.match(workflow, /--draft=false --prerelease/u);
+  assert.doesNotMatch(workflow, /gh release upload[^\n]*--clobber/u);
+});
+
 test("provider contract checkouts cannot enter source identity or image build contexts", async () => {
   const [gitIgnore, dockerIgnore] = await Promise.all([
     readFile(new URL("../../.gitignore", import.meta.url), "utf8"),

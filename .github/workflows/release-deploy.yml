@@ -13,7 +13,7 @@ on:
 
 permissions:
   actions: write
-  contents: read
+  contents: write
   packages: write
   id-token: write
 
@@ -216,6 +216,8 @@ jobs:
             inventory.bundle inventory.pem inventory.sig release.bundle release.pem release.sig release.tar.gz
 
       - name: Retain signed delivery evidence
+        id: retain_evidence
+        continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rockingest-signed-deployment-${{ github.sha }}
@@ -225,6 +227,35 @@ jobs:
             ${{ runner.temp }}/publication-receipts
           if-no-files-found: error
           retention-days: 30
+
+      - name: Retain signed delivery evidence as private release assets
+        if: steps.retain_evidence.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          evidence_tag="rockingest-evidence-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          evidence_title="Rockingest signed deployment evidence ${GITHUB_SHA} run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          gh release create "$evidence_tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$evidence_title" \
+            --notes 'Quota fallback for the signed production deployment envelope. Verify the embedded Sigstore bundles before use.' \
+            --draft --prerelease
+          gh release upload "$evidence_tag" \
+            "$RUNNER_TEMP/rockingest-deployment-envelope.tar.gz" \
+            "$RUNNER_TEMP/rockingest-release/inventory.json" \
+            --repo "$GITHUB_REPOSITORY"
+          mapfile -t retained_assets < <(
+            gh release view "$evidence_tag" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' | LC_ALL=C sort
+          )
+          [[ "${#retained_assets[@]}" == 2 ]]
+          [[ "${retained_assets[0]}" == inventory.json ]]
+          [[ "${retained_assets[1]}" == rockingest-deployment-envelope.tar.gz ]]
+          gh release edit "$evidence_tag" \
+            --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
 
       - name: Deliver through the forced-command SSH boundary
         id: deploy
