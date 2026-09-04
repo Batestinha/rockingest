@@ -22,6 +22,32 @@ test("release build covers every core Rockingest production image", () => {
   assert.equal(releaseTargets.length, 7);
 });
 
+test("database image pins supported PostGIS and patched Restic build inputs", async () => {
+  const dockerfile = await readFile(
+    new URL("../../ops/images/Dockerfile.database", import.meta.url),
+    "utf8"
+  );
+
+  assert.match(dockerfile,
+    /^FROM docker\.io\/library\/golang@sha256:[a-f0-9]{64} AS restic-builder$/mu);
+  assert.match(dockerfile,
+    /^FROM docker\.io\/library\/postgres@sha256:[a-f0-9]{64}$/mu);
+  assert.match(dockerfile, /RESTIC_SOURCE_COMMIT=[a-f0-9]{40}/u);
+  assert.match(dockerfile,
+    /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+restic\/archive\/[a-f0-9]{40}\.tar\.gz/u);
+  assert.match(dockerfile, /RESTIC_X_CRYPTO_VERSION=v0\.55\.0/u);
+  assert.match(dockerfile, /RESTIC_X_NET_VERSION=v0\.56\.0/u);
+  assert.match(dockerfile, /RESTIC_X_TEXT_VERSION=v0\.39\.0/u);
+  assert.match(dockerfile, /RESTIC_GRPC_VERSION=v1\.83\.1/u);
+  assert.match(dockerfile, /GOTOOLCHAIN=local/u);
+  assert.match(dockerfile, /go mod verify/u);
+  assert.match(dockerfile, /-buildvcs=false -trimpath -tags disable_grpc_modules/u);
+  assert.match(dockerfile, /POSTGIS_VERSION=3\.6\.4\+dfsg-2\.pgdg12\+1/u);
+  assert.match(dockerfile, /apt-get dist-upgrade -y/u);
+  assert.doesNotMatch(dockerfile, /postgis\/postgis@/u);
+  assert.doesNotMatch(dockerfile, /restic_\$\{?RESTIC_VERSION/u);
+});
+
 test("automation image copies only source roots present in the release tree", async () => {
   const dockerfile = await readFile(
     new URL("../../workers/auto_patch/Dockerfile", import.meta.url),

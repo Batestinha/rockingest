@@ -1,28 +1,70 @@
-# Historical migrations create then retire PostGIS-owned local Catalog tables.
-# The extension-capable base is the permanent compatibility input for the
-# append-only migration ledger; runtime roles cannot mutate extension objects.
-FROM postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+# Build the backup client from an immutable stable source archive with a current
+# Go toolchain. The explicit module floors close vulnerabilities that were
+# fixed after Restic 0.19.1 without weakening the release scan.
+FROM docker.io/library/golang@sha256:6860a573025fcd35aba4f1b23e858b1c1dcd425d53fa73562e169a6ab1c2339a AS restic-builder
 
-ARG RESTIC_VERSION=0.18.1
-ARG RESTIC_LINUX_AMD64_SHA256=680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d
+ENV RESTIC_VERSION=0.19.1 \
+    RESTIC_SOURCE_COMMIT=6aa3a516ce654808a1f28f9fa21e9b7c8e6e90bf \
+    RESTIC_X_CRYPTO_VERSION=v0.55.0 \
+    RESTIC_X_NET_VERSION=v0.56.0 \
+    RESTIC_X_TEXT_VERSION=v0.39.0 \
+    RESTIC_GRPC_VERSION=v1.83.1 \
+    GOTOOLCHAIN=local \
+    GOPROXY=https://proxy.golang.org \
+    GOSUMDB=sum.golang.org
+
+WORKDIR /src/restic
+ADD --checksum=sha256:6318c51f187bafbaf33d1ab6dcb5abde9a94de11476651cbb2982f1ba89ca8a8 \
+  https://github.com/restic/restic/archive/6aa3a516ce654808a1f28f9fa21e9b7c8e6e90bf.tar.gz /tmp/restic.tar.gz
+RUN set -eux; \
+  tar --extract --gzip --file /tmp/restic.tar.gz --strip-components=1; \
+  rm /tmp/restic.tar.gz; \
+  test "$(cat VERSION)" = "$RESTIC_VERSION"; \
+  go get \
+    "golang.org/x/crypto@$RESTIC_X_CRYPTO_VERSION" \
+    "golang.org/x/net@$RESTIC_X_NET_VERSION" \
+    "golang.org/x/text@$RESTIC_X_TEXT_VERSION" \
+    "google.golang.org/grpc@$RESTIC_GRPC_VERSION"; \
+  go mod tidy; \
+  go mod verify; \
+  test "$(go list -m -f '{{.Version}}' golang.org/x/crypto)" = "$RESTIC_X_CRYPTO_VERSION"; \
+  test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = "$RESTIC_X_NET_VERSION"; \
+  test "$(go list -m -f '{{.Version}}' golang.org/x/text)" = "$RESTIC_X_TEXT_VERSION"; \
+  test "$(go list -m -f '{{.Version}}' google.golang.org/grpc)" = "$RESTIC_GRPC_VERSION"; \
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+    -buildvcs=false -trimpath -tags disable_grpc_modules \
+    -ldflags="-s -w -buildid= -X main.version=$RESTIC_VERSION" \
+    -o /usr/local/bin/restic ./cmd/restic; \
+  test "$(/usr/local/bin/restic version | awk '{print $2}')" = "$RESTIC_VERSION"
+
+# Historical migrations create then retire PostGIS-owned local Catalog tables.
+# Keep the compatibility extension on a supported Bookworm base while retaining
+# the host ACL contract of the official PostgreSQL image's numeric identity.
+FROM docker.io/library/postgres@sha256:1938c16e9d2f10a6a3623b344b64ae8d45f407f2c5f34f0979468bb689b9227a
+
+ENV POSTGIS_MAJOR=3 \
+    POSTGIS_VERSION=3.6.4+dfsg-2.pgdg12+1
 
 # The host grants this pinned image identity traverse-only access to the
 # isolated restore scratch mount. Fail the image build if the base ever moves
 # that account instead of silently widening the host ACL.
 RUN test "$(id -u postgres):$(id -g postgres)" = "999:999"
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl bzip2 jq acl \
-  && curl --fail --location --silent --show-error \
-    "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
-    --output /tmp/restic.bz2 \
-  && echo "${RESTIC_LINUX_AMD64_SHA256}  /tmp/restic.bz2" | sha256sum --check --strict \
-  && bzip2 --decompress /tmp/restic.bz2 \
-  && install -o root -g root -m 0555 /tmp/restic /usr/local/bin/restic \
-  && test "$(restic version | awk '{print $2}')" = "${RESTIC_VERSION}" \
-  && rm -f /tmp/restic \
-  && apt-get purge -y --auto-remove curl bzip2 \
-  && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+  apt-get update; \
+  apt-get dist-upgrade -y; \
+  apt-get install -y --no-install-recommends \
+    acl \
+    ca-certificates \
+    jq \
+    "postgresql-$PG_MAJOR-postgis-$POSTGIS_MAJOR=$POSTGIS_VERSION" \
+    "postgresql-$PG_MAJOR-postgis-$POSTGIS_MAJOR-scripts=$POSTGIS_VERSION"; \
+  test "$(dpkg-query --show --showformat='${Version}' "postgresql-$PG_MAJOR")" = "$PG_VERSION"; \
+  test "$(dpkg-query --show --showformat='${Version}' "postgresql-$PG_MAJOR-postgis-$POSTGIS_MAJOR")" = "$POSTGIS_VERSION"; \
+  rm -rf /var/lib/apt/lists/*
+
+COPY --from=restic-builder --chown=0:0 --chmod=0555 /usr/local/bin/restic /usr/local/bin/restic
+RUN test "$(restic version | awk '{print $2}')" = "0.19.1"
 
 COPY ops/database/postgres-init.sh /docker-entrypoint-initdb.d/010-rockingest-roles.sh
 COPY ops/database/production-entrypoint.sh /usr/local/bin/rockingest-database-entrypoint
