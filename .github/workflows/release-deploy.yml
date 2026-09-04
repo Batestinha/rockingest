@@ -94,42 +94,44 @@ jobs:
           ROCKDB_CONTRACT_COMMIT: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
         run: node scripts/build-production-release.mjs --output "$RUNNER_TEMP/rockingest-release"
 
-      - name: Prepare OCI layouts for vulnerability scanning
+      - name: Release BuildKit cache before vulnerability scanning
         run: |
           set -Eeuo pipefail
-          umask 077
-          release_root="$RUNNER_TEMP/rockingest-release"
-          while IFS= read -r archive; do
-            [[ "$archive" =~ ^[a-z0-9-]+\.oci\.tar$ ]]
-            layout="${archive%.tar}"
-            install -d -m 0700 "$release_root/$layout"
-            tar --extract --file "$release_root/$archive" \
-              --directory "$release_root/$layout" \
-              --no-same-owner --no-same-permissions
-            test -f "$release_root/$layout/index.json"
-            test -f "$release_root/$layout/oci-layout"
-            test -d "$release_root/$layout/blobs/sha256"
-            test -z "$(find "$release_root/$layout" -type l -print -quit)"
-          done < <(jq -er '.artifacts[].archive' "$release_root/inventory.json")
+          docker buildx prune --all --force
+          docker image prune --all --force
 
+      - name: Prepare database OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" database
       - name: Scan database image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/database.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Prepare API OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" api
       - name: Scan API image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/api.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Prepare web OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" web
       - name: Scan web image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/web.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Prepare gateway OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" gateway
       - name: Scan gateway image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/gateway.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Prepare ingestion OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" ingestion
       - name: Scan ingestion image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/ingestion.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Prepare web-capture OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" web-capture
       - name: Scan capture image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/web-capture.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+      - name: Prepare automation OCI layout for vulnerability scanning
+        run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" automation
       - name: Scan automation image archive
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/automation.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }

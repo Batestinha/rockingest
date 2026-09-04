@@ -56,11 +56,19 @@ test("release vulnerability policy scans every image before publication", async 
 
   assert.equal(actionUses.length, releaseTargets.length);
   assert.deepEqual(scanPolicies, expectedLayouts);
-  assert.match(workflow, /Prepare OCI layouts for vulnerability scanning/u);
-  assert.match(workflow,
-    /done < <\(jq -er '\.artifacts\[\]\.archive' "\$release_root\/inventory\.json"\)/u);
-  assert.ok(workflow.indexOf("Prepare OCI layouts for vulnerability scanning") <
-    workflow.indexOf(scanPolicies[0]));
+  assert.match(workflow, /Release BuildKit cache before vulnerability scanning/u);
+  assert.match(workflow, /docker buildx prune --all --force/u);
+  assert.match(workflow, /docker image prune --all --force/u);
+  for (const [index, target] of releaseTargets.entries()) {
+    const preparation = `Prepare ${target.role === "api" ? "API" : target.role} OCI layout for vulnerability scanning`;
+    const invocation = `scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" ${target.role}`;
+    assert.match(workflow, new RegExp(preparation, "u"));
+    assert.match(workflow, new RegExp(invocation.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+    assert.ok(workflow.indexOf(preparation) < workflow.indexOf(scanPolicies[index]));
+    if (index > 0) {
+      assert.ok(workflow.indexOf(scanPolicies[index - 1]) < workflow.indexOf(preparation));
+    }
+  }
   assert.ok(workflow.indexOf(scanPolicies.at(-1)) <
     workflow.indexOf("Publish all seven immutable digests"));
 });
