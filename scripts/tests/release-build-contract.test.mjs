@@ -51,11 +51,16 @@ test("release vulnerability policy scans every image before publication", async 
   const scanPolicies = [...workflow.matchAll(
     /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: ([^,]+), severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true \}/gu
   )].map((match) => match[1]);
-  const expectedArchives = releaseTargets.map((target) =>
-    `/home/runner/work/_temp/rockingest-release/${target.role}.oci.tar`);
+  const expectedLayouts = releaseTargets.map((target) =>
+    `/home/runner/work/_temp/rockingest-release/${target.role}.oci`);
 
   assert.equal(actionUses.length, releaseTargets.length);
-  assert.deepEqual(scanPolicies, expectedArchives);
+  assert.deepEqual(scanPolicies, expectedLayouts);
+  assert.match(workflow, /Prepare OCI layouts for vulnerability scanning/u);
+  assert.match(workflow,
+    /done < <\(jq -er '\.artifacts\[\]\.archive' "\$release_root\/inventory\.json"\)/u);
+  assert.ok(workflow.indexOf("Prepare OCI layouts for vulnerability scanning") <
+    workflow.indexOf(scanPolicies[0]));
   assert.ok(workflow.indexOf(scanPolicies.at(-1)) <
     workflow.indexOf("Publish all seven immutable digests"));
 });
