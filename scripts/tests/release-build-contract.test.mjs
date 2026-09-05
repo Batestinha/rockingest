@@ -168,7 +168,7 @@ test("release vulnerability policy scans every image before publication", async 
   ]);
   const actionUses = workflow.match(/uses: aquasecurity\/trivy-action@[a-f0-9]{40}/gu) ?? [];
   const scanPolicies = [...workflow.matchAll(
-    /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: ([^,]+), severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true \}/gu
+    /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: ([^,]+), severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: \/home\/runner\/work\/_temp\/trivy-cache \}/gu
   )].map((match) => match[1]);
   const expectedLayouts = releaseTargets.map((target) =>
     `/home/runner/work/_temp/rockingest-release/${target.role}.oci`);
@@ -179,6 +179,8 @@ test("release vulnerability policy scans every image before publication", async 
 
   assert.equal(actionUses.length, releaseTargets.length);
   assert.deepEqual(scanPolicies, expectedLayouts);
+  assert.equal((workflow.match(/cache-dir: \/home\/runner\/work\/_temp\/trivy-cache/gu) ?? []).length,
+    releaseTargets.length);
   for (const scanId of expectedScanIds) {
     assert.match(workflow, new RegExp(
       `id: ${scanId}\\n\\s+continue-on-error: true\\n\\s+uses: aquasecurity/trivy-action@`,
