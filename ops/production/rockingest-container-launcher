@@ -1,20 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+[[ $(id -u) == 0 ]] || { printf 'container launcher requires root\n' >&2; exit 77; }
+
 if [[ -L /opt/topomare/rockingest/current && -L /etc/topomare/rockingest/production.env ]]; then
-  readonly release_root=/opt/topomare/rockingest/current
-  readonly environment_file=/etc/topomare/rockingest/production.env
+  readonly release_link=/opt/topomare/rockingest/current
+  readonly environment_link=/etc/topomare/rockingest/production.env
 elif [[ -L /opt/topomare/rockingest/commissioning && -L /etc/topomare/rockingest/commissioning.env ]]; then
-  readonly release_root=/opt/topomare/rockingest/commissioning
-  readonly environment_file=/etc/topomare/rockingest/commissioning.env
+  readonly release_link=/opt/topomare/rockingest/commissioning
+  readonly environment_link=/etc/topomare/rockingest/commissioning.env
 else
   printf 'no active or commissioning release exists\n' >&2
   exit 69
 fi
+
+release_root=$(/usr/bin/readlink -e -- "$release_link") || {
+  printf 'reviewed release alias does not resolve\n' >&2
+  exit 69
+}
+environment_file=$(/usr/bin/readlink -e -- "$environment_link") || {
+  printf 'reviewed environment alias does not resolve\n' >&2
+  exit 69
+}
+readonly release_root environment_file
+readonly release_commit=${release_root##*/}
 readonly compose_file=$release_root/ops/production/compose.yaml
 
-[[ $(id -u) == 0 ]] || { printf 'container launcher requires root\n' >&2; exit 77; }
-[[ -f $compose_file && ! -L $compose_file && -f $environment_file && ! -L $environment_file ]] || {
+[[ $release_commit =~ ^[a-f0-9]{40}$ \
+  && $release_root == /opt/topomare/rockingest/releases/$release_commit \
+  && $environment_file == /etc/topomare/rockingest/environments/$release_commit.env \
+  && -d $release_root && ! -L $release_root \
+  && -f $compose_file && ! -L $compose_file \
+  && -f $environment_file && ! -L $environment_file ]] || {
   printf 'reviewed release or static environment is unavailable\n' >&2
   exit 69
 }

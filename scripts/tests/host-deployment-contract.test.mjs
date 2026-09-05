@@ -182,6 +182,25 @@ test("delivery and scheduled operations expose no arbitrary host command", () =>
   assert.match(containerLauncher, /arbitrary launcher arguments are forbidden/u);
 });
 
+test("container launcher resolves reviewed aliases to one paired immutable release", () => {
+  assert.match(containerLauncher,
+    /-L \/opt\/topomare\/rockingest\/current && -L \/etc\/topomare\/rockingest\/production\.env/u);
+  assert.match(containerLauncher,
+    /-L \/opt\/topomare\/rockingest\/commissioning && -L \/etc\/topomare\/rockingest\/commissioning\.env/u);
+  assert.match(containerLauncher,
+    /release_root=\$\(\/usr\/bin\/readlink -e -- "\$release_link"\)/u);
+  assert.match(containerLauncher,
+    /environment_file=\$\(\/usr\/bin\/readlink -e -- "\$environment_link"\)/u);
+  assert.match(containerLauncher, /release_commit=\$\{release_root##\*\/\}/u);
+  assert.match(containerLauncher,
+    /release_root == \/opt\/topomare\/rockingest\/releases\/\$release_commit/u);
+  assert.match(containerLauncher,
+    /environment_file == \/etc\/topomare\/rockingest\/environments\/\$release_commit\.env/u);
+  assert.match(containerLauncher, /-f \$environment_file && ! -L \$environment_file/u);
+  assert.doesNotMatch(containerLauncher,
+    /readonly environment_file=\/etc\/topomare\/rockingest\/(?:production|commissioning)\.env/u);
+});
+
 test("pre-provisioned networks and volumes are rejected when ownership or isolation drifts", () => {
   assert.match(provisionStorage, /setfacl --modify user:0:r-x,default:user:0:r-x/u);
   assert.match(provisionStorage, /default:user:0:r-x/u);
