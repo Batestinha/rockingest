@@ -16,6 +16,7 @@ services:
       POSTGRES_DB: climbing_guide_ingest
       POSTGRES_USER: climbing
       POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap-password
+      ROCKINGEST_DEFER_ROLE_RECONCILIATION: "true"
       CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator-password
       CLIMBING_INGEST_RUNTIME_PASSWORD_FILE: /run/secrets/runtime-password
       CLIMBING_INGEST_BACKUP_PASSWORD_FILE: /run/secrets/backup-password

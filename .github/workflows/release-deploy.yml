@@ -181,6 +181,27 @@ jobs:
         with:
           cosign-release: v3.1.3
 
+      - name: Verify root-only database secret handoff before publication
+        run: |
+          set -Eeuo pipefail
+          database_archive=$(jq -er '
+            [.artifacts[] | select(.role == "database") | .archive] as $archives
+            | if ($archives | length) == 1 then $archives[0]
+              else error("database role must identify exactly one archive") end
+          ' "$RUNNER_TEMP/rockingest-release/inventory.json")
+          [[ "$database_archive" == database.oci.tar ]]
+          smoke_reference="rockingest-database-secret-smoke:$GITHUB_SHA"
+          skopeo copy --override-os linux --override-arch amd64 \
+            "oci-archive:$RUNNER_TEMP/rockingest-release/$database_archive" \
+            "docker-daemon:$smoke_reference"
+          cleanup_smoke_image() {
+            docker image rm --force "$smoke_reference" >/dev/null 2>&1 || true
+          }
+          trap cleanup_smoke_image EXIT
+          export CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE="$smoke_reference"
+          sudo --preserve-env=CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE \
+            bash scripts/tests/production-database-secrets-smoke.sh
+
       - name: Publish all seven immutable digests
         run: node scripts/publish-production-release.mjs --inventory "$RUNNER_TEMP/rockingest-release/inventory.json" --receipts "$RUNNER_TEMP/publication-receipts"
 

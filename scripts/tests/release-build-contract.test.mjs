@@ -218,6 +218,22 @@ test("release vulnerability policy scans every image before publication", async 
   assert.match(workflow, /for outcome in[\s\S]+\[\[ "\$outcome" == success \]\]/u);
 });
 
+test("release proves root-only database secret handoff using the built image", async () => {
+  const workflow = await readFile(
+    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    "utf8"
+  );
+  const smoke = workflow.indexOf("Verify root-only database secret handoff before publication");
+  assert.ok(smoke > workflow.indexOf("Install Skopeo and Cosign"));
+  assert.ok(smoke < workflow.indexOf("Publish all seven immutable digests"));
+  assert.match(workflow,
+    /\.artifacts\[\] \| select\(\.role == "database"\) \| \.archive[\s\S]+\[\[ "\$database_archive" == database\.oci\.tar \]\]/u);
+  assert.match(workflow,
+    /skopeo copy --override-os linux --override-arch amd64[\s\S]+"oci-archive:\$RUNNER_TEMP\/rockingest-release\/\$database_archive"[\s\S]+"docker-daemon:\$smoke_reference"/u);
+  assert.match(workflow,
+    /sudo --preserve-env=CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE[\s\S]+bash scripts\/tests\/production-database-secrets-smoke\.sh/u);
+});
+
 test("release boundary suite restores the pruned pinned rehearsal database image", async () => {
   const workflow = await readFile(
     new URL("../../.github/workflows/release-deploy.yml", import.meta.url),

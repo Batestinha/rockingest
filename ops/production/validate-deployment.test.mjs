@@ -282,6 +282,27 @@ test("database role credentials have exact least-privilege consumers", () => {
     /secret_declaration_set_invalid/u);
 });
 
+test("database role reconciliation is deferred only for the root deployment phase", () => {
+  const model = renderCompose(environmentPath.pathname);
+  assert.equal(model.services.database.environment.ROCKINGEST_DEFER_ROLE_RECONCILIATION, "true");
+  assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+
+  const missingDefer = structuredClone(model);
+  delete missingDefer.services.database.environment.ROCKINGEST_DEFER_ROLE_RECONCILIATION;
+  assert.throws(() => validateRenderedCompose(missingDefer, environment, { allowExample: true }),
+    /database_role_reconciliation_defer_invalid/u);
+
+  const falseDefer = structuredClone(model);
+  falseDefer.services.database.environment.ROCKINGEST_DEFER_ROLE_RECONCILIATION = "false";
+  assert.throws(() => validateRenderedCompose(falseDefer, environment, { allowExample: true }),
+    /database_role_reconciliation_defer_invalid/u);
+
+  const leakedDefer = structuredClone(model);
+  leakedDefer.services.api.environment.ROCKINGEST_DEFER_ROLE_RECONCILIATION = "true";
+  assert.throws(() => validateRenderedCompose(leakedDefer, environment, { allowExample: true }),
+    /database_role_reconciliation_defer_scope_invalid:api/u);
+});
+
 test("database URL files bind each distinct password to its exact role", () => {
   const password = (name) => `${name}-password-${"x".repeat(40)}`;
   const entries = [["MIGRATOR", "climbing_migrator"], ["RUNTIME", "climbing_runtime"],

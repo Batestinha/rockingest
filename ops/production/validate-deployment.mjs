@@ -367,6 +367,15 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   invariant(!JSON.stringify(model).includes("OPENAI_API_KEY"), "upstream_key_environment_forbidden");
   invariant(!JSON.stringify(model).includes("CODEX_AUTH"), "codex_auth_mount_forbidden");
 
+  const databaseEnvironment = model.services.database.environment ?? {};
+  invariant(databaseEnvironment.ROCKINGEST_DEFER_ROLE_RECONCILIATION === "true",
+    "database_role_reconciliation_defer_invalid");
+  for (const [serviceName, service] of Object.entries(model.services)) {
+    if (serviceName === "database") continue;
+    invariant(service.environment?.ROCKINGEST_DEFER_ROLE_RECONCILIATION === undefined,
+      `database_role_reconciliation_defer_scope_invalid:${serviceName}`);
+  }
+
   const exactCapabilities = new Map([
     ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],
     ["codex-runtime-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],

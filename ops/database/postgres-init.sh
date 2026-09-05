@@ -2,6 +2,57 @@
 set -Eeuo pipefail
 umask 077
 
+defer_role_reconciliation=${ROCKINGEST_DEFER_ROLE_RECONCILIATION:-false}
+case ${defer_role_reconciliation} in
+  true|false) ;;
+  *)
+    printf 'ROCKINGEST_DEFER_ROLE_RECONCILIATION must be true or false\n' >&2
+    exit 78
+    ;;
+esac
+
+# Docker Compose bind-mounted secrets retain their host ownership and mode.
+# Production keeps the database role credentials root:root 0400, so the
+# official PostgreSQL first-boot phase (which runs as postgres) must not try to
+# read them. The reviewed host deployer invokes this same script as container
+# root after PostgreSQL is ready; only that invocation reconciles roles and
+# writes the initialization marker.
+if [[ ${defer_role_reconciliation} == true ]]; then
+  current_uid=$(id -u)
+  current_gid=$(id -g)
+  if [[ ${current_uid}:${current_gid} == 999:999 ]]; then
+    data_root=${PGDATA:?missing PGDATA}
+    version_path=${data_root}/PG_VERSION
+    pending_path=${data_root}/.rockingest-role-reconciliation-pending
+    [[ -f ${version_path} && ! -L ${version_path} \
+       && $(<"${version_path}") == "${PG_MAJOR:?missing PG_MAJOR}" ]] || {
+      printf 'refusing to mark an invalid PostgreSQL data directory as pending\n' >&2
+      exit 70
+    }
+    if [[ -e ${pending_path} ]]; then
+      [[ -f ${pending_path} && ! -L ${pending_path} \
+         && $(<"${pending_path}") == ROCKINGEST_POSTGRES_ROLE_RECONCILIATION_PENDING_V1 \
+         && $(stat -c '%u:%g:%a' "${pending_path}") == 999:999:600 ]] || {
+        printf 'existing Rockingest role-reconciliation marker is invalid\n' >&2
+        exit 70
+      }
+    else
+      pending_temp=${pending_path}.tmp.$$
+      printf '%s\n' ROCKINGEST_POSTGRES_ROLE_RECONCILIATION_PENDING_V1 >"${pending_temp}"
+      chmod 0600 "${pending_temp}"
+      mv "${pending_temp}" "${pending_path}"
+    fi
+    printf 'deferring database role reconciliation to the root-only deployment phase\n'
+    exit 0
+  fi
+  if [[ ${current_uid} != 0 ]]; then
+    printf 'deferred database role reconciliation requires postgres 999:999 or root\n' >&2
+    exit 78
+  fi
+  unset current_uid current_gid
+fi
+unset defer_role_reconciliation
+
 read_secret() {
   local value_name=$1 file_name=$2 value file
   value=${!value_name-}
@@ -122,6 +173,15 @@ unset password password_name observed_passwords
 unset -f read_secret
 
 marker_path=${PGDATA:?missing PGDATA}/.rockingest-initialized
+pending_path=${PGDATA}/.rockingest-role-reconciliation-pending
+if [[ -e ${pending_path} ]]; then
+  [[ -f ${pending_path} && ! -L ${pending_path} \
+     && $(<"${pending_path}") == ROCKINGEST_POSTGRES_ROLE_RECONCILIATION_PENDING_V1 \
+     && $(stat -c '%u:%g:%a' "${pending_path}") == 999:999:600 ]] || {
+    printf 'existing Rockingest role-reconciliation marker is invalid\n' >&2
+    exit 70
+  }
+fi
 if [[ -e ${marker_path} ]]; then
   [[ -f ${marker_path} && ! -L ${marker_path} \
      && $(<"${marker_path}") == ROCKINGEST_POSTGRES_INITIALIZED_V1 ]] || {
@@ -134,3 +194,4 @@ else
   chmod 0600 "${marker_temp}"
   mv "${marker_temp}" "${marker_path}"
 fi
+rm -f -- "${pending_path}"

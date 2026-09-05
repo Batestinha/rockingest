@@ -25,6 +25,7 @@
     "test": "npm run production:validate:test && npm run test --workspaces --if-present && node --test scripts/tests/*.test.mjs",
     "test:migration-ledger:postgres": "npm --workspace @topomare/rockingest-api run test:migration-ledger:postgres",
     "test:database-roles": "bash scripts/tests/database-role-test.sh",
+    "test:production-database-secrets": "bash scripts/tests/production-database-secrets-smoke.sh",
     "test:backup-restore-rehearsal": "bash scripts/tests/backup-restore-rehearsal.sh",
     "test:codex-runtime-boundary": "bash scripts/tests/codex-runtime-boundary-smoke.sh",
     "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
