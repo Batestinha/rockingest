@@ -81,6 +81,9 @@ jobs:
       - name: Verify isolated database roles
         run: npm run test:database-roles
 
+      - name: Release database rehearsal image before inventory build
+        run: docker image prune --all --force
+
       - name: Authenticate to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:

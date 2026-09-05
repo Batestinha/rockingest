@@ -113,7 +113,13 @@ async function main() {
   };
   await mkdir(outputPath, { mode: 0o700 });
   const artifacts = [];
-  for (const target of releaseTargets) artifacts.push(await buildTarget(target, outputPath));
+  for (const target of releaseTargets) {
+    artifacts.push(await buildTarget(target, outputPath));
+    // The signed release retains each immutable OCI archive, not disposable
+    // BuildKit layers. Bound hosted-runner disk use before starting the next
+    // image while leaving the completed archive and metadata untouched.
+    run("docker", ["buildx", "prune", "--all", "--force"]);
+  }
   const finalSource = await worktreeSourceIdentity(root);
   if (source.commit !== finalSource.commit || source.tree !== finalSource.tree) {
     fail("source changed while images were built");

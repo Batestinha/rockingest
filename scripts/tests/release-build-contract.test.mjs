@@ -69,10 +69,10 @@ test("automation image copies only source roots present in the release tree", as
 });
 
 test("release vulnerability policy scans every image before publication", async () => {
-  const workflow = await readFile(
-    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
-    "utf8"
-  );
+  const [workflow, builder] = await Promise.all([
+    readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8"),
+    readFile(new URL("../build-production-release.mjs", import.meta.url), "utf8")
+  ]);
   const actionUses = workflow.match(/uses: aquasecurity\/trivy-action@[a-f0-9]{40}/gu) ?? [];
   const scanPolicies = [...workflow.matchAll(
     /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: ([^,]+), severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true \}/gu
@@ -85,6 +85,13 @@ test("release vulnerability policy scans every image before publication", async 
   assert.match(workflow, /Release BuildKit cache before vulnerability scanning/u);
   assert.match(workflow, /docker buildx prune --all --force/u);
   assert.match(workflow, /docker image prune --all --force/u);
+  const rehearsalCleanup = workflow.indexOf(
+    "Release database rehearsal image before inventory build"
+  );
+  assert.ok(workflow.indexOf("Verify isolated database roles") < rehearsalCleanup);
+  assert.ok(rehearsalCleanup < workflow.indexOf("Build the seven-image Inventory V2 release"));
+  assert.match(builder,
+    /for \(const target of releaseTargets\)[\s\S]+artifacts\.push\(await buildTarget\(target, outputPath\)\);[\s\S]+run\("docker", \["buildx", "prune", "--all", "--force"\]\);/u);
   for (const [index, target] of releaseTargets.entries()) {
     const preparation = `Prepare ${target.role === "api" ? "API" : target.role} OCI layout for vulnerability scanning`;
     const invocation = `scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" ${target.role}`;
