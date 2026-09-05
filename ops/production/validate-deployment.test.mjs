@@ -199,6 +199,48 @@ test("the sole production Compose input contains isolated automation profiles", 
   ]);
 });
 
+test("scratch filesystems render as one exact portable mount per service", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const expected = new Map([
+    ["migration", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+    ["runtime-access", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+    ["api", "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700"],
+    ["model-budget-proxy", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+    ["web", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+    ["gateway", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+    ["ingestion-worker", "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700"],
+    ["web-capture", "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700"],
+    ["auto-patch", "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700"],
+    ["codex-runtime-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"],
+    ["codex-candidate-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"],
+    ["backup", "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700"],
+  ]);
+  assert.equal(model.services.database.tmpfs, undefined);
+  for (const [serviceName, mount] of expected) {
+    assert.deepEqual(model.services[serviceName].tmpfs, [mount]);
+  }
+  assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+
+  const splitOptions = structuredClone(model);
+  splitOptions.services.migration.tmpfs = [
+    "/tmp:rw", "noexec", "nosuid", "nodev", "size=32m", "uid=10001", "gid=10001", "mode=0700"
+  ];
+  assert.throws(() => validateRenderedCompose(splitOptions, environment, { allowExample: true }),
+    /compose_tmpfs_invalid:migration/u);
+
+  const wrongOwner = structuredClone(model);
+  wrongOwner.services.api.tmpfs = [
+    "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=0,gid=0,mode=0700"
+  ];
+  assert.throws(() => validateRenderedCompose(wrongOwner, environment, { allowExample: true }),
+    /compose_tmpfs_invalid:api/u);
+
+  const databaseScratch = structuredClone(model);
+  databaseScratch.services.database.tmpfs = ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=0700"];
+  assert.throws(() => validateRenderedCompose(databaseScratch, environment, { allowExample: true }),
+    /compose_tmpfs_invalid:database/u);
+});
+
 test("automation profiles reject host binds and network-boundary drift", () => {
   const model = renderCompose(environmentPath.pathname);
   const hostBind = structuredClone(model);

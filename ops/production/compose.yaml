@@ -69,7 +69,8 @@ services:
     networks: [database]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
     pids_limit: 64
     mem_limit: 256m
     cpus: 0.5
@@ -91,7 +92,8 @@ services:
     networks: [database]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
     pids_limit: 64
     mem_limit: 256m
     cpus: 0.5
@@ -138,7 +140,8 @@ services:
       - "127.0.0.1:${ROCKINGEST_MONITORING_LOOPBACK_PORT:?set monitoring loopback port}:4102"
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700"
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 15s
@@ -184,7 +187,8 @@ services:
     networks: [database, model-client, model-egress]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4101/health/live').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 15s
@@ -202,7 +206,7 @@ services:
     user: "10001:10001"
     networks: [app]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.5
@@ -217,7 +221,7 @@ services:
       - "127.0.0.1:${ROCKINGEST_GATEWAY_LOOPBACK_PORT:?set Rockingest gateway loopback port}:8080"
     depends_on: [api, web]
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.5
@@ -254,7 +258,8 @@ services:
     depends_on:
       database: { condition: service_healthy }
       api: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700"
     pids_limit: 128
     mem_limit: 2560m
     cpus: 2.0
@@ -290,7 +295,8 @@ services:
     networks: [database, capture-egress]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700"
     pids_limit: 96
     mem_limit: 768m
     cpus: 0.5
@@ -349,7 +355,8 @@ services:
     networks: [database, model-client, github-egress]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0
@@ -387,7 +394,8 @@ services:
     networks: [database, model-client]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0
@@ -425,7 +433,8 @@ services:
     networks: [database, model-client]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0
@@ -466,7 +475,8 @@ services:
     networks: [database]
     depends_on:
       database: { condition: service_healthy }
-    tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700"
     pids_limit: 96
     mem_limit: 512m
     cpus: 0.5

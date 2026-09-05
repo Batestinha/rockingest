@@ -21,6 +21,20 @@ const profileServices = new Map([
   ["backup", "backup"],
 ]);
 const allServices = [...steadyServices, ...profileServices.keys()];
+const exactTmpfs = new Map([
+  ["migration", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+  ["runtime-access", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+  ["api", "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700"],
+  ["model-budget-proxy", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+  ["web", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+  ["gateway", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"],
+  ["ingestion-worker", "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700"],
+  ["web-capture", "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700"],
+  ["auto-patch", "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700"],
+  ["codex-runtime-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"],
+  ["codex-candidate-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"],
+  ["backup", "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700"],
+]);
 const imageKeys = [
   "ROCKINGEST_DATABASE_IMAGE",
   "ROCKINGEST_API_IMAGE",
@@ -259,6 +273,10 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     }
     invariant((service.security_opt ?? []).includes("no-new-privileges:true"),
       `compose_security_option:${serviceName}`);
+    const expectedTmpfs = exactTmpfs.get(serviceName);
+    invariant(JSON.stringify(service.tmpfs ?? []) ===
+      JSON.stringify(expectedTmpfs === undefined ? [] : [expectedTmpfs]),
+    `compose_tmpfs_invalid:${serviceName}`);
     for (const mount of service.volumes ?? []) {
       const source = typeof mount === "string" ? mount : String(mount.source ?? "");
       invariant(!source.includes("docker.sock"), `compose_docker_socket:${serviceName}`);
