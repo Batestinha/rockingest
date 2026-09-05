@@ -106,38 +106,74 @@ jobs:
       - name: Prepare database OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" database
       - name: Scan database image archive
+        id: scan_database
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/database.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Prepare API OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" api
       - name: Scan API image archive
+        id: scan_api
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/api.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Prepare web OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" web
       - name: Scan web image archive
+        id: scan_web
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/web.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Prepare gateway OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" gateway
       - name: Scan gateway image archive
+        id: scan_gateway
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/gateway.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Prepare ingestion OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" ingestion
       - name: Scan ingestion image archive
+        id: scan_ingestion
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/ingestion.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Prepare web-capture OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" web-capture
       - name: Scan capture image archive
+        id: scan_capture
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/web-capture.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Prepare automation OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" automation
       - name: Scan automation image archive
+        id: scan_automation
+        continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with: { input: /home/runner/work/_temp/rockingest-release/automation.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
+
+      - name: Enforce vulnerability scan gate
+        env:
+          DATABASE_SCAN_OUTCOME: ${{ steps.scan_database.outcome }}
+          API_SCAN_OUTCOME: ${{ steps.scan_api.outcome }}
+          WEB_SCAN_OUTCOME: ${{ steps.scan_web.outcome }}
+          GATEWAY_SCAN_OUTCOME: ${{ steps.scan_gateway.outcome }}
+          INGESTION_SCAN_OUTCOME: ${{ steps.scan_ingestion.outcome }}
+          CAPTURE_SCAN_OUTCOME: ${{ steps.scan_capture.outcome }}
+          AUTOMATION_SCAN_OUTCOME: ${{ steps.scan_automation.outcome }}
+        run: |
+          set -Eeuo pipefail
+          for outcome in \
+            "$DATABASE_SCAN_OUTCOME" \
+            "$API_SCAN_OUTCOME" \
+            "$WEB_SCAN_OUTCOME" \
+            "$GATEWAY_SCAN_OUTCOME" \
+            "$INGESTION_SCAN_OUTCOME" \
+            "$CAPTURE_SCAN_OUTCOME" \
+            "$AUTOMATION_SCAN_OUTCOME"; do
+            [[ "$outcome" == success ]]
+          done
 
       - name: Install Skopeo and Cosign
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo

@@ -100,9 +100,23 @@ test("release vulnerability policy scans every image before publication", async 
   )].map((match) => match[1]);
   const expectedLayouts = releaseTargets.map((target) =>
     `/home/runner/work/_temp/rockingest-release/${target.role}.oci`);
+  const expectedScanIds = [
+    "scan_database", "scan_api", "scan_web", "scan_gateway", "scan_ingestion",
+    "scan_capture", "scan_automation"
+  ];
 
   assert.equal(actionUses.length, releaseTargets.length);
   assert.deepEqual(scanPolicies, expectedLayouts);
+  for (const scanId of expectedScanIds) {
+    assert.match(workflow, new RegExp(
+      `id: ${scanId}\\n\\s+continue-on-error: true\\n\\s+uses: aquasecurity/trivy-action@`,
+      "u"
+    ));
+    assert.match(workflow, new RegExp(
+      `\\$\\{\\{ steps\\.${scanId}\\.outcome \\}\\}`,
+      "u"
+    ));
+  }
   assert.match(workflow, /Release BuildKit cache before vulnerability scanning/u);
   assert.match(workflow, /docker buildx prune --all --force/u);
   assert.match(workflow, /docker image prune --all --force/u);
@@ -124,7 +138,10 @@ test("release vulnerability policy scans every image before publication", async 
     }
   }
   assert.ok(workflow.indexOf(scanPolicies.at(-1)) <
+    workflow.indexOf("Enforce vulnerability scan gate"));
+  assert.ok(workflow.indexOf("Enforce vulnerability scan gate") <
     workflow.indexOf("Publish all seven immutable digests"));
+  assert.match(workflow, /for outcome in[\s\S]+\[\[ "\$outcome" == success \]\]/u);
 });
 
 test("release evidence survives an Actions artifact quota failure", async () => {
