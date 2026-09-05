@@ -393,6 +393,12 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     invariant(service.environment?.ROCKINGEST_DEFER_ROLE_RECONCILIATION === undefined,
       `database_role_reconciliation_defer_scope_invalid:${serviceName}`);
   }
+  for (const serviceName of ["migration", "runtime-access"]) {
+    const serviceEnvironment = model.services[serviceName].environment ?? {};
+    invariant(serviceEnvironment.PLATFORM_API_ORIGIN === undefined &&
+      serviceEnvironment.ROCKDB_API_ORIGIN === undefined,
+    `database_utility_provider_configuration_forbidden:${serviceName}`);
+  }
 
   const exactCapabilities = new Map([
     ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],

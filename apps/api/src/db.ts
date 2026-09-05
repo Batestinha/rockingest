@@ -1,13 +1,12 @@
 import pg from "pg";
-import { config } from "./config.js";
+import { databaseConfig } from "./databaseConfig.js";
 
 const { Pool } = pg;
 
 export const pool = new Pool({
-  connectionString: config.DATABASE_URL
+  connectionString: databaseConfig.DATABASE_URL
 });
 
 export async function closeDb(): Promise<void> {
   await pool.end();
 }
-

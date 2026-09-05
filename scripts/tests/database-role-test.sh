@@ -113,11 +113,10 @@ model_proxy_url="postgresql://climbing_model_proxy:${model_proxy_password}@127.0
 
 (
   cd -- "${repository_root}"
+  unset PLATFORM_API_ORIGIN ROCKDB_API_ORIGIN
   DATABASE_URL="${migrator_url}" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     npm --workspace @topomare/rockingest-api run db:migrate >/dev/null
   DATABASE_URL="${migrator_url}" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     npm --workspace @topomare/rockingest-api run db:runtime-access >/dev/null
 )
 
@@ -136,8 +135,8 @@ docker exec "${container_name}" \
   /docker-entrypoint-initdb.d/010-climbing-ingest-roles.sh >/dev/null
 (
   cd -- "${repository_root}"
+  unset PLATFORM_API_ORIGIN ROCKDB_API_ORIGIN
   DATABASE_URL="${migrator_url}" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     npm --workspace @topomare/rockingest-api run db:runtime-access >/dev/null
 )
 
@@ -374,8 +373,8 @@ SQL
 set +e
 (
   cd -- "${repository_root}"
+  unset PLATFORM_API_ORIGIN ROCKDB_API_ORIGIN
   DATABASE_URL="${migrator_url}" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     npm --workspace @topomare/rockingest-api run db:runtime-access >/dev/null 2>&1
 )
 drift_status=$?
@@ -707,8 +706,8 @@ done
 }
 (
   cd -- "${legacy_application_root}"
+  unset PLATFORM_API_ORIGIN ROCKDB_API_ORIGIN
   DATABASE_URL="postgresql://climbing:${legacy_password}@127.0.0.1:${legacy_port}/climbing_guide_ingest" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     node "${repository_root}/apps/api/dist/migrate.js" >/dev/null
 )
 
@@ -785,11 +784,10 @@ docker exec "${legacy_container_name}" /usr/local/bin/adopt-climbing-ingest-role
 
 (
   cd -- "${repository_root}"
+  unset PLATFORM_API_ORIGIN ROCKDB_API_ORIGIN
   DATABASE_URL="postgresql://climbing_migrator:${migrator_password}@127.0.0.1:${legacy_port}/climbing_guide_ingest" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     node apps/api/dist/migrate.js >/dev/null
   DATABASE_URL="postgresql://climbing_migrator:${migrator_password}@127.0.0.1:${legacy_port}/climbing_guide_ingest" \
-  PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
     npm --workspace @topomare/rockingest-api run db:runtime-access >/dev/null
 )
 

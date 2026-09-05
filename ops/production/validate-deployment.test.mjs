@@ -345,6 +345,23 @@ test("database role reconciliation is deferred only for the root deployment phas
     /database_role_reconciliation_defer_scope_invalid:api/u);
 });
 
+test("database utilities do not receive provider configuration", () => {
+  const model = renderCompose(environmentPath.pathname);
+  for (const serviceName of ["migration", "runtime-access"]) {
+    assert.equal(model.services[serviceName].environment?.PLATFORM_API_ORIGIN, undefined);
+    assert.equal(model.services[serviceName].environment?.ROCKDB_API_ORIGIN, undefined);
+  }
+  assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+
+  const providerConfigured = structuredClone(model);
+  providerConfigured.services.migration.environment = {
+    PLATFORM_API_ORIGIN: "http://platform-api:3200",
+    ROCKDB_API_ORIGIN: "http://rockdb-api:3200"
+  };
+  assert.throws(() => validateRenderedCompose(providerConfigured, environment, { allowExample: true }),
+    /database_utility_provider_configuration_forbidden:migration/u);
+});
+
 test("database URL files bind each distinct password to its exact role", () => {
   const password = (name) => `${name}-password-${"x".repeat(40)}`;
   const entries = [["MIGRATOR", "climbing_migrator"], ["RUNTIME", "climbing_runtime"],
