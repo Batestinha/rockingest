@@ -13,3 +13,6 @@ ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockingest/production.
 RemainAfterExit=yes
 TimeoutStartSec=15min
 TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target

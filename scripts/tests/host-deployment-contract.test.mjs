@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
-  provisionStorage, releaseWorkflow, egressPolicy] = await Promise.all([
+  provisionStorage, releaseWorkflow, egressPolicy, startupUnit] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
@@ -11,7 +11,11 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
   readFile(new URL("../../ops/integration/platform-route-gate.rockingest.json", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/provision-storage.sh", import.meta.url), "utf8"),
   readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8"),
-  readFile(new URL("../../ops/integration/platform-egress-policy.rockingest.json", import.meta.url), "utf8")
+  readFile(new URL("../../ops/integration/platform-egress-policy.rockingest.json", import.meta.url), "utf8"),
+  readFile(new URL(
+    "../../ops/production/systemd/topomare-rockingest.service",
+    import.meta.url
+  ), "utf8")
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
@@ -130,6 +134,13 @@ test("same-commit redelivery preserves previous host and registry rollback ident
     && previousWrite < activeWrite && activeWrite < comparisonEnd);
 });
 
+test("the reviewed application service can be enabled for host startup", () => {
+  assert.match(startupUnit, /\n\[Install\]\nWantedBy=multi-user\.target\n$/u);
+  assert.match(startupUnit,
+    /ExecStart=\/usr\/bin\/docker compose .* --no-build --pull never/u);
+  assert.doesNotMatch(startupUnit, /docker (?:build|pull)|compose\.development/u);
+});
+
 test("delivery and scheduled operations expose no arbitrary host command", () => {
   assert.match(restrictedLauncher, /SSH_ORIGINAL_COMMAND:-.*rockingest-deploy/u);
   assert.match(restrictedLauncher, /only the fixed rockingest-deploy operation is accepted/u);
@@ -234,14 +245,32 @@ test("Platform egress policy has only capture, model, and GitHub boundaries", ()
 });
 
 test("commissioning redelivers only the original successful signed artifact", () => {
-  const download = commissioningWorkflow.indexOf("gh run download");
+  const artifactLookup = commissioningWorkflow.indexOf(
+    'actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100'
+  );
+  const artifactDownload = commissioningWorkflow.indexOf("gh run download", artifactLookup);
+  const fallbackTag = commissioningWorkflow.indexOf(
+    'evidence_tag="rockingest-evidence-${SOURCE_COMMIT}-${SOURCE_RUN_ID}-${run_attempt}"'
+  );
+  const fallbackDownload = commissioningWorkflow.indexOf("gh release download", fallbackTag);
   const inventoryMatch = commissioningWorkflow.indexOf("cmp --silent");
   const delivery = commissioningWorkflow.indexOf("ssh -T");
   const commissioned = commissioningWorkflow.indexOf("ROCKINGEST_COMMISSIONED");
-  assert.ok(download > 0 && download < inventoryMatch);
+  assert.ok(artifactLookup > 0 && artifactLookup < artifactDownload);
+  assert.ok(artifactDownload < fallbackTag && fallbackTag < fallbackDownload);
+  assert.ok(fallbackDownload < inventoryMatch);
   assert.ok(inventoryMatch < delivery && delivery < commissioned);
   assert.match(commissioningWorkflow, /\.path == "\.github\/workflows\/release-deploy\.yml"/u);
   assert.match(commissioningWorkflow, /\.head_sha == \$commit/u);
+  assert.match(commissioningWorkflow, /\.target_commitish == \$commit/u);
+  assert.match(commissioningWorkflow,
+    /\(\.assets \| length\) == 2[\s\S]+all\(\.assets\[\]; \.state == "uploaded" and \.size > 0\)/u);
+  assert.match(commissioningWorkflow,
+    /\(\[\.assets\[\]\.name\] \| sort\)[\s\S]+"inventory\.json", "rockingest-deployment-envelope\.tar\.gz"/u);
+  assert.match(commissioningWorkflow,
+    /\.total_count <= 100 and \(\.artifacts \| length\) == \.total_count/u);
+  assert.match(commissioningWorkflow, /elif \[\[ \$\{#artifact_ids\[@\]\} == 0 \]\]/u);
+  assert.match(commissioningWorkflow, /multiple retained artifacts with the exact release name/u);
   assert.match(commissioningWorkflow, /if \[\[ \$status == 78 \]\]/u);
   assert.doesNotMatch(commissioningWorkflow, /build-production-release|docker build|actions\/checkout/u);
 });

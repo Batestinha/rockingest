@@ -46,11 +46,51 @@ jobs:
               and .path == ".github/workflows/release-deploy.yml"
               and (.event == "push" or .event == "workflow_dispatch")
             ' <<<"$run_details" >/dev/null
+          run_attempt=$(jq -er '.run_attempt | select(type == "number" and . >= 1 and floor == .)' \
+            <<<"$run_details")
           install -d -m 0700 "$RUNNER_TEMP/delivery"
-          gh run download "$SOURCE_RUN_ID" \
-            --repo "$GITHUB_REPOSITORY" \
-            --name "rockingest-signed-deployment-$SOURCE_COMMIT" \
-            --dir "$RUNNER_TEMP/delivery"
+          artifact_name="rockingest-signed-deployment-$SOURCE_COMMIT"
+          artifact_details=$(gh api \
+            "/repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/artifacts?per_page=100")
+          jq -e '.total_count <= 100 and (.artifacts | length) == .total_count' \
+            <<<"$artifact_details" >/dev/null
+          mapfile -t artifact_ids < <(jq -er --arg name "$artifact_name" '
+            .artifacts[] | select(.name == $name and .expired == false) | .id
+          ' <<<"$artifact_details")
+          if [[ ${#artifact_ids[@]} == 1 ]]; then
+            gh run download "$SOURCE_RUN_ID" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name "$artifact_name" \
+              --dir "$RUNNER_TEMP/delivery"
+          elif [[ ${#artifact_ids[@]} == 0 ]]; then
+            evidence_tag="rockingest-evidence-${SOURCE_COMMIT}-${SOURCE_RUN_ID}-${run_attempt}"
+            release_details=$(gh api "/repos/$GITHUB_REPOSITORY/releases/tags/$evidence_tag")
+            jq -e --arg commit "$SOURCE_COMMIT" '
+              .draft == false
+              and .prerelease == true
+              and .target_commitish == $commit
+              and (.assets | length) == 2
+              and all(.assets[]; .state == "uploaded" and .size > 0)
+              and ([.assets[].name] | sort) == [
+                "inventory.json", "rockingest-deployment-envelope.tar.gz"
+              ]
+            ' <<<"$release_details" >/dev/null
+            install -d -m 0700 "$RUNNER_TEMP/release-fallback"
+            gh release download "$evidence_tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern inventory.json \
+              --pattern rockingest-deployment-envelope.tar.gz \
+              --dir "$RUNNER_TEMP/release-fallback"
+            install -d -m 0700 "$RUNNER_TEMP/delivery/rockingest-release"
+            install -m 0600 \
+              "$RUNNER_TEMP/release-fallback/rockingest-deployment-envelope.tar.gz" \
+              "$RUNNER_TEMP/delivery/rockingest-deployment-envelope.tar.gz"
+            install -m 0600 "$RUNNER_TEMP/release-fallback/inventory.json" \
+              "$RUNNER_TEMP/delivery/rockingest-release/inventory.json"
+          else
+            echo '::error::The source run has multiple retained artifacts with the exact release name.'
+            exit 65
+          fi
 
       - name: Match the retained inventory to the deployment envelope
         env:
