@@ -7,19 +7,36 @@ interface TimestampRow {
   completedAt: Date | string | null;
 }
 
+interface BackupFailureRow {
+  count: string | number;
+  unrecoveredCount: string | number;
+}
+
 const backupFailuresLast24HoursSql = `
-  SELECT count(*) AS count
-  FROM (
-    SELECT id::text AS run_id
+  WITH latest_success AS (
+    SELECT max(completed_at) AS completed_at
     FROM backup_recovery_sets
-    WHERE status = 'failed' AND completed_at > now() - interval '24 hours'
-    UNION
-    SELECT run_id
+    WHERE status = 'completed'
+  ), raw_failures AS (
+    SELECT id::text AS run_id, completed_at AS failed_at
+    FROM backup_recovery_sets
+    WHERE status = 'failed'
+    UNION ALL
+    SELECT run_id, created_at AS failed_at
     FROM heavy_job_attempts
     WHERE workload = 'backup'
       AND state = 'failed'
-      AND created_at > now() - interval '24 hours'
-  ) failures
+  ), failure_runs AS (
+    SELECT run_id, max(failed_at) AS failed_at
+    FROM raw_failures
+    GROUP BY run_id
+  )
+  SELECT count(*) AS count,
+         count(*) FILTER (
+           WHERE failed_at > coalesce(latest_success.completed_at, '-infinity'::timestamptz)
+         ) AS "unrecoveredCount"
+  FROM failure_runs CROSS JOIN latest_success
+  WHERE failed_at > now() - interval '24 hours'
 `;
 
 function ageSeconds(value: Date | string | null | undefined, now = Date.now()): number {
@@ -66,7 +83,7 @@ export function buildMonitoringApp(input: {
           SELECT completed_at AS "completedAt" FROM restore_rehearsal_receipts
           ORDER BY completed_at DESC LIMIT 1
         `),
-        input.database.query<{ count: string | number }>(backupFailuresLast24HoursSql),
+        input.database.query<BackupFailureRow>(backupFailuresLast24HoursSql),
         input.database.query<{ count: string | number }>(`
           SELECT count(*) AS count FROM codex_usage_cross_checks
           WHERE comparison_status <> 'matched' AND created_at > now() - interval '24 hours'
@@ -88,7 +105,8 @@ export function buildMonitoringApp(input: {
         ...(proxy.ok ? [] : ["model_proxy"]),
         ...(isFresh(backup.rows[0]?.completedAt, 36 * 60 * 60, now) ? [] : ["backup_stale"]),
         ...(isFresh(restore.rows[0]?.completedAt, 35 * 24 * 60 * 60, now) ? [] : ["restore_rehearsal_stale"]),
-        ...(Number(failedBackups.rows[0]?.count ?? 0) === 0 ? [] : ["backup_failure"]),
+        ...(Number(failedBackups.rows[0]?.unrecoveredCount ?? 0) === 0
+          ? [] : ["backup_failure"]),
         ...(Number(crossChecks.rows[0]?.count ?? 0) === 0 ? [] : ["model_usage_crosscheck"]),
         ...((daily.remainingMicroEur ?? 0) > 0 && (monthly.remainingMicroEur ?? 0) > 0
           ? [] : ["model_budget_exhausted"]),
@@ -118,7 +136,7 @@ export function buildMonitoringApp(input: {
         SELECT completed_at AS "completedAt" FROM restore_rehearsal_receipts
         ORDER BY completed_at DESC LIMIT 1
       `),
-      input.database.query<{ count: string | number }>(backupFailuresLast24HoursSql),
+      input.database.query<BackupFailureRow>(backupFailuresLast24HoursSql),
       input.database.query<{ count: string | number }>(`
         SELECT count(*) AS count FROM codex_usage_cross_checks
         WHERE comparison_status <> 'matched' AND created_at > now() - interval '24 hours'
@@ -149,7 +167,7 @@ export function buildMonitoringApp(input: {
     const overallReady = credentialReady && proxyReady
       && isFresh(backup.rows[0]?.completedAt, 36 * 60 * 60, now)
       && isFresh(restore.rows[0]?.completedAt, 35 * 24 * 60 * 60, now)
-      && Number(failedBackups.rows[0]?.count ?? 0) === 0
+      && Number(failedBackups.rows[0]?.unrecoveredCount ?? 0) === 0
       && Number(crossChecks.rows[0]?.count ?? 0) === 0
       && (daily.remainingMicroEur ?? 0) > 0
       && (monthly.remainingMicroEur ?? 0) > 0

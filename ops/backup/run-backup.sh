@@ -291,7 +291,7 @@ SQL
   restic backup "$database_dump" "$manifest_file" --files-from "$files_file" \
     --host rockingest-production --tag rockingest-recovery-set --tag "epoch:$epoch_id" \
     --json >"$restic_output"
-  restic_snapshot=$(jq -rrs '[.[] | select(.message_type == "summary")][-1].snapshot_id // empty' \
+  restic_snapshot=$(jq -r -s '[.[] | select(.message_type == "summary")][-1].snapshot_id // empty' \
     "$restic_output")
   [[ $restic_snapshot =~ ^[a-f0-9]{64}$ ]] || {
     printf 'Restic did not return an immutable snapshot identifier\n' >&2

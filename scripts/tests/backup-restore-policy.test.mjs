@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
@@ -145,6 +146,27 @@ test("backup host-pressure gate is portable across awk implementations", async (
   assert.match(backup, /awk -v load_value="\$load_one" -v memory_value="\$memory_kib"/u);
   assert.match(backup, /load_value < max_load_value && memory_value >= min_memory_value/u);
   assert.doesNotMatch(backup, /awk -v load=/u);
+});
+
+test("production backup parses Restic JSON with portable separate jq flags", async () => {
+  const backup = await readFile(productionBackupUrl, "utf8");
+  const snapshot = "a".repeat(64);
+  const result = spawnSync("jq", [
+    "-r",
+    "-s",
+    '[.[] | select(.message_type == "summary")][-1].snapshot_id // empty'
+  ], {
+    encoding: "utf8",
+    input: `${JSON.stringify({ message_type: "status" })}\n${JSON.stringify({
+      message_type: "summary",
+      snapshot_id: snapshot
+    })}\n`
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), snapshot);
+  assert.match(backup, /jq -r -s '\[\.\[\] \| select\(\.message_type == "summary"\)\]/u);
+  assert.doesNotMatch(backup, /jq -rrs/u);
 });
 
 test("backup and restore attempts record every non-terminal failure", async () => {

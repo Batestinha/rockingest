@@ -19,4 +19,13 @@ test("monitoring values contain no request or credential detail", () => {
   assert.match(monitoringInternals.backupFailuresLast24HoursSql, /FROM heavy_job_attempts/u);
   assert.match(monitoringInternals.backupFailuresLast24HoursSql, /workload = 'backup'/u);
   assert.match(monitoringInternals.backupFailuresLast24HoursSql, /state = 'failed'/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql,
+    /WHERE status = 'completed'/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql, /GROUP BY run_id/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql,
+    /failed_at > coalesce\(latest_success\.completed_at, '-infinity'::timestamptz\)/u);
+  assert.match(monitoringInternals.backupFailuresLast24HoursSql,
+    /AS "unrecoveredCount"/u);
+  assert.doesNotMatch(monitoringInternals.backupFailuresLast24HoursSql,
+    /\b(?:DELETE|UPDATE)\b/u);
 });
