@@ -242,7 +242,9 @@ compose=(/usr/bin/docker compose --env-file "$environment_path" --file "$release
 environment_value() {
   local key=$1 line
   local -a matching_lines=()
-  mapfile -t matching_lines < <(grep -E "^${key}=[A-Za-z0-9._:-]+$" "$environment_path" || true)
+  # OCI references need slash-separated repositories and an at-sign digest separator.
+  # Every caller subsequently compares the result with one exact release-owned value.
+  mapfile -t matching_lines < <(grep -E "^${key}=[A-Za-z0-9._/@:-]+$" "$environment_path" || true)
   [[ ${#matching_lines[@]} == 1 ]] || {
     printf 'release environment has no single safe %s value\n' "$key" >&2
     exit 65

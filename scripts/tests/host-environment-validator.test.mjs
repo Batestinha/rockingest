@@ -14,6 +14,11 @@ const programMatch = deploy.match(
 );
 assert.ok(programMatch?.[1], "the exact host environment validator must remain extractable");
 const program = programMatch[1];
+const valuePatternMatch = deploy.match(
+  /mapfile -t matching_lines < <\(grep -E "\^\$\{key\}=([^"\n]+)\$" "\$environment_path"/u
+);
+assert.ok(valuePatternMatch?.[1], "the host scalar-value pattern must remain extractable");
+const valuePattern = valuePatternMatch[1];
 
 async function validationStatus(contents) {
   const directory = await mkdtemp(join(tmpdir(), "rockingest-environment-validator."));
@@ -52,5 +57,38 @@ test("host environment validator rejects malformed or ambiguous assignments", as
   ]) {
     const result = await validationStatus(contents);
     assert.notEqual(result.status, 0, `unexpectedly accepted ${JSON.stringify(contents)}`);
+  }
+});
+
+test("host scalar reader accepts OCI references and rejects shell syntax", () => {
+  const accepted = [
+    `ghcr.io/batestinha/rockingest-api@sha256:${"a".repeat(64)}`,
+    "rockingest-automation-git-5843ecd224061e40f25448a310116c3623d52e43",
+    "rockingest-database-network-v1",
+    "5843ecd224061e40f25448a310116c3623d52e43"
+  ];
+  const rejected = [
+    "value with spaces",
+    "$(id)",
+    "`id`",
+    "value;command",
+    "value#comment",
+    "value?query",
+    "value%encoded",
+    "value=other"
+  ];
+  for (const value of accepted) {
+    const result = spawnSync("grep", ["-E", `^ROCKINGEST_VALUE=${valuePattern}$`], {
+      input: `ROCKINGEST_VALUE=${value}\n`,
+      encoding: "utf8"
+    });
+    assert.equal(result.status, 0, `unexpectedly rejected ${value}`);
+  }
+  for (const value of rejected) {
+    const result = spawnSync("grep", ["-E", `^ROCKINGEST_VALUE=${valuePattern}$`], {
+      input: `ROCKINGEST_VALUE=${value}\n`,
+      encoding: "utf8"
+    });
+    assert.notEqual(result.status, 0, `unexpectedly accepted ${value}`);
   }
 });
