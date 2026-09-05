@@ -37,7 +37,7 @@ test("database image pins supported PostGIS and patched Restic build inputs", as
     /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+restic\/archive\/[a-f0-9]{40}\.tar\.gz/u);
   assert.match(dockerfile, /RESTIC_X_CRYPTO_VERSION=v0\.55\.0/u);
   assert.match(dockerfile, /RESTIC_X_NET_VERSION=v0\.57\.0/u);
-  assert.match(dockerfile, /RESTIC_X_TEXT_VERSION=v0\.40\.0/u);
+  assert.match(dockerfile, /RESTIC_X_TEXT_VERSION=v0\.41\.0/u);
   assert.match(dockerfile, /RESTIC_GRPC_VERSION=v1\.83\.1/u);
   assert.match(dockerfile, /GOTOOLCHAIN=local/u);
   assert.match(dockerfile, /go mod verify/u);
