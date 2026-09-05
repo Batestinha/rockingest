@@ -35,7 +35,7 @@ cleanup() {
       "${container_id}" 2>/dev/null || true)
     if [[ ${observed_label} == "${test_suffix}" ]]; then
       if (( status != 0 )); then
-        docker logs "${container_id}" >&2 2>/dev/null || true
+        docker logs "${container_id}" >&2 || true
       fi
       docker rm --force "${container_id}" >/dev/null 2>&1 || true
     else
