@@ -5,6 +5,7 @@ umask 077
 readonly incoming_root=/opt/topomare/rockingest/incoming
 readonly deployer=/usr/local/libexec/topomare-rockingest-deploy-release
 readonly cosign=/usr/local/bin/cosign
+readonly cosign_version=v3.1.3
 readonly signer='https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main'
 readonly issuer='https://token.actions.githubusercontent.com'
 readonly max_envelope_bytes=16777216
@@ -18,6 +19,14 @@ readonly max_release_archive_bytes=41943040
 }
 [[ -x $deployer ]] || { printf 'reviewed host deployer is unavailable\n' >&2; exit 69; }
 [[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
+installed_cosign_version=$("$cosign" version --json 2>/dev/null | jq -er '.gitVersion') || {
+  printf 'reviewed cosign version could not be established\n' >&2
+  exit 69
+}
+[[ $installed_cosign_version == "$cosign_version" ]] || {
+  printf 'reviewed cosign version is unavailable\n' >&2
+  exit 69
+}
 install -d -o 0 -g 0 -m 0700 -- "$incoming_root"
 validation_dir=$(mktemp -d "$incoming_root/validation.XXXXXXXX")
 envelope="$validation_dir/envelope.tar.gz"
@@ -49,8 +58,7 @@ envelope_expanded_size=$(stat -c %s -- "$envelope_tar")
 
 mapfile -t envelope_entries < <(tar -tf "$envelope_tar" | LC_ALL=C sort)
 expected_entries=(
-  inventory.bundle inventory.pem inventory.sig
-  release.bundle release.pem release.sig release.tar.gz
+  inventory.bundle release.bundle release.tar.gz
 )
 mapfile -t expected_entries < <(printf '%s\n' "${expected_entries[@]}" | LC_ALL=C sort)
 [[ ${envelope_entries[*]} == "${expected_entries[*]}" ]] || {
@@ -69,10 +77,18 @@ tar -xf "$envelope_tar" --no-same-owner --no-same-permissions -C "$validation_di
 for name in "${expected_entries[@]}"; do
   [[ -f $validation_dir/$name && ! -L $validation_dir/$name ]] || exit 65
 done
+for bundle_name in inventory.bundle release.bundle; do
+  jq -e '
+    .mediaType == "application/vnd.dev.sigstore.bundle.v0.3+json"
+    and (.verificationMaterial | type == "object")
+    and (.messageSignature | type == "object")
+  ' "$validation_dir/$bundle_name" >/dev/null || {
+    printf 'deployment envelope does not contain a modern Sigstore bundle\n' >&2
+    exit 65
+  }
+done
 
 "$cosign" verify-blob \
-  --certificate "$validation_dir/release.pem" \
-  --signature "$validation_dir/release.sig" \
   --bundle "$validation_dir/release.bundle" \
   --certificate-identity "$signer" \
   --certificate-oidc-issuer "$issuer" \
@@ -181,8 +197,6 @@ jq -e --argjson fileCount "$actual_file_count" '
    $(jq -er .inventorySha256 "$release_dir/deployment-manifest.json") ]] || exit 65
 
 "$cosign" verify-blob \
-  --certificate "$validation_dir/inventory.pem" \
-  --signature "$validation_dir/inventory.sig" \
   --bundle "$validation_dir/inventory.bundle" \
   --certificate-identity "$signer" \
   --certificate-oidc-issuer "$issuer" \

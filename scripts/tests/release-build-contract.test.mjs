@@ -257,6 +257,13 @@ test("release evidence survives an Actions artifact quota failure", async () => 
   assert.match(workflow, /--draft --prerelease/u);
   assert.match(workflow, /rockingest-deployment-envelope\.tar\.gz/u);
   assert.match(workflow, /inventory\.json/u);
+  assert.match(workflow,
+    /sigstore\/cosign-installer@[a-f0-9]{40}[^\n]*\n\s+with:\n\s+cosign-release: v3\.1\.3/u);
+  assert.equal(workflow.match(/cosign sign-blob --yes/gu)?.length, 2);
+  assert.equal(workflow.match(/--bundle "\$RUNNER_TEMP\/(?:inventory|release)\.bundle"/gu)?.length, 2);
+  assert.doesNotMatch(workflow, /--output-(?:signature|certificate)/u);
+  assert.match(workflow,
+    /inventory\.bundle release\.bundle release\.tar\.gz/u);
   assert.match(workflow, /--draft=false --prerelease/u);
   assert.doesNotMatch(workflow, /gh release upload[^\n]*--clobber/u);
 });

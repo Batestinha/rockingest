@@ -62,8 +62,7 @@ jobs:
           [[ -f "$inventory" && ! -L "$inventory" && -s "$inventory" ]]
           mapfile -t actual_entries < <(tar -tzf "$envelope" | LC_ALL=C sort)
           expected_entries=(
-            inventory.bundle inventory.pem inventory.sig
-            release.bundle release.pem release.sig release.tar.gz
+            inventory.bundle release.bundle release.tar.gz
           )
           mapfile -t expected_entries < <(printf '%s\n' "${expected_entries[@]}" | LC_ALL=C sort)
           [[ "${actual_entries[*]}" == "${expected_entries[*]}" ]]

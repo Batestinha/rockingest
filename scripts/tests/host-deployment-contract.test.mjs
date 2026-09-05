@@ -152,9 +152,18 @@ test("delivery and scheduled operations expose no arbitrary host command", () =>
   }
   assert.match(restrictedLauncher, /\.source == \$inventory\.source/u);
   assert.match(restrictedLauncher, /readonly cosign=\/usr\/local\/bin\/cosign/u);
+  assert.match(restrictedLauncher, /readonly cosign_version=v3\.1\.3/u);
+  assert.match(restrictedLauncher, /version --json/u);
+  assert.match(restrictedLauncher,
+    /application\/vnd\.dev\.sigstore\.bundle\.v0\.3\+json/u);
+  assert.equal(restrictedLauncher.match(/messageSignature/gu)?.length, 1);
+  assert.doesNotMatch(restrictedLauncher, /\.pem|\.sig(?:\s|"|')/u);
   assert.match(restrictedLauncher, /reviewed cosign binary is unavailable/u);
   assert.equal(restrictedLauncher.match(/"\$cosign" verify-blob/gu)?.length, 2);
   assert.doesNotMatch(restrictedLauncher, /(?:^|\n)cosign verify-blob/u);
+  assert.match(commissioningWorkflow,
+    /expected_entries=\(\n\s+inventory\.bundle release\.bundle release\.tar\.gz\n\s+\)/u);
+  assert.doesNotMatch(commissioningWorkflow, /inventory\.(?:pem|sig)|release\.(?:pem|sig)/u);
   assert.match(containerLauncher, /backup\) mode=backup/u);
   assert.match(containerLauncher, /restore-rehearsal\) mode=restore-rehearsal/u);
   assert.match(containerLauncher, /restic-init\) mode=init/u);

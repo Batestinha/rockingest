@@ -67,9 +67,14 @@ release inventory must name the same commits.
 ## Host installation
 
 The production host needs Docker Engine with Compose V2, `jq`, `curl`, OpenSSL,
-GNU coreutils/tar, the `acl` tools (`setfacl`/`getfacl`), OpenSSH, and a reviewed Cosign binary installed exactly at
-`/usr/local/bin/cosign`. Record and independently verify the Cosign release and
-binary checksum during provisioning.
+GNU coreutils/tar, the `acl` tools (`setfacl`/`getfacl`), OpenSSH, and the
+reviewed Cosign `v3.1.3` Linux AMD64 binary installed exactly at
+`/usr/local/bin/cosign`. Its SHA-256 must be
+`4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71`.
+Record and independently verify the release, checksum, and Sigstore release
+bundle during provisioning. The deployment envelope uses only standardized
+Sigstore v0.3 protobuf bundles; detached legacy certificate/signature files are
+not accepted.
 
 Install the reviewed host boundaries as root:
 
