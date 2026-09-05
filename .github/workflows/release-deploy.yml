@@ -195,6 +195,8 @@ jobs:
           done < <(jq -r '.artifacts[].reference' "$RUNNER_TEMP/rockingest-release/inventory.json")
 
       - name: Exercise image, browser, child, backup, and restore boundaries
+        env:
+          CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE: postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
         run: |
           automation_reference=$(jq -er '.artifacts[] | select(.role == "automation") | .reference' \
             "$RUNNER_TEMP/rockingest-release/inventory.json")
@@ -211,6 +213,7 @@ jobs:
           docker pull "$web_reference"
           docker pull "$gateway_reference"
           docker pull "$capture_reference"
+          docker pull "$CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE"
           docker run --rm --network none \
             --env PYTHONDONTWRITEBYTECODE=1 \
             --env PYTHONPATH=/workspace/workers/ingestion/src \

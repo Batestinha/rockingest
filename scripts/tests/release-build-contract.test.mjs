@@ -218,6 +218,30 @@ test("release vulnerability policy scans every image before publication", async 
   assert.match(workflow, /for outcome in[\s\S]+\[\[ "\$outcome" == success \]\]/u);
 });
 
+test("release boundary suite restores the pruned pinned rehearsal database image", async () => {
+  const workflow = await readFile(
+    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    "utf8"
+  );
+  const pinnedDatabase =
+    "postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5";
+  const cleanup = workflow.indexOf("Release BuildKit cache before vulnerability scanning");
+  const boundary = workflow.indexOf(
+    "Exercise image, browser, child, backup, and restore boundaries"
+  );
+  const pull = workflow.indexOf(
+    'docker pull "$CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE"',
+    boundary
+  );
+  const rehearsal = workflow.indexOf("npm run test:backup-restore-rehearsal", pull);
+
+  assert.match(workflow, new RegExp(
+    `CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE: ${pinnedDatabase.replaceAll(".", "\\.")}`,
+    "u"
+  ));
+  assert.ok(cleanup > 0 && cleanup < boundary && boundary < pull && pull < rehearsal);
+});
+
 test("release evidence survives an Actions artifact quota failure", async () => {
   const workflow = await readFile(
     new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
