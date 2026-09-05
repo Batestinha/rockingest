@@ -87,13 +87,13 @@ container_id=$(docker run --detach \
   --env CLIMBING_INGEST_BACKUP_PASSWORD_FILE=/run/secrets/backup-password \
   --env CLIMBING_INGEST_API_PASSWORD_FILE=/run/secrets/api-password \
   --env CLIMBING_INGEST_MODEL_PROXY_PASSWORD_FILE=/run/secrets/model-proxy-password \
-  --mount "type=bind,source=${data_root},target=/var/lib/postgresql/data" \
-  --mount "type=bind,source=${secret_root}/bootstrap-password,target=/run/secrets/bootstrap-password,readonly" \
-  --mount "type=bind,source=${secret_root}/migrator-password,target=/run/secrets/migrator-password,readonly" \
-  --mount "type=bind,source=${secret_root}/runtime-password,target=/run/secrets/runtime-password,readonly" \
-  --mount "type=bind,source=${secret_root}/backup-password,target=/run/secrets/backup-password,readonly" \
-  --mount "type=bind,source=${secret_root}/api-password,target=/run/secrets/api-password,readonly" \
-  --mount "type=bind,source=${secret_root}/model-proxy-password,target=/run/secrets/model-proxy-password,readonly" \
+  --volume "${data_root}:/var/lib/postgresql/data:Z" \
+  --volume "${secret_root}/bootstrap-password:/run/secrets/bootstrap-password:ro,Z" \
+  --volume "${secret_root}/migrator-password:/run/secrets/migrator-password:ro,Z" \
+  --volume "${secret_root}/runtime-password:/run/secrets/runtime-password:ro,Z" \
+  --volume "${secret_root}/backup-password:/run/secrets/backup-password:ro,Z" \
+  --volume "${secret_root}/api-password:/run/secrets/api-password:ro,Z" \
+  --volume "${secret_root}/model-proxy-password:/run/secrets/model-proxy-password:ro,Z" \
   "${database_image}" postgres)
 [[ ${container_id} =~ ^[a-f0-9]{64}$ ]]
 
@@ -123,6 +123,7 @@ docker exec --user 999:999 "${container_id}" bash -Eeuo pipefail -c '
     [[ ! -r ${path} ]]
   done
 ' _ \
+  /run/secrets/bootstrap-password \
   /run/secrets/migrator-password \
   /run/secrets/runtime-password \
   /run/secrets/backup-password \
