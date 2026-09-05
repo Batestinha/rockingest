@@ -27,13 +27,10 @@ read_secret() {
 
 require_file "${DATABASE_URL_FILE:?}"
 require_file "${RESTIC_PASSWORD_FILE:?}"
-export AWS_ACCESS_KEY_ID
-AWS_ACCESS_KEY_ID=$(read_secret "${AWS_ACCESS_KEY_ID_FILE:?}")
-export AWS_SECRET_ACCESS_KEY
-AWS_SECRET_ACCESS_KEY=$(read_secret "${AWS_SECRET_ACCESS_KEY_FILE:?}")
 readonly database_url="$(read_secret "$DATABASE_URL_FILE")"
 readonly evidence_root="${EVIDENCE_ROOT:?}"
 readonly scratch_root="${BACKUP_SCRATCH_ROOT:?}"
+readonly repository_root="${RESTIC_REPOSITORY:?}"
 
 [[ $evidence_root == /var/lib/rockingest/evidence && -d $evidence_root && ! -L $evidence_root ]] || {
   printf 'evidence root is not the exact reviewed mount\n' >&2
@@ -41,6 +38,15 @@ readonly scratch_root="${BACKUP_SCRATCH_ROOT:?}"
 }
 [[ $scratch_root == /var/lib/rockingest/backup-scratch && -d $scratch_root && ! -L $scratch_root ]] || {
   printf 'backup scratch root is not the exact reviewed mount\n' >&2
+  exit 64
+}
+[[ $repository_root == /var/lib/rockingest/restic-repository \
+   && -d $repository_root && ! -L $repository_root \
+   && $(stat -c %u -- "$repository_root") == 0 \
+   && $(stat -c %g -- "$repository_root") == 0 \
+   && $(stat -c %a -- "$repository_root") == 700 \
+   && $(/usr/bin/getfacl -cpn -- "$repository_root") == $'user::rwx\ngroup::---\nother::---' ]] || {
+  printf 'Restic repository root is not the exact root-only reviewed mount\n' >&2
   exit 64
 }
 [[ ${RESTIC_RETENTION_DAYS:?} == 30 ]] || {

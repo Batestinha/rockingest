@@ -3,14 +3,15 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
-  provisionStorage, releaseWorkflow] = await Promise.all([
+  provisionStorage, releaseWorkflow, egressPolicy] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../.github/workflows/complete-production-commissioning.yml", import.meta.url), "utf8"),
   readFile(new URL("../../ops/integration/platform-route-gate.rockingest.json", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/provision-storage.sh", import.meta.url), "utf8"),
-  readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8")
+  readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/integration/platform-egress-policy.rockingest.json", import.meta.url), "utf8")
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
@@ -177,13 +178,17 @@ test("pre-provisioned networks and volumes are rejected when ownership or isolat
   assert.match(provisionStorage, /setfacl --remove-all --remove-default/u);
   assert.match(provisionStorage, /expected_evidence_acl=/u);
   assert.match(provisionStorage, /printf -v expected_restore_acl/u);
+  assert.match(provisionStorage, /expected_repository_acl=/u);
   assert.match(provisionStorage, /stat -c %a.*restore_path.*== 710/su);
+  assert.match(provisionStorage, /stat -c %a.*repository_path.*== 700/su);
   assert.match(deploy, /mountpoint -q -- \/srv\/topomare-data/u);
-  assert.match(deploy, /Rockingest evidence or restore-scratch host boundary drifted/u);
+  assert.match(deploy, /Rockingest evidence, restore-scratch, or repository host boundary drifted/u);
   assert.match(deploy, /expected_evidence_acl=/u);
   assert.match(deploy, /printf -v expected_restore_acl/u);
+  assert.match(deploy, /expected_repository_acl=/u);
   assert.match(deploy, /restore_postgres_uid=999/u);
   assert.match(deploy, /stat -c %a.*restore_host_path.*== 710/su);
+  assert.match(deploy, /stat -c %a.*repository_host_path.*== 700/su);
   assert.match(provisionStorage, /topomare\.owner.*rockingest/su);
   assert.match(provisionStorage, /existing named volume is not an owned local Rockingest volume/u);
   assert.match(provisionStorage, /existing network does not match the reviewed Rockingest boundary/u);
@@ -209,10 +214,23 @@ test("host deployment validates local secrets without accepting CI secret values
     /ROCKINGEST_(?:BOOTSTRAP|MIGRATOR|RUNTIME|API|MODEL_PROXY|BACKUP)_PASSWORD/u);
 });
 
-test("host deployment rejects embedded Restic credentials and unrelated repository paths", () => {
-  assert.match(deploy, /Restic repository must be one credential-free HTTPS S3 path/u);
-  assert.match(deploy, /restic_scope_present=false/u);
-  assert.match(deploy, /Restic repository path does not identify the Rockingest scope/u);
+test("host deployment binds Restic to one root-only local repository without cloud credentials", () => {
+  assert.match(deploy, /Restic repository must be the exact reviewed local volume path/u);
+  assert.match(deploy, /\/var\/lib\/rockingest\/restic-repository/u);
+  assert.match(deploy,
+    /ROCKINGEST_BACKUP_REPOSITORY_VOLUME:rockingest-backup-repository-v1/u);
+  assert.match(deploy,
+    /ROCKINGEST_BACKUP_REPOSITORY_VOLUME:\$repository_host_path/u);
+  assert.doesNotMatch(deploy, /AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|BACKUP_EGRESS/u);
+  assert.doesNotMatch(provisionStorage, /rockingest-backup-egress-v1/u);
+});
+
+test("Platform egress policy has only capture, model, and GitHub boundaries", () => {
+  const manifest = JSON.parse(egressPolicy);
+  assert.deepEqual(manifest.networks.map((network) => network.class),
+    ["capture", "model", "github"]);
+  assert.equal(JSON.stringify(manifest).includes("backup-egress"), false);
+  assert.equal(JSON.stringify(manifest).includes("RESTIC_REPOSITORY"), false);
 });
 
 test("commissioning redelivers only the original successful signed artifact", () => {

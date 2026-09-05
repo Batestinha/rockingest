@@ -33,6 +33,17 @@ test("backup restore verifies numeric ACL identities and only Rockingest-owned s
   assert.match(verifier, /FROM extraction_artifacts/u);
 });
 
+test("production backup accepts only the exact root-only local Restic repository", async () => {
+  const backup = await readFile(productionBackupUrl, "utf8");
+
+  assert.match(backup, /repository_root == \/var\/lib\/rockingest\/restic-repository/u);
+  assert.match(backup, /stat -c %u -- "\$repository_root"\) == 0/u);
+  assert.match(backup, /stat -c %g -- "\$repository_root"\) == 0/u);
+  assert.match(backup, /stat -c %a -- "\$repository_root"\) == 700/u);
+  assert.match(backup, /Restic repository root is not the exact root-only reviewed mount/u);
+  assert.doesNotMatch(backup, /AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/u);
+});
+
 test("backup rehearsal preserves production API secret-file fail-closed checks", async () => {
   const rehearsal = await readFile(rehearsalUrl, "utf8");
 

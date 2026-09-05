@@ -60,11 +60,12 @@ Rockingest owns neither provider's database, volume, source tree, secrets, or
 container lifecycle. The shared `topomare-providers-v1` network is retained as
 a coordinated provider boundary, not adopted by Rockingest.
 
-The S3-compatible service owns object durability and access control. Rockingest
-owns only its scoped Restic repository namespace, encryption password, recovery
-receipts, and prune policy. GitHub owns Actions/GHCR infrastructure;
-Rockingest owns its seven package namespaces, workflow policies, signed
-inventories, and retention inputs.
+The host storage owner owns the encrypted `/srv/topomare-data` media and mount
+availability. Rockingest owns only its root-only Restic repository directory,
+encryption password, recovery receipts, and prune policy. The local repository
+shares the evidence HDD fault domain and therefore does not cover host or media
+loss. GitHub owns Actions/GHCR infrastructure; Rockingest owns its seven package
+namespaces, workflow policies, signed inventories, and retention inputs.
 
 ## Fresh production host resources
 
@@ -116,6 +117,9 @@ or arbitrary deployment shell job is allowed.
 - `rockingest-backup-scratch-v1` — bind-backed to encrypted HDD path
   `/srv/topomare-data/apps/rockingest/restore-scratch`, root-controlled with
   only traverse access for the pinned database-image PostgreSQL UID
+- `rockingest-backup-repository-v1` — bind-backed to encrypted HDD path
+  `/srv/topomare-data/apps/rockingest/restic-repository`, root-owned mode `0700`
+  and mounted read-write only by the backup profile
 - `rockingest-automation-git-<40-char-commit>` — deployer-created and labelled
   Git metadata for exactly one verified release
 - `rockingest-automation-work-v1` — generated worktrees and automation state
@@ -133,7 +137,6 @@ manifest are one indivisible recovery set.
 - `rockingest-capture-egress-v1` — Platform-filtered, web capture only
 - `rockingest-model-egress-v1` — Platform-filtered, model proxy only
 - `rockingest-github-egress-v1` — Platform-filtered, auto-patch only
-- `rockingest-backup-egress-v1` — Platform-filtered, backup only
 - `topomare-providers-v1` — pre-existing coordinated Platform/RockDB network,
   joined only by the API
 

@@ -40,18 +40,17 @@ following:
    provider-owned route map. Keep the existing RockDB V1 proposal intake at
    `POST /v1/catalog/proposals`.
 3. Install the reviewed integration manifests from [`ops/integration`](../ops/integration):
-   the commissioning/general route gate, four restricted-egress policies,
+   the commissioning/general route gate, three restricted-egress policies,
    storage readiness, monitoring target, and alert rules.
-4. Retain the exact external `topomare-providers-v1` network. Create the four
+4. Retain the exact external `topomare-providers-v1` network. Create the three
    Rockingest-only egress networks with labels
    `topomare.owner=rockingest`,
    `topomare.network-policy=restricted-egress-v1`, and the matching
-   `topomare.egress-class` (`capture`, `model`, `github`, or `backup`).
+   `topomare.egress-class` (`capture`, `model`, or `github`).
 5. Provide an encrypted `/srv/topomare-data` HDD mount with at least 15% free.
    Docker image layers and PostgreSQL remain on the NVMe-backed Docker root;
-   evidence and restore scratch are placed on the encrypted HDD.
-6. Provide a Rockingest-scoped S3-compatible Restic repository and credentials.
-   It must not share a prune namespace with another application.
+   evidence, restore scratch, and the root-only encrypted Restic repository are
+   placed in separate Rockingest paths on the encrypted HDD.
 
 Record the deployed provider commits as 40 lowercase hexadecimal characters:
 
@@ -150,7 +149,7 @@ Use exactly two host permission classes:
   internal mutation token.
 - Root-controller-only files are owned by `root:root` with mode `0400`: all six
   raw database passwords, the backup database URL, GitHub automation PAT, and
-  the three Restic/S3 files.
+  the Restic repository password.
 
 The root-only parent directory prevents host users in GID 10001 from traversing
 to these files. Containers receive only their explicitly declared secret bind
@@ -205,14 +204,24 @@ secret file; it needs only the target repository permissions required to push
 an automation branch and open/update a pull request. Local merge remains
 disabled.
 
-Set `ROCKINGEST_RESTIC_REPOSITORY` to a credential-free `s3:https://` URL whose
-path contains a segment beginning with `rockingest`. Supply three separate
-`root:root` mode `0400` backup secret files: Restic repository password, S3
-access-key ID, and S3 secret-access key. Keep a tested recovery record,
-including the Restic repository password and any external vault recovery key,
-in root-controlled offline escrow separate from both the host and the S3
-account. Never put an OpenAI key into a host file; the Platform owner enters it
-through the commissioning UI and Rockingest stores only an X25519 envelope.
+Set `ROCKINGEST_RESTIC_REPOSITORY` exactly to
+`/var/lib/rockingest/restic-repository` and
+`ROCKINGEST_BACKUP_REPOSITORY_VOLUME` exactly to
+`rockingest-backup-repository-v1`. The provisioning script binds that volume to
+the root-owned mode `0700` host path
+`/srv/topomare-data/apps/rockingest/restic-repository`; the backup container
+joins only the internal database network. Supply one `root:root` mode `0400`
+Restic repository-password file.
+
+This local encrypted repository protects against application-level corruption
+and supports the required restore rehearsal, but it shares the host and HDD
+fault domain with evidence. It does not protect against loss of that host or
+storage device. Keep the repository password and, when available, an encrypted
+repository copy or storage snapshot in root-controlled offline escrow in a
+separate fault domain. That off-host copy is an explicit resilience follow-up,
+not a production-start prerequisite. Never put an OpenAI key into a host file;
+the Platform owner enters it through the commissioning UI and Rockingest stores
+only an X25519 envelope.
 
 The production validator checks service limits, networks, exact secret
 consumers, image identities, and positive/negative policy fixtures in CI. Its

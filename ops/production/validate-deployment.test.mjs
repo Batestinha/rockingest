@@ -103,17 +103,17 @@ test("provider origins and names are exact runtime facts", () => {
     /platform_provider_origin_invalid/u);
 });
 
-test("Restic repository URLs keep credentials separate and name the Rockingest scope", () => {
+test("Restic repository is the exact container-local backup volume path", () => {
   assert.equal(
-    validateResticRepository("s3:https://s3.example.invalid/topomare/rockingest-production"),
-    "s3:https://s3.example.invalid/topomare/rockingest-production"
+    validateResticRepository("/var/lib/rockingest/restic-repository"),
+    "/var/lib/rockingest/restic-repository"
   );
   for (const candidate of [
-    "s3:http://s3.example.invalid/rockingest-production",
-    "s3:https://access:secret@s3.example.invalid/rockingest-production",
-    "s3:https://s3.example.invalid/other-production",
-    "s3:https://s3.example.invalid/rockingest-production?token=secret",
-    "s3:https://s3.example.invalid/topomare/../rockingest-production",
+    "s3:https://s3.example.invalid/rockingest-production",
+    "/srv/topomare-data/apps/rockingest/restic-repository",
+    "/var/lib/rockingest/restic-repository/",
+    "/var/lib/rockingest/../restic-repository",
+    "restic-repository",
   ]) {
     assert.throws(() => validateResticRepository(candidate), /restic_repository_invalid/u);
   }
@@ -137,6 +137,53 @@ test("Compose keeps databases private and publishes only the gateway", () => {
   providerWorker.services["ingestion-worker"].networks.providers = {};
   assert.throws(() => validateRenderedCompose(providerWorker, environment, { allowExample: true }),
     /service_networks_invalid:ingestion-worker/u);
+});
+
+test("backup has one exact local repository mount and no cloud egress or credentials", () => {
+  const model = renderCompose(environmentPath.pathname);
+  assert.deepEqual(Object.keys(model.services.backup.networks), ["database"]);
+  assert.equal(model.services.backup.environment.RESTIC_REPOSITORY,
+    "/var/lib/rockingest/restic-repository");
+  assert.equal(model.services.backup.environment.AWS_ACCESS_KEY_ID_FILE, undefined);
+  assert.equal(model.services.backup.environment.AWS_SECRET_ACCESS_KEY_FILE, undefined);
+  assert.equal(model.secrets.restic_access_key_id, undefined);
+  assert.equal(model.secrets.restic_secret_access_key, undefined);
+
+  const missingRepositoryVolume = structuredClone(model);
+  delete missingRepositoryVolume.volumes.backup_repository;
+  assert.throws(() => validateRenderedCompose(missingRepositoryVolume, environment,
+    { allowExample: true }), /durable_volumes_not_external/u);
+
+  const wrongRepositoryMount = structuredClone(model);
+  const repositoryMount = wrongRepositoryMount.services.backup.volumes.find(
+    (mount) => mount.source === "backup_repository"
+  );
+  repositoryMount.target = "/var/lib/rockingest/other-repository";
+  assert.throws(() => validateRenderedCompose(wrongRepositoryMount, environment,
+    { allowExample: true }), /backup_mounts_invalid/u);
+
+  const backupEgress = structuredClone(model);
+  backupEgress.services.backup.networks["backup-egress"] = null;
+  assert.throws(() => validateRenderedCompose(backupEgress, environment,
+    { allowExample: true }), /service_networks_invalid:backup/u);
+
+  const declaredBackupEgress = structuredClone(model);
+  declaredBackupEgress.networks["backup-egress"] = {
+    name: "rockingest-backup-egress-v1", external: true
+  };
+  assert.throws(() => validateRenderedCompose(declaredBackupEgress, environment,
+    { allowExample: true }), /external_network_boundary_invalid/u);
+
+  const cloudCredentialEnvironment = structuredClone(model);
+  cloudCredentialEnvironment.services.backup.environment.AWS_ACCESS_KEY_ID_FILE =
+    "/run/secrets/restic-access-key-id";
+  assert.throws(() => validateRenderedCompose(cloudCredentialEnvironment, environment,
+    { allowExample: true }), /backup_cloud_credentials_forbidden/u);
+
+  const cloudCredentialSecret = structuredClone(model);
+  cloudCredentialSecret.secrets.restic_access_key_id = { file: "/tmp/forbidden" };
+  assert.throws(() => validateRenderedCompose(cloudCredentialSecret, environment,
+    { allowExample: true }), /secret_declaration_set_invalid/u);
 });
 
 test("the sole production Compose input contains isolated automation profiles", () => {

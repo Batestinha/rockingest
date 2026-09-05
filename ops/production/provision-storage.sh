@@ -4,8 +4,10 @@ set -euo pipefail
 readonly data_mount=/srv/topomare-data
 readonly evidence_path=/srv/topomare-data/apps/rockingest/evidence
 readonly restore_path=/srv/topomare-data/apps/rockingest/restore-scratch
+readonly repository_path=/srv/topomare-data/apps/rockingest/restic-repository
 readonly evidence_volume=rockingest-immutable-evidence-v1
 readonly restore_volume=rockingest-backup-scratch-v1
+readonly repository_volume=rockingest-backup-repository-v1
 readonly restore_postgres_uid=999
 
 [[ $(id -u) == 0 ]] || { printf 'run as root\n' >&2; exit 77; }
@@ -18,11 +20,14 @@ available_percent=$(df -P -- "$data_mount" | awk 'NR==2 {gsub(/%/, "", $5); prin
 
 install -d -o 10001 -g 10001 -m 0750 -- "$evidence_path"
 install -d -o 0 -g 0 -m 0700 -- "$restore_path"
-# Repair, rather than merely augment, the two reviewed ACLs so a stale named
+install -d -o 0 -g 0 -m 0700 -- "$repository_path"
+# Repair, rather than merely augment, the three reviewed ACLs so a stale named
 # principal or inherited default cannot survive reprovisioning.
-/usr/bin/setfacl --remove-all --remove-default -- "$evidence_path" "$restore_path"
+/usr/bin/setfacl --remove-all --remove-default -- \
+  "$evidence_path" "$restore_path" "$repository_path"
 chmod 0750 -- "$evidence_path"
 chmod 0700 -- "$restore_path"
+chmod 0700 -- "$repository_path"
 # Review controllers retain UID 0 only long enough to stage immutable evidence
 # into a disposable child workspace, but intentionally have no DAC-bypass
 # capability. A named ACL grants that controller identity read/traverse access
@@ -35,12 +40,15 @@ chmod 0700 -- "$restore_path"
 /usr/bin/setfacl --modify "user:${restore_postgres_uid}:--x" -- "$restore_path"
 evidence_acl=$(/usr/bin/getfacl -cpn -- "$evidence_path")
 restore_acl=$(/usr/bin/getfacl -cpn -- "$restore_path")
+repository_acl=$(/usr/bin/getfacl -cpn -- "$repository_path")
 expected_evidence_acl=$'user::rwx\nuser:0:r-x\ngroup::r-x\nmask::r-x\nother::---\ndefault:user::rwx\ndefault:user:0:r-x\ndefault:group::r-x\ndefault:mask::r-x\ndefault:other::---'
 printf -v expected_restore_acl \
   'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---' \
   "$restore_postgres_uid"
+expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
 [[ $evidence_acl == "$expected_evidence_acl" \
-   && $restore_acl == "$expected_restore_acl" ]] || {
+   && $restore_acl == "$expected_restore_acl" \
+   && $repository_acl == "$expected_repository_acl" ]] || {
   printf 'Rockingest HDD directory ACL drifted\n' >&2
   exit 65
 }
@@ -49,7 +57,10 @@ printf -v expected_restore_acl \
    && $(stat -c %a -- "$evidence_path") == 750 \
    && $(stat -c %u -- "$restore_path") == 0 \
    && $(stat -c %g -- "$restore_path") == 0 \
-   && $(stat -c %a -- "$restore_path") == 710 ]] || {
+   && $(stat -c %a -- "$restore_path") == 710 \
+   && $(stat -c %u -- "$repository_path") == 0 \
+   && $(stat -c %g -- "$repository_path") == 0 \
+   && $(stat -c %a -- "$repository_path") == 700 ]] || {
   printf 'Rockingest HDD directory ownership or mode drifted\n' >&2
   exit 65
 }
@@ -130,6 +141,7 @@ require_restricted_egress_network() {
 
 ensure_bind_volume "$evidence_volume" "$evidence_path"
 ensure_bind_volume "$restore_volume" "$restore_path"
+ensure_bind_volume "$repository_volume" "$repository_path"
 for volume in rockingest-database-volume-v1 rockingest-automation-work-v1; do
   ensure_volume "$volume"
 done
@@ -140,7 +152,6 @@ ensure_network rockingest-edge-v1 false
 require_restricted_egress_network rockingest-capture-egress-v1 capture
 require_restricted_egress_network rockingest-model-egress-v1 model
 require_restricted_egress_network rockingest-github-egress-v1 github
-require_restricted_egress_network rockingest-backup-egress-v1 backup
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {
   printf 'reviewed provider network is absent\n' >&2
   exit 69

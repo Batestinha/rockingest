@@ -79,9 +79,10 @@ has been commissioned.
   runtime, API credential/proposal authority, model cost/credential authority,
   and backup/restore authority. Reconciliation verifies positive and negative
   ACL invariants.
-- Fresh evidence and restore scratch are bind-backed to the encrypted HDD;
-  PostgreSQL/images remain on NVMe. Platform-owned manifests describe mount,
-  route, monitoring, and four restricted-egress policies.
+- Fresh evidence, restore scratch, and the root-only Restic repository are
+  bind-backed to the encrypted HDD; PostgreSQL/images remain on NVMe.
+  Platform-owned manifests describe mount, route, monitoring, and three
+  restricted-egress policies.
 - Container-only backup captures a repeatable-read database snapshot and exact
   referenced-evidence hash manifest into a scoped encrypted Restic repository.
   Daily 02:15 Lisbon backup, exact 30-day retention, monthly isolated restore,
@@ -118,8 +119,8 @@ The following cannot be completed solely inside this repository:
    gate, restricted egress, monitoring, and storage-readiness integration.
 2. RockDB/Platform deployed commits are locked as release inputs and the
    provider verifier passes without modifying either checkout.
-3. Operator provisions fresh host volumes/secrets, S3 repository, reviewed
-   Cosign/SSH boundary, and offline recovery escrow.
+3. Operator provisions fresh host volumes/secrets, the root-only local Restic
+   repository, reviewed Cosign/SSH boundary, and offline recovery escrow.
 4. Isolated CI exercises database, container-network, backup/restore, key/PAT
    absence, budget races, low/medium/high automation, rollback, and cleanup
    drills.

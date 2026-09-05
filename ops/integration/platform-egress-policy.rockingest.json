@@ -20,12 +20,6 @@
       "class": "github",
       "exclusiveServices": ["auto-patch"],
       "allowedTcpDestinations": ["github.com:22", "github.com:443", "api.github.com:443"]
-    },
-    {
-      "name": "rockingest-backup-egress-v1",
-      "class": "backup",
-      "exclusiveServices": ["backup"],
-      "destinationFrom": "ROCKINGEST_RESTIC_REPOSITORY"
     }
   ],
   "requiredLabels": {

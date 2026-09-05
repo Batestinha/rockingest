@@ -320,34 +320,8 @@ mapfile -t restic_repository_lines < <(
   exit 65
 }
 restic_repository=${restic_repository_lines[0]#*=}
-[[ $restic_repository =~ ^s3:https://[A-Za-z0-9][A-Za-z0-9.-]*(:[1-9][0-9]{0,4})?/[A-Za-z0-9._/-]+$ \
-   && $restic_repository != */ ]] || {
-  printf 'Restic repository must be one credential-free HTTPS S3 path\n' >&2
-  exit 65
-}
-restic_authority_and_path=${restic_repository#s3:https://}
-restic_authority=${restic_authority_and_path%%/*}
-restic_path=${restic_authority_and_path#*/}
-if [[ $restic_authority == *:* ]]; then
-  restic_port=${restic_authority##*:}
-  [[ $restic_port -le 65535 ]] || {
-    printf 'Restic repository port is invalid\n' >&2
-    exit 65
-  }
-fi
-[[ $restic_path != *//* && /$restic_path/ != */../* && /$restic_path/ != */./* ]] || {
-  printf 'Restic repository path is not normalized\n' >&2
-  exit 65
-}
-restic_scope_present=false
-IFS=/ read -r -a restic_path_segments <<<"$restic_path"
-for restic_path_segment in "${restic_path_segments[@]}"; do
-  if [[ $restic_path_segment =~ ^rockingest([._-]|$) ]]; then
-    restic_scope_present=true
-  fi
-done
-[[ $restic_scope_present == true ]] || {
-  printf 'Restic repository path does not identify the Rockingest scope\n' >&2
+[[ $restic_repository == /var/lib/rockingest/restic-repository ]] || {
+  printf 'Restic repository must be the exact reviewed local volume path\n' >&2
   exit 65
 }
 
@@ -370,8 +344,6 @@ secret_path_keys=(
   ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE
   ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE
   ROCKINGEST_RESTIC_PASSWORD_FILE
-  ROCKINGEST_RESTIC_ACCESS_KEY_ID_FILE
-  ROCKINGEST_RESTIC_SECRET_ACCESS_KEY_FILE
 )
 declare -A service_readable_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
@@ -507,6 +479,7 @@ fi
 
 evidence_host_path=/srv/topomare-data/apps/rockingest/evidence
 restore_host_path=/srv/topomare-data/apps/rockingest/restore-scratch
+repository_host_path=/srv/topomare-data/apps/rockingest/restic-repository
 restore_postgres_uid=999
 /usr/bin/mountpoint -q -- /srv/topomare-data || {
   printf 'encrypted Rockingest data mount is unavailable\n' >&2
@@ -514,10 +487,12 @@ restore_postgres_uid=999
 }
 evidence_acl=$(/usr/bin/getfacl -cpn -- "$evidence_host_path")
 restore_acl=$(/usr/bin/getfacl -cpn -- "$restore_host_path")
+repository_acl=$(/usr/bin/getfacl -cpn -- "$repository_host_path")
 expected_evidence_acl=$'user::rwx\nuser:0:r-x\ngroup::r-x\nmask::r-x\nother::---\ndefault:user::rwx\ndefault:user:0:r-x\ndefault:group::r-x\ndefault:mask::r-x\ndefault:other::---'
 printf -v expected_restore_acl \
   'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---' \
   "$restore_postgres_uid"
+expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
 [[ -d $evidence_host_path && ! -L $evidence_host_path \
    && $(stat -c %u -- "$evidence_host_path") == 10001 \
    && $(stat -c %g -- "$evidence_host_path") == 10001 \
@@ -525,10 +500,15 @@ printf -v expected_restore_acl \
    && -d $restore_host_path && ! -L $restore_host_path \
    && $(stat -c %u -- "$restore_host_path") == 0 \
    && $(stat -c %g -- "$restore_host_path") == 0 \
-   && $(stat -c %a -- "$restore_host_path") == 710 ]] \
+   && $(stat -c %a -- "$restore_host_path") == 710 \
+   && -d $repository_host_path && ! -L $repository_host_path \
+   && $(stat -c %u -- "$repository_host_path") == 0 \
+   && $(stat -c %g -- "$repository_host_path") == 0 \
+   && $(stat -c %a -- "$repository_host_path") == 700 ]] \
    && [[ $evidence_acl == "$expected_evidence_acl" \
-      && $restore_acl == "$expected_restore_acl" ]] || {
-  printf 'Rockingest evidence or restore-scratch host boundary drifted\n' >&2
+      && $restore_acl == "$expected_restore_acl" \
+      && $repository_acl == "$expected_repository_acl" ]] || {
+  printf 'Rockingest evidence, restore-scratch, or repository host boundary drifted\n' >&2
   exit 65
 }
 
@@ -537,6 +517,7 @@ for resource_spec in \
   ROCKINGEST_EVIDENCE_VOLUME:rockingest-immutable-evidence-v1 \
   ROCKINGEST_AUTOMATION_WORK_VOLUME:rockingest-automation-work-v1 \
   ROCKINGEST_BACKUP_SCRATCH_VOLUME:rockingest-backup-scratch-v1 \
+  ROCKINGEST_BACKUP_REPOSITORY_VOLUME:rockingest-backup-repository-v1 \
   ROCKINGEST_APP_NETWORK:rockingest-app-v1 \
   ROCKINGEST_DATABASE_NETWORK:rockingest-database-network-v1 \
   ROCKINGEST_PROVIDER_NETWORK:topomare-providers-v1 \
@@ -544,8 +525,7 @@ for resource_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:rockingest-capture-egress-v1 \
   ROCKINGEST_MODEL_EGRESS_NETWORK:rockingest-model-egress-v1 \
   ROCKINGEST_MODEL_CLIENT_NETWORK:rockingest-model-client-v1 \
-  ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1 \
-  ROCKINGEST_BACKUP_EGRESS_NETWORK:rockingest-backup-egress-v1; do
+  ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1; do
   resource_key=${resource_spec%%:*}
   expected_resource=${resource_spec#*:}
   [[ $(environment_value "$resource_key") == "$expected_resource" ]] || {
@@ -565,7 +545,8 @@ for volume_key in ROCKINGEST_DATABASE_VOLUME ROCKINGEST_AUTOMATION_WORK_VOLUME; 
 done
 for bind_volume_spec in \
   ROCKINGEST_EVIDENCE_VOLUME:$evidence_host_path \
-  ROCKINGEST_BACKUP_SCRATCH_VOLUME:$restore_host_path; do
+  ROCKINGEST_BACKUP_SCRATCH_VOLUME:$restore_host_path \
+  ROCKINGEST_BACKUP_REPOSITORY_VOLUME:$repository_host_path; do
   volume_key=${bind_volume_spec%%:*}
   expected_device=${bind_volume_spec#*:}
   volume_name=$(environment_value "$volume_key")
@@ -603,8 +584,7 @@ done
 for network_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:capture \
   ROCKINGEST_MODEL_EGRESS_NETWORK:model \
-  ROCKINGEST_GITHUB_EGRESS_NETWORK:github \
-  ROCKINGEST_BACKUP_EGRESS_NETWORK:backup; do
+  ROCKINGEST_GITHUB_EGRESS_NETWORK:github; do
   network_key=${network_spec%%:*}
   policy_class=${network_spec##*:}
   network_name=$(environment_value "$network_key")

@@ -444,8 +444,6 @@ services:
       BACKUP_SCRATCH_ROOT: /var/lib/rockingest/backup-scratch
       RESTIC_REPOSITORY: "${ROCKINGEST_RESTIC_REPOSITORY:?set Rockingest-scoped Restic repository}"
       RESTIC_PASSWORD_FILE: /run/secrets/restic-repository-password
-      AWS_ACCESS_KEY_ID_FILE: /run/secrets/restic-access-key-id
-      AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/restic-secret-access-key
       XDG_CACHE_HOME: /tmp/restic-cache
       RESTIC_RETENTION_DAYS: "30"
     secrets:
@@ -453,10 +451,6 @@ services:
         target: backup-database-url
       - source: restic_repository_password
         target: restic-repository-password
-      - source: restic_access_key_id
-        target: restic-access-key-id
-      - source: restic_secret_access_key
-        target: restic-secret-access-key
     volumes:
       - type: volume
         source: immutable_evidence
@@ -465,7 +459,10 @@ services:
       - type: volume
         source: backup_scratch
         target: /var/lib/rockingest/backup-scratch
-    networks: [database, backup-egress]
+      - type: volume
+        source: backup_repository
+        target: /var/lib/rockingest/restic-repository
+    networks: [database]
     depends_on:
       database: { condition: service_healthy }
     tmpfs: [/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700]
@@ -510,10 +507,6 @@ secrets:
     file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
   restic_repository_password:
     file: "${ROCKINGEST_RESTIC_PASSWORD_FILE:?set Restic repository password file}"
-  restic_access_key_id:
-    file: "${ROCKINGEST_RESTIC_ACCESS_KEY_ID_FILE:?set Restic access key ID file}"
-  restic_secret_access_key:
-    file: "${ROCKINGEST_RESTIC_SECRET_ACCESS_KEY_FILE:?set Restic secret access key file}"
 
 configs:
   model_price_catalog:
@@ -534,6 +527,9 @@ volumes:
     external: true
   backup_scratch:
     name: "${ROCKINGEST_BACKUP_SCRATCH_VOLUME:?set exact restore scratch volume}"
+    external: true
+  backup_repository:
+    name: "${ROCKINGEST_BACKUP_REPOSITORY_VOLUME:?set exact encrypted backup repository volume}"
     external: true
 
 networks:
@@ -560,7 +556,4 @@ networks:
     external: true
   github-egress:
     name: "${ROCKINGEST_GITHUB_EGRESS_NETWORK:?set restricted GitHub egress network}"
-    external: true
-  backup-egress:
-    name: "${ROCKINGEST_BACKUP_EGRESS_NETWORK:?set restricted backup egress network}"
     external: true

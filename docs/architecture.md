@@ -166,12 +166,13 @@ Networks are capability boundaries:
 - internal `model-client`: API/proxy and model clients;
 - external `topomare-providers-v1`: API to Platform/RockDB only;
 - edge: gateway loopback publication only;
-- separately Platform-filtered capture, model, GitHub, and backup egress
+- separately Platform-filtered capture, model, and GitHub egress
   networks, each joined only by its designated service class.
 
 The parser has no live-source egress; capture has no provider access; workers
-cannot bypass the model proxy; only backup reaches the Restic endpoint. No
-RockDB or Platform database, source tree, secret, or storage volume is mounted.
+cannot bypass the model proxy; backup joins only the internal database network
+and writes an encrypted local Restic volume. No RockDB or Platform database,
+source tree, secret, or storage volume is mounted.
 
 Ingestion, capture, every Codex controller, backup, and restore rehearsal share
 one PostgreSQL advisory lease. A heavy job starts only with one-minute load

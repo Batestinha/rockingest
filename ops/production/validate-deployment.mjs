@@ -49,8 +49,6 @@ const secretPathKeys = [
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
   "ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE",
   "ROCKINGEST_RESTIC_PASSWORD_FILE",
-  "ROCKINGEST_RESTIC_ACCESS_KEY_ID_FILE",
-  "ROCKINGEST_RESTIC_SECRET_ACCESS_KEY_FILE",
 ];
 const serviceReadableSecretPathKeys = new Set([
   "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
@@ -69,13 +67,14 @@ const resourceKeys = [
   "ROCKINGEST_APP_NETWORK", "ROCKINGEST_DATABASE_NETWORK", "ROCKINGEST_PROVIDER_NETWORK",
   "ROCKINGEST_EDGE_NETWORK", "ROCKINGEST_CAPTURE_EGRESS_NETWORK", "ROCKINGEST_MODEL_EGRESS_NETWORK",
   "ROCKINGEST_MODEL_CLIENT_NETWORK", "ROCKINGEST_GITHUB_EGRESS_NETWORK",
-  "ROCKINGEST_BACKUP_EGRESS_NETWORK", "ROCKINGEST_BACKUP_SCRATCH_VOLUME",
+  "ROCKINGEST_BACKUP_SCRATCH_VOLUME", "ROCKINGEST_BACKUP_REPOSITORY_VOLUME",
 ];
 const exactResourceValues = new Map([
   ["ROCKINGEST_DATABASE_VOLUME", "rockingest-database-volume-v1"],
   ["ROCKINGEST_EVIDENCE_VOLUME", "rockingest-immutable-evidence-v1"],
   ["ROCKINGEST_AUTOMATION_WORK_VOLUME", "rockingest-automation-work-v1"],
   ["ROCKINGEST_BACKUP_SCRATCH_VOLUME", "rockingest-backup-scratch-v1"],
+  ["ROCKINGEST_BACKUP_REPOSITORY_VOLUME", "rockingest-backup-repository-v1"],
   ["ROCKINGEST_APP_NETWORK", "rockingest-app-v1"],
   ["ROCKINGEST_DATABASE_NETWORK", "rockingest-database-network-v1"],
   ["ROCKINGEST_PROVIDER_NETWORK", "topomare-providers-v1"],
@@ -84,9 +83,9 @@ const exactResourceValues = new Map([
   ["ROCKINGEST_MODEL_EGRESS_NETWORK", "rockingest-model-egress-v1"],
   ["ROCKINGEST_MODEL_CLIENT_NETWORK", "rockingest-model-client-v1"],
   ["ROCKINGEST_GITHUB_EGRESS_NETWORK", "rockingest-github-egress-v1"],
-  ["ROCKINGEST_BACKUP_EGRESS_NETWORK", "rockingest-backup-egress-v1"],
 ]);
 const exactCatalogSha256 = "6110819b543d59386689753b01158c1a53e8e61383427bdc74fc8140277eddaa";
+const exactResticRepository = "/var/lib/rockingest/restic-repository";
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
   ["ROCKINGEST_RUNTIME_PASSWORD_FILE", "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", "climbing_runtime"],
@@ -130,21 +129,7 @@ export function validateImageReference(value, key, allowExample = false) {
 }
 
 export function validateResticRepository(value) {
-  invariant(typeof value === "string" && value.startsWith("s3:https://"),
-    "restic_repository_invalid");
-  const rawUrl = value.slice(3);
-  invariant(/^https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(?::[1-9][0-9]{0,4})?\/[A-Za-z0-9._/-]+$/u
-    .test(rawUrl), "restic_repository_invalid");
-  let url;
-  try { url = new URL(rawUrl); } catch { throw new Error("restic_repository_invalid"); }
-  const segments = url.pathname.split("/").filter(Boolean);
-  invariant(url.protocol === "https:" && !url.username && !url.password
-    && !url.search && !url.hash && !url.pathname.endsWith("/")
-    && !url.pathname.includes("//")
-    && !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(rawUrl.slice("https://".length))
-    && !segments.includes(".") && !segments.includes("..")
-    && segments.some((segment) => /^rockingest(?:[._-]|$)/u.test(segment)),
-  "restic_repository_invalid");
+  invariant(value === exactResticRepository, "restic_repository_invalid");
   return value;
 }
 
@@ -305,22 +290,42 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["auto-patch", ["database", "github-egress", "model-client"]],
     ["codex-runtime-review", ["database", "model-client"]],
     ["codex-candidate-review", ["database", "model-client"]],
-    ["backup", ["backup-egress", "database"]],
+    ["backup", ["database"]],
   ]);
   for (const [serviceName, expected] of expectedNetworks) {
     invariant(JSON.stringify(serviceNetworks(model.services[serviceName]).sort()) ===
       JSON.stringify([...expected].sort()), `service_networks_invalid:${serviceName}`);
   }
-  invariant([
+  const expectedNetworkDeclarations = [
     "app", "database", "providers", "edge", "capture-egress", "model-egress",
-    "model-client", "github-egress", "backup-egress"
-  ].every((name) => model.networks?.[name]?.external === true),
+    "model-client", "github-egress"
+  ];
+  invariant(JSON.stringify(Object.keys(model.networks ?? {}).sort()) ===
+    JSON.stringify([...expectedNetworkDeclarations].sort()) &&
+    expectedNetworkDeclarations.every((name) => model.networks[name].external === true),
   "external_network_boundary_invalid");
-  invariant(model.volumes?.database_data?.external === true &&
-    model.volumes?.immutable_evidence?.external === true &&
-    model.volumes?.automation_git?.external === true &&
-    model.volumes?.automation_work?.external === true &&
-    model.volumes?.backup_scratch?.external === true, "durable_volumes_not_external");
+  const expectedVolumeDeclarations = [
+    "database_data", "immutable_evidence", "automation_git", "automation_work",
+    "backup_scratch", "backup_repository",
+  ];
+  invariant(JSON.stringify(Object.keys(model.volumes ?? {}).sort()) ===
+    JSON.stringify([...expectedVolumeDeclarations].sort()) &&
+    expectedVolumeDeclarations.every((name) => model.volumes[name].external === true),
+  "durable_volumes_not_external");
+
+  const backupMounts = (model.services.backup.volumes ?? []).map((mount) => ({
+    type: mount.type,
+    source: mount.source,
+    target: mount.target,
+    readOnly: mount.read_only === true,
+  })).sort((left, right) => left.target.localeCompare(right.target));
+  const expectedBackupMounts = [
+    { type: "volume", source: "backup_scratch", target: "/var/lib/rockingest/backup-scratch", readOnly: false },
+    { type: "volume", source: "immutable_evidence", target: "/var/lib/rockingest/evidence", readOnly: true },
+    { type: "volume", source: "backup_repository", target: exactResticRepository, readOnly: false },
+  ];
+  invariant(JSON.stringify(backupMounts) === JSON.stringify(expectedBackupMounts),
+    "backup_mounts_invalid");
 
   const secretConsumers = new Map();
   for (const [serviceName, service] of Object.entries(model.services)) {
@@ -350,9 +355,9 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["github_automation_pat", ["auto-patch"]],
     ["backup_database_url", ["backup"]],
     ["restic_repository_password", ["backup"]],
-    ["restic_access_key_id", ["backup"]],
-    ["restic_secret_access_key", ["backup"]],
   ]);
+  invariant(JSON.stringify(Object.keys(model.secrets ?? {}).sort()) ===
+    JSON.stringify([...exactSecretConsumers.keys()].sort()), "secret_declaration_set_invalid");
   invariant(JSON.stringify([...secretConsumers.keys()].sort()) ===
     JSON.stringify([...exactSecretConsumers.keys()].sort()), "secret_declaration_set_invalid");
   for (const [secret, consumers] of exactSecretConsumers) {
@@ -381,8 +386,14 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   "api_control_plane_files_invalid");
   invariant(model.services["model-budget-proxy"].environment?.OPENAI_API_ORIGIN ===
     "https://api.openai.com", "model_upstream_origin_invalid");
-  invariant(model.services.backup.environment?.XDG_CACHE_HOME === "/tmp/restic-cache",
+  const backupEnvironment = model.services.backup.environment ?? {};
+  invariant(backupEnvironment.XDG_CACHE_HOME === "/tmp/restic-cache",
     "backup_cache_not_ephemeral");
+  invariant(backupEnvironment.RESTIC_REPOSITORY === exactResticRepository,
+    "backup_repository_environment_invalid");
+  invariant(backupEnvironment.AWS_ACCESS_KEY_ID_FILE === undefined &&
+    backupEnvironment.AWS_SECRET_ACCESS_KEY_FILE === undefined,
+  "backup_cloud_credentials_forbidden");
   for (const [serviceName, expectedModel, modelKey] of [
     ["auto-patch", "gpt-5.6-sol", "AUTO_PATCH_MODEL"],
     ["codex-runtime-review", "gpt-5.6-luna", "CODEX_REVIEW_MODEL"],
