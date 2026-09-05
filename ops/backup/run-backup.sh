@@ -356,6 +356,7 @@ run_restore_rehearsal() {
   }
   work_dir="$scratch_root/run-$run_id"
   restore_root="$work_dir/restore"
+  install -d -m 0700 -- "$work_dir"
   install -d -m 0700 -- "$restore_root"
   restic restore "$restic_snapshot" --target "$restore_root"
   mapfile -t dump_matches < <(find "$restore_root$scratch_root" -type f -name database.dump -print)

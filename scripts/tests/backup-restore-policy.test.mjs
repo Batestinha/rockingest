@@ -81,10 +81,14 @@ test("isolated restore postgres can traverse only its pinned scratch parents", a
   assert.match(provisionStorage, /user:\$\{restore_postgres_uid\}:--x/u);
   assert.match(provisionStorage, /stat -c %a.*restore_path.*== 710/su);
   const workAcl = backup.indexOf('setfacl --modify "user:${restore_postgres_uid}:--x" -- "$work_dir"');
+  const workDirectory = backup.indexOf('install -d -m 0700 -- "$work_dir"');
+  const restoreDirectory = backup.indexOf('install -d -m 0700 -- "$restore_root"', workDirectory);
+  const resticRestore = backup.indexOf('restic restore "$restic_snapshot"', restoreDirectory);
   const childDirectories = backup.indexOf(
     'install -d -o postgres -g postgres -m 0700 -- "$pgdata" "$socket_dir"'
   );
   const initDb = backup.indexOf('runuser -u postgres -- initdb');
+  assert.ok(workDirectory > 0 && workDirectory < restoreDirectory && restoreDirectory < resticRestore);
   assert.ok(workAcl > 0 && workAcl < childDirectories && childDirectories < initDb);
   assert.match(backup, /restore run parent does not have the exact traverse-only postgres ACL/u);
 });
