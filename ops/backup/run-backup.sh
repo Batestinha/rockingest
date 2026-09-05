@@ -79,6 +79,8 @@ host_pressure_ready() {
 }
 
 snapshot_keeper_pid=
+snapshot_keeper_input_fd=
+snapshot_keeper_output_fd=
 restore_postgres_pid=
 restore_postgres_data_dir=
 active_epoch_id=
@@ -112,9 +114,21 @@ cleanup() {
   local restore_stopped=true
   stop_restore_postgres || restore_stopped=false
   if [[ -n ${snapshot_keeper_pid:-} ]]; then
-    kill "$snapshot_keeper_pid" 2>/dev/null || true
+    if [[ -n ${snapshot_keeper_input_fd:-} ]]; then
+      printf '%s\n' \
+        'ROLLBACK;' \
+        "SELECT pg_advisory_unlock(${heavy_lease_id});" \
+        '\q' >&"$snapshot_keeper_input_fd" 2>/dev/null || true
+      exec {snapshot_keeper_input_fd}>&- 2>/dev/null || true
+    fi
     wait "$snapshot_keeper_pid" 2>/dev/null || true
   fi
+  if [[ -n ${snapshot_keeper_output_fd:-} ]]; then
+    exec {snapshot_keeper_output_fd}<&- 2>/dev/null || true
+  fi
+  snapshot_keeper_pid=
+  snapshot_keeper_input_fd=
+  snapshot_keeper_output_fd=
   if [[ -n ${active_epoch_id:-} ]]; then
     psql "$database_url" -Xq -v ON_ERROR_STOP=1 -v id="$active_epoch_id" <<'SQL' || true
 UPDATE backup_recovery_sets
@@ -157,21 +171,22 @@ finish_attempt() {
 
 start_snapshot_keeper() {
   coproc SNAPSHOT_KEEPER {
-    # Bind the coprocess PID directly to psql so cleanup cannot kill only an
-    # intermediate shell while leaving the session-level advisory lock alive.
-    exec psql "$database_url" -XAtq -v ON_ERROR_STOP=1 <<SQL
-SELECT pg_try_advisory_lock(${heavy_lease_id});
-BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
-SELECT pg_export_snapshot();
-SELECT pg_sleep(86400);
-ROLLBACK;
-SQL
+    exec psql "$database_url" -XAtq -v ON_ERROR_STOP=1
   }
   snapshot_keeper_pid=$SNAPSHOT_KEEPER_PID
+  snapshot_keeper_input_fd=${SNAPSHOT_KEEPER[1]}
+  snapshot_keeper_output_fd=${SNAPSHOT_KEEPER[0]}
+  # Keep psql idle on its stdin after exporting the snapshot. Cleanup can then
+  # explicitly roll back and unlock the same session; there is no long-running
+  # server query that can outlive a disconnected client.
+  printf '%s\n' \
+    "SELECT pg_try_advisory_lock(${heavy_lease_id});" \
+    'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+    'SELECT pg_export_snapshot();' >&"$snapshot_keeper_input_fd"
   local acquired
-  IFS= read -r acquired <&"${SNAPSHOT_KEEPER[0]}"
+  IFS= read -r acquired <&"$snapshot_keeper_output_fd"
   [[ $acquired == t ]] || return 75
-  IFS= read -r exported_snapshot <&"${SNAPSHOT_KEEPER[0]}"
+  IFS= read -r exported_snapshot <&"$snapshot_keeper_output_fd"
   [[ $exported_snapshot =~ ^[0-9A-F:-]+$ ]] || return 1
 }
 

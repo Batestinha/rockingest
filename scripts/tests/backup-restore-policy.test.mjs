@@ -198,6 +198,22 @@ test("a replacement backup reconciles a crash-abandoned capture only under the e
   assert.ok(newCapture > recovery);
 });
 
+test("snapshot keeper explicitly releases its session lease without a server-side sleep", async () => {
+  const backup = await readFile(productionBackupUrl, "utf8");
+  const cleanupStart = backup.indexOf("cleanup() {");
+  const rollback = backup.indexOf("'ROLLBACK;'", cleanupStart);
+  const unlock = backup.indexOf('"SELECT pg_advisory_unlock(${heavy_lease_id});"', rollback);
+  const quit = backup.indexOf("'\\q'", unlock);
+  const wait = backup.indexOf('wait "$snapshot_keeper_pid"', quit);
+
+  assert.match(backup, /snapshot_keeper_input_fd=\$\{SNAPSHOT_KEEPER\[1\]\}/u);
+  assert.match(backup, /snapshot_keeper_output_fd=\$\{SNAPSHOT_KEEPER\[0\]\}/u);
+  assert.match(backup, /exec psql "\$database_url" -XAtq -v ON_ERROR_STOP=1/u);
+  assert.doesNotMatch(backup, /pg_sleep\(86400\)/u);
+  assert.ok(cleanupStart >= 0 && rollback > cleanupStart);
+  assert.ok(unlock > rollback && quit > unlock && wait > quit);
+});
+
 test("evidence deletion holds the session gate through file removal and excludes tombstones", async () => {
   const [backup, documentRoutes] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
