@@ -95,6 +95,7 @@ test("public Caddy runtimes rebuild the pinned release with patched Go inputs", 
     assert.match(dockerfile,
       /COPY --from=caddy-builder[\s\S]+\/usr\/local\/bin\/caddy \/usr\/bin\/caddy/u);
     assert.match(dockerfile, /apk upgrade --no-cache/u);
+    assert.match(dockerfile, /test -z "\$\(getcap \/usr\/bin\/caddy\)"/u);
   }
 });
 

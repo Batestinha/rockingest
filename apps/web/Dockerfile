@@ -64,7 +64,7 @@ COPY --from=caddy-builder --chown=0:0 --chmod=0755 /usr/local/bin/caddy /usr/bin
 RUN set -eux; \
   apk upgrade --no-cache; \
   test "$(/usr/bin/caddy version)" = "v2.11.4"; \
-  setcap -r /usr/bin/caddy
+  test -z "$(getcap /usr/bin/caddy)"
 
 USER 10001:10001
 EXPOSE 8080
