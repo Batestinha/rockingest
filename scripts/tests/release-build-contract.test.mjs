@@ -52,6 +52,23 @@ test("database image pins supported PostGIS and patched Restic build inputs", as
   assert.doesNotMatch(dockerfile, /restic_\$\{?RESTIC_VERSION/u);
 });
 
+test("API runtime does not retain unused Node package managers", async () => {
+  const dockerfile = await readFile(
+    new URL("../../apps/api/Dockerfile", import.meta.url),
+    "utf8"
+  );
+  const runtimeStage = dockerfile.slice(dockerfile.indexOf(" AS runtime"));
+
+  assert.match(runtimeStage, /npm ci --omit=dev/u);
+  assert.match(runtimeStage, /rm -rf[\s\S]+\/usr\/local\/lib\/node_modules\/npm/u);
+  assert.match(runtimeStage, /\/usr\/local\/lib\/node_modules\/corepack/u);
+  assert.match(runtimeStage, /\/opt\/yarn-v1\.22\.22/u);
+  for (const executable of ["corepack", "npm", "npx", "pnpm", "pnpx", "yarn", "yarnpkg"]) {
+    assert.match(runtimeStage, new RegExp(`/usr/local/bin/${executable}`, "u"));
+  }
+  assert.doesNotMatch(runtimeStage, /CMD \["npm"/u);
+});
+
 test("automation image copies only source roots present in the release tree", async () => {
   const dockerfile = await readFile(
     new URL("../../workers/auto_patch/Dockerfile", import.meta.url),

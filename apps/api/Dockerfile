@@ -29,7 +29,23 @@ COPY packages/core/package.json packages/core/package.json
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/development-mobile/package.json apps/development-mobile/package.json
-RUN npm ci --omit=dev --workspace @topomare/rockingest-core --workspace @topomare/rockingest-api
+# Runtime commands invoke node directly. Remove base-image package managers
+# after installation so their unused dependency trees cannot become attack
+# surface in the production API, migration, or model-proxy containers.
+RUN npm ci --omit=dev --workspace @topomare/rockingest-core --workspace @topomare/rockingest-api \
+  && rm -rf \
+    /root/.npm \
+    /usr/local/lib/node_modules/npm \
+    /usr/local/lib/node_modules/corepack \
+    /opt/yarn-v1.22.22 \
+  && rm -f \
+    /usr/local/bin/corepack \
+    /usr/local/bin/npm \
+    /usr/local/bin/npx \
+    /usr/local/bin/pnpm \
+    /usr/local/bin/pnpx \
+    /usr/local/bin/yarn \
+    /usr/local/bin/yarnpkg
 
 RUN groupadd --gid 10001 rockingest \
   && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin rockingest
