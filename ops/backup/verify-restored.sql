@@ -33,7 +33,7 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM catalog_proposal_submission_receipts receipt
     JOIN catalog_proposal_snapshots snapshot ON snapshot.id = receipt.snapshot_id
-    WHERE receipt.envelope_sha256 IS DISTINCT FROM snapshot.envelope_sha256
+    WHERE receipt.central_payload_sha256 IS DISTINCT FROM snapshot.envelope_sha256
   ) THEN
     RAISE EXCEPTION 'restored proposal receipt does not bind its sealed envelope';
   END IF;

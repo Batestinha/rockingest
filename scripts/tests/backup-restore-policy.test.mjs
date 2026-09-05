@@ -70,6 +70,16 @@ test("production restore proves the restored DB reference set matches the immuta
   assert.match(backup, /database contains an unsafe evidence path/u);
 });
 
+test("restored proposal receipts bind the central payload digest to the sealed envelope", async () => {
+  const verifier = await readFile(restoredDatabaseVerifierUrl, "utf8");
+
+  assert.match(
+    verifier,
+    /receipt\.central_payload_sha256 IS DISTINCT FROM snapshot\.envelope_sha256/u
+  );
+  assert.doesNotMatch(verifier, /receipt\.envelope_sha256/u);
+});
+
 test("isolated restore postgres can traverse only its pinned scratch parents", async () => {
   const [backup, databaseImage, provisionStorage] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
