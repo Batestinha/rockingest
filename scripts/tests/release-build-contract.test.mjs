@@ -117,9 +117,15 @@ test("worker runtimes refresh vulnerable OS and package-manager inputs", async (
   assert.match(automation,
     /^FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef$/mu);
   assert.match(automation, /NPM_VERSION=12\.0\.2/u);
-  for (const version of ["5.0.9", "10.3.1", "22.0.0", "4.0.4", "5.0.0", "7.5.21"]) {
+  for (const version of ["5.0.9", "10.3.1", "7.5.21"]) {
     assert.match(automation, new RegExp(`=${version.replaceAll(".", "\\.")}`, "u"));
   }
+  assert.equal((automation.match(/ADD --checksum=sha256:[a-f0-9]{64}/gu) ?? []).length, 4);
+  assert.match(automation, /registry\.npmjs\.org\/npm\/-\/npm-12\.0\.2\.tgz/u);
+  assert.match(automation, /tar --extract --gzip --file \/tmp\/npm\.tgz/u);
+  assert.match(automation, /pacote:"22\.0\.0"/u);
+  assert.match(automation, /sigstore:"5\.0\.0"/u);
+  assert.match(automation, /"tinyglobby\/node_modules\/picomatch":"4\.0\.5"/u);
   assert.match(automation, /PYTHON_SETUPTOOLS_VERSION=84\.0\.0/u);
   assert.match(automation, /PYTHON_WHEEL_VERSION=0\.48\.0/u);
   assert.match(automation, /test "\$\(npm --version\)" = "\$NPM_VERSION"/u);

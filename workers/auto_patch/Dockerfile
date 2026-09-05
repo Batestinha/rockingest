@@ -6,9 +6,6 @@ WORKDIR /app
 ENV NPM_VERSION=12.0.2 \
     NPM_BRACE_EXPANSION_VERSION=5.0.9 \
     NPM_IP_ADDRESS_VERSION=10.3.1 \
-    NPM_PACOTE_VERSION=22.0.0 \
-    NPM_PICOMATCH_VERSION=4.0.4 \
-    NPM_SIGSTORE_VERSION=5.0.0 \
     NPM_TAR_VERSION=7.5.21 \
     PYTHON_PIP_VERSION=26.2.1 \
     PYTHON_SETUPTOOLS_VERSION=84.0.0 \
@@ -27,20 +24,33 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Automation intentionally retains npm for isolated candidate verification.
-# Refresh npm, then promote fixed transitive packages into its own dependency
-# tree so the retained CLI does not carry the base image's vulnerable bundle.
-RUN npm install --global "npm@$NPM_VERSION" \
-  && npm install --prefix /usr/local/lib/node_modules/npm \
-    --omit=dev --ignore-scripts --no-audit --no-fund --save-exact \
-    "brace-expansion@$NPM_BRACE_EXPANSION_VERSION" \
-    "ip-address@$NPM_IP_ADDRESS_VERSION" \
-    "pacote@$NPM_PACOTE_VERSION" \
-    "picomatch@$NPM_PICOMATCH_VERSION" \
-    "sigstore@$NPM_SIGSTORE_VERSION" \
-    "tar@$NPM_TAR_VERSION" \
-  && test "$(npm --version)" = "$NPM_VERSION" \
-  && node -e 'const root="/usr/local/lib/node_modules/npm/node_modules"; const expected={"brace-expansion":process.env.NPM_BRACE_EXPANSION_VERSION,"ip-address":process.env.NPM_IP_ADDRESS_VERSION,pacote:process.env.NPM_PACOTE_VERSION,picomatch:process.env.NPM_PICOMATCH_VERSION,sigstore:process.env.NPM_SIGSTORE_VERSION,tar:process.env.NPM_TAR_VERSION}; for (const [name,version] of Object.entries(expected)) { const actual=require(`${root}/${name}/package.json`).version; if (actual !== version) throw new Error(`${name}: expected ${version}, got ${actual}`); }' \
-  && rm -rf /root/.npm
+# Replace its bundled tree from checksum-pinned registry archives. Direct
+# extraction avoids resolving npm's source-only workspaces while still making
+# each retained vulnerable transitive package an exact, asserted input.
+ADD --checksum=sha256:5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1 \
+  https://registry.npmjs.org/npm/-/npm-12.0.2.tgz /tmp/npm.tgz
+ADD --checksum=sha256:5d06001fddd25cbee90c96db4dc5b7b57711b984c3141e28d10f143deb52dbaf \
+  https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.9.tgz /tmp/npm-brace-expansion.tgz
+ADD --checksum=sha256:ad1790063beea11a312c801df30d58e147de762f4f77787552376eb7424623e5 \
+  https://registry.npmjs.org/ip-address/-/ip-address-10.3.1.tgz /tmp/npm-ip-address.tgz
+ADD --checksum=sha256:bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1 \
+  https://registry.npmjs.org/tar/-/tar-7.5.21.tgz /tmp/npm-tar.tgz
+RUN set -eux; \
+  rm -rf /usr/local/lib/node_modules/npm; \
+  install -d /usr/local/lib/node_modules/npm; \
+  tar --extract --gzip --file /tmp/npm.tgz \
+    --directory /usr/local/lib/node_modules/npm --strip-components=1; \
+  for package in brace-expansion ip-address tar; do \
+    rm -rf "/usr/local/lib/node_modules/npm/node_modules/$package"; \
+    install -d "/usr/local/lib/node_modules/npm/node_modules/$package"; \
+    tar --extract --gzip --file "/tmp/npm-$package.tgz" \
+      --directory "/usr/local/lib/node_modules/npm/node_modules/$package" \
+      --strip-components=1; \
+  done; \
+  rm -f /tmp/npm.tgz /tmp/npm-brace-expansion.tgz /tmp/npm-ip-address.tgz /tmp/npm-tar.tgz; \
+  test "$(npm --version)" = "$NPM_VERSION"; \
+  node -e 'const root="/usr/local/lib/node_modules/npm/node_modules"; const expected={"brace-expansion":process.env.NPM_BRACE_EXPANSION_VERSION,"ip-address":process.env.NPM_IP_ADDRESS_VERSION,pacote:"22.0.0",sigstore:"5.0.0",tar:process.env.NPM_TAR_VERSION,"tinyglobby/node_modules/picomatch":"4.0.5"}; for (const [name,version] of Object.entries(expected)) { const actual=require(`${root}/${name}/package.json`).version; if (actual !== version) throw new Error(`${name}: expected ${version}, got ${actual}`); }'; \
+  rm -rf /root/.npm
 
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY .gitignore .gitignore
