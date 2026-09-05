@@ -19,7 +19,6 @@ RUN apt-get update \
     gh \
     libseccomp2 \
     python3 \
-    python3-pip \
     python3-venv \
   && rm -rf /var/lib/apt/lists/*
 
@@ -79,7 +78,21 @@ RUN python3 -m venv .venv \
     "wheel==$PYTHON_WHEEL_VERSION" \
   && .venv/bin/python -m pip install --no-cache-dir -r workers/ingestion/requirements-torch-cpu.txt \
   && .venv/bin/python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu ./workers/ingestion \
-  && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
+  && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'" \
+  && .venv/bin/python -m pip uninstall --yes pip setuptools wheel \
+  && test -z "$(find /app/.venv/lib -path '*/site-packages/*' \
+    \( -name 'pip' -o -name 'pip-*.dist-info' \
+       -o -name 'setuptools' -o -name 'setuptools-*.dist-info' \
+       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
+  && .venv/bin/python -c "import climbing_ingest_worker.auto_patch, docling, img2table, PIL, psycopg, pytesseract"
+
+# Creating the immutable application venv is the image's only packaging step.
+# Remove ensurepip and its bundled wheels from the final runtime filesystem.
+RUN apt-get purge -y --auto-remove python3-venv \
+  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
+  && ! command -v pip \
+  && ! command -v pip3 \
+  && .venv/bin/python -c "import climbing_ingest_worker.auto_patch"
 
 # Auto-patch operates on a release-bound repository snapshot inside the image.
 # Production mounts only the mutable .git metadata and generated worktrees as

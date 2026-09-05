@@ -15,7 +15,14 @@ COPY workers/web_capture/pyproject.toml ./
 COPY workers/web_capture/src ./src
 COPY ops/web_capture/storage_entrypoint.py /usr/local/bin/web-capture-storage-entrypoint.py
 
-RUN python -m pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir . \
+  && python -m pip uninstall --yes pip setuptools wheel \
+  && rm -rf /usr/local/lib/python3.12/ensurepip \
+  && test -z "$(find /usr/local/lib/python3.12/site-packages -maxdepth 1 \
+    \( -name 'pip' -o -name 'pip-*.dist-info' \
+       -o -name 'setuptools' -o -name 'setuptools-*.dist-info' \
+       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
+  && python -c "import climbing_web_capture.main, bs4, httpx, psycopg"
 
 WORKDIR /app
 ENTRYPOINT ["python", "/usr/local/bin/web-capture-storage-entrypoint.py"]

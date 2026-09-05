@@ -25,7 +25,14 @@ COPY workers/ingestion/requirements-torch-cpu.txt ./
 COPY workers/ingestion/src ./src
 RUN python -m pip install --no-cache-dir -r requirements-torch-cpu.txt \
   && python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu . \
-  && python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
+  && python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'" \
+  && python -m pip uninstall --yes pip setuptools wheel \
+  && rm -rf /usr/local/lib/python3.12/ensurepip \
+  && test -z "$(find /usr/local/lib/python3.12/site-packages -maxdepth 1 \
+    \( -name 'pip' -o -name 'pip-*.dist-info' \
+       -o -name 'setuptools' -o -name 'setuptools-*.dist-info' \
+       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
+  && python -c "import climbing_ingest_worker.main, docling, img2table, PIL, psycopg, pytesseract"
 
 RUN groupadd --gid 10001 rockingest \
   && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin rockingest

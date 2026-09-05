@@ -115,6 +115,12 @@ test("worker runtimes refresh vulnerable OS and package-manager inputs", async (
     assert.match(dockerfile, /setuptools==84\.0\.0/u);
     assert.match(dockerfile, /wheel==0\.48\.0/u);
   }
+  for (const dockerfile of [ingestion, capture, automation]) {
+    assert.match(dockerfile, /pip uninstall --yes pip setuptools wheel/u);
+  }
+  for (const dockerfile of [ingestion, capture]) {
+    assert.match(dockerfile, /rm -rf \/usr\/local\/lib\/python3\.12\/ensurepip/u);
+  }
   assert.match(automation,
     /^FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef$/mu);
   assert.match(automation, /NPM_VERSION=12\.0\.2/u);
@@ -129,6 +135,9 @@ test("worker runtimes refresh vulnerable OS and package-manager inputs", async (
   assert.match(automation, /"tinyglobby\/node_modules\/picomatch":"4\.0\.5"/u);
   assert.match(automation, /PYTHON_SETUPTOOLS_VERSION=84\.0\.0/u);
   assert.match(automation, /PYTHON_WHEEL_VERSION=0\.48\.0/u);
+  assert.doesNotMatch(automation, /^\s+python3-pip \\/mu);
+  assert.match(automation, /apt-get purge -y --auto-remove python3-venv/u);
+  assert.match(automation, /! command -v pip3/u);
   assert.match(automation, /test "\$\(npm --version\)" = "\$NPM_VERSION"/u);
 });
 
