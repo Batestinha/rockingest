@@ -1,13 +1,21 @@
 # python:3.12-slim
-FROM python@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de
+FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818ce79
 
 WORKDIR /app/workers/web_capture
+
+RUN apt-get update \
+  && apt-get dist-upgrade -y \
+  && rm -rf /var/lib/apt/lists/* \
+  && python -m pip install --no-cache-dir --upgrade \
+    pip==26.2.1 \
+    setuptools==84.0.0 \
+    wheel==0.48.0
 
 COPY workers/web_capture/pyproject.toml ./
 COPY workers/web_capture/src ./src
 COPY ops/web_capture/storage_entrypoint.py /usr/local/bin/web-capture-storage-entrypoint.py
 
-RUN pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir .
 
 WORKDIR /app
 ENTRYPOINT ["python", "/usr/local/bin/web-capture-storage-entrypoint.py"]

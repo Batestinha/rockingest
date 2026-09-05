@@ -1,9 +1,21 @@
 # node:22-trixie-slim
-FROM node@sha256:db8a96a63e5264607ada2d206758876ebbed6a12be2ada7517793cbfb0c2a29c
+FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef
 
 WORKDIR /app
 
+ENV NPM_VERSION=12.0.2 \
+    NPM_BRACE_EXPANSION_VERSION=5.0.9 \
+    NPM_IP_ADDRESS_VERSION=10.3.1 \
+    NPM_PACOTE_VERSION=22.0.0 \
+    NPM_PICOMATCH_VERSION=4.0.4 \
+    NPM_SIGSTORE_VERSION=5.0.0 \
+    NPM_TAR_VERSION=7.5.21 \
+    PYTHON_PIP_VERSION=26.2.1 \
+    PYTHON_SETUPTOOLS_VERSION=84.0.0 \
+    PYTHON_WHEEL_VERSION=0.48.0
+
 RUN apt-get update \
+  && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
     ca-certificates \
     git \
@@ -13,6 +25,22 @@ RUN apt-get update \
     python3-pip \
     python3-venv \
   && rm -rf /var/lib/apt/lists/*
+
+# Automation intentionally retains npm for isolated candidate verification.
+# Refresh npm, then promote fixed transitive packages into its own dependency
+# tree so the retained CLI does not carry the base image's vulnerable bundle.
+RUN npm install --global "npm@$NPM_VERSION" \
+  && npm install --prefix /usr/local/lib/node_modules/npm \
+    --omit=dev --ignore-scripts --no-audit --no-fund --save-exact \
+    "brace-expansion@$NPM_BRACE_EXPANSION_VERSION" \
+    "ip-address@$NPM_IP_ADDRESS_VERSION" \
+    "pacote@$NPM_PACOTE_VERSION" \
+    "picomatch@$NPM_PICOMATCH_VERSION" \
+    "sigstore@$NPM_SIGSTORE_VERSION" \
+    "tar@$NPM_TAR_VERSION" \
+  && test "$(npm --version)" = "$NPM_VERSION" \
+  && node -e 'const root="/usr/local/lib/node_modules/npm/node_modules"; const expected={"brace-expansion":process.env.NPM_BRACE_EXPANSION_VERSION,"ip-address":process.env.NPM_IP_ADDRESS_VERSION,pacote:process.env.NPM_PACOTE_VERSION,picomatch:process.env.NPM_PICOMATCH_VERSION,sigstore:process.env.NPM_SIGSTORE_VERSION,tar:process.env.NPM_TAR_VERSION}; for (const [name,version] of Object.entries(expected)) { const actual=require(`${root}/${name}/package.json`).version; if (actual !== version) throw new Error(`${name}: expected ${version}, got ${actual}`); }' \
+  && rm -rf /root/.npm
 
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY .gitignore .gitignore
@@ -35,8 +63,12 @@ RUN rm -f packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo \
   && npm --workspace @topomare/rockingest-api run build
 
 RUN python3 -m venv .venv \
-  && .venv/bin/pip install --no-cache-dir -r workers/ingestion/requirements-torch-cpu.txt \
-  && .venv/bin/pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu ./workers/ingestion \
+  && .venv/bin/python -m pip install --no-cache-dir --upgrade \
+    "pip==$PYTHON_PIP_VERSION" \
+    "setuptools==$PYTHON_SETUPTOOLS_VERSION" \
+    "wheel==$PYTHON_WHEEL_VERSION" \
+  && .venv/bin/python -m pip install --no-cache-dir -r workers/ingestion/requirements-torch-cpu.txt \
+  && .venv/bin/python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu ./workers/ingestion \
   && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
 
 # Auto-patch operates on a release-bound repository snapshot inside the image.

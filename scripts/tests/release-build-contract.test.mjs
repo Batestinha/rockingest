@@ -69,6 +69,62 @@ test("API runtime does not retain unused Node package managers", async () => {
   assert.doesNotMatch(runtimeStage, /CMD \["npm"/u);
 });
 
+test("public Caddy runtimes rebuild the pinned release with patched Go inputs", async () => {
+  const dockerfiles = await Promise.all([
+    "../../apps/web/Dockerfile",
+    "../../ops/images/Dockerfile.gateway"
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+
+  for (const dockerfile of dockerfiles) {
+    assert.match(dockerfile,
+      /^FROM docker\.io\/library\/golang@sha256:[a-f0-9]{64} AS caddy-builder$/mu);
+    assert.match(dockerfile, /CADDY_VERSION=v2\.11\.4/u);
+    assert.match(dockerfile, /CADDY_SOURCE_COMMIT=[a-f0-9]{40}/u);
+    assert.match(dockerfile,
+      /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+caddy\/archive\/[a-f0-9]{40}\.tar\.gz/u);
+    assert.match(dockerfile, /CADDY_X_CRYPTO_VERSION=v0\.55\.0/u);
+    assert.match(dockerfile, /CADDY_X_NET_VERSION=v0\.57\.0/u);
+    assert.match(dockerfile, /CADDY_X_TEXT_VERSION=v0\.41\.0/u);
+    assert.match(dockerfile, /CADDY_GRPC_VERSION=v1\.83\.1/u);
+    assert.match(dockerfile, /go mod verify/u);
+    assert.match(dockerfile, /-buildvcs=false -trimpath/u);
+    assert.match(dockerfile,
+      /-X github\.com\/caddyserver\/caddy\/v2\.CustomVersion=\$CADDY_VERSION/u);
+    assert.match(dockerfile,
+      /^FROM caddy@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a$/mu);
+    assert.match(dockerfile,
+      /COPY --from=caddy-builder[\s\S]+\/usr\/local\/bin\/caddy \/usr\/bin\/caddy/u);
+    assert.match(dockerfile, /apk upgrade --no-cache/u);
+  }
+});
+
+test("worker runtimes refresh vulnerable OS and package-manager inputs", async () => {
+  const [ingestion, capture, automation] = await Promise.all([
+    "../../workers/ingestion/Dockerfile",
+    "../../workers/web_capture/Dockerfile",
+    "../../workers/auto_patch/Dockerfile"
+  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+
+  for (const dockerfile of [ingestion, capture, automation]) {
+    assert.match(dockerfile, /apt-get dist-upgrade -y/u);
+  }
+  for (const dockerfile of [ingestion, capture]) {
+    assert.match(dockerfile,
+      /^FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818ce79$/mu);
+    assert.match(dockerfile, /setuptools==84\.0\.0/u);
+    assert.match(dockerfile, /wheel==0\.48\.0/u);
+  }
+  assert.match(automation,
+    /^FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef$/mu);
+  assert.match(automation, /NPM_VERSION=12\.0\.2/u);
+  for (const version of ["5.0.9", "10.3.1", "22.0.0", "4.0.4", "5.0.0", "7.5.21"]) {
+    assert.match(automation, new RegExp(`=${version.replaceAll(".", "\\.")}`, "u"));
+  }
+  assert.match(automation, /PYTHON_SETUPTOOLS_VERSION=84\.0\.0/u);
+  assert.match(automation, /PYTHON_WHEEL_VERSION=0\.48\.0/u);
+  assert.match(automation, /test "\$\(npm --version\)" = "\$NPM_VERSION"/u);
+});
+
 test("automation image copies only source roots present in the release tree", async () => {
   const dockerfile = await readFile(
     new URL("../../workers/auto_patch/Dockerfile", import.meta.url),
