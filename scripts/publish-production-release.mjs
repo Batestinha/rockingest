@@ -6,6 +6,7 @@ import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { reconcileImmutableTag } from "./lib/immutable-tag-publication.mjs";
 import { releaseTargets, validateInventoryShape } from "./release-build-contract.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 
@@ -68,21 +69,20 @@ async function main() {
     const target = releaseTargets[index];
     const artifact = inventory.artifacts[index];
     const immutableTag = `${target.repository}:rockingest-${inventory.source.tree}`;
-    const preflight = run("skopeo", ["inspect", `docker://${immutableTag}`], { allowFailure: true });
-    if (preflight.status === 0) fail(`${immutableTag} already exists; refusing overwrite`);
-    if (!/manifest unknown|not found|name unknown/iu.test(preflight.stderr ?? "")) {
-      fail(`could not prove ${immutableTag} is absent`);
-    }
     const inventoryRoot = dirname(inventoryPath);
     await stableFile(resolve(inventoryRoot, artifact.archive), artifact.archiveBytes,
       artifact.archiveSha256);
     await stableFile(resolve(inventoryRoot, artifact.metadata), artifact.metadataBytes,
       artifact.metadataSha256);
-    run("skopeo", ["copy", "--all", "--preserve-digests",
-      `oci-archive:${resolve(inventoryRoot, artifact.archive)}`, `docker://${immutableTag}`]);
-    const publishedDigest = run("skopeo", ["inspect", "--format", "{{.Digest}}",
-      `docker://${immutableTag}`]).stdout.trim();
-    if (publishedDigest !== artifact.digest) fail(`${target.role} registry digest changed`);
+    const publishedDigest = reconcileImmutableTag({
+      immutableTag,
+      expectedDigest: artifact.digest,
+      role: target.role,
+      inspectTag: () => run("skopeo", ["inspect", "--format", "{{.Digest}}",
+        `docker://${immutableTag}`], { allowFailure: true }),
+      publishTag: () => run("skopeo", ["copy", "--all", "--preserve-digests",
+        `oci-archive:${resolve(inventoryRoot, artifact.archive)}`, `docker://${immutableTag}`]),
+    });
     for (const [kind, attestation] of Object.entries(artifact.attestations)) {
       const inspected = run("skopeo", ["inspect", "--raw", `docker://${attestation.reference}`]);
       if (!inspected.stdout?.trim()) {
