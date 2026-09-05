@@ -282,14 +282,14 @@ single_line_file_value() {
   printf '%s' "$value"
 }
 
+# BEGIN ROCKINGEST_ENVIRONMENT_FILE_VALIDATOR
 if ! awk '
   /^$/ || /^#/ { next }
   {
     separator = index($0, "=")
     key = substr($0, 1, separator - 1)
     value = substr($0, separator + 1)
-    if (separator <= 1 || key !~ /^[A-Z][A-Z0-9_]*$/ || value == ""
-        || value ~ /^[[:space:]]/ || value ~ /[[:space:]]$/ || seen[key]++) {
+    if (separator <= 1 || key !~ /^[A-Z][A-Z0-9_]*$/ || value == "" || value ~ /^[[:space:]]/ || value ~ /[[:space:]]$/ || seen[key]++) {
       invalid = 1
       exit
     }
@@ -299,6 +299,7 @@ if ! awk '
   printf 'release environment syntax or key uniqueness is invalid\n' >&2
   exit 65
 fi
+# END ROCKINGEST_ENVIRONMENT_FILE_VALIDATOR
 
 artifact_index=0
 for artifact_spec in "${release_artifact_specs[@]}"; do
