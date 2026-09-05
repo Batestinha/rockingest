@@ -39,9 +39,13 @@ test("database image pins supported PostGIS and patched Restic build inputs", as
   assert.match(dockerfile, /RESTIC_X_NET_VERSION=v0\.57\.0/u);
   assert.match(dockerfile, /RESTIC_X_TEXT_VERSION=v0\.41\.0/u);
   assert.match(dockerfile, /RESTIC_GRPC_VERSION=v1\.83\.1/u);
+  assert.match(dockerfile, /GOSU_SOURCE_COMMIT=[a-f0-9]{40}/u);
+  assert.match(dockerfile,
+    /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+gosu\/archive\/[a-f0-9]{40}\.tar\.gz/u);
   assert.match(dockerfile, /GOTOOLCHAIN=local/u);
   assert.match(dockerfile, /go mod verify/u);
   assert.match(dockerfile, /-buildvcs=false -trimpath -tags disable_grpc_modules/u);
+  assert.match(dockerfile, /GOSU_VERSION \(go1\.27\.1 on linux\/amd64; gc\)/u);
   assert.match(dockerfile, /POSTGIS_VERSION=3\.6\.4\+dfsg-2\.pgdg12\+1/u);
   assert.match(dockerfile, /apt-get dist-upgrade -y/u);
   assert.doesNotMatch(dockerfile, /postgis\/postgis@/u);
