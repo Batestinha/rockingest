@@ -58,7 +58,9 @@ install -d -m 0700 "${data_root}" "${secret_root}"
 chown 999:999 "${data_root}"
 
 write_secret() {
-  local name=$1 value=$2 path=${secret_root}/${name}
+  local name=$1
+  local value=$2
+  local path=${secret_root}/${name}
   printf '%s\n' "${value}" >"${path}"
   chown 0:0 "${path}"
   chmod 0400 "${path}"
