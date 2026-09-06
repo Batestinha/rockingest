@@ -8,10 +8,28 @@ readonly repository_path=/srv/topomare-data/apps/rockingest/restic-repository
 readonly evidence_volume=rockingest-immutable-evidence-v1
 readonly restore_volume=rockingest-backup-scratch-v1
 readonly repository_volume=rockingest-backup-repository-v1
-production_directory=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-readonly production_directory
+readonly installed_path=/usr/local/libexec/topomare-rockingest-provision-storage
+self_path=$(readlink -e -- "$0")
+case "$self_path" in
+  "$installed_path")
+    compute_egress=/usr/local/libexec/topomare-rockingest-compute-egress
+    ;;
+  */ops/production/provision-storage.sh)
+    production_directory=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    compute_egress=$production_directory/provision-compute-egress.sh
+    ;;
+  *)
+    printf 'storage provisioner is outside its reviewed source or installed path\n' >&2
+    exit 65
+    ;;
+esac
+readonly self_path compute_egress
 
 [[ $(id -u) == 0 ]] || { printf 'run as root\n' >&2; exit 77; }
+[[ -f $compute_egress && ! -L $compute_egress && -x $compute_egress ]] || {
+  printf 'reviewed compute-egress provisioner is unavailable\n' >&2
+  exit 69
+}
 mountpoint -q -- "$data_mount" || { printf 'encrypted data mount is unavailable\n' >&2; exit 69; }
 available_percent=$(df -P -- "$data_mount" | awk 'NR==2 {gsub(/%/, "", $5); print 100-$5}')
 [[ $available_percent =~ ^[0-9]+$ && $available_percent -ge 15 ]] || {
@@ -143,7 +161,7 @@ for network in rockingest-app-v1 rockingest-database-network-v1 rockingest-model
   ensure_network "$network" true
 done
 ensure_network rockingest-edge-v1 false
-"$production_directory/provision-compute-egress.sh" --prepare
+"$compute_egress" --prepare
 require_restricted_egress_network rockingest-capture-egress-v1 capture
 require_restricted_egress_network rockingest-model-egress-v1 model
 require_restricted_egress_network rockingest-github-egress-v1 github

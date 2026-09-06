@@ -259,6 +259,8 @@ test("compute egress permits only pinned SSH and drops every other flow", () => 
   assert.match(computeEgress, /type filter hook input priority -4/u);
   assert.match(computeEgress, /topomare_rockingest_compute_egress/u);
   assert.match(computeEgress, /apply_firewall/u);
+  assert.match(computeEgress,
+    /if \[\[ \$source_path != "\$installed_path" \]\]; then[\s\S]+?install -o 0 -g 0 -m 0555/u);
   const prepare = computeEgress.indexOf("prepare() {");
   const installBoundary = computeEgress.indexOf("install_boot_boundary", prepare);
   const applyFirewall = computeEgress.indexOf("apply_firewall", installBoundary);
@@ -266,7 +268,12 @@ test("compute egress permits only pinned SSH and drops every other flow", () => 
   assert.ok(prepare >= 0 && installBoundary > prepare && applyFirewall > installBoundary &&
     ensureNetwork > applyFirewall);
   assert.match(deploy, /provision-compute-egress\.sh" --check/u);
-  assert.match(provisionStorage, /provision-compute-egress\.sh" --prepare/u);
+  assert.match(provisionStorage,
+    /readonly installed_path=\/usr\/local\/libexec\/topomare-rockingest-provision-storage/u);
+  assert.match(provisionStorage,
+    /compute_egress=\/usr\/local\/libexec\/topomare-rockingest-compute-egress/u);
+  assert.match(provisionStorage, /\*\/ops\/production\/provision-storage\.sh\)/u);
+  assert.match(provisionStorage, /"\$compute_egress" --prepare/u);
 });
 
 test("host deployment validates local secrets without accepting CI secret values", () => {

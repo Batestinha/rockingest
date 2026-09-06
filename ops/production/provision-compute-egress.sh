@@ -140,7 +140,9 @@ install_boot_boundary() {
   source_path=$(readlink -e -- "$0")
   [[ -f $source_path && ! -L $source_path ]] || die 'compute-egress source is not a regular file'
   source_sha=$(sha256sum -- "$source_path" | awk '{print $1}')
-  install -o 0 -g 0 -m 0555 -- "$source_path" "$installed_path"
+  if [[ $source_path != "$installed_path" ]]; then
+    install -o 0 -g 0 -m 0555 -- "$source_path" "$installed_path"
+  fi
   installed_sha=$(sha256sum -- "$installed_path" | awk '{print $1}')
   [[ $installed_sha == "$source_sha" ]] || die 'installed compute-egress guard differs from source'
   install -d -o 0 -g 0 -m 0755 -- "$unit_dropin_directory"
