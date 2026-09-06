@@ -35,7 +35,7 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
-  const backup = deploy.indexOf("topomare-rockingest-container-launcher backup");
+  const backup = deploy.lastIndexOf("run_predeployment_backup");
   const priorStop = deploy.indexOf('--profile codex-review --profile auto-patch stop', backup);
   const roleBootstrap = deploy.indexOf("010-rockingest-roles.sh");
   const migration = deploy.indexOf("--profile migration run --rm migration");
@@ -44,7 +44,14 @@ test("deployment reconciles roles, migrates, and proves previous compatibility i
   assert.ok(backup > 0 && backup < priorStop && priorStop < roleBootstrap);
   assert.ok(roleBootstrap < migration);
   assert.ok(migration < runtimeAccess && runtimeAccess < compatibility);
-  assert.match(deploy, /topomare-rockingest-container-launcher backup/u);
+  assert.match(deploy,
+    /readonly predeployment_backup_attempts=21[\s\S]+readonly predeployment_backup_retry_seconds=15/u);
+  assert.match(deploy,
+    /if \/usr\/local\/libexec\/topomare-rockingest-container-launcher backup; then[\s\S]+status=\$\?[\s\S]+\[\[ \$status == 75 \]\] \|\| return "\$status"/u);
+  assert.match(deploy,
+    /attempt == predeployment_backup_attempts[\s\S]+return 75[\s\S]+sleep "\$predeployment_backup_retry_seconds"/u);
+  assert.equal(deploy.match(/\/usr\/local\/libexec\/topomare-rockingest-container-launcher backup/gu)?.length, 1);
+  assert.equal(deploy.match(/run_predeployment_backup/gu)?.length, 2);
   assert.equal(deploy.match(/--profile runtime-access run --rm runtime-access/gu)?.length, 1);
   assert.match(deploy, /fetch\('http:\/\/127\.0\.0\.1:4100\/api\/runtime-settings'\)/u);
   assert.match(deploy, /Array\.isArray\(b\.settings\)/u);
@@ -179,6 +186,11 @@ test("delivery and scheduled operations expose no arbitrary host command", () =>
   assert.match(restrictedLauncher, /dd .*count=17 iflag=fullblock/u);
   assert.match(restrictedLauncher, /max_envelope_expanded_bytes=20971520/u);
   assert.match(restrictedLauncher, /max_release_archive_bytes=41943040/u);
+  assert.match(restrictedLauncher, /validation_home="\$validation_dir\/home"/u);
+  assert.match(restrictedLauncher, /export HOME=\$validation_home/u);
+  assert.match(restrictedLauncher, /export XDG_CACHE_HOME=\$validation_home\/\.cache/u);
+  assert.match(restrictedLauncher,
+    /trap cleanup EXIT[\s\S]+install -d -o 0 -g 0 -m 0700 -- "\$validation_home"/u);
   assert.match(restrictedLauncher, /envelope_entry_types/u);
   assert.match(restrictedLauncher, /release archive contains a link or special member/u);
   assert.match(restrictedLauncher, /release archive contains a duplicate path/u);
@@ -263,6 +275,7 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
   assert.match(deploySshdUnit,
     /ConditionFileIsExecutable=\/usr\/local\/libexec\/topomare-rockingest-restricted-deploy/u);
   assert.doesNotMatch(deploySshdUnit, /ConditionPathIsExecutable/u);
+  assert.doesNotMatch(deploySshdUnit, /RestrictSUIDSGID/u);
   assert.match(deploySshdUnit, /\n\[Install\]\nWantedBy=multi-user\.target\n$/u);
 
   assert.match(deployTransport, /\[\[ \$# == 0 \]\]/u);
@@ -405,6 +418,16 @@ test("host deployment validates local secrets without accepting CI secret values
   assert.match(deploy, /model credential files are not one matching X25519 key pair/u);
   assert.doesNotMatch(commissioningWorkflow,
     /ROCKINGEST_(?:BOOTSTRAP|MIGRATOR|RUNTIME|API|MODEL_PROXY|BACKUP)_PASSWORD/u);
+  assert.match(deploy,
+    /registry_auth_dir=\$\(mktemp -d \/run\/topomare-rockingest-deploy-registry\.XXXXXXXX\)/u);
+  assert.match(deploy,
+    /stat -c '%u:%g:%a:%h' -- "\$registry_auth_dir"\) == 0:0:700:2/u);
+  assert.match(deploy,
+    /install -o 0 -g 0 -m 0400 -- "\$compute_registry_config" "\$registry_auth_dir\/config\.json"/u);
+  assert.match(deploy, /export DOCKER_CONFIG=\$registry_auth_dir/u);
+  assert.match(deploy,
+    /\/run\/topomare-rockingest-deploy-registry\.\*\)[\s\S]+unlink -- "\$registry_auth_dir\/config\.json"[\s\S]+rmdir -- "\$registry_auth_dir"/u);
+  assert.doesNotMatch(commissioningWorkflow, /DOCKER_CONFIG|REGISTRY_AUTH/u);
 });
 
 test("host deployment binds Restic to one root-only local repository without cloud credentials", () => {
@@ -454,6 +477,12 @@ test("commissioning redelivers only the original successful signed artifact", ()
   assert.match(commissioningWorkflow, /elif \[\[ \$\{#artifact_ids\[@\]\} == 0 \]\]/u);
   assert.match(commissioningWorkflow, /multiple retained artifacts with the exact release name/u);
   assert.match(commissioningWorkflow, /if \[\[ \$status == 78 \]\]/u);
+  assert.match(commissioningWorkflow,
+    /Record active and previous registry protections[\s\S]+GH_TOKEN: \$\{\{ secrets\.ROCKINGEST_RELEASE_STATE_TOKEN \}\}/u);
+  assert.doesNotMatch(commissioningWorkflow,
+    /Record active and previous registry protections[\s\S]+GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/u);
+  assert.match(releaseWorkflow,
+    /Record active and previous registry protections[\s\S]+GH_TOKEN: \$\{\{ secrets\.ROCKINGEST_RELEASE_STATE_TOKEN \}\}/u);
   assert.doesNotMatch(commissioningWorkflow, /build-production-release|docker build|actions\/checkout/u);
 });
 

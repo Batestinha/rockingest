@@ -170,7 +170,7 @@ jobs:
 
       - name: Record active and previous registry protections
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.ROCKINGEST_RELEASE_STATE_TOKEN }}
         run: |
           active=$(jq -c '[.artifacts[].digest]' \
             "$RUNNER_TEMP/delivery/rockingest-release/inventory.json")

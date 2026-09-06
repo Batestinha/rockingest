@@ -113,7 +113,13 @@ restrict,command="/usr/local/libexec/topomare-rockingest-restricted-deploy" ssh-
 The launcher rejects every `SSH_ORIGINAL_COMMAND` except
 `rockingest-deploy`, caps the envelope at 16 MiB, checks the exact archive
 shape, verifies both GitHub OIDC signatures, and invokes the host deployer. It
-does not accept CI-provided application configuration or secrets.
+does not accept CI-provided application configuration or secrets. Cosign trust
+material is fetched into a private validation-local home beneath the bounded
+incoming tree and is destroyed with that validation attempt; deployment never
+needs a writable or persistent root home. Private-image verification and pulls
+use a `0400` copy of the already validated local GHCR-only restore-staging
+configuration in a fresh `/run` directory. Only its path is exported, and the
+copy is destroyed on every deployment exit; CI never supplies registry auth.
 
 GitHub delivery does not use the host's ordinary SSH listener. Install an
 OpenSSH server and Tailscale, authenticate this state host to its tailnet once,
@@ -325,8 +331,8 @@ values:
   `ROCKINGEST_DEPLOY_HOST`, `ROCKINGEST_DEPLOY_USER`,
   `ROCKINGEST_DEPLOY_PORT=10000`, and initially
   `ROCKINGEST_COMMISSIONED=false`.
-- Secrets: `PROVIDER_CONTRACTS_TOKEN`, `ROCKINGEST_DEPLOY_SSH_KEY`, and
-  `ROCKINGEST_DEPLOY_KNOWN_HOSTS`.
+- Secrets: `PROVIDER_CONTRACTS_TOKEN`, `ROCKINGEST_DEPLOY_SSH_KEY`,
+  `ROCKINGEST_DEPLOY_KNOWN_HOSTS`, and `ROCKINGEST_RELEASE_STATE_TOKEN`.
 - Retention variables: initialize `ROCKINGEST_ACTIVE_IMAGE_DIGESTS`,
   `ROCKINGEST_PREVIOUS_IMAGE_DIGESTS`, and
   `ROCKINGEST_INCIDENT_HELD_IMAGE_DIGESTS` as JSON arrays.
@@ -337,6 +343,15 @@ exercise isolated database roles, build and scan seven images, publish exact
 GHCR digests, verify SPDX/SLSA attestations, create Inventory V2, and keylessly
 sign the minimal bundle. The retained artifact name is bound to the source
 commit and is kept for 30 days.
+
+`ROCKINGEST_RELEASE_STATE_TOKEN` is a separate machine-held GitHub credential
+that can update this repository's Actions variables. It is used only after the
+host has accepted a signed release, to rotate the active/previous digest
+protections and mark initial commissioning complete. Commission it by piping
+from an existing OS credential store or a root-only file directly into the
+protected environment secret; never paste it into chat, a shell argument, or a
+repository file. The application GitHub PAT remains separately least-privileged
+and must not be broadened for release-state administration.
 
 On every delivery, the host reconstructs the signed minimal bundle in a fresh
 validation directory. If that commit already has a retained release, the
@@ -393,7 +408,9 @@ The first deployment is intentionally two-pass.
 
    Backup/rehearsal exit `75` when the shared heavy-work lease is busy or host
    pressure is too high; retry later. Do not bypass the load-below-6 or
-   1.5-GiB-available-memory gates.
+   1.5-GiB-available-memory gates. Signed deployment handles that exact
+   transient pre-deployment-backup result by idling for 15 seconds and retrying
+   within a bounded five-minute window; it does not retry other failure codes.
 7. Run **Complete production commissioning** with the original workflow run ID
    and commit. This workflow downloads that run's retained artifact, proves the
    standalone inventory equals the inventory inside the envelope, and
@@ -401,7 +418,10 @@ The first deployment is intentionally two-pass.
    signer, compares the release tree and derived environment byte-for-byte with
    the already retained commit, and rejects any drift. A new build is not
    permitted as a substitute.
-8. The host starts all automation profiles, holds ten minutes of continuous
+8. After image staging, the host idles and retries a pressure- or lease-paused
+   pre-deployment backup for at most five minutes. It never relaxes the backup
+   safety gates, and every non-retryable backup failure still stops immediately.
+   The host then starts all automation profiles, holds ten minutes of continuous
    readiness with no unexpected restart, inserts a digest-bound deployment
    receipt, makes the release current, removes the commissioning/ingress
    markers, and runs scoped cleanup. Only then does the workflow set the active

@@ -25,10 +25,13 @@ readonly ssh_keygen=/usr/bin/ssh-keygen
 readonly cleanup=/usr/local/libexec/topomare-rockingest-cleanup
 readonly signer='https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main'
 readonly issuer='https://token.actions.githubusercontent.com'
+readonly predeployment_backup_attempts=21
+readonly predeployment_backup_retry_seconds=15
 release_staging=
 environment_staging=
 compatibility_container=
 previous_retirement_staging=
+registry_auth_dir=
 
 cleanup_staging() {
   if [[ -n ${release_staging:-} ]]; then
@@ -52,8 +55,40 @@ cleanup_staging() {
       *) printf 'refused unsafe retirement-marker staging cleanup\n' >&2 ;;
     esac
   fi
+  if [[ -n ${registry_auth_dir:-} ]]; then
+    case "$registry_auth_dir" in
+      /run/topomare-rockingest-deploy-registry.*)
+        [[ ! -e $registry_auth_dir/config.json || -f $registry_auth_dir/config.json ]] || {
+          printf 'refused unsafe registry-auth cleanup\n' >&2
+          return
+        }
+        [[ ! -e $registry_auth_dir/config.json ]] ||
+          unlink -- "$registry_auth_dir/config.json"
+        rmdir -- "$registry_auth_dir"
+        ;;
+      *) printf 'refused unsafe registry-auth cleanup\n' >&2 ;;
+    esac
+  fi
 }
 trap cleanup_staging EXIT
+
+run_predeployment_backup() {
+  local attempt status
+  for (( attempt = 1; attempt <= predeployment_backup_attempts; attempt++ )); do
+    if /usr/local/libexec/topomare-rockingest-container-launcher backup; then
+      return 0
+    else
+      status=$?
+    fi
+    [[ $status == 75 ]] || return "$status"
+    if (( attempt == predeployment_backup_attempts )); then
+      printf 'pre-deployment backup remained pressure- or lease-paused after bounded retries\n' >&2
+      return 75
+    fi
+    printf 'pre-deployment backup pressure- or lease-paused; idling before retry\n' >&2
+    sleep "$predeployment_backup_retry_seconds"
+  done
+}
 
 [[ $(id -u) == 0 ]] || { printf 'deployment requires root\n' >&2; exit 77; }
 case "$release_source" in
@@ -450,6 +485,21 @@ jq -e '
   printf 'restore compute registry configuration is not the exact GHCR-only shape\n' >&2
   exit 65
 }
+registry_auth_dir=$(mktemp -d /run/topomare-rockingest-deploy-registry.XXXXXXXX)
+[[ -d $registry_auth_dir && ! -L $registry_auth_dir \
+   && $(stat -c '%u:%g:%a:%h' -- "$registry_auth_dir") == 0:0:700:2 ]] || {
+  printf 'ephemeral deployment registry-auth directory is unsafe\n' >&2
+  exit 65
+}
+install -o 0 -g 0 -m 0400 -- "$compute_registry_config" "$registry_auth_dir/config.json"
+[[ -f $registry_auth_dir/config.json && ! -L $registry_auth_dir/config.json \
+   && $(stat -c '%u:%g:%a:%h' -- "$registry_auth_dir/config.json") == 0:0:400:1 \
+   && $(sha256sum "$registry_auth_dir/config.json" | awk '{print $1}') == \
+      $(sha256sum "$compute_registry_config" | awk '{print $1}') ]] || {
+  printf 'ephemeral deployment registry auth differs from its root-only source\n' >&2
+  exit 65
+}
+export DOCKER_CONFIG=$registry_auth_dir
 
 declare -A database_passwords=()
 declare -A observed_database_passwords=()
@@ -862,7 +912,7 @@ rollback() {
 trap rollback ERR
 
 if [[ -n $prior_release ]]; then
-  /usr/local/libexec/topomare-rockingest-container-launcher backup
+  run_predeployment_backup
   /usr/bin/docker compose --env-file "$prior_environment" \
     --file "$prior_release/ops/production/compose.yaml" \
     --profile codex-review --profile auto-patch stop

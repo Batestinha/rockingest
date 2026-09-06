@@ -31,6 +31,7 @@ install -d -o 0 -g 0 -m 0700 -- "$incoming_root"
 validation_dir=$(mktemp -d "$incoming_root/validation.XXXXXXXX")
 envelope="$validation_dir/envelope.tar.gz"
 envelope_tar="$validation_dir/envelope.tar"
+validation_home="$validation_dir/home"
 cleanup() {
   case "$validation_dir" in
     "$incoming_root"/validation.*) rm -rf -- "$validation_dir" ;;
@@ -38,6 +39,9 @@ cleanup() {
   esac
 }
 trap cleanup EXIT
+install -d -o 0 -g 0 -m 0700 -- "$validation_home"
+export HOME=$validation_home
+export XDG_CACHE_HOME=$validation_home/.cache
 
 dd of="$envelope" bs=1M count=17 iflag=fullblock status=none
 envelope_size=$(stat -c %s -- "$envelope")

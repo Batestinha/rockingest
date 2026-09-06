@@ -370,7 +370,7 @@ jobs:
       - name: Record active and previous registry protections
         if: steps.deploy.outputs.deployed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.ROCKINGEST_RELEASE_STATE_TOKEN }}
         run: |
           active=$(jq -ce \
             '[.artifacts[].digest] | select(length == 7 and all(.[]; test("^sha256:[a-f0-9]{64}$")))' \
