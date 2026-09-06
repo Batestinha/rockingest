@@ -126,12 +126,14 @@ only TCP port `2222` as `ssh_port_t` and rejects any conflicting local label.
 ```
 
 It generates one dedicated client key and a distinct host key, starts a
-separate sshd bound only to `127.0.0.1:2222`, and persists a raw-TCP Tailscale
-Funnel from public port `10000` to that listener. Both sshd and the sole
-`authorized_keys` entry force the restricted launcher; passwords, interactive
-sessions, TTYs, forwarding, and alternate public ports remain disabled. The
-provisioner also performs an end-to-end negative-envelope probe before it
-reports success.
+separate sshd bound only to `127.0.0.1:2222`, and persists a TLS-terminated TCP
+Tailscale Funnel from public port `10000` to that listener. GitHub wraps SSH in
+an OpenSSL proxy that verifies the Funnel certificate hostname, then verifies
+the separately pinned SSH host key. Both sshd and the sole `authorized_keys`
+entry force the restricted launcher; passwords, interactive sessions, TTYs,
+forwarding, and alternate public ports remain disabled. The provisioner
+resolves the Funnel name through a public resolver and performs an end-to-end
+negative-envelope probe through the public relay before it reports success.
 
 The resulting GitHub inputs have fixed root-only filesystem paths. A
 machine-authenticated `gh` session may commission the two secrets directly on

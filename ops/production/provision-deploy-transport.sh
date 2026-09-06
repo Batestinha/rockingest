@@ -36,8 +36,8 @@ trap cleanup EXIT
 
 [[ $# == 0 ]] || die 'arguments are forbidden'
 [[ $(id -u) == 0 ]] || die 'root is required'
-for command in awk chmod chown grep id install jq mktemp mv realpath sed seq sleep sort \
-  ss ssh ssh-keygen sshd stat systemctl tailscale truncate unlink wc; do
+for command in awk chmod chown dig grep id install jq mktemp mv openssl realpath sed \
+  seq sleep sort ss ssh ssh-keygen sshd stat systemctl tailscale truncate unlink wc; do
   command -v "$command" >/dev/null 2>&1 || die "missing command: $command"
 done
 [[ -x $restricted_deployer ]] || die 'the reviewed restricted deployer is unavailable'
@@ -183,18 +183,75 @@ done
 [[ $listener_ready == true ]] ||
   die 'the delivery sshd is not bound to its sole loopback listener'
 
-tailscale funnel --bg --yes --tcp="$public_port" \
-  "tcp://127.0.0.1:$local_port" >/dev/null
 funnel_status=$(tailscale funnel status --json)
-jq -e --arg port "$public_port" \
+if jq -e 'type == "object" and length == 0' <<<"$funnel_status" >/dev/null; then
+  :
+elif jq -e --arg port "$public_port" \
+  --arg endpoint "$funnel_dns_name:$public_port" \
+  --arg target "127.0.0.1:$local_port" \
+  --arg tls_name "$funnel_dns_name" '
+  (.AllowFunnel | keys) == [$endpoint]
+  and (.TCP | keys) == [$port]
+  and .AllowFunnel[$endpoint] == true
+  and .TCP[$port].TCPForward == $target
+  and .TCP[$port].TerminateTLS == $tls_name
+' <<<"$funnel_status" >/dev/null; then
+  :
+elif jq -e --arg port "$public_port" \
   --arg endpoint "$funnel_dns_name:$public_port" \
   --arg target "127.0.0.1:$local_port" '
   (.AllowFunnel | keys) == [$endpoint]
   and (.TCP | keys) == [$port]
   and .AllowFunnel[$endpoint] == true
   and .TCP[$port].TCPForward == $target
-  and ((.TCP[$port].TerminateTLS // false) == false)
+  and ((.TCP[$port] | has("TerminateTLS")) == false)
+' <<<"$funnel_status" >/dev/null; then
+  tailscale funnel --yes --tcp="$public_port" off >/dev/null
+else
+  die 'an existing Funnel configuration conflicts with the delivery boundary'
+fi
+
+tailscale funnel --bg --yes --tls-terminated-tcp="$public_port" \
+  "tcp://127.0.0.1:$local_port" >/dev/null
+funnel_status=$(tailscale funnel status --json)
+jq -e --arg port "$public_port" \
+  --arg endpoint "$funnel_dns_name:$public_port" \
+  --arg target "127.0.0.1:$local_port" \
+  --arg tls_name "$funnel_dns_name" '
+  (.AllowFunnel | keys) == [$endpoint]
+  and (.TCP | keys) == [$port]
+  and .AllowFunnel[$endpoint] == true
+  and .TCP[$port].TCPForward == $target
+  and .TCP[$port].TerminateTLS == $tls_name
 ' <<<"$funnel_status" >/dev/null || die 'the public Funnel boundary is not exact'
+
+funnel_public_addresses=()
+for public_resolver in 1.1.1.1 8.8.8.8; do
+  mapfile -t funnel_public_addresses < <(
+    dig +time=2 +tries=1 +short "@$public_resolver" "$funnel_dns_name" A |
+      awk -F. '
+        NF == 4 {
+          valid = 1
+          for (octet = 1; octet <= 4; octet += 1) {
+            if ($octet !~ /^[0-9]+$/ || $octet + 0 > 255) valid = 0
+          }
+          if (!valid || $1 + 0 == 0 || $1 + 0 == 10 || $1 + 0 == 127 || $1 + 0 >= 224) next
+          if ($1 + 0 == 100 && $2 + 0 >= 64 && $2 + 0 <= 127) next
+          if ($1 + 0 == 169 && $2 + 0 == 254) next
+          if ($1 + 0 == 172 && $2 + 0 >= 16 && $2 + 0 <= 31) next
+          if ($1 + 0 == 192 && $2 + 0 == 168) next
+          print
+        }
+      ' | LC_ALL=C sort -u
+  )
+  [[ ${#funnel_public_addresses[@]} -gt 0 ]] && break
+done
+[[ ${#funnel_public_addresses[@]} -gt 0 && ${#funnel_public_addresses[@]} -le 16 ]] ||
+  die 'the Funnel name has no bounded public IPv4 answer'
+public_address=${funnel_public_addresses[0]}
+proxy_command="openssl s_client -quiet -verify_return_error \
+-verify_hostname $funnel_dns_name -connect $public_address:$public_port \
+-servername $funnel_dns_name"
 
 probe_output=$(mktemp /run/rockingest-deploy-transport-probe.XXXXXXXX)
 probe_succeeded=false
@@ -203,7 +260,8 @@ for _probe_attempt in $(seq 1 20); do
   set +e
   printf 'invalid-envelope' | ssh -T -p "$public_port" -i "$client_key" \
     -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-    -o ConnectTimeout=5 -o UserKnownHostsFile="$known_hosts" \
+    -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+    -o UserKnownHostsFile="$known_hosts" -o "ProxyCommand=$proxy_command" \
     "root@$funnel_dns_name" rockingest-deploy >"$probe_output" 2>&1
   probe_status=$?
   set -e

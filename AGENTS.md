@@ -45,8 +45,10 @@
   compute. Image staging may receive registry auth only on stdin into `/run`;
   it must destroy that auth on every exit.
 - GitHub production delivery uses only the dedicated sshd bound to
-  `127.0.0.1:2222` and the persistent raw-TCP Tailscale Funnel on port `10000`.
-  Both sshd and its sole `authorized_keys` entry must force
+  `127.0.0.1:2222` and the persistent TLS-terminated TCP Tailscale Funnel on
+  port `10000`. GitHub SSH must traverse an OpenSSL proxy that verifies the
+  Funnel certificate hostname before applying the pinned SSH host key. Both
+  sshd and its sole `authorized_keys` entry must force
   `topomare-rockingest-restricted-deploy`; interactive login, forwarding, TTYs,
   passwords, the host's ordinary SSH listener, and alternate Funnel ports are
   forbidden. GitHub receives the client key and pinned host key only from

@@ -228,6 +228,10 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
     assert.match(workflow, /ssh-keygen -y -f "\$RUNNER_TEMP\/ssh\/key" >\/dev\/null/u);
     assert.match(workflow, /ssh -T -p "\$DEPLOY_PORT" -i "\$RUNNER_TEMP\/ssh\/key"/u);
     assert.match(workflow, /StrictHostKeyChecking=yes/u);
+    assert.match(workflow,
+      /openssl s_client -quiet -verify_return_error[\s\S]+-verify_hostname \$DEPLOY_HOST/u);
+    assert.match(workflow, /-o "ProxyCommand=\$proxy_command"/u);
+    assert.match(workflow, /ServerAliveInterval=15 -o ServerAliveCountMax=4/u);
     assert.match(workflow, /UserKnownHostsFile="\$RUNNER_TEMP\/ssh\/known_hosts"/u);
   }
 
@@ -282,9 +286,16 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
   assert.match(deployTransport,
     /restrict,command="%s" %s rockingest-production-delivery/u);
   assert.match(deployTransport,
-    /tailscale funnel --bg --yes --tcp="\$public_port"[\s\S]+tcp:\/\/127\.0\.0\.1:\$local_port/u);
+    /tailscale funnel --bg --yes --tls-terminated-tcp="\$public_port"[\s\S]+tcp:\/\/127\.0\.0\.1:\$local_port/u);
+  assert.doesNotMatch(deployTransport,
+    /tailscale funnel --bg --yes --tcp="\$public_port"/u);
   assert.match(deployTransport, /\(\.AllowFunnel \| keys\) == \[\$endpoint\]/u);
   assert.match(deployTransport, /\(\.TCP \| keys\) == \[\$port\]/u);
+  assert.match(deployTransport, /\.TCP\[\$port\]\.TerminateTLS == \$tls_name/u);
+  assert.match(deployTransport, /dig \+time=2 \+tries=1 \+short "@\$public_resolver"/u);
+  assert.match(deployTransport,
+    /openssl s_client -quiet -verify_return_error[\s\S]+-verify_hostname \$funnel_dns_name/u);
+  assert.match(deployTransport, /-o "ProxyCommand=\$proxy_command"/u);
   assert.match(deployTransport, /printf 'invalid-envelope' \| ssh -T -p "\$public_port"/u);
   assert.match(deployTransport, /\[\[ \$probe_status == 65 \]\]/u);
   assert.doesNotMatch(deployTransport, /(?:cat|base64).*\$client_key/u);

@@ -344,10 +344,16 @@ jobs:
           [[ "$known_host_endpoint" == "[$DEPLOY_HOST]:$DEPLOY_PORT" ]]
           [[ "$known_host_type" == ssh-ed25519 ]]
           [[ "$known_host_key" =~ ^[A-Za-z0-9+/]+={0,2}$ && -z "$known_host_extra" ]]
+          openssl version >/dev/null
+          proxy_command="openssl s_client -quiet -verify_return_error \
+          -verify_hostname $DEPLOY_HOST -connect $DEPLOY_HOST:$DEPLOY_PORT \
+          -servername $DEPLOY_HOST"
           set +e
           ssh -T -p "$DEPLOY_PORT" -i "$RUNNER_TEMP/ssh/key" \
             -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            -o "ProxyCommand=$proxy_command" \
             -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
             "$DEPLOY_USER@$DEPLOY_HOST" rockingest-deploy \
             <"$RUNNER_TEMP/rockingest-deployment-envelope.tar.gz"

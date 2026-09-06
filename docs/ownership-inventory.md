@@ -167,8 +167,9 @@ Only these host transport endpoints are owned:
 - `127.0.0.1:3350` — application gateway for Platform routing
 - `127.0.0.1:3351` — private liveness/readiness/Prometheus target
 - `127.0.0.1:2222` — dedicated forced-command deployment sshd
-- Tailscale Funnel TCP `10000` — public forwarding only to
-  `127.0.0.1:2222`; the host's ordinary SSH listener is never exposed
+- Tailscale Funnel TLS-terminated TCP `10000` — public forwarding only to
+  `127.0.0.1:2222`; GitHub verifies the Funnel certificate and pinned SSH host
+  key, and the host's ordinary SSH listener is never exposed
 
 Historical development loopback ports 4100/5174 are not production inputs.
 
