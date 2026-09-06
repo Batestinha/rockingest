@@ -69,7 +69,8 @@ ensure_key_pair() {
   [[ -f $public_key && ! -L $public_key \
      && $(stat -c '%u:%g:%a:%h' -- "$public_key") == 0:0:444:1 ]] ||
     die "public key metadata is unsafe: $public_key"
-  derived=$(ssh-keygen -y -f "$private_key")
+  derived=$(ssh-keygen -y -f "$private_key" |
+    sed -n -E 's/^(ssh-ed25519 [A-Za-z0-9+\/]+={0,2})( .*)?$/\1/p')
   recorded=$(sed -n -E 's/^(ssh-ed25519 [A-Za-z0-9+\/]+={0,2})( .*)?$/\1/p' "$public_key")
   [[ -n $recorded && $derived == "$recorded" ]] ||
     die "key pair does not match: $private_key"
@@ -78,8 +79,10 @@ ensure_key_pair() {
 ensure_key_pair "$client_key" "$client_public_key" rockingest-production-delivery
 ensure_key_pair "$host_key" "$host_public_key" rockingest-production-delivery-host
 
-client_public=$(ssh-keygen -y -f "$client_key")
-host_public=$(ssh-keygen -y -f "$host_key")
+client_public=$(ssh-keygen -y -f "$client_key" |
+  sed -n -E 's/^(ssh-ed25519 [A-Za-z0-9+\/]+={0,2})( .*)?$/\1/p')
+host_public=$(ssh-keygen -y -f "$host_key" |
+  sed -n -E 's/^(ssh-ed25519 [A-Za-z0-9+\/]+={0,2})( .*)?$/\1/p')
 [[ $client_public == ssh-ed25519\ * && $host_public == ssh-ed25519\ * ]] ||
   die 'only Ed25519 delivery keys are accepted'
 

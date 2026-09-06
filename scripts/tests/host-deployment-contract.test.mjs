@@ -261,6 +261,9 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
   assert.match(deployTransport, /github-actions-known-hosts/u);
   assert.match(deployTransport, /ssh-host-ed25519/u);
   assert.match(deployTransport, /0:0:400:1/u);
+  assert.equal(deployTransport.match(
+    /sed -n -E 's\/\^\(ssh-ed25519 \[A-Za-z0-9\+\\\/\]/gu
+  )?.length, 4);
   assert.match(deployTransport,
     /restrict,command="%s" %s rockingest-production-delivery/u);
   assert.match(deployTransport,
