@@ -477,7 +477,14 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     autoPatchEnvironment.ROCKINGEST_RELEASE_TREE ===
     requireEnvironment(environment, "ROCKINGEST_RELEASE_TREE"),
   "automation_source_identity_invalid");
-  const autoPatchCommand = JSON.stringify(model.services["auto-patch"].command ?? []);
+  const autoPatchCommandValue = model.services["auto-patch"].command ?? [];
+  const autoPatchCommand = Array.isArray(autoPatchCommandValue)
+    ? autoPatchCommandValue.join("\n")
+    : String(autoPatchCommandValue);
+  const homePreparation = autoPatchCommand.indexOf('install -d -m 0700 -- "$$HOME"');
+  const githubCredentialSetup = autoPatchCommand.indexOf("gh auth setup-git");
+  invariant(homePreparation >= 0 && githubCredentialSetup > homePreparation,
+    "automation_private_home_missing");
   invariant(autoPatchCommand.includes("git -C /app fetch") &&
     autoPatchCommand.includes("git -C /app update-ref refs/heads/main"),
   "automation_source_checkout_missing");

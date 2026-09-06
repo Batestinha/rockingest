@@ -314,6 +314,7 @@ services:
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
         export ROCKINGEST_MODEL_PROXY_TOKEN="$$(cat /run/secrets/model-proxy-client-token)"
         export GH_TOKEN="$$(cat /run/secrets/github-automation-pat)"
+        install -d -m 0700 -- "$$HOME"
         printf '%s\n' "$$ROCKINGEST_RELEASE_COMMIT" | grep -Eq '^[a-f0-9]{40}$$'
         printf '%s\n' "$$ROCKINGEST_RELEASE_TREE" | grep -Eq '^[a-f0-9]{40}$$'
         test "$$(git -C /app remote get-url origin)" = https://github.com/Batestinha/rockingest.git

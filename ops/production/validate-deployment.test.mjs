@@ -228,6 +228,14 @@ test("the sole production Compose input contains isolated automation profiles", 
     "database", "gateway", "ingestion-worker", "migration", "model-budget-proxy",
     "runtime-access", "web", "web-capture",
   ]);
+  assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+
+  const missingPrivateHome = structuredClone(model);
+  missingPrivateHome.services["auto-patch"].command =
+    missingPrivateHome.services["auto-patch"].command.map((part) =>
+      part.replace('install -d -m 0700 -- "$$HOME"\n', ""));
+  assert.throws(() => validateRenderedCompose(missingPrivateHome, environment,
+    { allowExample: true }), /automation_private_home_missing/u);
 });
 
 test("scratch filesystems render as one exact portable mount per service", () => {
