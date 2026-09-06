@@ -4,7 +4,8 @@ import test from "node:test";
 
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
   provisionStorage, releaseWorkflow, egressPolicy, startupUnit, computeEgress,
-  computeSsh, computeLauncher, apiServer, credentialImporter] = await Promise.all([
+  computeSsh, computeLauncher, apiServer, credentialImporter, deployTransport,
+  deploySshdConfig, deploySshdUnit] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
@@ -21,7 +22,16 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
   readFile(new URL("../../ops/production/strongsidecar-compute-ssh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/strongsidecar-compute-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../apps/api/src/server.ts", import.meta.url), "utf8"),
-  readFile(new URL("../../apps/api/src/importModelCredential.ts", import.meta.url), "utf8")
+  readFile(new URL("../../apps/api/src/importModelCredential.ts", import.meta.url), "utf8"),
+  readFile(new URL(
+    "../../ops/production/provision-deploy-transport.sh",
+    import.meta.url
+  ), "utf8"),
+  readFile(new URL("../../ops/production/deploy-sshd_config", import.meta.url), "utf8"),
+  readFile(new URL(
+    "../../ops/production/systemd/topomare-rockingest-deploy-ssh.service",
+    import.meta.url
+  ), "utf8")
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
@@ -205,6 +215,62 @@ test("delivery and scheduled operations expose no arbitrary host command", () =>
   assert.match(containerLauncher, /restore-rehearsal\) mode=restore-rehearsal/u);
   assert.match(containerLauncher, /restic-init\) mode=init/u);
   assert.match(containerLauncher, /arbitrary launcher arguments are forbidden/u);
+});
+
+test("unattended GitHub delivery terminates at one pinned forced-command transport", () => {
+  for (const workflow of [releaseWorkflow, commissioningWorkflow]) {
+    assert.match(workflow, /DEPLOY_PORT: \$\{\{ vars\.ROCKINGEST_DEPLOY_PORT \}\}/u);
+    assert.match(workflow,
+      /\[\[ "\$DEPLOY_USER" == root && "\$DEPLOY_PORT" == 10000 \]\]/u);
+    assert.match(workflow,
+      /"\$known_host_endpoint" == "\[\$DEPLOY_HOST\]:\$DEPLOY_PORT"/u);
+    assert.match(workflow, /"\$known_host_type" == ssh-ed25519/u);
+    assert.match(workflow, /ssh-keygen -y -f "\$RUNNER_TEMP\/ssh\/key" >\/dev\/null/u);
+    assert.match(workflow, /ssh -T -p "\$DEPLOY_PORT" -i "\$RUNNER_TEMP\/ssh\/key"/u);
+    assert.match(workflow, /StrictHostKeyChecking=yes/u);
+    assert.match(workflow, /UserKnownHostsFile="\$RUNNER_TEMP\/ssh\/known_hosts"/u);
+  }
+
+  assert.match(deploySshdConfig, /^Port 2222$/mu);
+  assert.match(deploySshdConfig, /^ListenAddress 127\.0\.0\.1$/mu);
+  assert.match(deploySshdConfig,
+    /^AuthorizedKeysFile \/etc\/topomare\/rockingest\/deploy-ssh\/authorized_keys$/mu);
+  assert.match(deploySshdConfig,
+    /^ForceCommand \/usr\/local\/libexec\/topomare-rockingest-restricted-deploy$/mu);
+  for (const disabled of [
+    "PasswordAuthentication no",
+    "KbdInteractiveAuthentication no",
+    "PermitUserEnvironment no",
+    "AllowAgentForwarding no",
+    "AllowTcpForwarding no",
+    "PermitTunnel no",
+    "PermitTTY no",
+    "DisableForwarding yes"
+  ]) {
+    assert.match(deploySshdConfig, new RegExp(`^${disabled}$`, "mu"));
+  }
+
+  assert.match(deploySshdUnit,
+    /ExecStartPre=\/usr\/sbin\/sshd -t -f \/etc\/topomare\/rockingest\/deploy-ssh\/sshd_config/u);
+  assert.match(deploySshdUnit,
+    /ExecStart=\/usr\/sbin\/sshd -D -e -f \/etc\/topomare\/rockingest\/deploy-ssh\/sshd_config/u);
+  assert.match(deploySshdUnit, /\n\[Install\]\nWantedBy=multi-user\.target\n$/u);
+
+  assert.match(deployTransport, /\[\[ \$# == 0 \]\]/u);
+  assert.match(deployTransport, /github-actions-ed25519/u);
+  assert.match(deployTransport, /github-actions-known-hosts/u);
+  assert.match(deployTransport, /ssh-host-ed25519/u);
+  assert.match(deployTransport, /0:0:400:1/u);
+  assert.match(deployTransport,
+    /restrict,command="%s" %s rockingest-production-delivery/u);
+  assert.match(deployTransport,
+    /tailscale funnel --bg --yes --tcp="\$public_port"[\s\S]+tcp:\/\/127\.0\.0\.1:\$local_port/u);
+  assert.match(deployTransport, /\(\.AllowFunnel \| keys\) == \[\$port\]/u);
+  assert.match(deployTransport, /\(\.TCP \| keys\) == \[\$port\]/u);
+  assert.match(deployTransport, /printf 'invalid-envelope' \| ssh -T -p "\$public_port"/u);
+  assert.match(deployTransport, /\[\[ \$probe_status == 65 \]\]/u);
+  assert.doesNotMatch(deployTransport, /(?:cat|base64).*\$client_key/u);
+  assert.doesNotMatch(deployTransport, /export .*client_key|DEPLOY_KEY=/u);
 });
 
 test("container launcher resolves reviewed aliases to one paired immutable release", () => {

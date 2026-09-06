@@ -326,17 +326,28 @@ jobs:
         env:
           DEPLOY_HOST: ${{ vars.ROCKINGEST_DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.ROCKINGEST_DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.ROCKINGEST_DEPLOY_PORT }}
           DEPLOY_KEY: ${{ secrets.ROCKINGEST_DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.ROCKINGEST_DEPLOY_KNOWN_HOSTS }}
         run: |
-          [[ -n "$DEPLOY_HOST" && -n "$DEPLOY_USER" && -n "$DEPLOY_KEY" && -n "$KNOWN_HOSTS" ]]
+          [[ "$DEPLOY_HOST" =~ ^[a-z0-9][a-z0-9-]*\.[a-z0-9-]+\.ts\.net$ ]]
+          [[ "$DEPLOY_USER" == root && "$DEPLOY_PORT" == 10000 ]]
+          [[ -n "$DEPLOY_KEY" && -n "$KNOWN_HOSTS" ]]
           install -d -m 0700 "$RUNNER_TEMP/ssh"
           printf '%s\n' "$DEPLOY_KEY" >"$RUNNER_TEMP/ssh/key"
           printf '%s\n' "$KNOWN_HOSTS" >"$RUNNER_TEMP/ssh/known_hosts"
           chmod 0600 "$RUNNER_TEMP/ssh/key" "$RUNNER_TEMP/ssh/known_hosts"
+          ssh-keygen -y -f "$RUNNER_TEMP/ssh/key" >/dev/null
+          [[ $(wc -l <"$RUNNER_TEMP/ssh/known_hosts") == 1 ]]
+          IFS=' ' read -r known_host_endpoint known_host_type known_host_key known_host_extra \
+            <"$RUNNER_TEMP/ssh/known_hosts"
+          [[ "$known_host_endpoint" == "[$DEPLOY_HOST]:$DEPLOY_PORT" ]]
+          [[ "$known_host_type" == ssh-ed25519 ]]
+          [[ "$known_host_key" =~ ^[A-Za-z0-9+/]+={0,2}$ && -z "$known_host_extra" ]]
           set +e
-          ssh -T -i "$RUNNER_TEMP/ssh/key" \
+          ssh -T -p "$DEPLOY_PORT" -i "$RUNNER_TEMP/ssh/key" \
             -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
             -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
             "$DEPLOY_USER@$DEPLOY_HOST" rockingest-deploy \
             <"$RUNNER_TEMP/rockingest-deployment-envelope.tar.gz"

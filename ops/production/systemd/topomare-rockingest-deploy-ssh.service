@@ -1,0 +1,30 @@
+[Unit]
+Description=Rockingest forced-command delivery SSH transport
+After=network-online.target tailscaled.service
+Wants=network-online.target tailscaled.service
+ConditionPathIsExecutable=/usr/local/libexec/topomare-rockingest-restricted-deploy
+
+[Service]
+Type=simple
+UMask=0077
+RuntimeDirectory=topomare-rockingest-deploy-ssh
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/sshd -t -f /etc/topomare/rockingest/deploy-ssh/sshd_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/topomare/rockingest/deploy-ssh/sshd_config
+Restart=on-failure
+RestartSec=5s
+PrivateTmp=true
+ProtectHome=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

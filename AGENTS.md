@@ -44,6 +44,16 @@
   remote execution must fail closed rather than silently fall back to local
   compute. Image staging may receive registry auth only on stdin into `/run`;
   it must destroy that auth on every exit.
+- GitHub production delivery uses only the dedicated sshd bound to
+  `127.0.0.1:2222` and the persistent raw-TCP Tailscale Funnel on port `10000`.
+  Both sshd and its sole `authorized_keys` entry must force
+  `topomare-rockingest-restricted-deploy`; interactive login, forwarding, TTYs,
+  passwords, the host's ordinary SSH listener, and alternate Funnel ports are
+  forbidden. GitHub receives the client key and pinned host key only from
+  `/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519` and
+  `/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts` on stdin.
+  Agents may invoke the reviewed provisioning consumer but must never print
+  either file or place the private key in argv or an environment variable.
 - `compose.development.yaml` is development-only and may build/mount source.
 - Production validator changes need positive and negative targeted tests.
 - Do not add host Node/Python/application systemd jobs. Scheduling may invoke

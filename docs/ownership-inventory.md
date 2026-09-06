@@ -78,6 +78,12 @@ Rockingest may provision only the following fresh resources.
 - `/etc/topomare/rockingest/production.env`, `previous.env`, and
   `commissioning.env` symlinks
 - `/etc/topomare/rockingest/secrets/*`
+- `/etc/topomare/rockingest/deploy-ssh/sshd_config`
+- `/etc/topomare/rockingest/deploy-ssh/authorized_keys`
+- `/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519` and `.pub`
+- `/etc/topomare/rockingest/deploy-ssh/ssh-host-ed25519` and `.pub`
+- `/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts`
+- `/etc/topomare/rockingest/deploy-ssh/github-actions-endpoint.env`
 - `/etc/topomare/rockingest/platform-contract.commit`
 - `/etc/topomare/rockingest/rockdb-contract.commit`
 - `/etc/topomare/rockingest/incident-holds/<40-char-commit>`
@@ -98,9 +104,11 @@ the plaintext provider key.
 - `/usr/local/libexec/topomare-rockingest-restricted-deploy`
 - `/usr/local/libexec/topomare-rockingest-deploy-release`
 - `/usr/local/libexec/topomare-rockingest-container-launcher`
+- `/usr/local/libexec/topomare-rockingest-provision-deploy-transport`
 - `/usr/local/libexec/topomare-rockingest-provision-storage`
 - `/usr/local/libexec/topomare-rockingest-cleanup`
 - `topomare-rockingest.service`
+- `topomare-rockingest-deploy-ssh.service`
 - `topomare-rockingest-backup.service` and `.timer`
 - `topomare-rockingest-restore-rehearsal.service` and `.timer`
 
@@ -153,10 +161,13 @@ Seven GHCR packages are Rockingest-scoped: `rockingest-database`,
 image supplies migration, ACL, and proxy processes; the database image supplies
 backup/rehearsal without creating additional image identities.
 
-Only two host ports are owned:
+Only these host transport endpoints are owned:
 
 - `127.0.0.1:3350` — application gateway for Platform routing
 - `127.0.0.1:3351` — private liveness/readiness/Prometheus target
+- `127.0.0.1:2222` — dedicated forced-command deployment sshd
+- Tailscale Funnel TCP `10000` — public forwarding only to
+  `127.0.0.1:2222`; the host's ordinary SSH listener is never exposed
 
 Historical development loopback ports 4100/5174 are not production inputs.
 

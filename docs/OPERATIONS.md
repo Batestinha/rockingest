@@ -85,10 +85,15 @@ install -o root -g root -m 0755 ops/production/host-deploy-release.sh \
   /usr/local/libexec/topomare-rockingest-deploy-release
 install -o root -g root -m 0755 ops/production/rockingest-container-launcher \
   /usr/local/libexec/topomare-rockingest-container-launcher
+install -o root -g root -m 0755 ops/production/provision-deploy-transport.sh \
+  /usr/local/libexec/topomare-rockingest-provision-deploy-transport
 install -o root -g root -m 0755 ops/production/cleanup-rockingest.sh \
   /usr/local/libexec/topomare-rockingest-cleanup
 install -o root -g root -m 0755 ops/production/provision-storage.sh \
   /usr/local/libexec/topomare-rockingest-provision-storage
+install -d -o root -g root -m 0700 /etc/topomare/rockingest/deploy-ssh
+install -o root -g root -m 0600 ops/production/deploy-sshd_config \
+  /etc/topomare/rockingest/deploy-ssh/sshd_config
 install -o root -g root -m 0644 ops/production/systemd/topomare-rockingest* \
   /etc/systemd/system/
 systemctl daemon-reload
@@ -109,6 +114,39 @@ The launcher rejects every `SSH_ORIGINAL_COMMAND` except
 `rockingest-deploy`, caps the envelope at 16 MiB, checks the exact archive
 shape, verifies both GitHub OIDC signatures, and invokes the host deployer. It
 does not accept CI-provided application configuration or secrets.
+
+GitHub delivery does not use the host's ordinary SSH listener. Install an
+OpenSSH server and Tailscale, authenticate this state host to its tailnet once,
+and invoke the reviewed, argument-free provisioner as root:
+
+```bash
+/usr/local/libexec/topomare-rockingest-provision-deploy-transport
+```
+
+It generates one dedicated client key and a distinct host key, starts a
+separate sshd bound only to `127.0.0.1:2222`, and persists a raw-TCP Tailscale
+Funnel from public port `10000` to that listener. Both sshd and the sole
+`authorized_keys` entry force the restricted launcher; passwords, interactive
+sessions, TTYs, forwarding, and alternate public ports remain disabled. The
+provisioner also performs an end-to-end negative-envelope probe before it
+reports success.
+
+The resulting GitHub inputs have fixed root-only filesystem paths. A
+machine-authenticated `gh` session may commission the two secrets directly on
+stdin without reading them into an argument, environment variable, terminal,
+or chat:
+
+```bash
+dd if=/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519 status=none | \
+  gh secret set ROCKINGEST_DEPLOY_SSH_KEY --repo batestinha/rockingest
+dd if=/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts status=none | \
+  gh secret set ROCKINGEST_DEPLOY_KNOWN_HOSTS --repo batestinha/rockingest
+```
+
+Set the three non-secret values from
+`/etc/topomare/rockingest/deploy-ssh/github-actions-endpoint.env`. Never print
+or source the private key. Re-running the provisioner preserves both key pairs,
+rebuilds the derived files atomically, and revalidates the whole boundary.
 
 ## Static configuration and secrets
 
@@ -280,7 +318,8 @@ Configure the protected `production` environment and at least these repository
 values:
 
 - Variables: `TOPOMARE_PLATFORM_CONTRACT_COMMIT`, `ROCKDB_CONTRACT_COMMIT`,
-  `ROCKINGEST_DEPLOY_HOST`, `ROCKINGEST_DEPLOY_USER`, and initially
+  `ROCKINGEST_DEPLOY_HOST`, `ROCKINGEST_DEPLOY_USER`,
+  `ROCKINGEST_DEPLOY_PORT=10000`, and initially
   `ROCKINGEST_COMMISSIONED=false`.
 - Secrets: `PROVIDER_CONTRACTS_TOKEN`, `ROCKINGEST_DEPLOY_SSH_KEY`, and
   `ROCKINGEST_DEPLOY_KNOWN_HOSTS`.
