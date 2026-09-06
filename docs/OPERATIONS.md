@@ -117,7 +117,9 @@ does not accept CI-provided application configuration or secrets.
 
 GitHub delivery does not use the host's ordinary SSH listener. Install an
 OpenSSH server and Tailscale, authenticate this state host to its tailnet once,
-and invoke the reviewed, argument-free provisioner as root:
+and invoke the reviewed, argument-free provisioner as root. On an SELinux host,
+install the distribution's `semanage` provider as well; the provisioner claims
+only TCP port `2222` as `ssh_port_t` and rejects any conflicting local label.
 
 ```bash
 /usr/local/libexec/topomare-rockingest-provision-deploy-transport

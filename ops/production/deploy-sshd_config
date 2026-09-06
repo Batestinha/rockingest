@@ -10,7 +10,7 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 ChallengeResponseAuthentication no
-UsePAM no
+UsePAM yes
 PermitRootLogin prohibit-password
 AllowUsers root
 PermitEmptyPasswords no

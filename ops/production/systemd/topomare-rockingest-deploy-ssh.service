@@ -2,7 +2,7 @@
 Description=Rockingest forced-command delivery SSH transport
 After=network-online.target tailscaled.service
 Wants=network-online.target tailscaled.service
-ConditionPathIsExecutable=/usr/local/libexec/topomare-rockingest-restricted-deploy
+ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-restricted-deploy
 
 [Service]
 Type=simple

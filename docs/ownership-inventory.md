@@ -84,6 +84,7 @@ Rockingest may provision only the following fresh resources.
 - `/etc/topomare/rockingest/deploy-ssh/ssh-host-ed25519` and `.pub`
 - `/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts`
 - `/etc/topomare/rockingest/deploy-ssh/github-actions-endpoint.env`
+- SELinux local port assignment `ssh_port_t/tcp/2222`, when SELinux is enabled
 - `/etc/topomare/rockingest/platform-contract.commit`
 - `/etc/topomare/rockingest/rockdb-contract.commit`
 - `/etc/topomare/rockingest/incident-holds/<40-char-commit>`

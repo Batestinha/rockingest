@@ -15,6 +15,7 @@ readonly restricted_deployer=/usr/local/libexec/topomare-rockingest-restricted-d
 readonly service=topomare-rockingest-deploy-ssh.service
 readonly public_port=10000
 readonly local_port=2222
+readonly selinux_port_type=ssh_port_t
 staging_file=
 probe_output=
 
@@ -35,8 +36,8 @@ trap cleanup EXIT
 
 [[ $# == 0 ]] || die 'arguments are forbidden'
 [[ $(id -u) == 0 ]] || die 'root is required'
-for command in chmod chown grep id install jq mktemp mv realpath sed seq sleep ss ssh \
-  ssh-keygen sshd stat systemctl tailscale truncate unlink wc; do
+for command in awk chmod chown grep id install jq mktemp mv realpath sed seq sleep sort \
+  ss ssh ssh-keygen sshd stat systemctl tailscale truncate unlink wc; do
   command -v "$command" >/dev/null 2>&1 || die "missing command: $command"
 done
 [[ -x $restricted_deployer ]] || die 'the reviewed restricted deployer is unavailable'
@@ -131,21 +132,66 @@ done
    && $(wc -l <"$endpoint_environment") == 3 ]] ||
   die 'generated delivery files have an invalid shape'
 
+selinux_specific_types_for_port() {
+  LC_ALL=C semanage port -l | awk -v requested="$local_port" '
+    NR > 1 && $2 == "tcp" && $1 != "unreserved_port_t" {
+      type = $1
+      for (field = 3; field <= NF; field += 1) {
+        token = $field
+        gsub(/,/, "", token)
+        if (token ~ /^[0-9]+$/ && token + 0 == requested + 0) {
+          print type
+        } else if (token ~ /^[0-9]+-[0-9]+$/) {
+          split(token, bounds, "-")
+          if (requested + 0 >= bounds[1] + 0 && requested + 0 <= bounds[2] + 0) {
+            print type
+          }
+        }
+      }
+    }
+  ' | LC_ALL=C sort -u
+}
+
+if command -v getenforce >/dev/null 2>&1 && [[ $(getenforce) != Disabled ]]; then
+  command -v semanage >/dev/null 2>&1 ||
+    die 'semanage is required while SELinux is enabled'
+  observed_selinux_types=$(selinux_specific_types_for_port)
+  case "$observed_selinux_types" in
+    '') semanage port -a -t "$selinux_port_type" -p tcp "$local_port" ;;
+    "$selinux_port_type") ;;
+    *) die 'the delivery port already has a conflicting SELinux type' ;;
+  esac
+  [[ $(selinux_specific_types_for_port) == "$selinux_port_type" ]] ||
+    die 'the delivery port does not have the exact SSH SELinux type'
+fi
+
 sshd -t -f "$sshd_config"
 systemctl daemon-reload
-systemctl enable --now "$service"
+systemctl enable "$service"
+systemctl restart "$service"
 systemctl is-active --quiet "$service"
-mapfile -t listener_lines < <(ss -H -ltn "sport = :$local_port")
-[[ ${#listener_lines[@]} == 1 && ${listener_lines[0]} == *"127.0.0.1:$local_port"* ]] ||
+listener_ready=false
+for _listener_attempt in $(seq 1 10); do
+  mapfile -t listener_lines < <(ss -H -ltn "sport = :$local_port")
+  if [[ ${#listener_lines[@]} == 1 \
+     && ${listener_lines[0]} == *"127.0.0.1:$local_port"* ]]; then
+    listener_ready=true
+    break
+  fi
+  sleep 1
+done
+[[ $listener_ready == true ]] ||
   die 'the delivery sshd is not bound to its sole loopback listener'
 
 tailscale funnel --bg --yes --tcp="$public_port" \
   "tcp://127.0.0.1:$local_port" >/dev/null
 funnel_status=$(tailscale funnel status --json)
-jq -e --arg port "$public_port" --arg target "127.0.0.1:$local_port" '
-  (.AllowFunnel | keys) == [$port]
+jq -e --arg port "$public_port" \
+  --arg endpoint "$funnel_dns_name:$public_port" \
+  --arg target "127.0.0.1:$local_port" '
+  (.AllowFunnel | keys) == [$endpoint]
   and (.TCP | keys) == [$port]
-  and .AllowFunnel[$port] == true
+  and .AllowFunnel[$endpoint] == true
   and .TCP[$port].TCPForward == $target
   and ((.TCP[$port].TerminateTLS // false) == false)
 ' <<<"$funnel_status" >/dev/null || die 'the public Funnel boundary is not exact'

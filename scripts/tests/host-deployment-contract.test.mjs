@@ -237,6 +237,8 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
     /^AuthorizedKeysFile \/etc\/topomare\/rockingest\/deploy-ssh\/authorized_keys$/mu);
   assert.match(deploySshdConfig,
     /^ForceCommand \/usr\/local\/libexec\/topomare-rockingest-restricted-deploy$/mu);
+  assert.match(deploySshdConfig, /^UsePAM yes$/mu);
+  assert.doesNotMatch(deploySshdConfig, /^UsePAM no$/mu);
   for (const disabled of [
     "PasswordAuthentication no",
     "KbdInteractiveAuthentication no",
@@ -254,9 +256,22 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
     /ExecStartPre=\/usr\/sbin\/sshd -t -f \/etc\/topomare\/rockingest\/deploy-ssh\/sshd_config/u);
   assert.match(deploySshdUnit,
     /ExecStart=\/usr\/sbin\/sshd -D -e -f \/etc\/topomare\/rockingest\/deploy-ssh\/sshd_config/u);
+  assert.match(deploySshdUnit,
+    /ConditionFileIsExecutable=\/usr\/local\/libexec\/topomare-rockingest-restricted-deploy/u);
+  assert.doesNotMatch(deploySshdUnit, /ConditionPathIsExecutable/u);
   assert.match(deploySshdUnit, /\n\[Install\]\nWantedBy=multi-user\.target\n$/u);
 
   assert.match(deployTransport, /\[\[ \$# == 0 \]\]/u);
+  assert.match(deployTransport, /readonly selinux_port_type=ssh_port_t/u);
+  assert.match(deployTransport,
+    /semanage port -a -t "\$selinux_port_type" -p tcp "\$local_port"/u);
+  assert.match(deployTransport, /delivery port already has a conflicting SELinux type/u);
+  assert.match(deployTransport,
+    /\[\[ \$\(selinux_specific_types_for_port\) == "\$selinux_port_type" \]\]/u);
+  assert.match(deployTransport,
+    /\$1 != "unreserved_port_t"/u);
+  assert.match(deployTransport, /for _listener_attempt in \$\(seq 1 10\)/u);
+  assert.match(deployTransport, /\[\[ \$listener_ready == true \]\]/u);
   assert.match(deployTransport, /github-actions-ed25519/u);
   assert.match(deployTransport, /github-actions-known-hosts/u);
   assert.match(deployTransport, /ssh-host-ed25519/u);
@@ -268,7 +283,7 @@ test("unattended GitHub delivery terminates at one pinned forced-command transpo
     /restrict,command="%s" %s rockingest-production-delivery/u);
   assert.match(deployTransport,
     /tailscale funnel --bg --yes --tcp="\$public_port"[\s\S]+tcp:\/\/127\.0\.0\.1:\$local_port/u);
-  assert.match(deployTransport, /\(\.AllowFunnel \| keys\) == \[\$port\]/u);
+  assert.match(deployTransport, /\(\.AllowFunnel \| keys\) == \[\$endpoint\]/u);
   assert.match(deployTransport, /\(\.TCP \| keys\) == \[\$port\]/u);
   assert.match(deployTransport, /printf 'invalid-envelope' \| ssh -T -p "\$public_port"/u);
   assert.match(deployTransport, /\[\[ \$probe_status == 65 \]\]/u);
