@@ -102,11 +102,13 @@ automatically, after a recovery set and previous-image compatibility check.
 
 Resource-heavy production work may execute on `strongsidecar` through a pinned
 SSH forced command and a signed, operation-allowlisted container launcher. It is
-a stateless compute node: job input and scratch remain in tmpfs, outputs return
-to the state host, and no database, evidence, backup repository, automation
-worktree, or credential is retained there. The restore rehearsal is the first
-enabled workload class; the contract permits additional reviewed stateless
-classes without turning strongsidecar into a storage disk.
+also an approved durable-storage node for explicitly provisioned Rockingest
+classes. The current restore-rehearsal compute class remains stateless: job
+input and scratch stay in tmpfs and outputs return to the state host. Persistent
+classes use dedicated encrypted paths, fixed forced-command operations,
+capacity and retention checks, and fail closed instead of falling back to
+undeclared state-host storage. Plaintext provider credentials are never stored
+with those payloads.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and

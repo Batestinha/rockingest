@@ -5,7 +5,7 @@ import test from "node:test";
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
   provisionStorage, releaseWorkflow, egressPolicy, startupUnit, computeEgress,
   computeSsh, computeLauncher, apiServer, credentialImporter, deployTransport,
-  deploySshdConfig, deploySshdUnit] = await Promise.all([
+  deploySshdConfig, deploySshdUnit, repositoryRules] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
@@ -31,7 +31,8 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
   readFile(new URL(
     "../../ops/production/systemd/topomare-rockingest-deploy-ssh.service",
     import.meta.url
-  ), "utf8")
+  ), "utf8"),
+  readFile(new URL("../../AGENTS.md", import.meta.url), "utf8")
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
@@ -358,7 +359,9 @@ test("pre-provisioned networks and volumes are rejected when ownership or isolat
   assert.match(provisionStorage, /\.Attachable.*== false/su);
 });
 
-test("strongsidecar is a pinned compute executor, never a persistent storage target", () => {
+test("strongsidecar permits reviewed storage while its compute class stays stateless", () => {
+  assert.match(repositoryRules, /approved Rockingest compute and durable-storage node/u);
+  assert.doesNotMatch(repositoryRules, /not a storage target|never retain Rockingest/u);
   assert.match(computeSsh,
     /\^\(boundary-status\|stage-image\|restore-rehearsal\).*rockingest-database@sha256/u);
   assert.match(computeSsh, /SSH_ORIGINAL_COMMAND/u);

@@ -28,22 +28,24 @@
 - `ops/production/compose.yaml` is the only state-host production Compose
   input. Images are digest-qualified; no builds, source mounts, Docker socket,
   host app runtime, mutable tags, or host dependency aliases are allowed.
-- `strongsidecar` is a stateless compute node, not a storage target. It must
-  never retain Rockingest database, evidence, Restic, backup, automation-work,
-  or credential data. Signed, digest-pinned production images may execute there
-  only through reviewed operation-specific allowlists in
-  `topomare-rockingest-compute-launcher`, with bounded input/output, explicit
-  CPU/memory/time limits, and all job input, credentials, and scratch in tmpfs.
-  Images and required system dependencies may be retained; production payloads
-  and secrets may not. Each added workload class requires positive and
-  negative validator tests for its mounts, network, cleanup, and forced-command
-  boundary.
-- State-host remote-compute orchestration must use a dedicated pinned-host-key
-  SSH identity and fixed forced command. Never request interactive SSH, sudo,
-  or browser authentication for compute offload. A workload configured for
-  remote execution must fail closed rather than silently fall back to local
-  compute. Image staging may receive registry auth only on stdin into `/run`;
-  it must destroy that auth on every exit.
+- `strongsidecar` is an approved Rockingest compute and durable-storage node.
+  It may retain only explicitly provisioned Rockingest storage classes, such as
+  encrypted Restic repositories, backups, evidence, database replicas, or
+  automation work. Every persistent class needs a fixed dedicated path,
+  ownership and mode checks, encryption at rest, capacity monitoring, an
+  explicit retention/recovery policy, and positive and negative validator
+  tests. Undeclared paths and plaintext provider credentials remain forbidden.
+  Compute jobs still require signed digest-pinned images, bounded input/output,
+  explicit CPU/memory/time limits, and tmpfs for ephemeral input, credentials,
+  and scratch.
+- State-host remote orchestration must use a dedicated pinned-host-key SSH
+  identity and fixed forced command with reviewed operation-specific compute
+  and storage allowlists in `topomare-rockingest-compute-launcher`. Never
+  request interactive SSH, sudo, or browser authentication. A workload
+  configured for remote execution or storage must fail closed rather than
+  silently fall back to the state host. Registry or repository authentication
+  may be received only on stdin into `/run` and must be destroyed on every
+  exit.
 - GitHub production delivery uses only the dedicated sshd bound to
   `127.0.0.1:2222` and the persistent TLS-terminated TCP Tailscale Funnel on
   port `10000`. GitHub SSH must traverse an OpenSSL proxy that verifies the
