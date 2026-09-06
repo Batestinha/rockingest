@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
-  provisionStorage, releaseWorkflow, egressPolicy, startupUnit, computeEgress,
-  computeSsh, computeLauncher, apiServer, credentialImporter, deployTransport,
+  provisionStorage, releaseWorkflow, egressPolicy, startupUnit,
+  apiServer, credentialImporter, deployTransport,
   deploySshdConfig, deploySshdUnit] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
@@ -18,9 +18,6 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
     "../../ops/production/systemd/topomare-rockingest.service",
     import.meta.url
   ), "utf8"),
-  readFile(new URL("../../ops/production/provision-compute-egress.sh", import.meta.url), "utf8"),
-  readFile(new URL("../../ops/production/strongsidecar-compute-ssh", import.meta.url), "utf8"),
-  readFile(new URL("../../ops/production/strongsidecar-compute-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../apps/api/src/server.ts", import.meta.url), "utf8"),
   readFile(new URL("../../apps/api/src/importModelCredential.ts", import.meta.url), "utf8"),
   readFile(new URL(
@@ -201,9 +198,6 @@ test("delivery and scheduled operations expose no arbitrary host command", () =>
     "inventory.json",
     "ops/production/compose.yaml",
     "ops/production/model-price-catalog.v1.json",
-    "ops/production/provision-compute-egress.sh",
-    "ops/production/strongsidecar-compute-launcher",
-    "ops/production/strongsidecar-compute-ssh",
     "publication/automation.publication.json",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
   ]) {
@@ -337,69 +331,26 @@ test("container launcher resolves reviewed aliases to one paired immutable relea
 test("pre-provisioned networks and volumes are rejected when ownership or isolation drifts", () => {
   assert.match(provisionStorage, /setfacl --modify user:0:r-x,default:user:0:r-x/u);
   assert.match(provisionStorage, /default:user:0:r-x/u);
+  assert.match(provisionStorage, /user:\$\{restore_postgres_uid\}:--x/u);
   assert.match(provisionStorage, /setfacl --remove-all --remove-default/u);
   assert.match(provisionStorage, /expected_evidence_acl=/u);
-  assert.match(provisionStorage, /expected_restore_acl=\$'user::rwx\\ngroup::---\\nother::---'/u);
+  assert.match(provisionStorage, /printf -v expected_restore_acl/u);
   assert.match(provisionStorage, /expected_repository_acl=/u);
-  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 700/su);
+  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 710/su);
   assert.match(provisionStorage, /stat -c %a.*repository_path.*== 700/su);
   assert.match(deploy, /mountpoint -q -- \/srv\/topomare-data/u);
   assert.match(deploy, /Rockingest evidence, restore-scratch, or repository host boundary drifted/u);
   assert.match(deploy, /expected_evidence_acl=/u);
-  assert.match(deploy, /expected_restore_acl=\$'user::rwx\\ngroup::---\\nother::---'/u);
+  assert.match(deploy, /printf -v expected_restore_acl/u);
   assert.match(deploy, /expected_repository_acl=/u);
-  assert.doesNotMatch(deploy, /restore_postgres_uid=999/u);
-  assert.match(deploy, /stat -c %a.*restore_host_path.*== 700/su);
+  assert.match(deploy, /restore_postgres_uid=999/u);
+  assert.match(deploy, /stat -c %a.*restore_host_path.*== 710/su);
   assert.match(deploy, /stat -c %a.*repository_host_path.*== 700/su);
   assert.match(provisionStorage, /topomare\.owner.*rockingest/su);
   assert.match(provisionStorage, /existing named volume is not an owned local Rockingest volume/u);
   assert.match(provisionStorage, /existing network does not match the reviewed Rockingest boundary/u);
   assert.match(provisionStorage, /\.Internal.*== "\$internal"/su);
   assert.match(provisionStorage, /\.Attachable.*== false/su);
-});
-
-test("strongsidecar is a pinned compute executor, never a persistent storage target", () => {
-  assert.match(computeSsh,
-    /\^\(boundary-status\|stage-image\|restore-rehearsal\).*rockingest-database@sha256/u);
-  assert.match(computeSsh, /SSH_ORIGINAL_COMMAND/u);
-  assert.match(computeSsh, /readonly instance=rockingest-compute/u);
-  assert.match(computeLauncher, /--network none/u);
-  assert.match(computeLauncher, /--read-only/u);
-  assert.match(computeLauncher, /--pull never/u);
-  assert.match(computeLauncher, /--tmpfs \/work:/u);
-  assert.doesNotMatch(computeLauncher, /--volume|RESTIC|backup_repository|evidence_volume/u);
-  assert.match(computeLauncher, /mktemp -d \/run\/rockingest-compute-auth/u);
-  assert.match(computeLauncher, /cleanup_auth/u);
-  assert.match(deploy, /strongsidecar compute launchers differ from the signed release/u);
-  assert.match(deploy, /stage-image \$database_reference/u);
-  assert.match(deploy, /compute_registry_config/u);
-});
-
-test("compute egress permits only pinned SSH and drops every other flow", () => {
-  assert.match(computeEgress, /readonly target=192\.168\.8\.163/u);
-  assert.match(computeEgress, /readonly bridge=rockingest-cmp0/u);
-  assert.match(computeEgress, /ip daddr \$\{target\} tcp dport 22[\s\S]+counter accept/u);
-  assert.match(computeEgress, /iifname "\$\{bridge\}" counter drop/u);
-  assert.match(computeEgress, /oifname "\$\{bridge\}" counter drop/u);
-  assert.match(computeEgress, /type filter hook forward priority -4/u);
-  assert.match(computeEgress, /type filter hook input priority -4/u);
-  assert.match(computeEgress, /topomare_rockingest_compute_egress/u);
-  assert.match(computeEgress, /apply_firewall/u);
-  assert.match(computeEgress,
-    /if \[\[ \$source_path != "\$installed_path" \]\]; then[\s\S]+?install -o 0 -g 0 -m 0555/u);
-  const prepare = computeEgress.indexOf("prepare() {");
-  const installBoundary = computeEgress.indexOf("install_boot_boundary", prepare);
-  const applyFirewall = computeEgress.indexOf("apply_firewall", installBoundary);
-  const ensureNetwork = computeEgress.indexOf("ensure_network", applyFirewall);
-  assert.ok(prepare >= 0 && installBoundary > prepare && applyFirewall > installBoundary &&
-    ensureNetwork > applyFirewall);
-  assert.match(deploy, /provision-compute-egress\.sh" --check/u);
-  assert.match(provisionStorage,
-    /readonly installed_path=\/usr\/local\/libexec\/topomare-rockingest-provision-storage/u);
-  assert.match(provisionStorage,
-    /compute_egress=\/usr\/local\/libexec\/topomare-rockingest-compute-egress/u);
-  assert.match(provisionStorage, /\*\/ops\/production\/provision-storage\.sh\)/u);
-  assert.match(provisionStorage, /"\$compute_egress" --prepare/u);
 });
 
 test("host deployment validates local secrets without accepting CI secret values", () => {
@@ -418,15 +369,6 @@ test("host deployment validates local secrets without accepting CI secret values
   assert.match(deploy, /model credential files are not one matching X25519 key pair/u);
   assert.doesNotMatch(commissioningWorkflow,
     /ROCKINGEST_(?:BOOTSTRAP|MIGRATOR|RUNTIME|API|MODEL_PROXY|BACKUP)_PASSWORD/u);
-  assert.match(deploy,
-    /registry_auth_dir=\$\(mktemp -d \/run\/topomare-rockingest-deploy-registry\.XXXXXXXX\)/u);
-  assert.match(deploy,
-    /stat -c '%u:%g:%a:%h' -- "\$registry_auth_dir"\) == 0:0:700:2/u);
-  assert.match(deploy,
-    /install -o 0 -g 0 -m 0400 -- "\$compute_registry_config" "\$registry_auth_dir\/config\.json"/u);
-  assert.match(deploy, /export DOCKER_CONFIG=\$registry_auth_dir/u);
-  assert.match(deploy,
-    /\/run\/topomare-rockingest-deploy-registry\.\*\)[\s\S]+unlink -- "\$registry_auth_dir\/config\.json"[\s\S]+rmdir -- "\$registry_auth_dir"/u);
   assert.doesNotMatch(commissioningWorkflow, /DOCKER_CONFIG|REGISTRY_AUTH/u);
 });
 

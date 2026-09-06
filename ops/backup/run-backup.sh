@@ -4,8 +4,8 @@ set -euo pipefail
 readonly heavy_lease_id=731058197222968115
 readonly minimum_memory_kib=1572864
 readonly maximum_load=6
-readonly maximum_restore_compute_input_bytes=536870912
-readonly maximum_restore_compute_result_bytes=16384
+readonly restore_postgres_uid=999
+readonly restore_postgres_gid=999
 
 require_file() {
   [[ -f $1 && ! -L $1 && -s $1 ]] || {
@@ -27,8 +27,7 @@ read_secret() {
 
 require_file "${DATABASE_URL_FILE:?}"
 require_file "${RESTIC_PASSWORD_FILE:?}"
-database_url=$(read_secret "$DATABASE_URL_FILE")
-readonly database_url
+readonly database_url="$(read_secret "$DATABASE_URL_FILE")"
 readonly evidence_root="${EVIDENCE_ROOT:?}"
 readonly scratch_root="${BACKUP_SCRATCH_ROOT:?}"
 readonly repository_root="${RESTIC_REPOSITORY:?}"
@@ -54,6 +53,11 @@ readonly repository_root="${RESTIC_REPOSITORY:?}"
   printf 'backup retention must remain exactly 30 days\n' >&2
   exit 64
 }
+[[ $(id -u postgres) == "$restore_postgres_uid" \
+   && $(id -g postgres) == "$restore_postgres_gid" ]] || {
+  printf 'pinned restore postgres identity drifted\n' >&2
+  exit 65
+}
 
 record_attempt() {
   local workload=$1 run_id=$2 state=$3 reason=${4:-}
@@ -77,20 +81,44 @@ host_pressure_ready() {
 snapshot_keeper_pid=
 snapshot_keeper_input_fd=
 snapshot_keeper_output_fd=
+restore_postgres_pid=
+restore_postgres_data_dir=
 active_epoch_id=
 active_attempt_workload=
 active_attempt_run_id=
 active_attempt_terminal=true
 work_dir=
 
+stop_restore_postgres() {
+  local pid=${restore_postgres_pid:-}
+  local data_dir=${restore_postgres_data_dir:-}
+  [[ -n $data_dir ]] || return 0
+  if [[ -z $pid && -f $data_dir/postmaster.pid ]]; then
+    IFS= read -r pid <"$data_dir/postmaster.pid" || true
+  fi
+  if [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+    if ! runuser -u postgres -- pg_ctl -D "$data_dir" -m immediate -w -t 15 stop \
+      >/dev/null 2>&1; then
+      if kill -0 "$pid" 2>/dev/null; then
+        printf 'temporary restore PostgreSQL process did not stop; preserving scratch\n' >&2
+        return 1
+      fi
+    fi
+  fi
+  restore_postgres_pid=
+  restore_postgres_data_dir=
+}
+
 cleanup() {
   local exit_code=$?
+  local restore_stopped=true
+  stop_restore_postgres || restore_stopped=false
   if [[ -n ${snapshot_keeper_pid:-} ]]; then
     if [[ -n ${snapshot_keeper_input_fd:-} ]]; then
       printf '%s\n' \
         'ROLLBACK;' \
         "SELECT pg_advisory_unlock(${heavy_lease_id});" \
-        '\q' 1>&"$snapshot_keeper_input_fd" 2>/dev/null || true
+        '\q' >&"$snapshot_keeper_input_fd" 2>/dev/null || true
       exec {snapshot_keeper_input_fd}>&- 2>/dev/null || true
     fi
     wait "$snapshot_keeper_pid" 2>/dev/null || true
@@ -115,10 +143,14 @@ SQL
     active_attempt_terminal=true
   fi
   if [[ -n ${work_dir:-} ]]; then
-    case "$work_dir" in
-      "$scratch_root"/run-[0-9a-f-]*) rm -rf -- "$work_dir" ;;
-      *) printf 'refused unsafe backup scratch cleanup target\n' >&2 ;;
-    esac
+    if [[ $restore_stopped == true ]]; then
+      case "$work_dir" in
+        "$scratch_root"/run-[0-9a-f-]*) rm -rf -- "$work_dir" ;;
+        *) printf 'refused unsafe backup scratch cleanup target\n' >&2 ;;
+      esac
+    elif (( exit_code == 0 )); then
+      exit_code=70
+    fi
   fi
   return "$exit_code"
 }
@@ -234,138 +266,6 @@ verify_evidence_manifest() {
   (cd "$root" && sha256sum --check --strict "$manifest" >/dev/null)
 }
 
-run_remote_restore_compute() {
-  local run_id=$1 epoch_id=$2 restic_snapshot=$3 dump_path=$4 manifest_path=$5
-  local dump_sha=$6 manifest_sha=$7 object_count=$8 result_path=$9
-  local mode host port user private_key known_hosts image release_commit request_path
-  local request_sha result_raw result_canonical result_sha payload_bytes
-  local -a ssh_arguments
-
-  mode=${RESTORE_COMPUTE_MODE:?}
-  host=${RESTORE_COMPUTE_HOST:?}
-  port=${RESTORE_COMPUTE_PORT:?}
-  user=${RESTORE_COMPUTE_USER:?}
-  private_key=${RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE:?}
-  known_hosts=${RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE:?}
-  image=${ROCKINGEST_DATABASE_IMAGE:?}
-  release_commit=${ROCKINGEST_RELEASE_COMMIT:?}
-  [[ $mode == remote && $host == 192.168.8.163 && $port == 22 \
-     && $user == strongsidecar \
-     && $image =~ ^ghcr\.io/batestinha/rockingest-database@sha256:[a-f0-9]{64}$ \
-     && $release_commit =~ ^[a-f0-9]{40}$ ]] || {
-    printf 'restore compute endpoint is not the exact reviewed remote boundary\n' >&2
-    return 65
-  }
-  require_file "$private_key"
-  require_file "$known_hosts"
-
-  request_path=$work_dir/restore-compute-request.json
-  jq -cnS \
-    --arg runId "$run_id" \
-    --arg backupRecoverySetId "$epoch_id" \
-    --arg resticSnapshotId "$restic_snapshot" \
-    --arg databaseDumpSha256 "$dump_sha" \
-    --arg evidenceManifestSha256 "$manifest_sha" \
-    --argjson evidenceObjectCount "$object_count" \
-    --arg releaseCommit "$release_commit" \
-    '{
-      schemaVersion:"rockingest.restore-compute-request.v1",
-      runId:$runId,
-      backupRecoverySetId:$backupRecoverySetId,
-      resticSnapshotId:$resticSnapshotId,
-      databaseDumpSha256:$databaseDumpSha256,
-      evidenceManifestSha256:$evidenceManifestSha256,
-      evidenceObjectCount:$evidenceObjectCount,
-      releaseCommit:$releaseCommit
-    }' >"$request_path"
-  request_sha=$(sha256sum -- "$request_path" | awk '{print $1}')
-  payload_bytes=$(( $(stat -c %s -- "$dump_path") \
-    + $(stat -c %s -- "$manifest_path") + $(stat -c %s -- "$request_path") + 20480 ))
-  [[ $payload_bytes -le $maximum_restore_compute_input_bytes ]] || {
-    printf 'restore compute payload exceeds the fixed remote boundary\n' >&2
-    return 65
-  }
-
-  ssh_arguments=(
-    -T -F /dev/null
-    -i "$private_key"
-    -p "$port"
-    -o BatchMode=yes
-    -o IdentitiesOnly=yes
-    -o IdentityAgent=none
-    -o PreferredAuthentications=publickey
-    -o PasswordAuthentication=no
-    -o KbdInteractiveAuthentication=no
-    -o GSSAPIAuthentication=no
-    -o StrictHostKeyChecking=yes
-    -o "UserKnownHostsFile=$known_hosts"
-    -o GlobalKnownHostsFile=/dev/null
-    -o HostKeyAlgorithms=ssh-ed25519
-    -o UpdateHostKeys=no
-    -o CheckHostIP=yes
-    -o ConnectTimeout=10
-    -o ConnectionAttempts=1
-    -o ServerAliveInterval=15
-    -o ServerAliveCountMax=3
-    -o ClearAllForwardings=yes
-    -o ForwardAgent=no
-    -o RequestTTY=no
-    -o PermitLocalCommand=no
-    -o ControlMaster=no
-    -o ControlPath=none
-    -o LogLevel=ERROR
-  )
-  tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-    --mode=u+rw,go-rwx -cf - \
-    -C "$(dirname -- "$dump_path")" "$(basename -- "$dump_path")" \
-    -C "$(dirname -- "$manifest_path")" "$(basename -- "$manifest_path")" \
-    -C "$(dirname -- "$request_path")" \
-      --transform='s/^restore-compute-request\.json$/request.json/' \
-      "$(basename -- "$request_path")" \
-    | /usr/bin/ssh "${ssh_arguments[@]}" "$user@$host" "restore-rehearsal $image" \
-    | dd of="$result_path" bs=1 count=$((maximum_restore_compute_result_bytes + 1)) \
-        iflag=fullblock status=none
-  [[ $(stat -c %s -- "$result_path") -gt 0 \
-     && $(stat -c %s -- "$result_path") -le $maximum_restore_compute_result_bytes ]] || {
-    printf 'restore compute result exceeds the fixed response boundary\n' >&2
-    return 65
-  }
-
-  result_raw=$(<"$result_path")
-  result_canonical=$(jq -cS . "$result_path")
-  [[ -n $result_raw && $result_raw == "$result_canonical" ]] || {
-    printf 'restore compute result is not exact canonical JSON\n' >&2
-    return 65
-  }
-  jq -e \
-    --arg requestSha256 "$request_sha" \
-    --arg runId "$run_id" \
-    --arg backupRecoverySetId "$epoch_id" \
-    --arg resticSnapshotId "$restic_snapshot" \
-    --arg releaseCommit "$release_commit" '
-      keys == [
-        "backupRecoverySetId", "checks", "releaseCommit", "requestSha256",
-        "resticSnapshotId", "runId", "schemaVersion"
-      ]
-      and .schemaVersion == "rockingest.restore-compute-result.v1"
-      and .requestSha256 == $requestSha256
-      and .runId == $runId
-      and .backupRecoverySetId == $backupRecoverySetId
-      and .resticSnapshotId == $resticSnapshotId
-      and .releaseCommit == $releaseCommit
-      and (.checks | keys == [
-        "databaseInvariants", "evidenceReferences", "migrationLedger",
-        "runtimeAcls", "sealedProposals", "submissionReceipts"
-      ])
-      and (.checks | all(.[]; . == true))
-    ' "$result_path" >/dev/null || {
-    printf 'restore compute result is not bound to the exact request and release\n' >&2
-    return 65
-  }
-  result_sha=$(sha256sum -- "$result_path" | awk '{print $1}')
-  printf '%s\t%s' "$request_sha" "$result_sha"
-}
-
 run_backup() {
   local run_id epoch_id database_dump paths_file manifest_file files_file
   local dump_sha manifest_sha object_count restic_output restic_snapshot
@@ -432,8 +332,9 @@ SQL
 run_restore_rehearsal() {
   local run_id record epoch_id restic_snapshot expected_dump_sha expected_manifest_sha expected_object_count
   local restore_root dump_path manifest_path restored_evidence actual_dump_sha actual_manifest_sha actual_object_count
-  local receipt_json receipt_sha completed_at compute_result compute_result_path
-  local compute_request_sha compute_result_sha release_commit
+  local pgdata socket_dir receipt_json receipt_sha completed_at expected_ledger actual_ledger migration
+  local expected_ledger_sha actual_ledger_sha restored_paths_file restored_references_file
+  local manifest_references_file path relative
   run_id=$(cat /proc/sys/kernel/random/uuid)
   if ! host_pressure_ready; then
     record_attempt restore_rehearsal "$run_id" pressure_paused host_pressure
@@ -447,8 +348,7 @@ run_restore_rehearsal() {
   record=$(psql "$database_url" -XAtq -F $'\t' -v ON_ERROR_STOP=1 -c \
     "SELECT id, restic_snapshot_id, database_dump_sha256, evidence_manifest_sha256, evidence_object_count FROM backup_recovery_sets WHERE status='completed' ORDER BY completed_at DESC LIMIT 1")
   IFS=$'\t' read -r epoch_id restic_snapshot expected_dump_sha expected_manifest_sha expected_object_count <<<"$record"
-  [[ $epoch_id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ \
-     && $restic_snapshot =~ ^[a-f0-9]{64}$ \
+  [[ $epoch_id =~ ^[0-9a-f-]{36}$ && $restic_snapshot =~ ^[a-f0-9]{64}$ \
      && $expected_dump_sha =~ ^[a-f0-9]{64}$ && $expected_manifest_sha =~ ^[a-f0-9]{64}$ \
      && $expected_object_count =~ ^[0-9]+$ ]] || {
     printf 'no completed recovery set is available for rehearsal\n' >&2
@@ -483,43 +383,105 @@ run_restore_rehearsal() {
   fi
   verify_evidence_manifest "$restored_evidence" "$manifest_path" "$actual_object_count"
 
-  compute_result_path=$work_dir/restore-compute-result.json
-  compute_result=$(run_remote_restore_compute \
-    "$run_id" "$epoch_id" "$restic_snapshot" "$dump_path" "$manifest_path" \
-    "$actual_dump_sha" "$actual_manifest_sha" "$actual_object_count" "$compute_result_path")
-  IFS=$'\t' read -r compute_request_sha compute_result_sha <<<"$compute_result"
-  [[ $compute_request_sha =~ ^[a-f0-9]{64}$ \
-     && $compute_result_sha =~ ^[a-f0-9]{64}$ ]] || {
-    printf 'restore compute receipts are invalid\n' >&2
+  pgdata="$work_dir/postgres"
+  socket_dir="$work_dir/socket"
+  /usr/bin/setfacl --modify "user:${restore_postgres_uid}:--x" -- "$work_dir"
+  work_acl=$(/usr/bin/getfacl -cpn -- "$work_dir")
+  printf -v expected_work_acl \
+    'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---' \
+    "$restore_postgres_uid"
+  [[ $work_acl == "$expected_work_acl" ]] || {
+    printf 'restore run parent ACL contains an unexpected principal or permission\n' >&2
+    exit 65
+  }
+  [[ $(stat -c %u -- "$work_dir") == 0 \
+     && $(stat -c %g -- "$work_dir") == 0 \
+     && $(stat -c %a -- "$work_dir") == 710 ]] || {
+    printf 'restore run parent does not have the exact traverse-only postgres ACL\n' >&2
+    exit 65
+  }
+  install -d -o postgres -g postgres -m 0700 -- "$pgdata" "$socket_dir"
+  runuser -u postgres -- initdb -D "$pgdata" --auth=trust --no-locale >/dev/null
+  restore_postgres_data_dir=$pgdata
+  runuser -u postgres -- pg_ctl -D "$pgdata" -o "-k $socket_dir -h ''" -w start >/dev/null
+  restore_postgres_pid=$(head -n 1 "$pgdata/postmaster.pid")
+  psql -h "$socket_dir" -U postgres -d postgres -Xq -v ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE climbing_migrator NOLOGIN;
+CREATE ROLE climbing_runtime NOLOGIN;
+CREATE ROLE climbing_backup NOLOGIN;
+CREATE ROLE climbing_api NOLOGIN;
+CREATE ROLE climbing_model_proxy NOLOGIN;
+CREATE DATABASE rockingest_restore;
+SQL
+  pg_restore -h "$socket_dir" -U postgres -d rockingest_restore \
+    --exit-on-error --no-owner "$dump_path"
+  psql -h "$socket_dir" -U postgres -d rockingest_restore -Xq -v ON_ERROR_STOP=1 \
+    -f /opt/rockingest/backup/verify-restored.sql
+
+  restored_paths_file="$work_dir/restored-database-evidence-paths.txt"
+  restored_references_file="$work_dir/restored-database-evidence-references.txt"
+  manifest_references_file="$work_dir/manifest-evidence-references.txt"
+  psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -v ON_ERROR_STOP=1 \
+    >"$restored_paths_file" <<'SQL'
+SELECT DISTINCT storage_path
+FROM (
+  SELECT storage_path FROM source_documents WHERE NOT (metadata ? 'originalDeletedAt')
+  UNION ALL SELECT image_storage_path FROM source_pages WHERE image_storage_path IS NOT NULL
+  UNION ALL SELECT storage_path FROM source_assets
+  UNION ALL SELECT storage_path FROM extraction_artifacts WHERE storage_path IS NOT NULL
+  UNION ALL SELECT content_storage_path FROM web_page_versions
+  UNION ALL SELECT screenshot_storage_path FROM web_page_versions WHERE screenshot_storage_path IS NOT NULL
+  UNION ALL SELECT manifest_storage_path FROM web_snapshots
+  UNION ALL SELECT archive_storage_path FROM web_snapshots WHERE archive_storage_path IS NOT NULL
+) referenced(storage_path)
+ORDER BY storage_path;
+SQL
+  : >"$restored_references_file"
+  while IFS= read -r path; do
+    [[ $path == "$evidence_root"/* && $path != *$'\r'* ]] || {
+      printf 'restored database references evidence outside the immutable mount\n' >&2
+      exit 65
+    }
+    relative=${path#"$evidence_root"/}
+    [[ -n $relative && $relative != /* && $relative != *//* \
+       && $relative =~ ^[A-Za-z0-9._/-]+$ \
+       && /$relative/ != */../* && /$relative/ != */./* ]] || {
+      printf 'restored database contains an unsafe evidence reference\n' >&2
+      exit 65
+    }
+    printf '%s\n' "$relative" >>"$restored_references_file"
+  done <"$restored_paths_file"
+  sed -E 's/^[a-f0-9]{64}  //' "$manifest_path" >"$manifest_references_file"
+  cmp --silent "$restored_references_file" "$manifest_references_file" || {
+    printf 'restored database evidence references differ from the immutable manifest\n' >&2
+    exit 65
+  }
+
+  expected_ledger="$work_dir/expected-migration-ledger.tsv"
+  actual_ledger="$work_dir/actual-migration-ledger.tsv"
+  : >"$expected_ledger"
+  for migration in /opt/rockingest/migrations/[0-9][0-9][0-9]_*.sql; do
+    printf '%s\t%s\n' "${migration##*/}" "$(sha256sum -- "$migration" | awk '{print $1}')" \
+      >>"$expected_ledger"
+  done
+  [[ $(wc -l <"$expected_ledger") == 25 ]] || {
+    printf 'release image does not contain the exact 25-migration chain\n' >&2
+    exit 65
+  }
+  psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -F $'\t' \
+    -v ON_ERROR_STOP=1 -c 'SELECT filename, sha256 FROM schema_migrations ORDER BY filename' \
+    >"$actual_ledger"
+  expected_ledger_sha=$(sha256sum -- "$expected_ledger" | awk '{print $1}')
+  actual_ledger_sha=$(sha256sum -- "$actual_ledger" | awk '{print $1}')
+  [[ $expected_ledger_sha == "$actual_ledger_sha" ]] || {
+    printf 'restored migration ledger differs from the release migration bytes\n' >&2
     exit 65
   }
 
   completed_at=$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ)
-  release_commit=${ROCKINGEST_RELEASE_COMMIT:?}
-  receipt_json=$(jq -cnS --arg recoverySetId "$epoch_id" --arg snapshot "$restic_snapshot" \
-    --arg completedAt "$completed_at" --arg requestSha256 "$compute_request_sha" \
-    --arg resultSha256 "$compute_result_sha" --arg releaseCommit "$release_commit" \
-    '{
-      schemaVersion:"rockingest.restore-rehearsal-receipt.v2",
-      backupRecoverySetId:$recoverySetId,
-      resticSnapshotId:$snapshot,
-      completedAt:$completedAt,
-      compute:{
-        executor:"strongsidecar",
-        releaseCommit:$releaseCommit,
-        requestSha256:$requestSha256,
-        resultSha256:$resultSha256
-      },
-      checks:{
-        databaseInvariants:true,
-        runtimeAcls:true,
-        migrationLedger:true,
-        evidenceHashes:true,
-        evidenceReferences:true,
-        sealedProposals:true,
-        submissionReceipts:true
-      }
-    }')
+  receipt_json=$(jq -cn --arg recoverySetId "$epoch_id" --arg snapshot "$restic_snapshot" \
+    --arg completedAt "$completed_at" \
+    '{schemaVersion:"rockingest.restore-rehearsal-receipt.v1",backupRecoverySetId:$recoverySetId,resticSnapshotId:$snapshot,completedAt:$completedAt,checks:{databaseInvariants:true,runtimeAcls:true,migrationLedger:true,evidenceHashes:true,sealedProposals:true,submissionReceipts:true}}')
   receipt_sha=$(printf '%s' "$receipt_json" | sha256sum | awk '{print $1}')
   psql "$database_url" -Xq -v ON_ERROR_STOP=1 -v set_id="$epoch_id" \
     -v snapshot="$restic_snapshot" -v completed_at="$completed_at" \
@@ -533,6 +495,9 @@ INSERT INTO restore_rehearsal_receipts (
   :'completed_at'::timestamptz, :'receipt_sha'
 );
 SQL
+  runuser -u postgres -- pg_ctl -D "$pgdata" -m fast -w stop >/dev/null
+  restore_postgres_pid=
+  restore_postgres_data_dir=
   finish_attempt completed
 }
 

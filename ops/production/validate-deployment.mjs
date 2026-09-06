@@ -64,9 +64,6 @@ const secretPathKeys = [
   "ROCKINGEST_OPENAI_API_KEY_FILE",
   "ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE",
   "ROCKINGEST_RESTIC_PASSWORD_FILE",
-  "ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE",
-  "ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE",
-  "ROCKINGEST_RESTORE_COMPUTE_REGISTRY_CONFIG_FILE",
 ];
 const serviceReadableSecretPathKeys = new Set([
   "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
@@ -85,7 +82,6 @@ const resourceKeys = [
   "ROCKINGEST_APP_NETWORK", "ROCKINGEST_DATABASE_NETWORK", "ROCKINGEST_PROVIDER_NETWORK",
   "ROCKINGEST_EDGE_NETWORK", "ROCKINGEST_CAPTURE_EGRESS_NETWORK", "ROCKINGEST_MODEL_EGRESS_NETWORK",
   "ROCKINGEST_MODEL_CLIENT_NETWORK", "ROCKINGEST_GITHUB_EGRESS_NETWORK",
-  "ROCKINGEST_COMPUTE_EGRESS_NETWORK",
   "ROCKINGEST_BACKUP_SCRATCH_VOLUME", "ROCKINGEST_BACKUP_REPOSITORY_VOLUME",
 ];
 const exactResourceValues = new Map([
@@ -102,13 +98,9 @@ const exactResourceValues = new Map([
   ["ROCKINGEST_MODEL_EGRESS_NETWORK", "rockingest-model-egress-v1"],
   ["ROCKINGEST_MODEL_CLIENT_NETWORK", "rockingest-model-client-v1"],
   ["ROCKINGEST_GITHUB_EGRESS_NETWORK", "rockingest-github-egress-v1"],
-  ["ROCKINGEST_COMPUTE_EGRESS_NETWORK", "rockingest-compute-egress-v1"],
 ]);
 const exactCatalogSha256 = "6110819b543d59386689753b01158c1a53e8e61383427bdc74fc8140277eddaa";
 const exactResticRepository = "/var/lib/rockingest/restic-repository";
-const exactRestoreComputeHost = "192.168.8.163";
-const exactRestoreComputePort = "22";
-const exactRestoreComputeUser = "strongsidecar";
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
   ["ROCKINGEST_RUNTIME_PASSWORD_FILE", "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", "climbing_runtime"],
@@ -186,12 +178,6 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(requireEnvironment(environment, "ROCKINGEST_WEB_CAPTURE_USER_AGENT").includes("Rockingest"),
     "capture_user_agent_invalid");
   validateResticRepository(requireEnvironment(environment, "ROCKINGEST_RESTIC_REPOSITORY"));
-  invariant(requireEnvironment(environment, "ROCKINGEST_RESTORE_COMPUTE_HOST") ===
-    exactRestoreComputeHost, "restore_compute_host_invalid");
-  invariant(requireEnvironment(environment, "ROCKINGEST_RESTORE_COMPUTE_PORT") ===
-    exactRestoreComputePort, "restore_compute_port_invalid");
-  invariant(requireEnvironment(environment, "ROCKINGEST_RESTORE_COMPUTE_USER") ===
-    exactRestoreComputeUser, "restore_compute_user_invalid");
   const paths = [];
   for (const key of secretPathKeys) {
     const path = requireEnvironment(environment, key);
@@ -323,7 +309,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["auto-patch", ["database", "github-egress", "model-client"]],
     ["codex-runtime-review", ["database", "model-client"]],
     ["codex-candidate-review", ["database", "model-client"]],
-    ["backup", ["compute-egress", "database"]],
+    ["backup", ["database"]],
   ]);
   for (const [serviceName, expected] of expectedNetworks) {
     invariant(JSON.stringify(serviceNetworks(model.services[serviceName]).sort()) ===
@@ -331,7 +317,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   }
   const expectedNetworkDeclarations = [
     "app", "database", "providers", "edge", "capture-egress", "model-egress",
-    "model-client", "github-egress", "compute-egress"
+    "model-client", "github-egress"
   ];
   invariant(JSON.stringify(Object.keys(model.networks ?? {}).sort()) ===
     JSON.stringify([...expectedNetworkDeclarations].sort()) &&
@@ -388,8 +374,6 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["github_automation_pat", ["auto-patch"]],
     ["backup_database_url", ["backup"]],
     ["restic_repository_password", ["backup"]],
-    ["restore_compute_ssh_private_key", ["backup"]],
-    ["restore_compute_ssh_known_hosts", ["backup"]],
   ]);
   invariant(JSON.stringify(Object.keys(model.secrets ?? {}).sort()) ===
     JSON.stringify([...exactSecretConsumers.keys()].sort()), "secret_declaration_set_invalid");
@@ -421,7 +405,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],
     ["codex-runtime-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
     ["codex-candidate-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
-    ["backup", ["CHOWN", "DAC_READ_SEARCH"]],
+    ["backup", ["CHOWN", "DAC_READ_SEARCH", "SETGID", "SETUID"]],
   ]);
   for (const [serviceName, expected] of exactCapabilities) {
     invariant(JSON.stringify([...(model.services[serviceName].cap_add ?? [])].sort()) ===
@@ -441,25 +425,9 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     "backup_cache_not_ephemeral");
   invariant(backupEnvironment.RESTIC_REPOSITORY === exactResticRepository,
     "backup_repository_environment_invalid");
-  invariant(backupEnvironment.RESTORE_COMPUTE_MODE === "remote" &&
-    backupEnvironment.RESTORE_COMPUTE_HOST === exactRestoreComputeHost &&
-    String(backupEnvironment.RESTORE_COMPUTE_PORT) === exactRestoreComputePort &&
-    backupEnvironment.RESTORE_COMPUTE_USER === exactRestoreComputeUser &&
-    backupEnvironment.RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE ===
-      "/run/secrets/restore-compute-ssh-private-key" &&
-    backupEnvironment.RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE ===
-      "/run/secrets/restore-compute-ssh-known-hosts" &&
-    backupEnvironment.ROCKINGEST_DATABASE_IMAGE ===
-      requireEnvironment(environment, "ROCKINGEST_DATABASE_IMAGE") &&
-    backupEnvironment.ROCKINGEST_RELEASE_COMMIT ===
-      requireEnvironment(environment, "ROCKINGEST_RELEASE_COMMIT"),
-  "backup_restore_compute_boundary_invalid");
   invariant(backupEnvironment.AWS_ACCESS_KEY_ID_FILE === undefined &&
     backupEnvironment.AWS_SECRET_ACCESS_KEY_FILE === undefined,
   "backup_cloud_credentials_forbidden");
-  invariant(model.services.backup.networks?.["compute-egress"]?.gw_priority === 1 &&
-    Object.keys(model.services.backup.networks?.database ?? {}).length === 0,
-  "backup_compute_route_invalid");
   for (const [serviceName, expectedModel, modelKey] of [
     ["auto-patch", "gpt-5.6-sol", "AUTO_PATCH_MODEL"],
     ["codex-runtime-review", "gpt-5.6-luna", "CODEX_REVIEW_MODEL"],
@@ -564,41 +532,17 @@ async function validatePrivateFiles(environment) {
     databaseSecrets.set(key, (await readFile(requireEnvironment(environment, key), "utf8")));
   }
   validateDatabaseSecretValues(databaseSecrets);
-  const modelPrivateKey = createPrivateKey(await readFile(requireEnvironment(
+  const privateKey = createPrivateKey(await readFile(requireEnvironment(
     environment, "ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE"
   )));
-  const modelPublicKey = createPublicKey(await readFile(requireEnvironment(
+  const publicKey = createPublicKey(await readFile(requireEnvironment(
     environment, "ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE"
   )));
-  invariant(modelPrivateKey.asymmetricKeyType === "x25519" &&
-    modelPublicKey.asymmetricKeyType === "x25519",
+  invariant(privateKey.asymmetricKeyType === "x25519" && publicKey.asymmetricKeyType === "x25519",
     "model_credential_key_type_invalid");
-  invariant(createPublicKey(modelPrivateKey).export({ type: "spki", format: "der" }).equals(
-    modelPublicKey.export({ type: "spki", format: "der" })
+  invariant(createPublicKey(privateKey).export({ type: "spki", format: "der" }).equals(
+    publicKey.export({ type: "spki", format: "der" })
   ), "model_credential_key_pair_mismatch");
-
-  const computePrivateKey = createPrivateKey(await readFile(requireEnvironment(
-    environment, "ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE"
-  )));
-  invariant(computePrivateKey.asymmetricKeyType === "ed25519",
-    "restore_compute_ssh_key_type_invalid");
-  const knownHosts = await readFile(requireEnvironment(
-    environment, "ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE"
-  ), "utf8");
-  invariant(/^192\.168\.8\.163 ssh-ed25519 [A-Za-z0-9+/]+={0,2}\n?$/u.test(knownHosts),
-    "restore_compute_known_hosts_invalid");
-  const registryConfig = JSON.parse(await readFile(requireEnvironment(
-    environment, "ROCKINGEST_RESTORE_COMPUTE_REGISTRY_CONFIG_FILE"
-  ), "utf8"));
-  invariant(JSON.stringify(Object.keys(registryConfig).sort()) === JSON.stringify(["auths"]) &&
-    JSON.stringify(Object.keys(registryConfig.auths ?? {}).sort()) === JSON.stringify(["ghcr.io"]) &&
-    JSON.stringify(Object.keys(registryConfig.auths?.["ghcr.io"] ?? {}).sort()) ===
-      JSON.stringify(["auth"]) &&
-    /^[A-Za-z0-9+/]+={0,2}$/u.test(registryConfig.auths["ghcr.io"].auth),
-  "restore_compute_registry_config_invalid");
-  const decodedRegistryAuth = Buffer.from(registryConfig.auths["ghcr.io"].auth, "base64").toString("utf8");
-  invariant(/^[^:\s]+:[^\s]+$/u.test(decodedRegistryAuth),
-    "restore_compute_registry_auth_invalid");
 
   const catalogPath = requireEnvironment(environment, "ROCKINGEST_MODEL_PRICE_CATALOG_FILE");
   const catalogMetadata = await lstat(catalogPath);

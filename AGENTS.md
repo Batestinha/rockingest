@@ -28,34 +28,13 @@
 - `ops/production/compose.yaml` is the only state-host production Compose
   input. Images are digest-qualified; no builds, source mounts, Docker socket,
   host app runtime, mutable tags, or host dependency aliases are allowed.
-- `strongsidecar` is a stateless compute node, not a storage target. It must
-  never retain Rockingest database, evidence, Restic, backup, automation-work,
-  or credential data. Signed, digest-pinned production images may execute there
-  only through reviewed operation-specific allowlists in
-  `topomare-rockingest-compute-launcher`, with bounded input/output, explicit
-  CPU/memory/time limits, and all job input, credentials, and scratch in tmpfs.
-  Images and required system dependencies may be retained; production payloads
-  and secrets may not. Each added workload class requires positive and
-  negative validator tests for its mounts, network, cleanup, and forced-command
-  boundary.
-- State-host remote-compute orchestration must use a dedicated pinned-host-key
-  SSH identity and fixed forced command. Never request interactive SSH, sudo,
-  or browser authentication for compute offload. A workload configured for
-  remote execution must fail closed rather than silently fall back to local
-  compute. Image staging may receive registry auth only on stdin into `/run`;
-  it must destroy that auth on every exit.
-- GitHub production delivery uses only the dedicated sshd bound to
-  `127.0.0.1:2222` and the persistent TLS-terminated TCP Tailscale Funnel on
-  port `10000`. GitHub SSH must traverse an OpenSSL proxy that verifies the
-  Funnel certificate hostname before applying the pinned SSH host key. Both
-  sshd and its sole `authorized_keys` entry must force
-  `topomare-rockingest-restricted-deploy`; interactive login, forwarding, TTYs,
-  passwords, the host's ordinary SSH listener, and alternate Funnel ports are
-  forbidden. GitHub receives the client key and pinned host key only from
-  `/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519` and
-  `/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts` on stdin.
-  Agents may invoke the reviewed provisioning consumer but must never print
-  either file or place the private key in argv or an environment variable.
+- `strongsidecar` is the sole production state and compute host. Backup restore
+  verification runs locally in the existing bounded one-shot container; do not
+  add remote-compute SSH, LXD, or a second-host fallback.
+- GitHub may build and publish signed, digest-pinned release artifacts, but it
+  does not receive an inbound production deployment path. Activation uses the
+  reviewed local host launcher over the administrator's ordinary LAN SSH path;
+  do not add a Tailscale Funnel or a dedicated public deployment sshd.
 - `compose.development.yaml` is development-only and may build/mount source.
 - Production validator changes need positive and negative targeted tests.
 - Do not add host Node/Python/application systemd jobs. Scheduling may invoke

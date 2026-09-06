@@ -8,28 +8,9 @@ readonly repository_path=/srv/topomare-data/apps/rockingest/restic-repository
 readonly evidence_volume=rockingest-immutable-evidence-v1
 readonly restore_volume=rockingest-backup-scratch-v1
 readonly repository_volume=rockingest-backup-repository-v1
-readonly installed_path=/usr/local/libexec/topomare-rockingest-provision-storage
-self_path=$(readlink -e -- "$0")
-case "$self_path" in
-  "$installed_path")
-    compute_egress=/usr/local/libexec/topomare-rockingest-compute-egress
-    ;;
-  */ops/production/provision-storage.sh)
-    production_directory=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-    compute_egress=$production_directory/provision-compute-egress.sh
-    ;;
-  *)
-    printf 'storage provisioner is outside its reviewed source or installed path\n' >&2
-    exit 65
-    ;;
-esac
-readonly self_path compute_egress
+readonly restore_postgres_uid=999
 
 [[ $(id -u) == 0 ]] || { printf 'run as root\n' >&2; exit 77; }
-[[ -f $compute_egress && ! -L $compute_egress && -x $compute_egress ]] || {
-  printf 'reviewed compute-egress provisioner is unavailable\n' >&2
-  exit 69
-}
 mountpoint -q -- "$data_mount" || { printf 'encrypted data mount is unavailable\n' >&2; exit 69; }
 available_percent=$(df -P -- "$data_mount" | awk 'NR==2 {gsub(/%/, "", $5); print 100-$5}')
 [[ $available_percent =~ ^[0-9]+$ && $available_percent -ge 15 ]] || {
@@ -52,11 +33,18 @@ chmod 0700 -- "$repository_path"
 # capability. A named ACL grants that controller identity read/traverse access
 # without making the evidence tree available to the Codex child UID.
 /usr/bin/setfacl --modify user:0:r-x,default:user:0:r-x -- "$evidence_path"
+# The database image pins postgres to UID/GID 999. It receives only traverse
+# permission on the root-owned scratch mount; no other service mounts it, and
+# each rehearsal grants the same identity traverse-only access to that run's
+# parent before creating postgres-owned data/socket directories below it.
+/usr/bin/setfacl --modify "user:${restore_postgres_uid}:--x" -- "$restore_path"
 evidence_acl=$(/usr/bin/getfacl -cpn -- "$evidence_path")
 restore_acl=$(/usr/bin/getfacl -cpn -- "$restore_path")
 repository_acl=$(/usr/bin/getfacl -cpn -- "$repository_path")
 expected_evidence_acl=$'user::rwx\nuser:0:r-x\ngroup::r-x\nmask::r-x\nother::---\ndefault:user::rwx\ndefault:user:0:r-x\ndefault:group::r-x\ndefault:mask::r-x\ndefault:other::---'
-expected_restore_acl=$'user::rwx\ngroup::---\nother::---'
+printf -v expected_restore_acl \
+  'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---' \
+  "$restore_postgres_uid"
 expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
 [[ $evidence_acl == "$expected_evidence_acl" \
    && $restore_acl == "$expected_restore_acl" \
@@ -69,7 +57,7 @@ expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
    && $(stat -c %a -- "$evidence_path") == 750 \
    && $(stat -c %u -- "$restore_path") == 0 \
    && $(stat -c %g -- "$restore_path") == 0 \
-     && $(stat -c %a -- "$restore_path") == 700 \
+   && $(stat -c %a -- "$restore_path") == 710 \
    && $(stat -c %u -- "$repository_path") == 0 \
    && $(stat -c %g -- "$repository_path") == 0 \
    && $(stat -c %a -- "$repository_path") == 700 ]] || {
@@ -161,11 +149,9 @@ for network in rockingest-app-v1 rockingest-database-network-v1 rockingest-model
   ensure_network "$network" true
 done
 ensure_network rockingest-edge-v1 false
-"$compute_egress" --prepare
 require_restricted_egress_network rockingest-capture-egress-v1 capture
 require_restricted_egress_network rockingest-model-egress-v1 model
 require_restricted_egress_network rockingest-github-egress-v1 github
-require_restricted_egress_network rockingest-compute-egress-v1 compute
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {
   printf 'reviewed provider network is absent\n' >&2
   exit 69

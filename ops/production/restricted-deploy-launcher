@@ -168,9 +168,6 @@ expected_release_files=(
   inventory.json
   ops/production/compose.yaml
   ops/production/model-price-catalog.v1.json
-  ops/production/provision-compute-egress.sh
-  ops/production/strongsidecar-compute-launcher
-  ops/production/strongsidecar-compute-ssh
   publication/api.publication.json
   publication/automation.publication.json
   publication/database.publication.json
@@ -199,9 +196,6 @@ jq -e --argjson fileCount "$actual_file_count" '
   and (.files | index("runtime-images.env") != null)
   and (.files | index("ops/production/compose.yaml") != null)
   and (.files | index("ops/production/model-price-catalog.v1.json") != null)
-  and (.files | index("ops/production/provision-compute-egress.sh") != null)
-  and (.files | index("ops/production/strongsidecar-compute-launcher") != null)
-  and (.files | index("ops/production/strongsidecar-compute-ssh") != null)
 ' "$release_dir/deployment-manifest.json" >/dev/null
 [[ $(sha256sum "$release_dir/inventory.json" | awk '{print $1}') == \
    $(jq -er .inventorySha256 "$release_dir/deployment-manifest.json") ]] || exit 65

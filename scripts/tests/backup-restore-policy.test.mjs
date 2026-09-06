@@ -6,11 +6,6 @@ import test from "node:test";
 const rehearsalUrl = new URL("./backup-restore-rehearsal.sh", import.meta.url);
 const verifierUrl = new URL("./fixtures/verify-restored-storage.mjs", import.meta.url);
 const productionBackupUrl = new URL("../../ops/backup/run-backup.sh", import.meta.url);
-const restoreComputeUrl = new URL("../../ops/backup/verify-restore-compute.sh", import.meta.url);
-const computeLauncherUrl = new URL(
-  "../../ops/production/strongsidecar-compute-launcher",
-  import.meta.url
-);
 const restoredDatabaseVerifierUrl = new URL("../../ops/backup/verify-restored.sql", import.meta.url);
 const runtimeAccessUrl = new URL("../../ops/database/provision-runtime-access.sql", import.meta.url);
 const databaseImageUrl = new URL("../../ops/images/Dockerfile.database", import.meta.url);
@@ -64,15 +59,15 @@ test("backup rehearsal preserves production API secret-file fail-closed checks",
 });
 
 test("production restore proves the restored DB reference set matches the immutable manifest", async () => {
-  const verifier = await readFile(restoreComputeUrl, "utf8");
+  const backup = await readFile(productionBackupUrl, "utf8");
 
-  assert.match(verifier, /restored-database-evidence-paths\.txt/u);
-  assert.match(verifier, /SELECT DISTINCT storage_path[\s\S]+FROM source_documents/u);
-  assert.ok(verifier.includes("sed -E 's/^[a-f0-9]{64}  //'"));
-  assert.match(verifier, /cmp --silent "\$restored_references_file" "\$manifest_references_file"/u);
-  assert.match(verifier, /restored database evidence references differ from the immutable manifest/u);
-  assert.match(verifier, /relative =~ \^\[A-Za-z0-9\._\/-\]\+\$/u);
-  assert.match(verifier, /restored database contains an unsafe evidence reference/u);
+  assert.match(backup, /restored-database-evidence-paths\.txt/u);
+  assert.match(backup, /SELECT DISTINCT storage_path[\s\S]+FROM source_documents/u);
+  assert.ok(backup.includes("sed -E 's/^[a-f0-9]{64}  //'"));
+  assert.match(backup, /cmp --silent "\$restored_references_file" "\$manifest_references_file"/u);
+  assert.match(backup, /restored database evidence references differ from the immutable manifest/u);
+  assert.match(backup, /relative =~ \^\[A-Za-z0-9\._\/-\]\+\$/u);
+  assert.match(backup, /database contains an unsafe evidence path/u);
 });
 
 test("restored proposal receipts bind the central payload digest to the sealed envelope", async () => {
@@ -85,41 +80,27 @@ test("restored proposal receipts bind the central payload digest to the sealed e
   assert.doesNotMatch(verifier, /receipt\.envelope_sha256/u);
 });
 
-test("isolated restore postgres exists only inside strongsidecar tmpfs compute", async () => {
-  const [backup, verifier, launcher, databaseImage, provisionStorage] = await Promise.all([
+test("isolated restore postgres can traverse only its pinned scratch parents", async () => {
+  const [backup, databaseImage, provisionStorage] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
-    readFile(restoreComputeUrl, "utf8"),
-    readFile(computeLauncherUrl, "utf8"),
     readFile(databaseImageUrl, "utf8"),
     readFile(provisionStorageUrl, "utf8")
   ]);
 
   assert.match(databaseImage, /id -u postgres\).*999:999/u);
-  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 700/su);
-  assert.doesNotMatch(provisionStorage, /restore_postgres_uid/u);
-  assert.doesNotMatch(backup, /initdb|pg_restore|pg_ctl/u);
-  assert.match(backup, /mode=\$\{RESTORE_COMPUTE_MODE:\?\}/u);
-  assert.match(backup, /mode == remote/u);
-  assert.match(backup, /\/usr\/bin\/ssh "\$\{ssh_arguments\[@\]\}"/u);
-  assert.doesNotMatch(backup, /mode == local|local.*fallback/iu);
-  const childDirectories = verifier.indexOf(
+  assert.match(provisionStorage, /user:\$\{restore_postgres_uid\}:--x/u);
+  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 710/su);
+  const workAcl = backup.indexOf('setfacl --modify "user:${restore_postgres_uid}:--x" -- "$work_dir"');
+  const workDirectory = backup.indexOf('install -d -m 0700 -- "$work_dir"');
+  const restoreDirectory = backup.indexOf('install -d -m 0700 -- "$restore_root"', workDirectory);
+  const resticRestore = backup.indexOf('restic restore "$restic_snapshot"', restoreDirectory);
+  const childDirectories = backup.indexOf(
     'install -d -o postgres -g postgres -m 0700 -- "$pgdata" "$socket_dir"'
   );
-  const initDb = verifier.indexOf('runuser -u postgres -- initdb');
-  assert.ok(childDirectories > 0 && childDirectories < initDb);
-  assert.match(verifier, /work_root == \/work/u);
-  assert.match(launcher, /--network none/u);
-  assert.match(launcher, /--read-only/u);
-  assert.match(launcher, /--tmpfs \/work:rw,noexec,nosuid,nodev,size=3072m/u);
-  assert.doesNotMatch(launcher, /--volume|-v\s/u);
-  assert.equal(
-    verifier.match(/\^\[a-f0-9\]\{8\}-\[a-f0-9\]\{4\}-\[a-f0-9\]\{4\}-\[a-f0-9\]\{4\}-\[a-f0-9\]\{12\}\$/gu)?.length,
-    2
-  );
-  assert.doesNotMatch(verifier, /\^\[a-f0-9-\]\{36\}\$/u);
-  assert.match(verifier, /\.evidenceObjectCount[\s\S]+?\. <= 536870912 and floor == \./u);
-  assert.match(verifier, /restore compute request is not valid JSON/u);
-  assert.match(verifier, /restore compute request schema is invalid/u);
+  const initDb = backup.indexOf('runuser -u postgres -- initdb');
+  assert.ok(workDirectory > 0 && workDirectory < restoreDirectory && restoreDirectory < resticRestore);
+  assert.ok(workAcl > 0 && workAcl < childDirectories && childDirectories < initDb);
+  assert.match(backup, /restore run parent does not have the exact traverse-only postgres ACL/u);
 });
 
 test("runtime and restored ACL checks preserve exact proxy column grants", async () => {
@@ -206,7 +187,10 @@ test("backup and restore attempts record every non-terminal failure", async () =
   const backup = await readFile(productionBackupUrl, "utf8");
 
   assert.match(backup, /exec psql "\$database_url" -XAtq/u);
-  assert.match(backup, /"\$scratch_root"\/run-\[0-9a-f-\]\*\) rm -rf -- "\$work_dir"/u);
+  const stopRestore = backup.indexOf("stop_restore_postgres || restore_stopped=false");
+  const removeScratch = backup.indexOf('rm -rf -- "$work_dir"', stopRestore);
+  assert.ok(stopRestore > 0 && removeScratch > stopRestore);
+  assert.match(backup, /temporary restore PostgreSQL process did not stop; preserving scratch/u);
   assert.match(backup, /active_attempt_terminal=false/u);
   assert.match(backup, /record_attempt "\$active_attempt_workload" "\$active_attempt_run_id" failed job_failed/u);
   assert.match(backup, /INSERT INTO backup_recovery_sets \(id, status\)/u);
@@ -245,9 +229,8 @@ test("snapshot keeper explicitly releases its session lease without a server-sid
 });
 
 test("evidence deletion holds the session gate through file removal and excludes tombstones", async () => {
-  const [backup, verifier, documentRoutes] = await Promise.all([
+  const [backup, documentRoutes] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
-    readFile(restoreComputeUrl, "utf8"),
     readFile(documentRoutesUrl, "utf8")
   ]);
 
@@ -264,11 +247,7 @@ test("evidence deletion holds the session gate through file removal and excludes
   assert.ok(gateReleasedAt > fullRemovalAt);
   assert.equal(
     backup.match(/SELECT storage_path FROM source_documents WHERE NOT \(metadata \? 'originalDeletedAt'\)/gu)?.length,
-    1
-  );
-  assert.equal(
-    verifier.match(/SELECT storage_path FROM source_documents WHERE NOT \(metadata \? 'originalDeletedAt'\)/gu)?.length,
-    1
+    2
   );
 });
 

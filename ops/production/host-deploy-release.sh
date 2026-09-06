@@ -20,8 +20,6 @@ readonly platform_contract_receipt=$config_root/platform-contract.commit
 readonly rockdb_contract_receipt=$config_root/rockdb-contract.commit
 readonly cosign=/usr/local/bin/cosign
 readonly openssl=/usr/bin/openssl
-readonly ssh=/usr/bin/ssh
-readonly ssh_keygen=/usr/bin/ssh-keygen
 readonly cleanup=/usr/local/libexec/topomare-rockingest-cleanup
 readonly signer='https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main'
 readonly issuer='https://token.actions.githubusercontent.com'
@@ -101,7 +99,6 @@ esac
 }
 [[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
 [[ -x $cleanup ]] || { printf 'reviewed Rockingest cleanup is unavailable\n' >&2; exit 69; }
-[[ -x $ssh && -x $ssh_keygen ]] || { printf 'reviewed OpenSSH client is unavailable\n' >&2; exit 69; }
 static_mode=$(stat -c %a -- "$static_environment")
 [[ $(stat -c %u -- "$static_environment") == 0 && $static_mode =~ ^[0-7]{3,4}$ &&
    $(( 8#$static_mode & 8#022 )) == 0 ]] || {
@@ -386,9 +383,6 @@ secret_path_keys=(
   ROCKINGEST_OPENAI_API_KEY_FILE
   ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE
   ROCKINGEST_RESTIC_PASSWORD_FILE
-  ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE
-  ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE
-  ROCKINGEST_RESTORE_COMPUTE_REGISTRY_CONFIG_FILE
 )
 declare -A service_readable_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
@@ -455,51 +449,6 @@ fi
   printf 'OpenAI credential import file must not have additional hard links\n' >&2
   exit 65
 }
-
-compute_host=$(environment_value ROCKINGEST_RESTORE_COMPUTE_HOST)
-compute_port=$(environment_value ROCKINGEST_RESTORE_COMPUTE_PORT)
-compute_user=$(environment_value ROCKINGEST_RESTORE_COMPUTE_USER)
-[[ $compute_host == 192.168.8.163 && $compute_port == 22 && $compute_user == strongsidecar ]] || {
-  printf 'restore compute endpoint differs from the reviewed strongsidecar boundary\n' >&2
-  exit 65
-}
-compute_private_key=${host_secret_paths[ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE]}
-compute_known_hosts=${host_secret_paths[ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE]}
-compute_registry_config=${host_secret_paths[ROCKINGEST_RESTORE_COMPUTE_REGISTRY_CONFIG_FILE]}
-[[ $("$ssh_keygen" -y -f "$compute_private_key" | awk '{print $1}') == ssh-ed25519 ]] || {
-  printf 'restore compute SSH identity is not an Ed25519 private key\n' >&2
-  exit 65
-}
-mapfile -t compute_host_key_lines <"$compute_known_hosts"
-[[ ${#compute_host_key_lines[@]} == 1 \
-   && ${compute_host_key_lines[0]} =~ ^192\.168\.8\.163[[:space:]]ssh-ed25519[[:space:]][A-Za-z0-9+/]+={0,2}$ ]] || {
-  printf 'restore compute known-hosts file is not one exact pinned Ed25519 host key\n' >&2
-  exit 65
-}
-jq -e '
-  keys == ["auths"]
-  and (.auths | keys == ["ghcr.io"])
-  and (.auths["ghcr.io"] | keys == ["auth"])
-  and (.auths["ghcr.io"].auth | type == "string" and test("^[A-Za-z0-9+/]+={0,2}$"))
-' "$compute_registry_config" >/dev/null || {
-  printf 'restore compute registry configuration is not the exact GHCR-only shape\n' >&2
-  exit 65
-}
-registry_auth_dir=$(mktemp -d /run/topomare-rockingest-deploy-registry.XXXXXXXX)
-[[ -d $registry_auth_dir && ! -L $registry_auth_dir \
-   && $(stat -c '%u:%g:%a:%h' -- "$registry_auth_dir") == 0:0:700:2 ]] || {
-  printf 'ephemeral deployment registry-auth directory is unsafe\n' >&2
-  exit 65
-}
-install -o 0 -g 0 -m 0400 -- "$compute_registry_config" "$registry_auth_dir/config.json"
-[[ -f $registry_auth_dir/config.json && ! -L $registry_auth_dir/config.json \
-   && $(stat -c '%u:%g:%a:%h' -- "$registry_auth_dir/config.json") == 0:0:400:1 \
-   && $(sha256sum "$registry_auth_dir/config.json" | awk '{print $1}') == \
-      $(sha256sum "$compute_registry_config" | awk '{print $1}') ]] || {
-  printf 'ephemeral deployment registry auth differs from its root-only source\n' >&2
-  exit 65
-}
-export DOCKER_CONFIG=$registry_auth_dir
 
 declare -A database_passwords=()
 declare -A observed_database_passwords=()
@@ -586,6 +535,7 @@ fi
 evidence_host_path=/srv/topomare-data/apps/rockingest/evidence
 restore_host_path=/srv/topomare-data/apps/rockingest/restore-scratch
 repository_host_path=/srv/topomare-data/apps/rockingest/restic-repository
+restore_postgres_uid=999
 /usr/bin/mountpoint -q -- /srv/topomare-data || {
   printf 'encrypted Rockingest data mount is unavailable\n' >&2
   exit 69
@@ -594,7 +544,9 @@ evidence_acl=$(/usr/bin/getfacl -cpn -- "$evidence_host_path")
 restore_acl=$(/usr/bin/getfacl -cpn -- "$restore_host_path")
 repository_acl=$(/usr/bin/getfacl -cpn -- "$repository_host_path")
 expected_evidence_acl=$'user::rwx\nuser:0:r-x\ngroup::r-x\nmask::r-x\nother::---\ndefault:user::rwx\ndefault:user:0:r-x\ndefault:group::r-x\ndefault:mask::r-x\ndefault:other::---'
-expected_restore_acl=$'user::rwx\ngroup::---\nother::---'
+printf -v expected_restore_acl \
+  'user::rwx\nuser:%s:--x\ngroup::---\nmask::--x\nother::---' \
+  "$restore_postgres_uid"
 expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
 [[ -d $evidence_host_path && ! -L $evidence_host_path \
    && $(stat -c %u -- "$evidence_host_path") == 10001 \
@@ -603,7 +555,7 @@ expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
    && -d $restore_host_path && ! -L $restore_host_path \
    && $(stat -c %u -- "$restore_host_path") == 0 \
    && $(stat -c %g -- "$restore_host_path") == 0 \
-     && $(stat -c %a -- "$restore_host_path") == 700 \
+   && $(stat -c %a -- "$restore_host_path") == 710 \
    && -d $repository_host_path && ! -L $repository_host_path \
    && $(stat -c %u -- "$repository_host_path") == 0 \
    && $(stat -c %g -- "$repository_host_path") == 0 \
@@ -628,8 +580,7 @@ for resource_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:rockingest-capture-egress-v1 \
   ROCKINGEST_MODEL_EGRESS_NETWORK:rockingest-model-egress-v1 \
   ROCKINGEST_MODEL_CLIENT_NETWORK:rockingest-model-client-v1 \
-  ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1 \
-  ROCKINGEST_COMPUTE_EGRESS_NETWORK:rockingest-compute-egress-v1; do
+  ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1; do
   resource_key=${resource_spec%%:*}
   expected_resource=${resource_spec#*:}
   [[ $(environment_value "$resource_key") == "$expected_resource" ]] || {
@@ -688,8 +639,7 @@ done
 for network_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:capture \
   ROCKINGEST_MODEL_EGRESS_NETWORK:model \
-  ROCKINGEST_GITHUB_EGRESS_NETWORK:github \
-  ROCKINGEST_COMPUTE_EGRESS_NETWORK:compute; do
+  ROCKINGEST_GITHUB_EGRESS_NETWORK:github; do
   network_key=${network_spec%%:*}
   policy_class=${network_spec##*:}
   network_name=$(environment_value "$network_key")
@@ -700,7 +650,6 @@ for network_spec in \
     exit 65
   }
 done
-/bin/bash "$release_path/ops/production/provision-compute-egress.sh" --check >/dev/null
 mapfile -t image_references < <(jq -er '.artifacts[].reference' "$inventory")
 for reference in "${image_references[@]}"; do
   [[ $reference =~ ^ghcr\.io/batestinha/rockingest-[a-z-]+@sha256:[a-f0-9]{64}$ ]] || exit 65
@@ -711,62 +660,6 @@ for reference in "${image_references[@]}"; do
   /usr/bin/docker pull "$reference"
   [[ $(/usr/bin/docker image inspect "$reference" --format '{{json .RepoDigests}}') == *\"$reference\"* ]] || exit 65
 done
-
-compute_ssh_arguments=(
-  -T -F /dev/null
-  -i "$compute_private_key"
-  -p "$compute_port"
-  -o BatchMode=yes
-  -o IdentitiesOnly=yes
-  -o IdentityAgent=none
-  -o PreferredAuthentications=publickey
-  -o PasswordAuthentication=no
-  -o KbdInteractiveAuthentication=no
-  -o GSSAPIAuthentication=no
-  -o StrictHostKeyChecking=yes
-  -o "UserKnownHostsFile=$compute_known_hosts"
-  -o GlobalKnownHostsFile=/dev/null
-  -o HostKeyAlgorithms=ssh-ed25519
-  -o UpdateHostKeys=no
-  -o CheckHostIP=yes
-  -o ConnectTimeout=10
-  -o ConnectionAttempts=1
-  -o ClearAllForwardings=yes
-  -o ForwardAgent=no
-  -o RequestTTY=no
-  -o PermitLocalCommand=no
-  -o ControlMaster=no
-  -o ControlPath=none
-  -o LogLevel=ERROR
-)
-compute_ssh() {
-  local original_command=$1
-  "$ssh" "${compute_ssh_arguments[@]}" \
-    "$compute_user@$compute_host" "$original_command"
-}
-
-database_reference=$(environment_value ROCKINGEST_DATABASE_IMAGE)
-expected_outer_sha=$(sha256sum \
-  "$release_path/ops/production/strongsidecar-compute-ssh" | awk '{print $1}')
-expected_launcher_sha=$(sha256sum \
-  "$release_path/ops/production/strongsidecar-compute-launcher" | awk '{print $1}')
-compute_status=$(compute_ssh "boundary-status $database_reference" </dev/null)
-expected_status_prefix=$'outer_sha256='"$expected_outer_sha"$'\nlauncher_sha256='"$expected_launcher_sha"$'\nstaged_image='
-[[ $compute_status == "${expected_status_prefix}absent" \
-   || $compute_status == "${expected_status_prefix}${database_reference}" ]] || {
-  printf 'strongsidecar compute launchers differ from the signed release\n' >&2
-  exit 65
-}
-stage_result=$(compute_ssh "stage-image $database_reference" <"$compute_registry_config")
-[[ $stage_result == "staged_image=$database_reference" ]] || {
-  printf 'strongsidecar did not stage the exact signed database image\n' >&2
-  exit 65
-}
-[[ $(compute_ssh "boundary-status $database_reference" </dev/null) == \
-   "${expected_status_prefix}${database_reference}" ]] || {
-  printf 'strongsidecar did not retain the exact verified database image\n' >&2
-  exit 65
-}
 "${compose[@]}" --profile migration --profile runtime-access --profile codex-review --profile auto-patch --profile backup config --quiet
 
 prior_release=
