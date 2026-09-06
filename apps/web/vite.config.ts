@@ -3,6 +3,13 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
+  // npm may hoist UI packages above this workspace while keeping the web
+  // runtime's React local to it (for example when React Native pins another
+  // patch release). Force every browser dependency onto the web runtime's
+  // single React instance so hooks share the renderer's dispatcher.
+  resolve: {
+    dedupe: ["react", "react-dom"]
+  },
   build: {
     rollupOptions: {
       output: {
