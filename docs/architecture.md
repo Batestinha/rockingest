@@ -167,16 +167,18 @@ one-shot migration/ACL reconciliation and the model proxy; the database image
 also runs backup/rehearsal. Production permits no build, source bind mount,
 Docker socket, mutable tag, host alias, or host application runtime.
 
-`strongsidecar` is a production compute target, not a second state host. The
-state host may send bounded jobs through pinned-host-key SSH identities and
-operation-specific forced commands. The remote launcher accepts only signed,
-digest-pinned images and fixed resource/network/mount policy; job input,
-ephemeral credentials, and scratch live in tmpfs and are destroyed at exit.
-Image layers and operating-system dependencies may remain cached, but database,
-evidence, backup, automation-work, and credential data may not. Restore
-verification is the first enabled job class, not an exclusive architectural
-exception; every additional class must add positive and negative boundary
-tests before it can absorb production load.
+`strongsidecar` is an approved production compute and durable-storage target.
+The state host may send bounded jobs or use explicitly provisioned persistent
+classes through pinned-host-key SSH identities and operation-specific forced
+commands. The current compute launcher accepts only signed, digest-pinned
+images and fixed resource/network/mount policy; its job input, ephemeral
+credentials, and scratch live in tmpfs and are destroyed at exit. A persistent
+class instead requires one dedicated encrypted path, fixed ownership and mode,
+capacity monitoring, explicit retention and recovery semantics, and a separate
+allowlisted operation. Plaintext provider credentials and undeclared storage
+paths remain forbidden. Restore verification is the first enabled compute job
+class; every additional compute or storage class must add positive and negative
+boundary tests before it can absorb production load or data.
 
 Networks are capability boundaries:
 
