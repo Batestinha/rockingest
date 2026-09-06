@@ -167,16 +167,13 @@ one-shot migration/ACL reconciliation and the model proxy; the database image
 also runs backup/rehearsal. Production permits no build, source bind mount,
 Docker socket, mutable tag, host alias, or host application runtime.
 
-`strongsidecar` is a production compute target, not a second state host. The
-state host may send bounded jobs through pinned-host-key SSH identities and
-operation-specific forced commands. The remote launcher accepts only signed,
-digest-pinned images and fixed resource/network/mount policy; job input,
-ephemeral credentials, and scratch live in tmpfs and are destroyed at exit.
-Image layers and operating-system dependencies may remain cached, but database,
-evidence, backup, automation-work, and credential data may not. Restore
-verification is the first enabled job class, not an exclusive architectural
-exception; every additional class must add positive and negative boundary
-tests before it can absorb production load.
+`strongsidecar` is the sole production state and compute host. Bounded jobs and
+restore verification run locally in signed, digest-pinned containers with fixed
+resource, network, and mount policy. Per-run scratch and ephemeral credentials
+remain in tmpfs and are destroyed at exit. The database, immutable evidence,
+backup repository, automation work, and host-owned secrets remain only in their
+declared local persistent boundaries. No remote-compute SSH, LXD instance, or
+second-host fallback participates in production operation.
 
 Networks are capability boundaries:
 

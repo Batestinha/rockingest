@@ -86,27 +86,24 @@ plaintext.
 
 GitHub-hosted workflows test the repository, build and scan all seven images,
 publish immutable GHCR digests, verify real SPDX/SLSA OCI attestations, and sign
-Inventory V2 plus a minimal deployment bundle with GitHub OIDC. Delivery uses a
-forced-command SSH key; the host accepts no arbitrary command and supplies all
-application secrets locally.
+Inventory V2 plus a minimal deployment bundle with GitHub OIDC. The production
+host supplies all application secrets locally, and an administrator activates
+the verified bundle through the reviewed host launcher over ordinary LAN SSH.
 
 The first delivery stops at a commissioning gate. A reviewed root-only launcher
 streams the model key from its protected file into the internal API, then the
 operator initializes the Rockingest-scoped Restic repository, takes the first
 database/evidence recovery set, and completes an isolated restore rehearsal.
-The dedicated **Complete production commissioning** workflow then
-downloads the original run's retained artifact and re-delivers those identical
-signed bytes; it does not rebuild. That second pass starts automation and runs
-the ten-minute health gate. Later successful `main` releases deploy
-automatically, after a recovery set and previous-image compatibility check.
+The commissioning completion path reuses the original run's retained artifact;
+it does not rebuild. The administrator's second local activation starts
+automation and runs the ten-minute health gate. Later releases still require a
+recovery set and previous-image compatibility check before local activation.
 
-Resource-heavy production work may execute on `strongsidecar` through a pinned
-SSH forced command and a signed, operation-allowlisted container launcher. It is
-a stateless compute node: job input and scratch remain in tmpfs, outputs return
-to the state host, and no database, evidence, backup repository, automation
-worktree, or credential is retained there. The restore rehearsal is the first
-enabled workload class; the contract permits additional reviewed stateless
-classes without turning strongsidecar into a storage disk.
+`strongsidecar` is the sole production host. Resource-heavy work and restore
+verification run there in bounded, digest-pinned containers. Restore scratch is
+ephemeral, while the database, immutable evidence, and local Restic repository
+remain on their declared persistent volumes; there is no remote-compute SSH or
+LXD boundary.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and
