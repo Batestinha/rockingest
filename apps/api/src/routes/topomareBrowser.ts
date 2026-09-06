@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CatalogPublicationError } from "../catalogPublication.js";
 import {
+  projectTopomareBrowserSession,
   TOPOMARE_BROWSER_ROUTE_MAPPINGS,
   TopomareBrowserError,
   type TopomareBrowserUpstream
@@ -14,6 +15,17 @@ const FORWARDED_RESPONSE_HEADERS = [
   "pragma",
   "retry-after"
 ] as const;
+
+function relayHeaders(response: Response, reply: FastifyReply, allowSetCookie: boolean): void {
+  for (const name of FORWARDED_RESPONSE_HEADERS) {
+    const value = response.headers.get(name);
+    if (value !== null) reply.header(name, value);
+  }
+  if (allowSetCookie) {
+    const setCookies = response.headers.getSetCookie();
+    if (setCookies.length) reply.header("set-cookie", setCookies);
+  }
+}
 
 function rawUpstreamPath(request: FastifyRequest, externalPath: string, upstreamPath: string): string {
   const rawUrl = request.raw.url ?? externalPath;
@@ -29,17 +41,18 @@ async function relayResponse(
   reply: FastifyReply,
   allowSetCookie: boolean
 ): Promise<FastifyReply> {
-  for (const name of FORWARDED_RESPONSE_HEADERS) {
-    const value = response.headers.get(name);
-    if (value !== null) reply.header(name, value);
-  }
-  if (allowSetCookie) {
-    const setCookies = response.headers.getSetCookie();
-    if (setCookies.length) reply.header("set-cookie", setCookies);
-  }
+  relayHeaders(response, reply, allowSetCookie);
   reply.code(response.status);
   if (response.status === 204 || response.status === 304) return reply.send();
   return reply.send(Buffer.from(await response.arrayBuffer()));
+}
+
+async function relaySessionResponse(response: Response, reply: FastifyReply): Promise<FastifyReply> {
+  if (!response.ok) return relayResponse(response, reply, true);
+  const body: unknown = await response.json().catch(() => null);
+  const session = projectTopomareBrowserSession(body);
+  relayHeaders(response, reply, true);
+  return reply.code(response.status).send(session);
 }
 
 function errorResponse(error: unknown, reply: FastifyReply): FastifyReply {
@@ -103,6 +116,9 @@ export async function registerTopomareBrowserRoutes(
             context,
             ...(body === undefined ? {} : { body, contentType: "application/json" })
           });
+          if (mapping.provider === "platform" && mapping.upstreamPath === "/v1/auth/session") {
+            return await relaySessionResponse(response, reply);
+          }
           return await relayResponse(
             response,
             reply,

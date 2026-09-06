@@ -5,6 +5,7 @@ import Fastify from "fastify";
 import { registerTopomareBrowserRoutes } from "./routes/topomareBrowser.js";
 import {
   PLATFORM_INTERNAL_API_ORIGIN,
+  projectTopomareBrowserSession,
   ROCKDB_INTERNAL_API_ORIGIN,
   requireBrowserMutationCsrf,
   topomareBrowserInternals,
@@ -22,6 +23,36 @@ function createUpstream(fetcher: typeof fetch, provider: "platform" | "rockdb" =
 }
 
 describe("Topomare climbing-ingest browser boundary", () => {
+  it("projects only the opaque user from Platform's shared browser session", () => {
+    const session = {
+      authenticated: true,
+      user: {
+        id: "00000000-0000-4000-8000-000000000001",
+        displayName: "Reviewer"
+      }
+    } as const;
+    assert.deepEqual(projectTopomareBrowserSession({
+      ...session,
+      capabilities: {
+        workspaceAdministration: null,
+        topomareAdministration: false
+      }
+    }), session);
+
+    for (const invalid of [
+      { ...session, bearerToken: "must-not-cross" },
+      { ...session, user: { ...session.user, email: "must-not-cross@example.test" } },
+      { ...session, authenticated: false },
+      { ...session, capabilities: [] }
+    ]) {
+      assert.throws(
+        () => projectTopomareBrowserSession(invalid),
+        (error: unknown) => error instanceof TopomareBrowserError
+          && error.code === "central_response_invalid"
+      );
+    }
+  });
+
   it("accepts only the exact internal Central HTTP transport", async () => {
     const requests: string[] = [];
     const upstream = new TopomareBrowserUpstream({
@@ -188,7 +219,8 @@ describe("Topomare climbing-ingest browser boundary", () => {
   it("proxies only the nine exact mappings and preserves the browser boundary headers", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     const fetcher: typeof fetch = async (input, init) => {
-      requests.push({ url: String(input), ...(init ? { init } : {}) });
+      const url = String(input);
+      requests.push({ url, ...(init ? { init } : {}) });
       const headers = new Headers({
         "cache-control": "no-store",
         "content-type": "application/json",
@@ -196,7 +228,18 @@ describe("Topomare climbing-ingest browser boundary", () => {
       });
       headers.append("set-cookie", "__Host-topomare-session=session; Secure; HttpOnly; Path=/; SameSite=Lax");
       headers.append("set-cookie", "__Host-topomare-csrf=csrf; Secure; Path=/; SameSite=Lax");
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+      const responseBody = url.endsWith("/v1/auth/session") ? {
+        authenticated: true,
+        user: {
+          id: "00000000-0000-4000-8000-000000000001",
+          displayName: "Reviewer"
+        },
+        capabilities: {
+          workspaceAdministration: null,
+          topomareAdministration: false
+        }
+      } : { ok: true };
+      return new Response(JSON.stringify(responseBody), { status: 200, headers });
     };
     const platform = createUpstream(fetcher, "platform");
     const rockdb = createUpstream(fetcher, "rockdb");
@@ -299,6 +342,13 @@ describe("Topomare climbing-ingest browser boundary", () => {
     const sessionCookies = sessionResponse.headers["set-cookie"];
     assert.ok(Array.isArray(sessionCookies));
     assert.equal(sessionCookies.length, 2);
+    assert.deepEqual(sessionResponse.json(), {
+      authenticated: true,
+      user: {
+        id: "00000000-0000-4000-8000-000000000001",
+        displayName: "Reviewer"
+      }
+    });
     assert.equal(requests[2]?.url, "https://platform.topomare.test/v1/auth/session");
     await app.close();
   });

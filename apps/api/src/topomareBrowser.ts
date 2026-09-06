@@ -43,7 +43,28 @@ export const TopomareBrowserSessionSchema = z.object({
   }).strict()
 }).strict();
 
+const TopomareBrowserSessionEnvelopeSchema = TopomareBrowserSessionSchema.extend({
+  // Platform's shared session endpoint also returns application capabilities.
+  // Rockingest must neither consume nor expose that IAM-owned projection.
+  capabilities: z.record(z.string(), z.unknown()).optional()
+}).strict();
+
 export type TopomareBrowserSession = z.infer<typeof TopomareBrowserSessionSchema>;
+
+export function projectTopomareBrowserSession(body: unknown): TopomareBrowserSession {
+  const parsed = TopomareBrowserSessionEnvelopeSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new TopomareBrowserError(
+      "central_response_invalid",
+      "Platform returned an invalid Rockingest browser session.",
+      502
+    );
+  }
+  return {
+    authenticated: parsed.data.authenticated,
+    user: parsed.data.user
+  };
+}
 
 export const TopomareSubmissionAuthorizationSchema = z.object({
   schemaVersion: z.literal(1),
@@ -371,15 +392,7 @@ export class TopomareBrowserUpstream {
         response.status === 401 ? 401 : response.status === 403 ? 403 : 502
       );
     }
-    const parsed = TopomareBrowserSessionSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new TopomareBrowserError(
-        "central_response_invalid",
-        "Platform returned an invalid Rockingest browser session.",
-        502
-      );
-    }
-    return parsed.data;
+    return projectTopomareBrowserSession(body);
   }
 
   async requireSubmissionAuthorization(
