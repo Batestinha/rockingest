@@ -27,10 +27,12 @@ has been commissioned.
   authorization projections.
 - Stable `climbing-ingest`, `CLIMBING_INGEST`, and
   `climbing_ingest.submit` identifiers are preserved;
-  `climbing_ingest.configure` is required for administration.
+  `climbing_ingest.configure` is required for browser administration.
 - A narrow administration API/UI reports credential state/fingerprint,
   assignments, budget/usage, and recovery readiness; it rotates/revokes a
-  write-only OpenAI key only after a fresh Platform grant check.
+  write-only OpenAI key only after a fresh Platform grant check. A separate
+  gateway-inaccessible rotation path accepts only the existing internal token
+  and records the fixed machine commissioner.
 - Generic runtime mutation paths are absent from the public gateway and require
   an internal mutation token when used internally.
 - Production remains blocked until Platform publishes/deploys the matching V2
@@ -124,7 +126,8 @@ The following cannot be completed solely inside this repository:
 4. Isolated CI exercises database, container-network, backup/restore, key/PAT
    absence, budget races, low/medium/high automation, rollback, and cleanup
    drills.
-5. The Platform owner performs the two-pass commissioning and positive/negative
+5. The root-only commissioner performs credential commissioning; the Platform
+   owner remains the sole human administrator. Positive/negative
    browser/Final-Stamp/proposal checks before the general route opens.
 
 See [`OPERATIONS.md`](OPERATIONS.md) for the exact handoff.

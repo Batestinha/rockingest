@@ -8,6 +8,15 @@ import {
 } from "./modelCredentialCrypto.js";
 
 const UuidSchema = z.string().uuid();
+export const MODEL_CREDENTIAL_COMMISSIONER = "rockingest-production-commissioner-v1" as const;
+const ModelCredentialActorSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("human_browser"), userId: UuidSchema }).strict(),
+  z.object({
+    kind: z.literal("machine"),
+    principal: z.literal(MODEL_CREDENTIAL_COMMISSIONER)
+  }).strict()
+]);
+export type ModelCredentialActor = z.infer<typeof ModelCredentialActorSchema>;
 const ValidationResponseSchema = z.discriminatedUnion("valid", [
   z.object({ valid: z.literal(true), code: z.literal("validated") }).strict(),
   z.object({
@@ -239,8 +248,10 @@ export class ModelCredentialService {
     };
   }
 
-  async rotate(actorUserId: string, apiKey: string): Promise<Record<string, unknown>> {
-    UuidSchema.parse(actorUserId);
+  async rotate(actorInput: ModelCredentialActor, apiKey: string): Promise<Record<string, unknown>> {
+    const actor = ModelCredentialActorSchema.parse(actorInput);
+    const actorUserId = actor.kind === "human_browser" ? actor.userId : null;
+    const actorMachinePrincipal = actor.kind === "machine" ? actor.principal : null;
     const { envelope, credentialFingerprint } = encryptModelCredential(apiKey, this.recipientPublicKey);
     const client = await this.database.connect();
     let credentialId: string;
@@ -264,20 +275,21 @@ export class ModelCredentialService {
           INSERT INTO model_credential_versions (
             provider, ciphertext_envelope_json, recipient_key_fingerprint,
             credential_fingerprint, status, validation_status,
-            request_generation, created_by_user_id
-          ) VALUES ('openai', $1::jsonb, $2, $3, 'pending_validation', 'pending', $4, $5)
+            request_generation, created_by_user_id, created_by_machine_principal
+          ) VALUES ('openai', $1::jsonb, $2, $3, 'pending_validation', 'pending', $4, $5, $6)
           RETURNING id
         `, [
           JSON.stringify(envelope), envelope.recipientKeyFingerprint,
-          credentialFingerprint, generation, actorUserId
+          credentialFingerprint, generation, actorUserId, actorMachinePrincipal
         ]);
         const id = inserted.rows[0]?.id;
         if (!id) throw new Error("Credential version insert returned no identifier.");
         await client.query(`
           INSERT INTO model_credential_audit_events (
-            provider, credential_version_id, actor_user_id, action, credential_fingerprint
-          ) VALUES ('openai', $1, $2, 'rotation_requested', $3)
-        `, [id, actorUserId, credentialFingerprint]);
+            provider, credential_version_id, actor_user_id, actor_machine_principal,
+            action, credential_fingerprint
+          ) VALUES ('openai', $1, $2, $3, 'rotation_requested', $4)
+        `, [id, actorUserId, actorMachinePrincipal, credentialFingerprint]);
         return id;
       });
     } finally {
@@ -324,9 +336,10 @@ export class ModelCredentialService {
             validation.code]);
           await activationClient.query(`
             INSERT INTO model_credential_audit_events (
-              provider, credential_version_id, actor_user_id, action, credential_fingerprint
-            ) VALUES ('openai', $1, $2, 'validation_failed', $3)
-          `, [credentialId, actorUserId, credentialFingerprint]);
+              provider, credential_version_id, actor_user_id, actor_machine_principal,
+              action, credential_fingerprint
+            ) VALUES ('openai', $1, $2, $3, 'validation_failed', $4)
+          `, [credentialId, actorUserId, actorMachinePrincipal, credentialFingerprint]);
           return;
         }
 
@@ -340,9 +353,10 @@ export class ModelCredentialService {
           `, [credentialId]);
           await activationClient.query(`
             INSERT INTO model_credential_audit_events (
-              provider, credential_version_id, actor_user_id, action, credential_fingerprint
-            ) VALUES ('openai', $1, $2, 'rotation_superseded', $3)
-          `, [credentialId, actorUserId, credentialFingerprint]);
+              provider, credential_version_id, actor_user_id, actor_machine_principal,
+              action, credential_fingerprint
+            ) VALUES ('openai', $1, $2, $3, 'rotation_superseded', $4)
+          `, [credentialId, actorUserId, actorMachinePrincipal, credentialFingerprint]);
           return;
         }
 
@@ -365,11 +379,12 @@ export class ModelCredentialService {
         `, [credentialId]);
         await activationClient.query(`
           INSERT INTO model_credential_audit_events (
-            provider, credential_version_id, actor_user_id, action, credential_fingerprint
+            provider, credential_version_id, actor_user_id, actor_machine_principal,
+            action, credential_fingerprint
           ) VALUES
-            ('openai', $1, $2, 'validation_succeeded', $3),
-            ('openai', $1, $2, 'credential_activated', $3)
-        `, [credentialId, actorUserId, credentialFingerprint]);
+            ('openai', $1, $2, $3, 'validation_succeeded', $4),
+            ('openai', $1, $2, $3, 'credential_activated', $4)
+        `, [credentialId, actorUserId, actorMachinePrincipal, credentialFingerprint]);
       });
     } finally {
       activationClient.release();

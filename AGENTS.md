@@ -13,6 +13,12 @@
 - Preserve the exact human browser credential and bind
   `submittedByUserId` to Platform's opaque UUID. Do not invent service
   delegation for proposal V1.
+- Provider-secret commissioning is not a proposal or a human action. It may
+  use only the reviewed root-only `model-credential-import` launcher, which
+  consumes the secret on stdin, authenticates with Rockingest's internal
+  mutation token, and records the fixed non-human commissioner principal.
+  Never attribute that machine action to a Platform user, expose its internal
+  route at the gateway, or extend it to review, Final Stamp, or submission.
 - Parser/LLM output is candidate evidence, never truth. A human Final Stamp is
   required before sealing/submission. Safety-sensitive facts stay explicit.
 - Source originals, rendered evidence, and web snapshots are immutable.
@@ -22,21 +28,30 @@
 - `ops/production/compose.yaml` is the only state-host production Compose
   input. Images are digest-qualified; no builds, source mounts, Docker socket,
   host app runtime, mutable tags, or host dependency aliases are allowed.
-- `strongsidecar` is compute-only. It must never retain Rockingest database,
-  evidence, Restic, backup, automation-work, or credential data. The sole
-  production-container exception to Compose is the reviewed
-  `topomare-rockingest-compute-launcher`: it may run the signed database image
-  only for a bounded restore verification, with no network or mounts and with
-  all job input and scratch in tmpfs. Image staging may receive registry auth
-  only on stdin into `/run`; it must destroy that auth on every exit.
-- State-host restore orchestration must use the dedicated pinned-host-key SSH
-  identity and fixed forced command. Never request interactive SSH, sudo, or
-  browser authentication for compute offload, and never fall back to local
-  restore compute when the production mode is remote.
+- `strongsidecar` is a stateless compute node, not a storage target. It must
+  never retain Rockingest database, evidence, Restic, backup, automation-work,
+  or credential data. Signed, digest-pinned production images may execute there
+  only through reviewed operation-specific allowlists in
+  `topomare-rockingest-compute-launcher`, with bounded input/output, explicit
+  CPU/memory/time limits, and all job input, credentials, and scratch in tmpfs.
+  Images and required system dependencies may be retained; production payloads
+  and secrets may not. Each added workload class requires positive and
+  negative validator tests for its mounts, network, cleanup, and forced-command
+  boundary.
+- State-host remote-compute orchestration must use a dedicated pinned-host-key
+  SSH identity and fixed forced command. Never request interactive SSH, sudo,
+  or browser authentication for compute offload. A workload configured for
+  remote execution must fail closed rather than silently fall back to local
+  compute. Image staging may receive registry auth only on stdin into `/run`;
+  it must destroy that auth on every exit.
 - `compose.development.yaml` is development-only and may build/mount source.
 - Production validator changes need positive and negative targeted tests.
 - Do not add host Node/Python/application systemd jobs. Scheduling may invoke
   only a reviewed container launcher.
+- Provider credentials supplied for unattended work must be named by a
+  root-owned mode `0400` file path under Rockingest's secret directory. Agents
+  may invoke the reviewed consumer but must never print, copy into argv or an
+  environment variable, or persist plaintext beyond that source file.
 
 ## Change hygiene
 

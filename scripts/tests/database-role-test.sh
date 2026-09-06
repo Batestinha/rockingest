@@ -192,6 +192,7 @@ FROM (VALUES
   (has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'provider', 'INSERT')),
   (has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'credential_version_id', 'INSERT')),
   (has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'actor_user_id', 'INSERT')),
+  (has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'actor_machine_principal', 'INSERT')),
   (has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'action', 'INSERT')),
   (has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'credential_fingerprint', 'INSERT')),
   (NOT has_column_privilege('climbing_api', 'public.model_credential_audit_events', 'id', 'INSERT')),
@@ -212,6 +213,7 @@ FROM (VALUES
   (has_column_privilege('climbing_api', 'public.model_credential_versions', 'validation_status', 'INSERT')),
   (has_column_privilege('climbing_api', 'public.model_credential_versions', 'request_generation', 'INSERT')),
   (has_column_privilege('climbing_api', 'public.model_credential_versions', 'created_by_user_id', 'INSERT')),
+  (has_column_privilege('climbing_api', 'public.model_credential_versions', 'created_by_machine_principal', 'INSERT')),
   (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'id', 'INSERT')),
   (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'version', 'INSERT')),
   (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'created_at', 'INSERT')),
@@ -227,6 +229,7 @@ FROM (VALUES
   (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'credential_fingerprint', 'UPDATE')),
   (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'request_generation', 'UPDATE')),
   (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'created_by_user_id', 'UPDATE')),
+  (NOT has_column_privilege('climbing_api', 'public.model_credential_versions', 'created_by_machine_principal', 'UPDATE')),
   (has_table_privilege('climbing_api', 'public.model_budget_ledgers', 'SELECT')),
   (NOT has_table_privilege('climbing_api', 'public.model_budget_ledgers', 'UPDATE')),
   (has_table_privilege('climbing_api', 'public.model_usage_reservations', 'SELECT')),
@@ -359,7 +362,7 @@ FROM (VALUES
        AND t.tgtype = 27 AND NOT t.tgisinternal
        AND p.proname = 'enforce_model_usage_settlement_transition'
        AND n.nspname = 'public' AND l.lanname = 'plpgsql' AND NOT p.prosecdef)),
-  ((SELECT count(*) = 25 AND bool_and(sha256 ~ '^[0-9a-f]{64}$') FROM schema_migrations))
+  ((SELECT count(*) = 26 AND bool_and(sha256 ~ '^[0-9a-f]{64}$') FROM schema_migrations))
 ) AS checks(check_value);
 SQL
 )
@@ -726,7 +729,7 @@ mv -- "${legacy_backup}.partial" "${legacy_backup}"
 
 # Recreate the exact former filename-only ledger shape, then prove the only
 # executable offline ordering: legacy owner plan/apply, role adoption, and
-# finally migrations 023 through 025 under the new non-superuser migrator.
+# finally migrations 023 through 026 under the new non-superuser migrator.
 docker exec -i -e "PGPASSWORD=${legacy_password}" "${legacy_container_name}" \
   psql -U climbing -d climbing_guide_ingest --set=ON_ERROR_STOP=1 >/dev/null <<'SQL'
 BEGIN;
@@ -824,7 +827,7 @@ SELECT
       AND n.nspname = 'public'
       AND l.lanname = 'plpgsql'
       AND NOT p.prosecdef),
-  (SELECT count(*) = 25 FROM schema_migrations),
+  (SELECT count(*) = 26 FROM schema_migrations),
   NOT has_table_privilege('climbing_runtime', 'public.schema_migrations', 'SELECT'),
   has_table_privilege('climbing_backup', 'public.schema_migrations', 'SELECT'),
   has_table_privilege('climbing_runtime', 'public.runtime_settings', 'SELECT,INSERT,UPDATE,DELETE'),

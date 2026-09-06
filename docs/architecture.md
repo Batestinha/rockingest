@@ -126,12 +126,20 @@ recovery readiness. The OpenAI key is write-only and responses are `no-store`.
 Every administration request rechecks Platform's configuration grant; rotation
 and revocation also require the exact browser CSRF proof.
 
+A separate rotation route listens only on `127.0.0.1:4103` inside the API
+container and accepts only Rockingest's internal mutation token; it is absent
+from the main API listener and every gateway. The reviewed root launcher
+resolves a root-only key file from the release environment and streams it on
+stdin to the API container. This path records
+`rockingest-production-commissioner-v1` rather than a human UUID and has no
+review, Final Stamp, or submission authority.
+
 The API encrypts each candidate key to a versioned X25519 envelope using the
 host-owned public key. Only `model-budget-proxy` mounts the matching private
 key and only that proxy joins restricted model egress. Rotation becomes active
 only after proxy-side upstream validation; failure leaves the prior active
-version unchanged. Audits store actor UUID, action, fingerprint, and timestamps,
-never plaintext.
+version unchanged. Audits store either the browser actor UUID or the fixed
+machine principal, plus action, fingerprint, and timestamps, never plaintext.
 
 Every Codex child starts with an empty temporary home and receives a proxy URL
 and scoped client token, not an OpenAI credential. Codex CLI is pinned to
@@ -158,6 +166,17 @@ web, gateway, ingestion, web capture, and automation. The API image also runs
 one-shot migration/ACL reconciliation and the model proxy; the database image
 also runs backup/rehearsal. Production permits no build, source bind mount,
 Docker socket, mutable tag, host alias, or host application runtime.
+
+`strongsidecar` is a production compute target, not a second state host. The
+state host may send bounded jobs through pinned-host-key SSH identities and
+operation-specific forced commands. The remote launcher accepts only signed,
+digest-pinned images and fixed resource/network/mount policy; job input,
+ephemeral credentials, and scratch live in tmpfs and are destroyed at exit.
+Image layers and operating-system dependencies may remain cached, but database,
+evidence, backup, automation-work, and credential data may not. Restore
+verification is the first enabled job class, not an exclusive architectural
+exception; every additional class must add positive and negative boundary
+tests before it can absorb production load.
 
 Networks are capability boundaries:
 

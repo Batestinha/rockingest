@@ -78,8 +78,9 @@ no browser `Authorization` header, and a freshly checked Platform grant.
 The administrator can rotate or revoke the OpenAI key and inspect assignments,
 budgets, usage, and recovery readiness. The key is write-only. The API encrypts
 it to a versioned X25519 envelope, and only a validated replacement may become
-active. Audit rows contain the opaque actor UUID, fingerprint, action, and time,
-never plaintext.
+active. Browser audit rows contain the opaque actor UUID; the root-only
+commissioning path records its fixed machine principal. Neither stores
+plaintext.
 
 ## Release and recovery
 
@@ -89,14 +90,23 @@ Inventory V2 plus a minimal deployment bundle with GitHub OIDC. Delivery uses a
 forced-command SSH key; the host accepts no arbitrary command and supplies all
 application secrets locally.
 
-The first delivery stops at an owner-only commissioning gate. The owner enters
-the model key, initializes the Rockingest-scoped Restic repository, takes the
-first database/evidence recovery set, and completes an isolated restore
-rehearsal. The dedicated **Complete production commissioning** workflow then
+The first delivery stops at a commissioning gate. A reviewed root-only launcher
+streams the model key from its protected file into the internal API, then the
+operator initializes the Rockingest-scoped Restic repository, takes the first
+database/evidence recovery set, and completes an isolated restore rehearsal.
+The dedicated **Complete production commissioning** workflow then
 downloads the original run's retained artifact and re-delivers those identical
 signed bytes; it does not rebuild. That second pass starts automation and runs
 the ten-minute health gate. Later successful `main` releases deploy
 automatically, after a recovery set and previous-image compatibility check.
+
+Resource-heavy production work may execute on `strongsidecar` through a pinned
+SSH forced command and a signed, operation-allowlisted container launcher. It is
+a stateless compute node: job input and scratch remain in tmpfs, outputs return
+to the state host, and no database, evidence, backup repository, automation
+worktree, or credential is retained there. The restore rehearsal is the first
+enabled workload class; the contract permits additional reviewed stateless
+classes without turning strongsidecar into a storage disk.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and

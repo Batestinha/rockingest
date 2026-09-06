@@ -348,6 +348,7 @@ secret_path_keys=(
   ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE
   ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE
   ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE
+  ROCKINGEST_OPENAI_API_KEY_FILE
   ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE
   ROCKINGEST_RESTIC_PASSWORD_FILE
   ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE
@@ -403,6 +404,22 @@ for secret_key in "${secret_path_keys[@]}"; do
     exit 65
   }
 done
+
+openai_api_key_file=${host_secret_paths[ROCKINGEST_OPENAI_API_KEY_FILE]}
+if ! /usr/bin/awk '
+  BEGIN { valid = 1 }
+  NR > 1 { valid = 0 }
+  /[[:space:]]/ { valid = 0 }
+  { if (length($0) < 20 || length($0) > 512) valid = 0 }
+  END { exit !(NR == 1 && valid) }
+' "$openai_api_key_file"; then
+  printf 'OpenAI credential import file is not one bounded secret line\n' >&2
+  exit 65
+fi
+[[ $(stat -c %h -- "$openai_api_key_file") == 1 ]] || {
+  printf 'OpenAI credential import file must not have additional hard links\n' >&2
+  exit 65
+}
 
 compute_host=$(environment_value ROCKINGEST_RESTORE_COMPUTE_HOST)
 compute_port=$(environment_value ROCKINGEST_RESTORE_COMPUTE_PORT)

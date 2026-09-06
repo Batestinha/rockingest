@@ -4,7 +4,7 @@ import test from "node:test";
 
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
   provisionStorage, releaseWorkflow, egressPolicy, startupUnit, computeEgress,
-  computeSsh, computeLauncher] = await Promise.all([
+  computeSsh, computeLauncher, apiServer, credentialImporter] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
@@ -19,7 +19,9 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
   ), "utf8"),
   readFile(new URL("../../ops/production/provision-compute-egress.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/strongsidecar-compute-ssh", import.meta.url), "utf8"),
-  readFile(new URL("../../ops/production/strongsidecar-compute-launcher", import.meta.url), "utf8")
+  readFile(new URL("../../ops/production/strongsidecar-compute-launcher", import.meta.url), "utf8"),
+  readFile(new URL("../../apps/api/src/server.ts", import.meta.url), "utf8"),
+  readFile(new URL("../../apps/api/src/importModelCredential.ts", import.meta.url), "utf8")
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
@@ -63,6 +65,22 @@ test("deployment reconciles roles, migrates, and proves previous compatibility i
   for (const role of ["database", "api", "web", "gateway", "ingestion", "web-capture", "automation"]) {
     assert.match(deploy, new RegExp(`ghcr\\.io/batestinha/rockingest-${role}`, "u"));
   }
+});
+
+test("the root launcher imports the provider key on stdin without exposing a public route", () => {
+  assert.match(containerLauncher, /model-credential-import/u);
+  assert.match(containerLauncher,
+    /exec -T api node apps\/api\/dist\/importModelCredential\.js <"\$credential_file"/u);
+  assert.match(containerLauncher, /0:0:400:1/u);
+  assert.doesNotMatch(containerLauncher, /OPENAI_API_KEY=/u);
+  assert.match(deploy, /ROCKINGEST_OPENAI_API_KEY_FILE/u);
+  assert.doesNotMatch(routeGate, /api\/internal\/model-credentials/u);
+  assert.match(apiServer,
+    /registerModelCredentialCommissioningRoute\(modelCommissioningApp/u);
+  assert.match(apiServer,
+    /modelCommissioningApp\?\.listen\(\{ host: "127\.0\.0\.1", port: 4103 \}\)/u);
+  assert.match(credentialImporter,
+    /http:\/\/127\.0\.0\.1:4103\/api\/internal\/model-credentials\/openai/u);
 });
 
 test("deployment proves the live browser and provider boundary before automation", () => {

@@ -59,12 +59,18 @@ test("host secret metadata separates service-readable and root-only files", () =
   assert.doesNotThrow(() => validateSecretFileMetadata(
     "ROCKINGEST_BACKUP_DATABASE_URL_FILE", metadata(0, 0o100400)
   ));
+  assert.doesNotThrow(() => validateSecretFileMetadata(
+    "ROCKINGEST_OPENAI_API_KEY_FILE", metadata(0, 0o100400)
+  ));
   assert.throws(() => validateSecretFileMetadata(
     "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", metadata(0, 0o100400)
   ), /secret_group_invalid:ROCKINGEST_RUNTIME_DATABASE_URL_FILE/u);
   assert.throws(() => validateSecretFileMetadata(
     "ROCKINGEST_RESTIC_PASSWORD_FILE", metadata(0, 0o100440)
   ), /secret_mode_invalid:ROCKINGEST_RESTIC_PASSWORD_FILE/u);
+  assert.throws(() => validateSecretFileMetadata(
+    "ROCKINGEST_OPENAI_API_KEY_FILE", metadata(10001, 0o100440)
+  ), /secret_group_invalid:ROCKINGEST_OPENAI_API_KEY_FILE/u);
 });
 
 test("host catalog metadata is readable only by root and the service group", () => {

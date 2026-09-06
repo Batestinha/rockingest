@@ -18,7 +18,7 @@ const client = await pool.connect();
 try {
   const migrationDirectory = await findMigrationDirectory("/app");
   const files = await loadMigrationFiles(migrationDirectory);
-  assert.equal(files.length, 25, "the rehearsed release must contain exactly 25 migrations");
+  assert.equal(files.length, 26, "the rehearsed release must contain exactly 26 migrations");
   const inspection = await inspectMigrationLedger(client);
   assert.equal(inspection.exists, true, "the restored migration ledger must already exist");
   assertStrictMigrationLedgerMetadata(inspection);

@@ -384,12 +384,13 @@ BEGIN
     REVOKE ALL ON TABLE public.model_credential_audit_events FROM climbing_runtime;
     REVOKE ALL ON TABLE public.model_credential_audit_events FROM climbing_api;
     REVOKE INSERT (
-      id, provider, credential_version_id, actor_user_id, action,
+      id, provider, credential_version_id, actor_user_id, actor_machine_principal, action,
       credential_fingerprint, occurred_at
     ) ON TABLE public.model_credential_audit_events FROM climbing_api;
     GRANT SELECT ON TABLE public.model_credential_audit_events TO climbing_api;
     GRANT INSERT (
-      provider, credential_version_id, actor_user_id, action, credential_fingerprint
+      provider, credential_version_id, actor_user_id, actor_machine_principal,
+      action, credential_fingerprint
     ) ON TABLE public.model_credential_audit_events TO climbing_api;
   END IF;
 
@@ -448,20 +449,22 @@ BEGIN
     REVOKE INSERT (
       id, provider, version, ciphertext_envelope_json, recipient_key_fingerprint,
       credential_fingerprint, status, validation_status, validation_code,
-      request_generation, created_by_user_id, created_at, validated_at,
+      request_generation, created_by_user_id, created_by_machine_principal,
+      created_at, validated_at,
       activated_at, revoked_at
     ) ON TABLE public.model_credential_versions FROM climbing_api;
     REVOKE UPDATE (
       id, provider, version, ciphertext_envelope_json, recipient_key_fingerprint,
       credential_fingerprint, status, validation_status, validation_code,
-      request_generation, created_by_user_id, created_at, validated_at,
+      request_generation, created_by_user_id, created_by_machine_principal,
+      created_at, validated_at,
       activated_at, revoked_at
     ) ON TABLE public.model_credential_versions FROM climbing_api;
     GRANT SELECT ON TABLE public.model_credential_versions TO climbing_api;
     GRANT INSERT (
       provider, ciphertext_envelope_json, recipient_key_fingerprint,
       credential_fingerprint, status, validation_status,
-      request_generation, created_by_user_id
+      request_generation, created_by_user_id, created_by_machine_principal
     ) ON TABLE public.model_credential_versions TO climbing_api;
     GRANT UPDATE (
       status, validation_status, validation_code, validated_at, activated_at, revoked_at
@@ -725,6 +728,9 @@ BEGIN
          'climbing_api', 'public.model_credential_audit_events', 'actor_user_id', 'INSERT'
        )
        OR NOT has_column_privilege(
+         'climbing_api', 'public.model_credential_audit_events', 'actor_machine_principal', 'INSERT'
+       )
+       OR NOT has_column_privilege(
          'climbing_api', 'public.model_credential_audit_events', 'action', 'INSERT'
        )
        OR NOT has_column_privilege(
@@ -775,6 +781,9 @@ BEGIN
        )
        OR NOT has_column_privilege(
          'climbing_api', 'public.model_credential_versions', 'created_by_user_id', 'INSERT'
+       )
+       OR NOT has_column_privilege(
+         'climbing_api', 'public.model_credential_versions', 'created_by_machine_principal', 'INSERT'
        )
        OR has_column_privilege(
          'climbing_api', 'public.model_credential_versions', 'id', 'INSERT'
@@ -829,6 +838,9 @@ BEGIN
        )
        OR has_column_privilege(
          'climbing_api', 'public.model_credential_versions', 'created_by_user_id', 'UPDATE'
+       )
+       OR has_column_privilege(
+         'climbing_api', 'public.model_credential_versions', 'created_by_machine_principal', 'UPDATE'
        )
        OR NOT has_table_privilege(
          'climbing_model_proxy', 'public.model_credential_versions', 'SELECT'

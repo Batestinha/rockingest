@@ -148,8 +148,8 @@ Use exactly two host permission classes:
   files, both X25519 key files, the model-proxy control/client tokens, and the
   internal mutation token.
 - Root-controller-only files are owned by `root:root` with mode `0400`: all six
-  raw database passwords, the backup database URL, GitHub automation PAT, and
-  the Restic repository password.
+  raw database passwords, the backup database URL, the OpenAI credential-import
+  source, GitHub automation PAT, and the Restic repository password.
 
 The root-only parent directory prevents host users in GID 10001 from traversing
 to these files. Containers receive only their explicitly declared secret bind
@@ -213,15 +213,21 @@ the root-owned mode `0700` host path
 joins only the internal database network. Supply one `root:root` mode `0400`
 Restic repository-password file.
 
+Install the OpenAI key byte-for-byte at the exact
+`ROCKINGEST_OPENAI_API_KEY_FILE` path. Keep that direct child of the secret
+directory root-owned, mode `0400`, single-link, and one bounded non-whitespace
+line. The path is configuration; the value must never enter argv, an
+environment variable, logs, chat, or a release artifact. The reviewed launcher
+streams it over stdin to a process already inside the API container, and only
+the X25519 envelope is persisted.
+
 This local encrypted repository protects against application-level corruption
 and supports the required restore rehearsal, but it shares the host and HDD
 fault domain with evidence. It does not protect against loss of that host or
 storage device. Keep the repository password and, when available, an encrypted
 repository copy or storage snapshot in root-controlled offline escrow in a
 separate fault domain. That off-host copy is an explicit resilience follow-up,
-not a production-start prerequisite. Never put an OpenAI key into a host file;
-the Platform owner enters it through the commissioning UI and Rockingest stores
-only an X25519 envelope.
+not a production-start prerequisite.
 
 The production validator checks service limits, networks, exact secret
 consumers, image identities, and positive/negative policy fixtures in CI. Its
@@ -316,10 +322,22 @@ The first deployment is intentionally two-pass.
    to the one owner holding `climbing_ingest.configure`. General review and
    Catalog paths remain denied, and `/run/topomare/rockingest-ingress-disabled`
    remains present.
-5. At `https://rockingest.topomare.de`, sign in as that owner and rotate the
-   OpenAI credential. The API rechecks the configuration grant, encrypts the
-   write-only value, and asks the proxy to validate it upstream before making
-   it active. An invalid replacement cannot displace a working credential.
+5. Import the OpenAI credential without a Keycloak login or plaintext exposure:
+
+   ```bash
+   /usr/local/libexec/topomare-rockingest-container-launcher model-credential-import
+   ```
+
+   The launcher accepts no path or secret argument. It resolves the protected
+   path from the signed release environment, checks exact root-only metadata,
+   and streams the value on stdin to the API container's private
+   `127.0.0.1:4103` listener. That route is absent from the main listener and
+   all gateways. The API records
+   `rockingest-production-commissioner-v1`, encrypts the write-only value, and
+   asks the proxy to validate it upstream before making it active. An invalid
+   replacement cannot displace a working credential. The existing browser
+   route remains separately protected by Platform's owner-only
+   `climbing_ingest.configure` grant.
 6. Initialize the empty Rockingest Restic repository once, then capture and
    rehearse the first recovery set:
 
@@ -411,7 +429,7 @@ heavy-job attempt instead of bypassing the pressure or lease gate.
 
 The monthly isolated rehearsal runs on day 1 at 03:30 Europe/Lisbon. It restores
 into the HDD scratch volume and a temporary PostgreSQL cluster, then validates
-database invariants, dedicated ACLs, the exact 25-file migration ledger,
+database invariants, dedicated ACLs, the exact 26-file migration ledger,
 evidence hashes, sealed proposals, and submission receipts before inserting an
 append-only rehearsal receipt. Scratch data is removed after the receipt.
 

@@ -57,6 +57,9 @@ BEGIN
      OR NOT has_column_privilege(
        'climbing_api', 'public.model_credential_versions', 'credential_fingerprint', 'INSERT'
      )
+     OR NOT has_column_privilege(
+       'climbing_api', 'public.model_credential_versions', 'created_by_machine_principal', 'INSERT'
+     )
      OR has_column_privilege(
        'climbing_api', 'public.model_credential_versions', 'id', 'INSERT'
      )
@@ -91,6 +94,9 @@ BEGIN
      OR has_column_privilege(
        'climbing_api', 'public.model_credential_versions', 'credential_fingerprint', 'UPDATE'
      )
+     OR has_column_privilege(
+       'climbing_api', 'public.model_credential_versions', 'created_by_machine_principal', 'UPDATE'
+     )
      OR NOT has_table_privilege(
        'climbing_api', 'public.model_credential_audit_events', 'SELECT'
      )
@@ -99,6 +105,9 @@ BEGIN
      )
      OR NOT has_column_privilege(
        'climbing_api', 'public.model_credential_audit_events', 'action', 'INSERT'
+     )
+     OR NOT has_column_privilege(
+       'climbing_api', 'public.model_credential_audit_events', 'actor_machine_principal', 'INSERT'
      )
      OR has_column_privilege(
        'climbing_api', 'public.model_credential_audit_events', 'id', 'INSERT'
@@ -252,6 +261,22 @@ BEGIN
           AND trigger_record.tgname = 'model_credential_versions_preserve_immutable_fields'
           AND trigger_record.tgenabled = 'O'
           AND NOT trigger_record.tgisinternal
+     )
+     OR NOT EXISTS (
+       SELECT 1
+         FROM pg_constraint constraint_record
+        WHERE constraint_record.conrelid = 'public.model_credential_versions'::regclass
+          AND constraint_record.conname = 'model_credential_version_actor_v1'
+          AND constraint_record.contype = 'c'
+          AND constraint_record.convalidated
+     )
+     OR NOT EXISTS (
+       SELECT 1
+         FROM pg_constraint constraint_record
+        WHERE constraint_record.conrelid = 'public.model_credential_audit_events'::regclass
+          AND constraint_record.conname = 'model_credential_audit_actor_v1'
+          AND constraint_record.contype = 'c'
+          AND constraint_record.convalidated
      ) THEN
     RAISE EXCEPTION 'restored credential envelope immutability invariants are incomplete';
   END IF;
@@ -296,7 +321,7 @@ BEGIN
 END;
 $$;
 
-SELECT count(*) = 25 AND count(sha256) = 25 AS migration_ledger_complete FROM schema_migrations \gset
+SELECT count(*) = 26 AND count(sha256) = 26 AS migration_ledger_complete FROM schema_migrations \gset
 \if :migration_ledger_complete
 \else
   \quit 1

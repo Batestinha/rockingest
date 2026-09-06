@@ -20,7 +20,10 @@ import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerExtractionRoutes } from "./routes/extraction.js";
 import { registerLlmUsageRoutes } from "./routes/llmUsage.js";
-import { registerModelAdministrationRoutes } from "./routes/modelAdministration.js";
+import {
+  registerModelAdministrationRoutes,
+  registerModelCredentialCommissioningRoute
+} from "./routes/modelAdministration.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
 import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
@@ -112,6 +115,19 @@ if (modelCredentialService) {
     budget: modelBudgetStore
   });
 }
+const modelCommissioningApp = modelCredentialService
+  ? Fastify({
+      logger: true,
+      logController: new LogController({ disableRequestLogging: true })
+    })
+  : undefined;
+if (modelCommissioningApp && modelCredentialService) {
+  await registerInternalMutationAuthorization(modelCommissioningApp, internalMutationToken);
+  await registerModelCredentialCommissioningRoute(modelCommissioningApp, {
+    credentials: modelCredentialService,
+    ...(internalMutationToken === undefined ? {} : { internalMutationToken })
+  });
+}
 const monitoringApp = buildMonitoringApp({
   database: pool,
   storageDir: config.STORAGE_DIR,
@@ -170,6 +186,7 @@ app.addHook("onClose", async () => {
 });
 
 const shutdown = async () => {
+  await modelCommissioningApp?.close();
   await monitoringApp.close();
   await app.close();
   await closeDb();
@@ -183,6 +200,7 @@ process.on("SIGTERM", () => {
 });
 
 await monitoringApp.listen({ host: config.MONITORING_HOST, port: config.MONITORING_PORT });
+await modelCommissioningApp?.listen({ host: "127.0.0.1", port: 4103 });
 await app.listen({
   host: config.API_HOST,
   port: config.API_PORT

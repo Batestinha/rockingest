@@ -217,8 +217,8 @@ for migration in /opt/rockingest/migrations/[0-9][0-9][0-9]_*.sql; do
   printf '%s\t%s\n' "${migration##*/}" "$(sha256sum -- "$migration" | awk '{print $1}')" \
     >>"$expected_ledger"
 done
-[[ $(wc -l <"$expected_ledger") == 25 ]] || {
-  printf 'release image does not contain the exact 25-migration chain\n' >&2
+[[ $(wc -l <"$expected_ledger") == 26 ]] || {
+  printf 'release image does not contain the exact 26-migration chain\n' >&2
   exit 65
 }
 psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -F $'\t' \

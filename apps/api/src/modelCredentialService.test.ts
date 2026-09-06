@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import {
   ModelCredentialService,
   ModelCredentialServiceError,
+  MODEL_CREDENTIAL_COMMISSIONER,
   ModelProxyValidationClient,
   type ModelCredentialValidationResult,
   type ModelCredentialValidator
@@ -272,7 +273,10 @@ test("an invalid replacement cannot displace the active credential", async () =>
   const replacement = "sk-invalid-replacement-that-is-long-enough";
 
   await assert.rejects(
-    service.rotate("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", replacement),
+    service.rotate({
+      kind: "human_browser",
+      userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    }, replacement),
     (error: unknown) => error instanceof ModelCredentialServiceError
       && error.code === "credential_validation_failed"
   );
@@ -291,10 +295,16 @@ test("the newest validated rotation wins when validation responses arrive out of
   );
   const firstKey = "sk-first-concurrent-replacement-is-long-enough";
   const secondKey = "sk-second-concurrent-replacement-is-long-enough";
-  const firstOutcome = service.rotate("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", firstKey)
+  const firstOutcome = service.rotate({
+    kind: "human_browser",
+    userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+  }, firstKey)
     .then((value) => value, (error: unknown) => error);
   await waitForPending(validator, 1);
-  const secondOutcome = service.rotate("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", secondKey)
+  const secondOutcome = service.rotate({
+    kind: "human_browser",
+    userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  }, secondKey)
     .then((value) => value, (error: unknown) => error);
   await waitForPending(validator, 2);
 
@@ -321,7 +331,7 @@ test("revocation wins over an in-flight successful validation", async () => {
     validator
   );
   const outcome = service.rotate(
-    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    { kind: "human_browser", userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
     "sk-in-flight-replacement-that-is-long-enough"
   ).then((value) => value, (error: unknown) => error);
   await waitForPending(validator, 1);
@@ -333,4 +343,23 @@ test("revocation wins over an in-flight successful validation", async () => {
   assert.equal(database.activeId, null);
   assert.equal(database.paused, true);
   assert.equal(database.credentials.at(-1)?.status, "superseded");
+});
+
+test("machine commissioning is attributed to its explicit principal without a user UUID", async () => {
+  const database = new FakeCredentialDatabase();
+  const service = new ModelCredentialService(
+    database.pool,
+    generateKeyPairSync("x25519").publicKey,
+    { validate: async () => ({ valid: true, code: "validated" }) }
+  );
+  const plaintext = "sk-machine-commissioned-credential-is-long-enough";
+
+  await service.rotate({
+    kind: "machine",
+    principal: MODEL_CREDENTIAL_COMMISSIONER
+  }, plaintext);
+
+  const rotationAudit = database.audits.find(({ sql }) => sql.includes("rotation_requested"));
+  assert.deepEqual(rotationAudit?.parameters.slice(1, 3), [null, MODEL_CREDENTIAL_COMMISSIONER]);
+  assert.equal(JSON.stringify(database.audits).includes(plaintext), false);
 });
