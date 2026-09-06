@@ -102,6 +102,17 @@ async function main() {
       0o644
     );
   }
+  for (const name of [
+    "provision-compute-egress.sh",
+    "strongsidecar-compute-launcher",
+    "strongsidecar-compute-ssh"
+  ]) {
+    await copyTracked(
+      join(repositoryRoot, "ops", "production", name),
+      join(input.output, "ops", "production", name),
+      0o555
+    );
+  }
   await copyTracked(
     join(repositoryRoot, "workers", "ingestion", "src", "climbing_ingest_worker", "parser_version.py"),
     join(input.output, "workers", "ingestion", "src", "climbing_ingest_worker", "parser_version.py"),
@@ -115,6 +126,9 @@ async function main() {
     ...receipts.map((receipt) => `publication/${receipt.name}`),
     "ops/production/compose.yaml",
     "ops/production/model-price-catalog.v1.json",
+    "ops/production/provision-compute-egress.sh",
+    "ops/production/strongsidecar-compute-launcher",
+    "ops/production/strongsidecar-compute-ssh",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
   ];
   const hashes = [];

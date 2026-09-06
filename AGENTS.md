@@ -19,9 +19,20 @@
 
 ## Runtime
 
-- `ops/production/compose.yaml` is the only production Compose input. Images
-  are digest-qualified; no builds, source mounts, Docker socket, host app
-  runtime, mutable tags, or host dependency aliases are allowed.
+- `ops/production/compose.yaml` is the only state-host production Compose
+  input. Images are digest-qualified; no builds, source mounts, Docker socket,
+  host app runtime, mutable tags, or host dependency aliases are allowed.
+- `strongsidecar` is compute-only. It must never retain Rockingest database,
+  evidence, Restic, backup, automation-work, or credential data. The sole
+  production-container exception to Compose is the reviewed
+  `topomare-rockingest-compute-launcher`: it may run the signed database image
+  only for a bounded restore verification, with no network or mounts and with
+  all job input and scratch in tmpfs. Image staging may receive registry auth
+  only on stdin into `/run`; it must destroy that auth on every exit.
+- State-host restore orchestration must use the dedicated pinned-host-key SSH
+  identity and fixed forced command. Never request interactive SSH, sudo, or
+  browser authentication for compute offload, and never fall back to local
+  restore compute when the production mode is remote.
 - `compose.development.yaml` is development-only and may build/mount source.
 - Production validator changes need positive and negative targeted tests.
 - Do not add host Node/Python/application systemd jobs. Scheduling may invoke

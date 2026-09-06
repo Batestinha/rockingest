@@ -445,7 +445,7 @@ services:
     profiles: [backup]
     restart: "no"
     user: "0:0"
-    cap_add: [CHOWN, DAC_READ_SEARCH, SETGID, SETUID]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
     entrypoint: [/bin/bash, -euo, pipefail, /usr/local/bin/rockingest-backup]
     environment:
       BACKUP_MODE: "${ROCKINGEST_BACKUP_MODE:-backup}"
@@ -456,11 +456,23 @@ services:
       RESTIC_PASSWORD_FILE: /run/secrets/restic-repository-password
       XDG_CACHE_HOME: /tmp/restic-cache
       RESTIC_RETENTION_DAYS: "30"
+      RESTORE_COMPUTE_MODE: remote
+      RESTORE_COMPUTE_HOST: "${ROCKINGEST_RESTORE_COMPUTE_HOST:?set exact restore compute address}"
+      RESTORE_COMPUTE_PORT: "${ROCKINGEST_RESTORE_COMPUTE_PORT:?set exact restore compute SSH port}"
+      RESTORE_COMPUTE_USER: "${ROCKINGEST_RESTORE_COMPUTE_USER:?set exact restore compute account}"
+      RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE: /run/secrets/restore-compute-ssh-private-key
+      RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE: /run/secrets/restore-compute-ssh-known-hosts
+      ROCKINGEST_DATABASE_IMAGE: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
+      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
     secrets:
       - source: backup_database_url
         target: backup-database-url
       - source: restic_repository_password
         target: restic-repository-password
+      - source: restore_compute_ssh_private_key
+        target: restore-compute-ssh-private-key
+      - source: restore_compute_ssh_known_hosts
+        target: restore-compute-ssh-known-hosts
     volumes:
       - type: volume
         source: immutable_evidence
@@ -472,7 +484,10 @@ services:
       - type: volume
         source: backup_repository
         target: /var/lib/rockingest/restic-repository
-    networks: [database]
+    networks:
+      database: {}
+      compute-egress:
+        gw_priority: 1
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
@@ -518,6 +533,10 @@ secrets:
     file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
   restic_repository_password:
     file: "${ROCKINGEST_RESTIC_PASSWORD_FILE:?set Restic repository password file}"
+  restore_compute_ssh_private_key:
+    file: "${ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE:?set restore compute SSH private key file}"
+  restore_compute_ssh_known_hosts:
+    file: "${ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE:?set pinned restore compute host key file}"
 
 configs:
   model_price_catalog:
@@ -567,4 +586,7 @@ networks:
     external: true
   github-egress:
     name: "${ROCKINGEST_GITHUB_EGRESS_NETWORK:?set restricted GitHub egress network}"
+    external: true
+  compute-egress:
+    name: "${ROCKINGEST_COMPUTE_EGRESS_NETWORK:?set restricted restore compute egress network}"
     external: true

@@ -139,15 +139,20 @@ test("Compose keeps databases private and publishes only the gateway", () => {
     /service_networks_invalid:ingestion-worker/u);
 });
 
-test("backup has one exact local repository mount and no cloud egress or credentials", () => {
+test("backup keeps Restic local and has only the pinned compute egress boundary", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.deepEqual(Object.keys(model.services.backup.networks), ["database"]);
+  assert.deepEqual(Object.keys(model.services.backup.networks), ["compute-egress", "database"]);
   assert.equal(model.services.backup.environment.RESTIC_REPOSITORY,
     "/var/lib/rockingest/restic-repository");
   assert.equal(model.services.backup.environment.AWS_ACCESS_KEY_ID_FILE, undefined);
   assert.equal(model.services.backup.environment.AWS_SECRET_ACCESS_KEY_FILE, undefined);
   assert.equal(model.secrets.restic_access_key_id, undefined);
   assert.equal(model.secrets.restic_secret_access_key, undefined);
+  assert.equal(model.services.backup.environment.RESTORE_COMPUTE_MODE, "remote");
+  assert.equal(model.services.backup.environment.RESTORE_COMPUTE_HOST, "192.168.8.163");
+  assert.equal(model.services.backup.environment.RESTORE_COMPUTE_USER, "strongsidecar");
+  assert.equal(model.services.backup.networks["compute-egress"].gw_priority, 1);
+  assert.equal(model.secrets.restore_compute_registry_config, undefined);
 
   const missingRepositoryVolume = structuredClone(model);
   delete missingRepositoryVolume.volumes.backup_repository;
@@ -166,6 +171,26 @@ test("backup has one exact local repository mount and no cloud egress or credent
   backupEgress.services.backup.networks["backup-egress"] = null;
   assert.throws(() => validateRenderedCompose(backupEgress, environment,
     { allowExample: true }), /service_networks_invalid:backup/u);
+
+  const localFallback = structuredClone(model);
+  localFallback.services.backup.environment.RESTORE_COMPUTE_MODE = "local";
+  assert.throws(() => validateRenderedCompose(localFallback, environment,
+    { allowExample: true }), /backup_restore_compute_boundary_invalid/u);
+
+  const missingComputeEgress = structuredClone(model);
+  delete missingComputeEgress.services.backup.networks["compute-egress"];
+  assert.throws(() => validateRenderedCompose(missingComputeEgress, environment,
+    { allowExample: true }), /service_networks_invalid:backup/u);
+
+  const wrongComputeRoute = structuredClone(model);
+  wrongComputeRoute.services.backup.networks["compute-egress"].gw_priority = 0;
+  assert.throws(() => validateRenderedCompose(wrongComputeRoute, environment,
+    { allowExample: true }), /backup_compute_route_invalid/u);
+
+  const wrongComputeHost = new Map(environment);
+  wrongComputeHost.set("ROCKINGEST_RESTORE_COMPUTE_HOST", "192.168.8.164");
+  assert.throws(() => validateReleaseEnvironment(wrongComputeHost, { allowExample: true }),
+    /restore_compute_host_invalid/u);
 
   const declaredBackupEgress = structuredClone(model);
   declaredBackupEgress.networks["backup-egress"] = {

@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, routeGate,
-  provisionStorage, releaseWorkflow, egressPolicy, startupUnit] = await Promise.all([
+  provisionStorage, releaseWorkflow, egressPolicy, startupUnit, computeEgress,
+  computeSsh, computeLauncher] = await Promise.all([
   readFile(new URL("../../ops/production/host-deploy-release.sh", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/restricted-deploy-launcher", import.meta.url), "utf8"),
   readFile(new URL("../../ops/production/rockingest-container-launcher", import.meta.url), "utf8"),
@@ -15,7 +16,10 @@ const [deploy, restrictedLauncher, containerLauncher, commissioningWorkflow, rou
   readFile(new URL(
     "../../ops/production/systemd/topomare-rockingest.service",
     import.meta.url
-  ), "utf8")
+  ), "utf8"),
+  readFile(new URL("../../ops/production/provision-compute-egress.sh", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/production/strongsidecar-compute-ssh", import.meta.url), "utf8"),
+  readFile(new URL("../../ops/production/strongsidecar-compute-launcher", import.meta.url), "utf8")
 ]);
 
 test("deployment reconciles roles, migrates, and proves previous compatibility in order", () => {
@@ -157,6 +161,9 @@ test("delivery and scheduled operations expose no arbitrary host command", () =>
     "inventory.json",
     "ops/production/compose.yaml",
     "ops/production/model-price-catalog.v1.json",
+    "ops/production/provision-compute-egress.sh",
+    "ops/production/strongsidecar-compute-launcher",
+    "ops/production/strongsidecar-compute-ssh",
     "publication/automation.publication.json",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
   ]) {
@@ -204,26 +211,62 @@ test("container launcher resolves reviewed aliases to one paired immutable relea
 test("pre-provisioned networks and volumes are rejected when ownership or isolation drifts", () => {
   assert.match(provisionStorage, /setfacl --modify user:0:r-x,default:user:0:r-x/u);
   assert.match(provisionStorage, /default:user:0:r-x/u);
-  assert.match(provisionStorage, /user:\$\{restore_postgres_uid\}:--x/u);
   assert.match(provisionStorage, /setfacl --remove-all --remove-default/u);
   assert.match(provisionStorage, /expected_evidence_acl=/u);
-  assert.match(provisionStorage, /printf -v expected_restore_acl/u);
+  assert.match(provisionStorage, /expected_restore_acl=\$'user::rwx\\ngroup::---\\nother::---'/u);
   assert.match(provisionStorage, /expected_repository_acl=/u);
-  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 710/su);
+  assert.match(provisionStorage, /stat -c %a.*restore_path.*== 700/su);
   assert.match(provisionStorage, /stat -c %a.*repository_path.*== 700/su);
   assert.match(deploy, /mountpoint -q -- \/srv\/topomare-data/u);
   assert.match(deploy, /Rockingest evidence, restore-scratch, or repository host boundary drifted/u);
   assert.match(deploy, /expected_evidence_acl=/u);
-  assert.match(deploy, /printf -v expected_restore_acl/u);
+  assert.match(deploy, /expected_restore_acl=\$'user::rwx\\ngroup::---\\nother::---'/u);
   assert.match(deploy, /expected_repository_acl=/u);
-  assert.match(deploy, /restore_postgres_uid=999/u);
-  assert.match(deploy, /stat -c %a.*restore_host_path.*== 710/su);
+  assert.doesNotMatch(deploy, /restore_postgres_uid=999/u);
+  assert.match(deploy, /stat -c %a.*restore_host_path.*== 700/su);
   assert.match(deploy, /stat -c %a.*repository_host_path.*== 700/su);
   assert.match(provisionStorage, /topomare\.owner.*rockingest/su);
   assert.match(provisionStorage, /existing named volume is not an owned local Rockingest volume/u);
   assert.match(provisionStorage, /existing network does not match the reviewed Rockingest boundary/u);
   assert.match(provisionStorage, /\.Internal.*== "\$internal"/su);
   assert.match(provisionStorage, /\.Attachable.*== false/su);
+});
+
+test("strongsidecar is a pinned compute executor, never a persistent storage target", () => {
+  assert.match(computeSsh,
+    /\^\(boundary-status\|stage-image\|restore-rehearsal\).*rockingest-database@sha256/u);
+  assert.match(computeSsh, /SSH_ORIGINAL_COMMAND/u);
+  assert.match(computeSsh, /readonly instance=rockingest-compute/u);
+  assert.match(computeLauncher, /--network none/u);
+  assert.match(computeLauncher, /--read-only/u);
+  assert.match(computeLauncher, /--pull never/u);
+  assert.match(computeLauncher, /--tmpfs \/work:/u);
+  assert.doesNotMatch(computeLauncher, /--volume|RESTIC|backup_repository|evidence_volume/u);
+  assert.match(computeLauncher, /mktemp -d \/run\/rockingest-compute-auth/u);
+  assert.match(computeLauncher, /cleanup_auth/u);
+  assert.match(deploy, /strongsidecar compute launchers differ from the signed release/u);
+  assert.match(deploy, /stage-image \$database_reference/u);
+  assert.match(deploy, /compute_registry_config/u);
+});
+
+test("compute egress permits only pinned SSH and drops every other flow", () => {
+  assert.match(computeEgress, /readonly target=192\.168\.8\.163/u);
+  assert.match(computeEgress, /readonly bridge=rockingest-cmp0/u);
+  assert.match(computeEgress, /ip daddr \$\{target\} tcp dport 22[\s\S]+counter accept/u);
+  assert.match(computeEgress, /iifname "\$\{bridge\}" counter drop/u);
+  assert.match(computeEgress, /oifname "\$\{bridge\}" counter drop/u);
+  assert.match(computeEgress, /type filter hook forward priority -4/u);
+  assert.match(computeEgress, /type filter hook input priority -4/u);
+  assert.match(computeEgress, /topomare_rockingest_compute_egress/u);
+  assert.match(computeEgress, /apply_firewall/u);
+  const prepare = computeEgress.indexOf("prepare() {");
+  const installBoundary = computeEgress.indexOf("install_boot_boundary", prepare);
+  const applyFirewall = computeEgress.indexOf("apply_firewall", installBoundary);
+  const ensureNetwork = computeEgress.indexOf("ensure_network", applyFirewall);
+  assert.ok(prepare >= 0 && installBoundary > prepare && applyFirewall > installBoundary &&
+    ensureNetwork > applyFirewall);
+  assert.match(deploy, /provision-compute-egress\.sh" --check/u);
+  assert.match(provisionStorage, /provision-compute-egress\.sh" --prepare/u);
 });
 
 test("host deployment validates local secrets without accepting CI secret values", () => {
