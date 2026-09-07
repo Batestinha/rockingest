@@ -75,6 +75,8 @@ install -o root -g root -m 0755 ops/production/provision-storage.sh \
   /usr/local/libexec/topomare-rockingest-provision-storage
 install -o root -g root -m 0555 ops/production/provision-compute-egress.sh \
   /usr/local/libexec/topomare-rockingest-compute-egress
+install -o root -g root -m 0755 ops/production/restricted-egress-firewall \
+  /usr/local/libexec/topomare-rockingest-restricted-egress
 install -o root -g root -m 0755 ops/production/cleanup-rockingest.sh \
   /usr/local/libexec/topomare-rockingest-cleanup
 install -o root -g root -m 0555 ops/production/codex-auth-import \
@@ -236,6 +238,16 @@ and an Inventory V3 bundle. The inventory binds source commit/tree, provider
 commits, image digests, Codex version, cutover phase, and migration ceiling.
 Delivery accepts only the bounded signed archive over the forced SSH command;
 it does not accept configuration or credentials from CI.
+
+When GitHub cannot allocate any runner, the repository owner may explicitly
+authorize the pinned one-time operator recovery manifest. That path may reuse
+only images from the named workflow run after their build, vulnerability,
+publication, and image-signing gates succeeded. The operator assembler requires
+a clean `main` synchronized with `origin/main`, permits only the manifest's
+non-runtime source changes, re-verifies every image signature and immutable
+source-tree tag, and records the outer-bundle-signature waiver in the retained
+release. The normal host deployer still performs provider, backup, strongsidecar,
+migration, rollback, browser-boundary, receipt, and ten-minute health gates.
 
 There are exactly two rollout phases:
 

@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "rockingest.operator-recovery-release.v1",
+  "reason": "github-actions-runner-billing-unavailable",
+  "outerBundleSignature": "waived-by-repository-owner",
+  "cutoverPhase": "subscription_additive",
+  "migrationCeiling": "027_workspace_and_codex_subscription.sql",
+  "imageSource": {
+    "commit": "28473123a80a3743b4f73dd263b650054e1cd7bc",
+    "tree": "545efff38a1be752ab9a5cd2f2be97f13a58610c",
+    "workflowRunId": 34142422572,
+    "workflowRunUrl": "https://github.com/Batestinha/rockingest/actions/runs/34142422572",
+    "buildGate": "success",
+    "vulnerabilityGate": "success",
+    "publicationGate": "success",
+    "imageSigningGate": "success"
+  },
+  "providerContracts": {
+    "browserBoundaryVersion": 3,
+    "catalogProposalVersion": 1,
+    "platformCommit": "af6c9dcb3e36a374d84d698948a67dddfb0cfd75",
+    "rockdbCommit": "373d06bc8606bf78a14d73565f13ba1c7a91fd57"
+  },
+  "allowedTargetChanges": [
+    "docs/OPERATIONS.md",
+    "ops/production/operator-recovery-release.2026-09-07.json",
+    "ops/production/restricted-egress-firewall",
+    "scripts/assemble-operator-recovery-release.mjs",
+    "scripts/tests/browser-boundary-policy.test.mjs",
+    "scripts/tests/browser-boundary-smoke.sh",
+    "scripts/tests/operator-recovery-release.test.mjs",
+    "scripts/tests/restricted-egress-policy.test.mjs"
+  ],
+  "artifacts": [
+    {
+      "role": "database",
+      "runtimeKey": "ROCKINGEST_DATABASE_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-database@sha256:a76f5dc47ec676bc907c52784e688830b140a6cc957cd90fa614bade82a7237a",
+      "digest": "sha256:a76f5dc47ec676bc907c52784e688830b140a6cc957cd90fa614bade82a7237a"
+    },
+    {
+      "role": "api",
+      "runtimeKey": "ROCKINGEST_API_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-api@sha256:69b379df412a503e25f135a0eb04402c959451b4f399fa8c1e24db6a5c71b65c",
+      "digest": "sha256:69b379df412a503e25f135a0eb04402c959451b4f399fa8c1e24db6a5c71b65c"
+    },
+    {
+      "role": "web",
+      "runtimeKey": "ROCKINGEST_WEB_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-web@sha256:907e1c643d8382ee79605ef4998b6a23d3915136037a1c64555f050912e329b4",
+      "digest": "sha256:907e1c643d8382ee79605ef4998b6a23d3915136037a1c64555f050912e329b4"
+    },
+    {
+      "role": "gateway",
+      "runtimeKey": "ROCKINGEST_GATEWAY_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-gateway@sha256:c07ac1031b49cc6700eb9dcbd245945df51c51f181fff1f379f5138efadb1227",
+      "digest": "sha256:c07ac1031b49cc6700eb9dcbd245945df51c51f181fff1f379f5138efadb1227"
+    },
+    {
+      "role": "ingestion",
+      "runtimeKey": "ROCKINGEST_INGESTION_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-ingestion@sha256:8ed903a555e607bb2d6b068c8631b3e85bf181680abed42dbbbfd798d4eec142",
+      "digest": "sha256:8ed903a555e607bb2d6b068c8631b3e85bf181680abed42dbbbfd798d4eec142"
+    },
+    {
+      "role": "web-capture",
+      "runtimeKey": "ROCKINGEST_WEB_CAPTURE_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-web-capture@sha256:1c1f18141890bc9bcfa34f7c7071e26661baf6c00060f13155465d62b8bae9d6",
+      "digest": "sha256:1c1f18141890bc9bcfa34f7c7071e26661baf6c00060f13155465d62b8bae9d6"
+    },
+    {
+      "role": "automation",
+      "runtimeKey": "ROCKINGEST_AUTOMATION_IMAGE",
+      "reference": "ghcr.io/batestinha/rockingest-automation@sha256:870ce24b5a9ccfeb5c9c6cd49e3832321e7b0976619171ef1f2ddb830b31f289",
+      "digest": "sha256:870ce24b5a9ccfeb5c9c6cd49e3832321e7b0976619171ef1f2ddb830b31f289"
+    }
+  ]
+}
