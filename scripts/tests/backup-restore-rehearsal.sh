@@ -22,6 +22,7 @@ backup_role_password=backup-reader-password-xxxxxxxxxxxxxxxxxxxx
 api_password=backup-api-password-xxxxxxxxxxxxxxxxxxxxxxxx
 source_parent=${rehearsal_root}/source
 source_storage=${source_parent}/storage
+source_upload_staging=${source_storage}/.upload-staging
 restore_parent=${rehearsal_root}/restore
 restore_storage=${restore_parent}/storage
 backup_directory=${rehearsal_root}/backup
@@ -318,7 +319,23 @@ if [[ ${running_rehearsal_containers} != "${source_database}" ]]; then
     "${running_rehearsal_containers}" >&2
   exit 1
 fi
-if find "${source_storage}" -xdev -mindepth 1 ! -type f ! -type d -print -quit | grep -q .; then
+[[ ! -L ${source_upload_staging} && -d ${source_upload_staging} \
+   && $(stat -c '%u:%g:%a' -- "${source_upload_staging}") == 10001:10001:700 ]] || {
+  printf 'quiesced upload staging does not have the private API ownership shape\n' >&2
+  exit 1
+}
+staging_entry=$(docker run --rm --network none --user 10001:10001 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
+  --volume "${source_storage}:/app/storage:ro,z" \
+  "${api_image_id}" find /app/storage/.upload-staging \
+    -mindepth 1 -maxdepth 1 -print -quit)
+[[ -z ${staging_entry} ]] || {
+  printf 'quiesced upload staging is not empty\n' >&2
+  exit 1
+}
+if find "${source_storage}" -xdev -mindepth 1 \
+  -path "${source_upload_staging}" -prune -o \
+  ! -type f ! -type d -print -quit | grep -q .; then
   printf 'source storage contains a symlink or non-regular entry\n' >&2
   exit 1
 fi
@@ -333,7 +350,8 @@ docker exec -e "PGPASSWORD=${migrator_password}" "${source_database}" \
     --exclude-schema=tiger --exclude-schema=tiger_data --exclude-schema=topology \
     --exclude-table-data=public.spatial_ref_sys >"${database_partial}"
 mv -- "${database_partial}" "${database_backup}"
-tar --acls --xattrs --numeric-owner -C "${source_parent}" -czf "${storage_partial}" storage
+tar --acls --xattrs --numeric-owner --exclude='storage/.upload-staging' \
+  -C "${source_parent}" -czf "${storage_partial}" storage
 mv -- "${storage_partial}" "${storage_backup}"
 {
   printf 'api_image_reference=%s\n' "${api_image}"
@@ -358,6 +376,12 @@ source_database_id=
 )
 tar -tzf "${storage_backup}" >"${rehearsal_root}/storage-entries.txt"
 while IFS= read -r archive_entry; do
+  case "${archive_entry}" in
+    storage/.upload-staging|storage/.upload-staging/*)
+      printf 'private upload staging leaked into storage archive: %s\n' "${archive_entry}" >&2
+      exit 1
+      ;;
+  esac
   case "${archive_entry}" in
     storage|storage/|storage/*) ;;
     *)

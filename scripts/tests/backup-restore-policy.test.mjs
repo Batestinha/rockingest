@@ -39,6 +39,21 @@ test("backup restore verifies numeric ACL identities and only Rockingest-owned s
   assert.match(verifier, /FROM extraction_artifacts/u);
 });
 
+test("backup rehearsal excludes only empty private upload staging", async () => {
+  const rehearsal = await readFile(rehearsalUrl, "utf8");
+
+  assert.match(rehearsal, /source_upload_staging=\$\{source_storage\}\/\.upload-staging/u);
+  assert.match(rehearsal, /stat -c '%u:%g:%a'.+10001:10001:700/u);
+  assert.match(
+    rehearsal,
+    /--user 10001:10001[\s\S]+find \/app\/storage\/\.upload-staging[\s\S]+-print -quit/u
+  );
+  assert.match(rehearsal, /-path "\$\{source_upload_staging\}" -prune/u);
+  assert.match(rehearsal, /--exclude='storage\/\.upload-staging'/u);
+  assert.match(rehearsal, /private upload staging leaked into storage archive/u);
+  assert.doesNotMatch(rehearsal, /(?:chmod|setfacl)[^\n]*source_upload_staging/u);
+});
+
 test("production backup accepts only the exact root-only local Restic repository", async () => {
   const backup = await readFile(productionBackupUrl, "utf8");
 
