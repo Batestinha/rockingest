@@ -1410,6 +1410,9 @@ printf '{"ok": true}\n' > "$1"
                 gid=12003,
                 environment={"PATH": "/usr/bin:/bin"},
             )
+            canonical_auth_dir = root / "canonical-subscription-auth"
+            canonical_auth_dir.mkdir()
+            canonical_auth_file = canonical_auth_dir / "auth.json"
             staged_codex_home: Path | None = None
 
             def fake_stage(
@@ -1471,6 +1474,10 @@ printf '{"ok": true}\n' > "$1"
                     str(staged_codex_home.resolve()) in value and '="deny"' in value
                     for value in args
                 ))
+                self.assertTrue(any(
+                    str(canonical_auth_dir.resolve()) in value and '="deny"' in value
+                    for value in args
+                ))
                 self.assertFalse(kwargs["inherit_environment"])
                 self.assertEqual(kwargs["user"], child.uid)
                 self.assertEqual(kwargs["group"], child.gid)
@@ -1486,6 +1493,9 @@ printf '{"ok": true}\n' > "$1"
                 "climbing_ingest_worker.auto_patch.stage_codex_home",
                 side_effect=fake_stage,
             ), patch(
+                "climbing_ingest_worker.auto_patch.CANONICAL_CODEX_AUTH_FILE",
+                canonical_auth_file,
+            ), patch(
                 "climbing_ingest_worker.auto_patch.prepare_codex_workspace",
             ), patch(
                 "climbing_ingest_worker.auto_patch.os.fchown",
@@ -1499,7 +1509,7 @@ printf '{"ok": true}\n' > "$1"
             ), patch("climbing_ingest_worker.auto_patch.run_command", side_effect=fake_run):
                 diff = synthesize_patch(
                     config,
-                    AutoPatchRuntimeSettings(provider="codex_local", model="gpt-5.6-sol"),
+                    AutoPatchRuntimeSettings(),
                     make_patch_run(),
                     [],
                     root,
