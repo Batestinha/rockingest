@@ -15,7 +15,8 @@ never becomes Catalog truth.
    queued.
 3. The controller exports positive/negative fixtures into an isolated worktree.
 4. It runs the baseline tests/eval and records a shadow comparison.
-5. Codex `gpt-5.6-sol` proposes a minimal patch through the metered proxy.
+5. The subscription-authenticated Codex `gpt-5.6-sol` controller proposes a
+   minimal patch in its private staged workspace.
 6. The controller rejects any path outside the exact parser/test allowlist,
    requires a deterministic parser-version bump, and reruns all verification
    and eval gates.
@@ -49,19 +50,22 @@ release-specific `.git` volume and a separate generated-work volume, never a
 host source checkout or Docker socket. Review controllers see immutable
 evidence read-only. The fine-grained bot PAT is mounted only into auto-patch.
 
-## Model and cost boundary
+## Codex subscription boundary
 
-Codex CLI is pinned to `0.152.1` and launched as UID/GID 10002 with an empty
-temporary home. No child receives an OpenAI key or reusable host authentication.
-It receives only the internal `model-budget-proxy` URL and client token. Only
-the proxy decrypts the active credential and reaches `api.openai.com`.
+Codex CLI is pinned to `0.153.4`. The root controller validates the canonical
+root-owned ChatGPT cache, stages a private copy into an empty tmpfs home, and
+launches the Codex child as UID/GID 10002. The child receives neither an OpenAI
+API key nor the canonical host cache. A refreshed cache is synchronized back
+only after schema, ChatGPT mode, and same-account identity validation.
 
-Patch synthesis has a 16,000-token output ceiling and fixed
-`gpt-5.6-sol` assignment. It shares the global €20/day and €200/month
-Europe/Lisbon ledgers with recurring reviews. Every attempt is reserved before
-upstream work and independently cross-checked against the Codex JSON event
-stream. Stale price data, absent credential, invalid usage, or exhausted budget
-blocks the run; there is no fallback provider/model.
+Patch synthesis has a fixed `gpt-5.6-sol` assignment and bounded context,
+output, runtime, processes, memory, and CPU. It is one of exactly three
+sequential Codex queues. Restricted egress permits only the reviewed ChatGPT
+authentication/product destinations; direct `api.openai.com`, telemetry,
+updates, and arbitrary Internet access are denied. Auth failure and rate
+limiting are recorded with bounded backoff and do not disable deterministic
+ingestion or human review. There is no provider proxy, API-key rotation, price
+catalog, spending budget, token ledger, or provider/model fallback.
 
 ## Host-safety boundary
 
@@ -108,6 +112,7 @@ Before enabling repository auto-merge, exercise three isolated fixtures:
   and the run records the refusal.
 
 Also verify that the child environment/image/bundle/logs contain neither the
-plaintext OpenAI key nor GitHub PAT, that workers cannot reach model egress
-directly, that budget concurrency stays within both ceilings, and that a forced
-deployment rollback never reverses an applied migration.
+canonical ChatGPT cache nor GitHub PAT, that non-Codex workers cannot reach
+subscription egress, that all three queues remain sequential under retries and
+rate limits, and that a forced deployment rollback never reverses an applied
+migration.

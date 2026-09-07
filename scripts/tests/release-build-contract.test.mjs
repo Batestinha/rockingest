@@ -5,14 +5,8 @@ import {
   releaseTargets,
   validateInventoryShape,
   validatePublicationIndex,
-  validatePublicationReceipt,
-  validateReleasePriceCatalog
+  validatePublicationReceipt
 } from "../release-build-contract.mjs";
-
-const releaseCatalog = JSON.parse(await readFile(
-  new URL("../../ops/production/model-price-catalog.v1.json", import.meta.url),
-  "utf8"
-));
 
 test("release build covers every core Rockingest production image", () => {
   assert.deepEqual(releaseTargets.map((target) => target.role),
@@ -198,7 +192,7 @@ test("release vulnerability policy scans every image before publication", async 
     "Release database rehearsal image before inventory build"
   );
   assert.ok(workflow.indexOf("Verify isolated database roles") < rehearsalCleanup);
-  assert.ok(rehearsalCleanup < workflow.indexOf("Build the seven-image Inventory V2 release"));
+  assert.ok(rehearsalCleanup < workflow.indexOf("Build the seven-image Inventory V3 release"));
   assert.match(builder,
     /for \(const target of releaseTargets\)[\s\S]+artifacts\.push\(await buildTarget\(target, outputPath\)\);[\s\S]+run\("docker", \["buildx", "prune", "--all", "--force"\]\);/u);
   for (const [index, target] of releaseTargets.entries()) {
@@ -315,33 +309,15 @@ test("CI and release run Python suites only in pinned worker images", async () =
   assert.match(release, /"\$capture_reference"/u);
 });
 
-test("release preflight rejects malformed, future, and stale price catalogs", () => {
-  assert.doesNotThrow(() => validateReleasePriceCatalog(
-    releaseCatalog,
-    new Date("2026-09-10T00:00:00.000Z")
-  ));
-  assert.throws(() => validateReleasePriceCatalog(
-    releaseCatalog,
-    new Date("2026-09-03T14:59:59.999Z")
-  ), /price_catalog_not_effective/u);
-  assert.throws(() => validateReleasePriceCatalog(
-    releaseCatalog,
-    new Date("2026-10-03T00:00:00.000Z")
-  ), /price_catalog_stale/u);
-  assert.throws(() => validateReleasePriceCatalog({
-    ...releaseCatalog,
-    unexpected: true
-  }, new Date("2026-09-10T00:00:00.000Z")), /price_catalog_shape_invalid/u);
-  assert.throws(() => validateReleasePriceCatalog({
-    ...releaseCatalog,
-    models: {
-      ...releaseCatalog.models,
-      "gpt-5.6-sol": {
-        ...releaseCatalog.models["gpt-5.6-sol"],
-        outputUsdPerMillionTokens: 19
-      }
-    }
-  }, new Date("2026-09-10T00:00:00.000Z")), /price_catalog_rates_invalid:gpt-5\.6-sol/u);
+test("release runs the isolated maximum-size upload RSS acceptance", async () => {
+  const workflow = await readFile(
+    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    "utf8"
+  );
+  assert.match(
+    workflow,
+    /ROCKINGEST_RUN_UPLOAD_LOAD_ACCEPTANCE=1[\s\\]+node --test apps\/api\/dist\/documentUpload\.load\.test\.js/u
+  );
 });
 
 test("release inventory is exact and digest-bound", () => {
@@ -374,14 +350,15 @@ test("release inventory is exact and digest-bound", () => {
     }
   }});
   const inventory = {
-    schemaVersion: "rockingest.oci-release-inventory.v2",
+    schemaVersion: "rockingest.oci-release-inventory.v3",
     createdAt: "2026-09-03T20:00:00.000Z",
     source: { commit: "c".repeat(40), tree: "d".repeat(40) },
     composeSha256: "e".repeat(64),
-    priceCatalog: { version: "2026-09-03.1", sha256: "f".repeat(64) },
-    codexCliVersion: "0.152.1",
+    codexCliVersion: "0.153.4",
+    cutoverPhase: "api_control_retirement",
+    migrationCeiling: "029_immutable_source_artifacts.sql",
     providerContracts: {
-      browserBoundaryVersion: 2,
+      browserBoundaryVersion: 3,
       catalogProposalVersion: 1,
       platformCommit: "1".repeat(40),
       rockdbCommit: "2".repeat(40)
@@ -399,6 +376,10 @@ test("release inventory is exact and digest-bound", () => {
   assert.throws(() => validateInventoryShape(wrongSubject), /inventory_artifact_invalid:database/u);
   assert.throws(() => validateInventoryShape({ ...inventory, unexpected: true }),
     /inventory_schema_invalid/u);
+  assert.throws(() => validateInventoryShape({
+    ...inventory,
+    migrationCeiling: "028_retire_model_api_control.sql"
+  }), /inventory_cutover_invalid/u);
   const extraAttestationField = structuredClone(inventory);
   extraAttestationField.artifacts[0].attestations.sbom.embeddedSecret = "must-not-enter-inventory";
   assert.throws(() => validateInventoryShape(extraAttestationField),

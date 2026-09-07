@@ -14,7 +14,13 @@
       "path": "/srv/topomare-data/apps/rockingest/restore-scratch",
       "uid": 0,
       "gid": 0,
-      "mode": "0710"
+      "mode": "0700"
+    },
+    {
+      "path": "/srv/topomare-data/apps/rockingest/restic-repository",
+      "uid": 0,
+      "gid": 0,
+      "mode": "0700"
     }
   ],
   "forbiddenPathPrefixes": [

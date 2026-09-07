@@ -1,81 +1,65 @@
 # Rockingest production operations
 
-## Deployment state and authority
+This runbook covers the current Platform V3 workspace and Codex ChatGPT
+subscription runtime. It does not authorize work in any
+`/home/sidecar/climbing-guide-ingest*` checkout or live storage.
 
-The repository implementation is ready for a fresh deployment, but production
-must remain dormant until the Platform owner has published and deployed the
-browser-boundary V2 contract. The required contract is described in
-[`README.md`](../README.md) and [`architecture.md`](architecture.md). The
-provider verifier must pass against locked, deployed Platform and RockDB
-commits; a locally edited provider checkout is not acceptable evidence.
+## Authority and invariants
 
-Rockingest owns immutable capture, extraction, candidate review, parser
-improvement, sealed proposals, and submission receipts. Platform owns every
-identity, session, role, and grant. RockDB alone owns canonical Catalog data.
-Never add a publication fallback, direct Catalog SQL, copied IAM data, or a
-service-delegated human identity.
+Rockingest owns immutable capture, extraction evidence, candidates, reviews,
+parser improvement, sealed proposals, and submission receipts. Platform owns
+IAM, sessions, users, roles, and grants. RockDB alone owns canonical Catalog
+data. Production must therefore preserve these boundaries:
 
-Production is fresh-only:
+- expose only static assets, Platform auth and four authorization projections,
+  and `/api/workspace/v1` at the browser gateway;
+- preserve the exact browser credential and require the session UUID to match
+  the applicable Platform projection UUID;
+- submit only strict V1 proposals to `POST /v1/catalog/proposals`;
+- require a human Final Stamp before sealing or submission;
+- treat parser and Codex output as candidate evidence, never truth;
+- never add direct Catalog SQL, dual writes, service-delegated human identity,
+  an API-key control plane, or a publication fallback.
 
-- Do not inspect, mount, migrate, alter, clean, or reuse any
-  `/home/sidecar/climbing-guide-ingest*` checkout or live volume.
-- Provision new Rockingest database, evidence, automation, and restore-scratch
-  volumes with the exact names in the release environment.
-- Render only [`ops/production/compose.yaml`](../ops/production/compose.yaml).
-  Never combine it with `compose.development.yaml`.
-- Run no host Node, Python, parser, or application service. Host scheduling may
-  invoke only the reviewed container launcher.
+[`ops/production/compose.yaml`](../ops/production/compose.yaml) is the sole
+state-host production Compose input. Never combine it with the development
+Compose file. Production uses only digest-qualified release images and never
+builds or mounts source, exposes the Docker socket, or runs application code as
+a host Node/Python service.
 
-## Prerequisites owned outside Rockingest
+## External prerequisites
 
-Before provisioning, the Platform/RockDB owners must complete all of the
-following:
+Before a delivery is enabled, Platform and RockDB owners must deploy and lock
+the contracts named by the signed release:
 
-1. Deploy Platform browser boundary V2 at the sole canonical origin
-   `https://rockingest.topomare.de`, retain `climbing-ingest`,
-   `CLIMBING_INGEST`, and `climbing_ingest.submit`, add
-   `climbing_ingest.configure`, and initially grant the administrator role only
-   to the Platform owner.
-2. Deploy the strict configuration-authorization projection and the complete
-   provider-owned route map. Keep the existing RockDB V1 proposal intake at
-   `POST /v1/catalog/proposals`.
-3. Install the reviewed integration manifests from [`ops/integration`](../ops/integration):
-   the commissioning/general route gate, three restricted-egress policies,
-   storage readiness, monitoring target, and alert rules.
-4. Retain the exact external `topomare-providers-v1` network. Create the three
-   Rockingest-only egress networks with labels
-   `topomare.owner=rockingest`,
-   `topomare.network-policy=restricted-egress-v1`, and the matching
-   `topomare.egress-class` (`capture`, `model`, or `github`).
-5. Provide an encrypted `/srv/topomare-data` HDD mount with at least 15% free.
-   Docker image layers and PostgreSQL remain on the NVMe-backed Docker root;
-   evidence, restore scratch, and the root-only encrypted Restic repository are
-   placed in separate Rockingest paths on the encrypted HDD.
+1. Platform browser boundary V3 at `https://rockingest.topomare.de`, retaining
+   `climbing-ingest`, `CLIMBING_INGEST`, and `climbing_ingest.submit` and
+   supplying the `review`, `operate`, `submit`, and `configure` projections.
+2. RockDB strict V1 proposal intake at `POST /v1/catalog/proposals`.
+3. The reviewed route, monitoring, storage, alert, and restricted-egress
+   declarations in [`ops/integration`](../ops/integration).
+4. The shared `topomare-providers-v1` network and the exact Rockingest egress
+   networks for capture, Codex subscription traffic, GitHub, and bounded remote
+   compute.
+5. An encrypted `/srv/topomare-data` mount with at least 15 percent free.
 
-Record the deployed provider commits as 40 lowercase hexadecimal characters:
+Record the two deployed provider commits as one lowercase 40-character commit
+plus a newline in root-owned, non-group/other-writable regular files:
 
 ```text
 /etc/topomare/rockingest/platform-contract.commit
 /etc/topomare/rockingest/rockdb-contract.commit
 ```
 
-Both files must be root-owned regular files, non-writable by group or other,
-and contain only the deployed commit plus a trailing newline. The signed
-release inventory must name the same commits.
+The release verifier compares them with Inventory V3. A locally edited
+provider checkout is not acceptance evidence.
 
-## Host installation
+## Reviewed host boundary
 
-The production host needs Docker Engine with Compose V2, `jq`, `curl`, OpenSSL,
-GNU coreutils/tar, the `acl` tools (`setfacl`/`getfacl`), OpenSSH, and the
-reviewed Cosign `v3.1.3` Linux AMD64 binary installed exactly at
-`/usr/local/bin/cosign`. Its SHA-256 must be
-`4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71`.
-Record and independently verify the release, checksum, and Sigstore release
-bundle during provisioning. The deployment envelope uses only standardized
-Sigstore v0.3 protobuf bundles; detached legacy certificate/signature files are
-not accepted.
-
-Install the reviewed host boundaries as root:
+The state host requires Docker Engine with Compose V2, `jq`, `curl`, OpenSSL,
+OpenSSH, Tailscale, GNU coreutils/tar, ACL tools, Restic support supplied by the
+database image, and the exact Cosign version/hash checked by the deployer.
+Install the reviewed files as root:
 
 ```bash
 install -d -o root -g root -m 0755 /usr/local/libexec
@@ -87,10 +71,17 @@ install -o root -g root -m 0755 ops/production/rockingest-container-launcher \
   /usr/local/libexec/topomare-rockingest-container-launcher
 install -o root -g root -m 0755 ops/production/provision-deploy-transport.sh \
   /usr/local/libexec/topomare-rockingest-provision-deploy-transport
-install -o root -g root -m 0755 ops/production/cleanup-rockingest.sh \
-  /usr/local/libexec/topomare-rockingest-cleanup
 install -o root -g root -m 0755 ops/production/provision-storage.sh \
   /usr/local/libexec/topomare-rockingest-provision-storage
+install -o root -g root -m 0555 ops/production/provision-compute-egress.sh \
+  /usr/local/libexec/topomare-rockingest-compute-egress
+install -o root -g root -m 0755 ops/production/cleanup-rockingest.sh \
+  /usr/local/libexec/topomare-rockingest-cleanup
+install -o root -g root -m 0555 ops/production/codex-auth-import \
+  /usr/local/libexec/topomare-rockingest-codex-auth-import
+install -o root -g root -m 0555 \
+  ops/production/record-subscription-cutover-acceptance \
+  /usr/local/libexec/topomare-rockingest-record-subscription-cutover-acceptance
 install -d -o root -g root -m 0700 /etc/topomare/rockingest/deploy-ssh
 install -o root -g root -m 0600 ops/production/deploy-sshd_config \
   /etc/topomare/rockingest/deploy-ssh/sshd_config
@@ -99,68 +90,46 @@ install -o root -g root -m 0644 ops/production/systemd/topomare-rockingest* \
 systemctl daemon-reload
 ```
 
-Do not enable the application service or timers until commissioning has made a
-release current.
+Do not install a generic host job runner. The only scheduled host entry points
+are the application Compose unit and the reviewed backup/restore container
+launcher.
 
-The delivery key must be a dedicated SSH key whose `authorized_keys` entry
-forces only the restricted launcher. For a root-owned deployment boundary, use
-the equivalent of:
+## Dedicated GitHub delivery transport
 
-```text
-restrict,command="/usr/local/libexec/topomare-rockingest-restricted-deploy" ssh-ed25519 AAAA... rockingest-production-delivery
-```
+GitHub delivery uses a separate sshd bound only to `127.0.0.1:2222`. Its sshd
+configuration and sole `authorized_keys` entry both force
+`topomare-rockingest-restricted-deploy`; passwords, TTYs, forwarding,
+interactive shells, and the host's ordinary SSH listener are forbidden.
+Tailscale Funnel exposes only TLS-terminated TCP port `10000` to that loopback
+listener.
 
-The launcher rejects every `SSH_ORIGINAL_COMMAND` except
-`rockingest-deploy`, caps the envelope at 16 MiB, checks the exact archive
-shape, verifies both GitHub OIDC signatures, and invokes the host deployer. It
-does not accept CI-provided application configuration or secrets. Cosign trust
-material is fetched into a private validation-local home beneath the bounded
-incoming tree and is destroyed with that validation attempt; deployment never
-needs a writable or persistent root home. Private-image verification and pulls
-use a `0400` copy of the already validated local GHCR-only restore-staging
-configuration in a fresh `/run` directory. Only its path is exported, and the
-copy is destroyed on every deployment exit; CI never supplies registry auth.
-
-GitHub delivery does not use the host's ordinary SSH listener. Install an
-OpenSSH server and Tailscale, authenticate this state host to its tailnet once,
-and invoke the reviewed, argument-free provisioner as root. On an SELinux host,
-install the distribution's `semanage` provider as well; the provisioner claims
-only TCP port `2222` as `ssh_port_t` and rejects any conflicting local label.
+After Tailscale is online, provision and validate the boundary:
 
 ```bash
 /usr/local/libexec/topomare-rockingest-provision-deploy-transport
 ```
 
-It generates one dedicated client key and a distinct host key, starts a
-separate sshd bound only to `127.0.0.1:2222`, and persists a TLS-terminated TCP
-Tailscale Funnel from public port `10000` to that listener. GitHub wraps SSH in
-an OpenSSL proxy that verifies the Funnel certificate hostname, then verifies
-the separately pinned SSH host key. Both sshd and the sole `authorized_keys`
-entry force the restricted launcher; passwords, interactive sessions, TTYs,
-forwarding, and alternate public ports remain disabled. The provisioner
-resolves the Funnel name through a public resolver and performs an end-to-end
-negative-envelope probe through the public relay before it reports success.
+The provisioner creates a dedicated client key and host key, validates the
+loopback listener and exact Funnel, and performs a negative envelope probe over
+the public path. GitHub's OpenSSL proxy verifies the Funnel hostname before SSH
+checks the pinned host key.
 
-The resulting GitHub inputs have fixed root-only filesystem paths. A
-machine-authenticated `gh` session may commission the two secrets directly on
-stdin without reading them into an argument, environment variable, terminal,
-or chat:
+The only GitHub secret inputs are read from these root-owned files and must be
+sent on stdin without printing, putting the private key in argv, or exporting
+it in an environment variable:
 
-```bash
-dd if=/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519 status=none | \
-  gh secret set ROCKINGEST_DEPLOY_SSH_KEY --repo batestinha/rockingest
-dd if=/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts status=none | \
-  gh secret set ROCKINGEST_DEPLOY_KNOWN_HOSTS --repo batestinha/rockingest
+```text
+/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519
+/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts
 ```
 
-Set the three non-secret values from
-`/etc/topomare/rockingest/deploy-ssh/github-actions-endpoint.env`. Never print
-or source the private key. Re-running the provisioner preserves both key pairs,
-rebuilds the derived files atomically, and revalidates the whole boundary.
+The three non-secret endpoint values come from
+`github-actions-endpoint.env`. The expected workflow values are user `root`,
+port `10000`, and the provisioned `*.ts.net` hostname.
 
 ## Static configuration and secrets
 
-Create these root-only directories:
+Create the fixed roots without symlinks:
 
 ```bash
 install -d -o root -g root -m 0700 \
@@ -173,385 +142,209 @@ install -d -o root -g root -m 0755 \
   /opt/topomare/rockingest/releases
 ```
 
-Build `/etc/topomare/rockingest/static.env` from
+Create `/etc/topomare/rockingest/static.env` from
 [`ops/production/.env.example`](../ops/production/.env.example). Remove all
-seven `ROCKINGEST_*_IMAGE` entries and both model-price-catalog path/digest
-entries, plus `ROCKINGEST_RELEASE_COMMIT`, `ROCKINGEST_RELEASE_TREE`, and
-`ROCKINGEST_AUTOMATION_GIT_VOLUME`: the verified host deployer supplies those
-release-bound values. Replace every remaining
-example value with the exact host resource, secret path, repository, origin,
-and user-agent value. Keep the file root-owned mode `0600`. It contains paths,
-not plaintext secret values.
+seven image entries and the five release-derived entries
+`ROCKINGEST_RELEASE_COMMIT`, `ROCKINGEST_RELEASE_TREE`, and
+`ROCKINGEST_AUTOMATION_GIT_VOLUME`, `ROCKINGEST_CUTOVER_PHASE`, and
+`ROCKINGEST_MIGRATION_CEILING`; the verified delivery supplies them.
+Set phase and ceiling only through the signed inventory. Keep `static.env`
+root-owned mode `0600`; it contains paths and resource identifiers, never
+plaintext secret values.
 
-Create `/etc/topomare/rockingest/secrets` as a root-owned, non-symlink directory
-with mode `0700`. Every secret path in `static.env` must name a distinct direct
-child of that directory. File-backed Compose secrets retain their host
-ownership and permissions, so the production Compose file intentionally does
-not declare `uid`, `gid`, or `mode` fields that Compose would ignore.
+Provision five pairwise-distinct URL-safe database passwords of at least 32
+characters:
 
-Use exactly two host permission classes:
+| Role | Purpose |
+| --- | --- |
+| `climbing` | PostgreSQL bootstrap owner |
+| `climbing_migrator` | append-only migrations and ACL reconciliation |
+| `climbing_runtime` | workers, queues, review workflow, and automation |
+| `climbing_api` | browser/API workflow, sealing, audit, and receipts |
+| `climbing_backup` | read-only recovery-set capture and recovery receipts |
 
-- Files read by a UID/GID 10001 application process are owned by `root:10001`
-  with mode `0440`: the migrator, runtime, API, and model-proxy database URL
-  files, both X25519 key files, the model-proxy control/client tokens, and the
-  internal mutation token.
-- Root-controller-only files are owned by `root:root` with mode `0400`: all six
-  raw database passwords, the backup database URL, the OpenAI credential-import
-  source, GitHub automation PAT, and the Restic repository password.
+The four URL files must be exactly
+`postgresql://ROLE:PASSWORD@database:5432/climbing_guide_ingest`, using the
+matching password. There is no current model-proxy database role.
 
-The root-only parent directory prevents host users in GID 10001 from traversing
-to these files. Containers receive only their explicitly declared secret bind
-mounts. Generate six pairwise-distinct URL-safe database passwords of at least
-32 characters for these roles:
+All secret paths are distinct direct children of
+`/etc/topomare/rockingest/secrets`. Only the migrator/runtime/API URL files and
+internal mutation token are `root:10001` mode `0440`. Database password files,
+the backup URL, GitHub automation PAT, Restic password, remote-compute SSH key,
+pinned known-hosts, and GHCR-only registry configuration are `root:root` mode
+`0400`. The host deployer rejects extra permissions, links, malformed values,
+duplicate passwords, or a non-GHCR registry entry.
 
-| Secret | Database role | Consumer |
+## Codex ChatGPT authentication
+
+Codex CLI is fixed at `0.153.4`. It uses ChatGPT subscription authentication,
+not an OpenAI API key. Log in as the dedicated local `sidecar` account so the
+source cache exists at `/home/sidecar/.codex/auth.json`, is owned by that
+account, is mode `0600` or `0400`, and has `auth_mode: "chatgpt"` plus a stable
+account ID. Then invoke the argument-free root consumer:
+
+```bash
+sudo /usr/local/libexec/topomare-rockingest-codex-auth-import
+```
+
+The consumer validates the fixed source path and atomically installs only
+`/etc/topomare/rockingest/secrets/codex-subscription/auth.json` in a root-owned
+`0700` directory, with the file mode `0400`. A later import may refresh the
+same account but cannot switch account identity. Never print or relocate the
+cache, place it in argv/environment, or add an API key.
+
+Each of the three controllers stages its own private tmpfs copy, runs one
+unprivileged Codex child, and may synchronize a valid same-account refresh.
+Restricted egress allows only the reviewed ChatGPT auth/product hosts. Auth or
+rate-limit failure degrades Codex work while capture and human review remain
+available.
+
+## Storage, networks, and remote compute
+
+The encrypted HDD contains exactly these persistent Rockingest classes:
+
+| Host path | Ownership/mode | Purpose |
 | --- | --- | --- |
-| bootstrap password | `climbing` | PostgreSQL bootstrap only |
-| migrator password/URL | `climbing_migrator` | append-only migration and ACL reconciliation |
-| runtime password/URL | `climbing_runtime` | ingestion, capture, and automation controllers |
-| API password/URL | `climbing_api` | browser API and monitoring |
-| model-proxy password/URL | `climbing_model_proxy` | credentials, reservations, and usage ledger only |
-| backup password/URL | `climbing_backup` | database read and recovery receipts |
+| `/srv/topomare-data/apps/rockingest/evidence` | `10001:10001` `0750` plus reviewed ACL | immutable originals and derived evidence |
+| `/srv/topomare-data/apps/rockingest/restore-scratch` | `root:root` `0700` | bounded recovery staging |
+| `/srv/topomare-data/apps/rockingest/restic-repository` | `root:root` `0700` | encrypted local Restic repository |
 
-The five URL files must have these exact credential-free-host shapes, with the
-matching password substituted:
-
-```text
-postgresql://climbing_migrator:PASSWORD@database:5432/climbing_guide_ingest
-postgresql://climbing_runtime:PASSWORD@database:5432/climbing_guide_ingest
-postgresql://climbing_api:PASSWORD@database:5432/climbing_guide_ingest
-postgresql://climbing_model_proxy:PASSWORD@database:5432/climbing_guide_ingest
-postgresql://climbing_backup:PASSWORD@database:5432/climbing_guide_ingest
-```
-
-Hex output is accepted as URL-safe secret material. A provisioning session can
-generate the random files with `umask 077` and `openssl rand -hex 32`. Finish
-the six password files with `chown root:root` and `chmod 0400`; finish the
-migrator, runtime, API, and model-proxy URL files with `chown root:10001` and
-`chmod 0440`; keep the backup URL `root:root` mode `0400`. Never reuse a
-password or place it directly in `static.env`.
-
-Generate the credential-encryption pair as X25519, not RSA or Ed25519:
+After Platform has installed the restricted capture, Codex, and GitHub egress
+networks and the provider network exists, run:
 
 ```bash
-openssl genpkey -algorithm X25519 \
-  -out /etc/topomare/rockingest/secrets/model-credential-x25519.pem
-openssl pkey \
-  -in /etc/topomare/rockingest/secrets/model-credential-x25519.pem \
-  -pubout \
-  -out /etc/topomare/rockingest/secrets/model-credential-x25519.pub.pem
-chown root:10001 /etc/topomare/rockingest/secrets/model-credential-x25519*.pem
-chmod 0440 /etc/topomare/rockingest/secrets/model-credential-x25519*.pem
+sudo /usr/local/libexec/topomare-rockingest-provision-storage
 ```
 
-Only `model-budget-proxy` receives the private key. The API receives only the
-public key. Also create distinct random model-proxy control, model-proxy client,
-and internal-mutation tokens as `root:10001` mode `0440`. Supply the
-fine-grained GitHub bot PAT as `root:root` mode `0400` only to the auto-patch
-secret file; it needs only the target repository permissions required to push
-an automation branch and open/update a pull request. Local merge remains
-disabled.
+It repairs exact ACLs, creates only the allowlisted named volumes/private
+networks, installs the compute-egress firewall before its bridge exists, and
+checks every label and path. A Docker network label is not itself an egress
+filter; the Platform/host enforcement must be active.
 
-Set `ROCKINGEST_RESTIC_REPOSITORY` exactly to
-`/var/lib/rockingest/restic-repository` and
-`ROCKINGEST_BACKUP_REPOSITORY_VOLUME` exactly to
-`rockingest-backup-repository-v1`. The provisioning script binds that volume to
-the root-owned mode `0700` host path
-`/srv/topomare-data/apps/rockingest/restic-repository`; the backup container
-joins only the internal database network. Supply one `root:root` mode `0400`
-Restic repository-password file.
+`strongsidecar` is the only approved remote compute/durable-storage node. Use a
+dedicated Ed25519 identity and pinned host key whose forced command accepts only
+the reviewed `boundary-status`, `stage-image`, and `restore-rehearsal`
+operations for the exact signed database image digest. Registry auth is
+received on stdin into `/run`, and every exit destroys it. The restore job has
+no network, uses tmpfs, is resource/time bounded, and never falls back to the
+state host when remote mode is configured.
 
-Install the OpenAI key byte-for-byte at the exact
-`ROCKINGEST_OPENAI_API_KEY_FILE` path. Keep that direct child of the secret
-directory root-owned, mode `0400`, single-link, and one bounded non-whitespace
-line. The path is configuration; the value must never enter argv, an
-environment variable, logs, chat, or a release artifact. The reviewed launcher
-streams it over stdin to a process already inside the API container, and only
-the X25519 envelope is persisted.
+## Signed release delivery
 
-This local encrypted repository protects against application-level corruption
-and supports the required restore rehearsal, but it shares the host and HDD
-fault domain with evidence. It does not protect against loss of that host or
-storage device. Keep the repository password and, when available, an encrypted
-repository copy or storage snapshot in root-controlled offline escrow in a
-separate fault domain. That off-host copy is an explicit resilience follow-up,
-not a production-start prerequisite.
+The release workflow builds, tests, scans, publishes, and signs seven images
+and an Inventory V3 bundle. The inventory binds source commit/tree, provider
+commits, image digests, Codex version, cutover phase, and migration ceiling.
+Delivery accepts only the bounded signed archive over the forced SSH command;
+it does not accept configuration or credentials from CI.
 
-The production validator checks service limits, networks, exact secret
-consumers, image identities, and positive/negative policy fixtures in CI. Its
-checked-in example-mode invocation is:
+There are exactly two rollout phases:
+
+| Phase | Ceiling | Purpose |
+| --- | --- | --- |
+| `subscription_additive` | `027_workspace_and_codex_subscription.sql` | deploy V3 workspace and subscription controllers while retaining inaccessible rollback-only legacy objects |
+| `api_control_retirement` | `029_immutable_source_artifacts.sql` | remove legacy API-control objects and role, then install final evidence immutability guards |
+
+The deployer rejects any other phase/ceiling pair. The migration runner verifies
+the entire append-only ledger but applies only through the signed ceiling.
+
+### Phase 1: additive release
+
+1. Dispatch `release-deploy.yml` with `cutover_phase=subscription_additive`, or
+   let an enabled `main` push use the default phase.
+2. Confirm the signed release is current and the private `/ready` and `/metrics`
+   endpoints are healthy through the Platform monitoring boundary.
+3. Sign in through Platform and complete one real file workflow: upload,
+   immutable evidence, deterministic and candidate review, human Final Stamp,
+   strict RockDB submission, and visible receipt.
+4. Complete the equivalent monitored-URL workflow, including an immutable web
+   snapshot and receipt. Both flows must occur after the additive deployment's
+   health-gate timestamp.
+5. Confirm raw/internal and retired administration routes return 404 at the
+   gateway, anonymous session/workspace requests return 401, and the session
+   and all required projection UUIDs match for the operator.
+6. Record the machine-verified acceptance as root:
 
 ```bash
-npm run production:validate -- release \
-  --env /absolute/repository/ops/production/.env.example \
-  --allow-example
+sudo /usr/local/libexec/topomare-rockingest-record-subscription-cutover-acceptance
 ```
 
-`--allow-example` is only for that documentation fixture. The forced host
-deployer independently validates every real secret path/owner/mode, all six
-passwords, five exact database URLs, the matching X25519 pair, signed catalog,
-commit-bound automation volume, restricted networks, and local image digests
-before it starts PostgreSQL. No host Node/Python service or scheduled job is
-introduced.
+The command accepts no arguments. It queries the active database and writes one
+immutable `root:root` mode-`0400` receipt at
+`/opt/topomare/rockingest/cutover-acceptance/<additive-commit>.json`. It fails if
+either complete post-baseline flow is absent.
 
-## Fresh storage and networks
+### Phase 2: retirement
 
-After Platform has installed the restricted-egress networks and the encrypted
-HDD is mounted, run:
+Dispatch the same workflow manually with
+`cutover_phase=api_control_retirement`. The host revalidates the signed
+additive baseline receipt and its referenced file/URL evidence immediately
+before migration. It then applies migrations 028 and 029, drops the exact
+historical role/tables, removes only recognized legacy secret files, removes
+only empty Rockingest-owned legacy networks, and starts the current stack with
+orphan removal inside the deploy boundary.
 
-```bash
-/usr/local/libexec/topomare-rockingest-provision-storage
-```
+Retirement fails closed if the baseline, receipt, resources, ownership, or
+database evidence differs. Do not hand-edit the receipt or manually delete
+legacy resources to bypass the validator.
 
-The provisioner creates fresh shared exact named resources. The verified host
-deployer separately creates `rockingest-automation-git-<source-commit>` with
-exact Rockingest/release labels, so a newer automation image can never inherit
-an older release's mutable Git metadata. Evidence is a bind-backed
-Docker volume at `/srv/topomare-data/apps/rockingest/evidence`, owned by
-UID/GID 10001 with mode `0750`. A named/default `user:0:r-x` ACL lets the
-capability-restricted review controller stage immutable evidence while the
-Codex child UID remains excluded. Restore scratch is bind-backed at
-`/srv/topomare-data/apps/rockingest/restore-scratch`, root-owned with mode
-`0710` and one named `user:999:--x` ACL. The database image build pins its
-`postgres` UID/GID to 999; the traverse-only ACL lets the isolated rehearsal
-server reach only its own `0700` data and socket directories, without granting
-read or directory-list access to the scratch root.
-It refuses an absent mount, less than 15% free space, mismatched existing bind
-targets, missing provider network, or incorrectly labelled egress network.
+## Health gate, rollback, and migrations
 
-Do not substitute a legacy volume, bind a RockDB/Platform path, or run a global
-Docker prune.
+Every upgrade captures a recovery set before migration, reconciles database
+roles, verifies the old API against the migrated schema, advances release and
+environment links atomically, and records a digest-bound deployment receipt.
+The gateway checks include current public behavior and negative raw-route
+behavior.
 
-## GitHub production configuration
+If startup or the health gate fails, the deployer restores the previous code
+and environment links. It never reverses an applied migration. The ceiling
+design lets the additive release restart even when later ledger entries are
+already recorded. Never rewrite an applied migration or run an ad hoc down
+migration.
 
-Configure the protected `production` environment and at least these repository
-values:
-
-- Variables: `TOPOMARE_PLATFORM_CONTRACT_COMMIT`, `ROCKDB_CONTRACT_COMMIT`,
-  `ROCKINGEST_DEPLOY_HOST`, `ROCKINGEST_DEPLOY_USER`,
-  `ROCKINGEST_DEPLOY_PORT=10000`, and initially
-  `ROCKINGEST_COMMISSIONED=false`.
-- Secrets: `PROVIDER_CONTRACTS_TOKEN`, `ROCKINGEST_DEPLOY_SSH_KEY`,
-  `ROCKINGEST_DEPLOY_KNOWN_HOSTS`, and `ROCKINGEST_RELEASE_STATE_TOKEN`.
-- Retention variables: initialize `ROCKINGEST_ACTIVE_IMAGE_DIGESTS`,
-  `ROCKINGEST_PREVIOUS_IMAGE_DIGESTS`, and
-  `ROCKINGEST_INCIDENT_HELD_IMAGE_DIGESTS` as JSON arrays.
-
-Use environment protection so an owner approves the first delivery. CI and the
-release workflow check out the locked provider commits, test the application,
-exercise isolated database roles, build and scan seven images, publish exact
-GHCR digests, verify SPDX/SLSA attestations, create Inventory V2, and keylessly
-sign the minimal bundle. The retained artifact name is bound to the source
-commit and is kept for 30 days.
-
-`ROCKINGEST_RELEASE_STATE_TOKEN` is a separate machine-held GitHub credential
-that can update this repository's Actions variables. It is used only after the
-host has accepted a signed release, to rotate the active/previous digest
-protections and mark initial commissioning complete. Commission it by piping
-from an existing OS credential store or a root-only file directly into the
-protected environment secret; never paste it into chat, a shell argument, or a
-repository file. The application GitHub PAT remains separately least-privileged
-and must not be broadened for release-state administration.
-
-On every delivery, the host reconstructs the signed minimal bundle in a fresh
-validation directory. If that commit already has a retained release, the
-retained tree must be root-owned, contain only regular files/directories with
-safe permissions, have exactly the same shape, and be byte-identical to the
-freshly verified bundle. The derived root-only release environment is rebuilt
-from those immutable inputs and must also match byte-for-byte. Any mismatch is
-tamper evidence and aborts deployment; a retained release is never silently
-reused or repaired.
-
-## First deployment and owner commissioning
-
-The first deployment is intentionally two-pass.
-
-1. Confirm the provider verifier passes at the two deployed locked commits.
-2. Run **Release and deploy production** with `deploy=true`. Record its workflow
-   run ID and exact 40-character source commit.
-3. The forced host deployer verifies the artifact and all seven image
-   signatures, pulls only exact digests, starts the fresh database, reasserts
-   role passwords/attributes, runs all append-only migrations, reconciles ACLs,
-   and starts database/proxy/API/web/gateway. Because no credential/backup/
-   rehearsal exists yet, readiness remains closed and the host exits `78`.
-   The workflow records this as staged commissioning, not a deployment.
-4. Platform exposes only the canonical-origin commissioning paths in
-   [`platform-route-gate.rockingest.json`](../ops/integration/platform-route-gate.rockingest.json)
-   to the one owner holding `climbing_ingest.configure`. General review and
-   Catalog paths remain denied, and `/run/topomare/rockingest-ingress-disabled`
-   remains present.
-5. Import the OpenAI credential without a Keycloak login or plaintext exposure:
-
-   ```bash
-   /usr/local/libexec/topomare-rockingest-container-launcher model-credential-import
-   ```
-
-   The launcher accepts no path or secret argument. It resolves the protected
-   path from the signed release environment, checks exact root-only metadata,
-   and streams the value on stdin to the API container's private
-   `127.0.0.1:4103` listener. That route is absent from the main listener and
-   all gateways. The API records
-   `rockingest-production-commissioner-v1`, encrypts the write-only value, and
-   asks the proxy to validate it upstream before making it active. An invalid
-   replacement cannot displace a working credential. The existing browser
-   route remains separately protected by Platform's owner-only
-   `climbing_ingest.configure` grant.
-6. Initialize the empty Rockingest Restic repository once, then capture and
-   rehearse the first recovery set:
-
-   ```bash
-   /usr/local/libexec/topomare-rockingest-container-launcher restic-init
-   /usr/local/libexec/topomare-rockingest-container-launcher backup
-   /usr/local/libexec/topomare-rockingest-container-launcher restore-rehearsal
-   curl --fail --silent --show-error http://127.0.0.1:3351/ready
-   ```
-
-   Backup/rehearsal exit `75` when the shared heavy-work lease is busy or host
-   pressure is too high; retry later. Do not bypass the load-below-6 or
-   1.5-GiB-available-memory gates. Signed deployment handles that exact
-   transient pre-deployment-backup result by idling for 15 seconds and retrying
-   within a bounded five-minute window; it does not retry other failure codes.
-7. Run **Complete production commissioning** with the original workflow run ID
-   and commit. This workflow downloads that run's retained artifact, proves the
-   standalone inventory equals the inventory inside the envelope, and
-   redelivers the identical bytes. The host re-verifies the signature and
-   signer, compares the release tree and derived environment byte-for-byte with
-   the already retained commit, and rejects any drift. A new build is not
-   permitted as a substitute.
-8. After image staging, the host idles and retries a pressure- or lease-paused
-   pre-deployment backup for at most five minutes. It never relaxes the backup
-   safety gates, and every non-retryable backup failure still stops immediately.
-   The host then starts all automation profiles, holds ten minutes of continuous
-   readiness with no unexpected restart, inserts a digest-bound deployment
-   receipt, makes the release current, removes the commissioning/ingress
-   markers, and runs scoped cleanup. Only then does the workflow set the active
-   and previous GHCR protection arrays and `ROCKINGEST_COMMISSIONED=true`.
-9. Enable host startup and container-only schedules:
-
-   ```bash
-   systemctl enable --now topomare-rockingest.service
-   systemctl enable --now \
-     topomare-rockingest-backup.timer \
-     topomare-rockingest-restore-rehearsal.timer
-   ```
-
-10. Run positive and negative canonical Host/Origin/cookie/CSRF, bearer
-    rejection, configuration grant, submission grant, same-human Final Stamp,
-    and strict RockDB proposal checks before allowing ordinary users onto the
-    general route.
-
-Never set `ROCKINGEST_COMMISSIONED=true` by hand to bypass the second pass.
-
-## Normal releases
-
-After commissioning, a successful `main` release deploys automatically. The
-host always:
-
-1. verifies bundle/inventory/image signatures and locked provider receipts;
-2. takes a complete recovery set before any migration;
-3. starts PostgreSQL and reasserts all dedicated roles, including upgrades from
-   volumes created before the API/proxy roles existed;
-4. applies only forward, append-only migrations and reconciles ACLs;
-5. runs a previous-API compatibility container against the post-migration
-   schema;
-6. starts the new core and automation services;
-7. requires ten uninterrupted minutes of readiness, healthy containers, and
-   unchanged restart counts;
-8. stages current/previous release pointers while general ingress remains
-   closed, commits the deployment receipt and parser promotion together, then
-   removes the ingress-disable marker as the final activation switch.
-
-The signed price catalog is effective-dated and release-bound. Refresh and
-review it before `validUntil`; a stale catalog blocks new model reservations and
-there is no model fallback. The host verifies its digest before normalizing only
-its metadata to `root:10001` mode `0440`, because the file-backed Compose config
-retains host ownership and must remain readable by the non-root proxy.
-
-Inspect a running release using only the reviewed host container boundary:
-
-```bash
-docker compose \
-  --env-file /etc/topomare/rockingest/production.env \
-  --file /opt/topomare/rockingest/current/ops/production/compose.yaml \
-  --profile codex-review --profile auto-patch ps
-curl --fail http://127.0.0.1:3351/live
-curl --fail http://127.0.0.1:3351/ready
-curl --fail http://127.0.0.1:3351/metrics
-```
+Place a root-owned marker at
+`/etc/topomare/rockingest/incident-holds/<commit>` before cleanup when a release
+must be retained for investigation. Cleanup is exact-scope and protects active,
+previous, accepted-baseline, and incident-held state; never use global Docker,
+volume, filesystem, Git, or home-directory pruning.
 
 ## Backup and recovery
 
-The daily timer runs at 02:15 Europe/Lisbon. A recovery set holds one exported
-repeatable-read PostgreSQL snapshot, a custom dump, the exact database-referenced
-evidence files, and a path/hash manifest. Immutable additions may continue;
-deletion is database-blocked while the set is capturing. Restic encrypts and
-uploads directly to the scoped repository, retains sets for 30 days, and prunes
-only that repository. Backup and rehearsal units retry a transient failure after
-15 minutes, with at most four starts in six hours; investigate the recorded
-heavy-job attempt instead of bypassing the pressure or lease gate.
+The container launcher accepts only `backup`, `restore-rehearsal`, or
+`restic-init`. Initialize the scoped repository once through that launcher,
+then enable the timers only after a release is current:
 
-The monthly isolated rehearsal runs on day 1 at 03:30 Europe/Lisbon. It restores
-into the HDD scratch volume and a temporary PostgreSQL cluster, then validates
-database invariants, dedicated ACLs, the exact 26-file migration ledger,
-evidence hashes, sealed proposals, and submission receipts before inserting an
-append-only rehearsal receipt. Scratch data is removed after the receipt.
+```bash
+sudo /usr/local/libexec/topomare-rockingest-container-launcher restic-init
+sudo systemctl enable --now topomare-rockingest.service
+sudo systemctl enable --now topomare-rockingest-backup.timer
+sudo systemctl enable --now topomare-rockingest-restore-rehearsal.timer
+```
 
-For disaster recovery, stop ingress and all writers, preserve the failed
-database/evidence volumes, select a completed recovery-set ID and Restic
-snapshot from the append-only receipts, and restore into newly provisioned
-isolated volumes. Verify the same SQL/hash/ledger checks before changing any
-production pointer. Never restore over an active volume and never combine a
-database epoch with evidence from another epoch.
+Backup runs daily at 02:15 Europe/Lisbon with exact 30-day retention. Restore
+rehearsal runs monthly on day 1 at 03:30 and uses the forced remote compute
+boundary. A recovery epoch couples the repeatable-read database dump and exact
+evidence hash manifest; restore must validate both together.
+
+The local Restic repository shares the evidence disk's fault domain. Maintain
+separate encrypted off-host recovery coverage and test its retrieval according
+to the infrastructure owner's policy. Never restore into the production
+database as a rehearsal.
 
 ## Monitoring and incident response
 
-Only loopback endpoints are published: gateway `127.0.0.1:3350` and monitoring
-`127.0.0.1:3351`. Platform scrapes `/metrics` and checks `/ready`.
-Readiness fails closed for control-plane/database error, invalid credential or
-proxy, budget exhaustion, backup older than 36 hours, any failed backup in 24
-hours, restore rehearsal older than 35 days, model usage mismatch in 24 hours,
-or evidence storage at 85%.
+Platform scrapes loopback `127.0.0.1:3351`. Watch core readiness, Codex auth,
+backlog age, current workload, rate-limit delay, pressure pauses, automation,
+backup/restore age and failure, and evidence capacity. Metrics and logs must not
+contain credentials, mutable user names, request bodies, model pricing, or token
+usage.
 
-Alerts also cover restart loops, OOM events, stuck automation, pressure pauses,
-and the 75% storage warning. Investigate the corresponding append-only audit,
-heavy-attempt, budget, backup, restore, or deployment receipt. Do not disable a
-gate to clear an alert.
+On a Codex-only incident, leave deterministic capture and human review online;
+inspect the sanitized Operations view and refresh the same account through the
+reviewed auth consumer if needed. On pressure, lease, or rate-limit signals,
+allow the sequential queues to back off rather than starting parallel jobs. On
+evidence or database integrity failure, stop mutation, preserve the active
+release and recovery evidence, and follow the isolated restore procedure.
 
-The model proxy enforces €20 per Europe/Lisbon calendar day and €200 per
-calendar month. Each request reserves conservative worst-case uncached input
-plus maximum output under locked daily/monthly ledgers; returned usage settles
-the reservation, while missing terminal usage consumes it all. Runtime and
-candidate review are fixed to `gpt-5.6-luna` with 8,000 output tokens; patch
-synthesis is fixed to `gpt-5.6-sol` with 16,000. Only the proxy has model egress
-or the decrypting private key.
-
-## Rollback and cleanup
-
-On a failed upgrade gate, the deployer restores the prior release/environment
-symlinks and restarts its exact images. It never reverses an applied migration.
-On a failed first deployment it keeps ingress closed, stops the new services,
-and preserves the fresh volumes for diagnosis.
-
-Create `/etc/topomare/rockingest/incident-holds/COMMIT` before cleanup when a
-specific release must remain local, and put its exact digests in
-`ROCKINGEST_INCIDENT_HELD_IMAGE_DIGESTS` before GHCR retention runs. Preview
-host cleanup with:
-
-```bash
-/usr/local/libexec/topomare-rockingest-cleanup
-```
-
-`--apply` removes only scoped abandoned incoming/staging data, eligible retired
-release/environment trees, unreferenced exact Rockingest image digests, and
-exited Rockingest migration/runtime-access/backup containers. Active and
-commissioning releases are never candidates. The previous successful release
-is retained until at least seven days after its explicit retirement marker.
-The weekly GHCR workflow removes only exact seven-package release versions
-older than 30 days while always protecting active, previous, incident-held, and
-the newest two fallback versions.
-
-For a workspace-only cleanup preview, use
-[`scripts/cleanup-workspace-caches.sh`](../scripts/cleanup-workspace-caches.sh).
-It is limited to generated `node_modules`, `dist`, `tsbuildinfo`, and Python
-`__pycache__` paths. No Rockingest cleanup path performs a global Docker,
-volume, Git, home-directory, or filesystem prune.
+Use targeted repository tests for changes. Database, Docker-network,
+browser-runtime, backup/restore, and image-boundary drills require isolated CI
+infrastructure; do not run them casually on the state host.

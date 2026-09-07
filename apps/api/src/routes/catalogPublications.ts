@@ -11,8 +11,10 @@ import {
 import { config } from "../config.js";
 import { pool } from "../db.js";
 import { sendSourcePageImage } from "./documents.js";
+import { workspaceActorForRequest } from "../workspaceFacade.js";
 import {
   requireBrowserMutationCsrf,
+  requireTopomareIdentityMatch,
   TopomareBrowserError,
   type TopomareBrowserUpstream
 } from "../topomareBrowser.js";
@@ -47,7 +49,9 @@ export async function registerCatalogPublicationRoutes(
     reply.header("cache-control", "no-store");
     try {
       const context = upstream.context(request.headers);
-      await upstream.requireSession(context);
+      const session = await upstream.requireSession(context);
+      const projection = await upstream.requireReviewAuthorization(context);
+      requireTopomareIdentityMatch(session, projection);
       return await listCodexCandidateDecisionProposals(pool, request.query);
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -65,7 +69,9 @@ export async function registerCatalogPublicationRoutes(
     try {
       const params = ParamsSchema.parse(request.params);
       const context = upstream.context(request.headers);
-      await upstream.requireSession(context);
+      const session = await upstream.requireSession(context);
+      const projection = await upstream.requireReviewAuthorization(context);
+      requireTopomareIdentityMatch(session, projection);
       return await sendSourcePageImage(pool, config.STORAGE_DIR, params.id, reply);
     } catch (error) {
       if (error instanceof z.ZodError) {
@@ -86,6 +92,16 @@ export async function registerCatalogPublicationRoutes(
       const context = upstream.context(request.headers);
       requireBrowserMutationCsrf(context);
       const session = await upstream.requireSession(context);
+      const projection = await upstream.requireReviewAuthorization(context);
+      requireTopomareIdentityMatch(session, projection);
+      const facadeActor = workspaceActorForRequest(request);
+      if (facadeActor && facadeActor.topomareUserId !== session.user.id) {
+        throw new TopomareBrowserError(
+          "identity_projection_mismatch",
+          "Platform returned inconsistent Rockingest review identities during one request.",
+          502
+        );
+      }
       return await finalizeCodexCandidateDecisionProposal(pool, params.id, {
         ...body,
         reviewerName: session.user.displayName,
@@ -118,7 +134,12 @@ export async function registerCatalogPublicationRoutes(
 
     try {
       const context = upstream.context(request.headers);
-      const result = await service.submit(params.data.id, request.body, context);
+      const result = await service.submit(
+        params.data.id,
+        request.body,
+        context,
+        workspaceActorForRequest(request)?.topomareUserId
+      );
       return reply.code(result.replayed ? 200 : 201).send(result);
     } catch (error) {
       if (error instanceof z.ZodError) {

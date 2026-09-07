@@ -9,119 +9,49 @@ class WorkerConfigTest(unittest.TestCase):
     def test_worker_env_config_only_contains_bootstrap_values(self) -> None:
         config = WorkerConfig(
             DATABASE_URL="postgres://climbing:climbing@localhost/climbing",
-            API_BASE_URL="http://api:4100",
+            STORAGE_DIR="/tmp/evidence",
+            API_BASE_URL="http://must-be-ignored:4100",
+            OPENAI_API_KEY="must-be-ignored",
             _env_file=None,
         )
+        self.assertEqual(config.database_url, "postgres://climbing:climbing@localhost/climbing")
+        self.assertEqual(str(config.storage_dir), "/tmp/evidence")
+        self.assertFalse(hasattr(config, "api_base_url"))
+        self.assertFalse(hasattr(config, "openai_api_key"))
 
-        self.assertEqual(config.api_base_url, "http://api:4100")
-
-    def test_runtime_settings_require_codex_review_without_db_values(self) -> None:
-        self.assertEqual(resolve_worker_runtime_settings().llm_assist_mode, "disabled")
-        self.assertEqual(resolve_worker_runtime_settings().llm_review_mode, "all_pages")
-        self.assertEqual(resolve_worker_runtime_settings().llm_monthly_budget_eur, 200)
-        self.assertEqual(resolve_worker_runtime_settings().llm_daily_budget_eur, 20)
-        self.assertFalse(resolve_worker_runtime_settings().automation_safe_mode_enabled)
-        self.assertEqual(resolve_worker_runtime_settings().automation_max_host_load_1m, 6)
-        self.assertEqual(resolve_worker_runtime_settings().automation_min_available_memory_mb, 1536)
-        self.assertTrue(resolve_worker_runtime_settings().rendered_table_extraction_enabled)
-        self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_pages_per_run, 8)
-        self.assertEqual(resolve_worker_runtime_settings().rendered_table_max_rotations_per_page, 4)
-        self.assertEqual(resolve_worker_runtime_settings().rendered_table_sparse_text_line_threshold, 24)
-
-    def test_runtime_settings_do_not_enable_legacy_assist_with_stored_api_key(self) -> None:
-        settings = resolve_worker_runtime_settings({
-            "llm.openai.apiKey": "sk-test",
-        })
-
-        self.assertEqual(settings.llm_assist_mode, "disabled")
-        self.assertEqual(settings.llm_review_mode, "all_pages")
-
-    def test_runtime_settings_keep_explicit_disabled_assist_with_stored_api_key(self) -> None:
-        settings = resolve_worker_runtime_settings({
-            "worker.llmAssistMode": "disabled",
-            "llm.openai.apiKey": "sk-test",
-        })
-
-        self.assertEqual(settings.llm_assist_mode, "disabled")
-
-    def test_runtime_settings_ignore_explicit_disabled_review_with_stored_api_key(self) -> None:
-        settings = resolve_worker_runtime_settings({
-            "worker.llmReviewMode": "disabled",
-            "llm.openai.apiKey": "sk-test",
-        })
-
-        self.assertEqual(settings.llm_review_mode, "all_pages")
-
-    def test_runtime_settings_ignore_explicit_all_pages(self) -> None:
-        settings = resolve_worker_runtime_settings({
-            "worker.llmAssistMode": "all_pages",
-            "llm.openai.apiKey": "sk-test",
-        })
-
-        self.assertEqual(settings.llm_assist_mode, "disabled")
-
-    def test_runtime_settings_keep_explicit_all_pages_review(self) -> None:
-        settings = resolve_worker_runtime_settings({
-            "worker.llmReviewMode": "all_pages",
-            "llm.openai.apiKey": "sk-test",
-        })
-
-        self.assertEqual(settings.llm_review_mode, "all_pages")
-
-    def test_runtime_settings_apply_numeric_limits(self) -> None:
-        settings = resolve_worker_runtime_settings({
-            "worker.llmMaxPagesPerRun": "8",
-            "worker.llmMaxTasksPerRun": "12",
-            "worker.llmMinDeterministicConfidence": "2",
-            "worker.llmRequestTimeoutSeconds": "0",
-            "worker.llmIncludeImages": "false",
-            "worker.llmReviewMaxPagesPerRun": "4",
-            "worker.llmReviewMinCandidateConfidence": "2",
-            "worker.llmReviewIncludeImages": "false",
-            "worker.llmReviewMinFindingSeverity": "high",
-            "llm.monthlyBudgetEur": "40",
-            "llm.dailyBudgetEur": "6",
-            "worker.llmMaxSpendPerRunEur": "2.5",
-            "worker.llmMaxSpendPerDocumentEur": "1.25",
-            "worker.llmMaxSpendPerTextPageEur": "0.04",
-            "worker.llmMaxSpendPerImagePageEur": "0.12",
-            "worker.llmEstimatedTextTaskCostEur": "0.02",
-            "worker.llmEstimatedImageTaskCostEur": "0.08",
-            "worker.renderedTableExtractionEnabled": "false",
-            "worker.renderedTableMaxPagesPerRun": "3",
-            "worker.renderedTableMaxRotationsPerPage": "9",
-            "worker.renderedTableSparseTextLineThreshold": "12",
-            "automation.safeModeEnabled": "true",
-            "automation.safeModeReason": "maintenance",
-            "automation.maxHostLoad1m": "4.5",
-            "automation.minAvailableMemoryMb": "1536",
-        })
-
-        self.assertEqual(settings.llm_max_pages_per_run, 8)
-        self.assertEqual(settings.llm_max_tasks_per_run, 12)
-        self.assertEqual(settings.llm_min_deterministic_confidence, 1)
-        self.assertEqual(settings.llm_request_timeout_seconds, 1)
-        self.assertFalse(settings.llm_include_images)
-        self.assertEqual(settings.llm_review_max_pages_per_run, 4)
-        self.assertEqual(settings.llm_review_min_candidate_confidence, 1)
-        self.assertFalse(settings.llm_review_include_images)
-        self.assertEqual(settings.llm_review_min_finding_severity, "high")
-        self.assertEqual(settings.llm_monthly_budget_eur, 200)
-        self.assertEqual(settings.llm_daily_budget_eur, 20)
-        self.assertEqual(settings.llm_max_spend_per_run_eur, 2.5)
-        self.assertEqual(settings.llm_max_spend_per_document_eur, 1.25)
-        self.assertEqual(settings.llm_max_spend_per_text_page_eur, 0.04)
-        self.assertEqual(settings.llm_max_spend_per_image_page_eur, 0.12)
-        self.assertEqual(settings.llm_estimated_text_task_cost_eur, 0.02)
-        self.assertEqual(settings.llm_estimated_image_task_cost_eur, 0.08)
-        self.assertFalse(settings.rendered_table_extraction_enabled)
-        self.assertEqual(settings.rendered_table_max_pages_per_run, 3)
-        self.assertEqual(settings.rendered_table_max_rotations_per_page, 4)
-        self.assertEqual(settings.rendered_table_sparse_text_line_threshold, 12)
+    def test_runtime_settings_are_release_bounded_and_model_quota_free(self) -> None:
+        settings = resolve_worker_runtime_settings(
+            {
+                "llm.openai.apiKey": "must-be-ignored",
+                "llm.monthlyBudgetEur": 1,
+                "worker.llmMaxPagesPerRun": 1,
+                "worker.llmReviewMode": "disabled",
+                "automation.maxHostLoad1m": 100,
+                "automation.minAvailableMemoryMb": 1,
+            }
+        )
+        self.assertTrue(settings.codex_review_include_images)
+        self.assertEqual(settings.codex_review_min_candidate_confidence, 0.82)
         self.assertEqual(settings.automation_max_host_load_1m, 6)
         self.assertEqual(settings.automation_min_available_memory_mb, 1536)
+        self.assertFalse(hasattr(settings, "llm_monthly_budget_eur"))
+        self.assertFalse(hasattr(settings, "llm_max_pages_per_run"))
+
+    def test_only_safe_mode_and_deterministic_renderer_controls_are_mutable(self) -> None:
+        settings = resolve_worker_runtime_settings(
+            {
+                "automation.safeModeEnabled": "true",
+                "automation.safeModeReason": "maintenance",
+                "worker.renderedTableExtractionEnabled": "false",
+                "worker.renderedTableMaxRotationsPerPage": 99,
+                "worker.renderedTableSparseTextLineThreshold": 12,
+            }
+        )
         self.assertTrue(settings.automation_safe_mode_enabled)
         self.assertEqual(settings.automation_safe_mode_reason, "maintenance")
+        self.assertFalse(settings.rendered_table_extraction_enabled)
+        self.assertEqual(settings.rendered_table_max_rotations_per_page, 4)
+        self.assertEqual(settings.rendered_table_sparse_text_line_threshold, 12)
 
 
 if __name__ == "__main__":

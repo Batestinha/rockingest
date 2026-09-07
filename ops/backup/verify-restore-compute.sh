@@ -163,9 +163,15 @@ CREATE ROLE climbing_migrator NOLOGIN;
 CREATE ROLE climbing_runtime NOLOGIN;
 CREATE ROLE climbing_backup NOLOGIN;
 CREATE ROLE climbing_api NOLOGIN;
-CREATE ROLE climbing_model_proxy NOLOGIN;
 CREATE DATABASE rockingest_restore;
 SQL
+if pg_restore --list "$dump_path" | grep -Eq '(^|[^A-Za-z0-9_])climbing_model_proxy([^A-Za-z0-9_]|$)'; then
+  # Existing encrypted pre-retirement backups retain historical ACL records.
+  # A temporary NOLOGIN compatibility principal exists only inside this
+  # networkless tmpfs restore and is never provisioned on the state host.
+  psql -h "$socket_dir" -U postgres -d postgres -Xq -v ON_ERROR_STOP=1 \
+    -c 'CREATE ROLE climbing_model_proxy NOLOGIN'
+fi
 pg_restore -h "$socket_dir" -U postgres -d rockingest_restore \
   --exit-on-error --no-owner "$dump_path"
 psql -h "$socket_dir" -U postgres -d rockingest_restore -Xq -v ON_ERROR_STOP=1 \
@@ -217,14 +223,20 @@ for migration in /opt/rockingest/migrations/[0-9][0-9][0-9]_*.sql; do
   printf '%s\t%s\n' "${migration##*/}" "$(sha256sum -- "$migration" | awk '{print $1}')" \
     >>"$expected_ledger"
 done
-[[ $(wc -l <"$expected_ledger") == 26 ]] || {
-  printf 'release image does not contain the exact 26-migration chain\n' >&2
+[[ $(wc -l <"$expected_ledger") == 29 ]] || {
+  printf 'release image does not contain the exact 29-migration chain\n' >&2
   exit 65
 }
 psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -F $'\t' \
   -v ON_ERROR_STOP=1 -c 'SELECT filename, sha256 FROM schema_migrations ORDER BY filename' \
   >"$actual_ledger"
-[[ $(sha256sum -- "$expected_ledger" | awk '{print $1}') == \
+actual_migration_count=$(wc -l <"$actual_ledger")
+[[ $actual_migration_count -ge 26 && $actual_migration_count -le 29 ]] || {
+  printf 'restored migration ledger is outside the supported cutover range\n' >&2
+  exit 65
+}
+head -n "$actual_migration_count" "$expected_ledger" >"$work_root/expected-migration-prefix.tsv"
+[[ $(sha256sum -- "$work_root/expected-migration-prefix.tsv" | awk '{print $1}') == \
    $(sha256sum -- "$actual_ledger" | awk '{print $1}') ]] || {
   printf 'restored migration ledger differs from the release migration bytes\n' >&2
   exit 65

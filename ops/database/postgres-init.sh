@@ -53,6 +53,16 @@ if [[ ${defer_role_reconciliation} == true ]]; then
 fi
 unset defer_role_reconciliation
 
+cutover_phase=${ROCKINGEST_CUTOVER_PHASE:-api_control_retirement}
+case ${cutover_phase} in
+  subscription_additive) retire_model_proxy_role=false ;;
+  api_control_retirement) retire_model_proxy_role=true ;;
+  *)
+    printf 'ROCKINGEST_CUTOVER_PHASE is invalid\n' >&2
+    exit 78
+    ;;
+esac
+
 read_secret() {
   local value_name=$1 file_name=$2 value file
   value=${!value_name-}
@@ -79,11 +89,10 @@ migrator_password=$(read_secret CLIMBING_INGEST_MIGRATOR_PASSWORD CLIMBING_INGES
 runtime_password=$(read_secret CLIMBING_INGEST_RUNTIME_PASSWORD CLIMBING_INGEST_RUNTIME_PASSWORD_FILE)
 backup_password=$(read_secret CLIMBING_INGEST_BACKUP_PASSWORD CLIMBING_INGEST_BACKUP_PASSWORD_FILE)
 api_password=$(read_secret CLIMBING_INGEST_API_PASSWORD CLIMBING_INGEST_API_PASSWORD_FILE)
-model_proxy_password=$(read_secret CLIMBING_INGEST_MODEL_PROXY_PASSWORD CLIMBING_INGEST_MODEL_PROXY_PASSWORD_FILE)
 bootstrap_password=$(read_secret POSTGRES_PASSWORD POSTGRES_PASSWORD_FILE)
 
 declare -A observed_passwords=()
-for password_name in bootstrap_password migrator_password runtime_password backup_password api_password model_proxy_password; do
+for password_name in bootstrap_password migrator_password runtime_password backup_password api_password; do
   password=${!password_name}
   if [[ ! ${password} =~ ^[A-Za-z0-9_-]{32,}$ || ${password} == replace-* ]]; then
     printf '%s must be a URL-safe secret of at least 32 characters\n' "${password_name}" >&2
@@ -97,11 +106,11 @@ for password_name in bootstrap_password migrator_password runtime_password backu
 done
 
 {
+  printf '\\set retire_model_proxy_role %s\n' "${retire_model_proxy_role}"
   printf '\\set migrator_password %s\n' "${migrator_password}"
   printf '\\set runtime_password %s\n' "${runtime_password}"
   printf '\\set backup_password %s\n' "${backup_password}"
   printf '\\set api_password %s\n' "${api_password}"
-  printf '\\set model_proxy_password %s\n' "${model_proxy_password}"
   cat <<'SQL'
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -132,12 +141,6 @@ SELECT format(
 )
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'climbing_api') \gexec
 
-SELECT format(
-  'CREATE ROLE climbing_model_proxy LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
-  :'model_proxy_password'
-)
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'climbing_model_proxy') \gexec
-
 ALTER ROLE climbing_migrator
   LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS
   PASSWORD :'migrator_password';
@@ -150,26 +153,38 @@ ALTER ROLE climbing_backup
 ALTER ROLE climbing_api
   LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS
   PASSWORD :'api_password';
-ALTER ROLE climbing_model_proxy
-  LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS
-  PASSWORD :'model_proxy_password';
-
 REVOKE ALL ON DATABASE climbing_guide_ingest FROM PUBLIC;
 GRANT CONNECT ON DATABASE climbing_guide_ingest TO
-  climbing_migrator, climbing_runtime, climbing_backup, climbing_api, climbing_model_proxy;
+  climbing_migrator, climbing_runtime, climbing_backup, climbing_api;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO climbing_migrator;
 GRANT USAGE ON SCHEMA public TO climbing_runtime;
 GRANT USAGE ON SCHEMA public TO climbing_backup;
 GRANT USAGE ON SCHEMA public TO climbing_api;
-GRANT USAGE ON SCHEMA public TO climbing_model_proxy;
+
+-- The second subscription-cutover release retires the former proxy login.
+-- Bootstrap owns roles, so it removes the principal after revoking every grant
+-- in this database; migrations remain append-only and never need CREATEROLE.
+\if :retire_model_proxy_role
+DO $retire$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'climbing_model_proxy') THEN
+    REVOKE CONNECT ON DATABASE climbing_guide_ingest FROM climbing_model_proxy;
+    REVOKE ALL ON SCHEMA public FROM climbing_model_proxy;
+    DROP OWNED BY climbing_model_proxy;
+    EXECUTE 'DROP ROLE climbing_model_proxy';
+  END IF;
+END;
+$retire$;
+\endif
 SQL
 } | psql --set=ON_ERROR_STOP=1 \
   --username "${POSTGRES_USER}" \
   --dbname "${POSTGRES_DB}"
 
-unset bootstrap_password migrator_password runtime_password backup_password api_password model_proxy_password
+unset bootstrap_password migrator_password runtime_password backup_password api_password
 unset password password_name observed_passwords
+unset cutover_phase retire_model_proxy_role
 unset -f read_secret
 
 marker_path=${PGDATA:?missing PGDATA}/.rockingest-initialized

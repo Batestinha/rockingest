@@ -62,7 +62,7 @@ export class HeavyJobLease {
 
 export async function acquireHeavyJobLease(input: {
   database: Pool;
-  workload: "candidate_review";
+  workload: "candidate_review" | "targeted_repair";
   runId: string;
   pressure?: HostPressure;
 }): Promise<HeavyJobLease | null> {

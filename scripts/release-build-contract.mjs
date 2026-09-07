@@ -1,5 +1,9 @@
-export const releaseSchemaVersion = "rockingest.oci-release-inventory.v2";
-export const codexCliVersion = "0.152.1";
+export const releaseSchemaVersion = "rockingest.oci-release-inventory.v3";
+export const codexCliVersion = "0.153.4";
+export const releaseCutoverPhases = Object.freeze({
+  subscription_additive: "027_workspace_and_codex_subscription.sql",
+  api_control_retirement: "029_immutable_source_artifacts.sql"
+});
 const digestPattern = /^sha256:[a-f0-9]{64}$/u;
 
 export const releaseTargets = Object.freeze([
@@ -38,74 +42,10 @@ function canonicalTimestamp(value) {
     && new Date(value).toISOString() === value;
 }
 
-export function validateReleasePriceCatalog(catalog, now = new Date()) {
-  invariant(exactKeys(catalog, [
-    "schemaVersion", "version", "effectiveFrom", "validUntil", "currency",
-    "officialPricingSources", "fx", "longContext", "cacheWriteInputMultiplier", "models"
-  ]), "price_catalog_shape_invalid");
-  invariant(catalog.schemaVersion === "rockingest.model-price-catalog.v1" &&
-    /^\d{4}-\d{2}-\d{2}\.[1-9][0-9]*$/u.test(catalog.version ?? "") &&
-    catalog.currency === "USD", "price_catalog_identity_invalid");
-  invariant(JSON.stringify(catalog.officialPricingSources) === JSON.stringify([
-    "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
-    "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
-  ]), "price_catalog_sources_invalid");
-
-  const effectiveFrom = Date.parse(catalog.effectiveFrom);
-  const validUntil = Date.parse(catalog.validUntil);
-  const instant = now.getTime();
-  invariant(Number.isFinite(effectiveFrom) && Number.isFinite(validUntil) &&
-    effectiveFrom < validUntil && validUntil - effectiveFrom <= 31 * 24 * 60 * 60 * 1000,
-  "price_catalog_window_invalid");
-  invariant(instant >= effectiveFrom, "price_catalog_not_effective");
-  invariant(instant < validUntil, "price_catalog_stale");
-
-  invariant(exactKeys(catalog.fx, [
-    "source", "observedAt", "eurPerUsd", "marginBasisPoints"
-  ]), "price_catalog_fx_invalid");
-  const fxObservedAt = Date.parse(catalog.fx.observedAt);
-  invariant(catalog.fx.source ===
-    "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html" &&
-    Number.isFinite(fxObservedAt) && fxObservedAt <= effectiveFrom &&
-    effectiveFrom - fxObservedAt <= 24 * 60 * 60 * 1000 &&
-    Number.isFinite(catalog.fx.eurPerUsd) && catalog.fx.eurPerUsd > 0 &&
-    Number.isInteger(catalog.fx.marginBasisPoints) &&
-    catalog.fx.marginBasisPoints >= 1000 && catalog.fx.marginBasisPoints <= 5000,
-  "price_catalog_fx_invalid");
-  invariant(exactKeys(catalog.longContext, [
-    "inputTokenThreshold", "inputMultiplier", "outputMultiplier"
-  ]) && catalog.longContext.inputTokenThreshold === 272000 &&
-    catalog.longContext.inputMultiplier === 2 && catalog.longContext.outputMultiplier === 1.5 &&
-    catalog.cacheWriteInputMultiplier === 1.25,
-  "price_catalog_multipliers_invalid");
-  invariant(exactKeys(catalog.models, ["gpt-5.6-luna", "gpt-5.6-sol"]),
-    "price_catalog_models_invalid");
-  const officialRates = {
-    "gpt-5.6-luna": {
-      inputUsdPerMillionTokens: 0.2,
-      cachedInputUsdPerMillionTokens: 0.02,
-      outputUsdPerMillionTokens: 1.2
-    },
-    "gpt-5.6-sol": {
-      inputUsdPerMillionTokens: 4,
-      cachedInputUsdPerMillionTokens: 0.4,
-      outputUsdPerMillionTokens: 20
-    }
-  };
-  for (const model of ["gpt-5.6-luna", "gpt-5.6-sol"]) {
-    const rates = catalog.models[model];
-    invariant(exactKeys(rates, [
-      "inputUsdPerMillionTokens", "cachedInputUsdPerMillionTokens", "outputUsdPerMillionTokens"
-    ]) && JSON.stringify(rates) === JSON.stringify(officialRates[model]),
-    `price_catalog_rates_invalid:${model}`);
-  }
-  return catalog;
-}
-
 export function validateInventoryShape(inventory) {
   invariant(exactKeys(inventory, [
-    "schemaVersion", "createdAt", "source", "composeSha256", "priceCatalog",
-    "codexCliVersion", "providerContracts", "artifacts"
+    "schemaVersion", "createdAt", "source", "composeSha256",
+    "codexCliVersion", "cutoverPhase", "migrationCeiling", "providerContracts", "artifacts"
   ]) && inventory.schemaVersion === releaseSchemaVersion, "inventory_schema_invalid");
   invariant(canonicalTimestamp(inventory.createdAt),
   "inventory_created_at_invalid");
@@ -113,14 +53,13 @@ export function validateInventoryShape(inventory) {
     && /^[a-f0-9]{40}$/u.test(inventory.source?.commit ?? "") &&
     /^[a-f0-9]{40}$/u.test(inventory.source?.tree ?? ""), "inventory_source_invalid");
   invariant(/^[a-f0-9]{64}$/u.test(inventory.composeSha256 ?? ""), "inventory_compose_invalid");
-  invariant(exactKeys(inventory.priceCatalog, ["version", "sha256"])
-    && /^[a-f0-9]{64}$/u.test(inventory.priceCatalog?.sha256 ?? "") &&
-    /^\d{4}-\d{2}-\d{2}\.[1-9][0-9]*$/u.test(inventory.priceCatalog?.version ?? ""),
-  "inventory_price_catalog_invalid");
   invariant(inventory.codexCliVersion === codexCliVersion, "inventory_codex_version_invalid");
+  invariant(Object.hasOwn(releaseCutoverPhases, inventory.cutoverPhase) &&
+    inventory.migrationCeiling === releaseCutoverPhases[inventory.cutoverPhase],
+  "inventory_cutover_invalid");
   invariant(exactKeys(inventory.providerContracts, [
     "browserBoundaryVersion", "catalogProposalVersion", "platformCommit", "rockdbCommit"
-  ]) && inventory.providerContracts?.browserBoundaryVersion === 2 &&
+  ]) && inventory.providerContracts?.browserBoundaryVersion === 3 &&
     inventory.providerContracts?.catalogProposalVersion === 1 &&
     /^[a-f0-9]{40}$/u.test(inventory.providerContracts?.platformCommit ?? "") &&
     /^[a-f0-9]{40}$/u.test(inventory.providerContracts?.rockdbCommit ?? ""),

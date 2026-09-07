@@ -62,6 +62,11 @@ export interface MigrationRunResult {
   applied: string[];
 }
 
+export interface MigrationRunOptions {
+  maximumFilename?: string | undefined;
+  onApplied?: (filename: string) => void;
+}
+
 export class MigrationLedgerAdoptionRequiredError extends Error {
   constructor(message: string) {
     super(message);
@@ -342,6 +347,22 @@ export async function loadMigrationFiles(directory: string): Promise<MigrationFi
     }
   }
   return files;
+}
+
+export function selectMigrationFilesThrough(
+  files: readonly MigrationFile[],
+  maximumFilename: string | undefined
+): readonly MigrationFile[] {
+  if (maximumFilename === undefined) {
+    return files;
+  }
+  const ceilingIndex = files.findIndex((file) => file.filename === maximumFilename);
+  if (ceilingIndex === -1) {
+    throw new Error(
+      `Migration ceiling ${JSON.stringify(maximumFilename)} is not an exact migration filename`
+    );
+  }
+  return files.slice(0, ceilingIndex + 1);
 }
 
 export function buildMigrationManifest(files: readonly MigrationFile[]): MigrationManifest {
@@ -816,15 +837,25 @@ export async function runMigrationLedger(
   lockClient: MigrationQueryable,
   migrationClient: MigrationQueryable,
   migrationsDirectory: string,
-  onApplied?: (filename: string) => void
+  options: MigrationRunOptions | ((filename: string) => void) = {}
 ): Promise<MigrationRunResult> {
   if (lockClient === migrationClient) {
     throw new Error("Migration advisory lock and SQL execution require separate database sessions");
   }
   return withMigrationAdvisoryLock(lockClient, async () => {
     const files = await loadMigrationFiles(migrationsDirectory);
+    const normalizedOptions = typeof options === "function" ? { onApplied: options } : options;
+    const applicableFiles = selectMigrationFilesThrough(files, normalizedOptions.maximumFilename);
+    // Inspect receipts against the complete immutable chain. This deliberately
+    // permits an older, compatible release to restart after a later phase has
+    // applied more migrations, while never applying beyond its signed ceiling.
     const applied = await prepareMigrationLedger(migrationClient, files);
-    return applyPendingMigrations(migrationClient, files, applied, onApplied);
+    return applyPendingMigrations(
+      migrationClient,
+      applicableFiles,
+      applied,
+      normalizedOptions.onApplied
+    );
   });
 }
 

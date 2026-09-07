@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Fastify from "fastify";
 
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide_test";
 
 const {
+  CreateWebSourceBodySchema,
+  UpdateWebSourceBodySchema,
   cancelQueuedNonManualChecksForPause,
   isFinalWebSourceChangeReviewStatus,
   normalizeMonitoredWebUrl,
   resolveWebCrawlConfig,
+  registerWebSourceRoutes,
   webSnapshotArchiveSelection,
   webSourceCheckOperationalSelection,
   webSourceSettingsSnapshot
@@ -53,6 +57,37 @@ test("applies bounded crawl defaults and restricts capture to the start host", (
   assert.equal(config.followNext, true);
   assert.equal(config.captureAssets, true);
   assert.equal(config.captureMode, "http_ssr");
+  assert.throws(
+    () => resolveWebCrawlConfig({ maxPages: 101 }, "https://www.cabodaroca.pt/"),
+    /less than or equal to 100/i
+  );
+});
+
+test("new URLs default to active daily sitemap monitoring and an immediate check", () => {
+  const input = CreateWebSourceBodySchema.parse({ startUrl: "https://example.com/guide" });
+  assert.equal(input.monitoringStatus, "active");
+  assert.equal(input.checkIntervalMinutes, 1440);
+  assert.equal(input.enqueueInitialCheck, true);
+  assert.equal(input.crawlConfig.discoveryMode, "sitemap");
+  assert.equal(input.crawlConfig.maxPages, 100);
+});
+
+test("web source identity and provenance cannot be edited", () => {
+  assert.equal(UpdateWebSourceBodySchema.safeParse({ monitoringStatus: "paused" }).success, true);
+  assert.equal(UpdateWebSourceBodySchema.safeParse({ checkIntervalMinutes: 1440 }).success, true);
+  assert.equal(UpdateWebSourceBodySchema.safeParse({ startUrl: "https://other.example/" }).success, false);
+  assert.equal(UpdateWebSourceBodySchema.safeParse({ sourceRights: "public" }).success, false);
+});
+
+test("does not register web-source deletion or archival", async () => {
+  const app = Fastify();
+  await registerWebSourceRoutes(app);
+  const response = await app.inject({
+    method: "DELETE",
+    url: "/api/web-sources/11111111-1111-4111-8111-111111111111"
+  });
+  assert.equal(response.statusCode, 404);
+  await app.close();
 });
 
 test("deduplicates and validates explicit allowed hosts", () => {

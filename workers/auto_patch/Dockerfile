@@ -59,8 +59,8 @@ COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
 RUN npm ci
-RUN npm install -g @openai/codex@0.152.1 \
-  && test "$(codex --version | awk '{print $2}')" = "0.152.1"
+RUN npm install -g @openai/codex@0.153.4 \
+  && test "$(codex --version | awk '{print $2}')" = "0.153.4"
 
 COPY packages/core packages/core
 COPY apps/api apps/api

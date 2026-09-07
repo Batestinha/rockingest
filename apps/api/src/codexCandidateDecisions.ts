@@ -4,6 +4,7 @@ import { findOrCreateReviewer, type QueryClient } from "./reviewers.js";
 
 const CodexReviewDecisionSchema = z.enum(["approved", "edited", "rejected", "needs_more_context"]);
 const CodexRiskClassSchema = z.enum(["low", "medium", "high"]);
+export const CODEX_AUTONOMOUS_REVIEWER_NAME = "Codex autonomous reviewer";
 
 export const CodexCandidateDecisionSchema = z.object({
   candidateId: z.string().uuid(),
@@ -26,14 +27,13 @@ export const CodexCandidateDecisionSchema = z.object({
 
 export const CodexCandidateDecisionImportSchema = z.object({
   schemaVersion: z.literal("codex-candidate-decisions-v1").default("codex-candidate-decisions-v1"),
-  reviewerName: z.string().min(1).default("Codex autonomous reviewer"),
-  reviewerEmail: z.string().email().optional(),
   decisions: z.array(CodexCandidateDecisionSchema).min(1).max(200)
 });
 
 export const CodexCandidateReviewContextQuerySchema = z.object({
   state: z.enum(["pending", "needs_more_context", "active", "all"]).default("pending"),
   type: z.string().optional(),
+  candidateId: z.string().uuid().optional(),
   documentId: z.string().uuid().optional(),
   ingestionRunId: z.string().uuid().optional(),
   limit: z.coerce.number().int().positive().max(200).default(50)
@@ -96,9 +96,9 @@ export const CodexCandidateProposalQuerySchema = z.object({
 
 export const CodexCandidateProposalFinalizeSchema = z.object({
   action: z.enum(["approve", "refuse"]),
-  reviewerName: z.string().min(1).default("Local reviewer"),
+  reviewerName: z.string().min(1),
   reviewerEmail: z.string().email().optional(),
-  topomareUserId: z.string().uuid().optional(),
+  topomareUserId: z.string().uuid(),
   refusalAction: z.enum(["abort", "send_back_to_campaign"]).optional(),
   refusalPrompt: z.string().max(4000).optional()
 }).superRefine((value, context) => {
@@ -267,6 +267,11 @@ export async function exportCodexCandidateReviewContexts(
       c.review_state = 'pending'
       OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note')
     )`);
+    where.push(`NOT EXISTS (
+      SELECT 1
+      FROM codex_candidate_decision_proposals proposal
+      WHERE proposal.candidate_entity_id = c.id
+    )`);
   } else if (query.state !== "all") {
     params.push(query.state);
     where.push(`c.review_state = $${params.length}`);
@@ -274,6 +279,10 @@ export async function exportCodexCandidateReviewContexts(
   if (query.type) {
     params.push(query.type);
     where.push(`c.entity_type = $${params.length}`);
+  }
+  if (query.candidateId) {
+    params.push(query.candidateId);
+    where.push(`c.id = $${params.length}`);
   }
   if (query.documentId) {
     params.push(query.documentId);
@@ -487,6 +496,23 @@ function isMissingHierarchyContextCandidate(candidate: CandidateDecisionContext,
   return isRecord(payload) && (payload.entityType === "sector" || candidate.entityType === "sector") && !payloadFieldHasValue(payload, "cragName");
 }
 
+function decisionAdjustedForCandidatePolicy(
+  candidate: CandidateDecisionContext,
+  decision: CodexCandidateDecision
+): CodexCandidateDecision {
+  return (
+    (isSourcePlaceholderCandidate(candidate) || isMissingHierarchyContextCandidate(candidate, decision))
+    && (decision.decision === "approved" || decision.decision === "edited")
+  )
+    ? {
+        ...decision,
+        decision: "needs_more_context",
+        requiresHuman: true,
+        riskClass: "high"
+      }
+    : decision;
+}
+
 export function evaluateCodexCandidateDecision(input: {
   candidate: CandidateDecisionContext;
   decision: CodexCandidateDecision;
@@ -618,14 +644,13 @@ async function recordCodexDecision(input: {
   return decisionId;
 }
 
-export async function applyCodexCandidateDecisionInTransaction(input: {
+export async function applyFinalStampCandidateDecisionInTransaction(input: {
   client: QueryClient;
   decision: CodexCandidateDecision;
   reviewerName: string;
   reviewerEmail?: string;
-  topomareUserId?: string;
+  topomareUserId: string;
   allowedReviewStates?: string[];
-  recordProposal?: boolean;
 }): Promise<CodexCandidateDecisionResult> {
   const candidate = await loadCandidateForDecision(input.client, input.decision.candidateId);
   if (!candidate) {
@@ -650,17 +675,7 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
 
   let payload: CandidatePayload | undefined;
   const importBlockReasons: string[] = [];
-  const decisionForEvaluation: CodexCandidateDecision = (
-    (isSourcePlaceholderCandidate(candidate) || isMissingHierarchyContextCandidate(candidate, input.decision))
-    && (input.decision.decision === "approved" || input.decision.decision === "edited")
-  )
-    ? {
-        ...input.decision,
-        decision: "needs_more_context",
-        requiresHuman: true,
-        riskClass: "high"
-      }
-    : input.decision;
+  const decisionForEvaluation = decisionAdjustedForCandidatePolicy(candidate, input.decision);
   try {
     payload = decisionForEvaluation.decision === "edited"
       ? CandidatePayloadSchema.parse(decisionForEvaluation.editedPayload)
@@ -689,7 +704,7 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
   const reviewer = await findOrCreateReviewer(input.client, {
     reviewerName: input.reviewerName,
     ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
-    ...(input.topomareUserId ? { topomareUserId: input.topomareUserId } : {})
+    topomareUserId: input.topomareUserId
   });
   const reviewerId = reviewer.id as string;
   const appliedDecision = evaluation.appliedDecision;
@@ -704,27 +719,11 @@ export async function applyCodexCandidateDecisionInTransaction(input: {
     editedPayload: appliedDecision === "edited" ? payload as CandidatePayload : null,
     blockReasons
   });
-  let proposalId: string | undefined;
-  if (input.recordProposal) {
-    proposalId = await insertCodexCandidateProposal({
-      client: input.client,
-      candidate,
-      decision: input.decision,
-      appliedDecision,
-      editedPayload: appliedDecision === "edited" ? payload as CandidatePayload : null,
-      status: blockReasons.length ? "blocked" : "applied",
-      reviewerName: input.reviewerName,
-      ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
-      blockReasons
-    });
-  }
-
   return {
     candidateId: candidate.id,
     status: blockReasons.length ? "blocked" : "applied",
     requestedDecision: input.decision.decision,
     appliedDecision,
-    ...(proposalId ? { proposalId } : {}),
     decisionId,
     blockReasons
   };
@@ -734,13 +733,13 @@ async function insertCodexCandidateProposal(input: {
   client: QueryClient;
   candidate: CandidateDecisionContext;
   decision: CodexCandidateDecision;
+  proposedDecision?: CodexCandidateDecision;
   appliedDecision: ReviewDecision;
   editedPayload: CandidatePayload | null;
   status: "proposed" | "applied" | "blocked";
-  reviewerName: string;
-  reviewerEmail?: string;
   blockReasons: string[];
 }): Promise<string> {
+  const proposedDecision = input.proposedDecision ?? input.decision;
   const result = await input.client.query(
     `
       INSERT INTO codex_candidate_decision_proposals (
@@ -767,16 +766,16 @@ async function insertCodexCandidateProposal(input: {
       input.status,
       input.decision.decision,
       input.appliedDecision,
-      JSON.stringify(input.decision),
+      JSON.stringify(proposedDecision),
       input.editedPayload ? JSON.stringify(input.editedPayload) : null,
-      input.decision.rationale,
-      input.decision.checkedCitations,
-      input.decision.riskClass,
-      input.decision.requiresHuman,
-      input.decision.confidence ?? null,
+      proposedDecision.rationale,
+      proposedDecision.checkedCitations,
+      proposedDecision.riskClass,
+      proposedDecision.requiresHuman,
+      proposedDecision.confidence ?? null,
       JSON.stringify({ blockReasons: input.blockReasons }),
-      input.reviewerName,
-      input.reviewerEmail ?? null
+      CODEX_AUTONOMOUS_REVIEWER_NAME,
+      null
     ]
   );
   const proposalId = result.rows[0]?.id;
@@ -789,8 +788,6 @@ async function insertCodexCandidateProposal(input: {
 export async function stageCodexCandidateDecisionInTransaction(input: {
   client: QueryClient;
   decision: CodexCandidateDecision;
-  reviewerName: string;
-  reviewerEmail?: string;
 }): Promise<CodexCandidateDecisionResult> {
   const candidate = await loadCandidateForDecision(input.client, input.decision.candidateId);
   if (!candidate) {
@@ -814,15 +811,16 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
 
   let payload: CandidatePayload | undefined;
   const importBlockReasons: string[] = [];
+  const decisionForEvaluation = decisionAdjustedForCandidatePolicy(candidate, input.decision);
   try {
-    payload = input.decision.decision === "edited"
-      ? CandidatePayloadSchema.parse(input.decision.editedPayload)
-      : input.decision.decision === "approved"
+    payload = decisionForEvaluation.decision === "edited"
+      ? CandidatePayloadSchema.parse(decisionForEvaluation.editedPayload)
+      : decisionForEvaluation.decision === "approved"
       ? CandidatePayloadSchema.parse(candidate.rawPayload)
       : undefined;
   } catch (error) {
     importBlockReasons.push(
-      input.decision.decision === "edited"
+      decisionForEvaluation.decision === "edited"
         ? `Codex edited payload failed candidate schema validation: ${errorSummary(error)}`
         : `Candidate payload failed schema validation: ${errorSummary(error)}`
     );
@@ -831,25 +829,32 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
     candidate,
     decision: importBlockReasons.length
       ? {
-          ...input.decision,
+          ...decisionForEvaluation,
           decision: "needs_more_context",
           requiresHuman: true,
           riskClass: "high"
         }
-      : input.decision,
+      : decisionForEvaluation,
     ...(payload ? { payload } : {})
   });
   const blockReasons = [...importBlockReasons, ...evaluation.blockReasons];
   const proposalStatus = evaluation.allowed && !importBlockReasons.length ? "proposed" : "blocked";
+  const proposedDecision = blockReasons.length
+    ? {
+        ...decisionForEvaluation,
+        decision: "needs_more_context" as const,
+        requiresHuman: true,
+        riskClass: "high" as const
+      }
+    : decisionForEvaluation;
   const proposalId = await insertCodexCandidateProposal({
     client: input.client,
     candidate,
     decision: input.decision,
+    proposedDecision,
     appliedDecision: evaluation.appliedDecision,
-    editedPayload: payload ?? null,
+    editedPayload: evaluation.appliedDecision === "edited" ? payload as CandidatePayload : null,
     status: proposalStatus,
-    reviewerName: input.reviewerName,
-    ...(input.reviewerEmail ? { reviewerEmail: input.reviewerEmail } : {}),
     blockReasons
   });
 
@@ -872,7 +877,7 @@ export async function stageCodexCandidateDecisionInTransaction(input: {
   };
 }
 
-export async function applyCodexCandidateDecisionImport(
+export async function stageCodexCandidateDecisionImport(
   db: DbPool,
   input: unknown
 ): Promise<CodexCandidateDecisionImportResult> {
@@ -883,13 +888,9 @@ export async function applyCodexCandidateDecisionImport(
     const client = await db.connect();
     try {
       await client.query("BEGIN");
-      const result = await applyCodexCandidateDecisionInTransaction({
+      const result = await stageCodexCandidateDecisionInTransaction({
         client,
-        decision,
-        reviewerName: parsed.reviewerName,
-        ...(parsed.reviewerEmail ? { reviewerEmail: parsed.reviewerEmail } : {}),
-        allowedReviewStates: ["pending", "needs_more_context", "codex_proposed"],
-        recordProposal: true
+        decision
       });
       await client.query("COMMIT");
       results.push(result);
@@ -967,12 +968,20 @@ export async function listCodexCandidateDecisionProposals(
         p.requires_human AS "requiresHuman",
         p.confidence::float,
         p.safety_report_json AS "safetyReport",
-        p.reviewer_name AS "reviewerName",
-        p.reviewer_email AS "reviewerEmail",
+        '${CODEX_AUTONOMOUS_REVIEWER_NAME}'::text AS "reviewerName",
         p.refusal_action AS "refusalAction",
         p.refusal_prompt AS "refusalPrompt",
         p.created_at AS "createdAt",
         p.finalized_at AS "finalizedAt",
+        CASE WHEN receipt.snapshot_id IS NULL THEN NULL ELSE json_build_object(
+          'snapshotId', snapshot.id::text,
+          'centralProposalId', receipt.central_proposal_id::text,
+          'centralState', receipt.central_state,
+          'envelopeSha256', snapshot.envelope_sha256,
+          'centralPayloadSha256', receipt.central_payload_sha256,
+          'centralCreated', receipt.central_created,
+          'submittedAt', receipt.submitted_at
+        ) END AS "submissionReceipt",
         json_build_object(
           'id', c.id,
           'sourceDocumentId', c.source_document_id,
@@ -1002,6 +1011,8 @@ export async function listCodexCandidateDecisionProposals(
       JOIN candidate_entities c ON c.id = p.candidate_entity_id
       JOIN source_documents d ON d.id = c.source_document_id
       LEFT JOIN source_pages sp ON sp.id = c.source_page_id
+      LEFT JOIN catalog_proposal_snapshots snapshot ON snapshot.final_stamp_proposal_id = p.id
+      LEFT JOIN catalog_proposal_submission_receipts receipt ON receipt.snapshot_id = snapshot.id
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY p.created_at ASC
       LIMIT ${limitParam}
@@ -1025,8 +1036,6 @@ async function loadCodexCandidateProposalForUpdate(client: QueryClient, proposal
   candidateId: string;
   status: string;
   proposedDecision: unknown;
-  reviewerName: string;
-  reviewerEmail: string | null;
 } | null> {
   const result = await client.query(
     `
@@ -1034,9 +1043,7 @@ async function loadCodexCandidateProposalForUpdate(client: QueryClient, proposal
         id::text,
         candidate_entity_id::text AS "candidateId",
         status,
-        proposed_decision_json AS "proposedDecision",
-        reviewer_name AS "reviewerName",
-        reviewer_email AS "reviewerEmail"
+        proposed_decision_json AS "proposedDecision"
       FROM codex_candidate_decision_proposals
       WHERE id = $1
       FOR UPDATE
@@ -1051,9 +1058,7 @@ async function loadCodexCandidateProposalForUpdate(client: QueryClient, proposal
     id: row.id as string,
     candidateId: row.candidateId as string,
     status: row.status as string,
-    proposedDecision: row.proposedDecision,
-    reviewerName: row.reviewerName as string,
-    reviewerEmail: (row.reviewerEmail as string | null) ?? null
+    proposedDecision: row.proposedDecision
   };
 }
 
@@ -1085,18 +1090,18 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
   const reviewer = await findOrCreateReviewer(input.client, {
     reviewerName: body.reviewerName,
     ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {}),
-    ...(body.topomareUserId ? { topomareUserId: body.topomareUserId } : {})
+    topomareUserId: body.topomareUserId
   });
   const reviewerId = reviewer.id as string;
 
   if (body.action === "approve") {
     const decision = CodexCandidateDecisionSchema.parse(proposal.proposedDecision);
-    const result = await applyCodexCandidateDecisionInTransaction({
+    const result = await applyFinalStampCandidateDecisionInTransaction({
       client: input.client,
       decision,
       reviewerName: body.reviewerName,
       ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {}),
-      ...(body.topomareUserId ? { topomareUserId: body.topomareUserId } : {}),
+      topomareUserId: body.topomareUserId,
       allowedReviewStates: ["pending", "needs_more_context", "codex_proposed"]
     });
     if (result.status !== "applied" && result.status !== "blocked") {
@@ -1108,7 +1113,8 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
         SET status = $2,
             final_reviewer_id = $3,
             final_decision_id = $4,
-            safety_report_json = safety_report_json || $5::jsonb,
+            applied_decision = $5,
+            safety_report_json = safety_report_json || $6::jsonb,
             finalized_at = now()
         WHERE id = $1
       `,
@@ -1117,6 +1123,7 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
         result.status === "applied" ? "applied" : "blocked",
         reviewerId,
         result.decisionId ?? null,
+        result.appliedDecision ?? null,
         JSON.stringify({ finalizerBlockReasons: result.blockReasons })
       ]
     );

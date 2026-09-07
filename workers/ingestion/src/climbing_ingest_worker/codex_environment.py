@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import hashlib
 import os
-import re
 import signal
 import stat
 import sys
@@ -13,18 +12,21 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 
 
 DEFAULT_CODEX_CHILD_UID = 10002
 DEFAULT_CODEX_CHILD_GID = 10002
 MAX_POSIX_ID = 2_147_483_647
 MAX_CODEX_OUTPUT_BYTES = 16 * 1024 * 1024
+MAX_CODEX_AUTH_BYTES = 1024 * 1024
+CANONICAL_CODEX_AUTH_FILE = Path(
+    "/etc/topomare/rockingest/secrets/codex-subscription/auth.json"
+)
 CODEX_REVIEW_PERMISSION_PROFILE = "rockingest-read-only-review"
 
-# The scoped proxy credential is the only secret admitted. Controller,
-# database, GitHub, Platform, RockDB, and upstream OpenAI credentials are
-# deliberately absent: this list is the complete child environment.
+# Controller, database, GitHub, Platform, RockDB, API-key, and proxy
+# credentials are deliberately absent. ChatGPT authentication exists only in
+# the disposable CODEX_HOME/auth.json and is denied to model-invoked tools.
 CODEX_CHILD_ENVIRONMENT_KEYS = (
     "PATH",
     "HOME",
@@ -45,17 +47,9 @@ CODEX_CHILD_ENVIRONMENT_KEYS = (
     "LC_MONETARY",
     "LC_NUMERIC",
     "LC_TIME",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-    "ROCKINGEST_MODEL_PROXY_TOKEN",
-    "ROCKINGEST_MODEL_PROXY_BASE_URL",
 )
+
+_STAGED_AUTH_BASELINES: dict[str, tuple[str, str, Path, int, int]] = {}
 
 
 @dataclass(frozen=True)
@@ -63,6 +57,13 @@ class CodexChildProcessConfig:
     uid: int
     gid: int
     environment: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ValidatedCodexAuth:
+    payload: bytes
+    account_id: str
+    sha256: str
 
 
 def _positive_posix_id(name: str, value: str | None, default: int) -> int:
@@ -116,32 +117,147 @@ def codex_popen_kwargs(config: CodexChildProcessConfig) -> dict[str, object]:
     }
 
 
+def _read_regular_file_no_follow(path: Path, *, max_bytes: int) -> tuple[bytes, os.stat_result]:
+    before = path.lstat()
+    if path.is_symlink() or not stat.S_ISREG(before.st_mode):
+        raise RuntimeError("Codex auth must be a regular non-symlink file")
+    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        opened = os.fstat(descriptor)
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise RuntimeError("Codex auth changed before it was opened")
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            chunk = os.read(descriptor, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        payload = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if (
+            len(payload) != before.st_size
+            or after.st_size != before.st_size
+            or (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino)
+        ):
+            raise RuntimeError("Codex auth changed while it was read")
+        return payload, before
+    finally:
+        os.close(descriptor)
+
+
+def validate_codex_auth_file(
+    path: Path,
+    *,
+    expected_uid: int = 0,
+    expected_gid: int = 0,
+    expected_mode: int = 0o400,
+) -> ValidatedCodexAuth:
+    """Validate a canonical, bounded ChatGPT cache without exposing its data."""
+
+    lexical = Path(os.path.abspath(path))
+    try:
+        canonical = path.resolve(strict=True)
+    except (FileNotFoundError, RuntimeError) as error:
+        raise RuntimeError("Codex subscription auth is unavailable") from error
+    if lexical != canonical:
+        raise RuntimeError("Codex subscription auth path must be canonical and symlink-free")
+    payload, metadata = _read_regular_file_no_follow(path, max_bytes=MAX_CODEX_AUTH_BYTES)
+    if metadata.st_uid != expected_uid or metadata.st_gid != expected_gid:
+        raise RuntimeError("Codex subscription auth has an unexpected owner")
+    if stat.S_IMODE(metadata.st_mode) != expected_mode or metadata.st_nlink != 1:
+        raise RuntimeError("Codex subscription auth must have one link and the exact private mode")
+    if not 0 < metadata.st_size <= MAX_CODEX_AUTH_BYTES:
+        raise RuntimeError("Codex subscription auth has an invalid size")
+    try:
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("Codex subscription auth is malformed") from error
+    if not isinstance(document, dict) or document.get("auth_mode") != "chatgpt":
+        raise RuntimeError("Codex subscription auth must use ChatGPT login")
+    if document.get("OPENAI_API_KEY") not in (None, ""):
+        raise RuntimeError("OpenAI API-key authentication is forbidden")
+    tokens = document.get("tokens")
+    account_id = tokens.get("account_id") if isinstance(tokens, dict) else None
+    if (
+        not isinstance(account_id, str)
+        or not 1 <= len(account_id) <= 200
+        or any(ord(character) < 0x21 or ord(character) > 0x7E for character in account_id)
+    ):
+        raise RuntimeError("Codex subscription auth has no stable account identity")
+    return ValidatedCodexAuth(
+        payload=payload,
+        account_id=account_id,
+        sha256=hashlib.sha256(payload).hexdigest(),
+    )
+
+
+def _canonical_subscription_auth_path(explicit: Path | None = None) -> Path:
+    if explicit is not None:
+        return explicit
+    configured = os.environ.get("CODEX_SUBSCRIPTION_AUTH_FILE", "")
+    if configured != str(CANONICAL_CODEX_AUTH_FILE):
+        raise RuntimeError("CODEX_SUBSCRIPTION_AUTH_FILE must be the fixed reviewed path")
+    return CANONICAL_CODEX_AUTH_FILE
+
+
+def _write_all(descriptor: int, payload: bytes) -> None:
+    view = memoryview(payload)
+    while view:
+        written = os.write(descriptor, view)
+        if written <= 0:
+            raise RuntimeError("Codex auth copy made no progress")
+        view = view[written:]
+
+
 def stage_codex_home(
     config: CodexChildProcessConfig,
     runtime_root: Path,
+    *,
+    canonical_auth_path: Path | None = None,
+    expected_auth_uid: int = 0,
+    expected_auth_gid: int = 0,
 ) -> dict[str, str]:
-    """Create one empty disposable Codex home for proxy-only authentication."""
+    """Create a disposable home containing one validated ChatGPT auth cache."""
 
-    proxy_token = config.environment.get("ROCKINGEST_MODEL_PROXY_TOKEN", "")
-    proxy_base_url = config.environment.get("ROCKINGEST_MODEL_PROXY_BASE_URL", "")
-    if not 16 <= len(proxy_token) <= 4096:
-        raise RuntimeError("A bounded model-proxy token is required for Codex")
-    parsed_base_url = urlsplit(proxy_base_url)
-    if (
-        parsed_base_url.scheme not in {"http", "https"}
-        or not parsed_base_url.hostname
-        or parsed_base_url.username
-        or parsed_base_url.password
-    ):
-        raise RuntimeError("The model-proxy base URL is invalid")
-
+    canonical_auth = _canonical_subscription_auth_path(canonical_auth_path)
+    validated = validate_codex_auth_file(
+        canonical_auth,
+        expected_uid=expected_auth_uid,
+        expected_gid=expected_auth_gid,
+    )
     child_home = runtime_root / "home"
     child_codex_home = child_home / ".codex"
     child_tmp = runtime_root / "tmp"
-    runtime_root.mkdir(mode=0o700)
-    child_home.mkdir(mode=0o700)
+    # Root-owned searchable parents let the controller reclaim only .codex
+    # after child reaping without granting the child access elsewhere.
+    runtime_root.mkdir(mode=0o711)
+    child_home.mkdir(mode=0o711)
     child_codex_home.mkdir(mode=0o700)
     child_tmp.mkdir(mode=0o700)
+    auth_path = child_codex_home / "auth.json"
+    descriptor = os.open(
+        auth_path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        _write_all(descriptor, validated.payload)
+        os.fsync(descriptor)
+        os.fchmod(descriptor, 0o600)
+        os.fchown(descriptor, config.uid, config.gid)
+    finally:
+        os.close(descriptor)
+    os.chown(child_codex_home, config.uid, config.gid, follow_symlinks=False)
+    os.chown(child_tmp, config.uid, config.gid, follow_symlinks=False)
+    _STAGED_AUTH_BASELINES[str(child_codex_home)] = (
+        validated.account_id,
+        validated.sha256,
+        canonical_auth,
+        expected_auth_uid,
+        expected_auth_gid,
+    )
     environment = dict(config.environment)
     environment.update(
         {
@@ -153,6 +269,85 @@ def stage_codex_home(
         }
     )
     return environment
+
+
+def synchronize_refreshed_codex_auth(
+    environment: Mapping[str, str],
+    config: CodexChildProcessConfig,
+) -> bool:
+    """Crash-safely persist a valid same-account cache after child reaping."""
+
+    raw_home = environment.get("CODEX_HOME", "")
+    baseline = _STAGED_AUTH_BASELINES.pop(raw_home, None)
+    if baseline is None:
+        raise RuntimeError("Codex auth synchronization has no staged baseline")
+    expected_account_id, expected_sha256, canonical_auth, canonical_uid, canonical_gid = baseline
+    codex_home = Path(raw_home)
+    home_metadata = codex_home.lstat()
+    if codex_home.is_symlink() or not stat.S_ISDIR(home_metadata.st_mode):
+        raise RuntimeError("Disposable CODEX_HOME was replaced")
+    if home_metadata.st_uid != config.uid or home_metadata.st_gid != config.gid:
+        raise RuntimeError("Disposable CODEX_HOME owner changed")
+    os.chown(codex_home, os.geteuid(), os.getegid(), follow_symlinks=False)
+    os.chmod(codex_home, 0o700, follow_symlinks=False)
+    entries = list(codex_home.iterdir())
+    if [entry.name for entry in entries] != ["auth.json"]:
+        raise RuntimeError("Disposable CODEX_HOME contains an unexpected entry")
+    refreshed_path = codex_home / "auth.json"
+    refreshed_metadata = refreshed_path.lstat()
+    if (
+        refreshed_path.is_symlink()
+        or not stat.S_ISREG(refreshed_metadata.st_mode)
+        or refreshed_metadata.st_uid != config.uid
+        or refreshed_metadata.st_gid != config.gid
+        or refreshed_metadata.st_nlink != 1
+    ):
+        raise RuntimeError("Refreshed Codex auth cache is unsafe")
+    os.chown(refreshed_path, os.geteuid(), os.getegid(), follow_symlinks=False)
+    os.chmod(refreshed_path, 0o400, follow_symlinks=False)
+    refreshed = validate_codex_auth_file(
+        refreshed_path,
+        expected_uid=os.geteuid(),
+        expected_gid=os.getegid(),
+    )
+    current = validate_codex_auth_file(
+        canonical_auth,
+        expected_uid=canonical_uid,
+        expected_gid=canonical_gid,
+    )
+    if current.account_id != expected_account_id or current.sha256 != expected_sha256:
+        raise RuntimeError("Canonical Codex auth changed during the invocation")
+    if refreshed.account_id != expected_account_id:
+        raise RuntimeError("Refreshed Codex auth changed account identity")
+    if refreshed.sha256 == current.sha256:
+        return False
+
+    parent = canonical_auth.parent
+    descriptor, raw_temporary = tempfile.mkstemp(prefix=".auth-refresh-", dir=parent)
+    temporary = Path(raw_temporary)
+    try:
+        os.fchmod(descriptor, 0o400)
+        os.fchown(descriptor, canonical_uid, canonical_gid)
+        _write_all(descriptor, refreshed.payload)
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = -1
+        os.replace(temporary, canonical_auth)
+        directory_descriptor = os.open(parent, os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_descriptor)
+        finally:
+            os.close(directory_descriptor)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+        temporary.unlink(missing_ok=True)
+    validate_codex_auth_file(
+        canonical_auth,
+        expected_uid=canonical_uid,
+        expected_gid=canonical_gid,
+    )
+    return True
 
 
 def create_child_handoff_file(
@@ -305,38 +500,18 @@ def copy_storage_file_into_workspace(
         os.close(source_descriptor)
 
 
-def codex_review_permission_profile_override(codex_home: Path) -> str:
+def codex_review_permission_profile_override(
+    codex_home: Path,
+    canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
+) -> str:
     resolved_home = codex_home.resolve(strict=True)
+    canonical_parent = Path(os.path.abspath(canonical_auth_path.parent))
     return (
         f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}="
         "{ extends=\":read-only\", "
-        f"filesystem={{ {json.dumps(str(resolved_home))}=\"deny\" }}, "
+        f"filesystem={{ {json.dumps(str(resolved_home))}=\"deny\", "
+        f"{json.dumps(str(canonical_parent))}=\"deny\" }}, "
         "network={ enabled=false } }"
-    )
-
-
-def codex_model_provider_override(*, proxy_base_url: str, workload: str, run_id: str) -> str:
-    parsed = urlsplit(proxy_base_url)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-    ):
-        raise RuntimeError("The Codex model-provider base URL is invalid")
-    if workload not in {"runtime_review", "candidate_review", "parser_patch"}:
-        raise RuntimeError("The Codex workload is invalid")
-    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", run_id):
-        raise RuntimeError("The Codex run identifier is invalid")
-    normalized_url = proxy_base_url.rstrip("/")
-    return (
-        "model_providers.rockingest={"
-        'name="Rockingest model budget proxy",'
-        f"base_url={json.dumps(normalized_url)},"
-        'env_key="ROCKINGEST_MODEL_PROXY_TOKEN",wire_api="responses",'
-        "request_max_retries=0,stream_max_retries=0,"
-        f'http_headers={{"x-rockingest-workload"={json.dumps(workload)},'
-        f'"x-rockingest-run-id"={json.dumps(run_id)}}}}}'
     )
 
 
@@ -347,9 +522,7 @@ def codex_review_exec_args(
     output_path: Path,
     codex_home: Path,
     model: str,
-    proxy_base_url: str,
-    workload: str,
-    run_id: str,
+    canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
 ) -> list[str]:
     args = [
         *command,
@@ -360,19 +533,13 @@ def codex_review_exec_args(
         "--strict-config",
         "--json",
         "-c",
-        'model_provider="rockingest"',
+        'forced_login_method="chatgpt"',
         "-c",
-        codex_model_provider_override(
-            proxy_base_url=proxy_base_url,
-            workload=workload,
-            run_id=run_id,
-        ),
-        "-c",
-        'shell_environment_policy={ inherit="all", exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"] }',
+        'shell_environment_policy={ inherit="all" }',
         "-c",
         f'default_permissions="{CODEX_REVIEW_PERMISSION_PROFILE}"',
         "-c",
-        codex_review_permission_profile_override(codex_home),
+        codex_review_permission_profile_override(codex_home, canonical_auth_path),
         "--ephemeral",
         "--skip-git-repo-check",
         "-C",
@@ -383,103 +550,6 @@ def codex_review_exec_args(
     args.extend(["-m", model])
     args.append("-")
     return args
-
-
-def parse_codex_jsonl_usage(jsonl: str) -> dict[str, int] | None:
-    if len(jsonl.encode("utf-8")) > MAX_CODEX_OUTPUT_BYTES:
-        return None
-    terminal: dict[str, int] | None = None
-    for raw_line in jsonl.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(event, dict) or event.get("type") != "turn.completed":
-            continue
-        usage = event.get("usage")
-        if not isinstance(usage, dict):
-            return None
-        input_tokens = usage.get("input_tokens")
-        cached_input_tokens = usage.get("cached_input_tokens", 0)
-        output_tokens = usage.get("output_tokens")
-        values = (input_tokens, cached_input_tokens, output_tokens)
-        if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in values):
-            return None
-        if cached_input_tokens > input_tokens:
-            return None
-        terminal = {
-            "input_tokens": input_tokens,
-            "cached_input_tokens": cached_input_tokens,
-            "output_tokens": output_tokens,
-        }
-    return terminal
-
-
-def record_codex_usage_cross_check(
-    database_url: str,
-    *,
-    workload: str,
-    run_id: str,
-    model: str,
-    jsonl: str,
-) -> str:
-    import psycopg
-
-    codex = parse_codex_jsonl_usage(jsonl)
-    with psycopg.connect(database_url) as conn:
-        row = conn.execute(
-            """
-            SELECT count(*)::integer,
-                   count(*) FILTER (WHERE status = 'uncertain')::integer,
-                   sum(input_tokens), sum(cached_input_tokens), sum(output_tokens)
-              FROM model_usage_reservations
-             WHERE workload = %s AND run_id = %s AND model = %s
-            """,
-            (workload, run_id, model),
-        ).fetchone()
-        request_count = int(row[0]) if row else 0
-        uncertain_count = int(row[1]) if row else 0
-        proxy_values = tuple(int(value) if value is not None else None for value in (row or (0, 0, None, None, None))[2:5])
-        if codex is None:
-            status = "codex_usage_missing"
-        elif request_count == 0:
-            status = "proxy_usage_missing"
-        elif uncertain_count or any(value is None for value in proxy_values):
-            status = "proxy_usage_uncertain"
-        elif (
-            codex["input_tokens"],
-            codex["cached_input_tokens"],
-            codex["output_tokens"],
-        ) == proxy_values:
-            status = "matched"
-        else:
-            status = "mismatch"
-        conn.execute(
-            """
-            INSERT INTO codex_usage_cross_checks (
-              workload, run_id, model, codex_cli_version,
-              codex_input_tokens, codex_cached_input_tokens, codex_output_tokens,
-              proxy_input_tokens, proxy_cached_input_tokens, proxy_output_tokens,
-              proxy_request_count, comparison_status, jsonl_sha256
-            ) VALUES (%s, %s, %s, '0.152.1', %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                workload,
-                run_id,
-                model,
-                codex.get("input_tokens") if codex else None,
-                codex.get("cached_input_tokens") if codex else None,
-                codex.get("output_tokens") if codex else None,
-                *proxy_values,
-                request_count,
-                status,
-                hashlib.sha256(jsonl.encode("utf-8")).hexdigest(),
-            ),
-        )
-    return status
 
 
 def child_uid_process_ids(uid: int, *, proc_root: Path = Path("/proc")) -> list[int]:

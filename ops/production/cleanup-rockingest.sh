@@ -38,7 +38,6 @@ safe_release_commit() {
 
 active=$(readlink -e -- "$state_root/current" 2>/dev/null || true)
 previous=$(readlink -e -- "$state_root/previous" 2>/dev/null || true)
-commissioning=$(readlink -e -- "$state_root/commissioning" 2>/dev/null || true)
 
 # The forced-command launcher removes completed validation trees immediately.
 # This catches abandoned transfers without racing an active one.
@@ -66,7 +65,7 @@ declare -A candidate_paths=()
 declare -A candidate_images=()
 if [[ -d $release_root ]]; then
   while IFS= read -r -d '' target; do
-    [[ $target != "$active" && $target != "$commissioning" ]] || continue
+    [[ $target != "$active" ]] || continue
     commit=${target##*/}
     safe_release_commit "$commit" || continue
     [[ ! -e $hold_root/$commit ]] || continue

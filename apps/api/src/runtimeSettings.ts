@@ -1,18 +1,7 @@
 import type pg from "pg";
 
-export type LlmProvider = "codex_local";
-export type LlmAssistMode = "disabled" | "selective" | "all_pages";
-export type LlmReviewMode = "all_pages";
-export type AutoPatchProvider = "codex_local";
 export type AutoPatchRiskLevel = "low" | "medium" | "high";
 export type RuntimeSettingSensitivity = "plain" | "secret";
-
-export interface OpenAiPricingSettings {
-  currency: string;
-  inputCostPerMillionTokens?: number;
-  cachedInputCostPerMillionTokens?: number;
-  outputCostPerMillionTokens?: number;
-}
 
 export interface RuntimeSettings {
   automation: {
@@ -21,33 +10,8 @@ export interface RuntimeSettings {
     maxHostLoad1m: number;
     minAvailableMemoryMb: number;
   };
-  llm: {
-    provider: LlmProvider;
-    openAiModel: string;
-    openAiPricing: OpenAiPricingSettings;
-    monthlyBudgetEur: number;
-    dailyBudgetEur: number;
-  };
   worker: {
-    llmAssistMode: LlmAssistMode;
-    llmMaxPagesPerRun: number;
-    llmMaxTasksPerRun: number;
-    llmMinDeterministicConfidence: number;
-    llmRequestTimeoutSeconds: number;
-    llmIncludeImages: boolean;
-    llmReviewMode: LlmReviewMode;
-    llmReviewMaxPagesPerRun: number;
-    llmReviewIncludeImages: boolean;
-    llmReviewMinCandidateConfidence: number;
-    llmReviewMinFindingSeverity: "low" | "medium" | "high";
-    llmMaxSpendPerRunEur: number;
-    llmMaxSpendPerDocumentEur: number;
-    llmMaxSpendPerTextPageEur: number;
-    llmMaxSpendPerImagePageEur: number;
-    llmEstimatedTextTaskCostEur: number;
-    llmEstimatedImageTaskCostEur: number;
     renderedTableExtractionEnabled: boolean;
-    renderedTableMaxPagesPerRun: number;
     renderedTableMaxRotationsPerPage: number;
     renderedTableSparseTextLineThreshold: number;
   };
@@ -59,10 +23,7 @@ export interface RuntimeSettings {
     autoApproveLowRisk: boolean;
     openPr: boolean;
     shadowModeEnabled: boolean;
-    maxRunsPerDay: number;
     allowedRiskLevel: AutoPatchRiskLevel;
-    provider: AutoPatchProvider;
-    model: string;
     baseBranch: string;
     pollIntervalSeconds: number;
   };
@@ -83,35 +44,8 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     maxHostLoad1m: 6,
     minAvailableMemoryMb: 1536
   },
-  llm: {
-    provider: "codex_local",
-    openAiModel: "gpt-5.6",
-    openAiPricing: {
-      currency: "usd"
-    },
-    monthlyBudgetEur: 200,
-    dailyBudgetEur: 20
-  },
   worker: {
-    llmAssistMode: "disabled",
-    llmMaxPagesPerRun: 20,
-    llmMaxTasksPerRun: 12,
-    llmMinDeterministicConfidence: 0.72,
-    llmRequestTimeoutSeconds: 120,
-    llmIncludeImages: true,
-    llmReviewMode: "all_pages",
-    llmReviewMaxPagesPerRun: 10,
-    llmReviewIncludeImages: true,
-    llmReviewMinCandidateConfidence: 0.82,
-    llmReviewMinFindingSeverity: "medium",
-    llmMaxSpendPerRunEur: 2,
-    llmMaxSpendPerDocumentEur: 1.5,
-    llmMaxSpendPerTextPageEur: 0.03,
-    llmMaxSpendPerImagePageEur: 0.10,
-    llmEstimatedTextTaskCostEur: 0.03,
-    llmEstimatedImageTaskCostEur: 0.10,
     renderedTableExtractionEnabled: true,
-    renderedTableMaxPagesPerRun: 8,
     renderedTableMaxRotationsPerPage: 4,
     renderedTableSparseTextLineThreshold: 24
   },
@@ -123,185 +57,52 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     autoApproveLowRisk: true,
     openPr: true,
     shadowModeEnabled: true,
-    maxRunsPerDay: 0,
     allowedRiskLevel: "high",
-    provider: "codex_local",
-    model: "gpt-5.6-sol",
     baseBranch: "main",
     pollIntervalSeconds: 10
   }
 };
 
-function configured(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
 function optionalString(value: unknown): string | undefined {
-  return configured(value) ? value.trim() : undefined;
-}
-
-function settingString(values: Record<string, unknown>, key: string): string | undefined {
-  return optionalString(values[key]);
-}
-
-function settingSeverity(values: Record<string, unknown>, key: string, fallback: "low" | "medium" | "high"): "low" | "medium" | "high" {
-  const value = settingString(values, key);
-  return value === "low" || value === "medium" || value === "high" ? value : fallback;
-}
-
-function settingAutoPatchProvider(values: Record<string, unknown>, key: string): AutoPatchProvider {
-  const value = settingString(values, key);
-  return value === "codex_local" || value === "openai" || value === "disabled"
-    ? "codex_local"
-    : DEFAULT_SETTINGS.autoPatch.provider;
-}
-
-function settingRiskLevel(values: Record<string, unknown>, key: string, fallback: AutoPatchRiskLevel): AutoPatchRiskLevel {
-  const value = settingString(values, key);
-  return value === "low" || value === "medium" || value === "high" ? value : fallback;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function settingNumber(values: Record<string, unknown>, key: string, fallback: number): number {
-  const value = values[key];
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = Number(values[key]);
   return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function settingOptionalNonnegativeNumber(values: Record<string, unknown>, key: string): number | undefined {
-  const value = values[key];
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 function settingBoolean(values: Record<string, unknown>, key: string, fallback: boolean): boolean {
   const value = values[key];
-  if (typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "string") {
-    return ["1", "true", "yes", "on"].includes(value.toLowerCase());
-  }
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") return ["1", "true", "yes", "on"].includes(value.toLowerCase());
   return fallback;
 }
 
 export function resolveRuntimeSettings(values: Record<string, unknown> = {}): RuntimeSettings {
-  const provider = DEFAULT_SETTINGS.llm.provider;
-  const llmAssistMode = DEFAULT_SETTINGS.worker.llmAssistMode;
-  const llmReviewMode = DEFAULT_SETTINGS.worker.llmReviewMode;
-  const openAiInputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.inputCostPerMillionTokens");
-  const openAiCachedInputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.cachedInputCostPerMillionTokens");
-  const openAiOutputCost = settingOptionalNonnegativeNumber(values, "llm.openai.pricing.outputCostPerMillionTokens");
-  const openAiPricing: OpenAiPricingSettings = {
-    currency: settingString(values, "llm.openai.pricing.currency") ?? DEFAULT_SETTINGS.llm.openAiPricing.currency,
-    ...(openAiInputCost !== undefined ? { inputCostPerMillionTokens: openAiInputCost } : {}),
-    ...(openAiCachedInputCost !== undefined ? { cachedInputCostPerMillionTokens: openAiCachedInputCost } : {}),
-    ...(openAiOutputCost !== undefined ? { outputCostPerMillionTokens: openAiOutputCost } : {})
-  };
-
-  const autoPatchProvider = settingAutoPatchProvider(values, "autoPatch.provider");
-  const automationSafeModeReason = settingString(values, "automation.safeModeReason");
-
+  const safeModeReason = optionalString(values["automation.safeModeReason"]);
   return {
     automation: {
-      safeModeEnabled: settingBoolean(
-        values,
-        "automation.safeModeEnabled",
-        DEFAULT_SETTINGS.automation.safeModeEnabled
-      ),
-      ...(automationSafeModeReason ? { safeModeReason: automationSafeModeReason } : {}),
-      maxHostLoad1m: 6,
-      minAvailableMemoryMb: 1536
-    },
-    llm: {
-      provider,
-      openAiModel: settingString(values, "llm.openai.model") ?? DEFAULT_SETTINGS.llm.openAiModel,
-      openAiPricing,
-      monthlyBudgetEur: DEFAULT_SETTINGS.llm.monthlyBudgetEur,
-      dailyBudgetEur: DEFAULT_SETTINGS.llm.dailyBudgetEur,
+      safeModeEnabled: settingBoolean(values, "automation.safeModeEnabled", false),
+      ...(safeModeReason ? { safeModeReason } : {}),
+      maxHostLoad1m: Math.min(128, Math.max(0, settingNumber(values, "automation.maxHostLoad1m", 6))),
+      minAvailableMemoryMb: Math.min(
+        1_048_576,
+        Math.max(0, Math.trunc(settingNumber(values, "automation.minAvailableMemoryMb", 1536)))
+      )
     },
     worker: {
-      llmAssistMode,
-      llmMaxPagesPerRun: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "worker.llmMaxPagesPerRun",
-        DEFAULT_SETTINGS.worker.llmMaxPagesPerRun
-      ))),
-      llmMaxTasksPerRun: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "worker.llmMaxTasksPerRun",
-        DEFAULT_SETTINGS.worker.llmMaxTasksPerRun
-      ))),
-      llmMinDeterministicConfidence: Math.min(1, Math.max(0, settingNumber(
-        values,
-        "worker.llmMinDeterministicConfidence",
-        DEFAULT_SETTINGS.worker.llmMinDeterministicConfidence
-      ))),
-      llmRequestTimeoutSeconds: Math.max(1, settingNumber(
-        values,
-        "worker.llmRequestTimeoutSeconds",
-        DEFAULT_SETTINGS.worker.llmRequestTimeoutSeconds
-      )),
-      llmIncludeImages: settingBoolean(
-        values,
-        "worker.llmIncludeImages",
-        DEFAULT_SETTINGS.worker.llmIncludeImages
-      ),
-      llmReviewMode,
-      llmReviewMaxPagesPerRun: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "worker.llmReviewMaxPagesPerRun",
-        DEFAULT_SETTINGS.worker.llmReviewMaxPagesPerRun
-      ))),
-      llmReviewIncludeImages: settingBoolean(
-        values,
-        "worker.llmReviewIncludeImages",
-        DEFAULT_SETTINGS.worker.llmReviewIncludeImages
-      ),
-      llmReviewMinCandidateConfidence: Math.min(1, Math.max(0, settingNumber(
-        values,
-        "worker.llmReviewMinCandidateConfidence",
-        DEFAULT_SETTINGS.worker.llmReviewMinCandidateConfidence
-      ))),
-      llmReviewMinFindingSeverity: settingSeverity(
-        values,
-        "worker.llmReviewMinFindingSeverity",
-        DEFAULT_SETTINGS.worker.llmReviewMinFindingSeverity
-      ),
-      llmMaxSpendPerRunEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerRunEur")
-        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerRunEur,
-      llmMaxSpendPerDocumentEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerDocumentEur")
-        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerDocumentEur,
-      llmMaxSpendPerTextPageEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerTextPageEur")
-        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerTextPageEur,
-      llmMaxSpendPerImagePageEur: settingOptionalNonnegativeNumber(values, "worker.llmMaxSpendPerImagePageEur")
-        ?? DEFAULT_SETTINGS.worker.llmMaxSpendPerImagePageEur,
-      llmEstimatedTextTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedTextTaskCostEur")
-        ?? DEFAULT_SETTINGS.worker.llmEstimatedTextTaskCostEur,
-      llmEstimatedImageTaskCostEur: settingOptionalNonnegativeNumber(values, "worker.llmEstimatedImageTaskCostEur")
-        ?? DEFAULT_SETTINGS.worker.llmEstimatedImageTaskCostEur,
       renderedTableExtractionEnabled: settingBoolean(
-        values,
-        "worker.renderedTableExtractionEnabled",
-        DEFAULT_SETTINGS.worker.renderedTableExtractionEnabled
+        values, "worker.renderedTableExtractionEnabled", true
       ),
-      renderedTableMaxPagesPerRun: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "worker.renderedTableMaxPagesPerRun",
-        DEFAULT_SETTINGS.worker.renderedTableMaxPagesPerRun
-      ))),
-      renderedTableMaxRotationsPerPage: Math.min(4, Math.max(1, Math.trunc(settingNumber(
-        values,
-        "worker.renderedTableMaxRotationsPerPage",
-        DEFAULT_SETTINGS.worker.renderedTableMaxRotationsPerPage
-      )))),
-      renderedTableSparseTextLineThreshold: Math.max(0, Math.trunc(settingNumber(
-        values,
-        "worker.renderedTableSparseTextLineThreshold",
-        DEFAULT_SETTINGS.worker.renderedTableSparseTextLineThreshold
-      )))
+      renderedTableMaxRotationsPerPage: Math.min(
+        4,
+        Math.max(1, Math.trunc(settingNumber(values, "worker.renderedTableMaxRotationsPerPage", 4)))
+      ),
+      renderedTableSparseTextLineThreshold: Math.max(
+        0,
+        Math.trunc(settingNumber(values, "worker.renderedTableSparseTextLineThreshold", 24))
+      )
     },
     autoPatch: {
       enabled: true,
@@ -309,20 +110,21 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       autoMergeEnabled: true,
       localMergeEnabled: false,
       autoApproveLowRisk: true,
-      openPr: settingBoolean(values, "autoPatch.openPr", DEFAULT_SETTINGS.autoPatch.openPr),
-      shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", DEFAULT_SETTINGS.autoPatch.shadowModeEnabled),
-      maxRunsPerDay: 0,
+      openPr: settingBoolean(values, "autoPatch.openPr", true),
+      shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", true),
       allowedRiskLevel: "high",
-      provider: autoPatchProvider,
-      model: settingString(values, "autoPatch.model") ?? DEFAULT_SETTINGS.autoPatch.model,
-      baseBranch: settingString(values, "autoPatch.baseBranch") ?? DEFAULT_SETTINGS.autoPatch.baseBranch,
-      pollIntervalSeconds: Math.max(1, settingNumber(
-        values,
-        "autoPatch.pollIntervalSeconds",
-        DEFAULT_SETTINGS.autoPatch.pollIntervalSeconds
-      ))
+      baseBranch: optionalString(values["autoPatch.baseBranch"]) ?? "main",
+      pollIntervalSeconds: Math.max(
+        1,
+        Math.trunc(settingNumber(values, "autoPatch.pollIntervalSeconds", 10))
+      )
     }
   };
+}
+
+function isMissingRuntimeSettingsTable(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error
+    && (error as { code?: unknown }).code === "42P01";
 }
 
 export async function loadRuntimeSettings(client: Queryable): Promise<RuntimeSettings> {
@@ -332,11 +134,18 @@ export async function loadRuntimeSettings(client: Queryable): Promise<RuntimeSet
     );
     return resolveRuntimeSettings(Object.fromEntries(result.rows.map((row) => [row.key, row.valueJson])));
   } catch (error) {
-    if (isMissingRuntimeSettingsTable(error)) {
-      return resolveRuntimeSettings();
-    }
+    if (isMissingRuntimeSettingsTable(error)) return resolveRuntimeSettings();
     throw error;
   }
+}
+
+function forbiddenRuntimeSetting(key: string): boolean {
+  const lowered = key.toLowerCase();
+  return lowered.startsWith("llm.")
+    || lowered.startsWith("worker.llm")
+    || lowered === "worker.renderedtablemaxpagesperrun"
+    || ["autopatch.provider", "autopatch.model", "autopatch.maxrunsperday"].includes(lowered)
+    || /api.?key|access.?token|refresh.?token|client.?secret|provider.?secret/u.test(lowered);
 }
 
 export async function upsertRuntimeSetting(
@@ -344,62 +153,79 @@ export async function upsertRuntimeSetting(
   entry: RuntimeSettingEntry,
   importedFromEnvAt?: Date
 ): Promise<void> {
-  if (["llm.openai.apiKey", "llm.gemini.apiKey", "llm.anthropic.apiKey"].includes(entry.key)) {
-    throw new Error("Provider credentials may only be rotated through the encrypted credential API.");
+  if (forbiddenRuntimeSetting(entry.key) || entry.sensitivity === "secret") {
+    throw new Error("Provider, pricing, metering, quota, and secret runtime settings are retired.");
   }
-  const normalizedEntry = normalizeCodexPinnedSetting(entry);
+  const normalized = normalizeReleaseOwnedSetting(entry);
   await client.query(
     `
       INSERT INTO runtime_settings (key, value_json, sensitivity, description, imported_from_env_at)
-      VALUES ($1, $2::jsonb, $3, $4, $5)
+      VALUES ($1, $2::jsonb, 'plain', $3, $4)
       ON CONFLICT (key) DO UPDATE
-      SET
-        value_json = EXCLUDED.value_json,
-        sensitivity = EXCLUDED.sensitivity,
-        description = EXCLUDED.description,
-        imported_from_env_at = EXCLUDED.imported_from_env_at,
-        updated_at = now()
+      SET value_json = EXCLUDED.value_json,
+          sensitivity = 'plain',
+          description = EXCLUDED.description,
+          imported_from_env_at = EXCLUDED.imported_from_env_at,
+          updated_at = now()
     `,
-    [
-      normalizedEntry.key,
-      JSON.stringify(normalizedEntry.value),
-      normalizedEntry.sensitivity ?? "plain",
-      normalizedEntry.description ?? null,
-      importedFromEnvAt ?? null
-    ]
+    [normalized.key, JSON.stringify(normalized.value), normalized.description ?? null, importedFromEnvAt ?? null]
   );
 }
 
-function normalizeCodexPinnedSetting(entry: RuntimeSettingEntry): RuntimeSettingEntry {
+function normalizeReleaseOwnedSetting(entry: RuntimeSettingEntry): RuntimeSettingEntry {
   switch (entry.key) {
-    case "llm.provider":
-      return { ...entry, value: "codex_local" };
-    case "worker.llmReviewMode":
-      return { ...entry, value: "all_pages" };
     case "autoPatch.enabled":
     case "autoPatch.autoQueueEligible":
     case "autoPatch.autoMergeEnabled":
     case "autoPatch.autoApproveLowRisk":
-      return { ...entry, value: true };
+      return { ...entry, value: true, sensitivity: "plain" };
     case "autoPatch.localMergeEnabled":
-      return { ...entry, value: false };
-    case "autoPatch.provider":
-      return { ...entry, value: "codex_local" };
-    case "autoPatch.maxRunsPerDay":
-      return { ...entry, value: 0 };
+      return { ...entry, value: false, sensitivity: "plain" };
     case "autoPatch.allowedRiskLevel":
-      return { ...entry, value: "high" };
-    case "llm.monthlyBudgetEur":
-      return { ...entry, value: 200 };
-    case "llm.dailyBudgetEur":
-      return { ...entry, value: 20 };
-    case "automation.maxHostLoad1m":
-      return { ...entry, value: 6 };
-    case "automation.minAvailableMemoryMb":
-      return { ...entry, value: 1536 };
+      return { ...entry, value: "high", sensitivity: "plain" };
     default:
-      return entry;
+      return { ...entry, sensitivity: "plain" };
   }
+}
+
+export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSettingEntry[] {
+  const raw: Array<[string, string, unknown, string]> = [
+    ["AUTOMATION_SAFE_MODE_ENABLED", "automation.safeModeEnabled", env.AUTOMATION_SAFE_MODE_ENABLED, "Pause automation without hiding the workspace."],
+    ["AUTOMATION_SAFE_MODE_REASON", "automation.safeModeReason", env.AUTOMATION_SAFE_MODE_REASON, "Bounded operator-facing safe-mode reason."],
+    ["AUTOMATION_MAX_HOST_LOAD_1M", "automation.maxHostLoad1m", env.AUTOMATION_MAX_HOST_LOAD_1M, "One-minute load admission threshold."],
+    ["AUTOMATION_MIN_AVAILABLE_MEMORY_MB", "automation.minAvailableMemoryMb", env.AUTOMATION_MIN_AVAILABLE_MEMORY_MB, "Memory admission threshold in MiB."],
+    ["RENDERED_TABLE_EXTRACTION_ENABLED", "worker.renderedTableExtractionEnabled", env.RENDERED_TABLE_EXTRACTION_ENABLED, "Enable deterministic rendered-table extraction."],
+    ["RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE", "worker.renderedTableMaxRotationsPerPage", env.RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE, "Bound deterministic page rotations."],
+    ["RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD", "worker.renderedTableSparseTextLineThreshold", env.RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD, "Sparse-text render threshold."],
+    ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", env.AUTO_PATCH_OPEN_PR, "Allow reviewed automation to open a pull request."],
+    ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", env.AUTO_PATCH_SHADOW_MODE_ENABLED, "Keep patch execution in shadow mode."],
+    ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", env.AUTO_PATCH_BASE_BRANCH, "Reviewed automation base branch."],
+    ["AUTO_PATCH_POLL_INTERVAL_SECONDS", "autoPatch.pollIntervalSeconds", env.AUTO_PATCH_POLL_INTERVAL_SECONDS, "Automation poll interval."]
+  ];
+  const booleans = new Set([
+    "automation.safeModeEnabled",
+    "worker.renderedTableExtractionEnabled",
+    "autoPatch.openPr",
+    "autoPatch.shadowModeEnabled"
+  ]);
+  const numbers = new Set([
+    "automation.maxHostLoad1m",
+    "automation.minAvailableMemoryMb",
+    "worker.renderedTableMaxRotationsPerPage",
+    "worker.renderedTableSparseTextLineThreshold",
+    "autoPatch.pollIntervalSeconds"
+  ]);
+  return raw.flatMap(([environmentKey, key, value, description]) => {
+    if (value === undefined || value === "") return [];
+    let parsed: unknown = value;
+    if (booleans.has(key)) parsed = ["1", "true", "yes", "on"].includes(String(value).toLowerCase());
+    if (numbers.has(key)) {
+      const number = Number(value);
+      if (!Number.isFinite(number)) throw new Error(`${environmentKey} must be numeric.`);
+      parsed = number;
+    }
+    return [{ key, value: parsed, sensitivity: "plain" as const, description }];
+  });
 }
 
 export async function importRuntimeSettingsFromEnv(
@@ -408,98 +234,8 @@ export async function importRuntimeSettingsFromEnv(
   importedFromEnvAt = new Date()
 ): Promise<RuntimeSettingEntry[]> {
   const entries = runtimeSettingEntriesFromEnv(env);
-  for (const entry of entries) {
-    await upsertRuntimeSetting(client, entry, importedFromEnvAt);
-  }
+  for (const entry of entries) await upsertRuntimeSetting(client, entry, importedFromEnvAt);
   return entries;
 }
 
-export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSettingEntry[] {
-  const rawValues: Record<string, unknown> = {
-    "llm.openai.model": env.OPENAI_MODEL,
-    "llm.openai.pricing.currency": env.OPENAI_COST_CURRENCY,
-    "llm.openai.pricing.inputCostPerMillionTokens": env.OPENAI_INPUT_COST_PER_1M,
-    "llm.openai.pricing.cachedInputCostPerMillionTokens": env.OPENAI_CACHED_INPUT_COST_PER_1M,
-    "llm.openai.pricing.outputCostPerMillionTokens": env.OPENAI_OUTPUT_COST_PER_1M,
-    "automation.safeModeEnabled": env.AUTOMATION_SAFE_MODE_ENABLED,
-    "automation.safeModeReason": env.AUTOMATION_SAFE_MODE_REASON,
-    "automation.maxHostLoad1m": env.AUTOMATION_MAX_HOST_LOAD_1M,
-    "automation.minAvailableMemoryMb": env.AUTOMATION_MIN_AVAILABLE_MEMORY_MB,
-    "worker.llmMaxPagesPerRun": env.LLM_MAX_PAGES_PER_RUN,
-    "worker.llmMaxTasksPerRun": env.LLM_MAX_TASKS_PER_RUN,
-    "worker.llmMinDeterministicConfidence": env.LLM_MIN_DETERMINISTIC_CONFIDENCE,
-    "worker.llmRequestTimeoutSeconds": env.LLM_REQUEST_TIMEOUT_SECONDS,
-    "worker.llmIncludeImages": env.LLM_INCLUDE_IMAGES,
-    "worker.renderedTableExtractionEnabled": env.RENDERED_TABLE_EXTRACTION_ENABLED,
-    "worker.renderedTableMaxPagesPerRun": env.RENDERED_TABLE_MAX_PAGES_PER_RUN,
-    "worker.renderedTableMaxRotationsPerPage": env.RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE,
-    "worker.renderedTableSparseTextLineThreshold": env.RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD,
-    "autoPatch.openPr": env.AUTO_PATCH_OPEN_PR,
-    "autoPatch.shadowModeEnabled": env.AUTO_PATCH_SHADOW_MODE_ENABLED,
-    "autoPatch.model": env.AUTO_PATCH_MODEL,
-    "autoPatch.baseBranch": env.AUTO_PATCH_BASE_BRANCH,
-    "autoPatch.pollIntervalSeconds": env.AUTO_PATCH_POLL_INTERVAL_SECONDS
-  };
-  const resolved = resolveRuntimeSettings(rawValues);
-  const entries: RuntimeSettingEntry[] = [];
-
-  if (env.OPENAI_MODEL !== undefined) {
-    entries.push({ key: "llm.openai.model", value: resolved.llm.openAiModel, description: "OpenAI model for structured extraction." });
-  }
-  for (const [envKey, settingKey, value, description] of [
-    ["OPENAI_COST_CURRENCY", "llm.openai.pricing.currency", resolved.llm.openAiPricing.currency, "Currency for local OpenAI spend estimates."],
-    ["OPENAI_INPUT_COST_PER_1M", "llm.openai.pricing.inputCostPerMillionTokens", resolved.llm.openAiPricing.inputCostPerMillionTokens, "OpenAI input token price per 1M tokens for local estimates."],
-    ["OPENAI_CACHED_INPUT_COST_PER_1M", "llm.openai.pricing.cachedInputCostPerMillionTokens", resolved.llm.openAiPricing.cachedInputCostPerMillionTokens, "OpenAI cached input token price per 1M tokens for local estimates."],
-    ["OPENAI_OUTPUT_COST_PER_1M", "llm.openai.pricing.outputCostPerMillionTokens", resolved.llm.openAiPricing.outputCostPerMillionTokens, "OpenAI output token price per 1M tokens for local estimates."]
-  ] as const) {
-    if (env[envKey] !== undefined && value !== undefined) {
-      entries.push({ key: settingKey, value, description });
-    }
-  }
-  // Provider keys are intentionally not imported. Codex automation uses local
-  // artifacts and Codex CLI sessions; legacy provider env values cannot move
-  // the runtime away from Codex-local review and patching.
-  for (const [envKey, settingKey, value, description] of [
-    ["AUTOMATION_SAFE_MODE_ENABLED", "automation.safeModeEnabled", resolved.automation.safeModeEnabled, "Whether background autonomous work should pause before claiming new work."],
-    ["AUTOMATION_SAFE_MODE_REASON", "automation.safeModeReason", resolved.automation.safeModeReason ?? "", "Operator-visible reason for automation safe mode."],
-    ["AUTOMATION_MAX_HOST_LOAD_1M", "automation.maxHostLoad1m", resolved.automation.maxHostLoad1m, "Maximum one-minute host load before autonomous work pauses. Set to 0 to disable."],
-    ["AUTOMATION_MIN_AVAILABLE_MEMORY_MB", "automation.minAvailableMemoryMb", resolved.automation.minAvailableMemoryMb, "Minimum available host memory in MB before autonomous work pauses. Set to 0 to disable."]
-  ] as const) {
-    if (env[envKey] !== undefined) {
-      entries.push({ key: settingKey, value, description });
-    }
-  }
-  for (const [envKey, settingKey, value, description] of [
-    ["LLM_MAX_PAGES_PER_RUN", "worker.llmMaxPagesPerRun", resolved.worker.llmMaxPagesPerRun, "Maximum pages per ingestion run sent for LLM assistance."],
-    ["LLM_MAX_TASKS_PER_RUN", "worker.llmMaxTasksPerRun", resolved.worker.llmMaxTasksPerRun, "Maximum structured extraction tasks per ingestion run sent for LLM assistance."],
-    ["LLM_MIN_DETERMINISTIC_CONFIDENCE", "worker.llmMinDeterministicConfidence", resolved.worker.llmMinDeterministicConfidence, "Minimum deterministic confidence before LLM triage is considered low-confidence."],
-    ["LLM_REQUEST_TIMEOUT_SECONDS", "worker.llmRequestTimeoutSeconds", resolved.worker.llmRequestTimeoutSeconds, "Worker timeout for structured extraction requests."],
-    ["LLM_INCLUDE_IMAGES", "worker.llmIncludeImages", resolved.worker.llmIncludeImages, "Whether worker LLM requests include page images when available."],
-    ["RENDERED_TABLE_EXTRACTION_ENABLED", "worker.renderedTableExtractionEnabled", resolved.worker.renderedTableExtractionEnabled, "Whether the worker runs local rendered-page table extraction."],
-    ["RENDERED_TABLE_MAX_PAGES_PER_RUN", "worker.renderedTableMaxPagesPerRun", resolved.worker.renderedTableMaxPagesPerRun, "Maximum pages per ingestion run that may invoke rendered-page table OCR."],
-    ["RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE", "worker.renderedTableMaxRotationsPerPage", resolved.worker.renderedTableMaxRotationsPerPage, "Maximum rendered page orientations to try per page."],
-    ["RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD", "worker.renderedTableSparseTextLineThreshold", resolved.worker.renderedTableSparseTextLineThreshold, "Sparse text threshold for rendered-page table extraction."]
-  ] as const) {
-    if (env[envKey] !== undefined) {
-      entries.push({ key: settingKey, value, description });
-    }
-  }
-
-  for (const [envKey, settingKey, value, description] of [
-    ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", resolved.autoPatch.openPr, "Whether verified auto patches should open draft PRs."],
-    ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", resolved.autoPatch.shadowModeEnabled, "Whether auto patch runs record baseline-vs-patched shadow diff reports."],
-    ["AUTO_PATCH_MODEL", "autoPatch.model", resolved.autoPatch.model, "Codex-local patch model label."],
-    ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", resolved.autoPatch.baseBranch, "Default base branch for generated parser patches."],
-    ["AUTO_PATCH_POLL_INTERVAL_SECONDS", "autoPatch.pollIntervalSeconds", resolved.autoPatch.pollIntervalSeconds, "Auto patch worker polling interval."]
-  ] as const) {
-    if (env[envKey] !== undefined) {
-      entries.push({ key: settingKey, value, description });
-    }
-  }
-
-  return entries;
-}
-
-function isMissingRuntimeSettingsTable(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42P01";
-}
+export const runtimeSettingsInternals = { DEFAULT_SETTINGS, forbiddenRuntimeSetting };

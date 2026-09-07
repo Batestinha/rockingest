@@ -906,7 +906,7 @@ export function shouldAwaitAcceptanceCriteriaReview(input: DocumentAcceptanceInp
   );
 }
 
-async function queueIngestionRun(client: QueryClient, documentId: string, llmProvider: string): Promise<IngestionRunRow> {
+async function queueIngestionRun(client: QueryClient, documentId: string): Promise<IngestionRunRow> {
   const run = await client.query(
     `
       INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
@@ -916,9 +916,8 @@ async function queueIngestionRun(client: QueryClient, documentId: string, llmPro
     [
       documentId,
       {
-        strategy: "auto",
-        candidates: ["docling", "pdfplumber", "ocrmypdf", "tesseract", "paddleocr"],
-        llmProvider
+        strategy: "deterministic_then_codex",
+        candidates: ["docling", "pdfplumber", "ocrmypdf", "tesseract", "paddleocr"]
       }
     ]
   );
@@ -1200,7 +1199,6 @@ async function startCampaignIteration(
     throw new Error("Could not create training campaign iteration.");
   }
 
-  const runtimeSettings = await loadRuntimeSettings(client);
   const documentId = String(doc.id);
   const activeRun = await client.query<IngestionRunRow>(
     `
@@ -1214,7 +1212,7 @@ async function startCampaignIteration(
     [documentId]
   );
   const existingRun = activeRun.rows[0];
-  const run = existingRun ?? await queueIngestionRun(client, documentId, runtimeSettings.llm.provider);
+  const run = existingRun ?? await queueIngestionRun(client, documentId);
   const queuedRuns = existingRun ? 0 : 1;
   const reusedActiveRuns = existingRun ? 1 : 0;
   const status = String(run.status) === "processing" ? "processing" : "queued";
@@ -2807,7 +2805,7 @@ async function advanceAutonomousCampaign(
     }
     const count = await iterationCount(client, campaignId);
     if (count >= Number(campaignRow.maxIterations)) {
-      const quotaError = "Campaign reached maxIterations quota.";
+      const iterationLimitError = "Campaign reached its bounded maxIterations limit.";
       await client.query(
         `
           UPDATE training_campaigns
@@ -2817,14 +2815,14 @@ async function advanceAutonomousCampaign(
               updated_at = now()
           WHERE id = $1
         `,
-        [campaignId, quotaError]
+        [campaignId, iterationLimitError]
       );
       await updateAutonomousCheckpoint(client, campaignId, {
-        action: "quota_exhausted",
-        error: quotaError,
+        action: "iteration_limit_reached",
+        error: iterationLimitError,
         state: { iterationCount: count, maxIterations: campaignRow.maxIterations }
       });
-      return { campaignId, action: "quota_exhausted", error: quotaError };
+      return { campaignId, action: "iteration_limit_reached", error: iterationLimitError };
     }
     const started = await startCampaignIteration(client, campaignId);
     const summary = queuedIterationSummary(started);
@@ -2915,7 +2913,7 @@ async function advanceAutonomousCampaign(
     }
     const count = await iterationCount(client, campaignId);
     if (count >= Number(campaignRow.maxIterations)) {
-      const quotaError = "Campaign reached maxIterations quota.";
+      const iterationLimitError = "Campaign reached its bounded maxIterations limit.";
       await client.query(
         `
           UPDATE training_campaigns
@@ -2925,14 +2923,14 @@ async function advanceAutonomousCampaign(
               updated_at = now()
           WHERE id = $1
         `,
-        [campaignId, quotaError]
+        [campaignId, iterationLimitError]
       );
       await updateAutonomousCheckpoint(client, campaignId, {
-        action: "quota_exhausted",
-        error: quotaError,
+        action: "iteration_limit_reached",
+        error: iterationLimitError,
         state: { iterationCount: count, maxIterations: campaignRow.maxIterations, parserPatchGate: gate }
       });
-      return { campaignId, action: "quota_exhausted", error: quotaError };
+      return { campaignId, action: "iteration_limit_reached", error: iterationLimitError };
     }
 
     const started = await startCampaignIteration(client, campaignId);
@@ -3008,7 +3006,7 @@ async function advanceAutonomousCampaign(
     }
     const count = await iterationCount(client, campaignId);
     if (count >= Number(campaignRow.maxIterations)) {
-      const quotaError = "Campaign reached maxIterations quota.";
+      const iterationLimitError = "Campaign reached its bounded maxIterations limit.";
       await client.query(
         `
           UPDATE training_campaigns
@@ -3018,14 +3016,18 @@ async function advanceAutonomousCampaign(
               updated_at = now()
           WHERE id = $1
         `,
-        [campaignId, quotaError]
+        [campaignId, iterationLimitError]
       );
       await updateAutonomousCheckpoint(client, campaignId, {
-        action: "quota_exhausted",
-        error: quotaError,
+        action: "iteration_limit_reached",
+        error: iterationLimitError,
         state: { iterationCount: count, maxIterations: campaignRow.maxIterations, autoAccepted }
       });
-      const result: AutonomousCampaignAdvanceResult = { campaignId, action: "quota_exhausted", error: quotaError };
+      const result: AutonomousCampaignAdvanceResult = {
+        campaignId,
+        action: "iteration_limit_reached",
+        error: iterationLimitError
+      };
       if (autoAccepted) {
         result.autoAccepted = autoAccepted;
       }

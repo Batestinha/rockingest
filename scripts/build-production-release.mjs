@@ -8,9 +8,9 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   codexCliVersion,
+  releaseCutoverPhases,
   releaseSchemaVersion,
-  releaseTargets,
-  validateReleasePriceCatalog
+  releaseTargets
 } from "./release-build-contract.mjs";
 import { readOciArchiveAttestations } from "./lib/oci-attestations.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
@@ -47,6 +47,14 @@ async function sha256File(path) {
 function requiredCommit(name) {
   const value = process.env[name];
   if (!/^[a-f0-9]{40}$/u.test(value ?? "")) fail(`${name} must be one locked 40-character commit`);
+  return value;
+}
+
+function requiredCutoverPhase() {
+  const value = process.env.ROCKINGEST_CUTOVER_PHASE;
+  if (!Object.hasOwn(releaseCutoverPhases, value ?? "")) {
+    fail(`ROCKINGEST_CUTOVER_PHASE must be one of ${Object.keys(releaseCutoverPhases).join(", ")}`);
+  }
   return value;
 }
 
@@ -100,13 +108,9 @@ async function main() {
     fail("production images require the exact committed source tree with no tracked or untracked drift");
   }
   const composeSha256 = await sha256File(resolve(root, "ops/production/compose.yaml"));
-  const priceCatalogPath = resolve(root, "ops/production/model-price-catalog.v1.json");
-  const priceCatalog = validateReleasePriceCatalog(
-    JSON.parse(await readFile(priceCatalogPath, "utf8"))
-  );
-  const priceCatalogSha256 = await sha256File(priceCatalogPath);
+  const cutoverPhase = requiredCutoverPhase();
   const providerContracts = {
-    browserBoundaryVersion: 2,
+    browserBoundaryVersion: 3,
     catalogProposalVersion: 1,
     platformCommit: requiredCommit("TOPOMARE_PLATFORM_CONTRACT_COMMIT"),
     rockdbCommit: requiredCommit("ROCKDB_CONTRACT_COMMIT")
@@ -129,8 +133,9 @@ async function main() {
     createdAt: new Date().toISOString(),
     source,
     composeSha256,
-    priceCatalog: { version: priceCatalog.version, sha256: priceCatalogSha256 },
     codexCliVersion,
+    cutoverPhase,
+    migrationCeiling: releaseCutoverPhases[cutoverPhase],
     providerContracts,
     artifacts,
   };

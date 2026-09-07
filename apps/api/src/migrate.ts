@@ -26,6 +26,7 @@ async function waitForDatabase(): Promise<void> {
 
 async function main(): Promise<void> {
   const migrationsDir = await findMigrationDirectory();
+  const migrationCeiling = process.env.ROCKINGEST_MIGRATION_CEILING;
 
   await waitForDatabase();
 
@@ -33,8 +34,11 @@ async function main(): Promise<void> {
   try {
     const migrationClient = await pool.connect();
     try {
-      await runMigrationLedger(lockClient, migrationClient, migrationsDir, (filename) => {
-        console.log(`Applied ${filename}`);
+      await runMigrationLedger(lockClient, migrationClient, migrationsDir, {
+        maximumFilename: migrationCeiling,
+        onApplied(filename) {
+          console.log(`Applied ${filename}`);
+        }
       });
     } finally {
       migrationClient.release();

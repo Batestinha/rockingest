@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CandidatePayloadSchema } from "@topomare/rockingest-core";
 import {
-  applyCodexCandidateDecisionInTransaction,
+  applyFinalStampCandidateDecisionInTransaction,
+  CODEX_AUTONOMOUS_REVIEWER_NAME,
+  CodexCandidateDecisionImportSchema,
   CodexCandidateDecisionSchema,
+  CodexCandidateProposalFinalizeSchema,
   evaluateCodexCandidateDecision,
   exportCodexCandidateReviewContexts,
+  listCodexCandidateDecisionProposals,
+  stageCodexCandidateDecisionInTransaction,
   type CandidateDecisionContext
 } from "./codexCandidateDecisions.js";
 
@@ -45,6 +50,67 @@ function candidate(input: Partial<CandidateDecisionContext> = {}): CandidateDeci
 }
 
 describe("Codex candidate decisions", () => {
+  it("ignores model-supplied proposer identity", () => {
+    const parsed = CodexCandidateDecisionImportSchema.parse({
+      schemaVersion: "codex-candidate-decisions-v1",
+      reviewerName: "Untrusted model identity",
+      reviewerEmail: "untrusted@example.invalid",
+      decisions: [{
+        candidateId: candidate().id,
+        decision: "approved",
+        rationale: "The cited row matches.",
+        checkedCitations: true,
+        riskClass: "low"
+      }]
+    });
+
+    assert.equal("reviewerName" in parsed, false);
+    assert.equal("reviewerEmail" in parsed, false);
+  });
+
+  it("lists the durable immutable submission receipt with finalized proposals", async () => {
+    const submissionReceipt = {
+      snapshotId: "77777777-7777-4777-8777-777777777777",
+      centralProposalId: "88888888-8888-4888-8888-888888888888",
+      centralState: "SUBMITTED",
+      envelopeSha256: "a".repeat(64),
+      centralPayloadSha256: "a".repeat(64),
+      centralCreated: true,
+      submittedAt: "2026-09-07T10:00:00.000Z"
+    };
+    const statements: string[] = [];
+    const client = {
+      async query(statement: string, values: unknown[] = []) {
+        statements.push(statement);
+        if (statement.includes("SELECT COUNT(*)::int AS total")) {
+          assert.deepEqual(values, []);
+          return { rowCount: 1, rows: [{ total: 1 }] };
+        }
+        assert.deepEqual(values, [25, 0]);
+        return { rowCount: 1, rows: [{ id: "99999999-9999-4999-8999-999999999999", submissionReceipt }] };
+      }
+    };
+
+    const result = await listCodexCandidateDecisionProposals(client, { status: "all" });
+
+    assert.deepEqual((result.proposals as Record<string, unknown>[])[0]?.submissionReceipt, submissionReceipt);
+    assert.match(statements[1] ?? "", /LEFT JOIN catalog_proposal_snapshots snapshot/u);
+    assert.match(statements[1] ?? "", /LEFT JOIN catalog_proposal_submission_receipts receipt/u);
+    assert.match(statements[1] ?? "", /AS "submissionReceipt"/u);
+  });
+
+  it("requires an opaque Platform UUID for every human Final Stamp", () => {
+    assert.throws(() => CodexCandidateProposalFinalizeSchema.parse({
+      action: "approve",
+      reviewerName: "Mutable display name"
+    }));
+    assert.equal(CodexCandidateProposalFinalizeSchema.parse({
+      action: "approve",
+      reviewerName: "Platform reviewer",
+      topomareUserId: "88888888-8888-4888-8888-888888888888"
+    }).topomareUserId, "88888888-8888-4888-8888-888888888888");
+  });
+
   it("exports candidate review contexts with safety policy and decision schema", async () => {
     const client = {
       async query(_statement: string, values: unknown[] = []) {
@@ -230,7 +296,8 @@ describe("Codex candidate decisions", () => {
         if (statement.includes("FROM candidate_entities c") && statement.includes("FOR UPDATE OF c")) {
           return { rowCount: 1, rows: [{ ...candidate() }] };
         }
-        if (statement.includes("FROM reviewers")) {
+        if (statement.includes("INSERT INTO reviewers")) {
+          assert.equal(values[0], "88888888-8888-4888-8888-888888888888");
           return { rowCount: 1, rows: [{ id: reviewerId, displayName: "Human reviewer", email: null }] };
         }
         if (statement.includes("INSERT INTO review_decisions")) {
@@ -245,7 +312,7 @@ describe("Codex candidate decisions", () => {
         throw new Error(`Unexpected query: ${statement}`);
       }
     };
-    const result = await applyCodexCandidateDecisionInTransaction({
+    const result = await applyFinalStampCandidateDecisionInTransaction({
       client,
       decision: CodexCandidateDecisionSchema.parse({
         candidateId: candidate().id,
@@ -254,7 +321,8 @@ describe("Codex candidate decisions", () => {
         checkedCitations: true,
         riskClass: "low"
       }),
-      reviewerName: "Human reviewer"
+      reviewerName: "Human reviewer",
+      topomareUserId: "88888888-8888-4888-8888-888888888888"
     });
 
     assert.equal(result.status, "applied");
@@ -263,7 +331,51 @@ describe("Codex candidate decisions", () => {
     assert.equal(calls.some((call) => /INSERT INTO (areas|crags|sectors|walls|routes|pitches)/u.test(call.statement)), false);
   });
 
-  it("fails closed when the apply path sees a schema-invalid approved payload", async () => {
+  it("stages a valid Codex approval without recording a human Final Stamp", async () => {
+    const calls: Array<{ statement: string; values: unknown[] }> = [];
+    const proposalId = "77777777-7777-7777-7777-777777777777";
+    const client = {
+      async query(statement: string, values: unknown[] = []) {
+        calls.push({ statement, values });
+        if (statement.includes("FROM candidate_entities c") && statement.includes("FOR UPDATE OF c")) {
+          return { rowCount: 1, rows: [{ ...candidate() }] };
+        }
+        if (statement.includes("INSERT INTO codex_candidate_decision_proposals")) {
+          assert.equal(values[1], "proposed");
+          assert.equal(values[2], "approved");
+          assert.equal(values[3], "approved");
+          assert.equal(values[5], null);
+          assert.equal(values[12], CODEX_AUTONOMOUS_REVIEWER_NAME);
+          assert.equal(values[13], null);
+          return { rowCount: 1, rows: [{ id: proposalId }] };
+        }
+        if (statement.includes("UPDATE candidate_entities")) {
+          assert.deepEqual(values, [candidate().id, "codex_proposed"]);
+          return { rowCount: 1, rows: [] };
+        }
+        throw new Error(`Unexpected query: ${statement}`);
+      }
+    };
+
+    const result = await stageCodexCandidateDecisionInTransaction({
+      client,
+      decision: CodexCandidateDecisionSchema.parse({
+        candidateId: candidate().id,
+        decision: "approved",
+        rationale: "The source row matches.",
+        checkedCitations: true,
+        riskClass: "low"
+      })
+    });
+
+    assert.equal(result.status, "proposed");
+    assert.equal(result.proposalId, proposalId);
+    assert.equal(result.decisionId, undefined);
+    assert.equal(calls.some((call) => call.statement.includes("INSERT INTO review_decisions")), false);
+    assert.equal(calls.some((call) => call.statement.includes("FROM reviewers")), false);
+  });
+
+  it("stages a schema-invalid Codex approval as blocked without a human decision", async () => {
     const calls: Array<{ statement: string; values: unknown[] }> = [];
     const candidateId = candidate().id;
     const reviewerId = "55555555-5555-5555-5555-555555555555";
@@ -327,19 +439,18 @@ describe("Codex candidate decisions", () => {
       confidence: 0.9
     });
 
-    const result = await applyCodexCandidateDecisionInTransaction({
+    const result = await stageCodexCandidateDecisionInTransaction({
       client,
-      decision,
-      reviewerName: "Codex autonomous reviewer",
-      recordProposal: true
+      decision
     });
 
     assert.equal(result.status, "blocked");
     assert.equal(result.appliedDecision, "needs_more_context");
-    assert.equal(result.decisionId, decisionId);
+    assert.equal(result.decisionId, undefined);
     assert.equal(result.proposalId, proposalId);
     assert.equal("promotion" in result, false);
     assert.ok(result.blockReasons.some((reason) => reason.includes("schema validation")));
+    assert.equal(calls.some((call) => call.statement.includes("INSERT INTO review_decisions")), false);
     assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
   });
 
@@ -387,11 +498,11 @@ describe("Codex candidate decisions", () => {
           return { rowCount: 1, rows: [{ id: decisionId }] };
         }
         if (statement.includes("UPDATE candidate_entities")) {
-          assert.deepEqual(values, [candidateId, "needs_more_context"]);
+          assert.deepEqual(values, [candidateId, "codex_proposed"]);
           return { rowCount: 1, rows: [] };
         }
         if (statement.includes("INSERT INTO codex_candidate_decision_proposals")) {
-          assert.equal(values[1], "applied");
+          assert.equal(values[1], "proposed");
           assert.equal(values[2], "approved");
           assert.equal(values[3], "needs_more_context");
           assert.equal(values[5], null);
@@ -410,17 +521,16 @@ describe("Codex candidate decisions", () => {
       confidence: 0.9
     });
 
-    const result = await applyCodexCandidateDecisionInTransaction({
+    const result = await stageCodexCandidateDecisionInTransaction({
       client,
-      decision,
-      reviewerName: "Codex autonomous reviewer",
-      recordProposal: true
+      decision
     });
 
-    assert.equal(result.status, "applied");
+    assert.equal(result.status, "proposed");
     assert.equal(result.requestedDecision, "approved");
     assert.equal(result.appliedDecision, "needs_more_context");
     assert.deepEqual(result.blockReasons, []);
+    assert.equal(calls.some((call) => call.statement.includes("INSERT INTO review_decisions")), false);
     assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
   });
 
@@ -466,11 +576,11 @@ describe("Codex candidate decisions", () => {
           return { rowCount: 1, rows: [{ id: decisionId }] };
         }
         if (statement.includes("UPDATE candidate_entities")) {
-          assert.deepEqual(values, [candidateId, "needs_more_context"]);
+          assert.deepEqual(values, [candidateId, "codex_proposed"]);
           return { rowCount: 1, rows: [] };
         }
         if (statement.includes("INSERT INTO codex_candidate_decision_proposals")) {
-          assert.equal(values[1], "applied");
+          assert.equal(values[1], "proposed");
           assert.equal(values[2], "approved");
           assert.equal(values[3], "needs_more_context");
           assert.equal(String(values[11]), "{\"blockReasons\":[]}");
@@ -488,17 +598,16 @@ describe("Codex candidate decisions", () => {
       confidence: 0.9
     });
 
-    const result = await applyCodexCandidateDecisionInTransaction({
+    const result = await stageCodexCandidateDecisionInTransaction({
       client,
-      decision,
-      reviewerName: "Codex autonomous reviewer",
-      recordProposal: true
+      decision
     });
 
-    assert.equal(result.status, "applied");
+    assert.equal(result.status, "proposed");
     assert.equal(result.requestedDecision, "approved");
     assert.equal(result.appliedDecision, "needs_more_context");
     assert.deepEqual(result.blockReasons, []);
+    assert.equal(calls.some((call) => call.statement.includes("INSERT INTO review_decisions")), false);
     assert.equal(calls.some((call) => call.statement.includes("SAVEPOINT codex_candidate_promotion")), false);
   });
 });

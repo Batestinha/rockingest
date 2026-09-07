@@ -31,7 +31,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY apps/development-mobile/package.json apps/development-mobile/package.json
 # Runtime commands invoke node directly. Remove base-image package managers
 # after installation so their unused dependency trees cannot become attack
-# surface in the production API, migration, or model-proxy containers.
+# surface in the production API or migration containers.
 RUN npm ci --omit=dev --workspace @topomare/rockingest-core --workspace @topomare/rockingest-api \
   && rm -rf \
     /root/.npm \

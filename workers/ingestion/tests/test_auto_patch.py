@@ -1336,12 +1336,9 @@ printf '{"ok": true}\n' > "$1"
 
             args = codex_exec_args(
                 config,
-                AutoPatchRuntimeSettings(provider="codex_local", model="gpt-5.6-sol"),
                 root,
                 output,
                 denied_read_paths=(credentials,),
-                proxy_base_url="http://model-budget-proxy:4101/v1",
-                run_id="11111111-1111-1111-1111-111111111111",
             )
 
         self.assertEqual(args[:4], ["codex", "--ask-for-approval", "never", "exec"])
@@ -1411,13 +1408,25 @@ printf '{"ok": true}\n' > "$1"
             child = CodexChildProcessConfig(
                 uid=12002,
                 gid=12003,
-                environment={
-                    "PATH": "/usr/bin:/bin",
-                    "ROCKINGEST_MODEL_PROXY_TOKEN": "proxy-test-token-xxxxxxxx",
-                    "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
-                },
+                environment={"PATH": "/usr/bin:/bin"},
             )
             staged_codex_home: Path | None = None
+
+            def fake_stage(
+                _child: CodexChildProcessConfig,
+                runtime_root: Path,
+            ) -> dict[str, str]:
+                codex_home = runtime_root / "home" / ".codex"
+                codex_home.mkdir(parents=True)
+                (codex_home / "auth.json").write_text(
+                    '{"auth_mode":"chatgpt","tokens":{"account_id":"test"}}',
+                    encoding="utf-8",
+                )
+                return {
+                    **_child.environment,
+                    "HOME": str(codex_home.parent),
+                    "CODEX_HOME": str(codex_home),
+                }
 
             def fake_run(args: list[str], **kwargs: object) -> dict[str, object]:
                 nonlocal staged_codex_home
@@ -1450,11 +1459,18 @@ printf '{"ok": true}\n' > "$1"
                 assert isinstance(environment, dict)
                 staged_codex_home = Path(environment["CODEX_HOME"])
                 self.assertEqual(staged_codex_home.parent, Path(environment["HOME"]))
-                self.assertEqual(list(staged_codex_home.iterdir()), [])
-                self.assertEqual(environment["ROCKINGEST_MODEL_PROXY_TOKEN"], "proxy-test-token-xxxxxxxx")
+                self.assertEqual(
+                    [path.name for path in staged_codex_home.iterdir()],
+                    ["auth.json"],
+                )
+                self.assertNotIn("ROCKINGEST_MODEL_PROXY_TOKEN", environment)
+                self.assertNotIn("OPENAI_API_KEY", environment)
                 self.assertIn("--json", args)
                 self.assertIn("gpt-5.6-sol", args)
-                self.assertTrue(any('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"' in value for value in args))
+                self.assertTrue(any(
+                    str(staged_codex_home.resolve()) in value and '="deny"' in value
+                    for value in args
+                ))
                 self.assertFalse(kwargs["inherit_environment"])
                 self.assertEqual(kwargs["user"], child.uid)
                 self.assertEqual(kwargs["group"], child.gid)
@@ -1467,6 +1483,9 @@ printf '{"ok": true}\n' > "$1"
                 "climbing_ingest_worker.auto_patch.codex_child_process_config",
                 return_value=child,
             ), patch(
+                "climbing_ingest_worker.auto_patch.stage_codex_home",
+                side_effect=fake_stage,
+            ), patch(
                 "climbing_ingest_worker.auto_patch.prepare_codex_workspace",
             ), patch(
                 "climbing_ingest_worker.auto_patch.os.fchown",
@@ -1476,7 +1495,7 @@ printf '{"ok": true}\n' > "$1"
             ), patch(
                 "climbing_ingest_worker.auto_patch.require_child_uid_reaped",
             ), patch(
-                "climbing_ingest_worker.auto_patch.record_codex_usage_cross_check",
+                "climbing_ingest_worker.auto_patch.synchronize_refreshed_codex_auth",
             ), patch("climbing_ingest_worker.auto_patch.run_command", side_effect=fake_run):
                 diff = synthesize_patch(
                     config,

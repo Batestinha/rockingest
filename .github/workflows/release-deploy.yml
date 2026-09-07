@@ -6,10 +6,18 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deliver the signed bundle to the commissioning or production host
+        description: Deliver the signed bundle to the production host
         required: true
         type: boolean
         default: true
+      cutover_phase:
+        description: Signed migration phase (retirement requires an accepted additive baseline)
+        required: true
+        type: choice
+        options:
+          - subscription_additive
+          - api_control_retirement
+        default: subscription_additive
 
 permissions:
   actions: write
@@ -75,6 +83,8 @@ jobs:
           npm run lint
           npm run build
           npm test
+          ROCKINGEST_RUN_UPLOAD_LOAD_ACCEPTANCE=1 \
+            node --test apps/api/dist/documentUpload.load.test.js
           npm run audit:production
           npm run test:provider-contracts
 
@@ -91,10 +101,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build the seven-image Inventory V2 release
+      - name: Build the seven-image Inventory V3 release
         env:
           TOPOMARE_PLATFORM_CONTRACT_COMMIT: ${{ vars.TOPOMARE_PLATFORM_CONTRACT_COMMIT }}
           ROCKDB_CONTRACT_COMMIT: ${{ vars.ROCKDB_CONTRACT_COMMIT }}
+          ROCKINGEST_CUTOVER_PHASE: ${{ inputs.cutover_phase || 'subscription_additive' }}
         run: node scripts/build-production-release.mjs --output "$RUNNER_TEMP/rockingest-release"
 
       - name: Release BuildKit cache before vulnerability scanning
@@ -322,7 +333,7 @@ jobs:
 
       - name: Deliver through the forced-command SSH boundary
         id: deploy
-        if: (github.event_name == 'workflow_dispatch' && inputs.deploy) || (github.event_name == 'push' && vars.ROCKINGEST_COMMISSIONED == 'true')
+        if: (github.event_name == 'workflow_dispatch' && inputs.deploy) || (github.event_name == 'push' && vars.ROCKINGEST_PRODUCTION_ENABLED == 'true')
         env:
           DEPLOY_HOST: ${{ vars.ROCKINGEST_DEPLOY_HOST }}
           DEPLOY_USER: ${{ vars.ROCKINGEST_DEPLOY_USER }}
@@ -359,11 +370,6 @@ jobs:
             <"$RUNNER_TEMP/rockingest-deployment-envelope.tar.gz"
           status=$?
           set -e
-          if [[ $status == 78 ]]; then
-            echo 'deployed=false' >>"$GITHUB_OUTPUT"
-            echo 'Rockingest is awaiting owner credential, backup, and restore commissioning.'
-            exit 0
-          fi
           [[ $status == 0 ]] || exit "$status"
           echo 'deployed=true' >>"$GITHUB_OUTPUT"
 
@@ -385,5 +391,5 @@ jobs:
             gh variable set ROCKINGEST_ACTIVE_IMAGE_DIGESTS \
               --repo "$GITHUB_REPOSITORY" --body "$active"
           fi
-          gh variable set ROCKINGEST_COMMISSIONED \
+          gh variable set ROCKINGEST_PRODUCTION_ENABLED \
             --repo "$GITHUB_REPOSITORY" --body true

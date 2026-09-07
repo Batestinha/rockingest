@@ -8,30 +8,32 @@ Codex should not replace deterministic extraction or reviewer approval. It adds 
 
 ## Production control-plane status
 
-The assistance flow below is implemented through the release-owned metered
-control plane. No ingestion/API/controller process calls OpenAI directly or
-mounts an upstream key. Codex CLI 0.152.1 children use an empty temporary home,
-the internal `model-budget-proxy`, and fixed assignments:
-`gpt-5.6-luna`/8,000 output tokens for recurring runtime and candidate review,
-and `gpt-5.6-sol`/16,000 for parser-patch synthesis.
+The assistance flow is implemented by three release-owned, sequential Codex
+controllers. Codex CLI `0.153.4` uses fixed assignments:
+`gpt-5.6-luna` for runtime review, `gpt-5.6-luna` for candidate review, and
+`gpt-5.6-sol` for parser-patch synthesis. Context, output, runtime, processes,
+memory, and CPU are bounded in code and the signed image.
 
-The proxy alone holds the X25519 private key and restricted model egress. It
-uses an effective-dated release-hashed price catalog and locked conservative
-reservations to enforce the shared €20/day and €200/month Europe/Lisbon limits.
-Missing terminal usage consumes the reservation, and the Codex JSON event
-stream supplies an independent usage cross-check. Missing credential, stale
-pricing, exhausted budget, or accounting mismatch blocks model work; there is
-no fallback. All imported output remains candidate evidence and still requires
-human Final Stamp before a sealed RockDB V1 proposal.
+The root controller validates one root-owned ChatGPT subscription cache, stages
+a private copy into an empty tmpfs home, runs an unprivileged child, and may
+synchronize a refresh only for the same account. Children receive neither an
+OpenAI API key nor the canonical host cache. Restricted egress allows the
+reviewed ChatGPT authentication/product endpoints while denying direct
+`api.openai.com`, telemetry, updates, and arbitrary Internet access. Auth and
+rate-limit failures back off and degrade Codex work only; deterministic
+extraction and human review stay available. There is no provider proxy, key
+rotation API, price catalog, spending budget, token ledger, usage meter, or
+fallback model.
 
-Production activation also remains externally blocked until Platform deploys
-the browser-boundary V2 configuration grant described in
-[`architecture.md`](architecture.md).
+All imported output remains candidate evidence and still requires a human
+Final Stamp before a sealed RockDB V1 proposal. Production activation requires
+the matching Platform browser-boundary V3 session and four authorization
+projections described in [`architecture.md`](architecture.md).
 
 ## Current Baseline
 
 - The worker claims queued ingestion runs, parses documents into page artifacts, and writes heuristic candidates.
-- The API retains the structured extraction endpoint shape for compatibility, but direct provider extraction is retired in favor of Codex-local review and candidate automation.
+- The synchronous structured-extraction endpoint and its usage/cost contracts are retired; extraction now flows through deterministic parsing and bounded Codex review queues.
 - Stored page extraction and candidate repair should be expressed through Codex review/candidate contexts rather than direct provider calls.
 - The ingestion worker does not make direct model calls.
 - Codex runtime review, Codex candidate automation, and auto-patch run as required local services.

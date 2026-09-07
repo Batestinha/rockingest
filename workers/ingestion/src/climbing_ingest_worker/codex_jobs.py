@@ -1,0 +1,383 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal, Mapping
+
+CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair", "parser_patch"]
+
+
+@dataclass(frozen=True)
+class CodexJob:
+    id: str
+    workload: CodexWorkload
+    resource_type: str
+    resource_id: str
+    attempt_count: int
+    input_payload: dict[str, Any]
+
+
+def sanitized_error_code(error: BaseException) -> str:
+    message = str(error).casefold()
+    if any(marker in message for marker in (
+        "not logged in", "login required", "authentication", "unauthorized", "forbidden",
+        "invalid_grant", "account challenge", "account changed", "auth cache",
+        "refresh_token", "access_token", "id_token",
+    )):
+        return "codex_auth_unavailable"
+    if any(marker in message for marker in (
+        "429", "rate limit", "rate_limit", "too many requests", "usage limit", "temporarily limited",
+    )):
+        return "subscription_rate_limited"
+    if "timed out" in message or "timeout" in message:
+        return "codex_timeout"
+    if "host pressure" in message or "safe mode" in message:
+        return "host_pressure"
+    if "output" in message and ("large" in message or "limit" in message):
+        return "codex_output_limit"
+    return "codex_run_failed"
+
+
+def retry_delay_seconds(error: BaseException, attempt_count: int) -> int:
+    message = str(error)
+    explicit = re.search(r"retry(?:-|\s+)after[:=\s]+([0-9]{1,6})", message, re.IGNORECASE)
+    if explicit:
+        return min(86_400, max(5, int(explicit.group(1))))
+    return min(3_600, max(15, 15 * (2 ** min(max(attempt_count - 1, 0), 8))))
+
+
+def _insert_event(
+    conn: Any,
+    *,
+    event_type: str,
+    status: str,
+    workload: str | None = None,
+    job_id: str | None = None,
+    run_id: str | None = None,
+    error_code: str | None = None,
+    next_retry_at: datetime | None = None,
+    details: Mapping[str, Any] | None = None,
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    conn.execute(
+        """
+        INSERT INTO codex_runtime_events (
+          workload, job_id, run_id, event_type, status, error_code,
+          next_retry_at, details_json
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        [
+            workload,
+            job_id,
+            run_id,
+            event_type,
+            status,
+            error_code,
+            next_retry_at,
+            Jsonb(dict(details or {})),
+        ],
+    )
+
+
+def record_readiness(database_url: str, *, ready: bool, error_code: str | None = None) -> None:
+    import psycopg
+
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            desired_type = "readiness" if ready else "auth_failure"
+            desired_status = "ready" if ready else "degraded"
+            latest = conn.execute(
+                """
+                SELECT event_type, status, error_code
+                FROM codex_runtime_events
+                WHERE workload IS NULL
+                  AND event_type IN ('readiness', 'auth_failure')
+                ORDER BY occurred_at DESC, id DESC
+                LIMIT 1
+                """
+            ).fetchone()
+            desired_error = None if ready else (error_code or "codex_auth_unavailable")
+            if latest is not None and tuple(latest) == (desired_type, desired_status, desired_error):
+                return
+            _insert_event(
+                conn,
+                event_type=desired_type,
+                status=desired_status,
+                error_code=desired_error,
+            )
+
+
+def record_host_pressure_pause(database_url: str, workload: CodexWorkload) -> None:
+    import psycopg
+
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            _insert_event(
+                conn,
+                workload=workload,
+                event_type="host_pressure_pause",
+                status="paused",
+                error_code="host_pressure",
+            )
+
+
+def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'queued', next_retry_at = NULL, updated_at = now()
+                WHERE workload = %s
+                  AND state = 'rate_limited'
+                  AND next_retry_at <= now()
+                """,
+                [workload],
+            )
+            row = conn.execute(
+                """
+                SELECT id::text
+                FROM codex_jobs
+                WHERE workload = %s
+                  AND state = 'queued'
+                  AND available_at <= now()
+                ORDER BY available_at ASC, created_at ASC, id ASC
+                LIMIT 1
+                """,
+                [workload],
+            ).fetchone()
+            return str(row["id"]) if row else None
+
+
+def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                SELECT id, workload, resource_type, resource_id, attempt_count, input_json
+                FROM codex_jobs
+                WHERE workload = %s
+                  AND state = 'queued'
+                  AND available_at <= now()
+                ORDER BY available_at ASC, created_at ASC, id ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1
+                """,
+                [workload],
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'running',
+                    attempt_count = attempt_count + 1,
+                    started_at = now(),
+                    finished_at = NULL,
+                    next_retry_at = NULL,
+                    last_error_code = NULL,
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [row["id"]],
+            )
+            _insert_event(
+                conn,
+                workload=str(row["workload"]),
+                job_id=str(row["id"]),
+                run_id=str(row["resource_id"]),
+                event_type="start",
+                status="running",
+                details={"resourceType": str(row["resource_type"])},
+            )
+            payload = row["input_json"] if isinstance(row["input_json"], dict) else {}
+            return CodexJob(
+                id=str(row["id"]),
+                workload=str(row["workload"]),  # type: ignore[arg-type]
+                resource_type=str(row["resource_type"]),
+                resource_id=str(row["resource_id"]),
+                attempt_count=int(row["attempt_count"]) + 1,
+                input_payload=payload,
+            )
+
+
+def succeed_job(database_url: str, job: CodexJob, *, details: Mapping[str, Any] | None = None) -> None:
+    import psycopg
+
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            updated = conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'succeeded', finished_at = now(), updated_at = now()
+                WHERE id = %s AND state = 'running'
+                """,
+                [job.id],
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("Codex job lost its running-state claim.")
+            _insert_event(
+                conn,
+                workload=job.workload,
+                job_id=job.id,
+                run_id=job.resource_id,
+                event_type="success",
+                status="succeeded",
+                details=details,
+            )
+
+
+def fail_job(database_url: str, job: CodexJob, error: BaseException) -> str:
+    import psycopg
+
+    code = sanitized_error_code(error)
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'failed', finished_at = now(), last_error_code = %s, updated_at = now()
+                WHERE id = %s AND state = 'running'
+                """,
+                [code, job.id],
+            )
+            _insert_event(
+                conn,
+                workload=job.workload,
+                job_id=job.id,
+                run_id=job.resource_id,
+                event_type="auth_failure" if code == "codex_auth_unavailable" else "failure",
+                status="failed" if code != "codex_auth_unavailable" else "degraded",
+                error_code=code,
+            )
+    return code
+
+
+def rate_limit_job(database_url: str, job: CodexJob, error: BaseException) -> datetime:
+    import psycopg
+
+    delay = retry_delay_seconds(error, job.attempt_count)
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'rate_limited',
+                    available_at = %s,
+                    next_retry_at = %s,
+                    started_at = NULL,
+                    finished_at = NULL,
+                    last_error_code = 'subscription_rate_limited',
+                    updated_at = now()
+                WHERE id = %s AND state = 'running'
+                """,
+                [retry_at, retry_at, job.id],
+            )
+            _insert_event(
+                conn,
+                workload=job.workload,
+                job_id=job.id,
+                run_id=job.resource_id,
+                event_type="rate_limited",
+                status="waiting",
+                error_code="subscription_rate_limited",
+                next_retry_at=retry_at,
+            )
+            _insert_event(
+                conn,
+                workload=job.workload,
+                job_id=job.id,
+                run_id=job.resource_id,
+                event_type="next_retry",
+                status="waiting",
+                next_retry_at=retry_at,
+            )
+    return retry_at
+
+
+def defer_job_for_auth(database_url: str, job: CodexJob, error: BaseException) -> datetime:
+    """Keep claimed model work durable until the same subscription is ready."""
+
+    import psycopg
+
+    delay = retry_delay_seconds(error, job.attempt_count)
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            updated = conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'queued',
+                    available_at = %s,
+                    started_at = NULL,
+                    finished_at = NULL,
+                    next_retry_at = NULL,
+                    last_error_code = 'codex_auth_unavailable',
+                    updated_at = now()
+                WHERE id = %s AND state = 'running'
+                """,
+                [retry_at, job.id],
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("Codex job lost its running-state claim.")
+            _insert_event(
+                conn,
+                workload=job.workload,
+                job_id=job.id,
+                run_id=job.resource_id,
+                event_type="auth_failure",
+                status="degraded",
+                error_code="codex_auth_unavailable",
+            )
+            _insert_event(
+                conn,
+                workload=job.workload,
+                job_id=job.id,
+                run_id=job.resource_id,
+                event_type="next_retry",
+                status="waiting",
+                next_retry_at=retry_at,
+            )
+    return retry_at
+
+
+def requeue_interrupted_jobs(database_url: str, workload: CodexWorkload) -> int:
+    import psycopg
+
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            rows = conn.execute(
+                """
+                UPDATE codex_jobs
+                SET state = 'queued',
+                    available_at = now(),
+                    started_at = NULL,
+                    finished_at = NULL,
+                    next_retry_at = NULL,
+                    last_error_code = 'controller_restarted',
+                    updated_at = now()
+                WHERE workload = %s AND state = 'running'
+                RETURNING id, resource_id
+                """,
+                [workload],
+            ).fetchall()
+            for row in rows:
+                _insert_event(
+                    conn,
+                    workload=workload,
+                    job_id=str(row[0]),
+                    run_id=str(row[1]),
+                    event_type="failure",
+                    status="failed",
+                    error_code="controller_restarted",
+                )
+            return len(rows)

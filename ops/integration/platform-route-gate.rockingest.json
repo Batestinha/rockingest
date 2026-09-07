@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 3,
   "applicationKey": "climbing-ingest",
   "owner": "platform",
   "canonicalOrigin": "https://rockingest.topomare.de",
@@ -8,34 +8,27 @@
     "/opt/topomare/rockingest/current resolves to a successful signed release",
     "/run/topomare/rockingest-ingress-disabled is absent"
   ],
-  "commissioningGate": {
-    "marker": "/opt/topomare/rockingest/commissioning-pending",
-    "enableConditions": [
-      "/opt/topomare/rockingest/commissioning resolves to the release named by commissioning-pending",
-      "/etc/topomare/rockingest/commissioning.env resolves to that release environment",
-      "/run/topomare/rockingest-ingress-disabled is present and continues to deny the general route"
-    ],
-    "canonicalOriginOnly": true,
-    "audience": "the single Platform owner holding climbing_ingest.configure",
-    "allowedPaths": [
-      "/",
-      "/assets/*",
+  "browserBoundary": {
+    "version": 3,
+    "applicationPaths": ["/", "/assets/*", "/api/workspace/v1/*"],
+    "platformPaths": [
       "/api/v1/auth/login",
       "/api/v1/auth/callback",
       "/api/v1/auth/session",
       "/api/v1/auth/logout",
-      "/api/v1/integrations/climbing-ingest/configuration-authorization",
-      "/api/admin/model-credentials/openai",
-      "/api/admin/model-credentials/openai/revoke",
-      "/api/admin/model-budget"
+      "/api/v1/integrations/climbing-ingest/review-authorization",
+      "/api/v1/integrations/climbing-ingest/operation-authorization",
+      "/api/v1/integrations/climbing-ingest/submission-authorization",
+      "/api/v1/integrations/climbing-ingest/configuration-authorization"
     ],
-    "generalReviewAndCatalogRoutes": "denied"
+    "browserAuthorizationHeader": "deny",
+    "rawInternalRoutes": "404",
+    "modelAdministrationRoutes": "404"
   },
   "deniedHostnames": [
     "climbing-ingest.topomare.de",
     "climbing-guide-ingest.topomare.de",
     "rockingest.tailnet"
   ],
-  "redirectDeniedHostnames": false,
-  "commissioningAccess": "Platform exposes only the canonical-origin paths above to its configured owner; the general application route remains disabled until commissioning-pending is absent"
+  "redirectDeniedHostnames": false
 }

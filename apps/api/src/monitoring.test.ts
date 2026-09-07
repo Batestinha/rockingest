@@ -5,6 +5,9 @@ import { monitoringInternals } from "./monitoring.js";
 test("monitoring values contain no request or credential detail", () => {
   assert.equal(monitoringInternals.ageSeconds("2026-09-03T00:00:00Z", Date.parse("2026-09-03T00:01:00Z")), 60);
   assert.equal(monitoringInternals.ageSeconds(null), -1);
+  assert.equal(monitoringInternals.waitSeconds(
+    "2026-09-03T00:02:00Z", Date.parse("2026-09-03T00:01:00Z")
+  ), 60);
   assert.equal(monitoringInternals.isFresh(
     "2026-09-03T00:00:00Z", 60, Date.parse("2026-09-03T00:01:00Z")
   ), true);
@@ -28,4 +31,8 @@ test("monitoring values contain no request or credential detail", () => {
     /AS "unrecoveredCount"/u);
   assert.doesNotMatch(monitoringInternals.backupFailuresLast24HoursSql,
     /\b(?:DELETE|UPDATE)\b/u);
+  assert.match(monitoringInternals.codexRuntimeSql, /FROM codex_runtime_events/u);
+  assert.match(monitoringInternals.codexRuntimeSql, /FROM codex_jobs/u);
+  assert.doesNotMatch(monitoringInternals.codexRuntimeSql,
+    /(?:token|cost|price|budget|credential|email)/iu);
 });

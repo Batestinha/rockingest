@@ -50,35 +50,14 @@ test("uses the same bounded provider timeout accepted by release validation", ()
   }
 });
 
-test("requires the complete credential and internal-mutation boundary in production", () => {
+test("requires the internal-mutation boundary in production", () => {
   const production = {
     ...valid,
     NODE_ENV: "production",
-    MODEL_CREDENTIAL_PUBLIC_KEY_FILE: "/run/secrets/model-public-key",
-    MODEL_PROXY_CONTROL_TOKEN_FILE: "/run/secrets/model-control-token",
     INTERNAL_MUTATION_TOKEN_FILE: "/run/secrets/internal-mutation-token"
   };
   assert.equal(parseApiConfig(production).NODE_ENV, "production");
-
-  for (const key of [
-    "MODEL_CREDENTIAL_PUBLIC_KEY_FILE",
-    "MODEL_PROXY_CONTROL_TOKEN_FILE",
-    "INTERNAL_MUTATION_TOKEN_FILE"
-  ] as const) {
-    const missing = { ...production };
-    delete missing[key];
-    assert.throws(() => parseApiConfig(missing), new RegExp(key));
-  }
-});
-
-test("permits credential administration to be absent in development but never half-configured", () => {
-  assert.equal(parseApiConfig(valid).MODEL_CREDENTIAL_PUBLIC_KEY_FILE, undefined);
-  assert.throws(() => parseApiConfig({
-    ...valid,
-    MODEL_CREDENTIAL_PUBLIC_KEY_FILE: "/run/secrets/model-public-key"
-  }), /requires both the public key and proxy control token files/);
-  assert.throws(() => parseApiConfig({
-    ...valid,
-    MODEL_PROXY_CONTROL_TOKEN_FILE: "/run/secrets/model-control-token"
-  }), /requires both the public key and proxy control token files/);
+  const missing: Record<string, string> = { ...production };
+  delete missing.INTERNAL_MUTATION_TOKEN_FILE;
+  assert.throws(() => parseApiConfig(missing), /INTERNAL_MUTATION_TOKEN_FILE/u);
 });

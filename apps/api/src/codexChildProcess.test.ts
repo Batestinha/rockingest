@@ -1,23 +1,45 @@
 import assert from "node:assert/strict";
 import { unlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
   CODEX_REVIEW_PERMISSION_PROFILE,
+  MAX_CODEX_AUTH_BYTES,
   childUidProcessIds,
   codexChildProcessOptions,
-  codexModelProviderOverride,
   codexReviewExecCommand,
   codexReviewPermissionProfileOverride,
   copyStorageFileIntoWorkspace,
   prepareCodexWorkspace,
   reapChildUidProcesses,
   runWithCodexChildBoundary,
-  stageCodexHome
+  stageCodexHome,
+  synchronizeRefreshedCodexAuth,
+  validateCodexAuthFile
 } from "./codexChildProcess.js";
+
+function subscriptionAuth(accountId: string, refreshToken = "refresh-one"): string {
+  return JSON.stringify({
+    auth_mode: "chatgpt",
+    OPENAI_API_KEY: null,
+    tokens: {
+      account_id: accountId,
+      access_token: "access",
+      refresh_token: refreshToken,
+      id_token: "identity"
+    }
+  });
+}
+
+async function writeSubscriptionAuth(root: string, accountId = "account-stable"): Promise<string> {
+  const authPath = path.join(root, "auth.json");
+  await writeFile(authPath, subscriptionAuth(accountId), { mode: 0o400 });
+  await chmod(authPath, 0o400);
+  return authPath;
+}
 
 test("Codex child gets only runtime essentials under a distinct UID/GID", () => {
   const child = codexChildProcessOptions({
@@ -27,7 +49,6 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     TMPDIR: "/tmp/codex-child",
     SSL_CERT_DIR: "/etc/ssl/certs",
     LANG: "C.UTF-8",
-    HTTPS_PROXY: "http://model-proxy.invalid:8080",
     CODEX_CHILD_UID: "12002",
     CODEX_CHILD_GID: "12003",
     DATABASE_URL: "postgres://controller-secret",
@@ -35,9 +56,9 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     POSTGRES_PASSWORD: "database-controller-secret",
     PLATFORM_API_ORIGIN: "https://platform-controller.invalid",
     ROCKDB_API_ORIGIN: "https://rockdb-controller.invalid",
-    CONTROLLER_SECRET: "must-not-leak"
-    ,ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value"
-    ,ROCKINGEST_MODEL_PROXY_BASE_URL: "http://model-budget-proxy:4101/v1"
+    CONTROLLER_SECRET: "must-not-leak",
+    OPENAI_API_KEY: "must-not-leak",
+    ROCKINGEST_MODEL_PROXY_TOKEN: "must-not-leak"
   }, { uid: 0, gid: 0 });
 
   assert.equal(child.uid, 12002);
@@ -57,10 +78,7 @@ test("Codex child gets only runtime essentials under a distinct UID/GID", () => 
     HOME: "/home/codex-child",
     TMPDIR: "/tmp/codex-child",
     SSL_CERT_DIR: "/etc/ssl/certs",
-    LANG: "C.UTF-8",
-    HTTPS_PROXY: "http://model-proxy.invalid:8080",
-    ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value",
-    ROCKINGEST_MODEL_PROXY_BASE_URL: "http://model-budget-proxy:4101/v1"
+    LANG: "C.UTF-8"
   });
   assert.equal(CODEX_REVIEW_PERMISSION_PROFILE, "rockingest-read-only-review");
 });
@@ -87,10 +105,7 @@ test("review argv uses an exact strict read-only profile with recursive auth den
     cwd: "/evidence",
     outputPath: "/handoff/output.txt",
     codexHome,
-    model: "gpt-5.6-luna",
-    proxyBaseUrl: "http://model-budget-proxy:4101/v1",
-    workload: "candidate_review",
-    runId: "00000000-0000-4000-8000-000000000001"
+    model: "gpt-5.6-luna"
   });
 
   assert.equal(invocation.executable, "codex-wrapper");
@@ -99,10 +114,9 @@ test("review argv uses an exact strict read-only profile with recursive auth den
   assert.equal(invocation.args.includes("--ignore-user-config"), true);
   assert.equal(invocation.args.includes("--strict-config"), true);
   assert.equal(invocation.args.includes("--json"), true);
-  assert.equal(invocation.args.includes('model_provider="rockingest"'), true);
-  assert.equal(invocation.args.some((value) => value.includes('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"')), true);
-  assert.equal(invocation.args.some((value) => value.includes('"x-rockingest-workload"="candidate_review"')), true);
-  assert.equal(invocation.args.some((value) => value.includes('exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"]')), true);
+  assert.equal(invocation.args.includes('forced_login_method="chatgpt"'), true);
+  assert.equal(invocation.args.some((value) => value.includes("model_provider")), false);
+  assert.equal(invocation.args.some((value) => value.includes("API_KEY")), false);
   assert.equal(invocation.args.includes(`default_permissions=\"${CODEX_REVIEW_PERMISSION_PROFILE}\"`), true);
   const profile = invocation.args.find((value) => value.startsWith(`permissions.${CODEX_REVIEW_PERMISSION_PROFILE}=`));
   assert.ok(profile);
@@ -113,73 +127,123 @@ test("review argv uses an exact strict read-only profile with recursive auth den
   assert.deepEqual(invocation.args.slice(-3), ["-m", "gpt-5.6-luna", "-"]);
 });
 
-test("Codex gets an empty ephemeral home and only the scoped proxy credential", async () => {
+test("Codex gets one validated ChatGPT cache in its disposable home", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "codex-auth-stage-test-"));
-  const sourceHome = path.join(root, "controller-codex-home");
   const runtimeRoot = path.join(root, "runtime");
   try {
+    const authPath = await writeSubscriptionAuth(root);
+    const controllerUid = process.geteuid?.() ?? process.getuid?.() ?? 1000;
+    const controllerGid = process.getegid?.() ?? process.getgid?.() ?? 1000;
     const child = {
-      uid: (process.geteuid?.() ?? process.getuid?.() ?? 1000) + 10000,
-      gid: (process.getegid?.() ?? process.getgid?.() ?? 1000) + 10000,
-      env: {
-        PATH: "/usr/bin:/bin",
-        HOME: "/root",
-        ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value",
-        ROCKINGEST_MODEL_PROXY_BASE_URL: "http://model-budget-proxy:4101/v1"
-      }
+      uid: controllerUid,
+      gid: controllerGid,
+      env: { PATH: "/usr/bin:/bin", HOME: "/root" }
     };
 
-    const environment = await stageCodexHome(child, runtimeRoot);
+    const environment = await stageCodexHome(child, runtimeRoot, {
+      canonicalAuthPath: authPath,
+      expectedAuthUid: controllerUid,
+      expectedAuthGid: controllerGid
+    });
     const stagedHome = environment.CODEX_HOME;
     assert.ok(stagedHome);
-    assert.notEqual(stagedHome, sourceHome);
     assert.equal(path.dirname(stagedHome), environment.HOME);
-    assert.deepEqual(await (await import("node:fs/promises")).readdir(stagedHome), []);
-    assert.equal(environment.ROCKINGEST_MODEL_PROXY_TOKEN, "scoped-proxy-token-value");
+    assert.deepEqual(await (await import("node:fs/promises")).readdir(stagedHome), ["auth.json"]);
     assert.equal(environment.OPENAI_API_KEY, undefined);
-    await assert.rejects(readFile(path.join(stagedHome, "auth.json"), "utf-8"), /ENOENT/u);
     await assert.rejects(readFile(path.join(stagedHome, "config.toml"), "utf-8"), /ENOENT/u);
+    assert.deepEqual(JSON.parse(await readFile(path.join(stagedHome, "auth.json"), "utf8")), JSON.parse(subscriptionAuth("account-stable")));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("Codex staging rejects a missing or malformed scoped proxy boundary", async () => {
+test("auth validation rejects symlinks, wrong ownership or mode, links, oversized and malformed caches", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "codex-auth-owner-test-"));
-  const sourceHome = path.join(root, "controller-codex-home");
   try {
+    const uid = process.geteuid?.() ?? process.getuid?.() ?? 1000;
+    const gid = process.getegid?.() ?? process.getgid?.() ?? 1000;
+    const authPath = await writeSubscriptionAuth(root);
+    assert.equal((await validateCodexAuthFile(authPath, { expectedUid: uid, expectedGid: gid })).accountId, "account-stable");
+    const symlinked = path.join(root, "symlinked-auth.json");
+    await symlink(authPath, symlinked);
     await assert.rejects(
-      stageCodexHome({
-        uid: process.geteuid?.() ?? process.getuid?.() ?? 0,
-        gid: process.getegid?.() ?? process.getgid?.() ?? 0,
-        env: {}
-      }, path.join(root, "runtime")),
-      /model-proxy token is required/u
+      validateCodexAuthFile(symlinked, { expectedUid: uid, expectedGid: gid }),
+      /canonical|symlink/iu
     );
-    await assert.rejects(stageCodexHome({
-      uid: 12002,
-      gid: 12003,
-      env: {
-        ROCKINGEST_MODEL_PROXY_TOKEN: "scoped-proxy-token-value",
-        ROCKINGEST_MODEL_PROXY_BASE_URL: "file:///controller-secret"
-      }
-    }, path.join(root, "runtime-two")), /base URL is invalid/u);
+    await assert.rejects(
+      validateCodexAuthFile(authPath, { expectedUid: uid + 1, expectedGid: gid }),
+      /unexpected owner/u
+    );
+    await chmod(authPath, 0o600);
+    await assert.rejects(validateCodexAuthFile(authPath, { expectedUid: uid, expectedGid: gid }), /exact private mode/u);
+    await chmod(authPath, 0o400);
+    const linked = path.join(root, "linked-auth.json");
+    await link(authPath, linked);
+    await assert.rejects(validateCodexAuthFile(authPath, { expectedUid: uid, expectedGid: gid }), /one link/u);
+    await rm(linked);
+
+    for (const [value, expected] of [
+      ["not-json", /malformed/u],
+      [JSON.stringify({ auth_mode: "apikey", tokens: { account_id: "account-stable" } }), /ChatGPT/u],
+      [JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: "sk-forbidden", tokens: { account_id: "account-stable" } }), /API-key/u],
+      [JSON.stringify({ auth_mode: "chatgpt", tokens: {} }), /stable account/u]
+    ] as const) {
+      await chmod(authPath, 0o600);
+      await writeFile(authPath, value);
+      await chmod(authPath, 0o400);
+      await assert.rejects(validateCodexAuthFile(authPath, { expectedUid: uid, expectedGid: gid }), expected);
+    }
+    await chmod(authPath, 0o600);
+    await writeFile(authPath, subscriptionAuth("account-stable"));
+    await truncate(authPath, MAX_CODEX_AUTH_BYTES + 1);
+    await chmod(authPath, 0o400);
+    await assert.rejects(
+      validateCodexAuthFile(authPath, { expectedUid: uid, expectedGid: gid }),
+      /invalid size/u
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("Codex provider override rejects header injection and credentials in URLs", () => {
-  assert.throws(() => codexModelProviderOverride({
-    proxyBaseUrl: "http://user:secret@proxy.invalid/v1",
-    workload: "candidate_review",
-    runId: "run-1"
-  }), /base URL is invalid/u);
-  assert.throws(() => codexModelProviderOverride({
-    proxyBaseUrl: "http://proxy.invalid/v1",
-    workload: "candidate_review",
-    runId: "run-1\nheader"
-  }), /run identifier is invalid/u);
+test("refresh synchronization is atomic, account-bound, and race-safe", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "codex-auth-refresh-test-"));
+  const uid = process.geteuid?.() ?? process.getuid?.() ?? 1000;
+  const gid = process.getegid?.() ?? process.getgid?.() ?? 1000;
+  const child = { uid, gid, env: { PATH: "/usr/bin:/bin" } };
+  try {
+    const authPath = await writeSubscriptionAuth(root);
+    const first = await stageCodexHome(child, path.join(root, "runtime-one"), {
+      canonicalAuthPath: authPath, expectedAuthUid: uid, expectedAuthGid: gid
+    });
+    const staged = path.join(first.CODEX_HOME ?? "", "auth.json");
+    await writeFile(staged, subscriptionAuth("account-stable", "refresh-two"));
+    assert.equal(await synchronizeRefreshedCodexAuth(first, child), true);
+    assert.match(await readFile(authPath, "utf8"), /refresh-two/u);
+    assert.equal((await lstat(authPath)).mode & 0o777, 0o400);
+
+    const second = await stageCodexHome(child, path.join(root, "runtime-two"), {
+      canonicalAuthPath: authPath, expectedAuthUid: uid, expectedAuthGid: gid
+    });
+    await chmod(authPath, 0o600);
+    await writeFile(authPath, subscriptionAuth("account-stable", "concurrent-refresh"));
+    await chmod(authPath, 0o400);
+    await assert.rejects(synchronizeRefreshedCodexAuth(second, child), /changed during/u);
+
+    const third = await stageCodexHome(child, path.join(root, "runtime-three"), {
+      canonicalAuthPath: authPath, expectedAuthUid: uid, expectedAuthGid: gid
+    });
+    await writeFile(path.join(third.CODEX_HOME ?? "", "auth.json"), subscriptionAuth("different-account"));
+    await assert.rejects(synchronizeRefreshedCodexAuth(third, child), /account identity/u);
+
+    const fourth = await stageCodexHome(child, path.join(root, "runtime-four"), {
+      canonicalAuthPath: authPath, expectedAuthUid: uid, expectedAuthGid: gid
+    });
+    await writeFile(path.join(fourth.CODEX_HOME ?? "", "unexpected.json"), "{}");
+    await assert.rejects(synchronizeRefreshedCodexAuth(fourth, child), /unexpected entry/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("storage evidence copy is canonical, contained, and rejects every symlink path", async () => {

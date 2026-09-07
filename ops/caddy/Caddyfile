@@ -12,7 +12,7 @@ handle @browserAuthorization {
 
 @centralGet {
 	method GET
-	path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/integrations/climbing-ingest/configuration-authorization /api/v1/catalog/search /api/v1/catalog/tree
+	path /api/v1/auth/login /api/v1/auth/callback /api/v1/auth/session /api/v1/integrations/climbing-ingest/review-authorization /api/v1/integrations/climbing-ingest/operation-authorization /api/v1/integrations/climbing-ingest/submission-authorization /api/v1/integrations/climbing-ingest/configuration-authorization
 }
 handle @centralGet {
 	reverse_proxy api:4100 {
@@ -22,7 +22,7 @@ handle @centralGet {
 
 @centralPost {
 	method POST
-	path /api/v1/auth/logout /api/v1/catalog/proposals
+	path /api/v1/auth/logout
 }
 handle @centralPost {
 	reverse_proxy api:4100 {
@@ -30,51 +30,11 @@ handle @centralPost {
 	}
 }
 
-@reviewList {
-	method GET
-	path /api/review/catalog-proposals
+@workspace {
+	method GET POST PUT PATCH
+	path /api/workspace/v1/*
 }
-
-@reviewImage {
-	method GET
-	path_regexp reviewImage ^/api/review/source-pages/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/image$
-}
-handle @reviewImage {
-	reverse_proxy api:4100 {
-		header_up -Authorization
-	}
-}
-handle @reviewList {
-	reverse_proxy api:4100 {
-		header_up -Authorization
-	}
-}
-
-@reviewMutation {
-	method POST
-	path_regexp reviewMutation ^/api/review/catalog-proposals/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/(?:finalize|submit)$
-}
-handle @reviewMutation {
-	reverse_proxy api:4100 {
-		header_up -Authorization
-	}
-}
-
-@adminGet {
-	method GET
-	path /api/admin/model-credentials/openai /api/admin/model-budget
-}
-handle @adminGet {
-	reverse_proxy api:4100 {
-		header_up -Authorization
-	}
-}
-
-@adminMutation {
-	method PUT POST
-	path /api/admin/model-credentials/openai /api/admin/model-credentials/openai/revoke
-}
-handle @adminMutation {
+handle @workspace {
 	reverse_proxy api:4100 {
 		header_up -Authorization
 	}

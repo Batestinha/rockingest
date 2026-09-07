@@ -13,19 +13,40 @@ from unittest.mock import patch
 
 from climbing_ingest_worker.codex_environment import (
     CODEX_REVIEW_PERMISSION_PROFILE,
+    MAX_CODEX_AUTH_BYTES,
     CodexChildProcessConfig,
     child_uid_process_ids,
     codex_child_process_config,
     codex_popen_kwargs,
-    codex_model_provider_override,
     codex_review_exec_args,
     copy_storage_file_into_workspace,
     prepare_codex_workspace,
-    parse_codex_jsonl_usage,
     reap_child_uid_processes,
     require_child_uid_reaped,
     stage_codex_home,
+    synchronize_refreshed_codex_auth,
+    validate_codex_auth_file,
 )
+
+
+def subscription_auth(account_id: str, refresh_token: str = "refresh-one") -> str:
+    return json.dumps({
+        "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": None,
+        "tokens": {
+            "account_id": account_id,
+            "access_token": "access",
+            "refresh_token": refresh_token,
+            "id_token": "identity",
+        },
+    })
+
+
+def write_subscription_auth(root: Path, account_id: str = "account-stable") -> Path:
+    path = root / "auth.json"
+    path.write_text(subscription_auth(account_id), encoding="utf-8")
+    path.chmod(0o400)
+    return path
 
 
 class CodexChildEnvironmentTest(unittest.TestCase):
@@ -37,7 +58,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             "TMPDIR": "/tmp/codex-child",
             "SSL_CERT_FILE": "/etc/ssl/cert.pem",
             "LANG": "C.UTF-8",
-            "HTTPS_PROXY": "http://model-proxy.invalid:8080",
+            "HTTPS_PROXY": "http://forbidden-proxy.invalid:8080",
             "CODEX_CHILD_UID": "12002",
             "CODEX_CHILD_GID": "12003",
             "DATABASE_URL": "postgres://controller-secret",
@@ -46,8 +67,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             "PLATFORM_API_ORIGIN": "https://controller.invalid",
             "ROCKDB_API_ORIGIN": "https://controller.invalid",
             "CONTROLLER_SECRET": "must-not-leak",
-            "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
-            "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
+            "ROCKINGEST_MODEL_PROXY_TOKEN": "must-not-leak",
+            "OPENAI_API_KEY": "must-not-leak",
         }
 
         child = codex_child_process_config(source, parent_uid=0, parent_gid=0)
@@ -62,9 +83,6 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 "TMPDIR": "/tmp/codex-child",
                 "SSL_CERT_FILE": "/etc/ssl/cert.pem",
                 "LANG": "C.UTF-8",
-                "HTTPS_PROXY": "http://model-proxy.invalid:8080",
-                "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
-                "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
             },
         )
         self.assertTrue(
@@ -119,9 +137,6 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 output_path=output_path,
                 codex_home=codex_home,
                 model="gpt-5.6-luna",
-                proxy_base_url="http://model-budget-proxy:4101/v1",
-                workload="runtime_review",
-                run_id="00000000-0000-4000-8000-000000000001",
             )
 
         self.assertEqual(args[:5], ["codex", "--wrapper-flag", "--ask-for-approval", "never", "exec"])
@@ -129,10 +144,9 @@ class CodexChildEnvironmentTest(unittest.TestCase):
         self.assertIn("--ignore-user-config", args)
         self.assertIn("--strict-config", args)
         self.assertIn("--json", args)
-        self.assertIn('model_provider="rockingest"', args)
-        self.assertTrue(any('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"' in value for value in args))
-        self.assertTrue(any('"x-rockingest-workload"="runtime_review"' in value for value in args))
-        self.assertTrue(any('exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"]' in value for value in args))
+        self.assertIn('forced_login_method="chatgpt"', args)
+        self.assertFalse(any("model_provider" in value for value in args))
+        self.assertFalse(any("API_KEY" in value for value in args))
         self.assertIn(f'default_permissions="{CODEX_REVIEW_PERMISSION_PROFILE}"', args)
         self.assertTrue(
             any(
@@ -146,79 +160,141 @@ class CodexChildEnvironmentTest(unittest.TestCase):
         self.assertIn("--ephemeral", args)
         self.assertEqual(args[-3:], ["-m", "gpt-5.6-luna", "-"])
 
-    def test_empty_codex_home_is_staged_with_only_proxy_authentication(self) -> None:
+    def test_disposable_codex_home_is_staged_with_validated_subscription_auth(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             runtime_root = root / "runtime"
-            child = CodexChildProcessConfig(
-                12002,
-                12003,
-                {
-                    "PATH": "/usr/bin:/bin",
-                    "HOME": "/root",
-                    "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
-                    "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
-                },
-            )
-
-            environment = stage_codex_home(child, runtime_root)
-            staged_home = Path(environment["CODEX_HOME"])
-
-            self.assertEqual(staged_home.parent, Path(environment["HOME"]))
-            self.assertEqual(list(staged_home.iterdir()), [])
-            self.assertFalse((staged_home / "auth.json").exists())
-            self.assertFalse((staged_home / "config.toml").exists())
-            self.assertNotIn("OPENAI_API_KEY", environment)
-
-    def test_staging_rejects_missing_or_malformed_proxy_boundary(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
+            auth_path = write_subscription_auth(root)
             child = CodexChildProcessConfig(
                 os.geteuid(),
                 os.getegid(),
-                {},
+                {"PATH": "/usr/bin:/bin", "HOME": "/root"},
             )
 
-            with self.assertRaisesRegex(RuntimeError, "model-proxy token is required"):
-                stage_codex_home(child, root / "runtime")
-            with self.assertRaisesRegex(RuntimeError, "base URL is invalid"):
-                stage_codex_home(
-                    CodexChildProcessConfig(
-                        12002,
-                        12003,
-                        {
-                            "ROCKINGEST_MODEL_PROXY_TOKEN": "scoped-proxy-token-value",
-                            "ROCKINGEST_MODEL_PROXY_BASE_URL": "file:///controller-secret",
-                        },
-                    ),
-                    root / "runtime-two",
+            environment = stage_codex_home(
+                child,
+                runtime_root,
+                canonical_auth_path=auth_path,
+                expected_auth_uid=os.geteuid(),
+                expected_auth_gid=os.getegid(),
+            )
+            staged_home = Path(environment["CODEX_HOME"])
+
+            self.assertEqual(staged_home.parent, Path(environment["HOME"]))
+            self.assertEqual([item.name for item in staged_home.iterdir()], ["auth.json"])
+            self.assertEqual(
+                json.loads((staged_home / "auth.json").read_text(encoding="utf-8")),
+                json.loads(subscription_auth("account-stable")),
+            )
+            self.assertFalse((staged_home / "config.toml").exists())
+            self.assertNotIn("OPENAI_API_KEY", environment)
+
+    def test_auth_validation_rejects_symlinks_ownership_modes_links_size_and_malformed_caches(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            auth_path = write_subscription_auth(root)
+            self.assertEqual(
+                validate_codex_auth_file(
+                    auth_path,
+                    expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(),
+                ).account_id,
+                "account-stable",
+            )
+            symlinked = root / "symlinked-auth.json"
+            symlinked.symlink_to(auth_path)
+            with self.assertRaisesRegex(RuntimeError, "canonical|symlink"):
+                validate_codex_auth_file(
+                    symlinked,
+                    expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(),
+                )
+            with self.assertRaisesRegex(RuntimeError, "unexpected owner"):
+                validate_codex_auth_file(
+                    auth_path,
+                    expected_uid=os.geteuid() + 1,
+                    expected_gid=os.getegid(),
+                )
+            auth_path.chmod(0o600)
+            with self.assertRaisesRegex(RuntimeError, "exact private mode"):
+                validate_codex_auth_file(
+                    auth_path,
+                    expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(),
+                )
+            auth_path.chmod(0o400)
+            linked = root / "linked.json"
+            os.link(auth_path, linked)
+            with self.assertRaisesRegex(RuntimeError, "one link"):
+                validate_codex_auth_file(
+                    auth_path,
+                    expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(),
+                )
+            linked.unlink()
+            for value, expected in (
+                ("not-json", "malformed"),
+                (json.dumps({"auth_mode": "apikey", "tokens": {"account_id": "account-stable"}}), "ChatGPT"),
+                (json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": "sk-no", "tokens": {"account_id": "account-stable"}}), "API-key"),
+                (json.dumps({"auth_mode": "chatgpt", "tokens": {}}), "stable account"),
+            ):
+                auth_path.chmod(0o600)
+                auth_path.write_text(value, encoding="utf-8")
+                auth_path.chmod(0o400)
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    validate_codex_auth_file(
+                        auth_path,
+                        expected_uid=os.geteuid(),
+                        expected_gid=os.getegid(),
+                    )
+            auth_path.chmod(0o600)
+            auth_path.write_text(subscription_auth("account-stable"), encoding="utf-8")
+            os.truncate(auth_path, MAX_CODEX_AUTH_BYTES + 1)
+            auth_path.chmod(0o400)
+            with self.assertRaisesRegex(RuntimeError, "invalid size"):
+                validate_codex_auth_file(
+                    auth_path,
+                    expected_uid=os.geteuid(),
+                    expected_gid=os.getegid(),
                 )
 
-    def test_provider_override_and_jsonl_usage_are_strict(self) -> None:
-        with self.assertRaisesRegex(RuntimeError, "base URL is invalid"):
-            codex_model_provider_override(
-                proxy_base_url="http://user:secret@proxy.invalid/v1",
-                workload="runtime_review",
-                run_id="run-1",
+    def test_refresh_is_atomic_account_bound_and_rejects_concurrent_replacement(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            auth_path = write_subscription_auth(root)
+            child = CodexChildProcessConfig(os.geteuid(), os.getegid(), {"PATH": "/usr/bin:/bin"})
+            kwargs = {
+                "canonical_auth_path": auth_path,
+                "expected_auth_uid": os.geteuid(),
+                "expected_auth_gid": os.getegid(),
+            }
+            first = stage_codex_home(child, root / "runtime-one", **kwargs)
+            staged = Path(first["CODEX_HOME"]) / "auth.json"
+            staged.write_text(subscription_auth("account-stable", "refresh-two"), encoding="utf-8")
+            self.assertTrue(synchronize_refreshed_codex_auth(first, child))
+            self.assertIn("refresh-two", auth_path.read_text(encoding="utf-8"))
+            self.assertEqual(stat.S_IMODE(auth_path.stat().st_mode), 0o400)
+
+            second = stage_codex_home(child, root / "runtime-two", **kwargs)
+            auth_path.chmod(0o600)
+            auth_path.write_text(subscription_auth("account-stable", "concurrent"), encoding="utf-8")
+            auth_path.chmod(0o400)
+            with self.assertRaisesRegex(RuntimeError, "changed during"):
+                synchronize_refreshed_codex_auth(second, child)
+
+            third = stage_codex_home(child, root / "runtime-three", **kwargs)
+            (Path(third["CODEX_HOME"]) / "auth.json").write_text(
+                subscription_auth("different-account"), encoding="utf-8"
             )
-        with self.assertRaisesRegex(RuntimeError, "run identifier is invalid"):
-            codex_model_provider_override(
-                proxy_base_url="http://proxy.invalid/v1",
-                workload="runtime_review",
-                run_id="run-1\nheader",
+            with self.assertRaisesRegex(RuntimeError, "account identity"):
+                synchronize_refreshed_codex_auth(third, child)
+
+            fourth = stage_codex_home(child, root / "runtime-four", **kwargs)
+            (Path(fourth["CODEX_HOME"]) / "unexpected.json").write_text(
+                "{}", encoding="utf-8"
             )
-        self.assertEqual(
-            parse_codex_jsonl_usage(
-                json.dumps({"type": "turn.started"})
-                + "\n"
-                + json.dumps({
-                    "type": "turn.completed",
-                    "usage": {"input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3},
-                })
-            ),
-            {"input_tokens": 10, "cached_input_tokens": 2, "output_tokens": 3},
-        )
-        self.assertIsNone(parse_codex_jsonl_usage("not-json"))
+            with self.assertRaisesRegex(RuntimeError, "unexpected entry"):
+                synchronize_refreshed_codex_auth(fourth, child)
 
     def test_storage_evidence_copy_is_contained_and_rejects_all_symlink_paths(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -280,9 +356,6 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                     output_path=root / "output.txt",
                     codex_home=codex_home,
                     model="gpt-5.6-luna",
-                    proxy_base_url="http://model-budget-proxy:4101/v1",
-                    workload="runtime_review",
-                    run_id="00000000-0000-4000-8000-000000000001",
                 )
                 if value.startswith(f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}=")
             )

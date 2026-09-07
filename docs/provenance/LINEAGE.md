@@ -34,7 +34,8 @@ RockDB `373d06bc8606bf78a14d73565f13ba1c7a91fd57` commits. They are lineage
 evidence, not production pins. Every release now requires full 40-character
 deployed provider commits through `TOPOMARE_PLATFORM_CONTRACT_COMMIT` and
 `ROCKDB_CONTRACT_COMMIT`; the executable verifier must find Platform browser
-boundary V2 and RockDB proposal V1 at those exact commits.
+boundary V3, including review/operation projections, and RockDB proposal V1 at
+those exact commits.
 
 See `DIRTY_WORKTREE.md` for the newer uncommitted authority and explicit
 preservation/exclusion decisions.

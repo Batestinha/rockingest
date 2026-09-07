@@ -18,17 +18,31 @@ from uuid import UUID
 from uuid import uuid4
 
 from .codex_environment import (
+    CANONICAL_CODEX_AUTH_FILE,
     codex_review_exec_args,
     codex_child_process_config,
     codex_popen_kwargs,
     copy_storage_file_into_workspace,
     create_child_handoff_file,
     disposable_codex_directory,
-    prepare_codex_workspace,
     read_child_handoff_file,
-    record_codex_usage_cross_check,
     require_child_uid_reaped,
     stage_codex_home,
+    synchronize_refreshed_codex_auth,
+    validate_codex_auth_file,
+)
+from .codex_jobs import (
+    CodexJob,
+    claim_job,
+    defer_job_for_auth,
+    fail_job,
+    next_job_id,
+    rate_limit_job,
+    record_host_pressure_pause,
+    record_readiness,
+    requeue_interrupted_jobs,
+    sanitized_error_code,
+    succeed_job,
 )
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
@@ -107,6 +121,7 @@ def export_review_contexts(
     campaign_id: str | None = None,
     ingestion_run_id: str | None = None,
     source_document_id: str | None = None,
+    source_page_id: str | None = None,
     limit: int = 20,
     mode: ReviewMode = "selective",
     include_reviewed: bool = False,
@@ -127,6 +142,7 @@ def export_review_contexts(
             source_document_id=source_document_id,
             include_reviewed=include_reviewed,
             limit=max(limit * 4, limit),
+            source_page_id=source_page_id,
         )
         for row in page_rows:
             if len(contexts) >= limit:
@@ -194,7 +210,7 @@ def export_review_contexts(
     }
 
 
-def import_reviews(database_url: str, payload: Any, *, replace: bool = True) -> list[str]:
+def import_reviews(database_url: str, payload: Any) -> list[str]:
     import psycopg
     from psycopg.rows import dict_row
 
@@ -206,17 +222,6 @@ def import_reviews(database_url: str, payload: Any, *, replace: bool = True) -> 
         for record in records:
             job = _load_job_for_review(conn, record)
             source_page_id = str(record["sourcePageId"])
-            if replace:
-                with conn.transaction():
-                    conn.execute(
-                        """
-                        DELETE FROM llm_runtime_reviews
-                        WHERE ingestion_run_id = %s
-                          AND source_page_id = %s
-                          AND provider = %s
-                        """,
-                        [job.run_id, source_page_id, CODEX_REVIEW_PROVIDER],
-                    )
             deterministic_candidate_count = record.get("deterministicCandidateCount")
             if not isinstance(deterministic_candidate_count, int):
                 deterministic_candidate_count = _count_candidates(conn, job.run_id, source_page_id)
@@ -282,9 +287,12 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
         if "confidence" in record:
             result["confidence"] = record["confidence"]
 
-    result.setdefault("provider", CODEX_REVIEW_PROVIDER)
-    result.setdefault("model", CODEX_REVIEW_MODEL)
-    result.setdefault("promptVersion", CODEX_REVIEW_PROMPT_VERSION)
+    # Model output is candidate evidence, never trusted runtime provenance.
+    # Fix these fields at the controller boundary and return a closed payload
+    # so unsolicited usage/token/cost or identity fields cannot be persisted.
+    result["provider"] = CODEX_REVIEW_PROVIDER
+    result["model"] = CODEX_REVIEW_MODEL
+    result["promptVersion"] = CODEX_REVIEW_PROMPT_VERSION
     result.setdefault("summary", {})
     result.setdefault("findings", [])
     result.setdefault("deterministicFeedback", [])
@@ -310,6 +318,21 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
         result["mustReviewCandidateIds"] = []
     if not isinstance(result.get("checklist"), dict):
         result["checklist"] = _default_review_checklist(result)
+    allowed_result_keys = {
+        "provider",
+        "model",
+        "promptVersion",
+        "summary",
+        "findings",
+        "deterministicFeedback",
+        "passRecommendation",
+        "candidateAudit",
+        "mustReviewCandidateIds",
+        "checklist",
+        "confidence",
+        "warnings",
+    }
+    result = {key: value for key, value in result.items() if key in allowed_result_keys}
     validated = validate_runtime_review_result(result)
     _validate_findings(validated.get("findings", []))
     _validate_feedback(validated.get("deterministicFeedback", []))
@@ -463,11 +486,16 @@ def _load_page_rows(
     source_document_id: str | None,
     include_reviewed: bool,
     limit: int,
+    source_page_id: str | None = None,
 ) -> Sequence[Mapping[str, Any]]:
     reviewed_filter = "" if include_reviewed else "AND existing_review_count = 0"
+    page_filter = "AND source_page_id = %s" if source_page_id else ""
     params: list[Any]
     if campaign_id:
-        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, campaign_id, limit]
+        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, campaign_id]
+        if source_page_id:
+            params.append(source_page_id)
+        params.append(limit)
         query = f"""
             WITH pages AS (
               SELECT
@@ -499,12 +527,15 @@ def _load_page_rows(
             )
             SELECT *
             FROM pages
-            WHERE true {reviewed_filter}
+            WHERE true {reviewed_filter} {page_filter}
             ORDER BY original_filename ASC, page_number ASC
             LIMIT %s
         """
     elif ingestion_run_id:
-        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, ingestion_run_id, limit]
+        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, ingestion_run_id]
+        if source_page_id:
+            params.append(source_page_id)
+        params.append(limit)
         query = f"""
             WITH pages AS (
               SELECT
@@ -535,12 +566,15 @@ def _load_page_rows(
             )
             SELECT *
             FROM pages
-            WHERE true {reviewed_filter}
+            WHERE true {reviewed_filter} {page_filter}
             ORDER BY original_filename ASC, page_number ASC
             LIMIT %s
         """
     else:
-        params = [source_document_id, CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, limit]
+        params = [source_document_id, CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION]
+        if source_page_id:
+            params.append(source_page_id)
+        params.append(limit)
         query = f"""
             WITH latest_run AS (
               SELECT *
@@ -577,7 +611,7 @@ def _load_page_rows(
             )
             SELECT *
             FROM pages
-            WHERE true {reviewed_filter}
+            WHERE true {reviewed_filter} {page_filter}
             ORDER BY original_filename ASC, page_number ASC
             LIMIT %s
         """
@@ -708,17 +742,10 @@ def _codex_command() -> list[str]:
 
 
 def _codex_model() -> str:
-    model = (
-        os.environ.get("CODEX_REVIEW_MODEL")
-        or os.environ.get("AUTO_PATCH_MODEL")
-        or CODEX_REVIEW_MODEL
-    )
-    if model != CODEX_REVIEW_MODEL:
-        raise RuntimeError("Runtime review is release-locked to gpt-5.6-luna")
-    return model
+    return CODEX_REVIEW_MODEL
 
 
-def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
+def _runtime_review_document_for_job(database_url: str, job: CodexJob) -> dict[str, str] | None:
     import psycopg
     from psycopg.rows import dict_row
 
@@ -726,39 +753,18 @@ def _active_runtime_review_document(database_url: str) -> dict[str, str] | None:
         row = conn.execute(
             """
             SELECT
-              c.id::text AS campaign_id,
-              i.id::text AS iteration_id,
-              m.ingestion_run_id::text AS ingestion_run_id,
+              r.id::text AS ingestion_run_id,
               d.id::text AS source_document_id,
               d.original_filename,
               d.storage_path,
               d.media_type
-            FROM training_campaigns c
-            JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
-            JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
-            JOIN source_documents d ON d.id = m.source_document_id
-            WHERE c.status = 'running'
-              AND c.auto_run_enabled = true
-              AND i.status = 'awaiting_codex'
-              AND m.ingestion_run_id IS NOT NULL
-              AND EXISTS (
-                SELECT 1
-                FROM source_pages p
-                WHERE p.ingestion_run_id = m.ingestion_run_id
-                  AND NOT EXISTS (
-                    SELECT 1
-                    FROM llm_runtime_reviews rr
-                    WHERE rr.ingestion_run_id = m.ingestion_run_id
-                      AND rr.source_page_id = p.id
-                      AND rr.provider = %s
-                      AND rr.deterministic_parser_version = %s
-                      AND rr.status <> 'failed'
-                  )
-              )
-            ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.created_at ASC
+            FROM source_pages p
+            JOIN ingestion_runs r ON r.id = p.ingestion_run_id
+            JOIN source_documents d ON d.id = r.source_document_id
+            WHERE p.id = %s
             LIMIT 1
             """,
-            [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION],
+            [job.resource_id],
         ).fetchone()
     return {str(key): str(value) for key, value in dict(row).items()} if row else None
 
@@ -783,7 +789,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Review every context against the source page text, page artifact, rendered table evidence, staged image path when present, and deterministic candidates.",
             "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
             "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
-            "For result, include provider codex-local, model codex-session, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
+            "For result, include provider codex-local, model gpt-5.6-luna, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
             "Each finding must include severity, findingType, evidenceText, and optional entityType.",
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule.",
             "Use passRecommendation pass only when every parser claim on the page is source-grounded and no parser change is needed.",
@@ -877,11 +883,7 @@ def _run_codex_exec_locked(
             output_path=output_path,
             codex_home=Path(child_environment["CODEX_HOME"]),
             model=model,
-            proxy_base_url=child_environment.get("ROCKINGEST_MODEL_PROXY_BASE_URL", ""),
-            workload="runtime_review",
-            run_id=run_id,
         )
-        prepare_codex_workspace(runtime_root, child, writable=True)
         process: subprocess.Popen[str] | None = None
         try:
             popen_kwargs = codex_popen_kwargs(child)
@@ -920,16 +922,9 @@ def _run_codex_exec_locked(
                 # not interrupted. The service has a private PID namespace and
                 # one dedicated child UID, making this a complete survivor sweep.
                 require_child_uid_reaped(child)
+                synchronize_refreshed_codex_auth(child_environment, child)
         assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
-        database_url = os.environ.get("DATABASE_URL", "")
-        record_codex_usage_cross_check(
-            database_url,
-            workload="runtime_review",
-            run_id=run_id,
-            model=model,
-            jsonl=stdout,
-        )
         if returncode != 0:
             details = stderr or stdout or f"codex exec exited with {returncode}"
             if len(details) > 4000:
@@ -1106,123 +1101,161 @@ def _write_runtime_review_campaign_event(
 def auto_review_once(
     database_url: str,
     *,
-    limit: int,
     timeout_seconds: int,
     mode: ReviewMode = "all_pages",
 ) -> dict[str, Any]:
-    document = _active_runtime_review_document(database_url)
-    if not document:
+    pending_id = next_job_id(database_url, "runtime_review")
+    if not pending_id:
         return {"action": "idle"}
-    context = export_review_contexts(
-        database_url,
-        ingestion_run_id=document["ingestion_run_id"],
-        limit=limit,
-        mode=mode,
-        include_reviewed=False,
-    )
-    if not context["contexts"]:
-        return {"action": "idle", "document": document}
+    with heavy_job_lease(database_url, workload="runtime_review", run_id=pending_id) as acquired:
+        if not acquired:
+            record_host_pressure_pause(database_url, "runtime_review")
+            return {"action": "lease_busy"}
+        queue_job = claim_job(database_url, "runtime_review")
+        if queue_job is None:
+            return {"action": "idle"}
+        document = _runtime_review_document_for_job(database_url, queue_job)
+        if not document:
+            error = RuntimeError("queued runtime-review source page is unavailable")
+            fail_job(database_url, queue_job, error)
+            return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
 
-    db = Database(database_url)
-    job = _runtime_review_document_job(document)
-    review_contexts = _review_contexts_for_events(context)
-    for review_context in review_contexts:
-        page_number = _context_page_number(review_context)
-        page_label = f"page {page_number}" if page_number else "page"
-        _write_runtime_review_campaign_event(
-            db,
-            job=job,
-            review_context=review_context,
-            event_type="runtime_review_started",
-            status="processing",
-            message=f"Codex runtime review started for {page_label}.",
-            payload={"mode": mode},
+        context = export_review_contexts(
+            database_url,
+            ingestion_run_id=document["ingestion_run_id"],
+            source_page_id=queue_job.resource_id,
+            limit=1,
+            mode=mode,
+            include_reviewed=False,
         )
+        context["contexts"] = [
+            item for item in context["contexts"]
+            if isinstance(item, Mapping) and str(item.get("sourcePageId")) == queue_job.resource_id
+        ]
+        if not context["contexts"]:
+            succeed_job(database_url, queue_job, details={"result": "already_reviewed"})
+            return {"action": "already_reviewed", "jobId": queue_job.id}
 
-    try:
-        with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
-            staged_context = _stage_runtime_review_images(context, workspace)
-            prepare_codex_workspace(
-                workspace,
-                codex_child_process_config(),
-                writable=False,
-            )
-            response_text = _run_codex_exec(
-                _runtime_review_prompt(staged_context),
-                timeout_seconds=timeout_seconds,
-                cwd=workspace,
-            )
-        payload = json.loads(_extract_json_object_text(response_text))
-        review_records = normalize_review_records(payload)
-        review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
-        review_ids = import_reviews(database_url, {"reviews": review_records}, replace=True)
-    except Exception as error:
+        db = Database(database_url)
+        ingestion_job = _runtime_review_document_job(document)
+        review_contexts = _review_contexts_for_events(context)
         for review_context in review_contexts:
             page_number = _context_page_number(review_context)
             page_label = f"page {page_number}" if page_number else "page"
             _write_runtime_review_campaign_event(
                 db,
-                job=job,
+                job=ingestion_job,
                 review_context=review_context,
-                event_type="runtime_review_failed",
-                status="failed",
-                message=f"Codex runtime review failed for {page_label}: {error}",
-                payload={"mode": mode, "error": str(error)},
+                event_type="runtime_review_started",
+                status="processing",
+                message=f"Codex runtime review started for {page_label}.",
+                payload={"mode": mode, "codexJobId": queue_job.id},
             )
-        raise
 
-    contexts_by_page_id = {
-        str(review_context["sourcePageId"]): review_context
-        for review_context in review_contexts
-        if isinstance(review_context.get("sourcePageId"), str)
-    }
-    for index, record in enumerate(review_records):
-        source_page_id = str(record["sourcePageId"])
-        review_context = contexts_by_page_id.get(source_page_id, record)
-        page_number = _context_page_number(review_context)
-        page_label = f"page {page_number}" if page_number else "page"
-        result = normalize_review_result(record)
-        _write_runtime_review_campaign_event(
-            db,
-            job=job,
-            review_context=review_context,
-            event_type="runtime_review_completed",
-            status=str(result.get("passRecommendation", "completed")),
-            message=f"Codex runtime review completed for {page_label}.",
-            payload={
-                "mode": mode,
-                "reviewId": review_ids[index] if index < len(review_ids) else None,
-                "findingCount": len(result.get("findings", [])) if isinstance(result.get("findings"), list) else 0,
-                "feedbackCount": len(result.get("deterministicFeedback", [])) if isinstance(result.get("deterministicFeedback"), list) else 0,
-                "confidence": result.get("confidence"),
-            },
-        )
+        try:
+            with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
+                staged_context = _stage_runtime_review_images(context, workspace)
+                prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
+                response_text = _run_codex_exec_locked(
+                    _runtime_review_prompt(staged_context),
+                    timeout_seconds=timeout_seconds,
+                    cwd=workspace,
+                    run_id=queue_job.id,
+                )
+            payload = json.loads(_extract_json_object_text(response_text))
+            review_records = normalize_review_records(payload)
+            review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+            review_ids = import_reviews(database_url, {"reviews": review_records})
+        except Exception as error:
+            code = sanitized_error_code(error)
+            if code == "subscription_rate_limited":
+                retry_at = rate_limit_job(database_url, queue_job, error)
+                action = "rate_limited"
+            elif code == "codex_auth_unavailable":
+                retry_at = defer_job_for_auth(database_url, queue_job, error)
+                record_readiness(database_url, ready=False, error_code=code)
+                action = "auth_degraded"
+            else:
+                fail_job(database_url, queue_job, error)
+                retry_at = None
+                action = "failed"
+            for review_context in review_contexts:
+                _write_runtime_review_campaign_event(
+                    db,
+                    job=ingestion_job,
+                    review_context=review_context,
+                    event_type="runtime_review_failed",
+                    status=action,
+                    message="Codex runtime review did not complete.",
+                    payload={"mode": mode, "errorCode": code, "codexJobId": queue_job.id},
+                )
+            return {
+                "action": action,
+                "jobId": queue_job.id,
+                "errorCode": code,
+                "nextRetryAt": retry_at.isoformat() if retry_at else None,
+            }
 
-    return {
-        "action": "reviewed_pages",
-        "document": document,
-        "contextCount": len(context["contexts"]),
-        "importedReviewIds": review_ids,
-        **record_stats,
-        "count": len(review_ids),
-    }
+        contexts_by_page_id = {
+            str(review_context["sourcePageId"]): review_context
+            for review_context in review_contexts
+            if isinstance(review_context.get("sourcePageId"), str)
+        }
+        for index, record in enumerate(review_records):
+            source_page_id = str(record["sourcePageId"])
+            review_context = contexts_by_page_id.get(source_page_id, record)
+            result = normalize_review_result(record)
+            _write_runtime_review_campaign_event(
+                db,
+                job=ingestion_job,
+                review_context=review_context,
+                event_type="runtime_review_completed",
+                status=str(result.get("passRecommendation", "completed")),
+                message="Codex runtime review completed.",
+                payload={
+                    "mode": mode,
+                    "codexJobId": queue_job.id,
+                    "reviewId": review_ids[index] if index < len(review_ids) else None,
+                    "findingCount": len(result.get("findings", [])) if isinstance(result.get("findings"), list) else 0,
+                    "feedbackCount": len(result.get("deterministicFeedback", [])) if isinstance(result.get("deterministicFeedback"), list) else 0,
+                    "confidence": result.get("confidence"),
+                },
+            )
+        succeed_job(database_url, queue_job, details={"reviewCount": len(review_ids)})
+        return {
+            "action": "reviewed_pages",
+            "jobId": queue_job.id,
+            "contextCount": len(context["contexts"]),
+            "importedReviewIds": review_ids,
+            **record_stats,
+            "count": len(review_ids),
+        }
 
 
 def auto_review_loop(
     database_url: str,
     *,
-    limit: int,
     poll_interval_seconds: int,
     timeout_seconds: int,
     run_once: bool,
     mode: ReviewMode,
 ) -> None:
+    requeue_interrupted_jobs(database_url, "runtime_review")
     while True:
         try:
-            result = auto_review_once(database_url, limit=limit, timeout_seconds=timeout_seconds, mode=mode)
+            validate_codex_auth_file(CANONICAL_CODEX_AUTH_FILE)
+            record_readiness(database_url, ready=True)
+        except Exception:
+            record_readiness(database_url, ready=False, error_code="codex_auth_unavailable")
+            if run_once:
+                return
+            time.sleep(poll_interval_seconds)
+            continue
+        try:
+            result = auto_review_once(database_url, timeout_seconds=timeout_seconds, mode=mode)
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
         except Exception as error:
-            print(json.dumps({"action": "error", "error": str(error)}), file=sys.stderr, flush=True)
+            print(json.dumps({"action": "error", "errorCode": sanitized_error_code(error)}), file=sys.stderr, flush=True)
         if run_once:
             return
         time.sleep(poll_interval_seconds)
@@ -1246,11 +1279,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     import_parser = subparsers.add_parser("import", help="Import a Codex-authored runtime review JSON file.")
     import_parser.add_argument("--file", required=True, help="JSON review file path, or - for stdin.")
-    import_parser.add_argument("--replace", action=argparse.BooleanOptionalAction, default=True)
     import_parser.set_defaults(func=_cmd_import)
 
     auto_parser = subparsers.add_parser("auto", help="Continuously run local Codex runtime review for active campaign documents.")
-    auto_parser.add_argument("--limit", type=int, default=_env_int("CODEX_REVIEW_LIMIT", 5, 1))
     auto_parser.add_argument("--poll-interval-seconds", type=int, default=_env_int("CODEX_REVIEW_POLL_INTERVAL_SECONDS", 20, 1))
     auto_parser.add_argument("--timeout-seconds", type=int, default=_env_int("CODEX_REVIEW_TIMEOUT_SECONDS", 900, 60))
     auto_parser.add_argument("--run-once", action=argparse.BooleanOptionalAction, default=_env_bool("CODEX_REVIEW_RUN_ONCE"))
@@ -1274,14 +1305,13 @@ def _cmd_export(args: argparse.Namespace) -> None:
 
 
 def _cmd_import(args: argparse.Namespace) -> None:
-    review_ids = import_reviews(_database_url(args.database_url), _load_json(args.file), replace=args.replace)
+    review_ids = import_reviews(_database_url(args.database_url), _load_json(args.file))
     print(json.dumps({"importedReviewIds": review_ids, "count": len(review_ids)}, indent=2))
 
 
 def _cmd_auto(args: argparse.Namespace) -> None:
     auto_review_loop(
         _database_url(args.database_url),
-        limit=max(1, args.limit),
         poll_interval_seconds=max(1, args.poll_interval_seconds),
         timeout_seconds=max(60, args.timeout_seconds),
         run_once=bool(args.run_once),

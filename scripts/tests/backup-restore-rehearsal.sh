@@ -20,7 +20,6 @@ migrator_password=backup-migrator-password-xxxxxxxxxxxxxxxxx
 runtime_password=backup-runtime-password-xxxxxxxxxxxxxxxxxxx
 backup_role_password=backup-reader-password-xxxxxxxxxxxxxxxxxxxx
 api_password=backup-api-password-xxxxxxxxxxxxxxxxxxxxxxxx
-model_proxy_password=backup-model-proxy-password-xxxxxxxxxxxx
 source_parent=${rehearsal_root}/source
 source_storage=${source_parent}/storage
 restore_parent=${rehearsal_root}/restore
@@ -158,16 +157,9 @@ docker run --rm --network none --user 0:0 --read-only --cap-drop ALL \
   --security-opt no-new-privileges:true --pids-limit 32 \
   --volume "${runtime_secrets_directory}:/secrets:z" \
   -i "${api_image_id}" node - <<'NODE'
-const { generateKeyPairSync } = require("node:crypto");
 const { chmodSync, chownSync, writeFileSync } = require("node:fs");
 
-const { publicKey } = generateKeyPairSync("x25519");
 const files = new Map([
-  [
-    "/secrets/model-credential-public-key.pem",
-    publicKey.export({ type: "spki", format: "pem" })
-  ],
-  ["/secrets/model-proxy-control-token", "rehearsal-model-control-token-xxxxxxxxxxxxxxxx"],
   ["/secrets/internal-mutation-token", "rehearsal-internal-mutation-token-xxxxxxxxxxxxxx"]
 ]);
 for (const [path, value] of files) {
@@ -179,8 +171,6 @@ chmodSync("/secrets", 0o500);
 chownSync("/secrets", 10001, 10001);
 NODE
 api_boundary_args=(
-  --env MODEL_CREDENTIAL_PUBLIC_KEY_FILE=/run/rehearsal-secrets/model-credential-public-key.pem
-  --env MODEL_PROXY_CONTROL_TOKEN_FILE=/run/rehearsal-secrets/model-proxy-control-token
   --env INTERNAL_MUTATION_TOKEN_FILE=/run/rehearsal-secrets/internal-mutation-token
   --volume "${runtime_secrets_directory}:/run/rehearsal-secrets:ro,z"
 )
@@ -214,7 +204,6 @@ start_database() {
     --env CLIMBING_INGEST_RUNTIME_PASSWORD="${runtime_password}" \
     --env CLIMBING_INGEST_BACKUP_PASSWORD="${backup_role_password}" \
     --env CLIMBING_INGEST_API_PASSWORD="${api_password}" \
-    --env CLIMBING_INGEST_MODEL_PROXY_PASSWORD="${model_proxy_password}" \
     --volume "${init_script}:/docker-entrypoint-initdb.d/010-climbing-ingest-roles.sh:ro,z" \
     "$@" \
     "${database_image_id}")

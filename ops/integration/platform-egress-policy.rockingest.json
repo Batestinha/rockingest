@@ -1,7 +1,8 @@
 {
-  "schemaVersion": 1,
-  "policyKey": "rockingest-restricted-egress-v1",
+  "schemaVersion": 2,
+  "policyKey": "rockingest-restricted-egress-v2",
   "owner": "rockingest",
+  "defaultAction": "deny",
   "networks": [
     {
       "name": "rockingest-capture-egress-v1",
@@ -10,10 +11,14 @@
       "destinationPolicy": "public-http-https-after-rockingest-ssrf-validation"
     },
     {
-      "name": "rockingest-model-egress-v1",
-      "class": "model",
-      "exclusiveServices": ["model-budget-proxy"],
-      "allowedTcpDestinations": ["api.openai.com:443"]
+      "name": "rockingest-codex-subscription-egress-v1",
+      "class": "codex-subscription",
+      "exclusiveServices": ["auto-patch", "codex-runtime-review", "codex-candidate-review"],
+      "allowedTlsDestinations": ["auth.openai.com:443", "chatgpt.com:443"],
+      "deniedTlsDestinations": ["api.openai.com:443"],
+      "telemetry": "deny",
+      "updates": "deny",
+      "arbitraryInternet": "deny"
     },
     {
       "name": "rockingest-github-egress-v1",
@@ -25,6 +30,13 @@
   "requiredLabels": {
     "topomare.owner": "rockingest",
     "topomare.network-policy": "restricted-egress-v1",
-    "topomare.egress-class": "<network class>"
+    "topomare.egress-class": "<network class>",
+    "topomare.default-action": "deny"
+  },
+  "codexSubscriptionRequiredLabels": {
+    "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com",
+    "topomare.denied-tls-hosts": "api.openai.com",
+    "topomare.telemetry": "deny",
+    "topomare.updates": "deny"
   }
 }

@@ -1,13 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { workspaceActorForRequest } from "./workspaceFacade.js";
 
 const BROWSER_AUTHORIZED_MUTATION_ROUTES = new Set([
   "/api/v1/auth/logout",
-  "/api/v1/catalog/proposals",
-  "/api/review/catalog-proposals/:id/finalize",
-  "/api/review/catalog-proposals/:id/submit",
-  "/api/admin/model-credentials/openai",
-  "/api/admin/model-credentials/openai/revoke"
+  "/api/v1/catalog/proposals"
 ]);
 
 export function isInternalMutationRoute(method: string, routeUrl: string): boolean {
@@ -37,6 +34,7 @@ export async function registerInternalMutationAuthorization(
   app.addHook("onRequest", async (request, reply) => {
     const routeUrl = request.routeOptions.url;
     if (!routeUrl || !isInternalMutationRoute(request.method, routeUrl)) return;
+    if (workspaceActorForRequest(request)) return;
     if (!token) {
       return reply.code(503).send({ error: "internal_mutation_disabled" });
     }

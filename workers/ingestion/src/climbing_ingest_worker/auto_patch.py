@@ -17,12 +17,26 @@ from typing import Any
 from uuid import uuid4
 
 from .codex_environment import (
+    CANONICAL_CODEX_AUTH_FILE,
     CodexChildProcessConfig,
-    codex_model_provider_override,
     codex_child_process_config,
     prepare_codex_workspace,
-    record_codex_usage_cross_check,
-    stage_codex_home as stage_proxy_codex_home,
+    stage_codex_home as stage_subscription_codex_home,
+    synchronize_refreshed_codex_auth,
+    validate_codex_auth_file,
+)
+from .codex_jobs import (
+    CodexJob,
+    claim_job,
+    defer_job_for_auth,
+    fail_job,
+    next_job_id,
+    rate_limit_job,
+    record_host_pressure_pause,
+    record_readiness,
+    requeue_interrupted_jobs,
+    sanitized_error_code,
+    succeed_job,
 )
 from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
@@ -153,10 +167,7 @@ class AutoPatchRuntimeSettings:
     auto_approve_low_risk: bool = True
     open_pr: bool = True
     shadow_mode_enabled: bool = True
-    max_runs_per_day: int = 0
     allowed_risk_level: str = "high"
-    provider: str = "codex_local"
-    model: str = "gpt-5.6-sol"
     base_branch: str = "main"
     poll_interval_seconds: float = 10.0
 
@@ -380,7 +391,6 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
     env_values: dict[str, Any] = {
         "autoPatch.openPr": os.environ.get("AUTO_PATCH_OPEN_PR"),
         "autoPatch.shadowModeEnabled": os.environ.get("AUTO_PATCH_SHADOW_MODE_ENABLED"),
-        "autoPatch.model": os.environ.get("AUTO_PATCH_MODEL"),
         "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
         "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
         "automation.safeModeEnabled": os.environ.get("AUTOMATION_SAFE_MODE_ENABLED"),
@@ -394,9 +404,6 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         if isinstance(value, str) and value.strip()
     })
 
-    provider = _setting_str(values, "autoPatch.provider", "codex_local")
-    if provider != "codex_local":
-        provider = "codex_local"
     return AutoPatchRuntimeSettings(
         automation_safe_mode_enabled=_setting_bool(values, "automation.safeModeEnabled", False),
         automation_safe_mode_reason=_setting_optional_str(values, "automation.safeModeReason"),
@@ -409,10 +416,7 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         auto_approve_low_risk=True,
         open_pr=_setting_bool(values, "autoPatch.openPr", True),
         shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
-        max_runs_per_day=0,
         allowed_risk_level="high",
-        provider=provider,
-        model=_setting_str(values, "autoPatch.model", "gpt-5.6-sol"),
         base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
     )
@@ -687,6 +691,27 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                 )
                 run_id = str(inserted["id"]) if inserted else None
                 if run_id is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO codex_jobs (
+                          workload, resource_type, resource_id, input_json
+                        )
+                        SELECT
+                          'parser_patch',
+                          'parser_gap',
+                          %s,
+                          jsonb_build_object('autoPatchRunId', %s::text)
+                        WHERE NOT EXISTS (
+                          SELECT 1
+                          FROM codex_jobs
+                          WHERE workload = 'parser_patch'
+                            AND resource_type = 'parser_gap'
+                            AND resource_id = %s
+                            AND state IN ('queued', 'running', 'rate_limited')
+                        )
+                        """,
+                        [cluster_id, run_id, cluster_id],
+                    )
                     write_auto_patch_campaign_event(
                         config,
                         run_id,
@@ -707,7 +732,44 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
     return None
 
 
-def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> PatchRun | None:
+def enqueue_pending_parser_patch_jobs(config: AutoPatchConfig) -> int:
+    """Make every queued synthesis run visible to the durable Codex queue."""
+
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            rows = conn.execute(
+                """
+                INSERT INTO codex_jobs (
+                  workload, resource_type, resource_id, input_json
+                )
+                SELECT
+                  'parser_patch',
+                  'parser_gap',
+                  r.cluster_id,
+                  jsonb_build_object('autoPatchRunId', r.id::text)
+                FROM auto_patch_runs r
+                WHERE r.status = 'queued'
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM codex_jobs j
+                    WHERE j.workload = 'parser_patch'
+                      AND j.resource_type = 'parser_gap'
+                      AND j.resource_id = r.cluster_id
+                      AND j.state IN ('queued', 'running', 'rate_limited')
+                  )
+                ORDER BY r.created_at, r.id
+                RETURNING id
+                """
+            ).fetchall()
+    return len(rows)
+
+
+def claim_next_run(
+    config: AutoPatchConfig,
+    settings: AutoPatchRuntimeSettings,
+    *,
+    include_queued: bool = True,
+) -> PatchRun | None:
     blocks_active_campaign_sql = active_campaign_blocking_cluster_sql("c")
     active_campaign_eligible_cluster_sql = active_campaign_eligible_cluster_exists_sql("eligible_cluster")
     with connect(config.database_url) as conn:
@@ -736,6 +798,8 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                     r.status = 'rollback_queued'
                   OR r.status = 'auto_merge_queued'
                   OR (
+                    %s
+                    AND
                     r.status = 'queued'
                     AND (
                       {blocks_active_campaign_sql}
@@ -757,7 +821,7 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
                 """,
-                [ACTIVE_PATCH_STATUSES],
+                [include_queued, ACTIVE_PATCH_STATUSES],
             ).fetchone()
             if row is None:
                 return None
@@ -795,6 +859,83 @@ def claim_next_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) 
         status="claimed",
         message=f"Auto-patch run claimed for parser gap {run.summary}.",
         payload={"clusterId": run.cluster_id, "component": run.component, "gapKey": run.gap_key},
+    )
+    return run
+
+
+def claim_parser_patch_run(config: AutoPatchConfig, queue_job: CodexJob) -> PatchRun | None:
+    run_id = queue_job.input_payload.get("autoPatchRunId")
+    if not isinstance(run_id, str):
+        return None
+    with connect(config.database_url) as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                SELECT
+                  r.id::text,
+                  r.cluster_id::text,
+                  r.base_branch,
+                  r.branch_name,
+                  r.risk_level,
+                  r.parser_version_before,
+                  r.approved_for_auto_merge,
+                  r.status,
+                  r.commit_sha,
+                  r.pr_url,
+                  r.generated_test_paths,
+                  c.component,
+                  c.gap_key,
+                  c.summary
+                FROM auto_patch_runs r
+                JOIN parser_gap_clusters c ON c.id = r.cluster_id
+                WHERE r.id = %s
+                  AND r.cluster_id = %s
+                  AND r.status = 'queued'
+                FOR UPDATE OF r SKIP LOCKED
+                """,
+                [run_id, queue_job.resource_id],
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                """
+                UPDATE auto_patch_runs
+                SET status = 'claimed',
+                    started_at = COALESCE(started_at, now()),
+                    updated_at = now()
+                WHERE id = %s
+                """,
+                [run_id],
+            )
+
+    run = PatchRun(
+        id=str(row["id"]),
+        cluster_id=str(row["cluster_id"]),
+        base_branch=str(row["base_branch"]),
+        branch_name=str(row["branch_name"]),
+        risk_level=str(row["risk_level"]),
+        parser_version_before=str(row["parser_version_before"]) if row["parser_version_before"] else None,
+        approved_for_auto_merge=bool(row["approved_for_auto_merge"]),
+        status=str(row["status"]),
+        commit_sha=str(row["commit_sha"]) if row["commit_sha"] else None,
+        pr_url=str(row["pr_url"]) if row["pr_url"] else None,
+        generated_test_paths=list(row["generated_test_paths"] or []),
+        component=str(row["component"]),
+        gap_key=str(row["gap_key"]),
+        summary=str(row["summary"]),
+    )
+    write_auto_patch_campaign_event(
+        config,
+        run.id,
+        event_type="auto_patch_run_claimed",
+        status="claimed",
+        message=f"Auto-patch run claimed for parser gap {run.summary}.",
+        payload={
+            "clusterId": run.cluster_id,
+            "component": run.component,
+            "gapKey": run.gap_key,
+            "codexJobId": queue_job.id,
+        },
     )
     return run
 
@@ -2449,16 +2590,11 @@ def codex_permission_profile_override(denied_read_paths: tuple[Path, ...]) -> st
 
 def codex_exec_args(
     config: AutoPatchConfig,
-    settings: AutoPatchRuntimeSettings,
     worktree: Path,
     output_path: Path,
     *,
     denied_read_paths: tuple[Path, ...],
-    proxy_base_url: str,
-    run_id: str,
 ) -> list[str]:
-    if settings.model != "gpt-5.6-sol":
-        raise RuntimeError("Parser patching is release-locked to gpt-5.6-sol")
     args = [
         *config.codex_command,
         "--ask-for-approval",
@@ -2468,15 +2604,9 @@ def codex_exec_args(
         "--strict-config",
         "--json",
         "-c",
-        'model_provider="rockingest"',
+        'forced_login_method="chatgpt"',
         "-c",
-        codex_model_provider_override(
-            proxy_base_url=proxy_base_url,
-            workload="parser_patch",
-            run_id=run_id,
-        ),
-        "-c",
-        'shell_environment_policy={ inherit="all", exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"] }',
+        'shell_environment_policy={ inherit="all" }',
         "-c",
         f'default_permissions="{CODEX_AUTO_PATCH_PERMISSION_PROFILE}"',
         "-c",
@@ -2488,7 +2618,7 @@ def codex_exec_args(
         "--output-last-message",
         str(output_path),
     ]
-    args.extend(["-m", settings.model])
+    args.extend(["-m", "gpt-5.6-sol"])
     args.append("-")
     return args
 
@@ -2548,9 +2678,9 @@ def stage_codex_home(
     child: CodexChildProcessConfig,
     isolated_root: Path,
 ) -> dict[str, str]:
-    """Create an empty Codex home; authentication is proxy-token-only."""
+    """Create a disposable home from the validated subscription cache."""
 
-    return stage_proxy_codex_home(child, isolated_root)
+    return stage_subscription_codex_home(child, isolated_root)
 
 
 def run_codex_exec(
@@ -2599,17 +2729,16 @@ def _run_codex_exec_locked(
             suffix=".txt",
         )
         prepare_codex_workspace(isolated_worktree, child, writable=True)
-        prepare_codex_workspace(runtime_root, child, writable=True)
         try:
             result = run_command(
                 codex_exec_args(
                     config,
-                    settings,
                     isolated_worktree,
                     output_path,
-                    denied_read_paths=(Path(child_environment["CODEX_HOME"]),),
-                    proxy_base_url=child_environment.get("ROCKINGEST_MODEL_PROXY_BASE_URL", ""),
-                    run_id=invocation_run_id,
+                    denied_read_paths=(
+                        Path(child_environment["CODEX_HOME"]),
+                        CANONICAL_CODEX_AUTH_FILE.parent,
+                    ),
                 ),
                 cwd=isolated_worktree,
                 timeout_seconds=config.codex_timeout_seconds,
@@ -2625,18 +2754,12 @@ def _run_codex_exec_locked(
             )
         finally:
             require_child_uid_reaped(child)
+            synchronize_refreshed_codex_auth(child_environment, child)
         if not result["ok"]:
             raise RuntimeError(
                 "Codex-local patch synthesis failed: "
                 + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
             )
-        record_codex_usage_cross_check(
-            config.database_url,
-            workload="parser_patch",
-            run_id=invocation_run_id,
-            model=settings.model,
-            jsonl=str(result.get("stdout") or ""),
-        )
         text = read_child_handoff_file(
             output_path,
             child,
@@ -2689,8 +2812,6 @@ def synthesize_patch(
     *,
     prior_patch_failure: str | None = None,
 ) -> str:
-    if settings.provider != "codex_local":
-        raise RuntimeError("Auto-patch synthesis requires Codex-local execution.")
     prompt = build_patch_prompt(
         run,
         fixture_paths,
@@ -2722,8 +2843,6 @@ def synthesize_file_replacements(
     *,
     prior_patch_failure: str,
 ) -> list[FileReplacement]:
-    if settings.provider != "codex_local":
-        raise RuntimeError("Auto-patch synthesis requires Codex-local execution.")
     prompt = build_file_replacement_prompt(
         run,
         fixture_paths,
@@ -3401,8 +3520,14 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             )
             mark_cluster_status(config, run.cluster_id, "patching")
     except Exception as error:
-        complete_run(config, run.id, "failed", errorMessage=str(error))
-        mark_cluster_status(config, run.cluster_id, "eligible")
+        error_code = sanitized_error_code(error)
+        if error_code in {"subscription_rate_limited", "codex_auth_unavailable"}:
+            update_run(config, run.id, status="queued", errorMessage=error_code)
+            mark_cluster_status(config, run.cluster_id, "patching")
+        else:
+            complete_run(config, run.id, "failed", errorMessage=error_code)
+            mark_cluster_status(config, run.cluster_id, "eligible")
+        raise
     finally:
         if not retain_worktree_for_receipt and worktree is not None and worktree.exists():
             remove = run_command(["git", "worktree", "remove", "--force", str(worktree)], cwd=config.repo_root, timeout_seconds=120)
@@ -3492,6 +3617,7 @@ def run_loop(config: AutoPatchConfig) -> None:
     requeued = requeue_interrupted_runs(config)
     if requeued:
         print(f"Requeued {len(requeued)} interrupted auto-patch run(s).", flush=True)
+    requeue_interrupted_jobs(config.database_url, "parser_patch")
     last_pause_reason: str | None = None
     while True:
         try:
@@ -3540,43 +3666,126 @@ def run_loop(config: AutoPatchConfig) -> None:
         if pause_reason:
             if pause_reason != last_pause_reason:
                 print(f"Auto-patch automation paused: {pause_reason}", flush=True)
+                record_host_pressure_pause(config.database_url, "parser_patch")
                 last_pause_reason = pause_reason
             if config.run_once:
                 return
             time.sleep(settings.poll_interval_seconds)
             continue
         last_pause_reason = None
-        run = claim_next_run(config, settings)
-        if run is None:
-            queued_run_id = auto_queue_next_eligible_run(config, settings)
-            if queued_run_id is not None:
-                run = claim_next_run(config, settings)
-        if run is None:
+
+        maintenance_run = claim_next_run(config, settings, include_queued=False)
+        if maintenance_run is not None:
+            with heavy_job_lease(
+                config.database_url,
+                workload="parser_patch",
+                run_id=maintenance_run.id,
+            ) as acquired:
+                if not acquired:
+                    if not requeue_deferred_claim(config, maintenance_run):
+                        raise RuntimeError(
+                            f"Could not restore deferred auto-patch run {maintenance_run.id} "
+                            f"to {maintenance_run.status}."
+                        )
+                    record_host_pressure_pause(config.database_url, "parser_patch")
+                elif maintenance_run.status == "rollback_queued":
+                    process_rollback_run(config, settings, maintenance_run)
+                else:
+                    process_auto_merge_run(config, settings, maintenance_run)
+            if config.run_once:
+                return
+            if not acquired:
+                time.sleep(settings.poll_interval_seconds)
+            continue
+
+        auto_queue_next_eligible_run(config, settings)
+        enqueue_pending_parser_patch_jobs(config)
+        pending_id = next_job_id(config.database_url, "parser_patch")
+        if pending_id is None:
             if config.run_once:
                 return
             time.sleep(settings.poll_interval_seconds)
             continue
+
+        try:
+            validate_codex_auth_file(CANONICAL_CODEX_AUTH_FILE)
+            record_readiness(config.database_url, ready=True)
+        except Exception:
+            record_readiness(
+                config.database_url,
+                ready=False,
+                error_code="codex_auth_unavailable",
+            )
+            if config.run_once:
+                return
+            time.sleep(settings.poll_interval_seconds)
+            continue
+
         with heavy_job_lease(
             config.database_url,
             workload="parser_patch",
-            run_id=run.id,
+            run_id=pending_id,
         ) as acquired:
             if not acquired:
-                restored = requeue_deferred_claim(config, run)
-                if not restored:
-                    raise RuntimeError(
-                        f"Could not restore deferred auto-patch run {run.id} to {run.status}."
-                    )
-                print(
-                    f"Deferred auto-patch run {run.id}: the global heavy-job gate is unavailable.",
-                    flush=True,
-                )
-            elif run.status == "rollback_queued":
-                process_rollback_run(config, settings, run)
-            elif run.status == "auto_merge_queued":
-                process_auto_merge_run(config, settings, run)
+                record_host_pressure_pause(config.database_url, "parser_patch")
             else:
-                process_run(config, settings, run)
+                queue_job = claim_job(config.database_url, "parser_patch")
+                if queue_job is not None:
+                    run = claim_parser_patch_run(config, queue_job)
+                    if run is None:
+                        succeed_job(
+                            config.database_url,
+                            queue_job,
+                            details={"result": "already_resolved"},
+                        )
+                    else:
+                        try:
+                            process_run(config, settings, run)
+                        except Exception as error:
+                            code = sanitized_error_code(error)
+                            if code == "subscription_rate_limited":
+                                retry_at = rate_limit_job(config.database_url, queue_job, error)
+                                print(
+                                    json.dumps(
+                                        {
+                                            "action": "rate_limited",
+                                            "jobId": queue_job.id,
+                                            "nextRetryAt": retry_at.isoformat(),
+                                        },
+                                        sort_keys=True,
+                                    ),
+                                    flush=True,
+                                )
+                            elif code == "codex_auth_unavailable":
+                                retry_at = defer_job_for_auth(
+                                    config.database_url,
+                                    queue_job,
+                                    error,
+                                )
+                                record_readiness(
+                                    config.database_url,
+                                    ready=False,
+                                    error_code=code,
+                                )
+                                print(
+                                    json.dumps(
+                                        {
+                                            "action": "auth_degraded",
+                                            "jobId": queue_job.id,
+                                            "nextRetryAt": retry_at.isoformat(),
+                                        },
+                                        sort_keys=True,
+                                    ),
+                                    flush=True,
+                                )
+                            else:
+                                fail_job(config.database_url, queue_job, error)
+                        else:
+                            succeed_job(
+                                config.database_url,
+                                queue_job,
+                                details={"autoPatchRunId": run.id},
+                            )
         if config.run_once:
             return
         if not acquired:

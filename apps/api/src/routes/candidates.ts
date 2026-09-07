@@ -1,14 +1,12 @@
 import {
   CandidateEntityTypeSchema,
-  CandidatePayloadSchema,
-  type StructuredExtractionRequest
+  CandidatePayloadSchema
 } from "@topomare/rockingest-core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
-import { createStructuredExtractor } from "../extraction/providers.js";
 import { findOrCreateReviewer } from "../reviewers.js";
-import { loadRuntimeSettings } from "../runtimeSettings.js";
+import { workspaceActorForRequest } from "../workspaceFacade.js";
 
 const ReviewBodySchema = z.object({
   reviewerName: z.string().min(1).default("Local reviewer"),
@@ -26,15 +24,17 @@ const ReviewBodySchema = z.object({
   }
 });
 
+const RepairTaskSchema = z.enum([
+  "classify_page_regions",
+  "extract_route_candidates",
+  "extract_access_and_hazards",
+  "extract_approach_and_parking",
+  "match_topo_labels"
+]);
+
 const RepairBodySchema = z.object({
   includeImage: z.boolean().default(true),
-  task: z.enum([
-    "classify_page_regions",
-    "extract_route_candidates",
-    "extract_access_and_hazards",
-    "extract_approach_and_parking",
-    "match_topo_labels"
-  ]).optional()
+  task: RepairTaskSchema.optional()
 });
 
 const candidateSelect = `
@@ -116,7 +116,7 @@ function candidateGroupBy(): string {
   return "GROUP BY c.id, d.id, p.id";
 }
 
-function inferRepairTask(entityType: string): StructuredExtractionRequest["task"] {
+function inferRepairTask(entityType: string): z.infer<typeof RepairTaskSchema> {
   switch (entityType) {
     case "approach":
     case "parking":
@@ -274,10 +274,16 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
       }
       const candidateRow = requireRow(candidate.rows);
 
-      const reviewer = await findOrCreateReviewer(client, {
-        reviewerName: body.reviewerName,
-        ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
-      });
+      const workspaceActor = workspaceActorForRequest(request);
+      const reviewer = await findOrCreateReviewer(client, workspaceActor
+        ? {
+            reviewerName: workspaceActor.displayName,
+            topomareUserId: workspaceActor.topomareUserId
+          }
+        : {
+            reviewerName: body.reviewerName,
+            ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
+          });
       const reviewerId = reviewer.id as string;
 
       const decision = await client.query(
@@ -350,55 +356,26 @@ export async function registerCandidateRoutes(app: FastifyInstance): Promise<voi
     }
 
     const row = candidate.rows[0];
-    const runtimeSettings = await loadRuntimeSettings(pool);
-    const extractor = createStructuredExtractor(runtimeSettings.llm);
-    const result = await extractor.extract({
-      task: body.task ?? inferRepairTask(row.entity_type as string),
-      schemaVersion: "candidate-payload-v1",
-      sourceDocumentId: row.source_document_id,
-      sourcePageId: row.source_page_id ?? undefined,
-      pageNumber: row.page_number ?? undefined,
-      text: [
-        "Candidate to repair or verify:",
-        JSON.stringify(
-          {
-            entityType: row.entity_type,
-            rawPayload: row.raw_payload,
-            normalizedPayload: row.normalized_payload,
-            sourceCitations: row.source_citations
-          },
-          null,
-          2
-        ),
-        "",
-        "Source page text:",
-        row.text_content ?? ""
-      ].join("\n"),
-      imageStoragePath: body.includeImage ? row.image_storage_path ?? undefined : undefined
-    });
-
-    await pool.query(
+    const queued = await pool.query(
       `
-        INSERT INTO extraction_artifacts (
-          ingestion_run_id,
-          source_page_id,
-          artifact_type,
-          extractor_name,
-          extractor_version,
-          payload,
-          confidence
-        )
-        VALUES ($1, $2, 'candidate_repair', $3, '0.1.0', $4, $5)
+        INSERT INTO codex_jobs (workload, resource_type, resource_id, input_json)
+        VALUES ('targeted_repair', 'candidate', $1, $2)
+        ON CONFLICT (workload, resource_type, resource_id)
+          WHERE state IN ('queued', 'running', 'rate_limited')
+        DO UPDATE SET updated_at = codex_jobs.updated_at
+        RETURNING id::text, state, created_at AS "createdAt"
       `,
       [
-        row.ingestion_run_id,
-        row.source_page_id,
-        `llm:${result.provider}`,
-        result,
-        result.confidence ?? null
+        row.id,
+        {
+          task: body.task ?? inferRepairTask(row.entity_type as string),
+          includeImage: body.includeImage,
+          ingestionRunId: row.ingestion_run_id,
+          sourceDocumentId: row.source_document_id,
+          sourcePageId: row.source_page_id
+        }
       ]
     );
-
-    return { result };
+    return reply.code(202).send({ job: queued.rows[0] });
   });
 }

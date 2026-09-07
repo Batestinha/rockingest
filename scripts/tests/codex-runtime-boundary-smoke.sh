@@ -27,17 +27,20 @@ cleanup() {
 trap cleanup EXIT
 
 # Run the controller with the exact production identity/capability shape. The
-# Codex process receives only a scoped proxy credential; upstream/provider,
-# database, GitHub, and browser credentials cannot cross the environment or
-# filesystem boundary.
+# Codex process receives only a disposable staged ChatGPT cache; API keys,
+# retired proxy settings, database, GitHub, and browser credentials cannot
+# cross the environment or filesystem boundary.
 docker run --rm --init --user 0:0 --network none --read-only --cap-drop ALL \
   --cap-add CHOWN --cap-add KILL --cap-add SETGID --cap-add SETUID \
   --security-opt no-new-privileges \
   --tmpfs /tmp:size=64m,mode=1777 \
+  --tmpfs /etc/topomare:size=1m,mode=0700 \
   -e CODEX_CHILD_UID=10002 \
   -e CODEX_CHILD_GID=10002 \
   -e ROCKINGEST_MODEL_PROXY_TOKEN=proxy-test-token-xxxxxxxxxxxxxxxx \
   -e ROCKINGEST_MODEL_PROXY_BASE_URL=http://model-budget-proxy:4101/v1 \
+  -e API_BASE_URL=https://api.openai.com/v1 \
+  -e CODEX_SUBSCRIPTION_AUTH_FILE=/etc/topomare/rockingest/secrets/codex-subscription/auth.json \
   -e DATABASE_URL=postgres://must-not-cross \
   -e GH_TOKEN=ghp_must_not_cross \
   -e OPENAI_API_KEY=sk-must-not-cross \
@@ -68,6 +71,9 @@ forbidden = (
     "DATABASE_URL",
     "GH_TOKEN",
     "OPENAI_API_KEY",
+    "API_BASE_URL",
+    "ROCKINGEST_MODEL_PROXY_TOKEN",
+    "ROCKINGEST_MODEL_PROXY_BASE_URL",
     "CODEX_AUTH_FILE",
     "POSTGRES_BOOTSTRAP_PASSWORD",
     "PLATFORM_API_ORIGIN",
@@ -83,10 +89,9 @@ forbidden = json.loads(sys.argv[1])
 present = [name for name in forbidden if name in os.environ]
 if present:
     raise SystemExit(f"controller secrets crossed into the child environment: {present}")
-if os.environ.get("ROCKINGEST_MODEL_PROXY_TOKEN") != "proxy-test-token-xxxxxxxxxxxxxxxx":
-    raise SystemExit("scoped model-proxy token was not passed exactly")
-if list(Path(os.environ["CODEX_HOME"]).iterdir()):
-    raise SystemExit("disposable Codex home was not empty")
+auth = Path(os.environ["CODEX_HOME"]) / "auth.json"
+if not auth.is_file() or auth.stat().st_mode & 0o777 != 0o600:
+    raise SystemExit("disposable Codex home has no private staged auth cache")
 try:
     Path(f"/proc/{os.getppid()}/environ").read_bytes()
 except PermissionError:
@@ -94,6 +99,15 @@ except PermissionError:
 else:
     raise SystemExit("child could read the controller process environment")
 '''
+
+canonical_auth = Path("/etc/topomare/rockingest/secrets/codex-subscription/auth.json")
+canonical_auth.parent.mkdir(parents=True, mode=0o700)
+canonical_auth.write_text(json.dumps({
+    "auth_mode": "chatgpt",
+    "OPENAI_API_KEY": None,
+    "tokens": {"account_id": "codex-boundary-test"},
+}), encoding="utf-8")
+canonical_auth.chmod(0o400)
 
 config = codex_child_process_config()
 with disposable_codex_directory(prefix="codex-boundary-") as raw_root:
@@ -185,4 +199,4 @@ except OSError as error:
 else:
  raise SystemExit("generated-code verifier unexpectedly allowed network socket creation")'
 
-printf 'Codex automation image %s passed proxy-only credential, UID-reaping, and verifier isolation.\n' "${automation_image_id}"
+printf 'Codex automation image %s passed subscription-auth staging, UID-reaping, and verifier isolation.\n' "${automation_image_id}"

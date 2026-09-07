@@ -22,15 +22,11 @@ const exactRoutes = [
   "/api/v1/auth/callback",
   "/api/v1/auth/session",
   "/api/v1/auth/logout",
+  "/api/v1/integrations/climbing-ingest/review-authorization",
+  "/api/v1/integrations/climbing-ingest/operation-authorization",
   "/api/v1/integrations/climbing-ingest/submission-authorization",
   "/api/v1/integrations/climbing-ingest/configuration-authorization",
-  "/api/v1/catalog/search",
-  "/api/v1/catalog/tree",
-  "/api/v1/catalog/proposals",
-  "/api/review/catalog-proposals",
-  "/api/review/source-pages/",
-  "/api/admin/model-credentials/openai",
-  "/api/admin/model-budget"
+  "/api/workspace/v1/"
 ];
 
 test("Caddy exposes only the reviewed browser API boundary", () => {
@@ -45,6 +41,17 @@ test("Caddy exposes only the reviewed browser API boundary", () => {
   assert.doesNotMatch(caddyfile, /handle \/api\/\* \{\s+reverse_proxy/u);
   assert.match(caddyfile, /header_up -Authorization/u);
   assert.match(caddyfile, /reverse_proxy web:8080/u);
+  for (const retiredPublicRoute of [
+    "/api/review/catalog-proposals",
+    "/api/admin/model-credentials/openai",
+    "/api/admin/model-budget",
+    "/api/v1/catalog/search",
+    "/api/v1/catalog/proposals"
+  ]) {
+    assert.doesNotMatch(caddyfile, new RegExp(retiredPublicRoute.replaceAll("/", "\\/"), "u"));
+  }
+  assert.match(caddyfile, /@workspace \{\s+method GET POST PUT PATCH\s+path \/api\/workspace\/v1\/\*/u);
+  assert.doesNotMatch(caddyfile, /@workspace \{[^}]*method[^\n]*DELETE/su);
 });
 
 test("published web and gateway images exercise bearer rejection and exact cookie forwarding", () => {
@@ -136,12 +143,14 @@ test("Codex automation uses image-contained code and a distinct reaped child ide
     assert.match(block, /CODEX_CHILD_UID: "10002"/u);
     assert.match(block, /CODEX_CHILD_GID: "10002"/u);
     assert.match(block, /tmpfs:\s+- \/tmp:size=/u);
-    assert.match(block, /ROCKINGEST_MODEL_PROXY_TOKEN:/u);
-    assert.match(block, /ROCKINGEST_MODEL_PROXY_BASE_URL:/u);
+    assert.match(block,
+      /CODEX_SUBSCRIPTION_AUTH_FILE: \/etc\/topomare\/rockingest\/secrets\/codex-subscription\/auth\.json/u);
+    assert.match(block, /ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR/u);
+    assert.doesNotMatch(block, /ROCKINGEST_MODEL_PROXY|OPENAI_API_KEY|API_BASE_URL/u);
   }
   for (const block of [autoPatchBlock, runtimeReviewBlock, candidateReviewBlock]) {
     assert.match(block, /\n\s+HOME: \/tmp\/controller(?:\n|$)/u);
-    assert.doesNotMatch(block, /CODEX_HOME|CODEX_CONTROLLER_HOST_HOME|auth\.json/u);
+    assert.doesNotMatch(block, /CODEX_HOME|CODEX_CONTROLLER_HOST_HOME/u);
   }
   for (const block of [runtimeReviewBlock, candidateReviewBlock]) {
     assert.match(block, /read_only: true/u);

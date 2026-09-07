@@ -8,24 +8,15 @@ case "$operation" in
   backup) mode=backup ;;
   restore-rehearsal) mode=restore-rehearsal ;;
   restic-init) mode=init ;;
-  model-credential-import) mode= ;;
-  *) printf 'accepted operation: backup|restore-rehearsal|restic-init|model-credential-import\n' >&2; exit 64 ;;
+  *) printf 'accepted operation: backup|restore-rehearsal|restic-init\n' >&2; exit 64 ;;
 esac
 [[ $# == 1 ]] || { printf 'arbitrary launcher arguments are forbidden\n' >&2; exit 64; }
 
-if [[ $operation == model-credential-import \
-   && -L /opt/topomare/rockingest/commissioning \
-   && -L /etc/topomare/rockingest/commissioning.env ]]; then
-  readonly release_link=/opt/topomare/rockingest/commissioning
-  readonly environment_link=/etc/topomare/rockingest/commissioning.env
-elif [[ -L /opt/topomare/rockingest/current && -L /etc/topomare/rockingest/production.env ]]; then
+if [[ -L /opt/topomare/rockingest/current && -L /etc/topomare/rockingest/production.env ]]; then
   readonly release_link=/opt/topomare/rockingest/current
   readonly environment_link=/etc/topomare/rockingest/production.env
-elif [[ -L /opt/topomare/rockingest/commissioning && -L /etc/topomare/rockingest/commissioning.env ]]; then
-  readonly release_link=/opt/topomare/rockingest/commissioning
-  readonly environment_link=/etc/topomare/rockingest/commissioning.env
 else
-  printf 'no active or commissioning release exists\n' >&2
+  printf 'no active release exists\n' >&2
   exit 69
 fi
 
@@ -52,30 +43,6 @@ readonly compose_file=$release_root/ops/production/compose.yaml
 }
 
 cd "$release_root"
-if [[ $operation == model-credential-import ]]; then
-  mapfile -t credential_path_lines < <(
-    /usr/bin/grep -E '^ROCKINGEST_OPENAI_API_KEY_FILE=' "$environment_file" || true
-  )
-  [[ ${#credential_path_lines[@]} == 1 ]] || {
-    printf 'release environment has no single OpenAI credential import path\n' >&2
-    exit 65
-  }
-  readonly credential_file=${credential_path_lines[0]#*=}
-  [[ $credential_file == /etc/topomare/rockingest/secrets/* \
-     && $(/usr/bin/dirname -- "$credential_file") == /etc/topomare/rockingest/secrets \
-     && -f $credential_file && ! -L $credential_file \
-     && $(/usr/bin/stat -c %u:%g:%a:%h -- "$credential_file") == 0:0:400:1 \
-     && $(/usr/bin/stat -c %s -- "$credential_file") -ge 20 \
-     && $(/usr/bin/stat -c %s -- "$credential_file") -le 514 ]] || {
-    printf 'OpenAI credential import file is unavailable or unsafe\n' >&2
-    exit 65
-  }
-  exec /usr/bin/docker compose \
-    --env-file "$environment_file" \
-    --file "$compose_file" \
-    exec -T api node apps/api/dist/importModelCredential.js <"$credential_file"
-fi
-
 exec /usr/bin/docker compose \
   --env-file "$environment_file" \
   --file "$compose_file" \

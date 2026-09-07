@@ -19,8 +19,9 @@ import {
   Typography
 } from "antd";
 import {
-  Settings,
+  BarChart3,
   CheckCircle2,
+  Database,
   Eye,
   LogIn,
   LogOut,
@@ -28,21 +29,26 @@ import {
   Search,
   Send,
   ShieldAlert,
+  Wrench,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   ApiError,
   beginLogin,
   ingestApi,
   type CatalogSearchResult,
   type CatalogSubmission,
+  type FinalStampMutation,
   type ReviewProposal,
   type Session,
-  type Visibility
+  type Visibility,
+  type WorkspaceAccess
 } from "./api.js";
 import { CatalogEntitySelect } from "./CatalogEntitySelect.js";
-import { Administration } from "./Administration.js";
+import { Dashboard } from "./Dashboard.js";
+import { Operations } from "./Operations.js";
+import { Sources } from "./Sources.js";
 import {
   buildCatalogSelection,
   catalogMappingRule,
@@ -168,6 +174,63 @@ function EvidenceReport({ title, value, empty }: { title: string; value: unknown
   );
 }
 
+function diffValue(value: unknown): string {
+  const scalar = extractedValue(value);
+  if (scalar !== null) return scalar;
+  if (value === null || value === undefined) return "Not present";
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "Unrenderable value";
+  }
+}
+
+function CandidateCodexDiff({ proposal }: { proposal: ReviewProposal }) {
+  const candidate = record(proposal.candidate.rawPayload) ?? {};
+  const codex = record(proposal.editedPayload);
+  if (!codex) {
+    return (
+      <Card size="small" title="Deterministic candidate / Codex diff">
+        <Alert
+          type="info"
+          showIcon
+          message="Codex proposed no field edits"
+          description={`The deterministic candidate is unchanged; Codex recommended ${proposal.requestedDecision.replaceAll("_", " ")}. Compare the reviewed facts with the source evidence below before applying the Final Stamp.`}
+        />
+      </Card>
+    );
+  }
+
+  const keys = [...new Set([...Object.keys(candidate), ...Object.keys(codex)])]
+    .filter((key) => key !== "entityType");
+  const changes = keys.flatMap((key) => {
+    const before = diffValue(candidate[key]);
+    const after = diffValue(codex[key]);
+    return before === after ? [] : [{ key, before, after }];
+  });
+
+  return (
+    <Card size="small" title={`Deterministic candidate / Codex diff (${changes.length})`}>
+      {changes.length ? (
+        <List
+          size="small"
+          dataSource={changes}
+          renderItem={(change) => (
+            <List.Item>
+              <Descriptions size="small" column={1} className="full-width" title={FIELD_LABELS[change.key] ?? humanLabel(change.key)}>
+                <Descriptions.Item label="Deterministic candidate">{change.before}</Descriptions.Item>
+                <Descriptions.Item label="Codex proposed value">{change.after}</Descriptions.Item>
+              </Descriptions>
+            </List.Item>
+          )}
+        />
+      ) : (
+        <Text type="secondary">Codex supplied an edited payload, but it does not change any visible candidate fields.</Text>
+      )}
+    </Card>
+  );
+}
+
 function proposedOutcome(proposal: ReviewProposal): { action: string; confirmation: string; danger: boolean } {
   const decision = extractedValue(record(proposal.proposedDecision)?.decision) ?? proposal.requestedDecision;
   switch (decision) {
@@ -219,6 +282,8 @@ function CandidateEvidence({ proposal }: { proposal: ReviewProposal }) {
 
   return (
     <Space direction="vertical" size="middle" className="full-width">
+      <CandidateCodexDiff proposal={proposal} />
+
       <Descriptions column={{ xs: 1, md: 2 }} bordered size="small" title="Reviewed facts">
         {fields.flatMap((key) => {
           const value = extractedValue(payload[key]);
@@ -427,7 +492,50 @@ function MappingPanel({ proposal, onSubmitted }: {
   );
 }
 
-function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload: () => Promise<void> }) {
+function PersistedSubmissionReceipt({ proposal }: { proposal: ReviewProposal }) {
+  const receipt = proposal.submissionReceipt;
+  if (!receipt) return null;
+
+  return (
+    <Card title="Immutable Catalog submission receipt">
+      <Alert
+        type="success"
+        showIcon
+        message={receipt.centralCreated ? "Proposal submitted" : "Exact RockDB replay receipted"}
+        description={(
+          <Descriptions column={{ xs: 1, md: 2 }} size="small">
+            <Descriptions.Item label="RockDB state at receipt">{receipt.centralState}</Descriptions.Item>
+            <Descriptions.Item label="Submitted">{dateLabel(receipt.submittedAt)}</Descriptions.Item>
+            <Descriptions.Item label="RockDB proposal">
+              <Text copyable={{ text: receipt.centralProposalId }}>{receipt.centralProposalId}</Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Local snapshot">
+              <Text copyable={{ text: receipt.snapshotId }}>{receipt.snapshotId}</Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Envelope SHA-256" span={2}>
+              <Text copyable={{ text: receipt.envelopeSha256 }}>{receipt.envelopeSha256}</Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Receipt payload SHA-256" span={2}>
+              <Text copyable={{ text: receipt.centralPayloadSha256 }}>{receipt.centralPayloadSha256}</Text>
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      />
+    </Card>
+  );
+}
+
+function ProposalDetail({
+  proposal,
+  reload,
+  onFinalized,
+  canSubmit
+}: {
+  proposal: ReviewProposal;
+  reload: () => Promise<void>;
+  onFinalized: (result: FinalStampMutation) => void;
+  canSubmit: boolean;
+}) {
   const { message, modal } = AntApp.useApp();
   const [refusalOpen, setRefusalOpen] = useState(false);
   const [refusalAction, setRefusalAction] = useState<"abort" | "send_back_to_campaign">("send_back_to_campaign");
@@ -445,10 +553,10 @@ function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload
   }) => {
     setWorking(true);
     try {
-      await ingestApi.finalize(proposal.id, body);
+      const result = await ingestApi.finalize(proposal.id, body);
       setRefusalOpen(false);
       void message.success(body.action === "approve" ? "Final stamp recorded." : "Proposal refused.");
-      await reload();
+      onFinalized(result);
     } catch (error) {
       void message.error(error instanceof Error ? error.message : "Final stamp failed.");
     } finally {
@@ -495,8 +603,9 @@ function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload
         <Descriptions column={{ xs: 1, md: 2 }} size="small">
           <Descriptions.Item label="Requested decision">{proposal.requestedDecision}</Descriptions.Item>
           <Descriptions.Item label="Citations checked">{proposal.checkedCitations ? "Yes" : "No"}</Descriptions.Item>
-          <Descriptions.Item label="Reviewer">{proposal.reviewerName}</Descriptions.Item>
+          <Descriptions.Item label="Codex proposer">{proposal.reviewerName}</Descriptions.Item>
           <Descriptions.Item label="Created">{dateLabel(proposal.createdAt)}</Descriptions.Item>
+          {proposal.finalizedAt ? <Descriptions.Item label="Final Stamp recorded">{dateLabel(proposal.finalizedAt)}</Descriptions.Item> : null}
         </Descriptions>
         <Paragraph>{proposal.rationale}</Paragraph>
       </Card>
@@ -522,8 +631,16 @@ function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload
         </Card>
       ) : null}
 
-      {proposal.status === "applied" && ["approved", "edited"].includes(proposal.appliedDecision ?? "") ? (
-        <MappingPanel key={proposal.id} proposal={proposal} onSubmitted={() => undefined} />
+      {proposal.status === "applied" && proposal.submissionReceipt ? (
+        <PersistedSubmissionReceipt proposal={proposal} />
+      ) : null}
+
+      {proposal.status === "applied" && !proposal.submissionReceipt && canSubmit && ["approved", "edited"].includes(proposal.appliedDecision ?? "") ? (
+        <MappingPanel key={proposal.id} proposal={proposal} onSubmitted={() => { void reload(); }} />
+      ) : null}
+
+      {proposal.status === "applied" && !proposal.submissionReceipt && !canSubmit && ["approved", "edited"].includes(proposal.appliedDecision ?? "") ? (
+        <Alert type="info" showIcon message="Final Stamp recorded" description="A Platform submission grant is required to map and submit this sealed proposal to RockDB." />
       ) : null}
 
       {proposal.status === "applied" && !["approved", "edited"].includes(proposal.appliedDecision ?? "") ? (
@@ -587,15 +704,7 @@ function ProposalDetail({ proposal, reload }: { proposal: ReviewProposal; reload
   );
 }
 
-function Workspace({
-  session,
-  canSubmit,
-  canConfigure
-}: {
-  session: Session;
-  canSubmit: boolean;
-  canConfigure: boolean;
-}) {
+function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubmit: boolean }) {
   const { message } = AntApp.useApp();
   const [status, setStatus] = useState<ProposalStatus>("proposed");
   const [queryDraft, setQueryDraft] = useState("");
@@ -605,13 +714,10 @@ function Workspace({
   const [total, setTotal] = useState(0);
   const [selectedId, setSelectedId] = useState<string>();
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<"review" | "administration">(
-    canConfigure ? "administration" : "review"
-  );
   const pageSize = 20;
 
   const reload = useCallback(async () => {
-    if (!canSubmit) {
+    if (!canReview) {
       setLoading(false);
       return;
     }
@@ -638,52 +744,31 @@ function Workspace({
     } finally {
       setLoading(false);
     }
-  }, [canSubmit, message, page, query, status]);
+  }, [canReview, message, page, query, status]);
 
   useEffect(() => { void reload(); }, [reload]);
   const selected = useMemo(
     () => proposals.find((proposal) => proposal.id === selectedId),
     [proposals, selectedId]
   );
-
-  const logout = async () => {
-    try {
-      await ingestApi.logout();
-      window.location.assign("/");
-    } catch (error) {
-      void message.error(error instanceof Error ? error.message : "Logout failed.");
-    }
-  };
+  const handleFinalized = useCallback((result: FinalStampMutation) => {
+    const nextStatus: ProposalStatus = result.action === "approve" ? result.result.status : "refused";
+    setPage(1);
+    setStatus(nextStatus);
+    // Pin the just-stamped proposal while the next-state queue loads so the
+    // human can continue directly to Catalog mapping or inspect a block.
+    setQueryDraft(result.proposalId);
+    setQuery(result.proposalId);
+    setSelectedId(result.proposalId);
+  }, []);
 
   return (
-    <Layout className="app-shell">
-      <Header className="app-header">
-        <div>
-          <Text className="eyebrow">TOPOMARE</Text>
-          <Title level={3}>Ingest review</Title>
-        </div>
-        <Space wrap>
-          {canSubmit ? (
-            <Button type={view === "review" ? "primary" : "default"} icon={<Eye size={16} />} onClick={() => setView("review")}>
-              Review
-            </Button>
-          ) : null}
-          {canConfigure ? (
-            <Button
-              type={view === "administration" ? "primary" : "default"}
-              icon={<Settings size={16} />}
-              onClick={() => setView("administration")}
-            >
-              Administration
-            </Button>
-          ) : null}
-          <Text className="signed-in-user">{session.user.displayName}</Text>
-          <Button icon={<LogOut size={16} />} onClick={() => void logout()}>Sign out</Button>
-        </Space>
-      </Header>
-      <Content className="workspace-content">
-        {view === "administration" && canConfigure ? <Administration /> : (
-          <>
+    <>
+      <div className="page-heading">
+        <div><Text className="eyebrow">HUMAN DECISION</Text><Title level={2}>Review and Final Stamp</Title><Text type="secondary">Candidate output remains evidence until a human records the immutable final decision.</Text></div>
+        <Eye size={28} />
+      </div>
+      {!canReview ? <Alert type="warning" showIcon message="A Platform review grant is required." /> : <>
         <Card className="queue-toolbar">
           <div className="toolbar-grid">
             <SearchInput
@@ -757,12 +842,76 @@ function Workspace({
 
           <Card className="proposal-detail">
             {selected
-              ? <ProposalDetail proposal={selected} reload={reload} />
+              ? <ProposalDetail proposal={selected} reload={reload} onFinalized={handleFinalized} canSubmit={canSubmit} />
               : <Empty description="Select a proposal to inspect its evidence" />}
           </Card>
         </div>
-          </>
-        )}
+      </>}
+    </>
+  );
+}
+
+type WorkspaceView = "dashboard" | "sources" | "review" | "operations";
+
+function Workspace({ session, access }: { session: Session; access: WorkspaceAccess }) {
+  const { message } = AntApp.useApp();
+  const [view, setView] = useState<WorkspaceView>(access.operate ? "dashboard" : "review");
+  const [codexWarning, setCodexWarning] = useState<string>();
+
+  useEffect(() => {
+    if (!access.operate) return;
+    void ingestApi.codexRuntime().then((runtime) => {
+      setCodexWarning(runtime.auth.status === "ready" ? undefined : runtime.auth.errorCode ?? "Codex subscription authentication is not ready.");
+    }).catch(() => setCodexWarning("Codex readiness could not be checked."));
+  }, [access.operate]);
+
+  const logout = async () => {
+    try {
+      await ingestApi.logout();
+      window.location.assign("/");
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : "Logout failed.");
+    }
+  };
+
+  const navigation: Array<{ key: WorkspaceView; label: string; icon: ReactNode; visible: boolean }> = [
+    { key: "dashboard", label: "Dashboard", icon: <BarChart3 size={16} />, visible: access.operate },
+    { key: "sources", label: "Sources", icon: <Database size={16} />, visible: access.operate },
+    { key: "review", label: "Review", icon: <Eye size={16} />, visible: access.review },
+    { key: "operations", label: "Operations", icon: <Wrench size={16} />, visible: access.operate }
+  ];
+
+  return (
+    <Layout className="app-shell">
+      <Header className="app-header">
+        <div className="brand-lockup">
+          <Text className="eyebrow">TOPOMARE</Text>
+          <Title level={3}>Rockingest</Title>
+        </div>
+        <nav className="workspace-nav" aria-label="Rockingest workspace">
+          {navigation.filter((item) => item.visible).map((item) => (
+            <Button key={item.key} type={view === item.key ? "primary" : "text"} icon={item.icon} onClick={() => setView(item.key)}>{item.label}</Button>
+          ))}
+        </nav>
+        <Space wrap className="session-actions">
+          <Text className="signed-in-user">{session.user.displayName}</Text>
+          <Button icon={<LogOut size={16} />} onClick={() => void logout()}>Sign out</Button>
+        </Space>
+      </Header>
+      {codexWarning ? (
+        <Alert
+          banner
+          type="warning"
+          showIcon
+          message="Codex work is degraded"
+          description={`${codexWarning} An operator must complete a fresh ChatGPT login on the host and run the root-only, no-argument codex-auth-import launcher. Deterministic capture and human review remain available.`}
+        />
+      ) : null}
+      <Content className="workspace-content">
+        {view === "dashboard" && access.operate ? <Dashboard onNavigate={setView} /> : null}
+        {view === "sources" && access.operate ? <Sources /> : null}
+        {view === "review" && access.review ? <ReviewWorkspace canReview={access.review} canSubmit={access.submit} /> : null}
+        {view === "operations" && access.operate ? <Operations /> : null}
       </Content>
     </Layout>
   );
@@ -770,28 +919,38 @@ function Workspace({
 
 function SessionBoundary() {
   const [session, setSession] = useState<Session>();
-  const [access, setAccess] = useState({ canSubmit: false, canConfigure: false });
+  const [access, setAccess] = useState<WorkspaceAccess>({ review: false, operate: false, submit: false, configure: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
     void ingestApi.session()
       .then(async (value) => {
-        const [submission, configuration] = await Promise.allSettled([
+        const [review, operation, submission, configuration] = await Promise.allSettled([
+          ingestApi.reviewAuthorization(),
+          ingestApi.operationAuthorization(),
           ingestApi.submissionAuthorization(),
           ingestApi.configurationAuthorization()
         ]);
-        const canSubmit = submission.status === "fulfilled";
-        const canConfigure = configuration.status === "fulfilled";
-        for (const authorization of [submission, configuration]) {
+        const projections = [review, operation, submission, configuration];
+        for (const authorization of projections) {
           if (authorization.status === "fulfilled" && authorization.value.topomareUserId !== value.user.id) {
             throw new ApiError(502, "identity_projection_mismatch", "Topomare returned inconsistent session identities.");
           }
+          if (authorization.status === "rejected" && (!(authorization.reason instanceof ApiError) || authorization.reason.status !== 403)) {
+            throw authorization.reason;
+          }
         }
-        if (!canSubmit && !canConfigure) {
-          throw new ApiError(403, "application_access_denied", "This account has no Rockingest review or administration grant.");
+        const nextAccess: WorkspaceAccess = {
+          review: review.status === "fulfilled",
+          operate: operation.status === "fulfilled",
+          submit: submission.status === "fulfilled",
+          configure: configuration.status === "fulfilled"
+        };
+        if (!Object.values(nextAccess).some(Boolean)) {
+          throw new ApiError(403, "application_access_denied", "This account has no Rockingest workspace grant.");
         }
-        setAccess({ canSubmit, canConfigure });
+        setAccess(nextAccess);
         setSession(value);
         setError(undefined);
       })
@@ -805,17 +964,22 @@ function SessionBoundary() {
   }, []);
 
   if (loading) {
-    return <div className="session-screen"><Spin size="large" tip="Checking Topomare session" /></div>;
+    return (
+      <Layout className="app-shell shell-loading">
+        <Header className="app-header"><div><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div><Spin /></Header>
+        <Content className="workspace-content"><Card><Spin size="large" tip="Checking the exact Platform session and workspace grants" /><div className="loading-lines" /></Card></Content>
+      </Layout>
+    );
   }
   if (!session) {
     return (
       <div className="session-screen">
         <Card className="session-card">
           <Text className="eyebrow">TOPOMARE</Text>
-          <Title level={2}>Climbing ingest review</Title>
+          <Title level={2}>Rockingest workspace</Title>
           <Paragraph>
-            Sign in with the dedicated Topomare browser session to review source evidence, apply a final human stamp,
-            and submit a versioned Catalog proposal.
+            Sign in with the dedicated Topomare browser session to capture immutable sources, supervise extraction,
+            apply a human Final Stamp, and submit strict Catalog proposals.
           </Paragraph>
           {error ? <Alert type="error" showIcon message="Session unavailable" description={error} /> : null}
           <Button type="primary" size="large" icon={<LogIn size={18} />} onClick={beginLogin}>
@@ -825,7 +989,29 @@ function SessionBoundary() {
       </div>
     );
   }
-  return <Workspace session={session} canSubmit={access.canSubmit} canConfigure={access.canConfigure} />;
+  return <Workspace session={session} access={access} />;
+}
+
+class WorkspaceErrorBoundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {};
+
+  static getDerivedStateFromError(error: Error) { return { error }; }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Rockingest workspace render failure", error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="session-screen">
+        <Card className="session-card">
+          <Alert type="error" showIcon message="The workspace could not render" description={this.state.error.message} />
+          <Button type="primary" onClick={() => window.location.reload()}>Reload workspace</Button>
+        </Card>
+      </div>
+    );
+  }
 }
 
 export function App() {
@@ -839,7 +1025,7 @@ export function App() {
       }
     }}>
       <AntApp>
-        <SessionBoundary />
+        <WorkspaceErrorBoundary><SessionBoundary /></WorkspaceErrorBoundary>
       </AntApp>
     </ConfigProvider>
   );

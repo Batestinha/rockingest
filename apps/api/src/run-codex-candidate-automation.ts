@@ -2,14 +2,22 @@ import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { recordCampaignEvent } from "./campaignEvents.js";
 import { pool, closeDb } from "./db.js";
 import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContexts } from "./codexAcceptanceCriteria.js";
-import { applyCodexCandidateDecisionImport, exportCodexCandidateReviewContexts } from "./codexCandidateDecisions.js";
+import {
+  CodexCandidateDecisionImportSchema,
+  exportCodexCandidateReviewContexts,
+  stageCodexCandidateDecisionImport
+} from "./codexCandidateDecisions.js";
+import {
+  assertExactCandidateDecisionCoverage,
+  enqueueEligibleCandidateReviewJobs
+} from "./codexCandidateReviewQueue.js";
 import { automationPauseReason } from "./automationSafety.js";
 import {
   MAX_CODEX_OUTPUT_BYTES,
+  CANONICAL_CODEX_AUTH_FILE,
   codexReviewExecCommand,
   codexChildProcessOptions,
   copyStorageFileIntoWorkspace,
@@ -18,15 +26,30 @@ import {
   readCodexHandoffFile,
   reclaimCodexTree,
   runWithCodexChildBoundary,
-  stageCodexHome
+  stageCodexHome,
+  synchronizeRefreshedCodexAuth,
+  validateCodexAuthFile
 } from "./codexChildProcess.js";
-import { recordCodexUsageCrossCheck } from "./codexUsageCrossCheck.js";
+import {
+  type CodexJob,
+  type CodexWorkload,
+  claimCodexJob,
+  codexErrorCode,
+  deferCodexJobForAuth,
+  failCodexJob,
+  nextCodexJobId,
+  rateLimitCodexJob,
+  recordCodexHostPressurePause,
+  recordCodexReadiness,
+  requeueInterruptedCodexJobs,
+  succeedCodexJob
+} from "./codexJobQueue.js";
 import { acquireHeavyJobLease } from "./heavyJobLease.js";
 import { loadRuntimeSettings } from "./runtimeSettings.js";
 
 interface ActiveCandidateDocument {
-  campaignId: string;
-  iterationId: string;
+  campaignId: string | null;
+  iterationId: string | null;
   sourceDocumentId: string;
   ingestionRunId: string;
   originalFilename: string;
@@ -57,11 +80,6 @@ function envInt(name: string, fallback: number, minimum: number): number {
   return Number.isFinite(parsed) && parsed >= minimum ? parsed : fallback;
 }
 
-function envString(name: string): string | undefined {
-  const value = process.env[name]?.trim();
-  return value ? value : undefined;
-}
-
 function commandFromEnv(): string[] {
   const raw = process.env.CODEX_CANDIDATE_AUTOMATION_COMMAND
     ?? process.env.AUTO_PATCH_CODEX_COMMAND
@@ -76,9 +94,7 @@ function loadConfig(): CodexCandidateAutomationConfig {
     pollIntervalSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS", 20, 1),
     limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 25, 1), 100),
     timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60),
-    model: (envString("CODEX_CANDIDATE_AUTOMATION_MODEL")
-      ?? envString("AUTO_PATCH_MODEL")
-      ?? "gpt-5.6-luna") as "gpt-5.6-luna",
+    model: "gpt-5.6-luna",
     command: commandFromEnv()
   };
 }
@@ -115,43 +131,38 @@ function tailText(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `[truncated]\n${text.slice(-maxChars)}`;
 }
 
-async function activeCandidateDocument(): Promise<ActiveCandidateDocument | null> {
+async function candidateDocumentForJob(job: CodexJob): Promise<ActiveCandidateDocument | null> {
   const result = await pool.query<ActiveCandidateDocument>(
     `
       SELECT
         c.id::text AS "campaignId",
         i.id::text AS "iterationId",
         d.id::text AS "sourceDocumentId",
-        m.ingestion_run_id::text AS "ingestionRunId",
+        r.id::text AS "ingestionRunId",
         d.original_filename AS "originalFilename"
-      FROM training_campaigns c
-      JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
-      JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
-      JOIN source_documents d ON d.id = m.source_document_id
-      WHERE c.status = 'running'
-        AND c.auto_run_enabled = true
-        AND i.status = 'awaiting_codex'
-        AND EXISTS (
-          SELECT 1
-          FROM candidate_entities candidate
-          WHERE candidate.source_document_id = d.id
-            AND candidate.ingestion_run_id = m.ingestion_run_id
-            AND (
-              candidate.review_state = 'pending'
-              OR (
-                candidate.review_state = 'needs_more_context'
-                AND candidate.entity_type = 'access_note'
-              )
-            )
-        )
-      ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.created_at ASC
+      FROM ingestion_runs r
+      JOIN source_documents d ON d.id = r.source_document_id
+      LEFT JOIN LATERAL (
+        SELECT campaign.id, campaign.current_iteration_id
+        FROM training_campaign_metrics metric
+        JOIN training_campaigns campaign ON campaign.id = metric.campaign_id
+        WHERE metric.ingestion_run_id = r.id
+        ORDER BY metric.created_at DESC
+        LIMIT 1
+      ) c ON true
+      LEFT JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
+      WHERE r.id = CASE
+        WHEN $1 = 'ingestion_run' THEN $2::uuid
+        ELSE (SELECT ingestion_run_id FROM candidate_entities WHERE id = $2::uuid)
+      END
       LIMIT 1
-    `
+    `,
+    [job.resourceType, job.resourceId]
   );
   return result.rows[0] ?? null;
 }
 
-async function activeCriteriaCampaign(): Promise<ActiveCriteriaCampaign | null> {
+async function activeCriteriaCampaign(campaignId?: string): Promise<ActiveCriteriaCampaign | null> {
   const result = await pool.query<ActiveCriteriaCampaign>(
     `
       SELECT
@@ -162,6 +173,7 @@ async function activeCriteriaCampaign(): Promise<ActiveCriteriaCampaign | null> 
       JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
       JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
       WHERE c.status = 'running'
+        AND ($1::uuid IS NULL OR c.id = $1::uuid)
         AND c.auto_run_enabled = true
         AND i.status IN ('awaiting_codex', 'failed', 'awaiting_parser_patch')
         AND jsonb_array_length(COALESCE(m.metrics_json->'blockers', '[]'::jsonb)) > 0
@@ -190,9 +202,25 @@ async function activeCriteriaCampaign(): Promise<ActiveCriteriaCampaign | null> 
         )
       ORDER BY c.next_action_at ASC, i.iteration_number ASC, m.updated_at ASC
       LIMIT 1
-    `
+    `,
+    [campaignId ?? null]
   );
   return result.rows[0] ?? null;
+}
+
+async function enqueueEligibleCriteriaJob(): Promise<void> {
+  const campaign = await activeCriteriaCampaign();
+  if (!campaign) return;
+  await pool.query(
+    `
+      INSERT INTO codex_jobs (workload, resource_type, resource_id, input_json)
+      VALUES ('candidate_review', 'training_campaign', $1, $2)
+      ON CONFLICT (workload, resource_type, resource_id)
+        WHERE state IN ('queued', 'running', 'rate_limited')
+      DO NOTHING
+    `,
+    [campaign.campaignId, { reviewKind: "acceptance_criteria", iterationId: campaign.iterationId }]
+  );
 }
 
 function buildPrompt(context: unknown): string {
@@ -241,6 +269,7 @@ async function recordCandidateAutomationEvent(
     payload?: Record<string, unknown>;
   }
 ): Promise<void> {
+  if (!document.campaignId || !document.iterationId) return;
   await recordCampaignEvent(pool, {
     campaignId: document.campaignId,
     iterationId: document.iterationId,
@@ -312,15 +341,6 @@ async function runCodexExec(
   config: CodexCandidateAutomationConfig,
   promptInput: string | ((workspace: string) => Promise<string>)
 ): Promise<string> {
-  const runId = randomUUID();
-  const heavyLease = await acquireHeavyJobLease({
-    database: pool,
-    workload: "candidate_review",
-    runId
-  });
-  if (!heavyLease) {
-    throw new Error("Candidate review deferred by the global heavy-job gate.");
-  }
   let isolatedRoot: string | undefined;
   try {
     isolatedRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
@@ -336,22 +356,20 @@ async function runCodexExec(
     const prompt = typeof promptInput === "string" ? promptInput : await promptInput(workspace);
     const childEnvironment = await stageCodexHome(childOptions, runtimeRoot);
     await prepareCodexWorkspace(workspace, childOptions, { writable: false });
-    await prepareCodexWorkspace(runtimeRoot, childOptions, { writable: true });
     await createCodexHandoffFile(outputPath, childOptions);
     const invocation = codexReviewExecCommand({
       command: config.command,
       cwd: workspace,
       outputPath,
       codexHome: childEnvironment.CODEX_HOME ?? "",
-      model: config.model,
-      proxyBaseUrl: childEnvironment.ROCKINGEST_MODEL_PROXY_BASE_URL ?? "",
-      workload: "candidate_review",
-      runId
+      model: config.model
     });
 
-    const result = await runWithCodexChildBoundary(
-      childOptions,
-      () => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    let result: { code: number | null; stdout: string; stderr: string };
+    try {
+      result = await runWithCodexChildBoundary(
+        childOptions,
+        () => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
         const child = spawn(invocation.executable, invocation.args, {
           cwd: workspace,
           stdio: ["pipe", "pipe", "pipe"],
@@ -426,19 +444,15 @@ async function runCodexExec(
             finish(() => reject(error));
           }
         }
-      })
-    );
+        })
+      );
+    } finally {
+      await synchronizeRefreshedCodexAuth(childEnvironment, childOptions);
+    }
 
     if (result.code !== 0) {
       throw new Error(tailText(result.stderr || result.stdout || `codex exec exited with ${result.code}`, 4000));
     }
-    await recordCodexUsageCrossCheck({
-      database: pool,
-      workload: "candidate_review",
-      runId,
-      model: config.model,
-      jsonl: result.stdout
-    });
     const outputStat = await stat(outputPath);
     const output = (
       outputStat.size > 0
@@ -448,10 +462,8 @@ async function runCodexExec(
     if (!output) {
       throw new Error("Codex candidate automation returned an empty response.");
     }
-    await heavyLease.release("completed");
     return output;
   } catch (error) {
-    await heavyLease.release("failed", error instanceof Error ? error.name : "unknown_error");
     throw error;
   } finally {
     if (isolatedRoot) {
@@ -464,8 +476,11 @@ async function runCodexExec(
   }
 }
 
-async function runCriteriaOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
-  const campaign = await activeCriteriaCampaign();
+async function runCriteriaOnce(
+  config: CodexCandidateAutomationConfig,
+  selectedCampaign?: ActiveCriteriaCampaign
+): Promise<Record<string, unknown>> {
+  const campaign = selectedCampaign ?? await activeCriteriaCampaign();
   if (!campaign) {
     return { action: "idle" };
   }
@@ -504,100 +519,154 @@ async function runCriteriaOnce(config: CodexCandidateAutomationConfig): Promise<
 }
 
 async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
+  await enqueueEligibleCriteriaJob();
+  await enqueueEligibleCandidateReviewJobs(pool, config.limit);
+  let workload: CodexWorkload = "candidate_review";
+  let pendingId = await nextCodexJobId(pool, workload);
+  if (!pendingId) {
+    workload = "targeted_repair";
+    pendingId = await nextCodexJobId(pool, workload);
+  }
+  if (!pendingId) return { action: "idle" };
+
   const settings = await loadRuntimeSettings(pool);
   const pauseReason = automationPauseReason(settings);
   if (pauseReason) {
-    return { action: "paused", reason: pauseReason };
+    await recordCodexHostPressurePause(pool, workload);
+    return { action: "paused", errorCode: "host_pressure" };
   }
 
-  const document = await activeCandidateDocument();
-  if (!document) {
-    return runCriteriaOnce(config);
+  const heavyLease = await acquireHeavyJobLease({
+    database: pool,
+    workload,
+    runId: pendingId
+  });
+  if (!heavyLease) {
+    await recordCodexHostPressurePause(pool, workload);
+    return { action: "lease_busy" };
   }
-  const context = await exportCodexCandidateReviewContexts(pool, {
-    documentId: document.sourceDocumentId,
-    ingestionRunId: document.ingestionRunId,
-    state: "active",
-    limit: config.limit
-  });
-  if (!context.candidates.length) {
-    return { action: "idle", document };
-  }
-  await recordCandidateAutomationEvent(document, {
-    eventType: "codex_context_exported",
-    status: "completed",
-    message: `Exported ${context.candidates.length} parser claim(s) for Codex review.`,
-    payload: {
-      candidateCount: context.candidates.length,
-      limit: config.limit,
-      schemaVersion: context.schemaVersion
-    }
-  });
-
-  await recordCandidateAutomationEvent(document, {
-    eventType: "codex_review_started",
-    status: "processing",
-    message: "Codex candidate review started.",
-    payload: {
-      candidateCount: context.candidates.length,
-      command: config.command[0] ?? "codex",
-      model: config.model ?? null
-    }
-  });
-  let response = "";
-  let result: Awaited<ReturnType<typeof applyCodexCandidateDecisionImport>>;
+  let queueJob: CodexJob | null = null;
   try {
-    response = await runCodexExec(config, async (workspace) => {
+    queueJob = await claimCodexJob(pool, workload);
+    if (!queueJob) return { action: "idle" };
+
+    if (queueJob.resourceType === "training_campaign") {
+      const campaign = await activeCriteriaCampaign(queueJob.resourceId);
+      if (!campaign) {
+        await succeedCodexJob(pool, queueJob, { result: "no_longer_eligible" });
+        await heavyLease.release("completed");
+        return { action: "no_longer_eligible", jobId: queueJob.id };
+      }
+      const criteria = await runCriteriaOnce(config, campaign);
+      await succeedCodexJob(pool, queueJob, { reviewKind: "acceptance_criteria" });
+      await heavyLease.release("completed");
+      return { ...criteria, jobId: queueJob.id };
+    }
+
+    const document = await candidateDocumentForJob(queueJob);
+    if (!document) throw new Error("Queued candidate-review resource is unavailable.");
+    const context = await exportCodexCandidateReviewContexts(pool, {
+      documentId: document.sourceDocumentId,
+      ingestionRunId: document.ingestionRunId,
+      ...(queueJob.resourceType === "candidate" ? { candidateId: queueJob.resourceId } : {}),
+      state: queueJob.workload === "targeted_repair" ? "all" : "active",
+      limit: queueJob.resourceType === "candidate" ? 1 : config.limit
+    });
+    if (!context.candidates.length) {
+      await succeedCodexJob(pool, queueJob, { result: "no_eligible_candidates" });
+      await heavyLease.release("completed");
+      return { action: "no_eligible_candidates", jobId: queueJob.id };
+    }
+    await recordCandidateAutomationEvent(document, {
+      eventType: "codex_context_exported",
+      status: "completed",
+      message: `Exported ${context.candidates.length} parser claim(s) for Codex review.`,
+      payload: {
+        codexJobId: queueJob.id,
+        candidateCount: context.candidates.length,
+        schemaVersion: context.schemaVersion
+      }
+    });
+    await recordCandidateAutomationEvent(document, {
+      eventType: "codex_review_started",
+      status: "processing",
+      message: "Codex candidate review started.",
+      payload: {
+        codexJobId: queueJob.id,
+        candidateCount: context.candidates.length,
+        model: config.model
+      }
+    });
+    const response = await runCodexExec(config, async (workspace) => {
       const stagedContext = await stageCandidateReviewImages(context, workspace);
       return buildPrompt(stagedContext);
     });
-    await recordCandidateAutomationEvent(document, {
-      eventType: "codex_review_completed",
-      status: "completed",
-      message: "Codex candidate review produced a response.",
-      payload: {
-        responseCharacters: response.length
-      }
-    });
-    const payload = JSON.parse(extractJsonObjectText(response)) as unknown;
-    result = await applyCodexCandidateDecisionImport(pool, payload);
+    const payload = CodexCandidateDecisionImportSchema.parse(
+      JSON.parse(extractJsonObjectText(response)) as unknown
+    );
+    assertExactCandidateDecisionCoverage(payload.decisions, context.candidates);
+    const result = await stageCodexCandidateDecisionImport(pool, payload);
     await recordCandidateAutomationEvent(document, {
       eventType: "codex_decisions_imported",
       status: "completed",
-      message: "Codex candidate decisions imported.",
-      payload: {
-        result,
-        candidateCount: context.candidates.length
-      }
+      message: "Codex candidate recommendations staged for human Final Stamp.",
+      payload: { codexJobId: queueJob.id, candidateCount: context.candidates.length, result }
     });
+    await succeedCodexJob(pool, queueJob, { candidateCount: context.candidates.length });
+    await heavyLease.release("completed");
+    return {
+      action: queueJob.workload === "targeted_repair" ? "repaired_candidate" : "reviewed_candidates",
+      jobId: queueJob.id,
+      candidateCount: context.candidates.length,
+      result
+    };
   } catch (error) {
-    await recordCandidateAutomationEvent(document, {
-      eventType: "codex_review_failed",
-      status: "failed",
-      message: error instanceof Error ? error.message : "Codex candidate review failed.",
-      payload: {
-        candidateCount: context.candidates.length,
-        responseCharacters: response.length
+    const code = codexErrorCode(error);
+    let nextRetryAt: string | null = null;
+    if (queueJob) {
+      if (code === "subscription_rate_limited") {
+        nextRetryAt = (await rateLimitCodexJob(pool, queueJob, error)).toISOString();
+      } else if (code === "codex_auth_unavailable") {
+        nextRetryAt = (await deferCodexJobForAuth(pool, queueJob, error)).toISOString();
+        await recordCodexReadiness(pool, false, code);
+      } else {
+        await failCodexJob(pool, queueJob, error);
       }
-    });
-    throw error;
+    }
+    await heavyLease.release("failed", code);
+    return {
+      action: code === "subscription_rate_limited"
+        ? "rate_limited"
+        : code === "codex_auth_unavailable"
+        ? "auth_degraded"
+        : "failed",
+      jobId: queueJob?.id ?? null,
+      errorCode: code,
+      nextRetryAt
+    };
   }
-  return {
-    action: "reviewed_candidates",
-    document,
-    candidateCount: context.candidates.length,
-    result
-  };
 }
 
 async function main(): Promise<void> {
   clearSupplementaryGroups();
   const config = loadConfig();
+  await requeueInterruptedCodexJobs(pool, "candidate_review");
+  await requeueInterruptedCodexJobs(pool, "targeted_repair");
   do {
+    try {
+      await validateCodexAuthFile(CANONICAL_CODEX_AUTH_FILE);
+      await recordCodexReadiness(pool, true);
+    } catch {
+      await recordCodexReadiness(pool, false, "codex_auth_unavailable").catch(() => undefined);
+      console.error(JSON.stringify({ action: "degraded", errorCode: "codex_auth_unavailable" }));
+      if (config.runOnce) break;
+      await sleep(config.pollIntervalSeconds * 1000);
+      continue;
+    }
     try {
       console.log(JSON.stringify(await runOnce(config)));
     } catch (error) {
-      console.error(error instanceof Error ? error.message : error);
+      console.error(JSON.stringify({ action: "error", errorCode: codexErrorCode(error) }));
     }
     if (config.runOnce) {
       break;

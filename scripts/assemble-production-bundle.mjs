@@ -95,7 +95,7 @@ async function main() {
   for (const receipt of receipts) {
     await copyTracked(receipt.path, join(input.output, "publication", receipt.name));
   }
-  for (const name of ["compose.yaml", "model-price-catalog.v1.json"]) {
+  for (const name of ["compose.yaml"]) {
     await copyTracked(
       join(repositoryRoot, "ops", "production", name),
       join(input.output, "ops", "production", name),
@@ -125,7 +125,6 @@ async function main() {
     "publication-index.json",
     ...receipts.map((receipt) => `publication/${receipt.name}`),
     "ops/production/compose.yaml",
-    "ops/production/model-price-catalog.v1.json",
     "ops/production/provision-compute-egress.sh",
     "ops/production/strongsidecar-compute-launcher",
     "ops/production/strongsidecar-compute-ssh",

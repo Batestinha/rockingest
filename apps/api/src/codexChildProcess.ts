@@ -1,12 +1,15 @@
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
-import { chmod, chown, lstat, mkdir, open, readFile, readdir, realpath, unlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, chown, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const DEFAULT_CODEX_CHILD_UID = 10002;
 const DEFAULT_CODEX_CHILD_GID = 10002;
 const MAX_POSIX_ID = 2_147_483_647;
 export const MAX_CODEX_OUTPUT_BYTES = 16 * 1024 * 1024;
+export const MAX_CODEX_AUTH_BYTES = 1024 * 1024;
+export const CANONICAL_CODEX_AUTH_FILE = "/etc/topomare/rockingest/secrets/codex-subscription/auth.json" as const;
 
 export const CODEX_REVIEW_PERMISSION_PROFILE = "rockingest-read-only-review" as const;
 
@@ -29,18 +32,24 @@ export const CODEX_CHILD_ENVIRONMENT_KEYS = [
   "LC_MESSAGES",
   "LC_MONETARY",
   "LC_NUMERIC",
-  "LC_TIME",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "NO_PROXY",
-  "http_proxy",
-  "https_proxy",
-  "all_proxy",
-  "no_proxy",
-  "ROCKINGEST_MODEL_PROXY_TOKEN",
-  "ROCKINGEST_MODEL_PROXY_BASE_URL"
+  "LC_TIME"
 ] as const;
+
+interface ValidatedCodexAuth {
+  payload: Buffer;
+  accountId: string;
+  sha256: string;
+}
+
+interface StagedAuthBaseline {
+  accountId: string;
+  sha256: string;
+  canonicalAuthPath: string;
+  canonicalUid: number;
+  canonicalGid: number;
+}
+
+const stagedAuthBaselines = new Map<string, StagedAuthBaseline>();
 
 export interface CodexChildProcessOptions {
   uid: number;
@@ -96,24 +105,65 @@ export function codexChildProcessOptions(
 
 export async function stageCodexHome(
   child: CodexChildProcessOptions,
-  runtimeRoot: string
+  runtimeRoot: string,
+  input: {
+    canonicalAuthPath?: string;
+    expectedAuthUid?: number;
+    expectedAuthGid?: number;
+  } = {}
 ): Promise<NodeJS.ProcessEnv> {
-  const proxyToken = child.env.ROCKINGEST_MODEL_PROXY_TOKEN;
-  const proxyBaseUrl = child.env.ROCKINGEST_MODEL_PROXY_BASE_URL;
-  if (!proxyToken || proxyToken.length < 16 || proxyToken.length > 4096) {
-    throw new Error("A bounded model-proxy token is required for Codex.");
+  const canonicalAuthPath = input.canonicalAuthPath ?? process.env.CODEX_SUBSCRIPTION_AUTH_FILE;
+  if (!canonicalAuthPath) throw new Error("CODEX_SUBSCRIPTION_AUTH_FILE is required for Codex.");
+  if (input.canonicalAuthPath === undefined && canonicalAuthPath !== CANONICAL_CODEX_AUTH_FILE) {
+    throw new Error("CODEX_SUBSCRIPTION_AUTH_FILE must be the fixed reviewed path.");
   }
-  if (!proxyBaseUrl) throw new Error("The model-proxy base URL is required for Codex.");
-  const parsedBaseUrl = new URL(proxyBaseUrl);
-  if (!/^https?:$/u.test(parsedBaseUrl.protocol) || parsedBaseUrl.username || parsedBaseUrl.password) {
-    throw new Error("The model-proxy base URL is invalid.");
-  }
+  const expectedAuthUid = input.expectedAuthUid ?? 0;
+  const expectedAuthGid = input.expectedAuthGid ?? 0;
+  const validated = await validateCodexAuthFile(canonicalAuthPath, {
+    expectedUid: expectedAuthUid,
+    expectedGid: expectedAuthGid
+  });
 
   const childHome = path.join(runtimeRoot, "home");
   const childCodexHome = path.join(childHome, ".codex");
   const childTmp = path.join(runtimeRoot, "tmp");
-  await mkdir(childCodexHome, { recursive: true, mode: 0o700 });
+  await mkdir(runtimeRoot, { mode: 0o711 });
+  await mkdir(childHome, { mode: 0o711 });
+  await mkdir(childCodexHome, { mode: 0o700 });
   await mkdir(childTmp, { mode: 0o700 });
+  const stagedAuthPath = path.join(childCodexHome, "auth.json");
+  const handle = await open(
+    stagedAuthPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600
+  );
+  try {
+    let offset = 0;
+    while (offset < validated.payload.byteLength) {
+      const { bytesWritten } = await handle.write(
+        validated.payload,
+        offset,
+        validated.payload.byteLength - offset,
+        offset
+      );
+      if (bytesWritten <= 0) throw new Error("Codex auth copy made no progress.");
+      offset += bytesWritten;
+    }
+    await handle.sync();
+    await handle.chmod(0o600);
+    await handle.chown(child.uid, child.gid);
+  } finally {
+    await handle.close();
+  }
+  await chown(childCodexHome, child.uid, child.gid);
+  await chown(childTmp, child.uid, child.gid);
+  stagedAuthBaselines.set(childCodexHome, {
+    accountId: validated.accountId,
+    sha256: validated.sha256,
+    canonicalAuthPath,
+    canonicalUid: expectedAuthUid,
+    canonicalGid: expectedAuthGid
+  });
 
   return {
     ...child.env,
@@ -123,6 +173,181 @@ export async function stageCodexHome(
     TEMP: childTmp,
     TMPDIR: childTmp
   };
+}
+
+export async function validateCodexAuthFile(
+  authPath: string,
+  input: { expectedUid?: number; expectedGid?: number; expectedMode?: number } = {}
+): Promise<ValidatedCodexAuth> {
+  const lexicalPath = path.resolve(authPath);
+  let canonicalPath: string;
+  try {
+    canonicalPath = await realpath(authPath);
+  } catch (error) {
+    throw new Error("Codex subscription auth is unavailable.", { cause: error });
+  }
+  if (canonicalPath !== lexicalPath) {
+    throw new Error("Codex subscription auth path must be canonical and symlink-free.");
+  }
+  const before = await lstat(authPath);
+  const expectedUid = input.expectedUid ?? 0;
+  const expectedGid = input.expectedGid ?? 0;
+  const expectedMode = input.expectedMode ?? 0o400;
+  if (!before.isFile() || before.isSymbolicLink()) {
+    throw new Error("Codex auth must be a regular non-symlink file.");
+  }
+  if (before.uid !== expectedUid || before.gid !== expectedGid) {
+    throw new Error("Codex subscription auth has an unexpected owner.");
+  }
+  if ((before.mode & 0o777) !== expectedMode || before.nlink !== 1) {
+    throw new Error("Codex subscription auth must have one link and the exact private mode.");
+  }
+  if (before.size <= 0 || before.size > MAX_CODEX_AUTH_BYTES) {
+    throw new Error("Codex subscription auth has an invalid size.");
+  }
+  const handle = await open(authPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let payload: Buffer;
+  try {
+    const opened = await handle.stat();
+    if (opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error("Codex subscription auth changed before it was opened.");
+    }
+    payload = await handle.readFile();
+    const after = await handle.stat();
+    if (
+      payload.byteLength !== before.size
+      || after.size !== before.size
+      || after.dev !== before.dev
+      || after.ino !== before.ino
+    ) {
+      throw new Error("Codex subscription auth changed while it was read.");
+    }
+  } finally {
+    await handle.close();
+  }
+  let document: unknown;
+  try {
+    document = JSON.parse(payload.toString("utf8")) as unknown;
+  } catch (error) {
+    throw new Error("Codex subscription auth is malformed.", { cause: error });
+  }
+  if (!document || typeof document !== "object" || Array.isArray(document)) {
+    throw new Error("Codex subscription auth is malformed.");
+  }
+  const record = document as Record<string, unknown>;
+  if (record.auth_mode !== "chatgpt") {
+    throw new Error("Codex subscription auth must use ChatGPT login.");
+  }
+  if (record.OPENAI_API_KEY !== undefined && record.OPENAI_API_KEY !== null && record.OPENAI_API_KEY !== "") {
+    throw new Error("OpenAI API-key authentication is forbidden.");
+  }
+  const tokens = record.tokens;
+  const accountId = tokens && typeof tokens === "object" && !Array.isArray(tokens)
+    ? (tokens as Record<string, unknown>).account_id
+    : undefined;
+  if (
+    typeof accountId !== "string"
+    || accountId.length < 1
+    || accountId.length > 200
+    || !/^[\x21-\x7e]+$/u.test(accountId)
+  ) {
+    throw new Error("Codex subscription auth has no stable account identity.");
+  }
+  return {
+    payload,
+    accountId,
+    sha256: createHash("sha256").update(payload).digest("hex")
+  };
+}
+
+export async function synchronizeRefreshedCodexAuth(
+  environment: NodeJS.ProcessEnv,
+  child: Pick<CodexChildProcessOptions, "uid" | "gid">
+): Promise<boolean> {
+  const codexHome = environment.CODEX_HOME;
+  if (!codexHome) throw new Error("Disposable CODEX_HOME is missing.");
+  const baseline = stagedAuthBaselines.get(codexHome);
+  stagedAuthBaselines.delete(codexHome);
+  if (!baseline) throw new Error("Codex auth synchronization has no staged baseline.");
+  const homeMetadata = await lstat(codexHome);
+  if (
+    !homeMetadata.isDirectory()
+    || homeMetadata.isSymbolicLink()
+    || homeMetadata.uid !== child.uid
+    || homeMetadata.gid !== child.gid
+  ) {
+    throw new Error("Disposable CODEX_HOME was replaced or changed owner.");
+  }
+  const controllerUid = process.geteuid?.() ?? process.getuid?.() ?? -1;
+  const controllerGid = process.getegid?.() ?? process.getgid?.() ?? -1;
+  await chown(codexHome, controllerUid, controllerGid);
+  await chmod(codexHome, 0o700);
+  const entries = await readdir(codexHome, { withFileTypes: true });
+  if (entries.length !== 1 || entries[0]?.name !== "auth.json" || !entries[0].isFile()) {
+    throw new Error("Disposable CODEX_HOME contains an unexpected entry.");
+  }
+  const refreshedPath = path.join(codexHome, "auth.json");
+  const refreshedMetadata = await lstat(refreshedPath);
+  if (
+    !refreshedMetadata.isFile()
+    || refreshedMetadata.isSymbolicLink()
+    || refreshedMetadata.uid !== child.uid
+    || refreshedMetadata.gid !== child.gid
+    || refreshedMetadata.nlink !== 1
+  ) {
+    throw new Error("Refreshed Codex auth cache is unsafe.");
+  }
+  await chown(refreshedPath, controllerUid, controllerGid);
+  await chmod(refreshedPath, 0o400);
+  const refreshed = await validateCodexAuthFile(refreshedPath, {
+    expectedUid: controllerUid,
+    expectedGid: controllerGid
+  });
+  const current = await validateCodexAuthFile(baseline.canonicalAuthPath, {
+    expectedUid: baseline.canonicalUid,
+    expectedGid: baseline.canonicalGid
+  });
+  if (current.accountId !== baseline.accountId || current.sha256 !== baseline.sha256) {
+    throw new Error("Canonical Codex auth changed during the invocation.");
+  }
+  if (refreshed.accountId !== baseline.accountId) {
+    throw new Error("Refreshed Codex auth changed account identity.");
+  }
+  if (refreshed.sha256 === current.sha256) return false;
+
+  const parent = path.dirname(baseline.canonicalAuthPath);
+  const temporary = path.join(parent, `.auth-refresh-${randomUUID()}`);
+  const handle = await open(
+    temporary,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o400
+  );
+  let closed = false;
+  try {
+    await handle.writeFile(refreshed.payload);
+    await handle.sync();
+    await handle.chmod(0o400);
+    await handle.chown(baseline.canonicalUid, baseline.canonicalGid);
+    await handle.close();
+    closed = true;
+    await rename(temporary, baseline.canonicalAuthPath);
+    const directory = await open(parent, constants.O_RDONLY | constants.O_DIRECTORY);
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
+  } finally {
+    if (!closed) await handle.close().catch(() => undefined);
+    await unlink(temporary).catch((error) => {
+      if (!isErrno(error, "ENOENT")) throw error;
+    });
+  }
+  await validateCodexAuthFile(baseline.canonicalAuthPath, {
+    expectedUid: baseline.canonicalUid,
+    expectedGid: baseline.canonicalGid
+  });
+  return true;
 }
 
 export async function createCodexHandoffFile(
@@ -172,8 +397,11 @@ export async function readCodexHandoffFile(
   return payload.toString("utf-8");
 }
 
-export function codexReviewPermissionProfileOverride(codexHome: string): string {
-  return `permissions.${CODEX_REVIEW_PERMISSION_PROFILE}={ extends=\":read-only\", filesystem={ ${JSON.stringify(path.resolve(codexHome))}=\"deny\" }, network={ enabled=false } }`;
+export function codexReviewPermissionProfileOverride(
+  codexHome: string,
+  canonicalAuthPath: string = CANONICAL_CODEX_AUTH_FILE
+): string {
+  return `permissions.${CODEX_REVIEW_PERMISSION_PROFILE}={ extends=\":read-only\", filesystem={ ${JSON.stringify(path.resolve(codexHome))}=\"deny\", ${JSON.stringify(path.resolve(path.dirname(canonicalAuthPath)))}=\"deny\" }, network={ enabled=false } }`;
 }
 
 export function codexReviewExecCommand(input: {
@@ -182,9 +410,7 @@ export function codexReviewExecCommand(input: {
   outputPath: string;
   codexHome: string;
   model: "gpt-5.6-luna";
-  proxyBaseUrl: string;
-  workload: "candidate_review";
-  runId: string;
+  canonicalAuthPath?: string;
 }): { executable: string; args: string[] } {
   const executable = input.command[0] ?? "codex";
   const args = [
@@ -196,15 +422,13 @@ export function codexReviewExecCommand(input: {
     "--strict-config",
     "--json",
     "-c",
-    'model_provider="rockingest"',
+    'forced_login_method="chatgpt"',
     "-c",
-    codexModelProviderOverride(input),
-    "-c",
-    'shell_environment_policy={ inherit="all", exclude=["ROCKINGEST_MODEL_PROXY_TOKEN"] }',
+    'shell_environment_policy={ inherit="all" }',
     "-c",
     `default_permissions=\"${CODEX_REVIEW_PERMISSION_PROFILE}\"`,
     "-c",
-    codexReviewPermissionProfileOverride(input.codexHome),
+    codexReviewPermissionProfileOverride(input.codexHome, input.canonicalAuthPath),
     "--ephemeral",
     "--skip-git-repo-check",
     "-C",
@@ -215,27 +439,6 @@ export function codexReviewExecCommand(input: {
   args.push("-m", input.model);
   args.push("-");
   return { executable, args };
-}
-
-export function codexModelProviderOverride(input: {
-  proxyBaseUrl: string;
-  workload: "runtime_review" | "candidate_review" | "parser_patch";
-  runId: string;
-}): string {
-  const baseUrl = new URL(input.proxyBaseUrl);
-  if (!/^https?:$/u.test(baseUrl.protocol) || baseUrl.username || baseUrl.password) {
-    throw new Error("The Codex model-provider base URL is invalid.");
-  }
-  if (!/^[A-Za-z0-9._:-]{1,200}$/u.test(input.runId)) {
-    throw new Error("The Codex run identifier is invalid.");
-  }
-  return "model_providers.rockingest={"
-    + 'name="Rockingest model budget proxy",'
-    + `base_url=${JSON.stringify(baseUrl.toString().replace(/\/$/u, ""))},`
-    + 'env_key="ROCKINGEST_MODEL_PROXY_TOKEN",wire_api="responses",'
-    + "request_max_retries=0,stream_max_retries=0,"
-    + `http_headers={"x-rockingest-workload"=${JSON.stringify(input.workload)},`
-    + `"x-rockingest-run-id"=${JSON.stringify(input.runId)}}}`;
 }
 
 function isErrno(error: unknown, code: string): error is NodeJS.ErrnoException {

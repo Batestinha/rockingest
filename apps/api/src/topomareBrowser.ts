@@ -19,6 +19,18 @@ export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
   {
     provider: "platform",
     method: "GET",
+    externalPath: "/api/v1/integrations/climbing-ingest/review-authorization",
+    upstreamPath: "/v1/integrations/climbing-ingest/review-authorization"
+  },
+  {
+    provider: "platform",
+    method: "GET",
+    externalPath: "/api/v1/integrations/climbing-ingest/operation-authorization",
+    upstreamPath: "/v1/integrations/climbing-ingest/operation-authorization"
+  },
+  {
+    provider: "platform",
+    method: "GET",
     externalPath: "/api/v1/integrations/climbing-ingest/submission-authorization",
     upstreamPath: "/v1/integrations/climbing-ingest/submission-authorization"
   },
@@ -51,6 +63,19 @@ const TopomareBrowserSessionEnvelopeSchema = TopomareBrowserSessionSchema.extend
 
 export type TopomareBrowserSession = z.infer<typeof TopomareBrowserSessionSchema>;
 
+export function requireTopomareIdentityMatch(
+  session: TopomareBrowserSession,
+  projection: { topomareUserId: string }
+): void {
+  if (projection.topomareUserId !== session.user.id) {
+    throw new TopomareBrowserError(
+      "identity_projection_mismatch",
+      "Platform returned inconsistent Rockingest session and authorization identities.",
+      502
+    );
+  }
+}
+
 export function projectTopomareBrowserSession(body: unknown): TopomareBrowserSession {
   const parsed = TopomareBrowserSessionEnvelopeSchema.safeParse(body);
   if (!parsed.success) {
@@ -77,6 +102,30 @@ export const TopomareSubmissionAuthorizationSchema = z.object({
 
 export type TopomareSubmissionAuthorization = z.infer<typeof TopomareSubmissionAuthorizationSchema>;
 
+export const TopomareReviewAuthorizationSchema = z.object({
+  schemaVersion: z.literal(1),
+  authorized: z.literal(true),
+  applicationKey: z.literal("climbing-ingest"),
+  permissionKey: z.literal("climbing_ingest.review"),
+  topomareUserId: UuidSchema,
+  accountStatus: z.literal("ACTIVE")
+}).strict();
+
+export type TopomareReviewAuthorization = z.infer<typeof TopomareReviewAuthorizationSchema>;
+
+export const TopomareOperationAuthorizationSchema = z.object({
+  schemaVersion: z.literal(1),
+  authorized: z.literal(true),
+  applicationKey: z.literal("climbing-ingest"),
+  permissionKey: z.literal("climbing_ingest.operate"),
+  topomareUserId: UuidSchema,
+  accountStatus: z.literal("ACTIVE")
+}).strict();
+
+export type TopomareOperationAuthorization = z.infer<
+  typeof TopomareOperationAuthorizationSchema
+>;
+
 export const TopomareConfigurationAuthorizationSchema = z.object({
   schemaVersion: z.literal(1),
   authorized: z.literal(true),
@@ -90,8 +139,8 @@ export type TopomareConfigurationAuthorization = z.infer<
   typeof TopomareConfigurationAuthorizationSchema
 >;
 
-export const ROCKINGEST_BROWSER_BOUNDARY_V2 = Object.freeze({
-  schemaVersion: 2,
+export const ROCKINGEST_BROWSER_BOUNDARY_V3 = Object.freeze({
+  schemaVersion: 3,
   canonicalOrigin: "https://rockingest.topomare.de",
   applicationKey: "climbing-ingest",
   routes: TOPOMARE_BROWSER_ROUTE_MAPPINGS
@@ -111,6 +160,7 @@ export type TopomareBrowserErrorCode =
   | "browser_authorization_forbidden"
   | "invalid_browser_origin"
   | "csrf_mismatch"
+  | "identity_projection_mismatch"
   | "central_unavailable"
   | "central_rejected"
   | "central_response_invalid";
@@ -417,6 +467,62 @@ export class TopomareBrowserUpstream {
       throw new TopomareBrowserError(
         "central_response_invalid",
         "Platform returned an invalid Rockingest submission authorization.",
+        502
+      );
+    }
+    return parsed.data;
+  }
+
+  async requireReviewAuthorization(
+    context: TopomareBrowserRequestContext
+  ): Promise<TopomareReviewAuthorization> {
+    requireNoBrowserAuthorization(context);
+    const response = await this.fetch({
+      method: "GET",
+      pathAndQuery: "/v1/integrations/climbing-ingest/review-authorization",
+      context
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new TopomareBrowserError(
+        "central_rejected",
+        "Platform denied Rockingest review authorization.",
+        response.status === 401 ? 401 : response.status === 403 ? 403 : 502
+      );
+    }
+    const parsed = TopomareReviewAuthorizationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new TopomareBrowserError(
+        "central_response_invalid",
+        "Platform returned an invalid Rockingest review authorization.",
+        502
+      );
+    }
+    return parsed.data;
+  }
+
+  async requireOperationAuthorization(
+    context: TopomareBrowserRequestContext
+  ): Promise<TopomareOperationAuthorization> {
+    requireNoBrowserAuthorization(context);
+    const response = await this.fetch({
+      method: "GET",
+      pathAndQuery: "/v1/integrations/climbing-ingest/operation-authorization",
+      context
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new TopomareBrowserError(
+        "central_rejected",
+        "Platform denied Rockingest operation authorization.",
+        response.status === 401 ? 401 : response.status === 403 ? 403 : 502
+      );
+    }
+    const parsed = TopomareOperationAuthorizationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new TopomareBrowserError(
+        "central_response_invalid",
+        "Platform returned an invalid Rockingest operation authorization.",
         502
       );
     }

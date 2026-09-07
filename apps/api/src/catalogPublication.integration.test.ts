@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import test from "node:test";
-import Fastify from "fastify";
 import pg from "pg";
 import {
   CatalogProposalApiClient,
@@ -49,7 +48,6 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
   const storageDir = await mkdtemp("/tmp/climbing-catalog-integration-");
   process.env.STORAGE_DIR = storageDir;
   const { closeDb } = await import("./db.js");
-  const { lockDocumentForDeletion, registerDocumentRoutes } = await import("./routes/documents.js");
   const { Pool } = pg;
   const pool = new Pool({ connectionString: databaseUrl });
   const sourceDocumentId = randomUUID();
@@ -143,13 +141,7 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
       ]
     );
 
-    // Reproduce the sealing-vs-deletion ordering that used to be unsafe under
-    // READ COMMITTED. The deletion statement begins while the sealer holds a
-    // source-document row lock. Only a second statement after that wait may
-    // decide whether Catalog evidence exists.
     const sealer = await pool.connect();
-    const deleter = await pool.connect();
-    let documentLock: ReturnType<typeof lockDocumentForDeletion> | null = null;
     try {
       await sealer.query("BEGIN");
       const publication = await catalogPublicationInternals.buildPublication(
@@ -158,24 +150,13 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
         { selection: { visibility: "MEMBERS" } },
         submittedByUserId
       );
-      const deleterPid = Number((await deleter.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid);
-      await deleter.query("BEGIN");
-      documentLock = lockDocumentForDeletion(deleter, sourceDocumentId);
-      await waitForDatabaseLock(pool, deleterPid);
-
       await catalogPublicationInternals.sealSnapshot(sealer, publication, submittedByUserId);
       await sealer.query("COMMIT");
-      const deletionView = await documentLock;
-      assert.equal(deletionView?.catalogSnapshotSealed, true);
-      await deleter.query("ROLLBACK");
     } catch (error) {
       await sealer.query("ROLLBACK").catch(() => undefined);
-      await deleter.query("ROLLBACK").catch(() => undefined);
-      await documentLock?.catch(() => undefined);
       throw error;
     } finally {
       sealer.release();
-      deleter.release();
     }
 
     // Exercise every v1-supported mapping through the real trigger, including
@@ -382,93 +363,6 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
       /sealed Catalog source evidence is immutable/u
     );
 
-    const pendingDeletionDocumentId = randomUUID();
-    const pendingDeletionPath = `${storageDir}/pending-delete-directory`;
-    await mkdir(pendingDeletionPath);
-    const completedDeletionDocumentId = randomUUID();
-    const completedDeletionPath = `${storageDir}/${completedDeletionDocumentId}.pdf`;
-    await writeFile(completedDeletionPath, "durable deletion integration fixture", { flag: "wx" });
-    await pool.query(
-      `
-        INSERT INTO source_documents (
-          id, original_filename, media_type, sha256, storage_path,
-          source_rights, source_kind, metadata
-        ) VALUES ($1, 'pending-delete.pdf', 'application/pdf', $2, $3,
-                  'personal_use', 'file_upload', '{}'::jsonb)
-      `,
-      [
-        pendingDeletionDocumentId,
-        createHash("sha256").update(pendingDeletionDocumentId).digest("hex"),
-        pendingDeletionPath
-      ]
-    );
-    await pool.query(
-      `
-        INSERT INTO source_documents (
-          id, original_filename, media_type, sha256, storage_path,
-          source_rights, source_kind, metadata
-        ) VALUES ($1, 'completed-delete.pdf', 'application/pdf', $2, $3,
-                  'personal_use', 'file_upload', '{}'::jsonb)
-      `,
-      [
-        completedDeletionDocumentId,
-        createHash("sha256").update(completedDeletionDocumentId).digest("hex"),
-        completedDeletionPath
-      ]
-    );
-    const app = Fastify();
-    await registerDocumentRoutes(app);
-    try {
-      const completedDeletion = await app.inject({
-        method: "DELETE",
-        url: `/api/documents/${completedDeletionDocumentId}`,
-        payload: { mode: "original_only" }
-      });
-      assert.equal(completedDeletion.statusCode, 200);
-      const completedMetadata = (
-        (completedDeletion.json() as Record<string, unknown>).document as Record<string, unknown>
-      ).metadata as Record<string, unknown>;
-      assert.equal(completedMetadata.originalDeletionStatus, "completed");
-      assert.equal(typeof completedMetadata.originalDeletedAt, "string");
-      assert.equal(typeof completedMetadata.originalDeletionCompletedAt, "string");
-      await assert.rejects(
-        () => stat(completedDeletionPath),
-        (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
-      );
-
-      const firstDeletion = await app.inject({
-        method: "DELETE",
-        url: `/api/documents/${pendingDeletionDocumentId}`,
-        payload: { mode: "original_only" }
-      });
-      assert.equal(firstDeletion.statusCode, 500);
-      const firstBody = firstDeletion.json() as Record<string, unknown>;
-      const firstDocument = firstBody.document as Record<string, unknown>;
-      const firstMetadata = firstDocument.metadata as Record<string, unknown>;
-      assert.equal(firstMetadata.originalDeletionStatus, "pending");
-      assert.equal(typeof firstMetadata.originalDeletedAt, "string");
-
-      const durableIntent = await pool.query<{ metadata: Record<string, unknown> }>(
-        "SELECT metadata FROM source_documents WHERE id = $1",
-        [pendingDeletionDocumentId]
-      );
-      assert.equal(durableIntent.rows[0]?.metadata.originalDeletionStatus, "pending");
-      assert.equal(durableIntent.rows[0]?.metadata.originalDeletedAt, firstMetadata.originalDeletedAt);
-
-      const retryDeletion = await app.inject({
-        method: "DELETE",
-        url: `/api/documents/${pendingDeletionDocumentId}`,
-        payload: { mode: "original_only" }
-      });
-      assert.equal(retryDeletion.statusCode, 500);
-      const retryMetadata = (
-        (retryDeletion.json() as Record<string, unknown>).document as Record<string, unknown>
-      ).metadata as Record<string, unknown>;
-      assert.equal(retryMetadata.originalDeletedAt, firstMetadata.originalDeletedAt);
-      assert.equal(retryMetadata.originalDeletionStatus, "pending");
-    } finally {
-      await app.close();
-    }
   } finally {
     await pool.end();
     await closeDb();
@@ -485,18 +379,4 @@ function submissionAuthorization(topomareUserId: string): Response {
     accountStatus: "ACTIVE",
     topomareUserId
   }), { status: 200, headers: { "content-type": "application/json" } });
-}
-
-async function waitForDatabaseLock(pool: pg.Pool, backendPid: number): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const state = await pool.query<{ wait_event_type: string | null }>(
-      "SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1",
-      [backendPid]
-    );
-    if (state.rows[0]?.wait_event_type === "Lock") {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("Timed out waiting for the deletion transaction to block on the source-document lock.");
 }

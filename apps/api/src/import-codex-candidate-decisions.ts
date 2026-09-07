@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { stdin } from "node:process";
-import { applyCodexCandidateDecisionImport } from "./codexCandidateDecisions.js";
+import { stageCodexCandidateDecisionImport } from "./codexCandidateDecisions.js";
 import { closeDb, pool } from "./db.js";
 
 async function readStdin(): Promise<string> {
@@ -30,7 +30,7 @@ function fileArg(argv: string[]): string {
 async function main(): Promise<void> {
   const file = fileArg(process.argv.slice(2));
   const raw = file === "-" ? await readStdin() : await readFile(file, "utf-8");
-  const result = await applyCodexCandidateDecisionImport(pool, JSON.parse(raw));
+  const result = await stageCodexCandidateDecisionImport(pool, JSON.parse(raw));
   console.log(JSON.stringify(result, null, 2));
 }
 

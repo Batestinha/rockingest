@@ -41,19 +41,32 @@ class ContentAddressedStore:
 
     def _immutable_write(self, path: Path, content: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            suffix=".partial",
+            dir=path.parent,
+        )
+        temporary_path = Path(temporary_name)
         try:
-            with path.open("xb") as handle:
+            with os.fdopen(descriptor, "wb", closefd=True) as handle:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
-        except FileExistsError:
-            if (
-                path.is_symlink()
-                or not path.is_file()
-                or path.stat().st_size != len(content)
-                or sha256_bytes(path.read_bytes()) != sha256_bytes(content)
-            ):
-                raise RuntimeError(f"Content-addressed path collision at {path}.")
+            temporary_path.chmod(0o400)
+            try:
+                os.link(temporary_path, path)
+            except FileExistsError:
+                if (
+                    path.is_symlink()
+                    or not path.is_file()
+                    or path.stat().st_size != len(content)
+                    or self._sha256_file(path) != sha256_bytes(content)
+                ):
+                    raise RuntimeError(f"Content-addressed path collision at {path}.")
+            else:
+                self._sync_directory(path.parent)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
     def put_blob(self, content: bytes) -> StoredContent:
         digest = sha256_bytes(content)
@@ -92,6 +105,10 @@ class ContentAddressedStore:
                     item = unique_evidence[archive_path]
                     self._write_zip_entry(archive, archive_path, item.storage_path.read_bytes())
 
+            with temporary_path.open("rb") as archive_handle:
+                os.fsync(archive_handle.fileno())
+            temporary_path.chmod(0o400)
+
             digest = self._sha256_file(temporary_path)
             target = self.root / "archives" / "sha256" / digest[:2] / f"{digest}.zip"
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +125,8 @@ class ContentAddressedStore:
                     or self._sha256_file(target) != digest
                 ):
                     raise RuntimeError(f"Content-addressed archive collision at {target}.")
+            else:
+                self._sync_directory(target.parent)
             temporary_path.unlink()
             return StoredContent(digest, target, target.stat().st_size, target.name)
         finally:
@@ -129,3 +148,11 @@ class ContentAddressedStore:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
         return digest.hexdigest()
+
+    @staticmethod
+    def _sync_directory(path: Path) -> None:
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)

@@ -26,6 +26,11 @@ class FakeImage:
         path.write_bytes(f"fake {format}".encode("utf-8"))
 
 
+class ChangedFakeImage(FakeImage):
+    def save(self, path: Path, *, format: str) -> None:
+        path.write_bytes(f"changed {format}".encode("utf-8"))
+
+
 class FakeConverter:
     def __init__(self, document: object):
         self.document = document
@@ -91,6 +96,44 @@ def cell(row: int, column: int, text: str) -> object:
 
 
 class DoclingParserTest(unittest.TestCase):
+    def test_rendered_page_retry_never_overwrites_immutable_bytes(self) -> None:
+        document = FakeDocument([TextItem("1 Midnight Arete 6b+")])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "guide.pdf"
+            source.write_bytes(b"%PDF-1.7")
+            parser = DoclingParser()
+            parser._converter = lambda: FakeConverter(document)  # type: ignore[method-assign]
+            first = parser.parse(
+                "application/pdf",
+                source,
+                root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )[0]
+            rendered = Path(first.image_storage_path or "")
+            self.assertEqual(rendered.read_bytes(), b"fake PNG")
+
+            # An exact retry is idempotent, but changed rendering output for
+            # the same run/page identity is a hard collision.
+            parser.parse(
+                "application/pdf",
+                source,
+                root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )
+            document.pages[1].image.pil_image = ChangedFakeImage()
+            with self.assertRaisesRegex(RuntimeError, "Immutable rendered evidence collision"):
+                parser.parse(
+                    "application/pdf",
+                    source,
+                    root / "storage",
+                    "22222222-2222-2222-2222-222222222222",
+                    "11111111-1111-1111-1111-111111111111",
+                )
+            self.assertEqual(rendered.read_bytes(), b"fake PNG")
+
     def test_parse_normalizes_docling_text_tables_and_page_images(self) -> None:
         document = FakeDocument(
             [
@@ -304,6 +347,26 @@ class WebSnapshotParserTest(unittest.TestCase):
             self.assertEqual(page.artifact["imageRegions"][0]["archiveStoragePath"], page.artifact["webSnapshot"]["relevantAssets"][0]["storagePath"])
             self.assertIn("11111111-1111-1111-1111-111111111111", page.image_storage_path or "")
             self.assertEqual(Path(page.image_storage_path or "").read_bytes(), self.tiny_png)
+
+    def test_web_screenshot_retry_never_repairs_or_overwrites_changed_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root)
+            arguments = (
+                WEB_SNAPSHOT_MEDIA_TYPE,
+                source,
+                root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )
+            rendered = Path(WebSnapshotParser().parse(*arguments)[0].image_storage_path or "")
+            WebSnapshotParser().parse(*arguments)
+            rendered.chmod(0o600)
+            rendered.write_bytes(b"changed-rendered-evidence")
+
+            with self.assertRaisesRegex(RuntimeError, "Immutable rendered evidence collision"):
+                WebSnapshotParser().parse(*arguments)
+            self.assertEqual(rendered.read_bytes(), b"changed-rendered-evidence")
 
     def test_parse_supplements_leaf_div_sections_from_immutable_normalized_html(self) -> None:
         approach = "Dirigir até Forte do Guincho e estacionar. Em seguida, seguir o trilho bem marcado."

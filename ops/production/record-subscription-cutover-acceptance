@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+readonly state_root=/opt/topomare/rockingest
+readonly config_root=/etc/topomare/rockingest
+readonly current_link=$state_root/current
+readonly current_environment_link=$config_root/production.env
+readonly acceptance_root=$state_root/cutover-acceptance
+
+[[ $# == 0 ]] || {
+  printf 'record-subscription-cutover-acceptance accepts no arguments\n' >&2
+  exit 64
+}
+[[ $(id -u) == 0 ]] || {
+  printf 'recording cutover acceptance requires root\n' >&2
+  exit 77
+}
+[[ -L $current_link && -L $current_environment_link ]] || {
+  printf 'no active Rockingest release is available\n' >&2
+  exit 69
+}
+release_path=$(readlink -e -- "$current_link")
+environment_path=$(readlink -e -- "$current_environment_link")
+commit=${release_path##*/}
+[[ $commit =~ ^[a-f0-9]{40}$ \
+   && $release_path == "$state_root/releases/$commit" \
+   && $environment_path == "$config_root/environments/$commit.env" \
+   && -d $release_path && ! -L $release_path \
+   && -f $environment_path && ! -L $environment_path \
+   && $(stat -c '%u:%g:%a' -- "$environment_path") == 0:0:600 ]] || {
+  printf 'active release links are unsafe\n' >&2
+  exit 65
+}
+(cd "$release_path" && sha256sum --check --strict SHA256SUMS >/dev/null)
+jq -e --arg commit "$commit" '
+  .schemaVersion == "rockingest.oci-release-inventory.v3"
+  and .source.commit == $commit
+  and .cutoverPhase == "subscription_additive"
+  and .migrationCeiling == "027_workspace_and_codex_subscription.sql"
+' "$release_path/inventory.json" >/dev/null || {
+  printf 'acceptance may be recorded only for the active additive subscription release\n' >&2
+  exit 65
+}
+
+compose=(/usr/bin/docker compose --env-file "$environment_path" --file "$release_path/ops/production/compose.yaml")
+flow_json=$("${compose[@]}" exec -T database psql -XqAt -v ON_ERROR_STOP=1 \
+  -U climbing -d climbing_guide_ingest -v baseline_commit="$commit" <<'SQL'
+WITH baseline AS (
+  SELECT id, health_gate_completed_at
+  FROM deployment_receipts
+  WHERE source_commit = :'baseline_commit'
+    AND status = 'successful'
+  ORDER BY health_gate_completed_at ASC, id ASC
+  LIMIT 1
+), eligible AS (
+  SELECT
+    document.source_kind,
+    snapshot.id AS snapshot_id,
+    job.id AS codex_job_id,
+    receipt.submitted_at,
+    row_number() OVER (
+      PARTITION BY document.source_kind
+      ORDER BY receipt.submitted_at ASC, snapshot.id ASC, job.id ASC
+    ) AS position
+  FROM baseline
+  JOIN catalog_proposal_submission_receipts receipt
+    ON receipt.submitted_at >= baseline.health_gate_completed_at
+  JOIN catalog_proposal_snapshots snapshot ON snapshot.id = receipt.snapshot_id
+  JOIN codex_candidate_decision_proposals proposal
+    ON proposal.id = snapshot.final_stamp_proposal_id
+   AND proposal.created_at >= baseline.health_gate_completed_at
+  JOIN candidate_entities candidate ON candidate.id = snapshot.candidate_entity_id
+  JOIN source_documents document ON document.id = snapshot.source_document_id
+  JOIN codex_jobs job
+    ON job.workload = 'candidate_review'
+   AND job.resource_type = 'ingestion_run'
+   AND job.resource_id = candidate.ingestion_run_id
+   AND job.state = 'succeeded'
+   AND job.started_at >= baseline.health_gate_completed_at
+   AND proposal.created_at BETWEEN job.started_at AND job.finished_at
+   AND job.finished_at >= baseline.health_gate_completed_at
+  WHERE document.source_kind IN ('file_upload', 'web_snapshot')
+    AND (
+      document.source_kind = 'file_upload'
+      OR EXISTS (
+        SELECT 1
+        FROM web_snapshots web_snapshot
+        WHERE web_snapshot.source_document_id = document.id
+      )
+    )
+), selected AS (
+  SELECT * FROM eligible WHERE position = 1
+)
+SELECT json_build_object(
+  'baselineDeploymentReceiptId', baseline.id,
+  'fileFlow', json_build_object(
+    'snapshotId', file_flow.snapshot_id,
+    'codexJobId', file_flow.codex_job_id
+  ),
+  'urlFlow', json_build_object(
+    'snapshotId', url_flow.snapshot_id,
+    'codexJobId', url_flow.codex_job_id
+  )
+)::text
+FROM baseline
+JOIN selected file_flow ON file_flow.source_kind = 'file_upload'
+JOIN selected url_flow ON url_flow.source_kind = 'web_snapshot';
+SQL
+)
+[[ -n $flow_json ]] || {
+  printf 'no complete post-baseline file and URL acceptance flows were found\n' >&2
+  exit 78
+}
+
+recorded_at=$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ)
+receipt_json=$(jq -cS --arg baseline "$commit" --arg recorded "$recorded_at" '
+  {
+    schemaVersion: "rockingest.subscription-cutover-acceptance.v1",
+    baselineCommit: $baseline,
+    baselineDeploymentReceiptId: .baselineDeploymentReceiptId,
+    fileFlow: .fileFlow,
+    urlFlow: .urlFlow,
+    recordedAt: $recorded
+  }
+' <<<"$flow_json")
+jq -e '
+  (.baselineDeploymentReceiptId | type == "string")
+  and ([.fileFlow.snapshotId, .fileFlow.codexJobId, .urlFlow.snapshotId, .urlFlow.codexJobId]
+    | all(type == "string"))
+' <<<"$receipt_json" >/dev/null || {
+  printf 'database returned an invalid acceptance result\n' >&2
+  exit 70
+}
+
+install -d -o 0 -g 0 -m 0700 -- "$acceptance_root"
+target=$acceptance_root/$commit.json
+[[ -d $acceptance_root && ! -L $acceptance_root \
+   && $(stat -c '%u:%g:%a' -- "$acceptance_root") == 0:0:700 ]] || {
+  printf 'acceptance receipt directory is unsafe\n' >&2
+  exit 65
+}
+
+verify_existing_receipt() {
+  [[ -f $target && ! -L $target \
+     && $(stat -c '%u:%g:%a:%h' -- "$target") == 0:0:400:1 ]] \
+    && jq -e --arg commit "$commit" --argjson flow "$flow_json" '
+      (keys | sort) == ([
+        "baselineCommit", "baselineDeploymentReceiptId", "fileFlow",
+        "recordedAt", "schemaVersion", "urlFlow"
+      ] | sort)
+      and .schemaVersion == "rockingest.subscription-cutover-acceptance.v1"
+      and .baselineCommit == $commit
+      and .baselineDeploymentReceiptId == $flow.baselineDeploymentReceiptId
+      and .fileFlow == $flow.fileFlow
+      and .urlFlow == $flow.urlFlow
+      and (.recordedAt | type == "string")
+      and (.recordedAt | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$"))
+    ' "$target" >/dev/null
+}
+
+recover_completed_publication() {
+  [[ -f $target && ! -L $target \
+     && $(stat -c '%u:%g:%a:%h' -- "$target") == 0:0:400:2 ]] || return 0
+  local target_device target_inode candidate
+  local -a matching_temporaries=()
+  target_device=$(stat -c %d -- "$target")
+  target_inode=$(stat -c %i -- "$target")
+  while IFS= read -r -d '' candidate; do
+    [[ -f $candidate && ! -L $candidate \
+       && $(stat -c '%u:%g:%a:%h:%d:%i' -- "$candidate") == \
+          "0:0:400:2:${target_device}:${target_inode}" ]] || continue
+    matching_temporaries+=("$candidate")
+  done < <(find "$acceptance_root" -xdev -mindepth 1 -maxdepth 1 -type f \
+    -name '.acceptance.????????' -links 2 -print0)
+  [[ ${#matching_temporaries[@]} == 1 ]] || {
+    printf 'acceptance receipt has an ambiguous interrupted publication\n' >&2
+    exit 65
+  }
+  rm -f -- "${matching_temporaries[0]}"
+  sync -f -- "$acceptance_root"
+}
+
+if [[ -e $target || -L $target ]]; then
+  recover_completed_publication
+  verify_existing_receipt || {
+    printf 'an immutable different acceptance receipt already exists for this release\n' >&2
+    exit 65
+  }
+  printf 'Subscription cutover acceptance was already recorded.\n'
+  exit 0
+fi
+temporary=$(mktemp "$acceptance_root/.acceptance.XXXXXXXX")
+cleanup() {
+  case ${temporary:-} in
+    "$acceptance_root"/.acceptance.*) rm -f -- "$temporary" ;;
+  esac
+}
+trap cleanup EXIT
+printf '%s\n' "$receipt_json" >"$temporary"
+chown 0:0 -- "$temporary"
+chmod 0400 -- "$temporary"
+sync -- "$temporary"
+if ! ln -- "$temporary" "$target" 2>/dev/null; then
+  recover_completed_publication
+  verify_existing_receipt || {
+    printf 'an immutable different acceptance receipt already exists for this release\n' >&2
+    exit 65
+  }
+  printf 'Subscription cutover acceptance was already recorded.\n'
+  exit 0
+fi
+rm -f -- "$temporary"
+temporary=
+sync -f -- "$acceptance_root"
+printf 'Recorded complete file and URL subscription cutover acceptance for %s.\n' "$commit"

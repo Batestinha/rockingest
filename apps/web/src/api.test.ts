@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ConfigurationAuthorizationSchema,
+  FinalStampMutationSchema,
   ingestApi,
+  OperationAuthorizationSchema,
+  ReviewProposalSchema,
+  ReviewAuthorizationSchema,
   SessionSchema,
   SubmissionAuthorizationSchema
 } from "./api.js";
@@ -15,7 +20,45 @@ afterEach(() => {
 });
 
 describe("browser API boundary", () => {
-  it("strictly validates the session and ACTIVE submission projection", () => {
+  it("strictly validates a persisted immutable Catalog receipt", () => {
+    const receipt = ReviewProposalSchema.shape.submissionReceipt.parse({
+      snapshotId,
+      centralProposalId,
+      centralState: "SUBMITTED",
+      envelopeSha256: "a".repeat(64),
+      centralPayloadSha256: "a".repeat(64),
+      centralCreated: true,
+      submittedAt: "2026-09-07T10:00:00.000Z"
+    });
+
+    expect(receipt?.centralProposalId).toBe(centralProposalId);
+    expect(() => ReviewProposalSchema.shape.submissionReceipt.parse({
+      ...receipt,
+      centralPayloadSha256: "not-a-digest"
+    })).toThrow();
+  });
+
+  it("strictly validates the Final Stamp transition used by the review handoff", () => {
+    expect(FinalStampMutationSchema.parse({
+      proposalId,
+      action: "approve",
+      result: { status: "applied", appliedDecision: "approved", decisionId: snapshotId }
+    }).action).toBe("approve");
+    expect(FinalStampMutationSchema.parse({
+      proposalId,
+      action: "refuse",
+      refusalAction: "abort",
+      decisionId: snapshotId,
+      appliedDecision: "rejected"
+    }).action).toBe("refuse");
+    expect(() => FinalStampMutationSchema.parse({
+      proposalId,
+      action: "approve",
+      result: { status: "proposed" }
+    })).toThrow();
+  });
+
+  it("strictly validates the session and all ACTIVE V3 authorization projections", () => {
     expect(SessionSchema.parse({
       authenticated: true,
       user: { id: proposalId, displayName: "Reviewer" }
@@ -28,6 +71,20 @@ describe("browser API boundary", () => {
       topomareUserId: proposalId,
       accountStatus: "ACTIVE"
     }).topomareUserId).toBe(proposalId);
+    for (const [schema, permissionKey] of [
+      [ReviewAuthorizationSchema, "climbing_ingest.review"],
+      [OperationAuthorizationSchema, "climbing_ingest.operate"],
+      [ConfigurationAuthorizationSchema, "climbing_ingest.configure"]
+    ] as const) {
+      expect(schema.parse({
+        schemaVersion: 1,
+        authorized: true,
+        applicationKey: "climbing-ingest",
+        permissionKey,
+        topomareUserId: proposalId,
+        accountStatus: "ACTIVE"
+      }).topomareUserId).toBe(proposalId);
+    }
     expect(() => SubmissionAuthorizationSchema.parse({
       schemaVersion: 1,
       authorized: true,
@@ -58,7 +115,7 @@ describe("browser API boundary", () => {
     await ingestApi.submit(proposalId, { visibility: "MEMBERS" });
 
     expect(fetcher).toHaveBeenCalledOnce();
-    expect(capturedUrl).toBe(`/api/review/catalog-proposals/${proposalId}/submit`);
+    expect(capturedUrl).toBe(`/api/workspace/v1/review/proposals/${proposalId}/submit`);
     expect(capturedInit).toMatchObject({
       method: "POST",
       credentials: "same-origin",

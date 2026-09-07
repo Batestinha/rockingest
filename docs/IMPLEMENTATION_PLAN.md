@@ -1,133 +1,146 @@
 # Implementation record
 
-This records the repository state for the fresh-production design. It is not a
-claim that the external Platform contract has been deployed or that production
-has been commissioned.
+This records the repository implementation of the Rockingest workspace. It is
+not evidence that Platform/RockDB contracts are deployed, production resources
+are provisioned, or the two-phase cutover has been accepted.
 
-## Application and ownership boundary — implemented
+## Workflow — implemented
 
-- Immutable document and web capture, rendered evidence, page artifacts,
-  deterministic candidates, citations, and append-only human review are
-  retained as Rockingest state.
-- Parser/model output remains evidence. Safety-sensitive access, closure,
-  parking, approach, and hazard fields require explicit human review.
-- Human Final Stamp seals canonical JSON/evidence hashes and is tied at the
-  database boundary to the same opaque Platform UUID used for submission.
-- RockDB remains the sole Catalog owner. The only publication operation is the
-  strict V1 `POST /v1/catalog/proposals`; receipts/conflicts are append-only and
-  provider failure has no fallback.
-- Historical local Catalog-shaped tables and pointers are retired by append-only
-  migration 024. No replacement canonical schema exists in Rockingest.
+- The responsive Ant Design/Lucide application has Dashboard, Sources, Review,
+  and Operations areas plus a persistent shell, loading states, sign-in/session
+  failure handling, and an application error boundary.
+- File intake streams PDF, PNG, JPEG, WebP, TIFF, and BMP up to 250 MiB through
+  one browser queue and one server upload lease. It hashes while streaming,
+  verifies magic bytes, deduplicates by SHA-256, publishes on the same
+  filesystem without overwrite, and cleans partial staging on every exit.
+- URL intake defaults to a 1,440-minute interval, immediately queues its first
+  check, and supports bounded sitemap discovery of at most 100 pages.
+- File and web sources share five typed phases: capture, deterministic parse,
+  Codex review, human Final Stamp, and RockDB submission. Active work polls at
+  five seconds and idle work at thirty seconds.
+- Review exposes immutable source/rendered evidence, citations, confidence,
+  warnings, and explicit safety-sensitive facts. A human Final Stamp is
+  mandatory before sealing and submission.
+- Rockingest submits only strict V1 envelopes to
+  `POST /v1/catalog/proposals`. It stores exact append-only RockDB receipts and
+  never performs canonical Catalog SQL, dual writes, or fallback publication.
+- Sources, source identity, extracted/rendered artifacts, captured assets, web
+  snapshots, and snapshot pages have database-enforced immutability. Reingest
+  and recapture append versions; there is no browser delete operation.
 
-## Browser V2 and administration — implemented locally, externally blocked
+## Platform V3 browser boundary — implemented
 
-- The browser producer implements canonical-origin V2 with explicit Platform
-  and RockDB route ownership, exact cookie preservation, browser bearer
-  rejection, strict Host/Origin/CSRF checks, and strict submission/configuration
-  authorization projections.
-- Stable `climbing-ingest`, `CLIMBING_INGEST`, and
-  `climbing_ingest.submit` identifiers are preserved;
-  `climbing_ingest.configure` is required for browser administration.
-- A narrow administration API/UI reports credential state/fingerprint,
-  assignments, budget/usage, and recovery readiness; it rotates/revokes a
-  write-only OpenAI key only after a fresh Platform grant check. A separate
-  gateway-inaccessible rotation path accepts only the existing internal token
-  and records the fixed machine commissioner.
-- Generic runtime mutation paths are absent from the public gateway and require
-  an internal mutation token when used internally.
-- Production remains blocked until Platform publishes/deploys the matching V2
-  contract and owner-only administrator grant. The executable provider verifier
-  is the release gate.
+- The public application contract is the strict `/api/workspace/v1` façade.
+  Raw document, web-source, review, Catalog, internal mutation, and retired
+  administration routes are denied at the gateway.
+- Every request obtains a fresh Platform session and the applicable
+  `climbing_ingest.review`, `operate`, `submit`, or `configure` projection.
+  Schema/application/permission values are strict and every opaque Platform
+  user UUID must match the session UUID.
+- Browser mutations require canonical Host and Origin, exactly one preserved
+  session credential, matching CSRF cookie/header, and no browser bearer
+  authorization. Actor identity never comes from a request body or mutable
+  name.
+- Mutations append action/resource audit records attributed only to the
+  Platform opaque UUID. Submit permission is checked separately from review.
+- Stable identifiers `climbing-ingest`, `CLIMBING_INGEST`, and
+  `climbing_ingest.submit` remain unchanged.
 
-## Model control plane — implemented
+## Codex subscription runtime — implemented
 
-- Migration 025 adds versioned X25519 credential envelopes, append-only audits,
-  fixed workload/model assignments, Europe/Lisbon daily/monthly ledgers,
-  reservations/settlement, independent Codex usage cross-checks, heavy-work
-  attempts, backup/restore receipts, and deployment receipts.
-- Only `model-budget-proxy` has the X25519 private key and model egress. API has
-  the public key; Codex clients receive only a proxy URL/token and empty
-  temporary home.
-- Key rotation validates upstream before activation; invalid rotation cannot
-  replace a working key. Revocation pauses new model work.
-- Codex CLI is fixed at 0.152.1. Runtime/candidate review uses `gpt-5.6-luna`
-  with 8,000 maximum output tokens; patch synthesis uses `gpt-5.6-sol` with
-  16,000. No fallback exists.
-- A release-hashed/effective-dated price catalog, conservative FX plus 10%
-  margin, worst-case locked reservations, and fail-closed missing usage enforce
-  €20/day and €200/month ceilings.
+- The signed automation image pins Codex CLI `0.153.4`.
+- Exactly three controllers are enabled: runtime review on `gpt-5.6-luna`,
+  candidate review on `gpt-5.6-luna`, and parser-patch synthesis on
+  `gpt-5.6-sol`.
+- The reviewed root-only auth consumer validates
+  `/home/sidecar/.codex/auth.json`, rejects API-key/non-ChatGPT auth, preserves
+  account identity, and installs one root-owned `0700/0400` cache atomically.
+- Each controller validates and stages a private tmpfs copy, runs a distinct
+  unprivileged child, bounds input/output/time/resources, reaps children, and
+  synchronizes only a valid same-account refresh.
+- Subscription egress is allowlisted to reviewed ChatGPT auth/product hosts.
+  Direct `api.openai.com`, telemetry, updates, and arbitrary Internet access
+  are denied.
+- All three database queues are sequential and use bounded rate-limit backoff.
+  Codex auth/rate-limit failure is visible and degrades only Codex work.
+- Provider API keys, credential rotation, the model proxy, mutable assignments,
+  price catalog, spending budget, reservation ledger, and token metering are
+  retired from the current runtime.
 
-## Automation and host-pressure safety — implemented
+## Operations and parser improvement — implemented
 
-- Deterministic parser gaps, fixtures, tests, eval reports, isolated Git
-  worktrees, strict generated-change allow/deny policies, risk scoring, PR
-  creation, deployment status, and rollback requests remain auditable.
-- The GitHub bot PAT is mounted only into auto-patch. Local merges are disabled.
-  Low-risk parser-only changes may use repository auto-merge after required
-  checks; medium/high risk remains human-reviewed draft work.
-- A parser version becomes deployed only when a signed image release passes the
-  host gate and its digest-bound deployment receipt is linked.
-- Ingestion, capture, all Codex work, backup, and restore rehearsal share one
-  PostgreSQL advisory lease and start only below load 6 with at least 1.5 GiB
-  available memory. Pressure/OOM/failure attempts are retained and retried.
+- Operations reports Codex readiness/backlog/current work/rate-limit/pressure,
+  runtime findings, deterministic feedback, parser gaps, campaigns, patch
+  runs, rollback/cancel actions, allowlisted settings, and opaque-UUID audit
+  history according to the four Platform grants.
+- Accepted evidence can form parser-gap clusters and bounded fixtures.
+  Parser-patch work runs from release-contained code in an isolated worktree.
+- Generated changes are mechanically limited to the deterministic parser,
+  parser version, exact tests, and generated eval fixtures. Baseline/patched
+  tests and evals are stored before a PR can be opened.
+- Local merges and self-deployment are forbidden. Only eligible low-risk
+  parser-only changes can request repository auto-merge after required checks;
+  safety-sensitive and medium/high-risk work remains human controlled.
+- Heavy ingestion, capture, Codex, parser automation, backup, and restore work
+  shares pressure checks and a global PostgreSQL advisory lease. Compose also
+  sets explicit CPU, memory, PID, capability, filesystem, tmpfs, secret, and
+  network bounds.
 
-## Production runtime, storage, and recovery — implemented
+## Production, delivery, and recovery — implemented
 
-- The sole production Compose input contains seven digest-pinned image
-  identities and hardened core/profile services. It forbids builds, mutable
-  tags, source mounts, host aliases, Docker socket, and host application
-  runtimes, and fixes CPU/memory/PID/capability/network/secret boundaries.
-- Six pairwise-distinct database roles separate bootstrap, migration, ordinary
-  runtime, API credential/proposal authority, model cost/credential authority,
-  and backup/restore authority. Reconciliation verifies positive and negative
-  ACL invariants.
-- Fresh evidence, restore scratch, and the root-only Restic repository are
-  bind-backed to the encrypted HDD; PostgreSQL/images remain on NVMe.
-  Platform-owned manifests describe mount, route, monitoring, and three
-  restricted-egress policies.
-- Container-only backup captures a repeatable-read database snapshot and exact
-  referenced-evidence hash manifest into a scoped encrypted Restic repository.
-  Daily 02:15 Lisbon backup, exact 30-day retention, monthly isolated restore,
-  and readiness/alert age gates are defined.
-- Loopback `3351` supplies liveness, composite readiness, and Prometheus
-  metrics; gateway remains loopback `3350`.
+- The sole production Compose input uses seven digest-qualified images and no
+  builds, mutable tags, source mounts, Docker socket, host aliases, or host
+  application runtime.
+- Five pairwise-distinct passwords provision the bootstrap owner and four
+  long-lived roles: migrator, runtime, API, and backup. Positive and negative
+  ACL reconciliation prevents current services from regaining historical
+  provider-control authority.
+- Evidence, restore scratch, and the encrypted Restic repository use fixed
+  dedicated HDD paths with exact ownership/modes/ACLs and capacity checks.
+  Database/image state remains on the Docker root.
+- `strongsidecar` remote restore uses a dedicated pinned-host-key identity and
+  forced operation allowlist. The signed digest image and registry input are
+  bounded, credentials live only in `/run`, work runs in tmpfs without
+  network, and remote configuration has no local fallback.
+- GitHub delivers Inventory V3 only through the dedicated loopback sshd and
+  TLS-verified Tailscale Funnel port 10000. The exact archive, signer, source,
+  image digests, provider commits, phase, and ceiling are verified before use.
+- Container-only backup captures a database/evidence recovery epoch. Daily
+  backup, 30-day retention, monthly isolated restore rehearsal, recovery
+  receipts, metrics, and alerts are defined.
 
-## Release, rollout, and cleanup — implemented
+## Append-only two-phase rollout — implemented
 
-- CI tests application/provider/database boundaries. Release builds/scans seven
-  images, publishes immutable GHCR digests, verifies actual SPDX/SLSA
-  attestations, emits Inventory V2/publication receipts, and signs inventory and
-  minimal bundle keylessly with GitHub OIDC.
-- Forced-command SSH accepts a bounded exact archive, verifies signer/artifact/
-  image identity, and consumes only root-owned host configuration/secrets.
-- First delivery stages core services and stops at owner commissioning. A
-  separate completion workflow downloads and redelivers the identical retained
-  artifact after model credential, first backup, and restore rehearsal are
-  ready; only a successful ten-minute gate sets commissioned state.
-- Later main releases back up before migrations, reassert roles, verify the
-  previous API against the migrated schema, advance symlinks atomically, and
-  record a deployment receipt. Failure restores previous code/environment but
-  never reverses an applied migration.
-- Host/GHCR/workspace cleanup is exact-scope and retention-aware. It protects
-  active, previous, commissioning, and incident-held state and never runs a
-  global Docker, volume, Git, home, or filesystem prune. Commit-bound
-  automation Git volumes are retained and retired with their signed release.
+1. `subscription_additive` is signed with ceiling
+   `027_workspace_and_codex_subscription.sql`. It deploys the V3 workspace and
+   subscription controllers while current roles are denied access to retained
+   rollback-only API-control objects.
+2. Operators complete one post-baseline file flow and one monitored-URL flow,
+   each including candidate review, human Final Stamp, strict submission, and
+   RockDB receipt.
+3. The argument-free root acceptance launcher queries those flows and writes an
+   immutable mode-`0400` receipt bound to the additive deployment.
+4. `api_control_retirement` is signed with ceiling
+   `029_immutable_source_artifacts.sql`. The deployer revalidates the receipt,
+   applies migrations 028/029, removes only exact legacy secrets/container and
+   empty owned networks, and enforces final evidence immutability.
 
-## Remaining acceptance owned by deployment coordination
+The migration runner validates the complete ledger but applies only through the
+signed ceiling. A failed deployment restores the previous release/environment,
+never reverses an applied migration, and permits an additive rollback release
+to restart against the later ledger.
 
-The following cannot be completed solely inside this repository:
+## Verification status
 
-1. Platform owner publishes/deploys V2, owner-only configuration grant, route
-   gate, restricted egress, monitoring, and storage-readiness integration.
-2. RockDB/Platform deployed commits are locked as release inputs and the
-   provider verifier passes without modifying either checkout.
-3. Operator provisions fresh host volumes/secrets, the root-only local Restic
-   repository, reviewed Cosign/SSH boundary, and offline recovery escrow.
-4. Isolated CI exercises database, container-network, backup/restore, key/PAT
-   absence, budget races, low/medium/high automation, rollback, and cleanup
-   drills.
-5. The root-only commissioner performs credential commissioning; the Platform
-   owner remains the sole human administrator. Positive/negative
-   browser/Final-Stamp/proposal checks before the general route opens.
+Repository checks cover façade auth/UUID/CSRF failures, upload limits and magic
+types, immutable evidence, Final Stamp and strict proposal sealing, Codex child
+and environment isolation, queue behavior, retirement schema, production
+validation positives/negatives, signed host delivery, browser boundary, backup,
+restore, cleanup, and release inventory.
 
-See [`OPERATIONS.md`](OPERATIONS.md) for the exact handoff.
+Database-role, Docker-network, browser-runtime, image, backup/restore, and full
+end-to-end acceptance drills intentionally run only in isolated CI. The
+remaining work is deployment coordination: owners must deploy the matching
+Platform/RockDB commits, provision the fresh boundaries, exercise both real
+acceptance flows, record the additive receipt, and explicitly authorize the
+retirement phase. See [`OPERATIONS.md`](OPERATIONS.md).

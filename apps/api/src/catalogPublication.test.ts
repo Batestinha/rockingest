@@ -68,6 +68,13 @@ function submissionAuthorization(userId = submittedByUserId): Response {
   }), { status: 200, headers: { "content-type": "application/json" } });
 }
 
+function browserSession(userId = submittedByUserId): Response {
+  return new Response(JSON.stringify({
+    authenticated: true,
+    user: { id: userId, displayName: "Catalog reviewer" }
+  }), { status: 200, headers: { "content-type": "application/json" } });
+}
+
 const reviewedArea = CandidatePayloadSchema.parse({
   entityType: "area",
   name: {
@@ -272,6 +279,9 @@ describe("climbing ingest Catalog publication", () => {
     const requests: Array<{ input: string | URL | Request; init?: RequestInit }> = [];
     const fetcher: typeof fetch = async (input, init) => {
       requests.push({ input, ...(init ? { init } : {}) });
+      if (String(input).endsWith("/v1/auth/session")) {
+        return browserSession();
+      }
       if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
         return submissionAuthorization();
       }
@@ -294,18 +304,19 @@ describe("climbing ingest Catalog publication", () => {
     assert.equal(authorized.topomareUserId, submittedByUserId);
     const response = await client.submit(publication.envelope, browserContext);
     assert.equal(response.id, centralProposalId);
-    assert.equal(String(requests[0]?.input), "https://platform.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
+    assert.equal(String(requests[0]?.input), "https://platform.topomare.test/v1/auth/session");
     assert.equal(requests[0]?.init?.method, "GET");
-    assert.equal(String(requests[1]?.input), "https://rockdb.topomare.test/v1/catalog/proposals");
-    const submittedHeaders = new Headers(requests[1]?.init?.headers);
+    assert.equal(String(requests[1]?.input), "https://platform.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
+    assert.equal(String(requests[2]?.input), "https://rockdb.topomare.test/v1/catalog/proposals");
+    const submittedHeaders = new Headers(requests[2]?.init?.headers);
     assert.equal(submittedHeaders.get("authorization"), null);
     assert.equal(submittedHeaders.get("host"), browserContext.host);
     assert.equal(submittedHeaders.get("origin"), browserContext.origin);
     assert.equal(submittedHeaders.get("cookie"), browserContext.cookie);
     assert.equal(submittedHeaders.get("x-topomare-csrf"), browserContext.csrf);
-    assert.equal(JSON.parse(String(requests[1]?.init?.body)).sourceSystem, "CLIMBING_INGEST");
+    assert.equal(JSON.parse(String(requests[2]?.init?.body)).sourceSystem, "CLIMBING_INGEST");
     assert.equal(
-      JSON.parse(String(requests[1]?.init?.body)).provenance[0].observedAt,
+      JSON.parse(String(requests[2]?.init?.body)).provenance[0].observedAt,
       "2026-07-31T08:30:00.000000Z"
     );
     await assert.rejects(
@@ -358,6 +369,7 @@ describe("climbing ingest Catalog publication", () => {
         };
       }
     }, catalogClient(async (input) => {
+      if (String(input).endsWith("/v1/auth/session")) return browserSession();
       assert.match(String(input), /submission-authorization$/u);
       return submissionAuthorization();
     }));
@@ -473,6 +485,9 @@ describe("climbing ingest Catalog publication", () => {
     let centralCalls = 0;
     let authorizationCalls = 0;
     const fetcher: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/v1/auth/session")) {
+        return browserSession();
+      }
       if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
         authorizationCalls += 1;
         return submissionAuthorization();
@@ -562,6 +577,30 @@ describe("climbing ingest Catalog publication", () => {
     );
     assert.equal(connections, 0);
 
+    const crossCheckService = new CatalogPublicationService(
+      {
+        connect: async () => {
+          connections += 1;
+          return new PublicationDb();
+        }
+      },
+      catalogClient(async (input) => (
+        String(input).endsWith("/v1/auth/session")
+          ? browserSession()
+          : submissionAuthorization()
+      ))
+    );
+    await assert.rejects(
+      () => crossCheckService.submit(
+        finalStampProposalId,
+        { selection: { visibility: "MEMBERS" } },
+        browserContext,
+        differentAuthorizedUserId
+      ),
+      (error: unknown) => error instanceof CatalogPublicationError && error.code === "central_response_invalid"
+    );
+    assert.equal(connections, 0);
+
     await assert.rejects(
       () => serviceForStatus(403).submit(
         finalStampProposalId,
@@ -621,7 +660,9 @@ describe("climbing ingest Catalog publication", () => {
     const service = new CatalogPublicationService(
       { connect: async () => db },
       catalogClient(async (input) => (
-        String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")
+        String(input).endsWith("/v1/auth/session")
+          ? browserSession()
+          : String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")
           ? submissionAuthorization()
           : new Response(JSON.stringify({
               id: centralProposalId,

@@ -149,6 +149,18 @@ require_restricted_egress_network() {
     printf 'egress network lacks the reviewed Platform policy labels: %s\n' "$network" >&2
     exit 65
   }
+  if [[ $policy_class == codex-subscription ]]; then
+    [[ $(docker network inspect "$network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == \
+       auth.openai.com,chatgpt.com \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.denied-tls-hosts"}}') == \
+         api.openai.com \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.default-action"}}') == deny \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.telemetry"}}') == deny \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.updates"}}') == deny ]] || {
+      printf 'Codex subscription egress hostname policy is absent or drifted: %s\n' "$network" >&2
+      exit 65
+    }
+  fi
 }
 
 ensure_bind_volume "$evidence_volume" "$evidence_path"
@@ -157,13 +169,13 @@ ensure_bind_volume "$repository_volume" "$repository_path"
 for volume in rockingest-database-volume-v1 rockingest-automation-work-v1; do
   ensure_volume "$volume"
 done
-for network in rockingest-app-v1 rockingest-database-network-v1 rockingest-model-client-v1; do
+for network in rockingest-app-v1 rockingest-database-network-v1; do
   ensure_network "$network" true
 done
 ensure_network rockingest-edge-v1 false
 "$compute_egress" --prepare
 require_restricted_egress_network rockingest-capture-egress-v1 capture
-require_restricted_egress_network rockingest-model-egress-v1 model
+require_restricted_egress_network rockingest-codex-subscription-egress-v1 codex-subscription
 require_restricted_egress_network rockingest-github-egress-v1 github
 require_restricted_egress_network rockingest-compute-egress-v1 compute
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {

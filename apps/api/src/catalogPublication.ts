@@ -16,6 +16,7 @@ export {
 } from "./rockdbProposalContract.js";
 import {
   requireBrowserMutationCsrf,
+  requireTopomareIdentityMatch,
   TopomareBrowserError,
   type TopomareBrowserRequestContext,
   type TopomareBrowserUpstream,
@@ -253,7 +254,10 @@ export class CatalogProposalApiClient {
     context: TopomareBrowserRequestContext
   ): Promise<CentralCatalogSubmissionAuthorization> {
     try {
-      return await this.platform.requireSubmissionAuthorization(context);
+      const session = await this.platform.requireSession(context);
+      const projection = await this.platform.requireSubmissionAuthorization(context);
+      requireTopomareIdentityMatch(session, projection);
+      return projection;
     } catch (error) {
       if (error instanceof TopomareBrowserError && error.statusCode === 401) {
         throw new CatalogPublicationError("authentication_required", "Platform rejected the browser session.");
@@ -385,7 +389,8 @@ export class CatalogPublicationService {
   async submit(
     finalStampProposalId: string,
     bodyInput: unknown,
-    browserContext: TopomareBrowserRequestContext
+    browserContext: TopomareBrowserRequestContext,
+    expectedActorUserId?: string
   ): Promise<CatalogPublicationResult> {
     const proposalId = UuidSchema.parse(finalStampProposalId);
     const body = CatalogPublicationRequestSchema.parse(bodyInput);
@@ -395,6 +400,12 @@ export class CatalogPublicationService {
     // the Topomare actor identity.
     const authorizationProjection = await this.catalogApi.authorizeSubmission(browserContext);
     const actorUserId = authorizationProjection.topomareUserId;
+    if (expectedActorUserId !== undefined && actorUserId !== expectedActorUserId) {
+      throw new CatalogPublicationError(
+        "central_response_invalid",
+        "Platform returned inconsistent Rockingest submission identities during one request."
+      );
+    }
     const client = await this.pool.connect();
     let transactionOpen = false;
     let advisoryLockHeld = false;

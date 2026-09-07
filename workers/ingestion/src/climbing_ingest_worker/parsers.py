@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -328,6 +330,49 @@ def _sha256_path(path: Path) -> str:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _validate_immutable_rendered_target(target: Path, *, sha256: str, size_bytes: int) -> None:
+    if (
+        target.is_symlink()
+        or not target.is_file()
+        or target.stat().st_size != size_bytes
+        or _sha256_path(target) != sha256
+    ):
+        raise RuntimeError(f"Immutable rendered evidence collision at {target}.")
+
+
+def _publish_immutable_rendered_file(temporary: Path, target: Path, *, expected_sha256: str | None = None) -> None:
+    try:
+        size_bytes = temporary.stat().st_size
+        sha256 = _sha256_path(temporary)
+        if expected_sha256 is not None and sha256 != expected_sha256:
+            raise ValueError(f"Rendered evidence hash mismatch for {target}.")
+        temporary.chmod(0o400)
+        try:
+            # Hard-link publication is same-filesystem, atomic, and cannot
+            # replace an existing immutable evidence name.
+            os.link(temporary, target)
+        except FileExistsError:
+            _validate_immutable_rendered_target(target, sha256=sha256, size_bytes=size_bytes)
+        else:
+            directory_descriptor = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory_descriptor)
+            finally:
+                os.close(directory_descriptor)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _new_rendered_temporary_path(target: Path) -> Path:
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".partial",
+        dir=target.parent,
+    )
+    os.close(descriptor)
+    return Path(temporary_name)
 
 
 def _web_evidence_ref(value: Any, *, label: str) -> dict[str, Any]:
@@ -994,11 +1039,23 @@ class WebSnapshotParser:
                         page_number,
                         ingestion_run_id,
                     )
-                    if not rendered_path.exists() or _sha256_path(rendered_path) != screenshot["sha256"]:
-                        temporary_path = rendered_path.with_suffix(".png.partial")
+                    if rendered_path.exists() or rendered_path.is_symlink():
+                        _validate_immutable_rendered_target(
+                            rendered_path,
+                            sha256=screenshot["sha256"],
+                            size_bytes=int(screenshot["sizeBytes"]),
+                        )
+                    else:
+                        temporary_path = _new_rendered_temporary_path(rendered_path)
                         with archive.open(archive_entries[screenshot["storagePath"]], "r") as source, temporary_path.open("wb") as target:
                             shutil.copyfileobj(source, target, length=1024 * 1024)
-                        temporary_path.replace(rendered_path)
+                            target.flush()
+                            os.fsync(target.fileno())
+                        _publish_immutable_rendered_file(
+                            temporary_path,
+                            rendered_path,
+                            expected_sha256=screenshot["sha256"],
+                        )
                     image_storage_path = str(rendered_path)
                     image_width = _web_positive_int(screenshot.get("width"))
                     image_height = _web_positive_int(screenshot.get("height"))
@@ -1300,7 +1357,14 @@ class DoclingParser:
             page_number,
             ingestion_run_id,
         )
-        pil_image.save(rendered_path, format="PNG")
+        temporary_path = _new_rendered_temporary_path(rendered_path)
+        try:
+            pil_image.save(temporary_path, format="PNG")
+            with temporary_path.open("rb") as rendered:
+                os.fsync(rendered.fileno())
+            _publish_immutable_rendered_file(temporary_path, rendered_path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
         width, height = getattr(pil_image, "size", (None, None))
         return str(rendered_path), int(width) if width else None, int(height) if height else None
 

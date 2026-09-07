@@ -13,12 +13,12 @@
 - Preserve the exact human browser credential and bind
   `submittedByUserId` to Platform's opaque UUID. Do not invent service
   delegation for proposal V1.
-- Provider-secret commissioning is not a proposal or a human action. It may
-  use only the reviewed root-only `model-credential-import` launcher, which
-  consumes the secret on stdin, authenticates with Rockingest's internal
-  mutation token, and records the fixed non-human commissioner principal.
-  Never attribute that machine action to a Platform user, expose its internal
-  route at the gateway, or extend it to review, Final Stamp, or submission.
+- OpenAI provider-secret commissioning is retired. Codex subscription
+  commissioning is not a proposal or a human action and may use only the
+  installed, no-argument root-only `topomare-rockingest-codex-auth-import`
+  consumer. Never attribute that machine action to a Platform user, expose an
+  internal commissioning route at the gateway, or extend it to review, Final
+  Stamp, or submission.
 - Parser/LLM output is candidate evidence, never truth. A human Final Stamp is
   required before sealing/submission. Safety-sensitive facts stay explicit.
 - Source originals, rendered evidence, and web snapshots are immutable.
@@ -66,6 +66,10 @@
   root-owned mode `0400` file path under Rockingest's secret directory. Agents
   may invoke the reviewed consumer but must never print, copy into argv or an
   environment variable, or persist plaintext beyond that source file.
+- Codex model work uses only the commissioned ChatGPT subscription cache.
+  Agents may invoke the reviewed consumer, but must never request a pasted
+  credential, browser token, OpenAI API key, or manual IAM/session mutation.
+  Never display either the source or commissioned `auth.json`.
 
 ## Change hygiene
 

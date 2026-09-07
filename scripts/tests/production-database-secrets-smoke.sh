@@ -26,7 +26,6 @@ migrator_password=migrator-smoke-password-xxxxxxxxxxxxxxxxxxxxxxxxx
 runtime_password=runtime-smoke-password-xxxxxxxxxxxxxxxxxxxxxxxxxxx
 backup_password=backup-smoke-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 api_password=api-smoke-password-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-model_proxy_password=model-proxy-smoke-password-xxxxxxxxxxxxxxxxxxxx
 
 cleanup() {
   status=$?
@@ -72,7 +71,6 @@ write_secret migrator-password "${migrator_password}"
 write_secret runtime-password "${runtime_password}"
 write_secret backup-password "${backup_password}"
 write_secret api-password "${api_password}"
-write_secret model-proxy-password "${model_proxy_password}"
 
 container_id=$(docker run --detach \
   --name "${container_name}" \
@@ -82,18 +80,17 @@ container_id=$(docker run --detach \
   --env POSTGRES_USER=climbing \
   --env POSTGRES_PASSWORD_FILE=/run/secrets/bootstrap-password \
   --env ROCKINGEST_DEFER_ROLE_RECONCILIATION=true \
+  --env ROCKINGEST_CUTOVER_PHASE=api_control_retirement \
   --env CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE=/run/secrets/migrator-password \
   --env CLIMBING_INGEST_RUNTIME_PASSWORD_FILE=/run/secrets/runtime-password \
   --env CLIMBING_INGEST_BACKUP_PASSWORD_FILE=/run/secrets/backup-password \
   --env CLIMBING_INGEST_API_PASSWORD_FILE=/run/secrets/api-password \
-  --env CLIMBING_INGEST_MODEL_PROXY_PASSWORD_FILE=/run/secrets/model-proxy-password \
   --volume "${data_root}:/var/lib/postgresql/data:Z" \
   --volume "${secret_root}/bootstrap-password:/run/secrets/bootstrap-password:ro,Z" \
   --volume "${secret_root}/migrator-password:/run/secrets/migrator-password:ro,Z" \
   --volume "${secret_root}/runtime-password:/run/secrets/runtime-password:ro,Z" \
   --volume "${secret_root}/backup-password:/run/secrets/backup-password:ro,Z" \
   --volume "${secret_root}/api-password:/run/secrets/api-password:ro,Z" \
-  --volume "${secret_root}/model-proxy-password:/run/secrets/model-proxy-password:ro,Z" \
   "${database_image}" postgres)
 [[ ${container_id} =~ ^[a-f0-9]{64}$ ]]
 
@@ -127,8 +124,7 @@ docker exec --user 999:999 "${container_id}" bash -Eeuo pipefail -c '
   /run/secrets/migrator-password \
   /run/secrets/runtime-password \
   /run/secrets/backup-password \
-  /run/secrets/api-password \
-  /run/secrets/model-proxy-password
+  /run/secrets/api-password
 docker exec --user 0:0 "${container_id}" \
   test ! -e /var/lib/postgresql/data/.rockingest-initialized
 pending_marker=$(docker exec --user 0:0 "${container_id}" \
@@ -172,7 +168,7 @@ root_reconcile_output=$(docker exec --user 0:0 "${container_id}" \
   /docker-entrypoint-initdb.d/010-rockingest-roles.sh 2>&1)
 for password in \
   "${bootstrap_password}" "${migrator_password}" "${runtime_password}" \
-  "${backup_password}" "${api_password}" "${model_proxy_password}"; do
+  "${backup_password}" "${api_password}"; do
   [[ ${root_reconcile_output} != *"${password}"* ]]
 done
 
@@ -184,7 +180,7 @@ docker exec --user 0:0 "${container_id}" \
 roles=$(docker exec --user 0:0 "${container_id}" \
   psql --username climbing --dbname climbing_guide_ingest --tuples-only --no-align \
   --command "SELECT string_agg(rolname, ',' ORDER BY rolname) FROM pg_roles WHERE rolname IN ('climbing_migrator','climbing_runtime','climbing_backup','climbing_api','climbing_model_proxy')")
-[[ ${roles} == climbing_api,climbing_backup,climbing_migrator,climbing_model_proxy,climbing_runtime ]]
+[[ ${roles} == climbing_api,climbing_backup,climbing_migrator,climbing_runtime ]]
 
 # A normal restart must accept only the marker written after root reconciliation.
 docker stop --time 30 "${container_id}" >/dev/null
@@ -195,7 +191,7 @@ container_environment=$(docker inspect --format '{{json .Config.Env}}' "${contai
 container_logs=$(docker logs "${container_id}" 2>&1)
 for password in \
   "${bootstrap_password}" "${migrator_password}" "${runtime_password}" \
-  "${backup_password}" "${api_password}" "${model_proxy_password}"; do
+  "${backup_password}" "${api_password}"; do
   [[ ${container_environment} != *"${password}"* ]]
   [[ ${container_logs} != *"${password}"* ]]
 done

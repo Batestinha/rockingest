@@ -33,20 +33,20 @@ describe("automation safety", () => {
     );
   });
 
-  it("pins host-pressure thresholds to the production safety boundary", () => {
+  it("honors the configured host-pressure thresholds", () => {
     assert.equal(
       automationPauseReason(
         resolveRuntimeSettings({ "automation.maxHostLoad1m": 2 }),
         { load1: 2.5, availableMemoryMb: 4096 }
       ),
-      null
+      "Host one-minute load 2.50 is at or above automation limit 2."
     );
     assert.equal(
       automationPauseReason(
         resolveRuntimeSettings({ "automation.minAvailableMemoryMb": 2048 }),
         { load1: 0.5, availableMemoryMb: 1024 }
       ),
-      "Host available memory 1024 MB is below automation minimum 1536 MB."
+      "Host available memory 1024 MB is below automation minimum 2048 MB."
     );
   });
 });

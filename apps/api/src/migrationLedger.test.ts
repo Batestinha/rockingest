@@ -13,6 +13,7 @@ import {
   isLowercaseSha256,
   loadMigrationFiles,
   migrationAdvisoryLockId,
+  selectMigrationFilesThrough,
   validateMigrationLedgerRows,
   withMigrationAdvisoryLock,
   type MigrationFile,
@@ -46,7 +47,10 @@ const pinnedMigrationHashes = [
   ["023_catalog_proposal_source_evidence.sql", "1cb25059cf4e4a93f17bdadd78593da6bbe9130b44f6454fffdf7fe6ac0fa54c"],
   ["024_retire_local_catalog_ownership.sql", "56d1493bf6452a4ec82ac96b87c5bfa710896270331498a850b99dff9c5e82d4"],
   ["025_production_model_control_plane.sql", "b2724469916590f775c680464776f82aca8e8794bf867e0ba4cd4c27ccdc26a2"],
-  ["026_machine_model_credential_commissioning.sql", "2f8022c4422fb88fc26f3209d2008d9bd198e64a7f7f5997849a2f6a1f944fbe"]
+  ["026_machine_model_credential_commissioning.sql", "2f8022c4422fb88fc26f3209d2008d9bd198e64a7f7f5997849a2f6a1f944fbe"],
+  ["027_workspace_and_codex_subscription.sql", "2a46fcf1a64ab35d72709d05994a39a479224c87815a9ee3b4255e975ffd4356"],
+  ["028_retire_model_api_control.sql", "1419e998355fd425b6cedd7260dedf4cd48522c8afba782c0f98093434f10001"],
+  ["029_immutable_source_artifacts.sql", "d504ed96c434bd74f9598d8eed5af80395fa57a145c24ac82b6e4ffc831a2238"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {
@@ -232,6 +236,23 @@ test("validates only an exact hashed manifest prefix", () => {
     /more receipts|only 1 migration/i
   );
   assert.equal(isLowercaseSha256(`${first.sha256}\n`), false);
+});
+
+test("selects an exact signed migration ceiling without hiding later immutable bytes", () => {
+  const files = [
+    migrationFile("001_first.sql", "SELECT 1;"),
+    migrationFile("002_second.sql", "SELECT 2;"),
+    migrationFile("003_third.sql", "SELECT 3;")
+  ];
+  assert.deepEqual(
+    selectMigrationFilesThrough(files, "002_second.sql").map((file) => file.filename),
+    ["001_first.sql", "002_second.sql"]
+  );
+  assert.equal(selectMigrationFilesThrough(files, undefined), files);
+  assert.throws(
+    () => selectMigrationFilesThrough(files, "002_SECOND.sql"),
+    /not an exact migration filename/u
+  );
 });
 
 test("canonical JSON is deterministic and rejects unsupported values", () => {

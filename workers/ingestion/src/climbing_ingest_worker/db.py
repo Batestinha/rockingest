@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .config import WorkerRuntimeSettings, resolve_worker_runtime_settings
-from .llm_budget import LlmSpendSnapshot
 
 if TYPE_CHECKING:
     import psycopg
@@ -36,10 +35,6 @@ class IngestionJob:
     media_type: str
     original_filename: str
     source_sha256: str | None = None
-
-
-def _safe_int(value: Any) -> int | None:
-    return int(value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _safe_number(value: Any) -> float | None:
@@ -244,53 +239,30 @@ class Database:
             raise
         return resolve_worker_runtime_settings({str(row["key"]): row["value_json"] for row in rows})
 
-    def read_llm_spend_snapshot_eur(self, job: IngestionJob) -> LlmSpendSnapshot:
-        try:
-            with self.connect() as conn:
+    def enqueue_codex_job(
+        self,
+        *,
+        workload: str,
+        resource_type: str,
+        resource_id: str,
+        input_payload: dict[str, Any] | None = None,
+    ) -> str | None:
+        from psycopg.types.json import Jsonb
+
+        with self.connect() as conn:
+            with conn.transaction():
                 row = conn.execute(
                     """
-                    SELECT
-                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE ingestion_run_id = %s), 0)::float AS run_eur,
-                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE source_document_id = %s), 0)::float AS document_eur,
-                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE created_at >= date_trunc('day', now())), 0)::float AS day_eur,
-                      COALESCE(sum(estimated_cost_amount) FILTER (WHERE created_at >= date_trunc('month', now())), 0)::float AS month_eur
-                    FROM llm_usage_events
-                    WHERE estimated_cost_currency = 'eur'
+                    INSERT INTO codex_jobs (workload, resource_type, resource_id, input_json)
+                    VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (workload, resource_type, resource_id)
+                      WHERE state IN ('queued', 'running', 'rate_limited')
+                    DO NOTHING
+                    RETURNING id
                     """,
-                    [job.run_id, job.source_document_id],
+                    [workload, resource_type, resource_id, Jsonb(input_payload or {})],
                 ).fetchone()
-        except Exception as error:
-            if getattr(error, "sqlstate", None) == "42P01":
-                return LlmSpendSnapshot()
-            raise
-
-        if row is None:
-            return LlmSpendSnapshot()
-        return LlmSpendSnapshot(
-            run_eur=float(row["run_eur"] or 0),
-            document_eur=float(row["document_eur"] or 0),
-            day_eur=float(row["day_eur"] or 0),
-            month_eur=float(row["month_eur"] or 0),
-        )
-
-    def read_llm_page_spend_eur(self, source_page_id: str) -> float:
-        try:
-            with self.connect() as conn:
-                row = conn.execute(
-                    """
-                    SELECT COALESCE(sum(estimated_cost_amount), 0)::float AS page_eur
-                    FROM llm_usage_events
-                    WHERE source_page_id = %s
-                      AND estimated_cost_currency = 'eur'
-                    """,
-                    [source_page_id],
-                ).fetchone()
-        except Exception as error:
-            if getattr(error, "sqlstate", None) == "42P01":
-                return 0.0
-            raise
-
-        return float(row["page_eur"] or 0) if row is not None else 0.0
+                return str(row["id"]) if row else None
 
     def write_campaign_event(
         self,
@@ -413,17 +385,7 @@ class Database:
                       artifact
                     )
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (ingestion_run_id, page_number) DO UPDATE
-                    SET
-                      source_document_id = EXCLUDED.source_document_id,
-                      web_snapshot_page_id = EXCLUDED.web_snapshot_page_id,
-                      source_url = EXCLUDED.source_url,
-                      source_title = EXCLUDED.source_title,
-                      width = EXCLUDED.width,
-                      height = EXCLUDED.height,
-                      image_storage_path = EXCLUDED.image_storage_path,
-                      text_content = EXCLUDED.text_content,
-                      artifact = EXCLUDED.artifact
+                    ON CONFLICT (ingestion_run_id, page_number) DO NOTHING
                     RETURNING id
                     """,
                     [
@@ -440,12 +402,56 @@ class Database:
                         Jsonb(artifact),
                     ],
                 ).fetchone()
-
-                assert page is not None
+                if page is None:
+                    page = conn.execute(
+                        """
+                        SELECT id
+                        FROM source_pages
+                        WHERE ingestion_run_id = %s
+                          AND page_number = %s
+                          AND source_document_id = %s
+                          AND web_snapshot_page_id IS NOT DISTINCT FROM %s::uuid
+                          AND source_url IS NOT DISTINCT FROM %s
+                          AND source_title IS NOT DISTINCT FROM %s
+                          AND width IS NOT DISTINCT FROM %s
+                          AND height IS NOT DISTINCT FROM %s
+                          AND image_storage_path IS NOT DISTINCT FROM %s
+                          AND text_content IS NOT DISTINCT FROM %s
+                          AND artifact = %s
+                        FOR UPDATE
+                        """,
+                        [
+                            job.run_id,
+                            page_number,
+                            job.source_document_id,
+                            web_snapshot_page_id,
+                            source_url,
+                            source_title,
+                            width,
+                            height,
+                            image_storage_path,
+                            text_content,
+                            Jsonb(artifact),
+                        ],
+                    ).fetchone()
+                    if page is None:
+                        raise RuntimeError(
+                            f"Immutable source-page evidence differs for run {job.run_id} page {page_number}."
+                        )
                 page_id = str(page["id"])
+                layout_extractor = str(artifact.get("parser", "unknown-parser"))
+                layout_confidence = artifact.get("confidence")
                 page_layout_rows = conn.execute(
                     """
-                    SELECT id
+                    SELECT
+                      id,
+                      (
+                        extractor_name = %s
+                        AND extractor_version IS NOT DISTINCT FROM '0.1.0'
+                        AND storage_path IS NULL
+                        AND payload = %s
+                        AND confidence IS NOT DISTINCT FROM %s
+                      ) AS exact_match
                     FROM extraction_artifacts
                     WHERE ingestion_run_id = %s
                       AND source_page_id = %s
@@ -453,31 +459,22 @@ class Database:
                     ORDER BY created_at ASC, id ASC
                     FOR UPDATE
                     """,
-                    [job.run_id, page_id],
+                    [
+                        layout_extractor,
+                        Jsonb(artifact),
+                        layout_confidence,
+                        job.run_id,
+                        page_id,
+                    ],
                 ).fetchall()
                 if page_layout_rows:
-                    retained_page_layout_id = page_layout_rows[0]["id"]
-                    conn.execute(
-                        """
-                        UPDATE extraction_artifacts
-                        SET extractor_name = %s,
-                            extractor_version = '0.1.0',
-                            payload = %s,
-                            confidence = %s
-                        WHERE id = %s
-                        """,
-                        [
-                            str(artifact.get("parser", "unknown-parser")),
-                            Jsonb(artifact),
-                            artifact.get("confidence"),
-                            retained_page_layout_id,
-                        ],
-                    )
-                    duplicate_page_layout_ids = [row["id"] for row in page_layout_rows[1:]]
-                    if duplicate_page_layout_ids:
-                        conn.execute(
-                            "DELETE FROM extraction_artifacts WHERE id = ANY(%s)",
-                            [duplicate_page_layout_ids],
+                    if len(page_layout_rows) != 1:
+                        raise RuntimeError(
+                            "Immutable page-layout evidence contains duplicate rows."
+                        )
+                    if page_layout_rows[0].get("exact_match") is not True:
+                        raise RuntimeError(
+                            f"Immutable page-layout evidence differs for source page {page_id}."
                         )
                 else:
                     conn.execute(
@@ -496,28 +493,26 @@ class Database:
                         [
                             job.run_id,
                             page_id,
-                            str(artifact.get("parser", "unknown-parser")),
+                            layout_extractor,
                             Jsonb(artifact),
-                            artifact.get("confidence"),
+                            layout_confidence,
                         ],
                     )
 
                 tables = artifact.get("tables") if isinstance(artifact.get("tables"), list) else []
-                conn.execute(
-                    """
-                    DELETE FROM rendered_page_tables
-                    WHERE ingestion_run_id = %s
-                      AND source_page_id = %s
-                    """,
-                    [job.run_id, page_id],
-                )
                 for table_index, table_payload in enumerate(tables):
                     if not isinstance(table_payload, dict):
                         continue
                     rows = table_payload.get("rows") if isinstance(table_payload.get("rows"), list) else []
                     warnings = table_payload.get("warnings") if isinstance(table_payload.get("warnings"), list) else []
                     rendered_table_key = _safe_string(table_payload.get("renderedTableKey")) or f"page-{page_number}-table-{table_index}"
-                    conn.execute(
+                    rendered_extractor = _safe_string(table_payload.get("extractor")) or "unknown-rendered-table-extractor"
+                    rendered_extractor_version = _safe_string(table_payload.get("extractorVersion"))
+                    orientation_degrees = int(table_payload.get("orientationDegrees") or 0)
+                    stored_table_index = int(table_payload.get("tableIndex") or table_index)
+                    bounding_box = table_payload.get("boundingBox") if isinstance(table_payload.get("boundingBox"), dict) else {}
+                    rendered_confidence = _safe_number(table_payload.get("confidence"))
+                    rendered_table = conn.execute(
                         """
                         INSERT INTO rendered_page_tables (
                           ingestion_run_id,
@@ -536,17 +531,8 @@ class Database:
                           confidence
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (ingestion_run_id, source_page_id, rendered_table_key) DO UPDATE
-                        SET
-                          extractor_name = EXCLUDED.extractor_name,
-                          extractor_version = EXCLUDED.extractor_version,
-                          orientation_degrees = EXCLUDED.orientation_degrees,
-                          table_index = EXCLUDED.table_index,
-                          bbox_json = EXCLUDED.bbox_json,
-                          rows_json = EXCLUDED.rows_json,
-                          payload_json = EXCLUDED.payload_json,
-                          warnings = EXCLUDED.warnings,
-                          confidence = EXCLUDED.confidence
+                        ON CONFLICT (ingestion_run_id, source_page_id, rendered_table_key) DO NOTHING
+                        RETURNING id
                         """,
                         [
                             job.run_id,
@@ -554,17 +540,59 @@ class Database:
                             page_id,
                             page_number,
                             rendered_table_key,
-                            _safe_string(table_payload.get("extractor")) or "unknown-rendered-table-extractor",
-                            _safe_string(table_payload.get("extractorVersion")),
-                            int(table_payload.get("orientationDegrees") or 0),
-                            int(table_payload.get("tableIndex") or table_index),
-                            Jsonb(table_payload.get("boundingBox") if isinstance(table_payload.get("boundingBox"), dict) else {}),
+                            rendered_extractor,
+                            rendered_extractor_version,
+                            orientation_degrees,
+                            stored_table_index,
+                            Jsonb(bounding_box),
                             Jsonb(rows),
                             Jsonb(table_payload),
                             Jsonb(warnings),
-                            _safe_number(table_payload.get("confidence")),
+                            rendered_confidence,
                         ],
-                    )
+                    ).fetchone()
+                    if rendered_table is None:
+                        rendered_table = conn.execute(
+                            """
+                            SELECT id
+                            FROM rendered_page_tables
+                            WHERE ingestion_run_id = %s
+                              AND source_document_id = %s
+                              AND source_page_id = %s
+                              AND page_number = %s
+                              AND rendered_table_key = %s
+                              AND extractor_name = %s
+                              AND extractor_version IS NOT DISTINCT FROM %s
+                              AND orientation_degrees = %s
+                              AND table_index = %s
+                              AND bbox_json = %s
+                              AND rows_json = %s
+                              AND payload_json = %s
+                              AND warnings = %s
+                              AND confidence IS NOT DISTINCT FROM %s
+                            FOR UPDATE
+                            """,
+                            [
+                                job.run_id,
+                                job.source_document_id,
+                                page_id,
+                                page_number,
+                                rendered_table_key,
+                                rendered_extractor,
+                                rendered_extractor_version,
+                                orientation_degrees,
+                                stored_table_index,
+                                Jsonb(bounding_box),
+                                Jsonb(rows),
+                                Jsonb(table_payload),
+                                Jsonb(warnings),
+                                rendered_confidence,
+                            ],
+                        ).fetchone()
+                        if rendered_table is None:
+                            raise RuntimeError(
+                                f"Immutable rendered-table evidence differs for {rendered_table_key}."
+                            )
 
                 return page_id
 
@@ -609,84 +637,6 @@ class Database:
                 ).fetchone()
                 assert artifact is not None
                 return str(artifact["id"])
-
-    def write_llm_usage_event(
-        self,
-        *,
-        job: IngestionJob,
-        source_page_id: str | None,
-        task: str,
-        usage: dict[str, Any] | None,
-        prompt_version: str | None = None,
-        extraction_artifact_id: str | None = None,
-        runtime_review_id: str | None = None,
-    ) -> str | None:
-        from psycopg.types.json import Jsonb
-
-        if not isinstance(usage, dict):
-            return None
-
-        tokens = usage.get("tokens") if isinstance(usage.get("tokens"), dict) else {}
-        estimated_cost = usage.get("estimatedCost") if isinstance(usage.get("estimatedCost"), dict) else {}
-        pricing_snapshot = estimated_cost.get("pricingSnapshot") if isinstance(estimated_cost.get("pricingSnapshot"), dict) else {}
-        raw_usage = tokens.get("rawUsage") if isinstance(tokens.get("rawUsage"), dict) else {}
-
-        with self.connect() as conn:
-            with conn.transaction():
-                event = conn.execute(
-                    """
-                    INSERT INTO llm_usage_events (
-                      ingestion_run_id,
-                      source_document_id,
-                      source_page_id,
-                      extraction_artifact_id,
-                      runtime_review_id,
-                      provider,
-                      model,
-                      task,
-                      prompt_version,
-                      response_id,
-                      service_tier,
-                      input_tokens,
-                      cached_input_tokens,
-                      output_tokens,
-                      reasoning_tokens,
-                      total_tokens,
-                      estimated_cost_amount,
-                      estimated_cost_currency,
-                      pricing_snapshot_json,
-                      raw_usage_json,
-                      metadata_json
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    RETURNING id
-                    """,
-                    [
-                        job.run_id,
-                        job.source_document_id,
-                        source_page_id,
-                        extraction_artifact_id,
-                        runtime_review_id,
-                        _safe_string(usage.get("provider")) or "unknown",
-                        _safe_string(usage.get("model")),
-                        task,
-                        prompt_version,
-                        _safe_string(usage.get("responseId")),
-                        _safe_string(usage.get("serviceTier")),
-                        _safe_int(tokens.get("inputTokens")),
-                        _safe_int(tokens.get("cachedInputTokens")),
-                        _safe_int(tokens.get("outputTokens")),
-                        _safe_int(tokens.get("reasoningTokens")),
-                        _safe_int(tokens.get("totalTokens")),
-                        _safe_number(estimated_cost.get("totalCost")),
-                        _safe_string(estimated_cost.get("currency")),
-                        Jsonb(pricing_snapshot),
-                        Jsonb(raw_usage),
-                        Jsonb(usage),
-                    ],
-                ).fetchone()
-                assert event is not None
-                return str(event["id"])
 
     def write_runtime_review(
         self,
@@ -810,51 +760,6 @@ class Database:
                     )
 
                 return review_id
-
-    def write_runtime_review_error(
-        self,
-        *,
-        job: IngestionJob,
-        source_page_id: str,
-        provider: str,
-        message: str,
-        deterministic_candidate_count: int,
-        deterministic_parser_version: str,
-    ) -> str:
-        from psycopg.types.json import Jsonb
-
-        with self.connect() as conn:
-            with conn.transaction():
-                review = conn.execute(
-                    """
-                    INSERT INTO llm_runtime_reviews (
-                      ingestion_run_id,
-                      source_document_id,
-                      source_page_id,
-                      provider,
-                      prompt_version,
-                      deterministic_parser_version,
-                      status,
-                      summary_json,
-                      deterministic_candidate_count,
-                      warnings
-                    )
-                    VALUES (%s, %s, %s, %s, 'runtime-review-error-v1', %s, 'failed', %s, %s, %s)
-                    RETURNING id
-                    """,
-                    [
-                        job.run_id,
-                        job.source_document_id,
-                        source_page_id,
-                        provider,
-                        deterministic_parser_version,
-                        Jsonb({"overallAssessment": message, "didWell": [], "likelyWrong": []}),
-                        deterministic_candidate_count,
-                        Jsonb([message]),
-                    ],
-                ).fetchone()
-                assert review is not None
-                return str(review["id"])
 
     def write_candidate(
         self,

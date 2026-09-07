@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { findOrCreateReviewer } from "../reviewers.js";
+import { workspaceActorForRequest } from "../workspaceFacade.js";
 
 const WebSourceParamsSchema = z.object({ id: z.string().uuid() });
 
@@ -15,7 +16,7 @@ export const WebCrawlConfigSchema = z.object({
   allowedAssetHosts: z.array(z.string().trim().min(1).max(253)).max(100).optional(),
   discoveryMode: z.enum(["single", "sitemap"]).default("sitemap"),
   followNext: z.boolean().default(true),
-  maxPages: z.coerce.number().int().positive().max(1000).default(100),
+  maxPages: z.coerce.number().int().positive().max(100).default(100),
   maxSitemaps: z.coerce.number().int().positive().max(200).default(32),
   maxSitemapDepth: z.coerce.number().int().nonnegative().max(8).default(3),
   maxResponseBytes: z.coerce.number().int().min(65_536).max(67_108_864).default(8_388_608),
@@ -27,7 +28,7 @@ export const WebCrawlConfigSchema = z.object({
   captureMode: z.literal("http_ssr").default("http_ssr")
 }).strict();
 
-const CreateWebSourceBodySchema = z.object({
+export const CreateWebSourceBodySchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
   startUrl: z.string().trim().min(1).max(2000),
   monitoringStatus: z.enum(["active", "paused"]).default("active"),
@@ -37,13 +38,11 @@ const CreateWebSourceBodySchema = z.object({
   enqueueInitialCheck: z.boolean().default(true)
 }).strict();
 
-const UpdateWebSourceBodySchema = z.object({
+export const UpdateWebSourceBodySchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
-  startUrl: z.string().trim().min(1).max(2000).optional(),
   monitoringStatus: z.enum(["active", "paused"]).optional(),
   checkIntervalMinutes: z.coerce.number().int().min(5).max(525600).optional(),
-  crawlConfig: WebCrawlConfigSchema.optional(),
-  sourceRights: z.string().trim().min(1).max(120).optional()
+  crawlConfig: WebCrawlConfigSchema.optional()
 }).strict().refine((value) => Object.keys(value).length > 0, {
   message: "Expected at least one web source field."
 });
@@ -520,17 +519,11 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
         return reply.code(409).send({ error: "Archived web sources cannot be updated." });
       }
 
-      let normalizedUrl: string;
       let crawlConfig: CrawlConfig;
       try {
-        normalizedUrl = normalizeMonitoredWebUrl(body.startUrl ?? String(current.startUrl));
-        const currentCrawlConfig = resolveWebCrawlConfig(current.crawlConfig, String(current.normalizedUrl));
-        const crawlConfigInput = body.crawlConfig ?? (
-          body.startUrl
-            ? { ...currentCrawlConfig, allowedHosts: undefined }
-            : currentCrawlConfig
-        );
-        crawlConfig = resolveWebCrawlConfig(crawlConfigInput, normalizedUrl);
+        const normalizedUrl = String(current.normalizedUrl);
+        const currentCrawlConfig = resolveWebCrawlConfig(current.crawlConfig, normalizedUrl);
+        crawlConfig = resolveWebCrawlConfig(body.crawlConfig ?? currentCrawlConfig, normalizedUrl);
       } catch (error) {
         await client.query("ROLLBACK");
         return reply.code(400).send({ error: error instanceof Error ? error.message : "Invalid web source URL or crawl settings." });
@@ -541,15 +534,12 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
           UPDATE web_sources
           SET
             display_name = $2,
-            start_url = $3,
-            normalized_url = $4,
-            monitoring_status = $5,
-            check_interval_minutes = $6,
-            crawl_config_json = $7,
-            source_rights = $8,
+            monitoring_status = $3,
+            check_interval_minutes = $4,
+            crawl_config_json = $5,
             next_check_at = CASE
-              WHEN $5 = 'paused' THEN NULL
-              WHEN monitoring_status = 'paused' OR normalized_url IS DISTINCT FROM $4 THEN now()
+              WHEN $3 = 'paused' THEN NULL
+              WHEN monitoring_status = 'paused' THEN now()
               ELSE next_check_at
             END,
             updated_at = now()
@@ -559,12 +549,9 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
         [
           params.id,
           body.displayName ?? current.displayName,
-          body.startUrl ?? current.startUrl,
-          normalizedUrl,
           monitoringStatus,
           body.checkIntervalMinutes ?? current.checkIntervalMinutes,
-          crawlConfig,
-          body.sourceRights ?? current.sourceRights
+          crawlConfig
         ]
       );
       if (monitoringStatus === "paused") {
@@ -577,42 +564,6 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
       if (databaseConflict(error)) {
         return reply.code(409).send({ error: "A monitored web source already uses this normalized URL." });
       }
-      throw error;
-    } finally {
-      client.release();
-    }
-  });
-
-  app.delete("/api/web-sources/:id", async (request, reply) => {
-    const params = WebSourceParamsSchema.parse(request.params);
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const archived = await client.query(
-        `
-          UPDATE web_sources
-          SET monitoring_status = 'archived', next_check_at = NULL, updated_at = now()
-          WHERE id = $1
-          RETURNING ${webSourceSelection("web_sources")}
-        `,
-        [params.id]
-      );
-      if (!archived.rowCount) {
-        await client.query("ROLLBACK");
-        return reply.code(404).send({ error: "Web source not found." });
-      }
-      await client.query(
-        `
-          UPDATE web_source_checks
-          SET status = 'cancelled', completed_at = now(), updated_at = now()
-          WHERE web_source_id = $1 AND status = 'queued'
-        `,
-        [params.id]
-      );
-      await client.query("COMMIT");
-      return { webSource: archived.rows[0] };
-    } catch (error) {
-      await client.query("ROLLBACK");
       throw error;
     } finally {
       client.release();
@@ -890,10 +841,16 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
         return reply.code(409).send({ error: "Web source change already has a final review decision.", change });
       }
 
-      const reviewer = await findOrCreateReviewer(client, {
-        reviewerName: body.reviewerName,
-        ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
-      });
+      const workspaceActor = workspaceActorForRequest(request);
+      const reviewer = await findOrCreateReviewer(client, workspaceActor
+        ? {
+            reviewerName: workspaceActor.displayName,
+            topomareUserId: workspaceActor.topomareUserId
+          }
+        : {
+            reviewerName: body.reviewerName,
+            ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {})
+          });
       const reviewed = await client.query(
         `
           UPDATE web_source_changes

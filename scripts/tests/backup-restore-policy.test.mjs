@@ -53,13 +53,11 @@ test("production backup accepts only the exact root-only local Restic repository
 test("backup rehearsal preserves production API secret-file fail-closed checks", async () => {
   const rehearsal = await readFile(rehearsalUrl, "utf8");
 
-  assert.match(rehearsal, /generateKeyPairSync\("x25519"\)/u);
-  assert.match(rehearsal, /MODEL_CREDENTIAL_PUBLIC_KEY_FILE=\/run\/rehearsal-secrets\/model-credential-public-key\.pem/u);
-  assert.match(rehearsal, /MODEL_PROXY_CONTROL_TOKEN_FILE=\/run\/rehearsal-secrets\/model-proxy-control-token/u);
   assert.match(rehearsal, /INTERNAL_MUTATION_TOKEN_FILE=\/run\/rehearsal-secrets\/internal-mutation-token/u);
   assert.match(rehearsal, /--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER/u);
   assert.match(rehearsal, /chmodSync\(path, 0o400\);[\s\S]+chownSync\(path, 10001, 10001\);/u);
   assert.match(rehearsal, /"\$\{api_boundary_args\[@\]\}"/u);
+  assert.doesNotMatch(rehearsal, /MODEL_CREDENTIAL|MODEL_PROXY|OPENAI_API_KEY/u);
   assert.doesNotMatch(rehearsal, /NODE_ENV=(?:development|test)/u);
 });
 
@@ -122,42 +120,32 @@ test("isolated restore postgres exists only inside strongsidecar tmpfs compute",
   assert.match(verifier, /restore compute request schema is invalid/u);
 });
 
-test("runtime and restored ACL checks preserve exact proxy column grants", async () => {
+test("runtime and restored ACL checks enforce the post-retirement role boundary", async () => {
   const [verifier, runtimeAccess] = await Promise.all([
     readFile(restoredDatabaseVerifierUrl, "utf8"),
     readFile(runtimeAccessUrl, "utf8")
   ]);
 
   assert.doesNotMatch(verifier, /has_function_privilege\('public',/u);
-  for (const role of [
-    "climbing_runtime", "climbing_backup", "climbing_api", "climbing_model_proxy"
-  ]) {
+  for (const role of ["climbing_runtime", "climbing_backup", "climbing_api"]) {
     assert.match(verifier, new RegExp(
       `has_function_privilege\\('${role}', procedure\\.oid, 'EXECUTE'\\)`,
       "u"
     ));
   }
   assert.match(verifier, /restored application routines expose unreviewed execution privileges/u);
-  assert.match(verifier,
-    /NOT has_column_privilege\(\s*'climbing_model_proxy', 'public\.model_provider_state', 'provider', 'UPDATE'/u);
-  for (const column of [
-    "paused", "pause_reason", "active_credential_version_id", "mutation_generation", "updated_at"
-  ]) {
-    assert.match(verifier, new RegExp(
-      `has_column_privilege\\(\\s*'climbing_model_proxy', 'public\\.model_provider_state', '${column}', 'UPDATE'`,
-      "u"
-    ));
-  }
-  for (const sql of [verifier, runtimeAccess]) {
-    assert.match(sql, /'period_kind', 'period_start', 'ceiling_micro_eur'/u);
-    assert.match(sql, /'reserved_micro_eur', 'spent_micro_eur', 'updated_at'/u);
-    assert.match(sql,
-      /'request_id', 'workload', 'run_id', 'model',[\s\S]+?'day_period_start', 'month_period_start'/u);
-    assert.match(sql,
-      /'response_id', 'input_tokens', 'cached_input_tokens',[\s\S]+?'raw_usage_sha256',[\s\S]+?'settled_at'/u);
-  }
-  assert.match(verifier, /enforce_model_usage_settlement_transition/u);
-  assert.match(verifier, /restored model usage settlement immutability invariant is incomplete/u);
+  assert.match(verifier, /retired API-control relation/u);
+  assert.match(verifier, /reject_runtime_provider_secret/u);
+  assert.match(verifier, /restored immutable evidence trigger is missing/u);
+  assert.match(verifier, /count\(\*\) >= 26[\s\S]+count\(\*\) <= 29/u);
+  assert.match(runtimeAccess, /current_setting\('rockingest\.cutover_phase'\)/u);
+  assert.match(runtimeAccess, /retired climbing_model_proxy role still exists/u);
+  assert.match(runtimeAccess, /workspace audit privileges are invalid/u);
+  assert.match(runtimeAccess, /Codex job privileges are invalid/u);
+  assert.match(runtimeAccess, /public\.model_budget_ledgers/u);
+  assert.match(runtimeAccess, /public\.model_usage_reservations/u);
+  assert.match(runtimeAccess,
+    /REVOKE ALL ON TABLE %s FROM climbing_runtime, climbing_api/u);
   assert.match(verifier, /require_auto_patch_deployment_receipt/u);
   assert.match(verifier, /NEW\.commit_sha IS DISTINCT FROM receipt_source_commit/u);
   assert.match(verifier, /restored parser deployment receipt binding invariant is incomplete/u);
@@ -244,24 +232,19 @@ test("snapshot keeper explicitly releases its session lease without a server-sid
   assert.ok(unlock > rollback && quit > unlock && wait > quit);
 });
 
-test("evidence deletion holds the session gate through file removal and excludes tombstones", async () => {
+test("immutable originals expose no deletion route while legacy tombstones stay excluded", async () => {
   const [backup, verifier, documentRoutes] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
     readFile(restoreComputeUrl, "utf8"),
     readFile(documentRoutesUrl, "utf8")
   ]);
 
-  assert.match(documentRoutes, /pg_try_advisory_lock_shared\(731058197222968115\)/u);
-  assert.match(documentRoutes, /pg_advisory_unlock_shared\(731058197222968115\)/u);
-  assert.doesNotMatch(documentRoutes, /pg_try_advisory_xact_lock_shared/u);
-  const gateAcquiredAt = documentRoutes.indexOf("pg_try_advisory_lock_shared(731058197222968115)");
-  const originalRemovalAt = documentRoutes.indexOf("await deleteStoredFiles", gateAcquiredAt);
-  const fullRemovalAt = documentRoutes.indexOf("await deleteStoredFiles", originalRemovalAt + 1);
-  const gateReleasedAt = documentRoutes.indexOf("pg_advisory_unlock_shared(731058197222968115)", gateAcquiredAt);
-  assert.ok(gateAcquiredAt >= 0);
-  assert.ok(originalRemovalAt > gateAcquiredAt);
-  assert.ok(fullRemovalAt > originalRemovalAt);
-  assert.ok(gateReleasedAt > fullRemovalAt);
+  assert.doesNotMatch(documentRoutes, /app\.delete\(/u);
+  assert.doesNotMatch(documentRoutes, /deleteStoredFiles|pg_try_advisory_lock_shared/u);
+  assert.match(
+    documentRoutes,
+    /An immutable source document with this SHA-256 already exists, but its original file was deleted and cannot be replaced by upload\./u
+  );
   assert.equal(
     backup.match(/SELECT storage_path FROM source_documents WHERE NOT \(metadata \? 'originalDeletedAt'\)/gu)?.length,
     1

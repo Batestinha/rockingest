@@ -1,114 +1,121 @@
 # Rockingest
 
 Rockingest is Topomare's immutable source-ingestion and proposal-production
-vertical. It captures guidebooks and reviewed websites, extracts cited
-candidate climbing facts, supports human and model-assisted review, improves
-deterministic parsers through an isolated PR workflow, and submits only sealed,
-human-final-stamped proposals to RockDB.
+vertical. It captures uploaded guidebooks and monitored websites, extracts
+cited candidate climbing facts, supports deterministic and Codex-assisted
+review, improves parsers through a bounded pull-request workflow, and submits
+only sealed, human-final-stamped proposals to RockDB.
 
-Rockingest never owns canonical Catalog data. RockDB alone owns canonical
-Catalog state, and the only publication boundary is a strict
-`POST /v1/catalog/proposals` V1 request. Platform alone owns identities,
-sessions, applications, roles, and grants.
+RockDB alone owns canonical Catalog state. Rockingest never creates canonical
+tables or writes Catalog SQL; its only publication boundary is strict V1
+`POST /v1/catalog/proposals`. Platform alone owns users, sessions, roles, and
+grants.
 
-## Deployment status
+## Complete operator workflow
 
-The fresh-production implementation is present, but deployment remains
-intentionally blocked until Platform publishes and deploys the coordinated
-browser-boundary V2 contract. That contract must use
-`https://rockingest.topomare.de`, preserve `climbing-ingest`,
-`CLIMBING_INGEST`, and `climbing_ingest.submit`, and add:
+The responsive Ant Design workspace at `https://rockingest.topomare.de` has
+four areas:
 
-- `climbing_ingest.configure`;
-- a Rockingest administrator role granted initially only to the Platform owner;
-- `GET /v1/integrations/climbing-ingest/configuration-authorization` with the
-  same strict opaque-user projection as submission authorization; and
-- provider ownership on the complete Platform/RockDB browser route map.
+- **Dashboard** shows every source across capture, parse, Codex, human Final
+  Stamp, and submission, with an explicit next action. Active work polls every
+  five seconds and idle work every thirty seconds.
+- **Sources** streams PDF, PNG, JPEG, WebP, TIFF, and BMP uploads up to 250 MiB
+  through one sequential browser queue. It also creates daily monitored URLs
+  with an immediate first check and sitemap discovery capped at 100 pages.
+- **Review** presents immutable rendered evidence, extracted facts, citations,
+  explicit safety signals, Codex recommendations, the human Final Stamp,
+  canonical mapping, and the RockDB receipt.
+- **Operations** exposes Codex subscription readiness and backlog, runtime
+  findings, deterministic feedback, parser gaps, training campaigns, patch
+  runs, allowlisted safety settings, and opaque-UUID audit history.
 
-The executable provider verifier fails closed until the pinned Platform commit
-contains that contract. No external Platform or RockDB checkout was changed by
-this repository work.
+Source originals, rendered evidence, web manifests, captured assets, snapshots,
+and page versions are append-only. There is no browser delete operation.
 
 ## Trust flow
 
-1. Upload or bounded capture stores immutable source bytes and rendered evidence.
+1. File upload or bounded web capture stores immutable source evidence.
 2. Deterministic parsers create cited candidates, never truth.
-3. Codex reviews run through the metered model proxy and remain proposal evidence.
-4. A human reviewer applies the Final Stamp through an exact Platform session.
-5. Rockingest seals canonical JSON and evidence hashes.
-6. The same opaque Platform user UUID is bound to `submittedByUserId`.
-7. RockDB accepts or rejects the strict V1 proposal and Rockingest stores its receipt.
+3. One of three sequential Codex controllers may add candidate evidence.
+4. A human applies the Final Stamp using an exact Platform browser session.
+5. Rockingest seals canonical JSON, source bindings, and evidence hashes.
+6. `submittedByUserId` is the same opaque Platform UUID as the Final Stamp.
+7. RockDB accepts or rejects the strict V1 proposal; Rockingest appends the
+   exact receipt.
 
 There is no service delegation, browser bearer identity, direct Catalog SQL,
-dual write, or provider-failure fallback. Access, hazard, closure, and other
-safety-sensitive facts always remain explicit human review items.
+dual write, provider fallback, API-key control plane, price catalog, spending
+budget, or usage-metering subsystem. Access, closure, approach, parking,
+hazard, and other safety-sensitive facts always remain explicit review items.
 
-## Production shape
+## Browser boundary V3
 
-[`ops/production/compose.yaml`](ops/production/compose.yaml) is the only
-production Compose input. It uses seven digest-qualified images: database, API,
-web, gateway, ingestion, web capture, and automation. The API image is also used
-for migration, ACL reconciliation, and the model proxy.
+The public gateway exposes only static application assets, Platform auth plus
+the four strict `review`, `operate`, `submit`, and `configure` projections, and
+the `/api/workspace/v1` façade. Raw internal, historical review, Catalog, and
+model-administration routes return 404 at the gateway.
 
-Production has no builds, source mounts, Docker socket, mutable image tags,
-host application runtime, or provider host aliases. The gateway is loopback
-port `3350`; private readiness and Prometheus metrics are loopback port `3351`.
-Platform owns the external route.
+Every workspace request freshly verifies the exact Platform session and
+permission projection. The UUIDs must match. Mutations require canonical Host
+and Origin, the exact session cookie, a matching CSRF cookie/header, and no
+browser `Authorization` header. Mutation bodies cannot supply identity fields;
+audit attribution comes only from Platform.
 
-All Codex traffic goes through `model-budget-proxy`. Only that service holds the
-X25519 private key and joins model egress. Runtime and candidate review use
-`gpt-5.6-luna` with 8,000 output tokens; patch synthesis uses
-`gpt-5.6-sol` with 16,000. A signed, effective-dated price catalog and locked
-Europe/Lisbon ledgers enforce €20/day and €200/month ceilings using conservative
-worst-case reservations. Missing terminal usage consumes the full reservation.
+## Codex subscription runtime
 
-Heavy ingestion, capture, Codex, backup, and restore work share one PostgreSQL
-advisory lease. Work starts only below load 6 with at least 1.5 GiB
-`MemAvailable`. Compose also fixes each service's CPU, memory, PID, capability,
-filesystem, volume, secret, and network boundary. Each signed release receives
-its own commit-labelled automation Git metadata volume.
+Codex CLI is release-pinned to `0.153.4`. The only enabled controllers are:
 
-## Browser and administration boundary
+- runtime review: `gpt-5.6-luna`;
+- candidate review: `gpt-5.6-luna`;
+- parser patch: `gpt-5.6-sol`.
 
-The public gateway exposes only explicit auth, grant, Catalog, Final Stamp, and
-model-administration paths. Requests preserve the exact human browser cookie;
-mutations require the canonical Host, exact Origin, matching CSRF cookie/header,
-no browser `Authorization` header, and a freshly checked Platform grant.
+Each controller receives one private staged copy of a root-owned ChatGPT auth
+cache, runs under a distinct unprivileged child identity, and synchronizes a
+valid same-account refresh back atomically. It receives no OpenAI API key,
+proxy token, price data, or user identity. Restricted egress permits the
+reviewed ChatGPT authentication/product hosts and denies `api.openai.com`,
+telemetry, updates, and arbitrary Internet access. A failed auth or rate-limit
+check degrades only Codex work; deterministic ingestion and the browser review
+workspace remain available.
 
-The administrator can rotate or revoke the OpenAI key and inspect assignments,
-budgets, usage, and recovery readiness. The key is write-only. The API encrypts
-it to a versioned X25519 envelope, and only a validated replacement may become
-active. Browser audit rows contain the opaque actor UUID; the root-only
-commissioning path records its fixed machine principal. Neither stores
-plaintext.
+All three queues are sequential. Heavy work shares a PostgreSQL advisory lease
+and starts only below the configured one-minute load threshold with sufficient
+`MemAvailable`. Compose also bounds CPU, memory, PIDs, capabilities, filesystems,
+tmpfs, secrets, and networks.
 
-## Release and recovery
+## Production and rollout
 
-GitHub-hosted workflows test the repository, build and scan all seven images,
-publish immutable GHCR digests, verify real SPDX/SLSA OCI attestations, and sign
-Inventory V2 plus a minimal deployment bundle with GitHub OIDC. Delivery uses a
-forced-command SSH key; the host accepts no arbitrary command and supplies all
-application secrets locally.
+[`ops/production/compose.yaml`](ops/production/compose.yaml) is the sole
+state-host production Compose input. It uses seven digest-qualified images:
+database, API, web, gateway, ingestion, web capture, and automation. Production
+has no builds, source mounts, Docker socket, mutable tags, host application
+runtime, or dependency aliases.
 
-The first delivery stops at a commissioning gate. A reviewed root-only launcher
-streams the model key from its protected file into the internal API, then the
-operator initializes the Rockingest-scoped Restic repository, takes the first
-database/evidence recovery set, and completes an isolated restore rehearsal.
-The dedicated **Complete production commissioning** workflow then
-downloads the original run's retained artifact and re-delivers those identical
-signed bytes; it does not rebuild. That second pass starts automation and runs
-the ten-minute health gate. Later successful `main` releases deploy
-automatically, after a recovery set and previous-image compatibility check.
+Inventory V3 signs a cutover phase and matching migration ceiling:
 
-Resource-heavy production work may execute on `strongsidecar` through a pinned
-SSH forced command and a signed, operation-allowlisted container launcher. It is
-also an approved durable-storage node for explicitly provisioned Rockingest
-classes. The current restore-rehearsal compute class remains stateless: job
-input and scratch stay in tmpfs and outputs return to the state host. Persistent
-classes use dedicated encrypted paths, fixed forced-command operations,
-capacity and retention checks, and fail closed instead of falling back to
-undeclared state-host storage. Plaintext provider credentials are never stored
-with those payloads.
+- `subscription_additive` applies through migration 027, deploys the V3 workspace
+  and subscription controllers, and retains retired database objects only for
+  rollback. Current API/runtime roles already lose access to those objects.
+- `api_control_retirement` applies through migration 029 only after a root-owned
+  acceptance receipt proves one complete file flow and one complete URL flow,
+  each including candidate review, human Final Stamp, and RockDB receipt. It
+  removes the historical role, tables, secrets, container, and exact empty
+  legacy networks.
+
+The migration runner validates the entire signed ledger but applies only the
+release ceiling, so an older additive release can restart against a database
+whose ledger already contains later migrations. Rollback never reverses an
+applied migration.
+
+GitHub delivery uses only the dedicated sshd on `127.0.0.1:2222` through the
+TLS-verified Tailscale Funnel TCP endpoint on port 10000. Both SSH layers force
+the reviewed restricted deploy command. Host-held client and pinned host keys
+are consumed on stdin and never placed in argv or environment variables.
+
+`strongsidecar` remains the approved bounded compute and explicitly
+provisioned durable-storage node. Remote work uses pinned-host-key SSH forced
+commands, signed digest images, fixed allowlists and resource limits, tmpfs for
+ephemeral input/credentials/scratch, and no state-host fallback.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and
@@ -117,21 +124,22 @@ delivery.
 
 ## Repository layout
 
-- `apps/api` — ingestion, review, proposal, administration, metering, and monitoring API.
-- `apps/web` — Ant Design/Lucide review, Final Stamp, and administration UI.
+- `apps/api` — capture, review, workspace façade, proposal, operations, and
+  monitoring API.
+- `apps/web` — Ant Design/Lucide Dashboard, Sources, Review, and Operations UI.
 - `packages/core` — candidate and extraction schemas.
-- `workers/ingestion` — parsing, review, campaigns, and auto-patch controller.
+- `workers/ingestion` — parsing, review, campaigns, and queue controllers.
 - `workers/web_capture` — bounded SSR capture and immutable snapshots.
-- `workers/auto_patch` — isolated automation image.
+- `workers/auto_patch` — isolated parser-improvement image.
 - `db/migrations` — append-only Rockingest workflow schema.
-- `ops/production` — sole production Compose, host launchers, systemd units, and validator.
-- `ops/integration` — changes Platform owners must review and install.
-- `compose.development.yaml` — development only.
+- `ops/production` — sole production Compose, launchers, units, and validator.
+- `ops/integration` — Platform-owned route, egress, and alert declarations.
 
 ## Development and checks
 
-Copy [`.env.example`](.env.example), provide six distinct URL-safe database
-passwords, and use only the development Compose locally:
+Copy [`.env.example`](.env.example), provide five pairwise-distinct URL-safe
+database passwords, point the development controllers at a disposable ChatGPT
+auth directory, and use only the development Compose file:
 
 ```bash
 cp .env.example .env
@@ -139,15 +147,15 @@ npm install
 docker compose -f compose.development.yaml up --build
 ```
 
-Useful targeted checks are:
+Useful host-safe checks are:
 
 ```bash
 npm --workspace @topomare/rockingest-api run typecheck
 npm --workspace @topomare/rockingest-web run typecheck
 node --test scripts/tests/*.test.mjs
-PYTHONPATH=workers/ingestion/src python -m unittest discover -s workers/ingestion/tests
+python3 -m py_compile workers/ingestion/src/climbing_ingest_worker/*.py
 ```
 
-Database, Docker, restore, and image-boundary tests are intentionally isolated
-CI jobs. Do not run development commands as production host services, and never
-alter or clean any `/home/sidecar/climbing-guide-ingest*` path.
+Database, Docker, restore, browser-runtime, and image-boundary tests run only in
+isolated CI infrastructure. Never alter or clean any
+`/home/sidecar/climbing-guide-ingest*` path.

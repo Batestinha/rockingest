@@ -34,14 +34,11 @@ describe("internal mutation authorization", () => {
     assert.equal(isInternalMutationRoute("GET", "/api/runtime-settings"), false);
     for (const route of [
       "/api/v1/auth/logout",
-      "/api/v1/catalog/proposals",
-      "/api/review/catalog-proposals/:id/finalize",
-      "/api/review/catalog-proposals/:id/submit",
-      "/api/admin/model-credentials/openai",
-      "/api/admin/model-credentials/openai/revoke"
+      "/api/v1/catalog/proposals"
     ]) {
-      assert.equal(isInternalMutationRoute(route.endsWith("openai") ? "PUT" : "POST", route), false);
+      assert.equal(isInternalMutationRoute("POST", route), false);
     }
+    assert.equal(isInternalMutationRoute("POST", "/api/review/catalog-proposals/:id/finalize"), true);
   });
 
   it("fails closed without a token and accepts only the exact token", async () => {

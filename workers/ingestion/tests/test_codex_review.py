@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import os
+import inspect
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +16,7 @@ from climbing_ingest_worker.codex_review import (
     _coerce_auto_review_records,
     _load_page_rows,
     _run_codex_exec,
+    import_reviews,
     normalize_review_records,
     normalize_review_result,
 )
@@ -22,6 +24,11 @@ from climbing_ingest_worker.codex_environment import CodexChildProcessConfig
 
 
 class CodexRuntimeReviewTest(unittest.TestCase):
+    def test_runtime_review_import_is_append_only(self) -> None:
+        method = inspect.getsource(import_reviews)
+        self.assertNotIn("DELETE FROM llm_runtime_reviews", method)
+        self.assertNotIn("replace", inspect.signature(import_reviews).parameters)
+
     def test_runtime_review_status_accepts_candidate_checklist_aliases(self) -> None:
         self.assertTrue(_runtime_review_checked_every_candidate({"checkedEveryCandidate": True}))
         self.assertTrue(_runtime_review_checked_every_candidate({"checkedDeterministicCandidates": True}))
@@ -58,17 +65,60 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertIn("JOIN source_pages p ON p.ingestion_run_id = r.id", conn.query)
         self.assertEqual(conn.params, [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, "campaign-1", 1])
 
+    def test_page_selector_targets_the_claimed_job_page_before_limiting(self) -> None:
+        class FakeResult:
+            def fetchall(self) -> list[dict[str, object]]:
+                return []
+
+        class FakeConnection:
+            query = ""
+            params: list[object] = []
+
+            def execute(self, query: str, params: list[object]) -> FakeResult:
+                self.query = query
+                self.params = params
+                return FakeResult()
+
+        conn = FakeConnection()
+        _load_page_rows(
+            conn,
+            campaign_id=None,
+            ingestion_run_id="run-1",
+            source_document_id=None,
+            include_reviewed=False,
+            limit=1,
+            source_page_id="page-26",
+        )
+
+        self.assertIn("AND source_page_id = %s", conn.query)
+        self.assertLess(conn.query.index("AND source_page_id = %s"), conn.query.index("LIMIT %s"))
+        self.assertEqual(conn.params, [
+            CODEX_REVIEW_PROVIDER,
+            DETERMINISTIC_PARSER_VERSION,
+            "run-1",
+            "page-26",
+            1,
+        ])
+
     def test_normalize_review_result_adds_codex_metadata(self) -> None:
         result = normalize_review_result({
+            "provider": "untrusted-provider",
+            "model": "untrusted-model",
+            "promptVersion": "untrusted-prompt",
             "summary": {"overallAssessment": "Parser missed a route table."},
             "findings": [],
             "deterministicFeedback": [],
             "warnings": [],
+            "usage": {
+                "tokens": {"inputTokens": 123, "outputTokens": 456},
+                "estimatedCost": {"currency": "EUR", "totalCost": 1.23},
+            },
         })
 
         self.assertEqual(result["provider"], CODEX_REVIEW_PROVIDER)
         self.assertEqual(result["model"], CODEX_REVIEW_MODEL)
         self.assertEqual(result["promptVersion"], CODEX_REVIEW_PROMPT_VERSION)
+        self.assertNotIn("usage", result)
 
     def test_normalize_review_result_coerces_sparse_codex_output(self) -> None:
         result = normalize_review_result({
@@ -182,8 +232,6 @@ class CodexRuntimeReviewTest(unittest.TestCase):
     def test_run_codex_exec_reports_timeouts(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {
             "PATH": "/usr/bin:/bin",
-            "ROCKINGEST_MODEL_PROXY_TOKEN": "proxy-test-token-xxxxxxxx",
-            "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
         })
 
         def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
@@ -217,6 +265,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         ), patch(
             "climbing_ingest_worker.codex_review.require_child_uid_reaped",
         ), patch(
+            "climbing_ingest_worker.codex_review.synchronize_refreshed_codex_auth",
+        ), patch(
             "climbing_ingest_worker.codex_review.heavy_job_lease",
             return_value=nullcontext(True),
         ), patch.dict(
@@ -226,15 +276,11 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "timed out"):
                 _run_codex_exec("{}", timeout_seconds=1, cwd=Path("/"))
 
-    def test_run_codex_exec_uses_empty_proxy_only_home_and_reaps_after_exit(self) -> None:
+    def test_run_codex_exec_uses_staged_subscription_home_and_reaps_after_exit(self) -> None:
         child = CodexChildProcessConfig(
             12002,
             12003,
-            {
-                "PATH": "/usr/bin:/bin",
-                "ROCKINGEST_MODEL_PROXY_TOKEN": "proxy-test-token-xxxxxxxx",
-                "ROCKINGEST_MODEL_PROXY_BASE_URL": "http://model-budget-proxy:4101/v1",
-            },
+            {"PATH": "/usr/bin:/bin"},
         )
         events: list[str] = []
 
@@ -251,6 +297,10 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
             codex_home = runtime_root / "home" / ".codex"
             codex_home.mkdir(parents=True)
+            (codex_home / "auth.json").write_text(
+                '{"auth_mode":"chatgpt","tokens":{"account_id":"test"}}',
+                encoding="utf-8",
+            )
             return {
                 **_child.environment,
                 "PATH": "/usr/bin:/bin",
@@ -283,7 +333,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             "climbing_ingest_worker.codex_review.require_child_uid_reaped",
             side_effect=lambda _child: events.append("reaped"),
         ), patch(
-            "climbing_ingest_worker.codex_review.record_codex_usage_cross_check",
+            "climbing_ingest_worker.codex_review.synchronize_refreshed_codex_auth",
+            side_effect=lambda _environment, _child: events.append("synchronized"),
         ), patch(
             "climbing_ingest_worker.codex_review.heavy_job_lease",
             return_value=nullcontext(True),
@@ -302,15 +353,15 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertIn("--json", args)
         self.assertIn("--ephemeral", args)
         self.assertIn("gpt-5.6-luna", args)
-        self.assertTrue(any('env_key="ROCKINGEST_MODEL_PROXY_TOKEN"' in value for value in args))
         self.assertTrue(any(value.startswith("permissions.rockingest-read-only-review=") for value in args))
-        self.assertEqual(kwargs["env"]["ROCKINGEST_MODEL_PROXY_TOKEN"], "proxy-test-token-xxxxxxxx")
+        self.assertNotIn("ROCKINGEST_MODEL_PROXY_TOKEN", kwargs["env"])
+        self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
         self.assertTrue(str(kwargs["env"]["CODEX_HOME"]).endswith("/home/.codex"))
         self.assertEqual(kwargs["user"], child.uid)
         self.assertEqual(kwargs["group"], child.gid)
         self.assertEqual(kwargs["extra_groups"], ())
         self.assertEqual(kwargs["umask"], 0o077)
-        self.assertEqual(events, ["communicated", "reaped"])
+        self.assertEqual(events, ["communicated", "reaped", "synchronized"])
 
     def test_coerce_auto_review_records_synthesizes_missing_selected_page(self) -> None:
         records, stats = _coerce_auto_review_records(

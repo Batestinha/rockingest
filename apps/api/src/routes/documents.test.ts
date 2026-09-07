@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Fastify from "fastify";
 
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/climbing_guide_test";
 
 const {
-  catalogSnapshotSealedAfterDocumentLock,
-  catalogSnapshotDeletionConflict,
   existingUploadDecision,
   insertImmutableUploadedDocument,
-  lockDocumentForDeletion,
-  webSnapshotDeletionConflict
+  registerDocumentRoutes
 } = await import("./documents.js");
 
 type QueryResult = { rowCount: number | null; rows: Record<string, unknown>[] };
@@ -142,93 +140,13 @@ test("does not silently replace an explicitly deleted immutable original", () =>
   }
 });
 
-test("blocks both document deletion modes for monitored web snapshot evidence", () => {
-  const document = {
-    sourceKind: "web_snapshot",
-    webSourceId: "55555555-5555-5555-5555-555555555555",
-    webSnapshotId: "66666666-6666-6666-6666-666666666666",
-    metadata: {}
-  };
-
-  for (const mode of ["original_only", "document_and_ingestion_data"] as const) {
-    const conflict = webSnapshotDeletionConflict(document, mode);
-    assert.ok(conflict);
-    assert.equal(conflict.code, "WEB_SNAPSHOT_EVIDENCE_IMMUTABLE");
-    assert.equal(conflict.requestedMode, mode);
-    assert.equal(conflict.webSourceId, document.webSourceId);
-    assert.equal(conflict.webSnapshotId, document.webSnapshotId);
-    assert.match(conflict.message, /cannot be deleted through the document API/i);
-  }
-});
-
-test("uses immutable capture metadata as a deletion guard if a snapshot join is unavailable", () => {
-  const conflict = webSnapshotDeletionConflict(
-    {
-      sourceKind: "web_snapshot",
-      metadata: {
-        webSourceId: "77777777-7777-7777-7777-777777777777",
-        webSnapshotId: "88888888-8888-8888-8888-888888888888"
-      }
-    },
-    "original_only"
-  );
-
-  assert.ok(conflict);
-  assert.equal(conflict.webSourceId, "77777777-7777-7777-7777-777777777777");
-  assert.equal(conflict.webSnapshotId, "88888888-8888-8888-8888-888888888888");
-});
-
-test("also guards an inconsistent document that is linked to a monitored snapshot", () => {
-  const conflict = webSnapshotDeletionConflict(
-    {
-      sourceKind: "file_upload",
-      webSnapshotId: "99999999-9999-9999-9999-999999999999",
-      metadata: {}
-    },
-    "document_and_ingestion_data"
-  );
-  assert.ok(conflict);
-  assert.equal(conflict.code, "WEB_SNAPSHOT_EVIDENCE_IMMUTABLE");
-});
-
-test("keeps generic deletion available for ordinary file-upload documents", () => {
-  assert.equal(
-    webSnapshotDeletionConflict({ sourceKind: "file_upload", metadata: {} }, "original_only"),
-    null
-  );
-});
-
-test("blocks both deletion modes before filesystem I/O when Catalog sealed the source", () => {
-  for (const mode of ["original_only", "document_and_ingestion_data"] as const) {
-    const conflict = catalogSnapshotDeletionConflict({ catalogSnapshotSealed: true }, mode);
-    assert.ok(conflict);
-    assert.equal(conflict.code, "CATALOG_SOURCE_EVIDENCE_IMMUTABLE");
-    assert.equal(conflict.requestedMode, mode);
-  }
-  assert.equal(catalogSnapshotDeletionConflict({ catalogSnapshotSealed: false }, "original_only"), null);
-});
-
-test("checks Catalog sealing in a fresh statement after the document lock", async () => {
-  const document = { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", sourceKind: "file_upload" };
-  const client = new ScriptedClient([
-    { rowCount: 1, rows: [document] },
-    { rowCount: 1, rows: [{ catalogSnapshotSealed: true }] }
-  ]);
-
-  assert.deepEqual(await lockDocumentForDeletion(client, document.id), {
-    ...document,
-    catalogSnapshotSealed: true
+test("does not register a document or original deletion route", async () => {
+  const app = Fastify();
+  await registerDocumentRoutes(app);
+  const response = await app.inject({
+    method: "DELETE",
+    url: "/api/documents/11111111-1111-4111-8111-111111111111"
   });
-  assert.equal(client.calls.length, 2);
-  assert.match(client.calls[0]?.statement ?? "", /FOR UPDATE OF d/u);
-  assert.doesNotMatch(client.calls[0]?.statement ?? "", /catalog_proposal_snapshots/u);
-  assert.match(client.calls[1]?.statement ?? "", /SELECT EXISTS/u);
-  assert.match(client.calls[1]?.statement ?? "", /catalog_proposal_snapshots/u);
-  assert.deepEqual(client.calls[1]?.values, [document.id]);
-
-  const directClient = new ScriptedClient([{
-    rowCount: 1,
-    rows: [{ catalogSnapshotSealed: false }]
-  }]);
-  assert.equal(await catalogSnapshotSealedAfterDocumentLock(directClient, document.id), false);
+  assert.equal(response.statusCode, 404);
+  await app.close();
 });

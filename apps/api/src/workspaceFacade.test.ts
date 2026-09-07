@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import Fastify from "fastify";
+import test from "node:test";
+import {
+  registerWorkspaceFacadeHooks,
+  workspaceFacadeRewriteUrl
+} from "./workspaceFacade.js";
+import type { TopomareBrowserRequestContext } from "./topomareBrowser.js";
+
+const userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const webSourceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const candidateId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const origin = "https://rockingest.topomare.de";
+
+function platform() {
+  const calls: string[] = [];
+  return {
+    calls,
+    context(headers: Record<string, unknown>): TopomareBrowserRequestContext {
+      return {
+        host: String(headers.host ?? ""),
+        expectedOrigin: origin,
+        ...(typeof headers.origin === "string" ? { origin: headers.origin } : {}),
+        ...(typeof headers.cookie === "string" ? { cookie: headers.cookie } : {}),
+        ...(typeof headers["x-topomare-csrf"] === "string" ? { csrf: headers["x-topomare-csrf"] } : {}),
+        browserAuthorizationPresent: headers.authorization !== undefined
+      };
+    },
+    async requireSession() {
+      calls.push("session");
+      return { authenticated: true as const, user: { id: userId, displayName: "Editor" } };
+    },
+    async requireReviewAuthorization() {
+      calls.push("review");
+      return { topomareUserId: userId } as never;
+    },
+    async requireOperationAuthorization() {
+      calls.push("operate");
+      return { topomareUserId: userId } as never;
+    },
+    async requireSubmissionAuthorization() {
+      calls.push("submit");
+      return { topomareUserId: userId } as never;
+    },
+    async requireConfigurationAuthorization() {
+      calls.push("configure");
+      return { topomareUserId: userId } as never;
+    }
+  };
+}
+
+const mutationHeaders = {
+  host: "rockingest.topomare.de",
+  origin,
+  cookie: "__Host-topomare-session=session; __Host-topomare-csrf=csrf",
+  "x-topomare-csrf": "csrf"
+};
+
+test("rewrites only exact allowlisted workspace paths and exposes no source deletion", () => {
+  const mapped = { method: "GET", url: `/api/workspace/v1/web-sources/${webSourceId}/snapshots?limit=5` };
+  assert.equal(
+    workspaceFacadeRewriteUrl(mapped),
+    `/api/web-sources/${webSourceId}/snapshots?limit=5`
+  );
+  const deletion = { method: "DELETE", url: `/api/workspace/v1/documents/${webSourceId}` };
+  assert.equal(workspaceFacadeRewriteUrl(deletion), deletion.url);
+  const raw = { method: "GET", url: "/api/documents" };
+  assert.equal(workspaceFacadeRewriteUrl(raw), raw.url);
+});
+
+test("freshly authorizes and audits a successful mutation with the Platform UUID", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  const authorization = platform();
+  const auditValues: unknown[][] = [];
+  await registerWorkspaceFacadeHooks(app, {
+    platform: authorization,
+    database: {
+      async query(_statement: string, values?: unknown[]) {
+        auditValues.push(values ?? []);
+        return { rowCount: 1, rows: [{ id: "audit" }] };
+      },
+      async connect() { throw new Error("upload lease was not expected"); }
+    }
+  });
+  app.post("/api/web-sources", async () => ({ webSource: { id: webSourceId } }));
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/workspace/v1/web-sources",
+    headers: mutationHeaders,
+    payload: { startUrl: "https://example.test" }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(authorization.calls, ["session", "operate"]);
+  assert.equal(auditValues.length, 1);
+  assert.equal(auditValues[0]?.[0], userId);
+  assert.equal(auditValues[0]?.[1], "web_source.create");
+  assert.equal(auditValues[0]?.[3], webSourceId);
+  await app.close();
+});
+
+test("rejects browser-authored reviewer identity before a review handler runs", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  let handled = false;
+  await registerWorkspaceFacadeHooks(app, {
+    platform: platform(),
+    database: {
+      async query() { return { rowCount: 1, rows: [{ id: "audit" }] }; },
+      async connect() { throw new Error("unexpected"); }
+    }
+  });
+  app.post("/api/candidates/:id/review", async () => {
+    handled = true;
+    return { ok: true };
+  });
+  const response = await app.inject({
+    method: "POST",
+    url: `/api/workspace/v1/candidates/${candidateId}/review`,
+    headers: mutationHeaders,
+    payload: { decision: "rejected", reviewerName: "Forged reviewer" }
+  });
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error, "forged_identity");
+  assert.equal(handled, false);
+  await app.close();
+});
+
+test("fails a second browser upload closed when the global upload lease is held", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  let released = false;
+  await registerWorkspaceFacadeHooks(app, {
+    platform: platform(),
+    database: {
+      async query() { return { rowCount: 1, rows: [{ id: "audit" }] }; },
+      async connect() {
+        return {
+          async query() { return { rowCount: 1, rows: [{ acquired: false }] }; },
+          release() { released = true; }
+        };
+      }
+    }
+  });
+  app.post("/api/documents", async () => ({ unexpected: true }));
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/workspace/v1/documents",
+    headers: mutationHeaders,
+    payload: "irrelevant"
+  });
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().error, "upload_already_active");
+  assert.equal(released, true);
+  await app.close();
+});
+
+test("rewrites raw evidence URLs in JSON responses back into the façade", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  await registerWorkspaceFacadeHooks(app, {
+    platform: platform(),
+    database: {
+      async query() { return { rowCount: 1, rows: [{ id: "audit" }] }; },
+      async connect() { throw new Error("unexpected"); }
+    }
+  });
+  app.get("/api/candidates/:id", async () => ({
+    candidate: { imageUrl: `/api/source-pages/${webSourceId}/image` }
+  }));
+  const response = await app.inject({
+    method: "GET",
+    url: `/api/workspace/v1/candidates/${candidateId}`,
+    headers: { host: "rockingest.topomare.de" }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(
+    response.json().candidate.imageUrl,
+    `/api/workspace/v1/source-pages/${webSourceId}/image`
+  );
+  await app.close();
+});

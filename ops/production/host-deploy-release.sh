@@ -11,15 +11,13 @@ readonly static_environment=$config_root/static.env
 readonly environment_root=$config_root/environments
 readonly current_link=$state_root/current
 readonly previous_link=$state_root/previous
-readonly commissioning_link=$state_root/commissioning
 readonly current_environment_link=$config_root/production.env
 readonly previous_environment_link=$config_root/previous.env
-readonly commissioning_environment_link=$config_root/commissioning.env
 readonly previous_retirement=$state_root/previous-retired-at
+readonly cutover_acceptance_root=$state_root/cutover-acceptance
 readonly platform_contract_receipt=$config_root/platform-contract.commit
 readonly rockdb_contract_receipt=$config_root/rockdb-contract.commit
 readonly cosign=/usr/local/bin/cosign
-readonly openssl=/usr/bin/openssl
 readonly ssh=/usr/bin/ssh
 readonly ssh_keygen=/usr/bin/ssh-keygen
 readonly cleanup=/usr/local/libexec/topomare-rockingest-cleanup
@@ -32,6 +30,7 @@ environment_staging=
 compatibility_container=
 previous_retirement_staging=
 registry_auth_dir=
+retirement_static_staging=
 
 cleanup_staging() {
   if [[ -n ${release_staging:-} ]]; then
@@ -67,6 +66,12 @@ cleanup_staging() {
         rmdir -- "$registry_auth_dir"
         ;;
       *) printf 'refused unsafe registry-auth cleanup\n' >&2 ;;
+    esac
+  fi
+  if [[ -n ${retirement_static_staging:-} ]]; then
+    case "$retirement_static_staging" in
+      "$config_root"/.static-retirement.*) rm -f -- "$retirement_static_staging" ;;
+      *) printf 'refused unsafe retired-config staging cleanup\n' >&2 ;;
     esac
   fi
 }
@@ -108,7 +113,7 @@ static_mode=$(stat -c %a -- "$static_environment")
   printf 'static environment must be root-owned and non-writable by group/other\n' >&2
   exit 77
 }
-if grep -Eq '^ROCKINGEST_((DATABASE|API|WEB|GATEWAY|INGESTION|WEB_CAPTURE|AUTOMATION)_IMAGE|AUTOMATION_GIT_VOLUME|RELEASE_(COMMIT|TREE))=' "$static_environment"; then
+if grep -Eq '^ROCKINGEST_((DATABASE|API|WEB|GATEWAY|INGESTION|WEB_CAPTURE|AUTOMATION)_IMAGE|AUTOMATION_GIT_VOLUME|RELEASE_(COMMIT|TREE)|MIGRATION_CEILING|CUTOVER_PHASE)=' "$static_environment"; then
   printf 'static configuration must not override release image, source, or automation Git identities\n' >&2
   exit 65
 fi
@@ -116,11 +121,18 @@ fi
 inventory=$release_source/inventory.json
 commit=$(jq -er '.source.commit | select(test("^[a-f0-9]{40}$"))' "$inventory")
 tree=$(jq -er '.source.tree | select(test("^[a-f0-9]{40}$"))' "$inventory")
-[[ $(jq -er '.schemaVersion' "$inventory") == rockingest.oci-release-inventory.v2 ]] || exit 65
-[[ $(jq -er '.codexCliVersion' "$inventory") == 0.152.1 ]] || exit 65
-[[ $(jq -er '.providerContracts.browserBoundaryVersion' "$inventory") == 2 ]] || exit 65
+[[ $(jq -er '.schemaVersion' "$inventory") == rockingest.oci-release-inventory.v3 ]] || exit 65
+[[ $(jq -er '.codexCliVersion' "$inventory") == 0.153.4 ]] || exit 65
+[[ $(jq -er '.providerContracts.browserBoundaryVersion' "$inventory") == 3 ]] || exit 65
 [[ $(jq -er '.providerContracts.catalogProposalVersion' "$inventory") == 1 ]] || exit 65
 [[ $(jq '.artifacts | length' "$inventory") == 7 ]] || exit 65
+cutover_phase=$(jq -er '.cutoverPhase' "$inventory")
+migration_ceiling=$(jq -er '.migrationCeiling' "$inventory")
+case "$cutover_phase:$migration_ceiling" in
+  subscription_additive:027_workspace_and_codex_subscription.sql) ;;
+  api_control_retirement:029_immutable_source_artifacts.sql) ;;
+  *) printf 'signed cutover phase and migration ceiling do not match\n' >&2; exit 65 ;;
+esac
 release_artifact_specs=(
   database:ROCKINGEST_DATABASE_IMAGE:ghcr.io/batestinha/rockingest-database
   api:ROCKINGEST_API_IMAGE:ghcr.io/batestinha/rockingest-api
@@ -168,29 +180,8 @@ for contract_spec in \
   }
 done
 
-if [[ -f $state_root/commissioning-pending ]]; then
-  pending_commit=$(<"$state_root/commissioning-pending")
-  [[ $pending_commit =~ ^[a-f0-9]{40}$ && $pending_commit == "$commit" ]] || {
-    printf 'complete or explicitly clear the pending commissioning release first\n' >&2
-    exit 65
-  }
-fi
-
 compose_sha=$(sha256sum "$release_source/ops/production/compose.yaml" | awk '{print $1}')
-catalog_path=$release_source/ops/production/model-price-catalog.v1.json
-catalog_sha=$(sha256sum "$catalog_path" | awk '{print $1}')
 [[ $compose_sha == $(jq -er .composeSha256 "$inventory") ]] || exit 65
-[[ $catalog_sha == $(jq -er .priceCatalog.sha256 "$inventory") ]] || exit 65
-catalog_version=$(jq -er '.version | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[1-9][0-9]*$"))' "$catalog_path")
-[[ $catalog_version == $(jq -er .priceCatalog.version "$inventory") ]] || exit 65
-catalog_effective_epoch=$(date -u --date="$(jq -er .effectiveFrom "$catalog_path")" +%s)
-catalog_expiry_epoch=$(date -u --date="$(jq -er .validUntil "$catalog_path")" +%s)
-catalog_now_epoch=$(date -u +%s)
-[[ $catalog_effective_epoch -le $catalog_now_epoch \
-   && $catalog_now_epoch -lt $catalog_expiry_epoch ]] || {
-  printf 'signed model price catalog is not currently effective\n' >&2
-  exit 65
-}
 
 release_path=$release_root/$commit
 environment_path=$environment_root/$commit.env
@@ -235,27 +226,26 @@ while IFS= read -r relative_file; do
     exit 65
   }
 done < <(cd "$release_source" && find . -type f -printf '%P\n' | LC_ALL=C sort)
-release_catalog_path=$release_path/ops/production/model-price-catalog.v1.json
-[[ -f $release_catalog_path && ! -L $release_catalog_path ]] || exit 65
-# File-backed Compose configs retain host metadata. The signed bytes stay
-# unchanged, while the proxy's fixed GID receives read-only access.
-chown 0:10001 -- "$release_catalog_path"
-chmod 0440 -- "$release_catalog_path"
-
 environment_staging=$environment_root/.staging-$commit.env
 [[ ! -e $environment_staging && ! -L $environment_staging ]] || {
   printf 'stale environment staging exists\n' >&2
   exit 65
 }
 install -o 0 -g 0 -m 0600 /dev/null "$environment_staging"
-sed '/^ROCKINGEST_MODEL_PRICE_CATALOG_\(FILE\|SHA256\)=/d' "$static_environment" >>"$environment_staging"
+awk '
+  !/^ROCKINGEST_MODEL_/ &&
+  !/^ROCKINGEST_OPENAI_/ &&
+  !/^OPENAI_API_/ &&
+  !/^ROCKINGEST_(PRICE|PRICING|MONETARY|BUDGET)_/ &&
+  !/^ROCKINGEST_(RELEASE_COMMIT|RELEASE_TREE|AUTOMATION_GIT_VOLUME|CUTOVER_PHASE|MIGRATION_CEILING)=/
+' "$static_environment" >>"$environment_staging"
 printf '\n' >>"$environment_staging"
 cat "$release_path/runtime-images.env" >>"$environment_staging"
 printf 'ROCKINGEST_RELEASE_COMMIT=%s\n' "$commit" >>"$environment_staging"
 printf 'ROCKINGEST_RELEASE_TREE=%s\n' "$tree" >>"$environment_staging"
 printf 'ROCKINGEST_AUTOMATION_GIT_VOLUME=rockingest-automation-git-%s\n' "$commit" >>"$environment_staging"
-printf 'ROCKINGEST_MODEL_PRICE_CATALOG_FILE=%s\n' "$release_path/ops/production/model-price-catalog.v1.json" >>"$environment_staging"
-printf 'ROCKINGEST_MODEL_PRICE_CATALOG_SHA256=%s\n' "$catalog_sha" >>"$environment_staging"
+printf 'ROCKINGEST_CUTOVER_PHASE=%s\n' "$cutover_phase" >>"$environment_staging"
+printf 'ROCKINGEST_MIGRATION_CEILING=%s\n' "$migration_ceiling" >>"$environment_staging"
 if [[ -e $environment_path || -L $environment_path ]]; then
   [[ -f $environment_path && ! -L $environment_path \
      && $(stat -c %u -- "$environment_path") == 0 \
@@ -372,18 +362,11 @@ secret_path_keys=(
   ROCKINGEST_RUNTIME_PASSWORD_FILE
   ROCKINGEST_BACKUP_PASSWORD_FILE
   ROCKINGEST_API_PASSWORD_FILE
-  ROCKINGEST_MODEL_PROXY_PASSWORD_FILE
   ROCKINGEST_MIGRATOR_DATABASE_URL_FILE
   ROCKINGEST_RUNTIME_DATABASE_URL_FILE
   ROCKINGEST_API_DATABASE_URL_FILE
-  ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE
   ROCKINGEST_BACKUP_DATABASE_URL_FILE
-  ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE
-  ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE
-  ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE
-  ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE
   ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE
-  ROCKINGEST_OPENAI_API_KEY_FILE
   ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE
   ROCKINGEST_RESTIC_PASSWORD_FILE
   ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE
@@ -394,11 +377,6 @@ declare -A service_readable_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
   [ROCKINGEST_RUNTIME_DATABASE_URL_FILE]=1
   [ROCKINGEST_API_DATABASE_URL_FILE]=1
-  [ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE]=1
-  [ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE]=1
-  [ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE]=1
-  [ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE]=1
-  [ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE]=1
   [ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE]=1
 )
 [[ -d $secrets_root && ! -L $secrets_root \
@@ -440,21 +418,73 @@ for secret_key in "${secret_path_keys[@]}"; do
   }
 done
 
-openai_api_key_file=${host_secret_paths[ROCKINGEST_OPENAI_API_KEY_FILE]}
-if ! /usr/bin/awk '
-  BEGIN { valid = 1 }
-  NR > 1 { valid = 0 }
-  /[[:space:]]/ { valid = 0 }
-  { if (length($0) < 20 || length($0) > 512) valid = 0 }
-  END { exit !(NR == 1 && valid) }
-' "$openai_api_key_file"; then
-  printf 'OpenAI credential import file is not one bounded secret line\n' >&2
-  exit 65
-fi
-[[ $(stat -c %h -- "$openai_api_key_file") == 1 ]] || {
-  printf 'OpenAI credential import file must not have additional hard links\n' >&2
+codex_auth_directory=$(environment_file_path ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR)
+codex_auth_file=$codex_auth_directory/auth.json
+[[ $codex_auth_directory == "$secrets_root/codex-subscription" \
+   && -d $codex_auth_directory && ! -L $codex_auth_directory \
+   && $(realpath -e -- "$codex_auth_directory") == "$codex_auth_directory" \
+   && $(stat -c '%u:%g:%a' -- "$codex_auth_directory") == 0:0:700 \
+   && $(find "$codex_auth_directory" -mindepth 1 -maxdepth 1 -printf '%f\n') == auth.json \
+   && -f $codex_auth_file && ! -L $codex_auth_file \
+   && $(realpath -e -- "$codex_auth_file") == "$codex_auth_file" \
+   && $(stat -c '%u:%g:%a:%h' -- "$codex_auth_file") == 0:0:400:1 \
+   && $(stat -c %s -- "$codex_auth_file") -gt 0 \
+   && $(stat -c %s -- "$codex_auth_file") -le 1048576 ]] || {
+  printf 'installed Codex subscription authentication is unavailable or unsafe\n' >&2
   exit 65
 }
+jq -e '
+  type == "object"
+  and .auth_mode == "chatgpt"
+  and ((.OPENAI_API_KEY // "") == "")
+  and (.tokens | type == "object")
+  and (.tokens.account_id | type == "string" and length >= 1 and length <= 200)
+  and (.tokens.account_id | test("^[!-~]+$"))
+' "$codex_auth_file" >/dev/null || {
+  printf 'installed Codex authentication is not one bounded ChatGPT cache\n' >&2
+  exit 65
+}
+
+legacy_secret_keys=(
+  ROCKINGEST_MODEL_PROXY_PASSWORD_FILE
+  ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE
+  ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE
+  ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE
+  ROCKINGEST_MODEL_PROXY_CONTROL_TOKEN_FILE
+  ROCKINGEST_MODEL_PROXY_CLIENT_TOKEN_FILE
+  ROCKINGEST_OPENAI_API_KEY_FILE
+)
+declare -a legacy_secret_paths=()
+if [[ $cutover_phase == api_control_retirement ]]; then
+  declare -A observed_legacy_secret_paths=()
+  for legacy_secret_key in "${legacy_secret_keys[@]}"; do
+    mapfile -t legacy_path_lines < <(
+      grep -E "^${legacy_secret_key}=/[A-Za-z0-9._/-]+$" "$static_environment" || true
+    )
+    [[ ${#legacy_path_lines[@]} -le 1 ]] || {
+      printf 'legacy secret path is ambiguous: %s\n' "$legacy_secret_key" >&2
+      exit 65
+    }
+    [[ ${#legacy_path_lines[@]} == 1 ]] || continue
+    legacy_secret_path=${legacy_path_lines[0]#*=}
+    [[ $(dirname -- "$legacy_secret_path") == "$secrets_root" \
+       && -z ${observed_legacy_secret_paths[$legacy_secret_path]+present} ]] || {
+      printf 'legacy secret cleanup target is outside the exact Rockingest secret directory\n' >&2
+      exit 65
+    }
+    observed_legacy_secret_paths[$legacy_secret_path]=1
+    if [[ -e $legacy_secret_path || -L $legacy_secret_path ]]; then
+      [[ -f $legacy_secret_path && ! -L $legacy_secret_path \
+         && $(stat -c %u -- "$legacy_secret_path") == 0 \
+         && $(stat -c %h -- "$legacy_secret_path") == 1 \
+         && $(( 8#$(stat -c %a -- "$legacy_secret_path") & 8#022 )) == 0 ]] || {
+        printf 'legacy secret cleanup target is unsafe: %s\n' "$legacy_secret_key" >&2
+        exit 65
+      }
+      legacy_secret_paths+=("$legacy_secret_path")
+    fi
+  done
+fi
 
 compute_host=$(environment_value ROCKINGEST_RESTORE_COMPUTE_HOST)
 compute_port=$(environment_value ROCKINGEST_RESTORE_COMPUTE_PORT)
@@ -512,7 +542,6 @@ for database_spec in \
   ROCKINGEST_MIGRATOR_PASSWORD_FILE:ROCKINGEST_MIGRATOR_DATABASE_URL_FILE:climbing_migrator \
   ROCKINGEST_RUNTIME_PASSWORD_FILE:ROCKINGEST_RUNTIME_DATABASE_URL_FILE:climbing_runtime \
   ROCKINGEST_API_PASSWORD_FILE:ROCKINGEST_API_DATABASE_URL_FILE:climbing_api \
-  ROCKINGEST_MODEL_PROXY_PASSWORD_FILE:ROCKINGEST_MODEL_PROXY_DATABASE_URL_FILE:climbing_model_proxy \
   ROCKINGEST_BACKUP_PASSWORD_FILE:ROCKINGEST_BACKUP_DATABASE_URL_FILE:climbing_backup; do
   password_key=${database_spec%%:*}
   remaining_spec=${database_spec#*:}
@@ -532,33 +561,6 @@ for database_spec in \
     exit 65
   }
 done
-
-[[ -x $openssl ]] || { printf 'reviewed OpenSSL binary is unavailable\n' >&2; exit 69; }
-private_public_der=$(
-  "$openssl" pkey -in "${host_secret_paths[ROCKINGEST_MODEL_CREDENTIAL_PRIVATE_KEY_FILE]}" \
-    -pubout -outform DER 2>/dev/null | od -An -tx1 -v | tr -d ' \n'
-)
-configured_public_der=$(
-  "$openssl" pkey -pubin \
-    -in "${host_secret_paths[ROCKINGEST_MODEL_CREDENTIAL_PUBLIC_KEY_FILE]}" \
-    -outform DER 2>/dev/null | od -An -tx1 -v | tr -d ' \n'
-)
-[[ $private_public_der =~ ^302a300506032b656e032100[a-f0-9]{64}$ \
-   && $configured_public_der == "$private_public_der" ]] || {
-  printf 'model credential files are not one matching X25519 key pair\n' >&2
-  exit 65
-}
-
-catalog_file=$(environment_file_path ROCKINGEST_MODEL_PRICE_CATALOG_FILE)
-[[ $catalog_file == "$release_path/ops/production/model-price-catalog.v1.json" \
-   && -f $catalog_file && ! -L $catalog_file \
-   && $(stat -c %u -- "$catalog_file") == 0 \
-   && $(stat -c %g -- "$catalog_file") == 10001 \
-   && $(stat -c %a -- "$catalog_file") == 440 \
-   && $(sha256sum "$catalog_file" | awk '{print $1}') == "$catalog_sha" ]] || {
-  printf 'release price catalog path, ownership, or digest is invalid\n' >&2
-  exit 65
-}
 
 automation_git_volume=rockingest-automation-git-$commit
 if ! /usr/bin/docker volume inspect "$automation_git_volume" >/dev/null 2>&1; then
@@ -580,6 +582,11 @@ fi
 [[ $(environment_value ROCKINGEST_RELEASE_COMMIT) == "$commit" \
    && $(environment_value ROCKINGEST_RELEASE_TREE) == "$tree" ]] || {
   printf 'release environment does not bind the signed source identity\n' >&2
+  exit 65
+}
+[[ $(environment_value ROCKINGEST_CUTOVER_PHASE) == "$cutover_phase" \
+   && $(environment_value ROCKINGEST_MIGRATION_CEILING) == "$migration_ceiling" ]] || {
+  printf 'release environment does not bind the signed cutover ceiling\n' >&2
   exit 65
 }
 
@@ -626,8 +633,7 @@ for resource_spec in \
   ROCKINGEST_PROVIDER_NETWORK:topomare-providers-v1 \
   ROCKINGEST_EDGE_NETWORK:rockingest-edge-v1 \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:rockingest-capture-egress-v1 \
-  ROCKINGEST_MODEL_EGRESS_NETWORK:rockingest-model-egress-v1 \
-  ROCKINGEST_MODEL_CLIENT_NETWORK:rockingest-model-client-v1 \
+  ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:rockingest-codex-subscription-egress-v1 \
   ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1 \
   ROCKINGEST_COMPUTE_EGRESS_NETWORK:rockingest-compute-egress-v1; do
   resource_key=${resource_spec%%:*}
@@ -668,7 +674,6 @@ done
 for network_spec in \
   ROCKINGEST_APP_NETWORK:true \
   ROCKINGEST_DATABASE_NETWORK:true \
-  ROCKINGEST_MODEL_CLIENT_NETWORK:true \
   ROCKINGEST_EDGE_NETWORK:false; do
   network_key=${network_spec%%:*}
   expected_internal=${network_spec##*:}
@@ -687,7 +692,7 @@ done
 
 for network_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:capture \
-  ROCKINGEST_MODEL_EGRESS_NETWORK:model \
+  ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:codex-subscription \
   ROCKINGEST_GITHUB_EGRESS_NETWORK:github \
   ROCKINGEST_COMPUTE_EGRESS_NETWORK:compute; do
   network_key=${network_spec%%:*}
@@ -700,6 +705,15 @@ for network_spec in \
     exit 65
   }
 done
+codex_egress_network=$(environment_value ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK)
+[[ $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == auth.openai.com,chatgpt.com \
+   && $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.denied-tls-hosts"}}') == api.openai.com \
+   && $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.default-action"}}') == deny \
+   && $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.telemetry"}}') == deny \
+   && $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.updates"}}') == deny ]] || {
+  printf 'Codex subscription egress hostname policy is absent or drifted\n' >&2
+  exit 65
+}
 /bin/bash "$release_path/ops/production/provision-compute-egress.sh" --check >/dev/null
 mapfile -t image_references < <(jq -er '.artifacts[].reference' "$inventory")
 for reference in "${image_references[@]}"; do
@@ -820,6 +834,45 @@ elif [[ -e $previous_link || -L $previous_link \
   exit 65
 fi
 
+cutover_acceptance=
+if [[ $cutover_phase == api_control_retirement ]]; then
+  rollback_baseline_release=
+  if [[ -n $prior_release \
+     && $(jq -er '.cutoverPhase // "legacy"' "$prior_release/inventory.json") == subscription_additive ]]; then
+    rollback_baseline_release=$prior_release
+  elif [[ $prior_release == "$release_path" && -n $prior_previous_release \
+       && $(jq -er '.cutoverPhase // "legacy"' "$prior_previous_release/inventory.json") == subscription_additive ]]; then
+    rollback_baseline_release=$prior_previous_release
+  fi
+  [[ -n $rollback_baseline_release ]] || {
+    printf 'API-control retirement requires the additive subscription release as the rollback baseline\n' >&2
+    exit 65
+  }
+  rollback_baseline_commit=${rollback_baseline_release##*/}
+  cutover_acceptance=$cutover_acceptance_root/$rollback_baseline_commit.json
+  [[ -f $cutover_acceptance && ! -L $cutover_acceptance \
+     && $(stat -c '%u:%g:%a:%h' -- "$cutover_acceptance") == 0:0:400:1 \
+     && $(stat -c %s -- "$cutover_acceptance") -gt 0 \
+     && $(stat -c %s -- "$cutover_acceptance") -le 16384 ]] || {
+    printf 'retirement requires a root-owned acceptance receipt for the additive rollback baseline\n' >&2
+    exit 65
+  }
+  jq -e --arg baseline "$rollback_baseline_commit" '
+    keys == ["baselineCommit", "baselineDeploymentReceiptId", "fileFlow", "recordedAt", "schemaVersion", "urlFlow"]
+    and .schemaVersion == "rockingest.subscription-cutover-acceptance.v1"
+    and .baselineCommit == $baseline
+    and (.baselineDeploymentReceiptId | type == "string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
+    and (.recordedAt | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))
+    and (.fileFlow | keys == ["codexJobId", "snapshotId"])
+    and (.urlFlow | keys == ["codexJobId", "snapshotId"])
+    and ([.fileFlow.snapshotId, .fileFlow.codexJobId, .urlFlow.snapshotId, .urlFlow.codexJobId]
+      | all(type == "string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")))
+  ' "$cutover_acceptance" >/dev/null || {
+    printf 'subscription cutover acceptance receipt is malformed or bound to another baseline\n' >&2
+    exit 65
+  }
+fi
+
 prior_previous_retirement_present=false
 prior_previous_retirement_value=
 if [[ -e $previous_retirement || -L $previous_retirement ]]; then
@@ -838,21 +891,6 @@ fi
   printf 'previous release state cannot exist without a current release\n' >&2
   exit 65
 }
-
-commissioning_was_pending=false
-if [[ -f $state_root/commissioning-pending ]]; then
-  [[ -L $commissioning_link && -L $commissioning_environment_link \
-     && $(readlink -e -- "$commissioning_link") == "$release_path" \
-     && $(readlink -e -- "$commissioning_environment_link") == "$environment_path" ]] || {
-    printf 'pending commissioning links do not resolve to this release\n' >&2
-    exit 65
-  }
-  commissioning_was_pending=true
-elif [[ -e $commissioning_link || -L $commissioning_link \
-     || -e $commissioning_environment_link || -L $commissioning_environment_link ]]; then
-  printf 'commissioning links cannot exist without a pending marker\n' >&2
-  exit 65
-fi
 
 state_transition_started=false
 touch /run/topomare/rockingest-ingress-disabled
@@ -900,11 +938,6 @@ rollback() {
     else
       rm -f -- "$previous_retirement"
     fi
-    if [[ $commissioning_was_pending == true ]]; then
-      ln -sfn -- "$release_path" "$commissioning_link"
-      ln -sfn -- "$environment_path" "$commissioning_environment_link"
-      printf '%s\n' "$commit" >"$state_root/commissioning-pending"
-    fi
   fi
   printf 'deployment failed; applied migrations were not reversed\n' >&2
   exit "$status"
@@ -917,6 +950,21 @@ if [[ -n $prior_release ]]; then
     --file "$prior_release/ops/production/compose.yaml" \
     --profile codex-review --profile auto-patch stop
 fi
+# The subscription release never shares a network namespace with the retired
+# API proxy. Exact Compose labels bound this cleanup to Rockingest's one former
+# service; retained phase-one secret files remain untouched for rollback.
+mapfile -t retired_proxy_containers < <(/usr/bin/docker ps -aq \
+  --filter label=com.docker.compose.project=rockingest \
+  --filter label=com.docker.compose.service=model-budget-proxy)
+for retired_proxy_container in "${retired_proxy_containers[@]}"; do
+  [[ $retired_proxy_container =~ ^[a-f0-9]{12,64}$ \
+     && $(/usr/bin/docker inspect "$retired_proxy_container" --format '{{index .Config.Labels "com.docker.compose.project"}}') == rockingest \
+     && $(/usr/bin/docker inspect "$retired_proxy_container" --format '{{index .Config.Labels "com.docker.compose.service"}}') == model-budget-proxy ]] || {
+    printf 'refused to detach an ambiguously identified retired proxy container\n' >&2
+    false
+  }
+  /usr/bin/docker rm --force "$retired_proxy_container" >/dev/null
+done
 "${compose[@]}" up -d --no-build --pull never database
 database_ready=false
 for _database_attempt in $(seq 1 60); do
@@ -928,6 +976,70 @@ for _database_attempt in $(seq 1 60); do
   sleep 1
 done
 [[ $database_ready == true ]] || { printf 'database did not become ready for role reconciliation\n' >&2; false; }
+if [[ -n $cutover_acceptance ]]; then
+  baseline_receipt_id=$(jq -er .baselineDeploymentReceiptId "$cutover_acceptance")
+  file_snapshot_id=$(jq -er .fileFlow.snapshotId "$cutover_acceptance")
+  file_codex_job_id=$(jq -er .fileFlow.codexJobId "$cutover_acceptance")
+  url_snapshot_id=$(jq -er .urlFlow.snapshotId "$cutover_acceptance")
+  url_codex_job_id=$(jq -er .urlFlow.codexJobId "$cutover_acceptance")
+  acceptance_valid=$("${compose[@]}" exec -T database psql -XqAt -v ON_ERROR_STOP=1 \
+    -U climbing -d climbing_guide_ingest \
+    -v baseline_commit="$rollback_baseline_commit" \
+    -v baseline_receipt="$baseline_receipt_id" \
+    -v file_snapshot="$file_snapshot_id" -v file_job="$file_codex_job_id" \
+    -v url_snapshot="$url_snapshot_id" -v url_job="$url_codex_job_id" <<'SQL'
+WITH baseline AS (
+  SELECT health_gate_completed_at
+  FROM deployment_receipts
+  WHERE id = :'baseline_receipt'::uuid
+    AND source_commit = :'baseline_commit'
+    AND status = 'successful'
+), validated_flows AS (
+  SELECT document.source_kind, snapshot.id
+  FROM catalog_proposal_snapshots snapshot
+  JOIN catalog_proposal_submission_receipts receipt ON receipt.snapshot_id = snapshot.id
+  JOIN codex_candidate_decision_proposals proposal
+    ON proposal.id = snapshot.final_stamp_proposal_id
+  JOIN candidate_entities candidate ON candidate.id = snapshot.candidate_entity_id
+  JOIN source_documents document ON document.id = snapshot.source_document_id
+  JOIN codex_jobs job ON job.id = CASE document.source_kind
+    WHEN 'file_upload' THEN :'file_job'::uuid
+    WHEN 'web_snapshot' THEN :'url_job'::uuid
+    ELSE NULL
+  END
+  CROSS JOIN baseline
+  WHERE snapshot.id = CASE document.source_kind
+    WHEN 'file_upload' THEN :'file_snapshot'::uuid
+    WHEN 'web_snapshot' THEN :'url_snapshot'::uuid
+    ELSE NULL
+  END
+    AND job.workload = 'candidate_review'
+    AND job.resource_type = 'ingestion_run'
+    AND job.resource_id = candidate.ingestion_run_id
+    AND job.state = 'succeeded'
+    AND job.started_at >= baseline.health_gate_completed_at
+    AND proposal.created_at >= baseline.health_gate_completed_at
+    AND proposal.created_at BETWEEN job.started_at AND job.finished_at
+    AND job.finished_at >= baseline.health_gate_completed_at
+    AND receipt.submitted_at >= baseline.health_gate_completed_at
+    AND (
+      document.source_kind = 'file_upload'
+      OR (document.source_kind = 'web_snapshot' AND EXISTS (
+        SELECT 1 FROM web_snapshots web_snapshot
+        WHERE web_snapshot.source_document_id = document.id
+      ))
+    )
+)
+SELECT count(*) = 2 AND count(*) FILTER (WHERE source_kind = 'file_upload') = 1
+  AND count(*) FILTER (WHERE source_kind = 'web_snapshot') = 1
+FROM validated_flows;
+SQL
+  )
+  [[ $acceptance_valid == t ]] || {
+    printf 'retirement acceptance receipt no longer resolves to successful post-baseline file and URL flows\n' >&2
+    false
+  }
+fi
 "${compose[@]}" exec -T database \
   /docker-entrypoint-initdb.d/010-rockingest-roles.sh
 "${compose[@]}" --profile migration run --rm migration
@@ -939,7 +1051,7 @@ if [[ -n $prior_release && -n $prior_environment ]]; then
   compatibility_ready=false
   for _compatibility_attempt in $(seq 1 30); do
     if /usr/bin/docker exec "$compatibility_container" node -e \
-      "Promise.all([fetch('http://127.0.0.1:4100/health').then(r=>{if(!r.ok)throw Error('health')}),fetch('http://127.0.0.1:4100/api/runtime-settings').then(async r=>{if(!r.ok)throw Error('runtime-settings');const b=await r.json();if(!Array.isArray(b.settings))throw Error('runtime-settings-shape')})]).catch(()=>process.exit(1))" \
+      "fetch('http://127.0.0.1:4100/health').then(r=>{if(!r.ok)throw Error('health')}).catch(()=>process.exit(1))" \
       >/dev/null 2>&1; then
       compatibility_ready=true
       break
@@ -954,16 +1066,8 @@ if [[ -n $prior_release && -n $prior_environment ]]; then
   /usr/bin/docker rm --force "$compatibility_container" >/dev/null
   compatibility_container=
 fi
-"${compose[@]}" up -d --no-build --pull never \
-  database model-budget-proxy api web gateway
-
-if [[ -z $prior_release ]] && ! curl --fail --silent --show-error http://127.0.0.1:3351/ready >/dev/null; then
-  trap - ERR
-  ln -sfn -- "$release_path" "$commissioning_link"
-  ln -sfn -- "$environment_path" "$commissioning_environment_link"
-  printf '%s\n' "$commit" >"$state_root/commissioning-pending"
-  exit 78
-fi
+"${compose[@]}" up -d --no-build --pull never --remove-orphans \
+  database api web gateway
 
 gateway_status() {
   local path=$1
@@ -1006,7 +1110,7 @@ done
 require_gateway_status 400 /api/v1/auth/session \
   --header 'Host: rockingest.topomare.de' \
   --header 'Authorization: Bearer forbidden-browser-probe'
-require_gateway_status 403 /api/admin/model-credentials/openai/revoke \
+require_gateway_status 404 /api/admin/model-credentials/openai/revoke \
   --request POST \
   --header 'Host: rockingest.topomare.de' \
   --header 'Origin: https://rockingest.topomare.de' \
@@ -1016,7 +1120,9 @@ require_gateway_status 401 /api/v1/auth/session \
   --header 'Host: rockingest.topomare.de'
 require_gateway_status 401 /api/v1/integrations/climbing-ingest/configuration-authorization \
   --header 'Host: rockingest.topomare.de'
-require_gateway_status 200 /api/v1/catalog/tree \
+require_gateway_status 401 /api/workspace/v1/summary \
+  --header 'Host: rockingest.topomare.de'
+require_gateway_status 404 /api/v1/catalog/tree \
   --header 'Host: rockingest.topomare.de'
 require_gateway_status 404 /api/not-part-of-browser-boundary \
   --header 'Host: rockingest.topomare.de'
@@ -1105,8 +1211,48 @@ SQL
 # Keep general ingress closed until the digest-bound receipt transaction is
 # durable. This is the point at which the parser version becomes deployed.
 trap - ERR
-rm -f -- "$state_root/commissioning-pending"
-rm -f -- "$commissioning_link" "$commissioning_environment_link"
+if [[ $cutover_phase == api_control_retirement ]]; then
+  retirement_static_staging=$(mktemp "$config_root/.static-retirement.XXXXXXXX")
+  [[ -f $retirement_static_staging && ! -L $retirement_static_staging \
+     && $(stat -c %u -- "$retirement_static_staging") == 0 ]] || exit 65
+  awk '
+    !/^ROCKINGEST_MODEL_/ &&
+    !/^ROCKINGEST_OPENAI_/ &&
+    !/^OPENAI_API_/ &&
+    !/^ROCKINGEST_(PRICE|PRICING|MONETARY|BUDGET)_/
+  ' "$static_environment" >"$retirement_static_staging"
+  chown 0:0 -- "$retirement_static_staging"
+  chmod "$static_mode" -- "$retirement_static_staging"
+  mv -fT -- "$retirement_static_staging" "$static_environment"
+  retirement_static_staging=
+
+  for legacy_secret_path in "${legacy_secret_paths[@]}"; do
+    /usr/bin/shred --force --iterations=3 --zero --remove=unlink -- "$legacy_secret_path"
+  done
+  for retired_network_spec in \
+    rockingest-model-client-v1:internal \
+    rockingest-model-egress-v1:restricted-egress-v1; do
+    retired_network=${retired_network_spec%%:*}
+    expected_network_policy=${retired_network_spec##*:}
+    if /usr/bin/docker network inspect "$retired_network" >/dev/null 2>&1; then
+      [[ $(/usr/bin/docker network inspect "$retired_network" --format '{{index .Labels "topomare.owner"}}') == rockingest \
+         && $(/usr/bin/docker network inspect "$retired_network" --format '{{json .Containers}}' | jq 'length') == 0 ]] || {
+        printf 'refused to remove an occupied or foreign retired network: %s\n' "$retired_network" >&2
+        exit 65
+      }
+      if [[ $expected_network_policy == internal ]]; then
+        [[ $(/usr/bin/docker network inspect "$retired_network" --format '{{.Internal}}') == true ]] || exit 65
+      else
+        [[ $(/usr/bin/docker network inspect "$retired_network" --format '{{index .Labels "topomare.network-policy"}}') == "$expected_network_policy" ]] || exit 65
+      fi
+      /usr/bin/docker network rm "$retired_network" >/dev/null
+    fi
+  done
+  ! grep -Eq '^(ROCKINGEST_MODEL_|ROCKINGEST_OPENAI_|OPENAI_API_|ROCKINGEST_(PRICE|PRICING|MONETARY|BUDGET)_).*=' "$static_environment"
+  [[ $("${compose[@]}" exec -T database psql -XqAt -v ON_ERROR_STOP=1 \
+      -U climbing -d climbing_guide_ingest \
+      -c "SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'climbing_model_proxy')") == t ]]
+fi
 # This is the final activation switch. Every earlier cleanup failure leaves
 # the general route closed rather than rolling back an immutable receipt.
 rm -f -- /run/topomare/rockingest-ingress-disabled

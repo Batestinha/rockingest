@@ -74,3 +74,32 @@ test("failed lease audit releases the acquired session lock before pooling the c
     "release"
   ]);
 });
+
+test("a busy global lease defers targeted repair under its own workload label", async () => {
+  const events: Array<{ sql: string; values: unknown[] }> = [];
+  let released = false;
+  const client = {
+    async query(sql: string, values: unknown[] = []) {
+      events.push({ sql, values });
+      if (sql.includes("pg_try_advisory_lock")) return { rows: [{ acquired: false }] };
+      if (sql.includes("INSERT INTO heavy_job_attempts")) return { rows: [] };
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+    release() { released = true; }
+  };
+  const database = { async connect() { return client; } };
+
+  const lease = await acquireHeavyJobLease({
+    database: database as never,
+    workload: "targeted_repair",
+    runId: "00000000-0000-4000-8000-000000000002",
+    pressure: { loadOne: 1, memoryAvailableMb: 2048 }
+  });
+
+  assert.equal(lease, null);
+  assert.equal(released, true);
+  const audit = events.find((event) => event.sql.includes("INSERT INTO heavy_job_attempts"));
+  assert.equal(audit?.values[0], "targeted_repair");
+  assert.equal(audit?.values[2], 1);
+  assert.equal(audit?.values[3], 2048);
+});
