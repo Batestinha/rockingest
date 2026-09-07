@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,7 @@ import { createPrivateKey } from "node:crypto";
 export const schemaVersion = "topomare.deployment-validation.v3";
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
+const composeSource = readFileSync(composePath, "utf8");
 const steadyServices = [
   "database", "api", "web", "gateway", "ingestion-worker", "web-capture"
 ];
@@ -109,6 +111,24 @@ const databaseRoleCredentials = [
 
 function invariant(condition, code) {
   if (!condition) throw new Error(code);
+}
+
+export function validateComposeSourceContract(source) {
+  const exactAuthBind = [
+    "      - type: bind",
+    "        source: \"${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}\"",
+    "        target: /etc/topomare/rockingest/secrets/codex-subscription",
+    "        bind: { create_host_path: false, propagation: rprivate }",
+  ].join("\n");
+  for (const serviceName of codexControllers) {
+    const marker = `\n  ${serviceName}:\n`;
+    const start = source.indexOf(marker);
+    invariant(start >= 0, `compose_service_source_missing:${serviceName}`);
+    const remainder = source.slice(start + marker.length);
+    const nextService = remainder.search(/\n  [a-z0-9][a-z0-9-]*:\n/u);
+    const block = nextService >= 0 ? remainder.slice(0, nextService) : remainder;
+    invariant(block.includes(exactAuthBind), `compose_codex_auth_bind_invalid:${serviceName}`);
+  }
 }
 
 export function parseEnvironment(text) {
@@ -252,6 +272,10 @@ function memoryBytes(value) {
 }
 
 export function validateRenderedCompose(model, environment, { allowExample = false } = {}) {
+  // Compose v2.38 omits create_host_path:false from rendered JSON while newer
+  // Compose versions preserve it. Validate the reviewed source explicitly,
+  // then accept either normalized representation below.
+  validateComposeSourceContract(composeSource);
   invariant(model?.name === "rockingest", "compose_project_invalid");
   invariant(JSON.stringify(Object.keys(model.services ?? {}).sort()) ===
     JSON.stringify([...allServices].sort()), "compose_service_set_invalid");
@@ -297,7 +321,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
           && source === requireEnvironment(environment, "ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR")
           && mount.target === codexAuthTarget
           && mount.read_only !== true
-          && mount.bind?.create_host_path === false
+          && [undefined, false].includes(mount.bind?.create_host_path)
           && mount.bind?.propagation === "rprivate",
           `compose_source_bind:${serviceName}`
         );

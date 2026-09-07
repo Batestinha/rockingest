@@ -7,6 +7,7 @@ import {
   validateCodexAuthDirectoryMetadata,
   validateCodexAuthDocument,
   validateCodexAuthFileMetadata,
+  validateComposeSourceContract,
   validateDatabaseSecretValues,
   validateImageReference,
   validateReleaseEnvironment,
@@ -17,6 +18,7 @@ import {
 
 const environmentPath = new URL("./.env.example", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+const composeSource = await readFile(new URL("./compose.yaml", import.meta.url), "utf8");
 
 function metadata({ uid = 0, gid = 0, mode = 0o100400, size = 100, nlink = 1, directory = false, symlink = false } = {}) {
   return {
@@ -36,6 +38,24 @@ test("the documented subscription release renders and validates", () => {
     "database", "gateway", "ingestion-worker", "migration", "runtime-access", "web", "web-capture",
   ]);
   assert.equal(model.services["model-budget-proxy"], undefined);
+});
+
+test("Codex auth bind safety is explicit in the production Compose source", () => {
+  assert.doesNotThrow(() => validateComposeSourceContract(composeSource));
+  assert.throws(
+    () => validateComposeSourceContract(composeSource.replace(
+      "bind: { create_host_path: false, propagation: rprivate }",
+      "bind: { create_host_path: true, propagation: rprivate }"
+    )),
+    /compose_codex_auth_bind_invalid:auto-patch/u
+  );
+  assert.throws(
+    () => validateComposeSourceContract(composeSource.replace(
+      "bind: { create_host_path: false, propagation: rprivate }",
+      "bind: { create_host_path: false }"
+    )),
+    /compose_codex_auth_bind_invalid:auto-patch/u
+  );
 });
 
 test("cutover phases reject a mismatched migration ceiling", () => {
