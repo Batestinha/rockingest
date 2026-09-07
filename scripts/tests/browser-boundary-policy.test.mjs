@@ -63,6 +63,11 @@ test("published web and gateway images exercise bearer rejection and exact cooki
   assert.match(browserSmoke, /assert\.equal\(deniedHost\.status, 421\)/u);
   assert.match(browserSmoke, /cookie: exactCookie/u);
   assert.match(browserSmoke, /assert\.equal\(mutationEvidence\.cookie, exactCookie\)/u);
+  assert.match(browserSmoke, /\/api\/workspace\/v1\/review\/proposals\/\$\{proposalId\}\/final-stamp/u);
+  assert.match(browserSmoke, /\/api\/workspace\/v1\/source-pages\/\$\{proposalId\}\/image/u);
+  assert.match(browserSmoke, /\/api\/review\/catalog-proposals\/\$\{proposalId\}\/finalize/u);
+  assert.match(browserSmoke, /\/api\/review\/source-pages\/\$\{proposalId\}\/image/u);
+  assert.match(browserSmoke, /assert\.equal\(blocked\.status, 404\)/u);
   assert.match(releaseWorkflow, /ROCKINGEST_WEB_IMAGE="\$web_reference"/u);
   assert.match(releaseWorkflow, /ROCKINGEST_GATEWAY_IMAGE="\$gateway_reference"/u);
   assert.match(releaseWorkflow, /npm run test:browser-runtime/u);

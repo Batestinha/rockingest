@@ -153,7 +153,7 @@ assert.deepEqual(JSON.parse(session.body), {
 });
 
 const proposalId = "11111111-1111-4111-8111-111111111111";
-const mutation = await request(`/api/review/catalog-proposals/${proposalId}/finalize`, {
+const mutation = await request(`/api/workspace/v1/review/proposals/${proposalId}/final-stamp`, {
   method: "POST",
   headers: {
     origin: "https://rockingest.topomare.de",
@@ -170,7 +170,7 @@ assert.equal(mutationEvidence.csrf, "exact-csrf");
 assert.equal(mutationEvidence.cookie, exactCookie);
 assert.equal(mutationEvidence.authorization, null);
 
-const sourceImage = await request(`/api/review/source-pages/${proposalId}/image`, {
+const sourceImage = await request(`/api/workspace/v1/source-pages/${proposalId}/image`, {
   headers: { cookie: exactCookie }
 });
 assert.equal(sourceImage.status, 200);
@@ -184,8 +184,14 @@ assert.equal(login.status, 302);
 assert.equal(login.headers.location, "/after-login");
 assert.equal(login.headers["set-cookie"].length, 2);
 
-const blocked = await request("/api/documents");
-assert.equal(blocked.status, 404);
+for (const retiredPath of [
+  "/api/documents",
+  `/api/review/catalog-proposals/${proposalId}/finalize`,
+  `/api/review/source-pages/${proposalId}/image`
+]) {
+  const blocked = await request(retiredPath);
+  assert.equal(blocked.status, 404);
+}
 const wrongMethod = await request("/api/v1/auth/session", { method: "POST" });
 assert.equal(wrongMethod.status, 404);
 NODE
