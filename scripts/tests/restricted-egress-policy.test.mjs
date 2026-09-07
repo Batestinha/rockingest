@@ -42,6 +42,30 @@ test("Codex subscription egress rejects API overlap and every non-allowlisted de
   );
 });
 
+test("automation egress combines only reviewed GitHub and ChatGPT TLS destinations", () => {
+  const automation = manifest.networks.find((network) => network.class === "automation");
+  assert.deepEqual(automation?.exclusiveServices, ["auto-patch"]);
+  assert.deepEqual(automation?.allowedTlsDestinations, [
+    "api.github.com:443", "auth.openai.com:443", "chatgpt.com:443", "github.com:443"
+  ]);
+  assert.match(firewall, /rockingest-automation-egress-v1\|automation\|10\.252\.1\.144\/28/u);
+  assert.match(firewall, /iifname "rockingest-aut0"[^\n]+@codex_subscription_ipv4 tcp dport 443[^\n]+accept/u);
+  assert.match(firewall, /iifname "rockingest-aut0"[^\n]+@github_web_ipv4 tcp dport 443[^\n]+accept/u);
+  assert.match(firewall, /topomare\.allowed-tls-hosts=api\.github\.com,auth\.openai\.com,chatgpt\.com,github\.com/u);
+});
+
+test("automation egress denies OpenAI API and arbitrary destinations", () => {
+  const automation = manifest.networks.find((network) => network.class === "automation");
+  assert.deepEqual(automation?.deniedTlsDestinations, ["api.openai.com:443"]);
+  assert.equal(automation?.arbitraryInternet, "deny");
+  assert.match(firewall, /iifname "rockingest-aut0"[^\n]+@api_openai_ipv4 counter drop/u);
+  assert.match(firewall, /iifname "rockingest-aut0" counter drop/u);
+  assert.doesNotMatch(
+    firewall,
+    /iifname "rockingest-aut0" ip saddr 10\.252\.1\.144\/28 tcp dport 443[^\n]+accept/u
+  );
+});
+
 async function reviewDnsWith(records) {
   const directory = await mkdtemp(join(tmpdir(), "rockingest-egress-test-"));
   const getent = join(directory, "getent");

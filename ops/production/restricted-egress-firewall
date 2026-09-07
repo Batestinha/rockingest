@@ -10,6 +10,7 @@ readonly github_ssh_ipv4_elements='140.82.112.0/20'
 readonly -a network_specs=(
   'rockingest-capture-egress-v1|capture|10.252.1.64/28|10.252.1.65|rockingest-cap0'
   'rockingest-codex-subscription-egress-v1|codex-subscription|10.252.1.128/28|10.252.1.129|rockingest-cdx0'
+  'rockingest-automation-egress-v1|automation|10.252.1.144/28|10.252.1.145|rockingest-aut0'
   'rockingest-github-egress-v1|github|10.252.1.96/28|10.252.1.97|rockingest-gh0'
 )
 
@@ -124,6 +125,10 @@ table ${firewall_family} ${firewall_table} {
     iifname "rockingest-cdx0" ip saddr 10.252.1.128/28 ip daddr @api_openai_ipv4 counter drop
     iifname "rockingest-cdx0" ip saddr 10.252.1.128/28 ip daddr @codex_subscription_ipv4 tcp dport 443 ct state new,established counter accept
     iifname "rockingest-cdx0" counter drop
+    iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @api_openai_ipv4 counter drop
+    iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @codex_subscription_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @github_web_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "rockingest-aut0" counter drop
     iifname "rockingest-mod0" counter drop
     iifname "rockingest-gh0" ip saddr 10.252.1.96/28 ip daddr @github_web_ipv4 tcp dport 443 ct state new,established counter accept
     iifname "rockingest-gh0" ip saddr 10.252.1.96/28 ip daddr @github_ssh_ipv4 tcp dport 22 ct state new,established counter accept
@@ -132,8 +137,8 @@ table ${firewall_family} ${firewall_table} {
 
   chain deny_host_input {
     type filter hook input priority -3; policy accept;
-    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-mod0", "rockingest-gh0" } ct direction reply ct state established,related counter accept
-    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-mod0", "rockingest-gh0" } counter drop
+    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-mod0", "rockingest-gh0" } ct direction reply ct state established,related counter accept
+    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-mod0", "rockingest-gh0" } counter drop
   }
 }
 EOF
@@ -195,6 +200,17 @@ validate_network() {
       "topomare.telemetry":"deny",
       "topomare.updates":"deny"
     }'
+  elif [[ $class == automation ]]; then
+    expected_labels='{
+      "topomare.allowed-tls-hosts":"api.github.com,auth.openai.com,chatgpt.com,github.com",
+      "topomare.default-action":"deny",
+      "topomare.denied-tls-hosts":"api.openai.com",
+      "topomare.egress-class":"automation",
+      "topomare.network-policy":"restricted-egress-v1",
+      "topomare.owner":"rockingest",
+      "topomare.telemetry":"deny",
+      "topomare.updates":"deny"
+    }'
   else
     expected_labels=$(jq -cn --arg class "$class" '{
       "topomare.egress-class":$class,
@@ -231,6 +247,14 @@ ensure_network() {
   if [[ $class == codex-subscription ]]; then
     label_arguments+=(
       --label topomare.allowed-tls-hosts=auth.openai.com,chatgpt.com
+      --label topomare.denied-tls-hosts=api.openai.com
+      --label topomare.default-action=deny
+      --label topomare.telemetry=deny
+      --label topomare.updates=deny
+    )
+  elif [[ $class == automation ]]; then
+    label_arguments+=(
+      --label topomare.allowed-tls-hosts=api.github.com,auth.openai.com,chatgpt.com,github.com
       --label topomare.denied-tls-hosts=api.openai.com
       --label topomare.default-action=deny
       --label topomare.telemetry=deny

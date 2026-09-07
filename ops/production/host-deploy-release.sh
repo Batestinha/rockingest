@@ -634,6 +634,7 @@ for resource_spec in \
   ROCKINGEST_EDGE_NETWORK:rockingest-edge-v1 \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:rockingest-capture-egress-v1 \
   ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:rockingest-codex-subscription-egress-v1 \
+  ROCKINGEST_AUTOMATION_EGRESS_NETWORK:rockingest-automation-egress-v1 \
   ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1 \
   ROCKINGEST_COMPUTE_EGRESS_NETWORK:rockingest-compute-egress-v1; do
   resource_key=${resource_spec%%:*}
@@ -693,6 +694,7 @@ done
 for network_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:capture \
   ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:codex-subscription \
+  ROCKINGEST_AUTOMATION_EGRESS_NETWORK:automation \
   ROCKINGEST_GITHUB_EGRESS_NETWORK:github \
   ROCKINGEST_COMPUTE_EGRESS_NETWORK:compute; do
   network_key=${network_spec%%:*}
@@ -712,6 +714,15 @@ codex_egress_network=$(environment_value ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NE
    && $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.telemetry"}}') == deny \
    && $(/usr/bin/docker network inspect "$codex_egress_network" --format '{{index .Labels "topomare.updates"}}') == deny ]] || {
   printf 'Codex subscription egress hostname policy is absent or drifted\n' >&2
+  exit 65
+}
+automation_egress_network=$(environment_value ROCKINGEST_AUTOMATION_EGRESS_NETWORK)
+[[ $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == api.github.com,auth.openai.com,chatgpt.com,github.com \
+   && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.denied-tls-hosts"}}') == api.openai.com \
+   && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.default-action"}}') == deny \
+   && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.telemetry"}}') == deny \
+   && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.updates"}}') == deny ]] || {
+  printf 'automation egress hostname policy is absent or drifted\n' >&2
   exit 65
 }
 /bin/bash "$release_path/ops/production/provision-compute-egress.sh" --check >/dev/null

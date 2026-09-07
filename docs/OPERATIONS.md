@@ -211,8 +211,8 @@ The encrypted HDD contains exactly these persistent Rockingest classes:
 | `/srv/topomare-data/apps/rockingest/restore-scratch` | `root:root` `0700` | bounded recovery staging |
 | `/srv/topomare-data/apps/rockingest/restic-repository` | `root:root` `0700` | encrypted local Restic repository |
 
-After Platform has installed the restricted capture, Codex, and GitHub egress
-networks and the provider network exists, run:
+After the restricted capture, Codex, combined automation, and rollback GitHub
+egress networks and the provider network exist, run:
 
 ```bash
 sudo /usr/local/libexec/topomare-rockingest-provision-storage
@@ -244,7 +244,8 @@ authorize the pinned one-time operator recovery manifest. That path may reuse
 only images from the named workflow run after their build, vulnerability,
 publication, and image-signing gates succeeded. The operator assembler requires
 a clean `main` synchronized with `origin/main`, permits only the manifest's
-non-runtime source changes, re-verifies every image signature and immutable
+explicit configuration and test changes while refusing application, database,
+package, and worker code drift, re-verifies every image signature and immutable
 source-tree tag, and records the outer-bundle-signature waiver in the retained
 release. The normal host deployer still performs provider, backup, strongsidecar,
 migration, rollback, browser-boundary, receipt, and ten-minute health gates.

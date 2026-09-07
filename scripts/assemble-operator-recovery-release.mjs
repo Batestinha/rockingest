@@ -143,7 +143,7 @@ async function main() {
     .split("\n").filter(Boolean);
   const allowedChanges = new Set(manifest.allowedTargetChanges);
   if (changedPaths.length < 1 || changedPaths.some((path) => !allowedChanges.has(path))) {
-    fail("target source changes extend beyond the operator-reviewed non-runtime allowlist");
+    fail("target source changes extend beyond the operator-reviewed configuration allowlist");
   }
 
   for (const artifact of manifest.artifacts) {

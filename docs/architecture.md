@@ -20,7 +20,8 @@ Rockingest API -- strict sealed V1 proposal ------> RockDB
        |
        `--> three sequential Codex CLI controllers
               | private staged ChatGPT auth; bounded context/output
-              `--> restricted ChatGPT subscription egress
+              |--> review: restricted ChatGPT subscription egress
+              `--> parser patch: restricted ChatGPT + GitHub automation egress
 ```
 
 No request-body display name, email, or UUID is accepted as actor identity.
@@ -123,7 +124,10 @@ publication fallback in Rockingest.
 ## Codex subscription boundary
 
 Codex CLI `0.153.4` is installed only in the signed automation image. Exactly
-three services may receive ChatGPT subscription auth and subscription egress:
+three services may receive ChatGPT subscription auth. The two review services
+receive ChatGPT-only egress; parser patch receives one combined, fail-closed
+automation route because a container cannot select two Docker default gateways
+by hostname:
 
 | Controller | Fixed model | Boundary |
 | --- | --- | --- |
@@ -142,9 +146,11 @@ synchronize back only if it remains valid and belongs to the same account.
 No API key, provider proxy, credential-rotation endpoint, price catalog,
 spending budget, token ledger, or usage cross-check exists in the current
 runtime. Release-locked models and bounds are code/image policy, not mutable
-settings. Subscription egress permits only reviewed ChatGPT auth/product TLS
-destinations; `api.openai.com`, telemetry, updates, and arbitrary Internet are
-denied. Jobs use bounded retry/backoff for rate limits and write sanitized
+settings. Review egress permits only the reviewed ChatGPT auth/product TLS
+destinations. The parser-patch route additionally permits GitHub HTTPS for its
+pinned source fetch and pull-request workflow. `api.openai.com`, telemetry,
+updates, and arbitrary Internet are denied on both. Jobs use bounded
+retry/backoff for rate limits and write sanitized
 readiness/runtime events. Auth failure never disables capture or human review.
 
 Queues are database-backed and sequential. The three consumers do not create
@@ -196,8 +202,9 @@ Networks are capability boundaries:
 - external coordinated Platform/RockDB provider network, API only;
 - loopback edge publication, gateway only;
 - restricted capture egress, web-capture only;
-- restricted ChatGPT subscription egress, three Codex controllers only;
-- restricted GitHub egress, parser-patch controller only.
+- restricted ChatGPT subscription egress, the two review controllers only;
+- restricted combined ChatGPT/GitHub automation egress, parser-patch only;
+- restricted GitHub egress retained for additive rollback only.
 
 The database/evidence/automation/recovery volumes are exact named resources.
 Evidence and Restic storage use dedicated provisioned paths, checked ownership

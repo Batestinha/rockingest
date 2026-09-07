@@ -43,14 +43,15 @@ test("operator recovery accepts exactly seven signed digest references", () => {
   assert.match(assembler, /immutable source-tree tag differs/u);
 });
 
-test("operator recovery refuses runtime drift and unsynchronized source", () => {
+test("operator recovery refuses runtime-code drift and unsynchronized source", () => {
   for (const path of manifest.allowedTargetChanges) {
     assert.doesNotMatch(path, /^(?:apps|db|packages|workers)\//u);
-    assert.notEqual(path, "ops/production/compose.yaml");
     assert.doesNotMatch(path, /^ops\/(?:caddy|database|images)\//u);
   }
+  assert.ok(manifest.allowedTargetChanges.includes("ops/production/compose.yaml"));
+  assert.ok(manifest.allowedTargetChanges.includes("ops/production/restricted-egress-firewall"));
   assert.match(assembler, /repository worktree must be clean/u);
   assert.match(assembler, /synchronized with origin\/main/u);
-  assert.match(assembler, /non-runtime allowlist/u);
+  assert.match(assembler, /configuration allowlist/u);
   assert.match(assembler, /merge-base/u);
 });

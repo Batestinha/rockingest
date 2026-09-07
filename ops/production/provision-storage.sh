@@ -160,6 +160,17 @@ require_restricted_egress_network() {
       printf 'Codex subscription egress hostname policy is absent or drifted: %s\n' "$network" >&2
       exit 65
     }
+  elif [[ $policy_class == automation ]]; then
+    [[ $(docker network inspect "$network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == \
+       api.github.com,auth.openai.com,chatgpt.com,github.com \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.denied-tls-hosts"}}') == \
+         api.openai.com \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.default-action"}}') == deny \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.telemetry"}}') == deny \
+       && $(docker network inspect "$network" --format '{{index .Labels "topomare.updates"}}') == deny ]] || {
+      printf 'automation egress hostname policy is absent or drifted: %s\n' "$network" >&2
+      exit 65
+    }
   fi
 }
 
@@ -176,6 +187,7 @@ ensure_network rockingest-edge-v1 false
 "$compute_egress" --prepare
 require_restricted_egress_network rockingest-capture-egress-v1 capture
 require_restricted_egress_network rockingest-codex-subscription-egress-v1 codex-subscription
+require_restricted_egress_network rockingest-automation-egress-v1 automation
 require_restricted_egress_network rockingest-github-egress-v1 github
 require_restricted_egress_network rockingest-compute-egress-v1 compute
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {

@@ -152,8 +152,13 @@ test("exactly three Codex controllers consume the one root-owned ChatGPT cache",
     assert.match(block,
       /CODEX_SUBSCRIPTION_AUTH_FILE: \/etc\/topomare\/rockingest\/secrets\/codex-subscription\/auth\.json/u);
     assert.match(block, /source:.*ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR/u);
-    assert.match(block, /codex-subscription-egress/u);
     assert.doesNotMatch(block, /api\.openai\.com|OPENAI_API_KEY|MODEL_PROXY/u);
+  }
+  assert.match(blocks[0], /networks: \[database, automation-egress\]/u);
+  assert.doesNotMatch(blocks[0], /networks:.*codex-subscription-egress|networks:.*github-egress/u);
+  for (const block of blocks.slice(1)) {
+    assert.match(block, /networks: \[database, codex-subscription-egress\]/u);
+    assert.doesNotMatch(block, /networks:.*automation-egress/u);
   }
   assert.equal((compose.match(/^  codex-(?:runtime|candidate)-review:|^  auto-patch:/gmu) ?? []).length, 3);
   assert.match(authImporter, /readonly source_auth=\/home\/sidecar\/\.codex\/auth\.json/u);
@@ -171,7 +176,7 @@ test("Codex egress is fail-closed to ChatGPT auth and product hosts", () => {
     (network) => network.class === "codex-subscription"
   );
   assert.deepEqual(codexNetwork.exclusiveServices,
-    ["auto-patch", "codex-runtime-review", "codex-candidate-review"]);
+    ["codex-runtime-review", "codex-candidate-review"]);
   assert.deepEqual(codexNetwork.allowedTlsDestinations,
     ["auth.openai.com:443", "chatgpt.com:443"]);
   assert.deepEqual(codexNetwork.deniedTlsDestinations, ["api.openai.com:443"]);
@@ -184,6 +189,22 @@ test("Codex egress is fail-closed to ChatGPT auth and product hosts", () => {
     assert.match(policy, /topomare\.default-action/u);
     assert.match(policy, /topomare\.telemetry/u);
     assert.match(policy, /topomare\.updates/u);
+  }
+});
+
+test("parser automation has one combined fail-closed GitHub and ChatGPT route", () => {
+  const automationNetwork = egressPolicy.networks.find(
+    (network) => network.class === "automation"
+  );
+  assert.deepEqual(automationNetwork.exclusiveServices, ["auto-patch"]);
+  assert.deepEqual(automationNetwork.allowedTlsDestinations, [
+    "api.github.com:443", "auth.openai.com:443", "chatgpt.com:443", "github.com:443"
+  ]);
+  assert.deepEqual(automationNetwork.deniedTlsDestinations, ["api.openai.com:443"]);
+  assert.equal(automationNetwork.arbitraryInternet, "deny");
+  for (const policy of [provisionStorage, deploy]) {
+    assert.match(policy, /api\.github\.com,auth\.openai\.com,chatgpt\.com,github\.com/u);
+    assert.match(policy, /automation egress hostname policy is absent or drifted/iu);
   }
 });
 

@@ -299,7 +299,7 @@ services:
         source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
         target: /etc/topomare/rockingest/secrets/codex-subscription
         bind: { create_host_path: false, propagation: rprivate }
-    networks: [database, codex-subscription-egress, github-egress]
+    networks: [database, automation-egress]
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
@@ -512,8 +512,8 @@ networks:
   codex-subscription-egress:
     name: "${ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:?set restricted Codex subscription egress network}"
     external: true
-  github-egress:
-    name: "${ROCKINGEST_GITHUB_EGRESS_NETWORK:?set restricted GitHub egress network}"
+  automation-egress:
+    name: "${ROCKINGEST_AUTOMATION_EGRESS_NETWORK:?set restricted automation egress network}"
     external: true
   compute-egress:
     name: "${ROCKINGEST_COMPUTE_EGRESS_NETWORK:?set restricted restore compute egress network}"

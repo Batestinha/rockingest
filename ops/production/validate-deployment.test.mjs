@@ -75,7 +75,7 @@ test("cutover phases reject a mismatched migration ceiling", () => {
   );
 });
 
-test("only the three Codex controllers receive the auth mount and restricted egress", () => {
+test("only the three Codex controllers receive the auth mount and scoped restricted egress", () => {
   const model = renderCompose(environmentPath.pathname);
   const controllers = ["auto-patch", "codex-runtime-review", "codex-candidate-review"];
   for (const [name, service] of Object.entries(model.services)) {
@@ -85,7 +85,11 @@ test("only the three Codex controllers receive the auth mount and restricted egr
       assert.equal(authMounts.length, 1);
       assert.equal(service.environment.CODEX_SUBSCRIPTION_AUTH_FILE,
         "/etc/topomare/rockingest/secrets/codex-subscription/auth.json");
-      assert.ok(Object.keys(service.networks).includes("codex-subscription-egress"));
+      if (name === "auto-patch") {
+        assert.deepEqual(Object.keys(service.networks).sort(), ["automation-egress", "database"]);
+      } else {
+        assert.deepEqual(Object.keys(service.networks).sort(), ["codex-subscription-egress", "database"]);
+      }
     } else {
       assert.equal(authMounts.length, 0);
       assert.equal(service.environment?.CODEX_SUBSCRIPTION_AUTH_FILE, undefined);
@@ -102,6 +106,11 @@ test("only the three Codex controllers receive the auth mount and restricted egr
   arbitraryEgress.services["codex-runtime-review"].networks.providers = {};
   assert.throws(() => validateRenderedCompose(arbitraryEgress, environment, { allowExample: true }),
     /service_networks_invalid:codex-runtime-review/u);
+
+  const splitDefaultRoute = structuredClone(model);
+  splitDefaultRoute.services["auto-patch"].networks["codex-subscription-egress"] = {};
+  assert.throws(() => validateRenderedCompose(splitDefaultRoute, environment, { allowExample: true }),
+    /service_networks_invalid:auto-patch/u);
 });
 
 test("proxy, API-key, pricing, and budget remnants fail validation", () => {
@@ -184,6 +193,14 @@ test("images, source binds, resources, and host limits remain release locked", (
     /image_not_digest_pinned/u);
   assert.equal(validateResticRepository("/var/lib/rockingest/restic-repository"),
     "/var/lib/rockingest/restic-repository");
+  const missingAutomationEgress = new Map(environment);
+  missingAutomationEgress.delete("ROCKINGEST_AUTOMATION_EGRESS_NETWORK");
+  assert.throws(() => validateReleaseEnvironment(missingAutomationEgress, { allowExample: true }),
+    /environment_missing:ROCKINGEST_AUTOMATION_EGRESS_NETWORK/u);
+  const wrongAutomationEgress = new Map(environment);
+  wrongAutomationEgress.set("ROCKINGEST_AUTOMATION_EGRESS_NETWORK", "rockingest-github-egress-v1");
+  assert.throws(() => validateReleaseEnvironment(wrongAutomationEgress, { allowExample: true }),
+    /resource_names_not_distinct|resource_identity_invalid:ROCKINGEST_AUTOMATION_EGRESS_NETWORK/u);
 
   const model = renderCompose(environmentPath.pathname);
   const sourceBind = structuredClone(model);

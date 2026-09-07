@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 2,
-  "policyKey": "rockingest-restricted-egress-v2",
+  "schemaVersion": 3,
+  "policyKey": "rockingest-restricted-egress-v3",
   "owner": "rockingest",
   "defaultAction": "deny",
   "networks": [
@@ -13,8 +13,23 @@
     {
       "name": "rockingest-codex-subscription-egress-v1",
       "class": "codex-subscription",
-      "exclusiveServices": ["auto-patch", "codex-runtime-review", "codex-candidate-review"],
+      "exclusiveServices": ["codex-runtime-review", "codex-candidate-review"],
       "allowedTlsDestinations": ["auth.openai.com:443", "chatgpt.com:443"],
+      "deniedTlsDestinations": ["api.openai.com:443"],
+      "telemetry": "deny",
+      "updates": "deny",
+      "arbitraryInternet": "deny"
+    },
+    {
+      "name": "rockingest-automation-egress-v1",
+      "class": "automation",
+      "exclusiveServices": ["auto-patch"],
+      "allowedTlsDestinations": [
+        "api.github.com:443",
+        "auth.openai.com:443",
+        "chatgpt.com:443",
+        "github.com:443"
+      ],
       "deniedTlsDestinations": ["api.openai.com:443"],
       "telemetry": "deny",
       "updates": "deny",
@@ -35,6 +50,12 @@
   },
   "codexSubscriptionRequiredLabels": {
     "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com",
+    "topomare.denied-tls-hosts": "api.openai.com",
+    "topomare.telemetry": "deny",
+    "topomare.updates": "deny"
+  },
+  "automationRequiredLabels": {
+    "topomare.allowed-tls-hosts": "api.github.com,auth.openai.com,chatgpt.com,github.com",
     "topomare.denied-tls-hosts": "api.openai.com",
     "topomare.telemetry": "deny",
     "topomare.updates": "deny"

@@ -75,7 +75,8 @@ const resourceKeys = [
   "ROCKINGEST_AUTOMATION_GIT_VOLUME", "ROCKINGEST_AUTOMATION_WORK_VOLUME",
   "ROCKINGEST_APP_NETWORK", "ROCKINGEST_DATABASE_NETWORK", "ROCKINGEST_PROVIDER_NETWORK",
   "ROCKINGEST_EDGE_NETWORK", "ROCKINGEST_CAPTURE_EGRESS_NETWORK",
-  "ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "ROCKINGEST_GITHUB_EGRESS_NETWORK",
+  "ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "ROCKINGEST_AUTOMATION_EGRESS_NETWORK",
+  "ROCKINGEST_GITHUB_EGRESS_NETWORK",
   "ROCKINGEST_COMPUTE_EGRESS_NETWORK",
   "ROCKINGEST_BACKUP_SCRATCH_VOLUME", "ROCKINGEST_BACKUP_REPOSITORY_VOLUME",
 ];
@@ -91,6 +92,7 @@ const exactResourceValues = new Map([
   ["ROCKINGEST_EDGE_NETWORK", "rockingest-edge-v1"],
   ["ROCKINGEST_CAPTURE_EGRESS_NETWORK", "rockingest-capture-egress-v1"],
   ["ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "rockingest-codex-subscription-egress-v1"],
+  ["ROCKINGEST_AUTOMATION_EGRESS_NETWORK", "rockingest-automation-egress-v1"],
   ["ROCKINGEST_GITHUB_EGRESS_NETWORK", "rockingest-github-egress-v1"],
   ["ROCKINGEST_COMPUTE_EGRESS_NETWORK", "rockingest-compute-egress-v1"],
 ]);
@@ -349,7 +351,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["gateway", ["app", "edge"]],
     ["ingestion-worker", ["database"]],
     ["web-capture", ["capture-egress", "database"]],
-    ["auto-patch", ["codex-subscription-egress", "database", "github-egress"]],
+    ["auto-patch", ["automation-egress", "database"]],
     ["codex-runtime-review", ["codex-subscription-egress", "database"]],
     ["codex-candidate-review", ["codex-subscription-egress", "database"]],
     ["backup", ["compute-egress", "database"]],
@@ -360,7 +362,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   }
   const expectedNetworkDeclarations = [
     "app", "database", "providers", "edge", "capture-egress",
-    "codex-subscription-egress", "github-egress", "compute-egress"
+    "codex-subscription-egress", "automation-egress", "compute-egress"
   ];
   invariant(JSON.stringify(Object.keys(model.networks ?? {}).sort()) ===
     JSON.stringify([...expectedNetworkDeclarations].sort()) &&

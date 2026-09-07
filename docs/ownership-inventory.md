@@ -159,16 +159,19 @@ historical relations even while those relations remain.
 - `rockingest-capture-egress-v1` — Platform-filtered capture traffic;
   `web-capture` only.
 - `rockingest-codex-subscription-egress-v1` — ChatGPT auth/product traffic;
-  exactly the three Codex controllers.
-- `rockingest-github-egress-v1` — GitHub traffic; parser-patch controller only.
+  exactly the two review controllers.
+- `rockingest-automation-egress-v1` — reviewed ChatGPT auth/product and GitHub
+  HTTPS traffic on one default route; parser-patch controller only.
+- `rockingest-github-egress-v1` — GitHub traffic retained for additive rollback.
 - `rockingest-compute-egress-v1` — host-firewalled SSH to
   `192.168.8.163:22`; backup container only.
 - `topomare-providers-v1` — external coordinated Platform/RockDB network; API
   only.
 
 The egress networks require both exact labels and active enforcement. The Codex
-network permits `auth.openai.com:443` and `chatgpt.com:443`, explicitly denies
-`api.openai.com:443`, telemetry, updates, and arbitrary Internet traffic.
+network permits `auth.openai.com:443` and `chatgpt.com:443`. The automation
+network adds only `github.com:443` and `api.github.com:443`. Both explicitly
+deny `api.openai.com:443`, telemetry, updates, and arbitrary Internet traffic.
 
 ## Images and endpoints
 
