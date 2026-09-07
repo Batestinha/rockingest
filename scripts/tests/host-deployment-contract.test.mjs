@@ -165,6 +165,12 @@ test("exactly three Codex controllers consume the one root-owned ChatGPT cache",
   assert.match(authImporter, /\.auth_mode == "chatgpt"/u);
   assert.match(authImporter, /\(\.OPENAI_API_KEY \/\/ ""\) == ""/u);
   assert.match(authImporter, /cannot change the installed account identity/u);
+  assert.match(authImporter,
+    /\/usr\/bin\/install -d -o 0 -g 0 -m 0755 -- \/etc\/topomare\n/u);
+  assert.doesNotMatch(authImporter,
+    /\/usr\/bin\/install -d -o 0 -g 0 -m 0700 -- \/etc\/topomare\n/u);
+  assert.match(authImporter,
+    /\/usr\/bin\/install -d -o 0 -g 0 -m 0700 -- \/etc\/topomare\/rockingest\n/u);
   assert.match(authImporter, /\/usr\/bin\/install -o 0 -g 0 -m 0400/u);
   assert.match(authImporter, /temporary_account=.*\.tokens\.account_id/u);
   assert.match(authImporter, /temporary_account == "\$source_account"/u);
