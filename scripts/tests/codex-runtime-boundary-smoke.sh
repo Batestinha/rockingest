@@ -62,7 +62,6 @@ from climbing_ingest_worker.codex_environment import (
     codex_child_process_config,
     codex_popen_kwargs,
     disposable_codex_directory,
-    prepare_codex_workspace,
     require_child_uid_reaped,
     stage_codex_home,
 )
@@ -114,7 +113,6 @@ with disposable_codex_directory(prefix="codex-boundary-") as raw_root:
     raw_root.chmod(0o711)
     child_root = raw_root / "child"
     child_environment = stage_codex_home(config, child_root)
-    prepare_codex_workspace(child_root, config, writable=False)
     result = subprocess.run(
         [sys.executable, "-c", child_program, json.dumps(forbidden)],
         check=False,
