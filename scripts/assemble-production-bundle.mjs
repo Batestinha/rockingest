@@ -9,18 +9,35 @@ import {
   releaseTargets,
   validateInventoryShape,
   validatePublicationIndex,
-  validatePublicationReceipt
+  validatePublicationReceipt,
+  validateRetainedImageReceipt
 } from "./release-build-contract.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const sourceRepository = "https://github.com/Batestinha/rockingest";
 
 function fail(message) {
   throw new Error(`deployment bundle assembly failed: ${message}`);
 }
 
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) =>
+      `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function parseArguments() {
   const values = process.argv.slice(2);
+  let localPrincipal;
+  if (values.length === 8 && values[6] === "--retained-local-signer") {
+    localPrincipal = values[7];
+    if (!/^[a-z0-9][a-z0-9._-]{2,79}$/u.test(localPrincipal)) fail("invalid local signer principal");
+    values.splice(6, 2);
+  }
   if (values.length !== 6 || values[0] !== "--inventory" || values[2] !== "--receipts"
       || values[4] !== "--output" || !values.slice(1).every((value, index) => (
         index % 2 === 1 || isAbsolute(value)
@@ -29,7 +46,7 @@ function parseArguments() {
   }
   const output = resolve(values[5]);
   if (output === "/") fail("output directory is unsafe");
-  return { inventory: resolve(values[1]), receipts: resolve(values[3]), output };
+  return { inventory: resolve(values[1]), receipts: resolve(values[3]), output, localPrincipal };
 }
 
 async function sha256(path) {
@@ -57,7 +74,7 @@ async function copyTracked(source, target, mode = 0o600) {
 
 async function main() {
   const input = parseArguments();
-  const inventory = validateInventoryShape(JSON.parse(await readFile(input.inventory, "utf8")));
+  const inventory = validateInventoryShape(JSON.parse(await readFile(input.inventory, "utf8")), { retainedLocal: Boolean(input.localPrincipal) });
   const source = await worktreeSourceIdentity(repositoryRoot);
   if (source.commit !== inventory.source.commit || source.tree !== inventory.source.tree) {
     fail("inventory is not bound to the source tree used for bundle assembly");
@@ -76,13 +93,18 @@ async function main() {
     const receipt = JSON.parse(await readFile(path, "utf8"));
     const artifact = inventory.artifacts.find((candidate) => candidate.role === target.role);
     if (!artifact) fail(`inventory artifact is missing: ${target.role}`);
-    validatePublicationReceipt(receipt, target, artifact, inventory.source);
+    (input.localPrincipal ? validateRetainedImageReceipt : validatePublicationReceipt)(receipt, target, artifact, inventory.source);
     receipts.push({ name, path });
   }
 
   await mkdir(input.output, { mode: 0o700 });
   await mkdir(join(input.output, "publication"), { mode: 0o700 });
   await mkdir(join(input.output, "ops", "production"), { recursive: true, mode: 0o700 });
+  await mkdir(join(input.output, "ops", "production", "systemd"), {
+    recursive: true,
+    mode: 0o700
+  });
+  await mkdir(join(input.output, "ops", "portability"), { recursive: true, mode: 0o700 });
   await mkdir(join(input.output, "workers", "ingestion", "src", "climbing_ingest_worker"), {
     recursive: true,
     mode: 0o700
@@ -91,26 +113,51 @@ async function main() {
   await writeFile(join(input.output, "runtime-images.env"),
     `${inventory.artifacts.map((artifact) => `${artifact.runtimeKey}=${artifact.reference}`).join("\n")}\n`,
     { mode: 0o600, flag: "wx" });
+  await writeFile(join(input.output, ".topomare-source.json"), `${canonicalJson({
+    schemaVersion: "topomare.staged-source.v1",
+    service: "rockingest",
+    repository: sourceRepository,
+    commit: source.commit,
+    tree: source.tree,
+  })}\n`, { mode: 0o444, flag: "wx" });
   await copyTracked(publicationIndexPath, join(input.output, "publication-index.json"));
   for (const receipt of receipts) {
     await copyTracked(receipt.path, join(input.output, "publication", receipt.name));
   }
-  for (const name of ["compose.yaml"]) {
+  for (const name of ["compose.yaml", "compose.heavy.yaml"]) {
     await copyTracked(
       join(repositoryRoot, "ops", "production", name),
       join(input.output, "ops", "production", name),
       0o644
     );
   }
+  for (const name of ["runtime-configuration.v1.json", "volume-bindings.v1.json"]) {
+    await copyTracked(
+      join(repositoryRoot, "ops", "portability", name),
+      join(input.output, "ops", "portability", name),
+      0o644
+    );
+  }
   for (const name of [
-    "provision-compute-egress.sh",
-    "strongsidecar-compute-launcher",
-    "strongsidecar-compute-ssh"
+    "provision-recovery-egress.sh",
+    "provision-recovery-executor.sh",
+    "recovery-executor-launcher",
+    "recovery-executor-ssh"
   ]) {
     await copyTracked(
       join(repositoryRoot, "ops", "production", name),
       join(input.output, "ops", "production", name),
       0o555
+    );
+  }
+  for (const name of [
+    "topomare-rockingest-recovery-executor-firewall.service",
+    "topomare-rockingest-recovery-executor-ssh.service"
+  ]) {
+    await copyTracked(
+      join(repositoryRoot, "ops", "production", "systemd", name),
+      join(input.output, "ops", "production", "systemd", name),
+      0o644
     );
   }
   await copyTracked(
@@ -120,14 +167,21 @@ async function main() {
   );
 
   const manifestPaths = [
+    ".topomare-source.json",
     "inventory.json",
     "runtime-images.env",
     "publication-index.json",
     ...receipts.map((receipt) => `publication/${receipt.name}`),
     "ops/production/compose.yaml",
-    "ops/production/provision-compute-egress.sh",
-    "ops/production/strongsidecar-compute-launcher",
-    "ops/production/strongsidecar-compute-ssh",
+    "ops/production/compose.heavy.yaml",
+    "ops/production/provision-recovery-egress.sh",
+    "ops/production/provision-recovery-executor.sh",
+    "ops/production/recovery-executor-launcher",
+    "ops/production/recovery-executor-ssh",
+    "ops/production/systemd/topomare-rockingest-recovery-executor-firewall.service",
+    "ops/production/systemd/topomare-rockingest-recovery-executor-ssh.service",
+    "ops/portability/runtime-configuration.v1.json",
+    "ops/portability/volume-bindings.v1.json",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
   ];
   const hashes = [];
@@ -144,7 +198,7 @@ async function main() {
     inventorySha256: await sha256(join(input.output, "inventory.json")),
     fileCount: manifestPaths.length + 2,
     files: [...manifestPaths, "SHA256SUMS", "deployment-manifest.json"],
-    signerIdentity: "https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main"
+    signerIdentity: input.localPrincipal ?? "https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main"
   }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   process.stdout.write(`${input.output}\n`);
 }

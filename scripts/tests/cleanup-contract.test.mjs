@@ -15,7 +15,7 @@ test("host cleanup is dry-run by default and targets only exact Rockingest artif
   assert.match(cleanup, /migration\|runtime-access\|backup/u);
   assert.match(cleanup, /previous-retired-at/u);
   assert.match(cleanup, /incident-holds/u);
-  assert.match(cleanup, /automation_git_volume=rockingest-automation-git-\$commit/u);
+  assert.match(cleanup, /automation_git_volume=topomare-rockingest-automation-git-v1/u);
   assert.match(cleanup, /topomare\.release/u);
 });
 

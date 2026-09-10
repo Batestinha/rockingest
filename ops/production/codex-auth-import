@@ -2,7 +2,6 @@
 set -Eeuo pipefail
 umask 077
 
-readonly source_auth=/home/sidecar/.codex/auth.json
 readonly target_directory=/etc/topomare/rockingest/secrets/codex-subscription
 readonly target_auth=$target_directory/auth.json
 
@@ -14,6 +13,15 @@ readonly target_auth=$target_directory/auth.json
   printf 'codex-auth-import requires root\n' >&2
   exit 77
 }
+
+readonly credentials_directory=${CREDENTIALS_DIRECTORY:-}
+[[ $credentials_directory =~ ^/run/credentials/[A-Za-z0-9_.@-]+$ \
+   && -d $credentials_directory && ! -L $credentials_directory \
+   && $(/usr/bin/realpath -e -- "$credentials_directory") == "$credentials_directory" ]] || {
+  printf 'codex-auth-import requires the systemd LoadCredential boundary\n' >&2
+  exit 78
+}
+readonly source_auth=$credentials_directory/source-auth
 
 assert_no_symlink_components() {
   local candidate=$1
@@ -50,10 +58,7 @@ assert_no_symlink_components "$source_auth"
 [[ -f $source_auth && ! -L $source_auth \
    && $(/usr/bin/realpath -e -- "$source_auth") == "$source_auth" \
    && $(/usr/bin/stat -c %h -- "$source_auth") == 1 \
-   && $(/usr/bin/stat -c %u -- "$source_auth") == $(/usr/bin/stat -c %u -- /home/sidecar) \
-   && $(/usr/bin/stat -c %g -- "$source_auth") == $(/usr/bin/stat -c %g -- /home/sidecar) \
-   && ( $(/usr/bin/stat -c %a -- "$source_auth") == 600 \
-        || $(/usr/bin/stat -c %a -- "$source_auth") == 400 ) \
+   && $(/usr/bin/stat -c %u:%g:%a -- "$source_auth") == 0:0:400 \
    && $(/usr/bin/stat -c %s -- "$source_auth") -gt 0 \
    && $(/usr/bin/stat -c %s -- "$source_auth") -le 1048576 ]] || {
   printf 'Configured Codex auth input is unavailable or unsafe\n' >&2

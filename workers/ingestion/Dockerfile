@@ -34,13 +34,11 @@ RUN python -m pip install --no-cache-dir -r requirements-torch-cpu.txt \
        -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
   && python -c "import climbing_ingest_worker.main, docling, img2table, PIL, psycopg, pytesseract"
 
-RUN groupadd --gid 10001 rockingest \
-  && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin rockingest
+RUN groupadd --gid 62005 rockingest \
+  && useradd --uid 62005 --gid 62005 --no-create-home --shell /usr/sbin/nologin rockingest
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    HOME=/tmp/rockingest \
-    XDG_CACHE_HOME=/tmp/rockingest/cache \
-    XDG_CONFIG_HOME=/tmp/rockingest/config
-USER 10001:10001
+    HOME=/tmp/rockingest
+USER 62005:62005
 CMD ["rockingest-worker"]

@@ -2,10 +2,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const caddyfile = await readFile(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
-const compose = await readFile(new URL("../../compose.development.yaml", import.meta.url), "utf8");
-const browserSmoke = await readFile(new URL("./browser-boundary-smoke.sh", import.meta.url), "utf8");
-const releaseWorkflow = await readFile(
+async function readText(url, encoding = "utf8") {
+  return (await readFile(url, encoding)).replace(/\r\n?/gu, "\n");
+}
+
+const caddyfile = await readText(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
+const compose = await readText(new URL("../../compose.development.yaml", import.meta.url), "utf8");
+const browserSmoke = await readText(new URL("./browser-boundary-smoke.sh", import.meta.url), "utf8");
+const releaseWorkflow = await readText(
   new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
   "utf8"
 );
@@ -15,7 +19,7 @@ const dockerfiles = await Promise.all([
   "../../workers/ingestion/Dockerfile",
   "../../workers/web_capture/Dockerfile",
   "../../workers/auto_patch/Dockerfile"
-].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+].map((path) => readText(new URL(path, import.meta.url), "utf8")));
 
 const exactRoutes = [
   "/api/v1/auth/login",
@@ -102,7 +106,7 @@ test("public runtime does not publish Postgres or run its browser-facing service
   assert.doesNotMatch(workerBlock, /climbing_bootstrap|climbing_migrator/u);
   assert.match(consoleBlock, /build:\s+context: \.\s+dockerfile: apps\/web\/Dockerfile/u);
   for (const block of [migrateBlock, apiBlock, consoleBlock, workerBlock]) {
-    assert.match(block, /user: "10001:10001"/u);
+    assert.match(block, /user: "62005:62005"/u);
     assert.match(block, /read_only: true/u);
     assert.match(block, /cap_drop:\s+- ALL/u);
     assert.match(block, /no-new-privileges:true/u);
@@ -145,8 +149,8 @@ test("Codex automation uses image-contained code and a distinct reaped child ide
       assert.match(block, new RegExp(`\\n\\s+- ${capability}(?:\\n|$)`, "u"));
     }
     assert.match(block, /no-new-privileges:true/u);
-    assert.match(block, /CODEX_CHILD_UID: "10002"/u);
-    assert.match(block, /CODEX_CHILD_GID: "10002"/u);
+    assert.match(block, /CODEX_CHILD_UID: "62010"/u);
+    assert.match(block, /CODEX_CHILD_GID: "62010"/u);
     assert.match(block, /tmpfs:\s+- \/tmp:size=/u);
     assert.match(block,
       /CODEX_SUBSCRIPTION_AUTH_FILE: \/etc\/topomare\/rockingest\/secrets\/codex-subscription\/auth\.json/u);

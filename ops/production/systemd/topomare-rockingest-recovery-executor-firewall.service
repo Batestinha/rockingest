@@ -1,0 +1,23 @@
+[Unit]
+Description=Rockingest recovery-executor SSH firewall
+Before=topomare-rockingest-recovery-executor-ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/topomare/recovery-node/rockingest-executor-firewall.nft
+ExecReload=/usr/sbin/nft -f /etc/topomare/recovery-node/rockingest-executor-firewall.nft
+RemainAfterExit=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_NETLINK
+SystemCallArchitectures=native
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

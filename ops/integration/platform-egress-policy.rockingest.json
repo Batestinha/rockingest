@@ -40,6 +40,12 @@
       "class": "github",
       "exclusiveServices": ["auto-patch"],
       "allowedTcpDestinations": ["github.com:22", "github.com:443", "api.github.com:443"]
+    },
+    {
+      "name": "rockingest-recovery-egress-v1",
+      "class": "recovery",
+      "exclusiveServices": ["backup"],
+      "destinationPolicy": "profile-selected-recovery-executor-ssh-only"
     }
   ],
   "requiredLabels": {

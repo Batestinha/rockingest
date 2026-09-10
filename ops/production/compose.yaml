@@ -55,7 +55,7 @@ services:
     image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
     profiles: [migration]
     restart: "no"
-    user: "10001:10001"
+    user: "62005:62005"
     environment:
       ROCKINGEST_MIGRATION_CEILING: "${ROCKINGEST_MIGRATION_CEILING:?set the signed release migration ceiling}"
     entrypoint: [/bin/sh, -euc]
@@ -70,7 +70,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
     pids_limit: 64
     mem_limit: 256m
     cpus: 0.5
@@ -80,7 +80,7 @@ services:
     image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
     profiles: [runtime-access]
     restart: "no"
-    user: "10001:10001"
+    user: "62005:62005"
     environment:
       ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the signed release cutover phase}"
     entrypoint: [/bin/sh, -euc]
@@ -95,7 +95,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
     pids_limit: 64
     mem_limit: 256m
     cpus: 0.5
@@ -104,7 +104,7 @@ services:
     <<: *hardened
     image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
     restart: on-failure
-    user: "10001:10001"
+    user: "62005:62005"
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -136,7 +136,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=62005,gid=62005,mode=0700"
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 15s
@@ -151,10 +151,10 @@ services:
     <<: *hardened
     image: "${ROCKINGEST_WEB_IMAGE:?set digest-pinned Rockingest web image}"
     restart: on-failure
-    user: "10001:10001"
+    user: "62005:62005"
     networks: [app]
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.5
@@ -163,13 +163,13 @@ services:
     <<: *hardened
     image: "${ROCKINGEST_GATEWAY_IMAGE:?set digest-pinned Rockingest gateway image}"
     restart: on-failure
-    user: "10001:10001"
+    user: "62005:62005"
     networks: [app, edge]
     ports:
       - "127.0.0.1:${ROCKINGEST_GATEWAY_LOOPBACK_PORT:?set Rockingest gateway loopback port}:8080"
     depends_on: [api, web]
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.5
@@ -177,8 +177,9 @@ services:
   ingestion-worker:
     <<: *hardened
     image: "${ROCKINGEST_INGESTION_IMAGE:?set digest-pinned Rockingest ingestion image}"
-    restart: on-failure
-    user: "10001:10001"
+    profiles: [heavy]
+    restart: "no"
+    user: "62005:62005"
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -187,8 +188,6 @@ services:
     environment:
       STORAGE_DIR: /var/lib/rockingest/evidence
       HOME: /tmp/rockingest
-      XDG_CACHE_HOME: /tmp/rockingest/cache
-      XDG_CONFIG_HOME: /tmp/rockingest/config
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
       MKL_NUM_THREADS: "1"
@@ -205,7 +204,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=62005,gid=62005,mode=0700"
     pids_limit: 128
     mem_limit: 2560m
     cpus: 2.0
@@ -213,8 +212,9 @@ services:
   web-capture:
     <<: *hardened
     image: "${ROCKINGEST_WEB_CAPTURE_IMAGE:?set digest-pinned Rockingest capture image}"
-    restart: on-failure
-    user: "10001:10001"
+    profiles: [heavy]
+    restart: "no"
+    user: "62005:62005"
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -242,7 +242,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=62005,gid=62005,mode=0700"
     pids_limit: 96
     mem_limit: 768m
     cpus: 0.5
@@ -250,8 +250,8 @@ services:
   auto-patch:
     <<: *hardened
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
-    profiles: [auto-patch]
-    restart: on-failure
+    profiles: [heavy]
+    restart: "no"
     user: "0:0"
     cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
@@ -280,8 +280,8 @@ services:
       ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
       ROCKINGEST_RELEASE_TREE: "${ROCKINGEST_RELEASE_TREE:?set signed release tree}"
       HOME: /tmp/controller
-      CODEX_CHILD_UID: "10002"
-      CODEX_CHILD_GID: "10002"
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
       CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
     secrets:
       - source: runtime_database_url
@@ -311,8 +311,8 @@ services:
   codex-runtime-review:
     <<: *hardened
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
-    profiles: [codex-review]
-    restart: on-failure
+    profiles: [heavy]
+    restart: "no"
     user: "0:0"
     cap_add: [CHOWN, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
@@ -323,8 +323,8 @@ services:
     environment:
       STORAGE_DIR: /var/lib/rockingest/evidence
       HOME: /tmp/controller
-      CODEX_CHILD_UID: "10002"
-      CODEX_CHILD_GID: "10002"
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
       CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
     secrets:
       - source: runtime_database_url
@@ -350,8 +350,8 @@ services:
   codex-candidate-review:
     <<: *hardened
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
-    profiles: [codex-review]
-    restart: on-failure
+    profiles: [heavy]
+    restart: "no"
     user: "0:0"
     cap_add: [CHOWN, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
@@ -362,8 +362,8 @@ services:
     environment:
       STORAGE_DIR: /var/lib/rockingest/evidence
       HOME: /tmp/controller
-      CODEX_CHILD_UID: "10002"
-      CODEX_CHILD_GID: "10002"
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
       CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
     secrets:
       - source: runtime_database_url
@@ -401,14 +401,14 @@ services:
       BACKUP_SCRATCH_ROOT: /var/lib/rockingest/backup-scratch
       RESTIC_REPOSITORY: "${ROCKINGEST_RESTIC_REPOSITORY:?set Rockingest-scoped Restic repository}"
       RESTIC_PASSWORD_FILE: /run/secrets/restic-repository-password
-      XDG_CACHE_HOME: /tmp/restic-cache
+      RESTIC_CACHE_DIR: /tmp/restic-cache
       RESTIC_RETENTION_DAYS: "30"
-      RESTORE_COMPUTE_MODE: remote
-      RESTORE_COMPUTE_HOST: "${ROCKINGEST_RESTORE_COMPUTE_HOST:?set exact restore compute address}"
-      RESTORE_COMPUTE_PORT: "${ROCKINGEST_RESTORE_COMPUTE_PORT:?set exact restore compute SSH port}"
-      RESTORE_COMPUTE_USER: "${ROCKINGEST_RESTORE_COMPUTE_USER:?set exact restore compute account}"
-      RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE: /run/secrets/restore-compute-ssh-private-key
-      RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE: /run/secrets/restore-compute-ssh-known-hosts
+      RECOVERY_EXECUTOR_MODE: "${ROCKINGEST_RECOVERY_EXECUTOR_MODE:?select local or pinned-ssh recovery execution}"
+      RECOVERY_EXECUTOR_HOST: "${ROCKINGEST_RECOVERY_EXECUTOR_HOST:?set exact recovery executor address}"
+      RECOVERY_EXECUTOR_PORT: "${ROCKINGEST_RECOVERY_EXECUTOR_PORT:?set exact recovery executor SSH port}"
+      RECOVERY_EXECUTOR_USER: "${ROCKINGEST_RECOVERY_EXECUTOR_USER:?set exact recovery executor account}"
+      RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE: /run/secrets/recovery-executor-ssh-private-key
+      RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE: /run/secrets/recovery-executor-ssh-known-hosts
       ROCKINGEST_DATABASE_IMAGE: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
       ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
     secrets:
@@ -416,10 +416,10 @@ services:
         target: backup-database-url
       - source: restic_repository_password
         target: restic-repository-password
-      - source: restore_compute_ssh_private_key
-        target: restore-compute-ssh-private-key
-      - source: restore_compute_ssh_known_hosts
-        target: restore-compute-ssh-known-hosts
+      - source: recovery_executor_ssh_private_key
+        target: recovery-executor-ssh-private-key
+      - source: recovery_executor_ssh_known_hosts
+        target: recovery-executor-ssh-known-hosts
     volumes:
       - type: volume
         source: immutable_evidence
@@ -430,15 +430,16 @@ services:
         target: /var/lib/rockingest/backup-scratch
       - type: volume
         source: backup_repository
-        target: /var/lib/rockingest/restic-repository
+        target: /var/lib/topomare/rockingest/restic-repository
     networks:
       database: {}
-      compute-egress:
+      recovery-egress:
         gw_priority: 1
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
       - "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700"
+      - "/work:rw,noexec,nosuid,nodev,size=3072m,mode=0700"
     pids_limit: 96
     mem_limit: 512m
     cpus: 0.5
@@ -468,10 +469,10 @@ secrets:
     file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
   restic_repository_password:
     file: "${ROCKINGEST_RESTIC_PASSWORD_FILE:?set Restic repository password file}"
-  restore_compute_ssh_private_key:
-    file: "${ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE:?set restore compute SSH private key file}"
-  restore_compute_ssh_known_hosts:
-    file: "${ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE:?set pinned restore compute host key file}"
+  recovery_executor_ssh_private_key:
+    file: "${ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE:?set recovery executor SSH private key file}"
+  recovery_executor_ssh_known_hosts:
+    file: "${ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE:?set pinned recovery executor host key file}"
 
 volumes:
   database_data:
@@ -515,6 +516,6 @@ networks:
   automation-egress:
     name: "${ROCKINGEST_AUTOMATION_EGRESS_NETWORK:?set restricted automation egress network}"
     external: true
-  compute-egress:
-    name: "${ROCKINGEST_COMPUTE_EGRESS_NETWORK:?set restricted restore compute egress network}"
+  recovery-egress:
+    name: "${ROCKINGEST_RECOVERY_EGRESS_NETWORK:?set restricted recovery executor egress network}"
     external: true

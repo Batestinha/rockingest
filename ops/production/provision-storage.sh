@@ -3,20 +3,25 @@ set -euo pipefail
 
 readonly data_mount=/srv/topomare-data
 readonly evidence_path=/srv/topomare-data/apps/rockingest/evidence
-readonly restore_path=/srv/topomare-data/apps/rockingest/restore-scratch
-readonly repository_path=/srv/topomare-data/apps/rockingest/restic-repository
-readonly evidence_volume=rockingest-immutable-evidence-v1
-readonly restore_volume=rockingest-backup-scratch-v1
-readonly repository_volume=rockingest-backup-repository-v1
+readonly state_root=/var/lib/topomare/rockingest
+readonly database_path=$state_root/postgres
+readonly automation_git_path=$state_root/automation-git
+readonly automation_work_path=$state_root/automation-work
+readonly restore_path=$state_root/backup-scratch
+readonly repository_path=$state_root/restic-repository
+readonly evidence_volume=topomare-rockingest-evidence-v1
+readonly restore_volume=topomare-rockingest-backup-scratch-v1
+readonly repository_volume=topomare-rockingest-restic-v1
+readonly runtime_environment=/etc/topomare/rockingest/runtime.env
 readonly installed_path=/usr/local/libexec/topomare-rockingest-provision-storage
 self_path=$(readlink -e -- "$0")
 case "$self_path" in
   "$installed_path")
-    compute_egress=/usr/local/libexec/topomare-rockingest-compute-egress
+    compute_egress=/usr/local/libexec/topomare-rockingest-recovery-egress
     ;;
   */ops/production/provision-storage.sh)
     production_directory=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-    compute_egress=$production_directory/provision-compute-egress.sh
+    compute_egress=$production_directory/provision-recovery-egress.sh
     ;;
   *)
     printf 'storage provisioner is outside its reviewed source or installed path\n' >&2
@@ -27,7 +32,7 @@ readonly self_path compute_egress
 
 [[ $(id -u) == 0 ]] || { printf 'run as root\n' >&2; exit 77; }
 [[ -f $compute_egress && ! -L $compute_egress && -x $compute_egress ]] || {
-  printf 'reviewed compute-egress provisioner is unavailable\n' >&2
+  printf 'reviewed recovery-egress provisioner is unavailable\n' >&2
   exit 69
 }
 mountpoint -q -- "$data_mount" || { printf 'encrypted data mount is unavailable\n' >&2; exit 69; }
@@ -37,7 +42,10 @@ available_percent=$(df -P -- "$data_mount" | awk 'NR==2 {gsub(/%/, "", $5); prin
   exit 75
 }
 
-install -d -o 10001 -g 10001 -m 0750 -- "$evidence_path"
+install -d -o 62005 -g 62005 -m 0750 -- "$evidence_path"
+install -d -o 0 -g 0 -m 0750 -- "$state_root"
+install -d -o 999 -g 999 -m 0750 -- "$database_path"
+install -d -o 0 -g 0 -m 0700 -- "$automation_git_path" "$automation_work_path"
 install -d -o 0 -g 0 -m 0700 -- "$restore_path"
 install -d -o 0 -g 0 -m 0700 -- "$repository_path"
 # Repair, rather than merely augment, the three reviewed ACLs so a stale named
@@ -64,8 +72,8 @@ expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
   printf 'Rockingest HDD directory ACL drifted\n' >&2
   exit 65
 }
-[[ $(stat -c %u -- "$evidence_path") == 10001 \
-   && $(stat -c %g -- "$evidence_path") == 10001 \
+[[ $(stat -c %u -- "$evidence_path") == 62005 \
+   && $(stat -c %g -- "$evidence_path") == 62005 \
    && $(stat -c %a -- "$evidence_path") == 750 \
    && $(stat -c %u -- "$restore_path") == 0 \
    && $(stat -c %g -- "$restore_path") == 0 \
@@ -177,19 +185,37 @@ require_restricted_egress_network() {
 ensure_bind_volume "$evidence_volume" "$evidence_path"
 ensure_bind_volume "$restore_volume" "$restore_path"
 ensure_bind_volume "$repository_volume" "$repository_path"
-for volume in rockingest-database-volume-v1 rockingest-automation-work-v1; do
-  ensure_volume "$volume"
-done
+ensure_bind_volume topomare-rockingest-postgres-v1 "$database_path"
+ensure_bind_volume topomare-rockingest-automation-git-v1 "$automation_git_path"
+ensure_bind_volume topomare-rockingest-automation-work-v1 "$automation_work_path"
 for network in rockingest-app-v1 rockingest-database-network-v1; do
   ensure_network "$network" true
 done
 ensure_network rockingest-edge-v1 false
-"$compute_egress" --prepare
+recovery_executor_address=${ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS:-}
+recovery_executor_port=${ROCKINGEST_RECOVERY_EXECUTOR_PORT:-}
+if [[ -z $recovery_executor_address && -f $runtime_environment && ! -L $runtime_environment ]]; then
+  recovery_executor_address=$(sed -n 's/^ROCKINGEST_RECOVERY_EXECUTOR_HOST=//p' "$runtime_environment")
+fi
+if [[ -z $recovery_executor_port && -f $runtime_environment && ! -L $runtime_environment ]]; then
+  recovery_executor_port=$(sed -n 's/^ROCKINGEST_RECOVERY_EXECUTOR_PORT=//p' "$runtime_environment")
+fi
+[[ -n $recovery_executor_address && $recovery_executor_address != *$'\n'* ]] || {
+  printf 'profile-selected recovery executor endpoint is unavailable\n' >&2
+  exit 65
+}
+[[ $recovery_executor_port =~ ^[1-9][0-9]{0,4}$ && $recovery_executor_port -le 65535 ]] || {
+  printf 'profile-selected recovery executor port is unavailable\n' >&2
+  exit 65
+}
+ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS=$recovery_executor_address \
+  ROCKINGEST_RECOVERY_EXECUTOR_PORT=$recovery_executor_port \
+  "$compute_egress" --prepare
 require_restricted_egress_network rockingest-capture-egress-v1 capture
 require_restricted_egress_network rockingest-codex-subscription-egress-v1 codex-subscription
 require_restricted_egress_network rockingest-automation-egress-v1 automation
 require_restricted_egress_network rockingest-github-egress-v1 github
-require_restricted_egress_network rockingest-compute-egress-v1 compute
+require_restricted_egress_network rockingest-recovery-egress-v1 recovery
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {
   printf 'reviewed provider network is absent\n' >&2
   exit 69

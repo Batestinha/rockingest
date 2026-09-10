@@ -4,8 +4,8 @@ set -euo pipefail
 readonly heavy_lease_id=731058197222968115
 readonly minimum_memory_kib=1572864
 readonly maximum_load=6
-readonly maximum_restore_compute_input_bytes=536870912
-readonly maximum_restore_compute_result_bytes=16384
+readonly maximum_recovery_executor_input_bytes=536870912
+readonly maximum_recovery_executor_result_bytes=16384
 
 require_file() {
   [[ -f $1 && ! -L $1 && -s $1 ]] || {
@@ -41,7 +41,7 @@ readonly repository_root="${RESTIC_REPOSITORY:?}"
   printf 'backup scratch root is not the exact reviewed mount\n' >&2
   exit 64
 }
-[[ $repository_root == /var/lib/rockingest/restic-repository \
+[[ $repository_root == /var/lib/topomare/rockingest/restic-repository \
    && -d $repository_root && ! -L $repository_root \
    && $(stat -c %u -- "$repository_root") == 0 \
    && $(stat -c %g -- "$repository_root") == 0 \
@@ -234,32 +234,33 @@ verify_evidence_manifest() {
   (cd "$root" && sha256sum --check --strict "$manifest" >/dev/null)
 }
 
-run_remote_restore_compute() {
+run_recovery_executor() {
   local run_id=$1 epoch_id=$2 restic_snapshot=$3 dump_path=$4 manifest_path=$5
   local dump_sha=$6 manifest_sha=$7 object_count=$8 result_path=$9
   local mode host port user private_key known_hosts image release_commit request_path
-  local request_sha result_raw result_canonical result_sha payload_bytes
-  local -a ssh_arguments
+  local request_sha result_raw result_canonical result_sha payload_bytes local_executor
+  local -a executor_command ssh_arguments
 
-  mode=${RESTORE_COMPUTE_MODE:?}
-  host=${RESTORE_COMPUTE_HOST:?}
-  port=${RESTORE_COMPUTE_PORT:?}
-  user=${RESTORE_COMPUTE_USER:?}
-  private_key=${RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE:?}
-  known_hosts=${RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE:?}
+  mode=${RECOVERY_EXECUTOR_MODE:?}
+  host=${RECOVERY_EXECUTOR_HOST:?}
+  port=${RECOVERY_EXECUTOR_PORT:?}
+  user=${RECOVERY_EXECUTOR_USER:?}
+  private_key=${RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE:?}
+  known_hosts=${RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE:?}
   image=${ROCKINGEST_DATABASE_IMAGE:?}
   release_commit=${ROCKINGEST_RELEASE_COMMIT:?}
-  [[ $mode == remote && $host == 192.168.8.163 && $port == 22 \
-     && $user == strongsidecar \
+  [[ $mode =~ ^(local|pinned-ssh)$ \
+     && $host =~ ^[A-Za-z0-9.-]{1,253}$ && $port =~ ^[0-9]{1,5}$ \
+     && $port -ge 1 && $port -le 65535 \
+     && ( $mode == local || $port -ge 1024 ) \
+     && $user == topomare-recovery-executor \
      && $image =~ ^ghcr\.io/batestinha/rockingest-database@sha256:[a-f0-9]{64}$ \
      && $release_commit =~ ^[a-f0-9]{40}$ ]] || {
-    printf 'restore compute endpoint is not the exact reviewed remote boundary\n' >&2
+    printf 'recovery executor configuration is outside the reviewed interface\n' >&2
     return 65
   }
-  require_file "$private_key"
-  require_file "$known_hosts"
 
-  request_path=$work_dir/restore-compute-request.json
+  request_path=$work_dir/recovery-executor-request.json
   jq -cnS \
     --arg runId "$run_id" \
     --arg backupRecoverySetId "$epoch_id" \
@@ -269,7 +270,7 @@ run_remote_restore_compute() {
     --argjson evidenceObjectCount "$object_count" \
     --arg releaseCommit "$release_commit" \
     '{
-      schemaVersion:"rockingest.restore-compute-request.v1",
+      schemaVersion:"rockingest.recovery-executor-request.v1",
       runId:$runId,
       backupRecoverySetId:$backupRecoverySetId,
       resticSnapshotId:$resticSnapshotId,
@@ -281,60 +282,81 @@ run_remote_restore_compute() {
   request_sha=$(sha256sum -- "$request_path" | awk '{print $1}')
   payload_bytes=$(( $(stat -c %s -- "$dump_path") \
     + $(stat -c %s -- "$manifest_path") + $(stat -c %s -- "$request_path") + 20480 ))
-  [[ $payload_bytes -le $maximum_restore_compute_input_bytes ]] || {
-    printf 'restore compute payload exceeds the fixed remote boundary\n' >&2
+  [[ $payload_bytes -le $maximum_recovery_executor_input_bytes ]] || {
+    printf 'recovery executor payload exceeds the fixed remote boundary\n' >&2
     return 65
   }
 
-  ssh_arguments=(
-    -T -F /dev/null
-    -i "$private_key"
-    -p "$port"
-    -o BatchMode=yes
-    -o IdentitiesOnly=yes
-    -o IdentityAgent=none
-    -o PreferredAuthentications=publickey
-    -o PasswordAuthentication=no
-    -o KbdInteractiveAuthentication=no
-    -o GSSAPIAuthentication=no
-    -o StrictHostKeyChecking=yes
-    -o "UserKnownHostsFile=$known_hosts"
-    -o GlobalKnownHostsFile=/dev/null
-    -o HostKeyAlgorithms=ssh-ed25519
-    -o UpdateHostKeys=no
-    -o CheckHostIP=yes
-    -o ConnectTimeout=10
-    -o ConnectionAttempts=1
-    -o ServerAliveInterval=15
-    -o ServerAliveCountMax=3
-    -o ClearAllForwardings=yes
-    -o ForwardAgent=no
-    -o RequestTTY=no
-    -o PermitLocalCommand=no
-    -o ControlMaster=no
-    -o ControlPath=none
-    -o LogLevel=ERROR
-  )
+  if [[ $mode == local ]]; then
+    local_executor=/usr/local/bin/rockingest-recovery-executor
+    [[ -x $local_executor && $(findmnt -no FSTYPE /work) == tmpfs ]] || {
+      printf 'local recovery executor or its tmpfs work root is unavailable\n' >&2
+      return 69
+    }
+    executor_command=("$local_executor")
+  else
+    require_file "$private_key"
+    require_file "$known_hosts"
+    known_host_endpoint=$host
+    [[ $port == 22 ]] || known_host_endpoint="[$host]:$port"
+    [[ $(wc -l <"$known_hosts") == 1 ]]
+    IFS=' ' read -r recorded_endpoint recorded_type recorded_key recorded_extra <"$known_hosts"
+    [[ $recorded_endpoint == "$known_host_endpoint" && $recorded_type == ssh-ed25519 \
+       && $recorded_key =~ ^[A-Za-z0-9+/]+={0,2}$ && -z $recorded_extra ]] || {
+      printf 'pinned recovery executor host key does not bind the selected endpoint\n' >&2
+      return 65
+    }
+    ssh_arguments=(
+      -T -F /dev/null
+      -i "$private_key"
+      -p "$port"
+      -o BatchMode=yes
+      -o IdentitiesOnly=yes
+      -o IdentityAgent=none
+      -o PreferredAuthentications=publickey
+      -o PasswordAuthentication=no
+      -o KbdInteractiveAuthentication=no
+      -o GSSAPIAuthentication=no
+      -o StrictHostKeyChecking=yes
+      -o "UserKnownHostsFile=$known_hosts"
+      -o GlobalKnownHostsFile=/dev/null
+      -o HostKeyAlgorithms=ssh-ed25519
+      -o UpdateHostKeys=no
+      -o CheckHostIP=yes
+      -o ConnectTimeout=10
+      -o ConnectionAttempts=1
+      -o ServerAliveInterval=15
+      -o ServerAliveCountMax=3
+      -o ClearAllForwardings=yes
+      -o ForwardAgent=no
+      -o RequestTTY=no
+      -o PermitLocalCommand=no
+      -o ControlMaster=no
+      -o ControlPath=none
+      -o LogLevel=ERROR
+    )
+    executor_command=(/usr/bin/ssh "${ssh_arguments[@]}" "$user@$host" "restore-rehearsal $image")
+  fi
   tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     --mode=u+rw,go-rwx -cf - \
     -C "$(dirname -- "$dump_path")" "$(basename -- "$dump_path")" \
     -C "$(dirname -- "$manifest_path")" "$(basename -- "$manifest_path")" \
     -C "$(dirname -- "$request_path")" \
-      --transform='s/^restore-compute-request\.json$/request.json/' \
+      --transform='s/^recovery-executor-request\.json$/request.json/' \
       "$(basename -- "$request_path")" \
-    | /usr/bin/ssh "${ssh_arguments[@]}" "$user@$host" "restore-rehearsal $image" \
-    | dd of="$result_path" bs=1 count=$((maximum_restore_compute_result_bytes + 1)) \
+    | "${executor_command[@]}" \
+    | dd of="$result_path" bs=1 count=$((maximum_recovery_executor_result_bytes + 1)) \
         iflag=fullblock status=none
   [[ $(stat -c %s -- "$result_path") -gt 0 \
-     && $(stat -c %s -- "$result_path") -le $maximum_restore_compute_result_bytes ]] || {
-    printf 'restore compute result exceeds the fixed response boundary\n' >&2
+     && $(stat -c %s -- "$result_path") -le $maximum_recovery_executor_result_bytes ]] || {
+    printf 'recovery executor result exceeds the fixed response boundary\n' >&2
     return 65
   }
 
   result_raw=$(<"$result_path")
   result_canonical=$(jq -cS . "$result_path")
   [[ -n $result_raw && $result_raw == "$result_canonical" ]] || {
-    printf 'restore compute result is not exact canonical JSON\n' >&2
+    printf 'recovery executor result is not exact canonical JSON\n' >&2
     return 65
   }
   jq -e \
@@ -347,7 +369,7 @@ run_remote_restore_compute() {
         "backupRecoverySetId", "checks", "releaseCommit", "requestSha256",
         "resticSnapshotId", "runId", "schemaVersion"
       ]
-      and .schemaVersion == "rockingest.restore-compute-result.v1"
+      and .schemaVersion == "rockingest.recovery-executor-result.v1"
       and .requestSha256 == $requestSha256
       and .runId == $runId
       and .backupRecoverySetId == $backupRecoverySetId
@@ -359,7 +381,7 @@ run_remote_restore_compute() {
       ])
       and (.checks | all(.[]; . == true))
     ' "$result_path" >/dev/null || {
-    printf 'restore compute result is not bound to the exact request and release\n' >&2
+    printf 'recovery executor result is not bound to the exact request and release\n' >&2
     return 65
   }
   result_sha=$(sha256sum -- "$result_path" | awk '{print $1}')
@@ -483,14 +505,14 @@ run_restore_rehearsal() {
   fi
   verify_evidence_manifest "$restored_evidence" "$manifest_path" "$actual_object_count"
 
-  compute_result_path=$work_dir/restore-compute-result.json
-  compute_result=$(run_remote_restore_compute \
+  compute_result_path=$work_dir/recovery-executor-result.json
+  compute_result=$(run_recovery_executor \
     "$run_id" "$epoch_id" "$restic_snapshot" "$dump_path" "$manifest_path" \
     "$actual_dump_sha" "$actual_manifest_sha" "$actual_object_count" "$compute_result_path")
   IFS=$'\t' read -r compute_request_sha compute_result_sha <<<"$compute_result"
   [[ $compute_request_sha =~ ^[a-f0-9]{64}$ \
      && $compute_result_sha =~ ^[a-f0-9]{64}$ ]] || {
-    printf 'restore compute receipts are invalid\n' >&2
+    printf 'recovery executor receipts are invalid\n' >&2
     exit 65
   }
 
@@ -505,7 +527,7 @@ run_restore_rehearsal() {
       resticSnapshotId:$snapshot,
       completedAt:$completedAt,
       compute:{
-        executor:"strongsidecar",
+        executor:(env.RECOVERY_EXECUTOR_MODE // "unknown"),
         releaseCommit:$releaseCommit,
         requestSha256:$requestSha256,
         resultSha256:$resultSha256

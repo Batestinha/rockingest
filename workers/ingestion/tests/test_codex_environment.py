@@ -121,8 +121,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "controller must run as root"):
             codex_child_process_config(
                 {"CODEX_CHILD_UID": "12002", "CODEX_CHILD_GID": "12003"},
-                parent_uid=1000,
-                parent_gid=1000,
+                parent_uid=4242,
+                parent_gid=4242,
             )
 
     def test_review_argv_uses_strict_read_only_profile_with_auth_and_network_denied(self) -> None:
@@ -391,9 +391,9 @@ class CodexChildEnvironmentTest(unittest.TestCase):
         with TemporaryDirectory() as temp_dir:
             proc_root = Path(temp_dir)
             for process_id, process_uid, state in (
-                (31, 10002, "S"),
-                (32, 10002, "R"),
-                (33, 10002, "Z"),
+                (31, 62010, "S"),
+                (32, 62010, "R"),
+                (33, 62010, "Z"),
                 (34, 10003, "S"),
             ):
                 process_dir = proc_root / str(process_id)
@@ -410,9 +410,9 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 if sent_signal == signal.SIGKILL:
                     (proc_root / str(process_id) / "status").unlink()
 
-            self.assertEqual(child_uid_process_ids(10002, proc_root=proc_root), [31, 32])
+            self.assertEqual(child_uid_process_ids(62010, proc_root=proc_root), [31, 32])
             with patch("climbing_ingest_worker.codex_environment.os.kill", side_effect=fake_kill):
-                self.assertTrue(reap_child_uid_processes(10002, proc_root=proc_root))
+                self.assertTrue(reap_child_uid_processes(62010, proc_root=proc_root))
 
             self.assertEqual(
                 signals,
@@ -425,7 +425,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             )
 
     def test_unprovable_uid_cleanup_terminates_the_controller_closed(self) -> None:
-        child = CodexChildProcessConfig(10002, 10002, {})
+        child = CodexChildProcessConfig(62010, 62010, {})
         with patch(
             "climbing_ingest_worker.codex_environment.reap_child_uid_processes",
             return_value=False,

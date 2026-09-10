@@ -1,0 +1,38 @@
+[Unit]
+Description=Rockingest forced-command recovery-executor SSH transport
+After=network-online.target docker.service topomare-rockingest-recovery-executor-firewall.service
+Wants=network-online.target
+Requires=docker.service topomare-rockingest-recovery-executor-firewall.service
+ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-recovery-executor-ssh
+ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-recovery-executor-launcher
+ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-provision-recovery-executor
+
+[Service]
+Type=simple
+UMask=0077
+RuntimeDirectory=topomare-rockingest-recovery-executor-sshd
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/local/libexec/topomare-rockingest-provision-recovery-executor check --recovery-profile /etc/topomare/recovery-node/profile.json --executor-contract /etc/topomare/recovery-node/rockingest-recovery-executor.json
+ExecStartPre=/usr/sbin/sshd -t -f /etc/topomare/recovery-node/rockingest-executor-sshd_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/topomare/recovery-node/rockingest-executor-sshd_config
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run/topomare/recovery-executor
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

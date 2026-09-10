@@ -55,8 +55,7 @@ RUN set -eux; \
 # caddy:2-alpine
 FROM caddy@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a423a
 
-ENV XDG_CONFIG_HOME=/tmp/caddy-config \
-    XDG_DATA_HOME=/tmp/caddy-data
+ENV HOME=/tmp/caddy-home
 
 COPY apps/web/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/apps/web/dist /srv
@@ -66,5 +65,5 @@ RUN set -eux; \
   test "$(/usr/bin/caddy version)" = "v2.11.4"; \
   test -z "$(getcap /usr/bin/caddy)"
 
-USER 10001:10001
+USER 62005:62005
 EXPOSE 8080

@@ -105,10 +105,10 @@ RUN git init -b main \
      git commit -m 'Rockingest immutable automation source snapshot' \
   && git remote add origin https://github.com/Batestinha/rockingest.git
 
-RUN groupadd --gid 10002 codex-child \
-  && useradd --uid 10002 --gid 10002 --home-dir /home/codex --create-home \
+RUN groupadd --gid 62010 codex-child \
+  && useradd --uid 62010 --gid 62010 --home-dir /var/lib/rockingest/codex-child --create-home \
     --shell /usr/sbin/nologin codex-child \
-  && install -d -o 10002 -g 10002 -m 0700 /home/codex/.codex \
+  && install -d -o 62010 -g 62010 -m 0700 /var/lib/rockingest/codex-child/.codex \
   && ln -s python3 /usr/bin/python
 
 CMD ["npm", "run", "auto-patch:worker"]

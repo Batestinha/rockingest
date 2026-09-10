@@ -9,7 +9,7 @@ test_storage="$temp_root/storage"
 host_uid="$(id -u)"
 host_gid="$(id -g)"
 mkdir "$test_storage"
-setfacl -m 'u:0:rx,u:10001:rwx,m:rwx,d:u:0:rx,d:u:10001:rwx,d:m:rwx' "$test_storage"
+setfacl -m 'u:0:rx,u:62005:rwx,m:rwx,d:u:0:rx,d:u:62005:rwx,d:m:rwx' "$test_storage"
 
 cleanup() {
   docker run --rm --user 0:0 --network none -v "$test_storage:/storage:z" "$api_image" \
@@ -19,15 +19,15 @@ cleanup() {
 trap cleanup EXIT
 
 docker run --rm --user 0:0 --network none -v "$test_storage:/storage:z" "$api_image" \
-  sh -eu -c 'chown 10001:10001 /storage; chmod 0770 /storage'
+  sh -eu -c 'chown 62005:62005 /storage; chmod 0770 /storage'
 
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:size=16m,mode=1777 -v "$test_storage:/storage:z" "$api_image" \
-  sh -eu -c 'test "$(id -u):$(id -g)" = 10001:10001; mkdir -p /storage/probe/source; printf uploaded > /storage/probe/source/document.bin'
+  sh -eu -c 'test "$(id -u):$(id -g)" = 62005:62005; mkdir -p /storage/probe/source; printf uploaded > /storage/probe/source/document.bin'
 
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:size=32m,mode=1777 -v "$test_storage:/storage:z" "$worker_image" \
-  sh -eu -c 'test "$(id -u):$(id -g)" = 10001:10001; test -r /storage/probe/source/document.bin; mkdir -p /storage/probe/pages/document; printf rendered > /storage/probe/pages/document/page-1.png'
+  sh -eu -c 'test "$(id -u):$(id -g)" = 62005:62005; test -r /storage/probe/source/document.bin; mkdir -p /storage/probe/pages/document; printf rendered > /storage/probe/pages/document/page-1.png'
 
 docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \

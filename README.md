@@ -108,14 +108,16 @@ whose ledger already contains later migrations. Rollback never reverses an
 applied migration.
 
 GitHub delivery uses only the dedicated sshd on `127.0.0.1:2222` through the
-TLS-verified Tailscale Funnel TCP endpoint on port 10000. Both SSH layers force
-the reviewed restricted deploy command. Host-held client and pinned host keys
-are consumed on stdin and never placed in argv or environment variables.
+Cloudflare Tunnel route at `deploy.topomare.de`. Cloudflare Access Service Auth,
+the pinned host key, and the SSH forced command are all required. The workflow
+pins and verifies cloudflared 2026.8.3 and records a real GitHub-to-target probe.
 
-`strongsidecar` remains the approved bounded compute and explicitly
-provisioned durable-storage node. Remote work uses pinned-host-key SSH forced
-commands, signed digest images, fixed allowlists and resource limits, tmpfs for
-ephemeral input/credentials/scratch, and no state-host fallback.
+Recovery execution is selected by the signed host profile: local execution or
+pinned-host-key SSH under the dedicated `topomare-recovery-executor` identity.
+The append-only backup endpoint retains the separate `topomare-recovery`
+identity and never receives Docker access. Both executor modes use signed
+digest images, fixed allowlists and resource limits, tmpfs for
+ephemeral input, credentials, and scratch, with no state-host fallback.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and
@@ -157,5 +159,6 @@ python3 -m py_compile workers/ingestion/src/climbing_ingest_worker/*.py
 ```
 
 Database, Docker, restore, browser-runtime, and image-boundary tests run only in
-isolated CI infrastructure. Never alter or clean any
-`/home/sidecar/climbing-guide-ingest*` path.
+isolated CI infrastructure. Cleanup is confined to explicitly allowlisted
+Rockingest release, cache, container, and image artifacts; retained data is
+never deleted.

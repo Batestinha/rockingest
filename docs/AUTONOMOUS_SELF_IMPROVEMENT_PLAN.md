@@ -54,7 +54,7 @@ evidence read-only. The fine-grained bot PAT is mounted only into auto-patch.
 
 Codex CLI is pinned to `0.153.4`. The root controller validates the canonical
 root-owned ChatGPT cache, stages a private copy into an empty tmpfs home, and
-launches the Codex child as UID/GID 10002. The child receives neither an OpenAI
+launches the Codex child as UID/GID 62010. The child receives neither an OpenAI
 API key nor the canonical host cache. A refreshed cache is synchronized back
 only after schema, ChatGPT mode, and same-account identity validation.
 

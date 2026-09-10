@@ -5,11 +5,11 @@ umask 077
 readonly maximum_input_bytes=536870912
 readonly restore_postgres_uid=999
 readonly restore_postgres_gid=999
-readonly work_root="${ROCKINGEST_RESTORE_COMPUTE_WORK_ROOT:-/work}"
+readonly work_root="${ROCKINGEST_RECOVERY_EXECUTOR_WORK_ROOT:-/work}"
 
-[[ $(id -u) == 0 ]] || { printf 'restore compute requires container root\n' >&2; exit 77; }
+[[ $(id -u) == 0 ]] || { printf 'recovery executor requires container root\n' >&2; exit 77; }
 [[ $work_root == /work && -d $work_root && ! -L $work_root ]] || {
-  printf 'restore compute work root is not the exact tmpfs mount\n' >&2
+  printf 'recovery executor work root is not the exact tmpfs mount\n' >&2
   exit 64
 }
 [[ $(id -u postgres) == "$restore_postgres_uid" \
@@ -53,7 +53,7 @@ trap cleanup EXIT
 dd of="$input_tar" bs=1M count=513 iflag=fullblock status=none
 input_size=$(stat -c %s -- "$input_tar")
 [[ $input_size -gt 0 && $input_size -le $maximum_input_bytes ]] || {
-  printf 'restore compute input exceeds the fixed limit\n' >&2
+  printf 'recovery executor input exceeds the fixed limit\n' >&2
   exit 65
 }
 
@@ -61,20 +61,20 @@ mapfile -t input_entries < <(tar -tf "$input_tar" | LC_ALL=C sort)
 expected_entries=(database.dump evidence-manifest.sha256 request.json)
 mapfile -t expected_entries < <(printf '%s\n' "${expected_entries[@]}" | LC_ALL=C sort)
 [[ ${input_entries[*]} == "${expected_entries[*]}" ]] || {
-  printf 'restore compute input shape is invalid\n' >&2
+  printf 'recovery executor input shape is invalid\n' >&2
   exit 65
 }
 mapfile -t input_types < <(tar -tvf "$input_tar" | cut -c1)
 [[ ${#input_types[@]} == 3 ]] || exit 65
 for input_type in "${input_types[@]}"; do
   [[ $input_type == - ]] || {
-    printf 'restore compute input contains a non-regular member\n' >&2
+    printf 'recovery executor input contains a non-regular member\n' >&2
     exit 65
   }
 done
 expanded_bytes=$(tar -tvf "$input_tar" | awk '$1 ~ /^-/ {sum += $3} END {print sum+0}')
 [[ $expanded_bytes -gt 0 && $expanded_bytes -le $maximum_input_bytes ]] || {
-  printf 'restore compute input expands beyond its fixed limit\n' >&2
+  printf 'recovery executor input expands beyond its fixed limit\n' >&2
   exit 65
 }
 install -d -o 0 -g 0 -m 0700 -- "$input_dir"
@@ -86,11 +86,11 @@ done
 request_file=$input_dir/request.json
 request_raw=$(<"$request_file")
 if ! request_canonical=$(jq -cS . "$request_file" 2>/dev/null); then
-  printf 'restore compute request is not valid JSON\n' >&2
+  printf 'recovery executor request is not valid JSON\n' >&2
   exit 65
 fi
 [[ -n $request_raw && $request_raw == "$request_canonical" ]] || {
-  printf 'restore compute request is not exact canonical JSON\n' >&2
+  printf 'recovery executor request is not exact canonical JSON\n' >&2
   exit 65
 }
 jq -e '
@@ -99,7 +99,7 @@ jq -e '
     "evidenceObjectCount", "releaseCommit", "resticSnapshotId", "runId",
     "schemaVersion"
   ]
-  and .schemaVersion == "rockingest.restore-compute-request.v1"
+  and .schemaVersion == "rockingest.recovery-executor-request.v1"
   and (.runId | test("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"))
   and (.backupRecoverySetId | test("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"))
   and (.resticSnapshotId | test("^[a-f0-9]{64}$"))
@@ -108,7 +108,7 @@ jq -e '
   and (.evidenceObjectCount | type == "number" and . >= 0 and . <= 536870912 and floor == .)
   and (.releaseCommit | test("^[a-f0-9]{40}$"))
 ' "$request_file" >/dev/null || {
-  printf 'restore compute request schema is invalid\n' >&2
+  printf 'recovery executor request schema is invalid\n' >&2
   exit 65
 }
 
@@ -125,7 +125,7 @@ manifest_path=$input_dir/evidence-manifest.sha256
 [[ $(sha256sum -- "$dump_path" | awk '{print $1}') == "$expected_dump_sha" \
    && $(sha256sum -- "$manifest_path" | awk '{print $1}') == "$expected_manifest_sha" \
    && $(wc -l <"$manifest_path") == "$expected_object_count" ]] || {
-  printf 'restore compute payload differs from its immutable request\n' >&2
+  printf 'recovery executor payload differs from its immutable request\n' >&2
   exit 65
 }
 if (( expected_object_count == 0 )); then
@@ -137,7 +137,7 @@ else
     previous != "" && $0 <= previous { exit 1 }
     { previous = $0 }
   ' "$manifest_path" || {
-    printf 'restore compute evidence manifest is unsafe or non-canonical\n' >&2
+    printf 'recovery executor evidence manifest is unsafe or non-canonical\n' >&2
     exit 65
   }
 fi
@@ -151,7 +151,7 @@ printf -v expected_work_acl \
    && $(stat -c %u -- "$work_root") == 0 \
    && $(stat -c %g -- "$work_root") == 0 \
    && $(stat -c %a -- "$work_root") == 710 ]] || {
-  printf 'restore compute tmpfs ACL is not exact\n' >&2
+  printf 'recovery executor tmpfs ACL is not exact\n' >&2
   exit 65
 }
 install -d -o postgres -g postgres -m 0700 -- "$pgdata" "$socket_dir"
@@ -252,7 +252,7 @@ jq -cnS \
   --arg resticSnapshotId "$restic_snapshot" \
   --arg releaseCommit "$release_commit" \
   '{
-    schemaVersion:"rockingest.restore-compute-result.v1",
+    schemaVersion:"rockingest.recovery-executor-result.v1",
     requestSha256:$requestSha256,
     runId:$runId,
     backupRecoverySetId:$backupRecoverySetId,

@@ -52,8 +52,8 @@ are provisioned, or the two-phase cutover has been accepted.
 - Exactly three controllers are enabled: runtime review on `gpt-5.6-luna`,
   candidate review on `gpt-5.6-luna`, and parser-patch synthesis on
   `gpt-5.6-sol`.
-- The reviewed root-only auth consumer validates
-  `/home/sidecar/.codex/auth.json`, rejects API-key/non-ChatGPT auth, preserves
+- The reviewed root-only auth consumer receives a systemd credential, rejects
+  API-key/non-ChatGPT auth, preserves
   account identity, and installs one root-owned `0700/0400` cache atomically.
 - Each controller validates and stages a private tmpfs copy, runs a distinct
   unprivileged child, bounds input/output/time/resources, reaps children, and
@@ -95,15 +95,17 @@ are provisioned, or the two-phase cutover has been accepted.
   long-lived roles: migrator, runtime, API, and backup. Positive and negative
   ACL reconciliation prevents current services from regaining historical
   provider-control authority.
-- Evidence, restore scratch, and the encrypted Restic repository use fixed
-  dedicated HDD paths with exact ownership/modes/ACLs and capacity checks.
-  Database/image state remains on the Docker root.
-- `strongsidecar` remote restore uses a dedicated pinned-host-key identity and
-  forced operation allowlist. The signed digest image and registry input are
+- Evidence uses the dedicated bulk-storage path; restore scratch, database,
+  automation, and the encrypted Restic repository use `/var/lib/topomare` state
+  paths with exact ownership/modes/ACLs and capacity checks.
+- Remote recovery uses the distinct `topomare-recovery-executor` UID/GID
+  62013, a dedicated client-IP-bound sshd, a restricted account shell, and a
+  forced operation allowlist. The append-only `topomare-recovery` UID/GID
+  62007 has no Docker access. The signed digest image and registry input are
   bounded, credentials live only in `/run`, work runs in tmpfs without
   network, and remote configuration has no local fallback.
 - GitHub delivers Inventory V3 only through the dedicated loopback sshd and
-  TLS-verified Tailscale Funnel port 10000. The exact archive, signer, source,
+  Cloudflare Tunnel with Access Service Auth. The exact archive, signer, source,
   image digests, provider commits, phase, and ceiling are verified before use.
 - Container-only backup captures a database/evidence recovery epoch. Daily
   backup, 30-day retention, monthly isolated restore rehearsal, recovery

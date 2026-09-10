@@ -6,18 +6,18 @@
   "requiredPaths": [
     {
       "path": "/srv/topomare-data/apps/rockingest/evidence",
-      "uid": 10001,
-      "gid": 10001,
+      "uid": 62005,
+      "gid": 62005,
       "mode": "0750"
     },
     {
-      "path": "/srv/topomare-data/apps/rockingest/restore-scratch",
+      "path": "/var/lib/topomare/rockingest/backup-scratch",
       "uid": 0,
       "gid": 0,
       "mode": "0700"
     },
     {
-      "path": "/srv/topomare-data/apps/rockingest/restic-repository",
+      "path": "/var/lib/topomare/rockingest/restic-repository",
       "uid": 0,
       "gid": 0,
       "mode": "0700"
@@ -25,7 +25,6 @@
   ],
   "forbiddenPathPrefixes": [
     "/srv/topomare-data/apps/rockdb",
-    "/srv/topomare-data/apps/platform",
-    "/home/sidecar/climbing-guide-ingest"
+    "/srv/topomare-data/apps/platform"
   ]
 }

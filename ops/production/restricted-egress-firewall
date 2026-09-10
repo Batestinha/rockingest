@@ -87,7 +87,8 @@ load_dns_sets() {
 render_policy() {
   [[ -n $codex_ipv4_elements && -n $api_openai_ipv4_elements ]] || load_dns_sets
   cat <<EOF
-destroy table ${firewall_family} ${firewall_table}
+add table ${firewall_family} ${firewall_table}
+delete table ${firewall_family} ${firewall_table}
 
 table ${firewall_family} ${firewall_table} {
   set non_public_ipv4 {

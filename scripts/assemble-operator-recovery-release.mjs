@@ -181,9 +181,9 @@ async function main() {
     `${manifest.artifacts.map((artifact) => `${artifact.runtimeKey}=${artifact.reference}`).join("\n")}\n`);
   for (const [relativePath, mode] of [
     ["ops/production/compose.yaml", 0o644],
-    ["ops/production/provision-compute-egress.sh", 0o555],
-    ["ops/production/strongsidecar-compute-launcher", 0o555],
-    ["ops/production/strongsidecar-compute-ssh", 0o555],
+    ["ops/production/provision-recovery-egress.sh", 0o555],
+    ["ops/production/recovery-executor-launcher", 0o555],
+    ["ops/production/recovery-executor-ssh", 0o555],
     ["workers/ingestion/src/climbing_ingest_worker/parser_version.py", 0o644]
   ]) await copyTracked(relativePath, outputPath, mode);
 
@@ -217,9 +217,9 @@ async function main() {
     "operator-recovery-receipt.json",
     "runtime-images.env",
     "ops/production/compose.yaml",
-    "ops/production/provision-compute-egress.sh",
-    "ops/production/strongsidecar-compute-launcher",
-    "ops/production/strongsidecar-compute-ssh",
+    "ops/production/provision-recovery-egress.sh",
+    "ops/production/recovery-executor-launcher",
+    "ops/production/recovery-executor-ssh",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
   ];
   const sums = [];

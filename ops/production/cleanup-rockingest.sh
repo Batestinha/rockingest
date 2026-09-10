@@ -14,9 +14,8 @@ readonly hold_root=$config_root/incident-holds
 readonly previous_retirement=$state_root/previous-retired-at
 
 [[ $(id -u) == 0 ]] || { printf 'cleanup requires root\n' >&2; exit 77; }
-for protected in /home/sidecar/climbing-guide-ingest /home/sidecar/climbing-guide-ingest-runtime; do
-  [[ $release_root != "$protected"* && $incoming_root != "$protected"* ]] || exit 65
-done
+[[ $release_root == /opt/topomare/rockingest/releases \
+   && $incoming_root == /opt/topomare/rockingest/incoming ]] || exit 65
 
 remove_path() {
   local target=$1
@@ -118,7 +117,7 @@ for target in "${release_candidates[@]}"; do
   fi
   remove_path "$target"
   [[ -e $environment ]] && remove_path "$environment"
-  automation_git_volume=rockingest-automation-git-$commit
+  automation_git_volume=topomare-rockingest-automation-git-v1
   if /usr/bin/docker volume inspect "$automation_git_volume" >/dev/null 2>&1; then
     [[ $(/usr/bin/docker volume inspect "$automation_git_volume" --format '{{index .Labels "topomare.owner"}}') == rockingest \
        && $(/usr/bin/docker volume inspect "$automation_git_volume" --format '{{index .Labels "topomare.release"}}') == "$commit" ]] || {

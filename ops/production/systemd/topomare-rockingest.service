@@ -1,15 +1,22 @@
 [Unit]
 Description=Topomare Rockingest application stack
-After=docker.service network-online.target srv-topomare\x2ddata.mount
-Requires=docker.service srv-topomare\x2ddata.mount
+After=docker.service network-online.target topomare-storage-guard.service
+Requires=docker.service topomare-storage-guard.service
 Wants=network-online.target
 ConditionPathIsMountPoint=/srv/topomare-data
+ConditionPathExists=/etc/topomare/enabled-release-set.json
+RequiresMountsFor=/var/lib/topomare /srv/topomare-data
+BindsTo=srv-topomare\x2ddata.mount
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/topomare/rockingest/current
-ExecStart=/usr/bin/docker compose --env-file /etc/topomare/rockingest/production.env --file ops/production/compose.yaml --profile codex-review --profile auto-patch up -d --no-build --pull never
-ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockingest/production.env --file ops/production/compose.yaml --profile codex-review --profile auto-patch stop
+Environment=TOPOMARE_HOST_PROFILE=/etc/topomare/host-profile.json
+ExecStartPre=/usr/bin/node /opt/topomare/platform/current/ops/host-portability/cli.mjs verify-service --service rockingest
+ExecStartPre=/usr/bin/node /opt/topomare/platform/current/ops/host-portability/cli.mjs verify-volumes --service rockingest
+ExecStart=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --profile core up -d --no-build --pull never --wait --wait-timeout 900
+ExecReload=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --profile core up -d --no-build --pull never --wait --wait-timeout 900
+ExecStop=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --profile core stop --timeout 90
 RemainAfterExit=yes
 TimeoutStartSec=15min
 TimeoutStopSec=5min

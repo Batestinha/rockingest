@@ -147,7 +147,7 @@ mkdir -p -- \
   "${fixture_directory}" \
   "${runtime_secrets_directory}"
 chmod 0750 "${source_storage}"
-setfacl -m "u:${operator_uid}:rwx,u:0:rx,u:10001:rwx,m:rwx,d:u:${operator_uid}:rwx,d:u:0:rx,d:u:10001:rwx,d:m:rwx" \
+setfacl -m "u:${operator_uid}:rwx,u:0:rx,u:62005:rwx,m:rwx,d:u:${operator_uid}:rwx,d:u:0:rx,d:u:62005:rwx,d:m:rwx" \
   "${source_storage}"
 
 # The API image is deliberately fail-closed in production mode. Give every
@@ -166,10 +166,10 @@ const files = new Map([
 for (const [path, value] of files) {
   writeFileSync(path, value, { flag: "wx", mode: 0o400 });
   chmodSync(path, 0o400);
-  chownSync(path, 10001, 10001);
+  chownSync(path, 62005, 62005);
 }
 chmodSync("/secrets", 0o500);
-chownSync("/secrets", 10001, 10001);
+chownSync("/secrets", 62005, 62005);
 NODE
 api_boundary_args=(
   --env INTERNAL_MUTATION_TOKEN_FILE=/run/rehearsal-secrets/internal-mutation-token
@@ -294,7 +294,7 @@ docker run --rm \
 source_api_id=$(docker run --detach --name "${source_api}" \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
-  --user 10001:10001 \
+  --user 62005:62005 \
   --read-only \
   --cap-drop ALL \
   --security-opt no-new-privileges:true \
@@ -320,11 +320,11 @@ if [[ ${running_rehearsal_containers} != "${source_database}" ]]; then
   exit 1
 fi
 [[ ! -L ${source_upload_staging} && -d ${source_upload_staging} \
-   && $(stat -c '%u:%g:%a' -- "${source_upload_staging}") == 10001:10001:700 ]] || {
+   && $(stat -c '%u:%g:%a' -- "${source_upload_staging}") == 62005:62005:700 ]] || {
   printf 'quiesced upload staging does not have the private API ownership shape\n' >&2
   exit 1
 }
-staging_entry=$(docker run --rm --network none --user 10001:10001 \
+staging_entry=$(docker run --rm --network none --user 62005:62005 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
   --volume "${source_storage}:/app/storage:ro,z" \
   "${api_image_id}" find /app/storage/.upload-staging \
@@ -418,9 +418,9 @@ docker run --rm --network none --user 0:0 \
   exit 1
 }
 restored_acl=$(getfacl -cpn "${restore_storage}")
-grep -Fx 'user:10001:rwx' <<<"${restored_acl}" >/dev/null
+grep -Fx 'user:62005:rwx' <<<"${restored_acl}" >/dev/null
 grep -Fx 'user:0:r-x' <<<"${restored_acl}" >/dev/null
-grep -Fx 'default:user:10001:rwx' <<<"${restored_acl}" >/dev/null
+grep -Fx 'default:user:62005:rwx' <<<"${restored_acl}" >/dev/null
 grep -Fx 'default:user:0:r-x' <<<"${restored_acl}" >/dev/null
 
 start_database "${restore_database}" \
@@ -466,7 +466,7 @@ docker exec -i -e "PGPASSWORD=${migrator_password}" "${restore_database}" \
 docker run --rm \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
-  --user 10001:10001 \
+  --user 62005:62005 \
   --read-only \
   --cap-drop ALL \
   --security-opt no-new-privileges:true \
@@ -488,7 +488,7 @@ docker run --rm --network none --user 0:0 \
   "${api_image_id}" node -e \
   'const fs = await import("node:fs/promises"); const value = await fs.readFile("/app/storage/originals/rehearsal-source.bin", "utf8"); if (value !== "topomare climbing ingest backup rehearsal source v1\n") process.exit(1)'
 
-docker run --rm --network none --user 10001:10001 \
+docker run --rm --network none --user 62005:62005 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
   --volume "${restore_storage}:/app/storage:z" \
@@ -498,7 +498,7 @@ docker run --rm --network none --user 10001:10001 \
 restore_api_id=$(docker run --detach --name "${restore_api}" \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
-  --user 10001:10001 \
+  --user 62005:62005 \
   --read-only \
   --cap-drop ALL \
   --security-opt no-new-privileges:true \

@@ -135,8 +135,8 @@ by hostname:
 | candidate review | `gpt-5.6-luna` | read-only candidate evidence |
 | parser patch | `gpt-5.6-sol` | exact parser/test allowlist plus bounded GitHub output |
 
-The root-only, argument-free `codex-auth-import` launcher validates the fixed
-`/home/sidecar/.codex/auth.json` source, its ownership/mode, ChatGPT auth mode,
+The root-only, argument-free `codex-auth-import` launcher receives its source
+through systemd `LoadCredential`, then validates ownership/mode and ChatGPT mode,
 and stable account identity. It atomically installs one root-owned directory
 (`0700`) and file (`0400`). Each job validates the canonical file again, stages
 one private copy into an empty tmpfs home, launches under a distinct
@@ -211,11 +211,14 @@ Evidence and Restic storage use dedicated provisioned paths, checked ownership
 and modes, encryption at rest, capacity alerts, and explicit retention/recovery
 policy.
 
-`strongsidecar` can run only operation-allowlisted jobs through a dedicated
-pinned-host-key SSH identity and forced command. Images must be signed and
-digest-pinned, resources and I/O bounded, and ephemeral input, credentials, and
-scratch held in tmpfs. Remote-configured work fails closed instead of falling
-back to the state host.
+The profile-selected recovery executor can run only operation-allowlisted jobs
+through the dedicated `topomare-recovery-executor` UID/GID 62013,
+pinned-host-key SSH identity, account shell, and forced command. It alone has
+Docker control. The `topomare-recovery` UID/GID 62007 remains confined to the
+append-only Restic endpoint and cannot reach the Docker socket. Images must be
+signed and digest-pinned, resources and I/O bounded, and ephemeral input,
+credentials, and scratch held in tmpfs. Remote-configured work fails closed
+instead of falling back to the state host.
 
 ## Signed two-phase delivery
 
@@ -237,10 +240,10 @@ rewriting or reversing later migrations. Deployments take a recovery set first,
 verify compatibility, run the health gate, and append a digest-bound receipt.
 
 GitHub deployment reaches only a dedicated sshd on `127.0.0.1:2222` through
-the persistent TLS-terminated Tailscale Funnel on port 10000. The OpenSSL proxy
-verifies the Funnel hostname, SSH verifies the pinned host key, and both keys
-force `topomare-rockingest-restricted-deploy`. Passwords, TTYs, forwarding,
-interactive shells, ordinary host SSH, and alternate Funnel ports are forbidden.
+the Cloudflare Tunnel route at `deploy.topomare.de`. Access Service Auth and the
+pinned SSH host key precede the forced `topomare-rockingest-restricted-deploy`
+command. Passwords, TTYs, forwarding, interactive shells, and ordinary host
+SSH are forbidden.
 
 ## Observation and recovery
 
@@ -252,6 +255,6 @@ credential, mutable user name, pricing, or token detail.
 
 Backups bind PostgreSQL state and immutable evidence into one recovery epoch in
 an encrypted Restic repository. Restore rehearsal runs in an isolated bounded
-container (or the allowlisted `strongsidecar` operation), verifies hashes,
+container (or the allowlisted remote recovery operation), verifies hashes,
 ledger/ACL state, sealed proposal receipts, and positive/negative evidence
 references, and never mutates production.

@@ -8,6 +8,10 @@ import {
   validatePublicationReceipt
 } from "../release-build-contract.mjs";
 
+async function readText(url, encoding = "utf8") {
+  return (await readFile(url, encoding)).replace(/\r\n?/gu, "\n");
+}
+
 test("release build covers every core Rockingest production image", () => {
   assert.deepEqual(releaseTargets.map((target) => target.role),
     ["database", "api", "web", "gateway", "ingestion", "web-capture", "automation"]);
@@ -17,7 +21,7 @@ test("release build covers every core Rockingest production image", () => {
 });
 
 test("database image pins supported PostGIS and patched Restic build inputs", async () => {
-  const dockerfile = await readFile(
+  const dockerfile = await readText(
     new URL("../../ops/images/Dockerfile.database", import.meta.url),
     "utf8"
   );
@@ -47,7 +51,7 @@ test("database image pins supported PostGIS and patched Restic build inputs", as
 });
 
 test("API runtime does not retain unused Node package managers", async () => {
-  const dockerfile = await readFile(
+  const dockerfile = await readText(
     new URL("../../apps/api/Dockerfile", import.meta.url),
     "utf8"
   );
@@ -67,7 +71,7 @@ test("public Caddy runtimes rebuild the pinned release with patched Go inputs", 
   const dockerfiles = await Promise.all([
     "../../apps/web/Dockerfile",
     "../../ops/images/Dockerfile.gateway"
-  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  ].map((path) => readText(new URL(path, import.meta.url), "utf8")));
 
   for (const dockerfile of dockerfiles) {
     assert.match(dockerfile,
@@ -98,7 +102,7 @@ test("worker runtimes refresh vulnerable OS and package-manager inputs", async (
     "../../workers/ingestion/Dockerfile",
     "../../workers/web_capture/Dockerfile",
     "../../workers/auto_patch/Dockerfile"
-  ].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
+  ].map((path) => readText(new URL(path, import.meta.url), "utf8")));
 
   for (const dockerfile of [ingestion, capture, automation]) {
     assert.match(dockerfile, /apt-get dist-upgrade -y/u);
@@ -136,7 +140,7 @@ test("worker runtimes refresh vulnerable OS and package-manager inputs", async (
 });
 
 test("automation image copies only source roots present in the release tree", async () => {
-  const dockerfile = await readFile(
+  const dockerfile = await readText(
     new URL("../../workers/auto_patch/Dockerfile", import.meta.url),
     "utf8"
   );
@@ -157,15 +161,15 @@ test("automation image copies only source roots present in the release tree", as
 
 test("release vulnerability policy scans every image before publication", async () => {
   const [workflow, builder] = await Promise.all([
-    readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8"),
-    readFile(new URL("../build-production-release.mjs", import.meta.url), "utf8")
+    readText(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8"),
+    readText(new URL("../build-production-release.mjs", import.meta.url), "utf8")
   ]);
   const actionUses = workflow.match(/uses: aquasecurity\/trivy-action@[a-f0-9]{40}/gu) ?? [];
   const scanPolicies = [...workflow.matchAll(
-    /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: ([^,]+), severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: \/home\/runner\/work\/_temp\/trivy-cache \}/gu
+    /uses: aquasecurity\/trivy-action@[a-f0-9]{40}[^\n]*\n\s+with: \{ input: "(\$\{\{ runner\.temp \}\}\/rockingest-release\/[^"/]+\.oci)", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "\$\{\{ runner\.temp \}\}\/trivy-cache" \}/gu
   )].map((match) => match[1]);
   const expectedLayouts = releaseTargets.map((target) =>
-    `/home/runner/work/_temp/rockingest-release/${target.role}.oci`);
+    '${{ runner.temp }}/rockingest-release/' + `${target.role}.oci`);
   const expectedScanIds = [
     "scan_database", "scan_api", "scan_web", "scan_gateway", "scan_ingestion",
     "scan_capture", "scan_automation"
@@ -173,7 +177,9 @@ test("release vulnerability policy scans every image before publication", async 
 
   assert.equal(actionUses.length, releaseTargets.length);
   assert.deepEqual(scanPolicies, expectedLayouts);
-  assert.equal((workflow.match(/cache-dir: \/home\/runner\/work\/_temp\/trivy-cache/gu) ?? []).length,
+  assert.equal((workflow.match(
+    /cache-dir: "\$\{\{ runner\.temp \}\}\/trivy-cache"/gu
+  ) ?? []).length,
     releaseTargets.length);
   for (const scanId of expectedScanIds) {
     assert.match(workflow, new RegExp(
@@ -213,7 +219,7 @@ test("release vulnerability policy scans every image before publication", async 
 });
 
 test("release proves root-only database secret handoff using the built image", async () => {
-  const workflow = await readFile(
+  const workflow = await readText(
     new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
     "utf8"
   );
@@ -229,7 +235,7 @@ test("release proves root-only database secret handoff using the built image", a
 });
 
 test("release boundary suite restores the pruned pinned rehearsal database image", async () => {
-  const workflow = await readFile(
+  const workflow = await readText(
     new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
     "utf8"
   );
@@ -253,7 +259,7 @@ test("release boundary suite restores the pruned pinned rehearsal database image
 });
 
 test("release evidence survives an Actions artifact quota failure", async () => {
-  const workflow = await readFile(
+  const workflow = await readText(
     new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
     "utf8"
   );
@@ -269,8 +275,10 @@ test("release evidence survives an Actions artifact quota failure", async () => 
   assert.match(workflow, /inventory\.json/u);
   assert.match(workflow,
     /sigstore\/cosign-installer@[a-f0-9]{40}[^\n]*\n\s+with:\n\s+cosign-release: v3\.1\.3/u);
-  assert.equal(workflow.match(/cosign sign-blob --yes/gu)?.length, 2);
+  assert.equal(workflow.match(/cosign sign-blob --yes/gu)?.length, 3);
   assert.equal(workflow.match(/--bundle "\$RUNNER_TEMP\/(?:inventory|release)\.bundle"/gu)?.length, 2);
+  assert.match(workflow,
+    /--bundle "\$RUNNER_TEMP\/github-delivery-probe\.bundle"[\s\\]+"\$RUNNER_TEMP\/github-delivery-probe\.json"/u);
   assert.doesNotMatch(workflow, /--output-(?:signature|certificate)/u);
   assert.match(workflow,
     /inventory\.bundle release\.bundle release\.tar\.gz/u);
@@ -280,8 +288,8 @@ test("release evidence survives an Actions artifact quota failure", async () => 
 
 test("provider contract checkouts cannot enter source identity or image build contexts", async () => {
   const [gitIgnore, dockerIgnore] = await Promise.all([
-    readFile(new URL("../../.gitignore", import.meta.url), "utf8"),
-    readFile(new URL("../../.dockerignore", import.meta.url), "utf8")
+    readText(new URL("../../.gitignore", import.meta.url), "utf8"),
+    readText(new URL("../../.dockerignore", import.meta.url), "utf8")
   ]);
   assert.match(gitIgnore, /^\.providers\/$/mu);
   assert.match(dockerIgnore, /^\.providers$/mu);
@@ -289,8 +297,8 @@ test("provider contract checkouts cannot enter source identity or image build co
 
 test("CI and release run Python suites only in pinned worker images", async () => {
   const [ci, release] = await Promise.all([
-    readFile(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
-    readFile(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8")
+    readText(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
+    readText(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8")
   ]);
   for (const workflow of [ci, release]) {
     assert.match(workflow,
@@ -310,7 +318,7 @@ test("CI and release run Python suites only in pinned worker images", async () =
 });
 
 test("release runs the isolated maximum-size upload RSS acceptance", async () => {
-  const workflow = await readFile(
+  const workflow = await readText(
     new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
     "utf8"
   );

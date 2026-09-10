@@ -4,8 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmod, chown, lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const DEFAULT_CODEX_CHILD_UID = 10002;
-const DEFAULT_CODEX_CHILD_GID = 10002;
+const DEFAULT_CODEX_CHILD_UID = 62010;
+const DEFAULT_CODEX_CHILD_GID = 62010;
 const MAX_POSIX_ID = 2_147_483_647;
 export const MAX_CODEX_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const MAX_CODEX_AUTH_BYTES = 1024 * 1024;

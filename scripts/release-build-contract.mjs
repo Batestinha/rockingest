@@ -42,7 +42,7 @@ function canonicalTimestamp(value) {
     && new Date(value).toISOString() === value;
 }
 
-export function validateInventoryShape(inventory) {
+export function validateInventoryShape(inventory, { retainedLocal = false } = {}) {
   invariant(exactKeys(inventory, [
     "schemaVersion", "createdAt", "source", "composeSha256",
     "codexCliVersion", "cutoverPhase", "migrationCeiling", "providerContracts", "artifacts"
@@ -69,6 +69,14 @@ export function validateInventoryShape(inventory) {
   for (let index = 0; index < releaseTargets.length; index += 1) {
     const expected = releaseTargets[index];
     const artifact = inventory.artifacts[index];
+    if (retainedLocal) {
+      invariant(exactKeys(artifact, ["role", "runtimeKey", "reference", "digest"])
+        && artifact.role === expected.role && artifact.runtimeKey === expected.runtimeKey
+        && digestPattern.test(artifact.digest ?? "")
+        && artifact.reference === `${expected.repository}@${artifact.digest}`,
+      `inventory_retained_artifact_invalid:${expected.role}`);
+      continue;
+    }
     const sbom = artifact?.attestations?.sbom;
     const provenance = artifact?.attestations?.provenance;
     invariant(exactKeys(artifact, [
@@ -130,5 +138,24 @@ export function validatePublicationReceipt(receipt, target, artifact, source) {
     && receipt.attestationsVerified === true
     && JSON.stringify(receipt.attestations) === JSON.stringify(artifact.attestations),
   `publication_receipt_invalid:${target.role}`);
+  return receipt;
+}
+
+export function validateRetainedImageReceipt(receipt, target, artifact, source) {
+  invariant(exactKeys(receipt, ["schemaVersion", "verifiedAt", "source", "role",
+    "immutableReference", "digest", "imageId", "sourceDeploymentCommit",
+    "originalImageSignatureVerified", "certificateIdentity", "certificateIssuer", "nativeVerificationSha256"])
+    && receipt.schemaVersion === "rockingest.retained-image-acceptance.v1"
+    && canonicalTimestamp(receipt.verifiedAt)
+    && exactKeys(receipt.source, ["commit", "tree"])
+    && receipt.source.commit === source.commit && receipt.source.tree === source.tree
+    && receipt.role === target.role && receipt.immutableReference === artifact.reference
+    && receipt.digest === artifact.digest && digestPattern.test(receipt.imageId)
+    && /^[a-f0-9]{40}$/u.test(receipt.sourceDeploymentCommit)
+    && receipt.originalImageSignatureVerified === true
+    && receipt.certificateIdentity === "https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main"
+    && receipt.certificateIssuer === "https://token.actions.githubusercontent.com"
+    && /^[a-f0-9]{64}$/u.test(receipt.nativeVerificationSha256),
+  `retained_image_receipt_invalid:${target.role}`);
   return receipt;
 }

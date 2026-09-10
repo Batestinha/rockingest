@@ -35,8 +35,8 @@ docker run --rm --init --user 0:0 --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --tmpfs /tmp:size=64m,mode=1777 \
   --tmpfs /etc/topomare:size=1m,mode=0700 \
-  -e CODEX_CHILD_UID=10002 \
-  -e CODEX_CHILD_GID=10002 \
+  -e CODEX_CHILD_UID=62010 \
+  -e CODEX_CHILD_GID=62010 \
   -e ROCKINGEST_MODEL_PROXY_TOKEN=proxy-test-token-xxxxxxxxxxxxxxxx \
   -e ROCKINGEST_MODEL_PROXY_BASE_URL=http://model-budget-proxy:4101/v1 \
   -e API_BASE_URL=https://api.openai.com/v1 \
@@ -163,11 +163,11 @@ const evidence = path.join(nested, "evidence.txt");
 try {
   await mkdir(nested, { recursive: true });
   await writeFile(evidence, "evidence", { mode: 0o600 });
-  await prepareCodexWorkspace(workspace, { uid: 10002, gid: 10002 }, { writable: false });
+  await prepareCodexWorkspace(workspace, { uid: 62010, gid: 62010 }, { writable: false });
   const workspaceStat = await stat(workspace);
   assert.deepEqual(
     [workspaceStat.uid, workspaceStat.gid, workspaceStat.mode & 0o777],
-    [10002, 10002, 0o500]
+    [62010, 62010, 0o500]
   );
 } finally {
   await reclaimCodexTree(root);
@@ -177,16 +177,16 @@ JS
 
 # The generated-code verifier must still execute ordinary Node subprocesses,
 # while socket creation and process-session escape fail with EPERM.
-docker run --rm --user 10002:10002 --network none --read-only --cap-drop ALL \
+docker run --rm --user 62010:62010 --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
-  --tmpfs /tmp:size=32m,uid=10002,gid=10002,mode=1777 \
+  --tmpfs /tmp:size=32m,uid=62010,gid=62010,mode=1777 \
   "${automation_image_id}" \
   /app/.venv/bin/python /app/workers/ingestion/src/climbing_ingest_worker/verification_exec.py -- \
   node -e 'const {spawnSync}=require("node:child_process"); const r=spawnSync(process.execPath,["-e","process.exit(0)"],{stdio:"pipe"}); if(r.status!==0) process.exit(1)'
 
-docker run --rm --user 10002:10002 --network none --read-only --cap-drop ALL \
+docker run --rm --user 62010:62010 --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
-  --tmpfs /tmp:size=32m,uid=10002,gid=10002,mode=1777 \
+  --tmpfs /tmp:size=32m,uid=62010,gid=62010,mode=1777 \
   "${automation_image_id}" \
   /app/.venv/bin/python /app/workers/ingestion/src/climbing_ingest_worker/verification_exec.py -- \
   /app/.venv/bin/python -c 'import errno,socket; left,right=socket.socketpair(); left.close(); right.close();

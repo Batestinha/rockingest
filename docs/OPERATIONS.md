@@ -1,8 +1,8 @@
 # Rockingest production operations
 
 This runbook covers the current Platform V3 workspace and Codex ChatGPT
-subscription runtime. It does not authorize work in any
-`/home/sidecar/climbing-guide-ingest*` checkout or live storage.
+subscription runtime. Historical source trees are provenance inputs only and
+are never active runtime paths.
 
 ## Authority and invariants
 
@@ -39,8 +39,8 @@ the contracts named by the signed release:
 3. The reviewed route, monitoring, storage, alert, and restricted-egress
    declarations in [`ops/integration`](../ops/integration).
 4. The shared `topomare-providers-v1` network and the exact Rockingest egress
-   networks for capture, Codex subscription traffic, GitHub, and bounded remote
-   compute.
+   networks for capture, Codex subscription traffic, GitHub, and the
+   profile-selected recovery executor.
 5. An encrypted `/srv/topomare-data` mount with at least 15 percent free.
 
 Record the two deployed provider commits as one lowercase 40-character commit
@@ -56,9 +56,9 @@ provider checkout is not acceptance evidence.
 
 ## Reviewed host boundary
 
-The state host requires Docker Engine with Compose V2, `jq`, `curl`, OpenSSL,
-OpenSSH, Tailscale, GNU coreutils/tar, ACL tools, Restic support supplied by the
-database image, and the exact Cosign version/hash checked by the deployer.
+The state host requires Docker Engine with Compose V2, `jq`, `curl`, OpenSSH,
+GNU coreutils/tar, ACL tools, Restic support supplied by the database image,
+and the exact cloudflared and Cosign versions/hashes checked by the deployer.
 Install the reviewed files as root:
 
 ```bash
@@ -73,8 +73,8 @@ install -o root -g root -m 0755 ops/production/provision-deploy-transport.sh \
   /usr/local/libexec/topomare-rockingest-provision-deploy-transport
 install -o root -g root -m 0755 ops/production/provision-storage.sh \
   /usr/local/libexec/topomare-rockingest-provision-storage
-install -o root -g root -m 0555 ops/production/provision-compute-egress.sh \
-  /usr/local/libexec/topomare-rockingest-compute-egress
+install -o root -g root -m 0555 ops/production/provision-recovery-egress.sh \
+  /usr/local/libexec/topomare-rockingest-recovery-egress
 install -o root -g root -m 0755 ops/production/restricted-egress-firewall \
   /usr/local/libexec/topomare-rockingest-restricted-egress
 install -o root -g root -m 0755 ops/production/cleanup-rockingest.sh \
@@ -89,12 +89,20 @@ install -o root -g root -m 0600 ops/production/deploy-sshd_config \
   /etc/topomare/rockingest/deploy-ssh/sshd_config
 install -o root -g root -m 0644 ops/production/systemd/topomare-rockingest* \
   /etc/systemd/system/
+install -d -o root -g root -m 0755 /etc/systemd/system/docker.service.d
+install -o root -g root -m 0644 \
+  ops/production/systemd/docker.service.d/50-topomare-rockingest-egress-firewall.conf \
+  /etc/systemd/system/docker.service.d/
 systemctl daemon-reload
+systemctl enable topomare-rockingest-egress-firewall.service
+systemctl reload-or-restart topomare-rockingest-egress-firewall.service
 ```
 
 Do not install a generic host job runner. The only scheduled host entry points
 are the application Compose unit and the reviewed backup/restore container
-launcher.
+launcher. Docker requires the enabled Rockingest firewall unit and is ordered
+after it, so failure to resolve or load the reviewed egress sets blocks future
+daemon starts.
 
 ## Dedicated GitHub delivery transport
 
@@ -102,19 +110,20 @@ GitHub delivery uses a separate sshd bound only to `127.0.0.1:2222`. Its sshd
 configuration and sole `authorized_keys` entry both force
 `topomare-rockingest-restricted-deploy`; passwords, TTYs, forwarding,
 interactive shells, and the host's ordinary SSH listener are forbidden.
-Tailscale Funnel exposes only TLS-terminated TCP port `10000` to that loopback
-listener.
+The centrally managed Cloudflare Tunnel exposes `deploy.topomare.de` through a
+Service Auth policy and routes it only to that loopback listener.
 
-After Tailscale is online, provision and validate the boundary:
+After the central tunnel configuration is installed, provision and validate
+the boundary:
 
 ```bash
 /usr/local/libexec/topomare-rockingest-provision-deploy-transport
 ```
 
 The provisioner creates a dedicated client key and host key, validates the
-loopback listener and exact Funnel, and performs a negative envelope probe over
-the public path. GitHub's OpenSSL proxy verifies the Funnel hostname before SSH
-checks the pinned host key.
+loopback listener and exact tunnel route, and performs a local negative-envelope
+probe. The workflow must additionally pass a real GitHub-to-target probe using
+Cloudflare Access Service Auth before delivery is accepted.
 
 The only GitHub secret inputs are read from these root-owned files and must be
 sent on stdin without printing, putting the private key in argv, or exporting
@@ -127,7 +136,7 @@ it in an environment variable:
 
 The three non-secret endpoint values come from
 `github-actions-endpoint.env`. The expected workflow values are user `root`,
-port `10000`, and the provisioned `*.ts.net` hostname.
+port `22`, and `deploy.topomare.de`.
 
 ## Static configuration and secrets
 
@@ -144,13 +153,13 @@ install -d -o root -g root -m 0755 \
   /opt/topomare/rockingest/releases
 ```
 
-Create `/etc/topomare/rockingest/static.env` from
+Create `/etc/topomare/rockingest/runtime.env` from
 [`ops/production/.env.example`](../ops/production/.env.example). Remove all
 seven image entries and the five release-derived entries
 `ROCKINGEST_RELEASE_COMMIT`, `ROCKINGEST_RELEASE_TREE`, and
 `ROCKINGEST_AUTOMATION_GIT_VOLUME`, `ROCKINGEST_CUTOVER_PHASE`, and
 `ROCKINGEST_MIGRATION_CEILING`; the verified delivery supplies them.
-Set phase and ceiling only through the signed inventory. Keep `static.env`
+Set phase and ceiling only through the signed inventory. Keep `runtime.env`
 root-owned mode `0600`; it contains paths and resource identifiers, never
 plaintext secret values.
 
@@ -171,8 +180,8 @@ matching password. There is no current model-proxy database role.
 
 All secret paths are distinct direct children of
 `/etc/topomare/rockingest/secrets`. Only the migrator/runtime/API URL files and
-internal mutation token are `root:10001` mode `0440`. Database password files,
-the backup URL, GitHub automation PAT, Restic password, remote-compute SSH key,
+internal mutation token are `root:62005` mode `0440`. Database password files,
+the backup URL, GitHub automation PAT, Restic password, recovery-executor SSH key,
 pinned known-hosts, and GHCR-only registry configuration are `root:root` mode
 `0400`. The host deployer rejects extra permissions, links, malformed values,
 duplicate passwords, or a non-GHCR registry entry.
@@ -180,16 +189,15 @@ duplicate passwords, or a non-GHCR registry entry.
 ## Codex ChatGPT authentication
 
 Codex CLI is fixed at `0.153.4`. It uses ChatGPT subscription authentication,
-not an OpenAI API key. Log in as the dedicated local `sidecar` account so the
-source cache exists at `/home/sidecar/.codex/auth.json`, is owned by that
-account, is mode `0600` or `0400`, and has `auth_mode: "chatgpt"` plus a stable
-account ID. Then invoke the argument-free root consumer:
+not an OpenAI API key. Place a root-owned mode `0400` ChatGPT auth document
+with a stable account ID in the system credential store as `source-auth`, then
+invoke the argument-free credential consumer through its systemd unit:
 
 ```bash
-sudo /usr/local/libexec/topomare-rockingest-codex-auth-import
+sudo systemctl start topomare-rockingest-codex-auth-import.service
 ```
 
-The consumer validates the fixed source path and atomically installs only
+The consumer validates the credential boundary and atomically installs only
 `/etc/topomare/rockingest/secrets/codex-subscription/auth.json` in a root-owned
 `0700` directory, with the file mode `0400`. A later import may refresh the
 same account but cannot switch account identity. Never print or relocate the
@@ -201,15 +209,15 @@ Restricted egress allows only the reviewed ChatGPT auth/product hosts. Auth or
 rate-limit failure degrades Codex work while capture and human review remain
 available.
 
-## Storage, networks, and remote compute
+## Storage, networks, and recovery execution
 
 The encrypted HDD contains exactly these persistent Rockingest classes:
 
 | Host path | Ownership/mode | Purpose |
 | --- | --- | --- |
-| `/srv/topomare-data/apps/rockingest/evidence` | `10001:10001` `0750` plus reviewed ACL | immutable originals and derived evidence |
-| `/srv/topomare-data/apps/rockingest/restore-scratch` | `root:root` `0700` | bounded recovery staging |
-| `/srv/topomare-data/apps/rockingest/restic-repository` | `root:root` `0700` | encrypted local Restic repository |
+| `/srv/topomare-data/apps/rockingest/evidence` | `62005:62005` `0750` plus reviewed ACL | immutable originals and derived evidence |
+| `/var/lib/topomare/rockingest/backup-scratch` | `root:root` `0700` | bounded recovery staging |
+| `/var/lib/topomare/rockingest/restic-repository` | `root:root` `0700` | encrypted local Restic repository |
 
 After the restricted capture, Codex, combined automation, and rollback GitHub
 egress networks and the provider network exist, run:
@@ -219,17 +227,61 @@ sudo /usr/local/libexec/topomare-rockingest-provision-storage
 ```
 
 It repairs exact ACLs, creates only the allowlisted named volumes/private
-networks, installs the compute-egress firewall before its bridge exists, and
+networks, installs the recovery-egress firewall before its bridge exists, and
 checks every label and path. A Docker network label is not itself an egress
 filter; the Platform/host enforcement must be active.
 
-`strongsidecar` is the only approved remote compute/durable-storage node. Use a
-dedicated Ed25519 identity and pinned host key whose forced command accepts only
-the reviewed `boundary-status`, `stage-image`, and `restore-rehearsal`
-operations for the exact signed database image digest. Registry auth is
-received on stdin into `/run`, and every exit destroys it. The restore job has
-no network, uses tmpfs, is resource/time bounded, and never falls back to the
-state host when remote mode is configured.
+The signed host profile renders
+`/etc/topomare/rockingest/recovery-executor.json`, implementing
+`topomare.recovery-executor.v1`. The runtime environment must match its mode,
+endpoint, port, user, and known-hosts path exactly. Remote mode uses the
+dedicated `topomare-recovery-executor` identity (UID/GID 62013), not the
+`topomare-recovery` append-only repository identity (UID/GID 62007).
+
+Bootstrap the recovery node first, including its profile-pinned Cosign 3.1.3.
+Generate a distinct Ed25519 client key for this interface. Keep its private key
+only at
+`/etc/topomare/rockingest/secrets/rockingest-recovery-executor-ssh-private-key`
+on the application host, mode `0400`; install only its one-line public key at
+`/etc/topomare/recovery-node/rockingest-executor-client.pub` on the recovery
+node, root-owned mode `0400`. Copy the rendered executor contract byte-for-byte
+to
+`/etc/topomare/recovery-node/rockingest-recovery-executor.json`, root-owned and
+not group/other writable. From the exact signed Rockingest release on the
+recovery node, run:
+
+```bash
+sudo ./ops/production/provision-recovery-executor.sh apply \
+  --recovery-profile /etc/topomare/recovery-node/profile.json \
+  --executor-contract /etc/topomare/recovery-node/rockingest-recovery-executor.json
+```
+
+The provisioner installs a dedicated sshd on the profile-selected endpoint
+(port 2223 in the production profile), permits that port only from the
+recovery-node profile's client IPv4, and makes the reviewed wrapper the
+account's login shell as well as both SSH forced-command boundaries. Password,
+keyboard-interactive, PTY, forwarding, user environment, and user RC access are
+disabled. The account receives an unretained high-entropy password hash solely
+to avoid cross-distribution locked-account semantics; no password
+authentication is enabled.
+
+Copy the generated one-line
+`/etc/topomare/recovery-node/rockingest-executor-known-hosts` back to the
+application host at the contract's known-hosts path, root-owned mode `0400`.
+Retain the immutable provisioning receipt. Verify the installed boundary with:
+
+```bash
+sudo /usr/local/libexec/topomare-rockingest-provision-recovery-executor check \
+  --recovery-profile /etc/topomare/recovery-node/profile.json \
+  --executor-contract /etc/topomare/recovery-node/rockingest-recovery-executor.json
+```
+
+Only UID 62013 joins the rootful Docker group; the provisioner fails if UID
+62007 has Docker control. The forced command accepts only
+`boundary-status`, `stage-image`, and `restore-rehearsal` for the exact
+signed database image digest. Registry auth is received on stdin into
+`/run/topomare/recovery-executor`, and every exit destroys it. The restore job
+has no network, uses tmpfs, and is resource/time bounded.
 
 ## Signed release delivery
 
@@ -247,8 +299,9 @@ a clean `main` synchronized with `origin/main`, permits only the manifest's
 explicit configuration and test changes while refusing application, database,
 package, and worker code drift, re-verifies every image signature and immutable
 source-tree tag, and records the outer-bundle-signature waiver in the retained
-release. The normal host deployer still performs provider, backup, strongsidecar,
-migration, rollback, browser-boundary, receipt, and ten-minute health gates.
+release. The normal host deployer still performs provider, backup, recovery-
+executor, migration, rollback, browser-boundary, receipt, and ten-minute core
+health gates.
 
 There are exactly two rollout phases:
 
@@ -334,7 +387,7 @@ sudo systemctl enable --now topomare-rockingest-restore-rehearsal.timer
 ```
 
 Backup runs daily at 02:15 Europe/Lisbon with exact 30-day retention. Restore
-rehearsal runs monthly on day 1 at 03:30 and uses the forced remote compute
+rehearsal runs monthly on day 1 at 03:30 and uses the forced remote executor
 boundary. A recovery epoch couples the repeatable-read database dump and exact
 evidence hash manifest; restore must validate both together.
 

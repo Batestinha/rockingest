@@ -3,11 +3,14 @@ set -euo pipefail
 umask 077
 
 readonly release_source=${1:-}
+readonly deployment_operation=${2:-activate}
+[[ $# -le 2 && ( $deployment_operation == activate || $deployment_operation == --stage-only ) ]] || exit 64
 readonly release_root=/opt/topomare/rockingest/releases
 readonly state_root=/opt/topomare/rockingest
 readonly config_root=/etc/topomare/rockingest
 readonly secrets_root=$config_root/secrets
-readonly static_environment=$config_root/static.env
+readonly static_environment=$config_root/runtime.env
+readonly recovery_executor_contract=$config_root/recovery-executor.json
 readonly environment_root=$config_root/environments
 readonly current_link=$state_root/current
 readonly previous_link=$state_root/previous
@@ -100,13 +103,22 @@ case "$release_source" in
   "$state_root"/incoming/validation.*/release) ;;
   *) printf 'release source is outside validated incoming storage\n' >&2; exit 64 ;;
 esac
-[[ -d $release_source && ! -L $release_source && -f $static_environment && ! -L $static_environment ]] || {
+[[ -d $release_source && ! -L $release_source ]] || {
   printf 'validated release or static configuration is unavailable\n' >&2
   exit 69
 }
 [[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
-[[ -x $cleanup ]] || { printf 'reviewed Rockingest cleanup is unavailable\n' >&2; exit 69; }
+if [[ $deployment_operation != --stage-only ]]; then
+  [[ -x $cleanup ]] || { printf 'reviewed Rockingest cleanup is unavailable\n' >&2; exit 69; }
+fi
 [[ -x $ssh && -x $ssh_keygen ]] || { printf 'reviewed OpenSSH client is unavailable\n' >&2; exit 69; }
+if [[ $deployment_operation == --stage-only ]]; then
+  local_verifier=/usr/local/libexec/topomare-rockingest-local-release-signature
+  [[ -f $local_verifier && ! -L $local_verifier && $(stat -c '%u:%g:%h:%a' "$local_verifier") == 0:0:1:555 ]] || exit 77
+  source "$local_verifier"
+  verify_local_release_blob "$release_source/inventory.json" "${release_source%/release}/inventory.bundle"
+else
+[[ -f $static_environment && ! -L $static_environment ]] || exit 69
 static_mode=$(stat -c %a -- "$static_environment")
 [[ $(stat -c %u -- "$static_environment") == 0 && $static_mode =~ ^[0-7]{3,4}$ &&
    $(( 8#$static_mode & 8#022 )) == 0 ]] || {
@@ -116,6 +128,7 @@ static_mode=$(stat -c %a -- "$static_environment")
 if grep -Eq '^ROCKINGEST_((DATABASE|API|WEB|GATEWAY|INGESTION|WEB_CAPTURE|AUTOMATION)_IMAGE|AUTOMATION_GIT_VOLUME|RELEASE_(COMMIT|TREE)|MIGRATION_CEILING|CUTOVER_PHASE)=' "$static_environment"; then
   printf 'static configuration must not override release image, source, or automation Git identities\n' >&2
   exit 65
+fi
 fi
 
 inventory=$release_source/inventory.json
@@ -163,6 +176,7 @@ for artifact_spec in "${release_artifact_specs[@]}"; do
   artifact_index=$((artifact_index + 1))
 done
 
+if [[ $deployment_operation != --stage-only ]]; then
 for contract_spec in \
   "$platform_contract_receipt:$(jq -er .providerContracts.platformCommit "$inventory")" \
   "$rockdb_contract_receipt:$(jq -er .providerContracts.rockdbCommit "$inventory")"; do
@@ -179,6 +193,7 @@ for contract_spec in \
     exit 65
   }
 done
+fi
 
 compose_sha=$(sha256sum "$release_source/ops/production/compose.yaml" | awk '{print $1}')
 [[ $compose_sha == $(jq -er .composeSha256 "$inventory") ]] || exit 65
@@ -226,6 +241,25 @@ while IFS= read -r relative_file; do
     exit 65
   }
 done < <(cd "$release_source" && find . -type f -printf '%P\n' | LC_ALL=C sort)
+
+verify_release_images() {
+  local reference
+  local -a image_references=()
+  mapfile -t image_references < <(jq -er '.artifacts[].reference' "$inventory")
+  for reference in "${image_references[@]}"; do
+    [[ $reference =~ ^ghcr\.io/batestinha/rockingest-[a-z-]+@sha256:[a-f0-9]{64}$ ]] || return 65
+    "$cosign" verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$reference" >/dev/null || return
+    /usr/bin/docker pull "$reference" || return
+    [[ $(/usr/bin/docker image inspect "$reference" --format '{{json .RepoDigests}}') == *\"$reference\"* \
+       && $(/usr/bin/docker image inspect "$reference" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || return 65
+  done
+}
+if [[ $deployment_operation == --stage-only ]]; then
+  # Delivery only. Runtime/provider/data checks remain mandatory at activation.
+  verify_release_images
+  printf 'verified signed release staged: %s\n' "$release_path"
+  exit 0
+fi
 environment_staging=$environment_root/.staging-$commit.env
 [[ ! -e $environment_staging && ! -L $environment_staging ]] || {
   printf 'stale environment staging exists\n' >&2
@@ -243,7 +277,7 @@ printf '\n' >>"$environment_staging"
 cat "$release_path/runtime-images.env" >>"$environment_staging"
 printf 'ROCKINGEST_RELEASE_COMMIT=%s\n' "$commit" >>"$environment_staging"
 printf 'ROCKINGEST_RELEASE_TREE=%s\n' "$tree" >>"$environment_staging"
-printf 'ROCKINGEST_AUTOMATION_GIT_VOLUME=rockingest-automation-git-%s\n' "$commit" >>"$environment_staging"
+printf 'ROCKINGEST_AUTOMATION_GIT_VOLUME=topomare-rockingest-automation-git-v1\n' >>"$environment_staging"
 printf 'ROCKINGEST_CUTOVER_PHASE=%s\n' "$cutover_phase" >>"$environment_staging"
 printf 'ROCKINGEST_MIGRATION_CEILING=%s\n' "$migration_ceiling" >>"$environment_staging"
 if [[ -e $environment_path || -L $environment_path ]]; then
@@ -351,7 +385,7 @@ mapfile -t restic_repository_lines < <(
   exit 65
 }
 restic_repository=${restic_repository_lines[0]#*=}
-[[ $restic_repository == /var/lib/rockingest/restic-repository ]] || {
+[[ $restic_repository == /var/lib/topomare/rockingest/restic-repository ]] || {
   printf 'Restic repository must be the exact reviewed local volume path\n' >&2
   exit 65
 }
@@ -369,9 +403,9 @@ secret_path_keys=(
   ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE
   ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE
   ROCKINGEST_RESTIC_PASSWORD_FILE
-  ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE
-  ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE
-  ROCKINGEST_RESTORE_COMPUTE_REGISTRY_CONFIG_FILE
+  ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE
+  ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE
+  ROCKINGEST_RECOVERY_EXECUTOR_REGISTRY_CONFIG_FILE
 )
 declare -A service_readable_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
@@ -403,7 +437,7 @@ for secret_key in "${secret_path_keys[@]}"; do
   expected_secret_gid=0
   expected_secret_mode=400
   if [[ -n ${service_readable_secret_keys[$secret_key]+present} ]]; then
-    expected_secret_gid=10001
+    expected_secret_gid=62005
     expected_secret_mode=440
   fi
   [[ -f $secret_path && ! -L $secret_path \
@@ -486,33 +520,71 @@ if [[ $cutover_phase == api_control_retirement ]]; then
   done
 fi
 
-compute_host=$(environment_value ROCKINGEST_RESTORE_COMPUTE_HOST)
-compute_port=$(environment_value ROCKINGEST_RESTORE_COMPUTE_PORT)
-compute_user=$(environment_value ROCKINGEST_RESTORE_COMPUTE_USER)
-[[ $compute_host == 192.168.8.163 && $compute_port == 22 && $compute_user == strongsidecar ]] || {
-  printf 'restore compute endpoint differs from the reviewed strongsidecar boundary\n' >&2
+[[ -f $recovery_executor_contract && ! -L $recovery_executor_contract \
+   && $(stat -c '%u:%g:%a:%h' -- "$recovery_executor_contract") == 0:0:644:1 ]] || {
+  printf 'recovery executor contract is not the root-owned Platform render\n' >&2
   exit 65
 }
-compute_private_key=${host_secret_paths[ROCKINGEST_RESTORE_COMPUTE_SSH_PRIVATE_KEY_FILE]}
-compute_known_hosts=${host_secret_paths[ROCKINGEST_RESTORE_COMPUTE_SSH_KNOWN_HOSTS_FILE]}
-compute_registry_config=${host_secret_paths[ROCKINGEST_RESTORE_COMPUTE_REGISTRY_CONFIG_FILE]}
-[[ $("$ssh_keygen" -y -f "$compute_private_key" | awk '{print $1}') == ssh-ed25519 ]] || {
-  printf 'restore compute SSH identity is not an Ed25519 private key\n' >&2
+jq -e '
+  keys == ["endpoint", "forcedCommand", "hostKeyFile", "mode", "port", "schemaVersion", "user"]
+  and .schemaVersion == "topomare.recovery-executor.v1"
+  and (.mode == "local" or .mode == "pinned-ssh")
+  and (.endpoint | type == "string" and test("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$"))
+  and (.port | type == "number" and floor == . and . >= 1 and . <= 65535)
+  and .user == "topomare-recovery-executor"
+  and .hostKeyFile == "/etc/topomare/rockingest/secrets/rockingest-recovery-executor-ssh-known-hosts"
+  and .forcedCommand == "topomare-rockingest-recovery-executor-ssh"
+  and (if .mode == "local" then .endpoint == "127.0.0.1" else .port >= 1024 end)
+' "$recovery_executor_contract" >/dev/null || {
+  printf 'recovery executor contract is outside topomare.recovery-executor.v1\n' >&2
   exit 65
 }
-mapfile -t compute_host_key_lines <"$compute_known_hosts"
-[[ ${#compute_host_key_lines[@]} == 1 \
-   && ${compute_host_key_lines[0]} =~ ^192\.168\.8\.163[[:space:]]ssh-ed25519[[:space:]][A-Za-z0-9+/]+={0,2}$ ]] || {
-  printf 'restore compute known-hosts file is not one exact pinned Ed25519 host key\n' >&2
+
+compute_mode=$(environment_value ROCKINGEST_RECOVERY_EXECUTOR_MODE)
+compute_host=$(environment_value ROCKINGEST_RECOVERY_EXECUTOR_HOST)
+compute_port=$(environment_value ROCKINGEST_RECOVERY_EXECUTOR_PORT)
+compute_user=$(environment_value ROCKINGEST_RECOVERY_EXECUTOR_USER)
+[[ $compute_mode =~ ^(local|pinned-ssh)$ && $compute_host =~ ^[A-Za-z0-9.-]{1,253}$ \
+   && $compute_port =~ ^[0-9]{1,5}$ && $compute_port -ge 1 && $compute_port -le 65535 \
+   && $compute_user == topomare-recovery-executor \
+   && $compute_mode == "$(jq -er .mode "$recovery_executor_contract")" \
+   && $compute_host == "$(jq -er .endpoint "$recovery_executor_contract")" \
+   && $compute_port == "$(jq -er .port "$recovery_executor_contract")" \
+   && $compute_user == "$(jq -er .user "$recovery_executor_contract")" ]] || {
+  printf 'recovery executor configuration is outside the portable interface\n' >&2
   exit 65
 }
+compute_private_key=${host_secret_paths[ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE]}
+compute_known_hosts=${host_secret_paths[ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE]}
+compute_registry_config=${host_secret_paths[ROCKINGEST_RECOVERY_EXECUTOR_REGISTRY_CONFIG_FILE]}
+[[ $compute_known_hosts == "$(jq -er .hostKeyFile "$recovery_executor_contract")" ]] || {
+  printf 'recovery executor known-hosts path differs from the signed host contract\n' >&2
+  exit 65
+}
+if [[ $compute_mode == pinned-ssh ]]; then
+  [[ $("$ssh_keygen" -y -f "$compute_private_key" | awk '{print $1}') == ssh-ed25519 ]] || {
+    printf 'recovery executor SSH identity is not an Ed25519 private key\n' >&2
+    exit 65
+  }
+  mapfile -t compute_host_key_lines <"$compute_known_hosts"
+  known_host_token=$compute_host
+  [[ $compute_port == 22 ]] || known_host_token=[$compute_host]:$compute_port
+  IFS=' ' read -r known_host_name known_host_algorithm known_host_key known_host_extra \
+    <<<"${compute_host_key_lines[0]:-}"
+  [[ ${#compute_host_key_lines[@]} == 1 && $known_host_name == "$known_host_token" \
+     && $known_host_algorithm == ssh-ed25519 && -z ${known_host_extra:-} \
+     && $known_host_key =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || {
+    printf 'recovery executor known-hosts file is not one endpoint-bound Ed25519 host key\n' >&2
+    exit 65
+  }
+fi
 jq -e '
   keys == ["auths"]
   and (.auths | keys == ["ghcr.io"])
   and (.auths["ghcr.io"] | keys == ["auth"])
   and (.auths["ghcr.io"].auth | type == "string" and test("^[A-Za-z0-9+/]+={0,2}$"))
 ' "$compute_registry_config" >/dev/null || {
-  printf 'restore compute registry configuration is not the exact GHCR-only shape\n' >&2
+  printf 'recovery executor registry configuration is not the exact GHCR-only shape\n' >&2
   exit 65
 }
 registry_auth_dir=$(mktemp -d /run/topomare-rockingest-deploy-registry.XXXXXXXX)
@@ -562,7 +634,7 @@ for database_spec in \
   }
 done
 
-automation_git_volume=rockingest-automation-git-$commit
+automation_git_volume=topomare-rockingest-automation-git-v1
 if ! /usr/bin/docker volume inspect "$automation_git_volume" >/dev/null 2>&1; then
   /usr/bin/docker volume create \
     --label topomare.owner=rockingest \
@@ -591,8 +663,8 @@ fi
 }
 
 evidence_host_path=/srv/topomare-data/apps/rockingest/evidence
-restore_host_path=/srv/topomare-data/apps/rockingest/restore-scratch
-repository_host_path=/srv/topomare-data/apps/rockingest/restic-repository
+restore_host_path=/var/lib/topomare/rockingest/backup-scratch
+repository_host_path=/var/lib/topomare/rockingest/restic-repository
 /usr/bin/mountpoint -q -- /srv/topomare-data || {
   printf 'encrypted Rockingest data mount is unavailable\n' >&2
   exit 69
@@ -604,8 +676,8 @@ expected_evidence_acl=$'user::rwx\nuser:0:r-x\ngroup::r-x\nmask::r-x\nother::---
 expected_restore_acl=$'user::rwx\ngroup::---\nother::---'
 expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
 [[ -d $evidence_host_path && ! -L $evidence_host_path \
-   && $(stat -c %u -- "$evidence_host_path") == 10001 \
-   && $(stat -c %g -- "$evidence_host_path") == 10001 \
+   && $(stat -c %u -- "$evidence_host_path") == 62005 \
+   && $(stat -c %g -- "$evidence_host_path") == 62005 \
    && $(stat -c %a -- "$evidence_host_path") == 750 \
    && -d $restore_host_path && ! -L $restore_host_path \
    && $(stat -c %u -- "$restore_host_path") == 0 \
@@ -623,11 +695,11 @@ expected_repository_acl=$'user::rwx\ngroup::---\nother::---'
 }
 
 for resource_spec in \
-  ROCKINGEST_DATABASE_VOLUME:rockingest-database-volume-v1 \
-  ROCKINGEST_EVIDENCE_VOLUME:rockingest-immutable-evidence-v1 \
-  ROCKINGEST_AUTOMATION_WORK_VOLUME:rockingest-automation-work-v1 \
-  ROCKINGEST_BACKUP_SCRATCH_VOLUME:rockingest-backup-scratch-v1 \
-  ROCKINGEST_BACKUP_REPOSITORY_VOLUME:rockingest-backup-repository-v1 \
+  ROCKINGEST_DATABASE_VOLUME:topomare-rockingest-postgres-v1 \
+  ROCKINGEST_EVIDENCE_VOLUME:topomare-rockingest-evidence-v1 \
+  ROCKINGEST_AUTOMATION_WORK_VOLUME:topomare-rockingest-automation-work-v1 \
+  ROCKINGEST_BACKUP_SCRATCH_VOLUME:topomare-rockingest-backup-scratch-v1 \
+  ROCKINGEST_BACKUP_REPOSITORY_VOLUME:topomare-rockingest-restic-v1 \
   ROCKINGEST_APP_NETWORK:rockingest-app-v1 \
   ROCKINGEST_DATABASE_NETWORK:rockingest-database-network-v1 \
   ROCKINGEST_PROVIDER_NETWORK:topomare-providers-v1 \
@@ -636,7 +708,7 @@ for resource_spec in \
   ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:rockingest-codex-subscription-egress-v1 \
   ROCKINGEST_AUTOMATION_EGRESS_NETWORK:rockingest-automation-egress-v1 \
   ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1 \
-  ROCKINGEST_COMPUTE_EGRESS_NETWORK:rockingest-compute-egress-v1; do
+  ROCKINGEST_RECOVERY_EGRESS_NETWORK:rockingest-recovery-egress-v1; do
   resource_key=${resource_spec%%:*}
   expected_resource=${resource_spec#*:}
   [[ $(environment_value "$resource_key") == "$expected_resource" ]] || {
@@ -696,7 +768,7 @@ for network_spec in \
   ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:codex-subscription \
   ROCKINGEST_AUTOMATION_EGRESS_NETWORK:automation \
   ROCKINGEST_GITHUB_EGRESS_NETWORK:github \
-  ROCKINGEST_COMPUTE_EGRESS_NETWORK:compute; do
+  ROCKINGEST_RECOVERY_EGRESS_NETWORK:recovery; do
   network_key=${network_spec%%:*}
   policy_class=${network_spec##*:}
   network_name=$(environment_value "$network_key")
@@ -725,17 +797,9 @@ automation_egress_network=$(environment_value ROCKINGEST_AUTOMATION_EGRESS_NETWO
   printf 'automation egress hostname policy is absent or drifted\n' >&2
   exit 65
 }
-/bin/bash "$release_path/ops/production/provision-compute-egress.sh" --check >/dev/null
-mapfile -t image_references < <(jq -er '.artifacts[].reference' "$inventory")
-for reference in "${image_references[@]}"; do
-  [[ $reference =~ ^ghcr\.io/batestinha/rockingest-[a-z-]+@sha256:[a-f0-9]{64}$ ]] || exit 65
-  "$cosign" verify \
-    --certificate-identity "$signer" \
-    --certificate-oidc-issuer "$issuer" \
-    "$reference" >/dev/null
-  /usr/bin/docker pull "$reference"
-  [[ $(/usr/bin/docker image inspect "$reference" --format '{{json .RepoDigests}}') == *\"$reference\"* ]] || exit 65
-done
+ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS="$compute_host" \
+  /bin/bash "$release_path/ops/production/provision-recovery-egress.sh" --check >/dev/null
+verify_release_images
 
 compute_ssh_arguments=(
   -T -F /dev/null
@@ -771,28 +835,31 @@ compute_ssh() {
 }
 
 database_reference=$(environment_value ROCKINGEST_DATABASE_IMAGE)
-expected_outer_sha=$(sha256sum \
-  "$release_path/ops/production/strongsidecar-compute-ssh" | awk '{print $1}')
-expected_launcher_sha=$(sha256sum \
-  "$release_path/ops/production/strongsidecar-compute-launcher" | awk '{print $1}')
-compute_status=$(compute_ssh "boundary-status $database_reference" </dev/null)
-expected_status_prefix=$'outer_sha256='"$expected_outer_sha"$'\nlauncher_sha256='"$expected_launcher_sha"$'\nstaged_image='
-[[ $compute_status == "${expected_status_prefix}absent" \
-   || $compute_status == "${expected_status_prefix}${database_reference}" ]] || {
-  printf 'strongsidecar compute launchers differ from the signed release\n' >&2
-  exit 65
-}
-stage_result=$(compute_ssh "stage-image $database_reference" <"$compute_registry_config")
-[[ $stage_result == "staged_image=$database_reference" ]] || {
-  printf 'strongsidecar did not stage the exact signed database image\n' >&2
-  exit 65
-}
-[[ $(compute_ssh "boundary-status $database_reference" </dev/null) == \
-   "${expected_status_prefix}${database_reference}" ]] || {
-  printf 'strongsidecar did not retain the exact verified database image\n' >&2
-  exit 65
-}
-"${compose[@]}" --profile migration --profile runtime-access --profile codex-review --profile auto-patch --profile backup config --quiet
+if [[ $compute_mode == pinned-ssh ]]; then
+  expected_outer_sha=$(sha256sum \
+    "$release_path/ops/production/recovery-executor-ssh" | awk '{print $1}')
+  expected_launcher_sha=$(sha256sum \
+    "$release_path/ops/production/recovery-executor-launcher" | awk '{print $1}')
+  compute_status=$(compute_ssh "boundary-status $database_reference" </dev/null)
+  expected_status_prefix=$'outer_sha256='"$expected_outer_sha"$'\nlauncher_sha256='"$expected_launcher_sha"$'\nstaged_image='
+  [[ $compute_status == "${expected_status_prefix}absent" \
+     || $compute_status == "${expected_status_prefix}${database_reference}" ]] || {
+    printf 'recovery executor launchers differ from the signed release\n' >&2
+    exit 65
+  }
+  stage_result=$(compute_ssh "stage-image $database_reference" <"$compute_registry_config")
+  [[ $stage_result == "staged_image=$database_reference" ]] || {
+    printf 'recovery executor did not stage the exact signed database image\n' >&2
+    exit 65
+  }
+  [[ $(compute_ssh "boundary-status $database_reference" </dev/null) == \
+     "${expected_status_prefix}${database_reference}" ]] || {
+    printf 'recovery executor did not retain the exact verified database image\n' >&2
+    exit 65
+  }
+fi
+"${compose[@]}" --file ops/production/compose.heavy.yaml --profile migration \
+  --profile runtime-access --profile heavy --profile backup config --quiet
 
 prior_release=
 prior_environment=
@@ -914,7 +981,7 @@ rollback() {
     ln -sfn -- "$prior_environment" "$current_environment_link"
     if /usr/bin/docker compose --env-file "$prior_environment" \
       --file "$prior_release/ops/production/compose.yaml" \
-      --profile codex-review --profile auto-patch up -d --no-build --pull never; then
+      up -d --no-build --pull never database api web gateway; then
       prior_gateway_ready=false
       for _rollback_attempt in $(seq 1 30); do
         if curl --fail --silent --show-error \
@@ -931,7 +998,8 @@ rollback() {
     fi
   else
     touch /run/topomare/rockingest-ingress-disabled
-    "${compose[@]}" --profile codex-review --profile auto-patch stop || true
+    "${compose[@]}" --file "$release_path/ops/production/compose.heavy.yaml" \
+      --profile heavy stop || true
   fi
   if [[ $state_transition_started == true ]]; then
     if [[ -n $prior_previous_release && -n $prior_previous_environment ]]; then
@@ -959,7 +1027,7 @@ if [[ -n $prior_release ]]; then
   run_predeployment_backup
   /usr/bin/docker compose --env-file "$prior_environment" \
     --file "$prior_release/ops/production/compose.yaml" \
-    --profile codex-review --profile auto-patch stop
+    --profile heavy stop
 fi
 # The subscription release never shares a network namespace with the retired
 # API proxy. Exact Compose labels bound this cleanup to Rockingest's one former
@@ -1138,11 +1206,9 @@ require_gateway_status 404 /api/v1/catalog/tree \
 require_gateway_status 404 /api/not-part-of-browser-boundary \
   --header 'Host: rockingest.topomare.de'
 
-"${compose[@]}" --profile codex-review --profile auto-patch up -d --no-build --pull never \
-  ingestion-worker web-capture auto-patch codex-runtime-review codex-candidate-review
 gate_started=$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ)
 declare -A restart_baseline=()
-for container in $("${compose[@]}" --profile codex-review --profile auto-patch ps -q); do
+for container in $("${compose[@]}" ps -q database api web gateway); do
   restart_baseline[$container]=$(/usr/bin/docker inspect "$container" --format '{{.RestartCount}}')
 done
 for _gate_iteration in $(seq 1 60); do
@@ -1270,4 +1336,4 @@ rm -f -- /run/topomare/rockingest-ingress-disabled
 if ! "$cleanup" --apply; then
   printf 'Rockingest release is current, but scoped post-deployment cleanup failed and requires attention.\n' >&2
 fi
-printf 'Rockingest release %s passed the ten-minute gate.\n' "$commit"
+printf 'Rockingest release %s passed the ten-minute core-service gate; heavy jobs remain queue-only.\n' "$commit"

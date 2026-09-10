@@ -6,9 +6,9 @@ import test from "node:test";
 const rehearsalUrl = new URL("./backup-restore-rehearsal.sh", import.meta.url);
 const verifierUrl = new URL("./fixtures/verify-restored-storage.mjs", import.meta.url);
 const productionBackupUrl = new URL("../../ops/backup/run-backup.sh", import.meta.url);
-const restoreComputeUrl = new URL("../../ops/backup/verify-restore-compute.sh", import.meta.url);
+const restoreComputeUrl = new URL("../../ops/backup/verify-recovery-executor.sh", import.meta.url);
 const computeLauncherUrl = new URL(
-  "../../ops/production/strongsidecar-compute-launcher",
+  "../../ops/production/recovery-executor-launcher",
   import.meta.url
 );
 const restoredDatabaseVerifierUrl = new URL("../../ops/backup/verify-restored.sql", import.meta.url);
@@ -32,7 +32,7 @@ test("backup restore verifies numeric ACL identities and only Rockingest-owned s
   ]);
 
   assert.match(rehearsal, /getfacl -cpn "\$\{restore_storage\}"/u);
-  assert.match(rehearsal, /user:10001:rwx/u);
+  assert.match(rehearsal, /user:62005:rwx/u);
   assert.match(rehearsal, /user:0:r-x/u);
   assert.doesNotMatch(verifier, /\btopo_images\b/u);
   assert.match(verifier, /FROM source_documents/u);
@@ -43,10 +43,10 @@ test("backup rehearsal excludes only empty private upload staging", async () => 
   const rehearsal = await readFile(rehearsalUrl, "utf8");
 
   assert.match(rehearsal, /source_upload_staging=\$\{source_storage\}\/\.upload-staging/u);
-  assert.match(rehearsal, /stat -c '%u:%g:%a'.+10001:10001:700/u);
+  assert.match(rehearsal, /stat -c '%u:%g:%a'.+62005:62005:700/u);
   assert.match(
     rehearsal,
-    /--user 10001:10001[\s\S]+find \/app\/storage\/\.upload-staging[\s\S]+-print -quit/u
+    /--user 62005:62005[\s\S]+find \/app\/storage\/\.upload-staging[\s\S]+-print -quit/u
   );
   assert.match(rehearsal, /-path "\$\{source_upload_staging\}" -prune/u);
   assert.match(rehearsal, /--exclude='storage\/\.upload-staging'/u);
@@ -57,7 +57,7 @@ test("backup rehearsal excludes only empty private upload staging", async () => 
 test("production backup accepts only the exact root-only local Restic repository", async () => {
   const backup = await readFile(productionBackupUrl, "utf8");
 
-  assert.match(backup, /repository_root == \/var\/lib\/rockingest\/restic-repository/u);
+  assert.match(backup, /repository_root == \/var\/lib\/topomare\/rockingest\/restic-repository/u);
   assert.match(backup, /stat -c %u -- "\$repository_root"\) == 0/u);
   assert.match(backup, /stat -c %g -- "\$repository_root"\) == 0/u);
   assert.match(backup, /stat -c %a -- "\$repository_root"\) == 700/u);
@@ -70,7 +70,7 @@ test("backup rehearsal preserves production API secret-file fail-closed checks",
 
   assert.match(rehearsal, /INTERNAL_MUTATION_TOKEN_FILE=\/run\/rehearsal-secrets\/internal-mutation-token/u);
   assert.match(rehearsal, /--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER/u);
-  assert.match(rehearsal, /chmodSync\(path, 0o400\);[\s\S]+chownSync\(path, 10001, 10001\);/u);
+  assert.match(rehearsal, /chmodSync\(path, 0o400\);[\s\S]+chownSync\(path, 62005, 62005\);/u);
   assert.match(rehearsal, /"\$\{api_boundary_args\[@\]\}"/u);
   assert.doesNotMatch(rehearsal, /MODEL_CREDENTIAL|MODEL_PROXY|OPENAI_API_KEY/u);
   assert.doesNotMatch(rehearsal, /NODE_ENV=(?:development|test)/u);
@@ -98,7 +98,7 @@ test("restored proposal receipts bind the central payload digest to the sealed e
   assert.doesNotMatch(verifier, /receipt\.envelope_sha256/u);
 });
 
-test("isolated restore postgres exists only inside strongsidecar tmpfs compute", async () => {
+test("isolated restore postgres exists only inside the recovery executor tmpfs", async () => {
   const [backup, verifier, launcher, databaseImage, provisionStorage] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
     readFile(restoreComputeUrl, "utf8"),
@@ -111,10 +111,12 @@ test("isolated restore postgres exists only inside strongsidecar tmpfs compute",
   assert.match(provisionStorage, /stat -c %a.*restore_path.*== 700/su);
   assert.doesNotMatch(provisionStorage, /restore_postgres_uid/u);
   assert.doesNotMatch(backup, /initdb|pg_restore|pg_ctl/u);
-  assert.match(backup, /mode=\$\{RESTORE_COMPUTE_MODE:\?\}/u);
-  assert.match(backup, /mode == remote/u);
+  assert.match(backup, /mode=\$\{RECOVERY_EXECUTOR_MODE:\?\}/u);
+  assert.match(backup, /mode == local/u);
+  assert.match(backup, /\$mode =~ \^\(local\|pinned-ssh\)\$/u);
+  assert.match(backup, /local_executor=\/usr\/local\/bin\/rockingest-recovery-executor/u);
   assert.match(backup, /\/usr\/bin\/ssh "\$\{ssh_arguments\[@\]\}"/u);
-  assert.doesNotMatch(backup, /mode == local|local.*fallback/iu);
+  assert.doesNotMatch(backup, /local.*fallback/iu);
   const childDirectories = verifier.indexOf(
     'install -d -o postgres -g postgres -m 0700 -- "$pgdata" "$socket_dir"'
   );
@@ -131,8 +133,8 @@ test("isolated restore postgres exists only inside strongsidecar tmpfs compute",
   );
   assert.doesNotMatch(verifier, /\^\[a-f0-9-\]\{36\}\$/u);
   assert.match(verifier, /\.evidenceObjectCount[\s\S]+?\. <= 536870912 and floor == \./u);
-  assert.match(verifier, /restore compute request is not valid JSON/u);
-  assert.match(verifier, /restore compute request schema is invalid/u);
+  assert.match(verifier, /recovery executor request is not valid JSON/u);
+  assert.match(verifier, /recovery executor request schema is invalid/u);
 });
 
 test("runtime and restored ACL checks enforce the post-retirement role boundary", async () => {
@@ -184,7 +186,7 @@ test("backup host-pressure gate is portable across awk implementations", async (
   assert.doesNotMatch(backup, /awk -v load=/u);
 });
 
-test("production backup parses Restic JSON with portable separate jq flags", async () => {
+test("production backup parses Restic JSON with portable separate jq flags", async (context) => {
   const backup = await readFile(productionBackupUrl, "utf8");
   const snapshot = "a".repeat(64);
   const result = spawnSync("jq", [
@@ -199,8 +201,12 @@ test("production backup parses Restic JSON with portable separate jq flags", asy
     })}\n`
   });
 
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), snapshot);
+  if (process.platform === "win32" && result.error?.code === "ENOENT") {
+    context.diagnostic("jq execution is covered by Linux CI; this Windows host has no jq binary");
+  } else {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), snapshot);
+  }
   assert.match(backup, /jq -r -s '\[\.\[\] \| select\(\.message_type == "summary"\)\]/u);
   assert.doesNotMatch(backup, /jq -rrs/u);
 });

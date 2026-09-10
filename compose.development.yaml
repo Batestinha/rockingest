@@ -31,7 +31,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     restart: "no"
-    user: "10001:10001"
+    user: "62005:62005"
     read_only: true
     cap_drop:
       - ALL
@@ -57,7 +57,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
-    user: "10001:10001"
+    user: "62005:62005"
     read_only: true
     cap_drop:
       - ALL
@@ -91,7 +91,7 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
-    user: "10001:10001"
+    user: "62005:62005"
     read_only: true
     cap_drop:
       - ALL
@@ -102,9 +102,9 @@ services:
       XDG_CONFIG_HOME: /config
       XDG_DATA_HOME: /data
     tmpfs:
-      - /config:size=16m,uid=10001,gid=10001,mode=0700
-      - /data:size=16m,uid=10001,gid=10001,mode=0700
-      - /tmp:size=16m,uid=10001,gid=10001,mode=0700
+      - /config:size=16m,uid=62005,gid=62005,mode=0700
+      - /data:size=16m,uid=62005,gid=62005,mode=0700
+      - /tmp:size=16m,uid=62005,gid=62005,mode=0700
     ports:
       - "127.0.0.1:${WEB_PORT:-5174}:8080"
     volumes:
@@ -133,7 +133,7 @@ services:
       context: .
       dockerfile: workers/ingestion/Dockerfile
     restart: unless-stopped
-    user: "10001:10001"
+    user: "62005:62005"
     read_only: true
     cap_drop:
       - ALL
@@ -245,8 +245,8 @@ services:
       AUTOMATION_MAX_HOST_LOAD_1M: ${AUTOMATION_MAX_HOST_LOAD_1M:-}
       AUTOMATION_MIN_AVAILABLE_MEMORY_MB: ${AUTOMATION_MIN_AVAILABLE_MEMORY_MB:-}
       HOME: /tmp/controller
-      CODEX_CHILD_UID: "10002"
-      CODEX_CHILD_GID: "10002"
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
       CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
       GH_TOKEN: ${GH_TOKEN:-}
     volumes:
@@ -291,8 +291,8 @@ services:
       STORAGE_DIR: /app/storage
       PYTHONPATH: /app/workers/ingestion/src
       HOME: /tmp/controller
-      CODEX_CHILD_UID: "10002"
-      CODEX_CHILD_GID: "10002"
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
       CODEX_REVIEW_COMMAND: ${CODEX_REVIEW_COMMAND:-codex}
       CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
       CODEX_REVIEW_TIMEOUT_SECONDS: ${CODEX_REVIEW_TIMEOUT_SECONDS:-900}
@@ -336,8 +336,8 @@ services:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /app/storage
       HOME: /tmp/controller
-      CODEX_CHILD_UID: "10002"
-      CODEX_CHILD_GID: "10002"
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
       CODEX_CANDIDATE_AUTOMATION_COMMAND: ${CODEX_CANDIDATE_AUTOMATION_COMMAND:-codex}
       CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
       CODEX_CANDIDATE_AUTOMATION_LIMIT: ${CODEX_CANDIDATE_AUTOMATION_LIMIT:-5}

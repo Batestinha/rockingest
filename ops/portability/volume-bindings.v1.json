@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "topomare.volume-bindings.v1",
+  "service": "rockingest",
+  "dataPolicy": "clean-start",
+  "bindings": [
+    { "volume": "topomare-rockingest-postgres-v1", "path": "/var/lib/topomare/rockingest/postgres", "class": "state", "uid": 999, "gid": 999, "mode": "0750" },
+    { "volume": "topomare-rockingest-evidence-v1", "path": "/srv/topomare-data/apps/rockingest/evidence", "class": "bulk", "uid": 62005, "gid": 62005, "mode": "0750" },
+    { "volume": "topomare-rockingest-automation-git-v1", "path": "/var/lib/topomare/rockingest/automation-git", "class": "state", "uid": 0, "gid": 0, "mode": "0700" },
+    { "volume": "topomare-rockingest-automation-work-v1", "path": "/var/lib/topomare/rockingest/automation-work", "class": "state", "uid": 0, "gid": 0, "mode": "0700" },
+    { "volume": "topomare-rockingest-backup-scratch-v1", "path": "/var/lib/topomare/rockingest/backup-scratch", "class": "state", "uid": 0, "gid": 0, "mode": "0700" },
+    { "volume": "topomare-rockingest-restic-v1", "path": "/var/lib/topomare/rockingest/restic-repository", "class": "state", "uid": 0, "gid": 0, "mode": "0700" }
+  ]
+}

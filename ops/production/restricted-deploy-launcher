@@ -13,10 +13,17 @@ readonly max_envelope_expanded_bytes=20971520
 readonly max_release_archive_bytes=41943040
 
 [[ $(id -u) == 0 ]] || { printf 'restricted deployment requires root\n' >&2; exit 77; }
-[[ ${SSH_ORIGINAL_COMMAND:-} == rockingest-deploy ]] || {
-  printf 'only the fixed rockingest-deploy operation is accepted\n' >&2
-  exit 64
-}
+local_stage=false
+case ${SSH_ORIGINAL_COMMAND:-} in
+  rockingest-deploy) ;;
+  rockingest-stage-local) local_stage=true ;;
+  *) printf 'only fixed signed deployment operations are accepted\n' >&2; exit 64 ;;
+esac
+if $local_stage; then
+  local_verifier=/usr/local/libexec/topomare-rockingest-local-release-signature
+  [[ -f $local_verifier && ! -L $local_verifier && $(stat -c '%u:%g:%h:%a' "$local_verifier") == 0:0:1:555 ]] || exit 77
+  source "$local_verifier"
+fi
 [[ -x $deployer ]] || { printf 'reviewed host deployer is unavailable\n' >&2; exit 69; }
 [[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
 installed_cosign_version=$("$cosign" version --json 2>/dev/null | jq -er '.gitVersion') || {
@@ -41,7 +48,6 @@ cleanup() {
 trap cleanup EXIT
 install -d -o 0 -g 0 -m 0700 -- "$validation_home"
 export HOME=$validation_home
-export XDG_CACHE_HOME=$validation_home/.cache
 
 dd of="$envelope" bs=1M count=17 iflag=fullblock status=none
 envelope_size=$(stat -c %s -- "$envelope")
@@ -81,6 +87,7 @@ tar -xf "$envelope_tar" --no-same-owner --no-same-permissions -C "$validation_di
 for name in "${expected_entries[@]}"; do
   [[ -f $validation_dir/$name && ! -L $validation_dir/$name ]] || exit 65
 done
+if ! $local_stage; then
 for bundle_name in inventory.bundle release.bundle; do
   jq -e '
     .mediaType == "application/vnd.dev.sigstore.bundle.v0.3+json"
@@ -97,6 +104,9 @@ done
   --certificate-identity "$signer" \
   --certificate-oidc-issuer "$issuer" \
   "$validation_dir/release.tar.gz" >/dev/null
+else
+  verify_local_release_blob "$validation_dir/release.tar.gz" "$validation_dir/release.bundle"
+fi
 
 release_dir="$validation_dir/release"
 release_tar="$validation_dir/release.tar"
@@ -163,13 +173,20 @@ mapfile -t declared_release_files < <(
   jq -er '.files[] | select(type == "string")' "$release_dir/deployment-manifest.json" | LC_ALL=C sort
 )
 expected_release_files=(
+  .topomare-source.json
   SHA256SUMS
   deployment-manifest.json
   inventory.json
   ops/production/compose.yaml
-  ops/production/provision-compute-egress.sh
-  ops/production/strongsidecar-compute-launcher
-  ops/production/strongsidecar-compute-ssh
+  ops/production/compose.heavy.yaml
+  ops/production/provision-recovery-egress.sh
+  ops/production/provision-recovery-executor.sh
+  ops/production/recovery-executor-launcher
+  ops/production/recovery-executor-ssh
+  ops/production/systemd/topomare-rockingest-recovery-executor-firewall.service
+  ops/production/systemd/topomare-rockingest-recovery-executor-ssh.service
+  ops/portability/runtime-configuration.v1.json
+  ops/portability/volume-bindings.v1.json
   publication/api.publication.json
   publication/automation.publication.json
   publication/database.publication.json
@@ -197,26 +214,46 @@ jq -e --argjson fileCount "$actual_file_count" '
   and (.files | index("inventory.json") != null)
   and (.files | index("runtime-images.env") != null)
   and (.files | index("ops/production/compose.yaml") != null)
-  and (.files | index("ops/production/provision-compute-egress.sh") != null)
-  and (.files | index("ops/production/strongsidecar-compute-launcher") != null)
-  and (.files | index("ops/production/strongsidecar-compute-ssh") != null)
+  and (.files | index("ops/production/compose.heavy.yaml") != null)
+  and (.files | index("ops/portability/runtime-configuration.v1.json") != null)
+  and (.files | index("ops/portability/volume-bindings.v1.json") != null)
+  and (.files | index("ops/production/provision-recovery-egress.sh") != null)
+  and (.files | index("ops/production/provision-recovery-executor.sh") != null)
+  and (.files | index("ops/production/recovery-executor-launcher") != null)
+  and (.files | index("ops/production/recovery-executor-ssh") != null)
+  and (.files | index("ops/production/systemd/topomare-rockingest-recovery-executor-firewall.service") != null)
+  and (.files | index("ops/production/systemd/topomare-rockingest-recovery-executor-ssh.service") != null)
 ' "$release_dir/deployment-manifest.json" >/dev/null
 [[ $(sha256sum "$release_dir/inventory.json" | awk '{print $1}') == \
    $(jq -er .inventorySha256 "$release_dir/deployment-manifest.json") ]] || exit 65
 
+if $local_stage; then
+  verify_local_release_blob "$release_dir/inventory.json" "$validation_dir/inventory.bundle"
+  manifest_signer=$(jq -er '.security.localReleaseSigner.principal' /etc/topomare/host-profile.json)
+else
 "$cosign" verify-blob \
   --bundle "$validation_dir/inventory.bundle" \
   --certificate-identity "$signer" \
   --certificate-oidc-issuer "$issuer" \
   "$release_dir/inventory.json" >/dev/null
+  manifest_signer=$signer
+fi
 
-jq -e --arg signer "$signer" --argjson inventory "$(cat "$release_dir/inventory.json")" '
+jq -e --arg signer "$manifest_signer" --argjson inventory "$(cat "$release_dir/inventory.json")" '
   .schemaVersion == "rockingest.deployment-bundle.v1"
   and .signerIdentity == $signer
   and (.source.commit | test("^[a-f0-9]{40}$"))
   and (.source.tree | test("^[a-f0-9]{40}$"))
   and .source == $inventory.source
 ' "$release_dir/deployment-manifest.json" >/dev/null
+jq -e --argjson inventory "$(cat "$release_dir/inventory.json")" '
+  .schemaVersion == "topomare.staged-source.v1"
+  and .service == "rockingest"
+  and .repository == "https://github.com/Batestinha/rockingest"
+  and .commit == $inventory.source.commit
+  and .tree == $inventory.source.tree
+  and (keys == ["commit", "repository", "schemaVersion", "service", "tree"])
+' "$release_dir/.topomare-source.json" >/dev/null
 
 [[ $(jq -er .schemaVersion "$release_dir/publication-index.json") == \
    rockingest.oci-publication-index.v1 ]] || exit 65
@@ -231,6 +268,19 @@ for role in database api web gateway ingestion web-capture automation; do
   [[ -f $receipt && ! -L $receipt ]] || exit 65
   jq -e --arg name "$role.publication.json" '.receipts | index($name) != null' \
     "$release_dir/publication-index.json" >/dev/null
+  if $local_stage; then
+    jq -e --arg role "$role" --arg signer "$signer" --arg issuer "$issuer" --argjson inventory "$(cat "$release_dir/inventory.json")" '
+      .schemaVersion == "rockingest.retained-image-acceptance.v1"
+      and .role == $role and .source == $inventory.source
+      and .immutableReference == ($inventory.artifacts[] | select(.role == $role) | .reference)
+      and .digest == ($inventory.artifacts[] | select(.role == $role) | .digest)
+      and .originalImageSignatureVerified == true
+      and .certificateIdentity == $signer and .certificateIssuer == $issuer
+      and (.nativeVerificationSha256 | test("^[a-f0-9]{64}$"))
+      and (.imageId | test("^sha256:[a-f0-9]{64}$"))
+      and (.sourceDeploymentCommit | test("^[a-f0-9]{40}$"))
+    ' "$receipt" >/dev/null
+  else
   jq -e --arg role "$role" --argjson inventory "$(cat "$release_dir/inventory.json")" '
     .role == $role
     and .schemaVersion == "rockingest.oci-publication-receipt.v1"
@@ -240,6 +290,11 @@ for role in database api web gateway ingestion web-capture automation; do
     and .attestations == ($inventory.artifacts[] | select(.role == $role) | .attestations)
     and .source == $inventory.source
   ' "$receipt" >/dev/null
+  fi
 done
 
-exec "$deployer" "$release_dir"
+if $local_stage; then
+  "$deployer" "$release_dir" --stage-only
+else
+  exec "$deployer" "$release_dir"
+fi

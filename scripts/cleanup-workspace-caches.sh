@@ -5,7 +5,7 @@ apply=false
 [[ ${1:-} == --apply ]] && { apply=true; shift; }
 [[ $# == 0 ]] || { printf 'usage: cleanup-workspace-caches.sh [--apply]\n' >&2; exit 64; }
 root=$(git rev-parse --show-toplevel)
-[[ $root == /home/sidecar/rockingest || $(git -C "$root" remote get-url origin) == *Batestinha/rockingest.git ]] || {
+[[ $(git -C "$root" remote get-url origin) == *Batestinha/rockingest.git ]] || {
   printf 'refused non-Rockingest workspace\n' >&2
   exit 65
 }

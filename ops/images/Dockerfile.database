@@ -91,13 +91,13 @@ RUN test "$(restic version | awk '{print $2}')" = "0.19.1"; \
 COPY ops/database/postgres-init.sh /docker-entrypoint-initdb.d/010-rockingest-roles.sh
 COPY ops/database/production-entrypoint.sh /usr/local/bin/rockingest-database-entrypoint
 COPY ops/backup/run-backup.sh /usr/local/bin/rockingest-backup
-COPY ops/backup/verify-restore-compute.sh /usr/local/bin/rockingest-restore-compute
+COPY ops/backup/verify-recovery-executor.sh /usr/local/bin/rockingest-recovery-executor
 COPY ops/backup /opt/rockingest/backup
 COPY db/migrations /opt/rockingest/migrations
 RUN chmod 0555 \
   /usr/local/bin/rockingest-database-entrypoint \
   /usr/local/bin/rockingest-backup \
-  /usr/local/bin/rockingest-restore-compute
+  /usr/local/bin/rockingest-recovery-executor
 
 ENTRYPOINT ["rockingest-database-entrypoint"]
 CMD ["postgres"]

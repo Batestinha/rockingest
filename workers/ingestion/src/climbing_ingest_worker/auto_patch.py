@@ -1997,7 +1997,6 @@ def verification_child_environment(
             "TMP": str(isolated_root / "tmp"),
             "TEMP": str(isolated_root / "tmp"),
             "TMPDIR": str(isolated_root / "tmp"),
-            "XDG_CACHE_HOME": str(isolated_root / "cache"),
             "NPM_CONFIG_CACHE": str(isolated_root / "cache" / "npm"),
             "NPM_CONFIG_USERCONFIG": "/dev/null",
             "PYTHONDONTWRITEBYTECODE": "1",

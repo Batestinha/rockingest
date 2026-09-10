@@ -1,0 +1,32 @@
+services:
+  ingestion-worker:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      WORKER_RUN_ONCE: "true"
+
+  web-capture:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      WEB_CAPTURE_RUN_ONCE: "true"
+
+  auto-patch:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      AUTO_PATCH_RUN_ONCE: "true"
+
+  codex-runtime-review:
+    profiles: [heavy]
+    restart: "no"
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto --run-once
+
+  codex-candidate-review:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      CODEX_CANDIDATE_AUTOMATION_RUN_ONCE: "true"

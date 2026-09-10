@@ -160,7 +160,7 @@ test("Codex auth metadata and document validation fail closed", () => {
 
 test("secret files and the four remaining database roles have exact boundaries", () => {
   assert.doesNotThrow(() => validateSecretFileMetadata(
-    "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", metadata({ gid: 10001, mode: 0o100440 })
+    "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", metadata({ gid: 62005, mode: 0o100440 })
   ));
   assert.doesNotThrow(() => validateSecretFileMetadata(
     "ROCKINGEST_BACKUP_DATABASE_URL_FILE", metadata()
@@ -191,8 +191,8 @@ test("images, source binds, resources, and host limits remain release locked", (
   assert.equal(validateImageReference(reference, "api"), reference);
   assert.throws(() => validateImageReference("rockingest-api:latest", "api"),
     /image_not_digest_pinned/u);
-  assert.equal(validateResticRepository("/var/lib/rockingest/restic-repository"),
-    "/var/lib/rockingest/restic-repository");
+  assert.equal(validateResticRepository("/var/lib/topomare/rockingest/restic-repository"),
+    "/var/lib/topomare/rockingest/restic-repository");
   const missingAutomationEgress = new Map(environment);
   missingAutomationEgress.delete("ROCKINGEST_AUTOMATION_EGRESS_NETWORK");
   assert.throws(() => validateReleaseEnvironment(missingAutomationEgress, { allowExample: true }),

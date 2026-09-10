@@ -120,49 +120,49 @@ jobs:
         id: scan_database
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/database.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/database.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
       - name: Prepare API OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" api
       - name: Scan API image archive
         id: scan_api
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/api.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/api.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
       - name: Prepare web OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" web
       - name: Scan web image archive
         id: scan_web
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/web.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/web.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
       - name: Prepare gateway OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" gateway
       - name: Scan gateway image archive
         id: scan_gateway
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/gateway.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/gateway.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
       - name: Prepare ingestion OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" ingestion
       - name: Scan ingestion image archive
         id: scan_ingestion
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/ingestion.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/ingestion.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
       - name: Prepare web-capture OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" web-capture
       - name: Scan capture image archive
         id: scan_capture
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/web-capture.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/web-capture.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
       - name: Prepare automation OCI layout for vulnerability scanning
         run: scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" automation
       - name: Scan automation image archive
         id: scan_automation
         continue-on-error: true
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
-        with: { input: /home/runner/work/_temp/rockingest-release/automation.oci, severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: /home/runner/work/_temp/trivy-cache }
+        with: { input: "${{ runner.temp }}/rockingest-release/automation.oci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true, cache-dir: "${{ runner.temp }}/trivy-cache" }
 
       - name: Enforce vulnerability scan gate
         env:
@@ -278,7 +278,7 @@ jobs:
             --receipts "$RUNNER_TEMP/publication-receipts" \
             --output "$RUNNER_TEMP/bundle-tree"
           tar -C "$RUNNER_TEMP/bundle-tree" -czf "$RUNNER_TEMP/release.tar.gz" \
-            deployment-manifest.json inventory.json ops publication publication-index.json \
+            .topomare-source.json deployment-manifest.json inventory.json ops publication publication-index.json \
             runtime-images.env SHA256SUMS workers
           cosign sign-blob --yes \
             --bundle "$RUNNER_TEMP/inventory.bundle" \
@@ -340,10 +340,27 @@ jobs:
           DEPLOY_PORT: ${{ vars.ROCKINGEST_DEPLOY_PORT }}
           DEPLOY_KEY: ${{ secrets.ROCKINGEST_DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.ROCKINGEST_DEPLOY_KNOWN_HOSTS }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.ROCKINGEST_CLOUDFLARE_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.ROCKINGEST_CLOUDFLARE_ACCESS_CLIENT_SECRET }}
         run: |
-          [[ "$DEPLOY_HOST" =~ ^[a-z0-9][a-z0-9-]*\.[a-z0-9-]+\.ts\.net$ ]]
-          [[ "$DEPLOY_USER" == root && "$DEPLOY_PORT" == 10000 ]]
+          set -Eeuo pipefail
+          [[ "$DEPLOY_HOST" == deploy.topomare.de ]]
+          [[ "$DEPLOY_USER" == root && "$DEPLOY_PORT" == 22 ]]
           [[ -n "$DEPLOY_KEY" && -n "$KNOWN_HOSTS" ]]
+          [[ "$CF_ACCESS_CLIENT_ID" =~ ^[A-Za-z0-9._-]{10,255}$ ]]
+          [[ "$CF_ACCESS_CLIENT_SECRET" =~ ^([a-f0-9]{64}|cfast_[A-Za-z0-9]{48})$ ]]
+          export TUNNEL_SERVICE_TOKEN_ID="$CF_ACCESS_CLIENT_ID"
+          export TUNNEL_SERVICE_TOKEN_SECRET="$CF_ACCESS_CLIENT_SECRET"
+          unset CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET
+          cloudflared="$RUNNER_TEMP/cloudflared-2026.8.3"
+          curl --fail --silent --show-error --location \
+            https://github.com/cloudflare/cloudflared/releases/download/2026.8.3/cloudflared-linux-amd64 \
+            --output "$cloudflared"
+          printf '%s  %s\n' \
+            f29324fe934d1e100617484c78deef803c4dc2cd351d645bbde42e96b4fccc5e \
+            "$cloudflared" | sha256sum --check --strict
+          chmod 0500 "$cloudflared"
+          [[ $("$cloudflared" --version) == 'cloudflared version 2026.8.3 '* ]]
           install -d -m 0700 "$RUNNER_TEMP/ssh"
           printf '%s\n' "$DEPLOY_KEY" >"$RUNNER_TEMP/ssh/key"
           printf '%s\n' "$KNOWN_HOSTS" >"$RUNNER_TEMP/ssh/known_hosts"
@@ -352,18 +369,39 @@ jobs:
           [[ $(wc -l <"$RUNNER_TEMP/ssh/known_hosts") == 1 ]]
           IFS=' ' read -r known_host_endpoint known_host_type known_host_key known_host_extra \
             <"$RUNNER_TEMP/ssh/known_hosts"
-          [[ "$known_host_endpoint" == "[$DEPLOY_HOST]:$DEPLOY_PORT" ]]
+          [[ "$known_host_endpoint" == "$DEPLOY_HOST" ]]
           [[ "$known_host_type" == ssh-ed25519 ]]
           [[ "$known_host_key" =~ ^[A-Za-z0-9+/]+={0,2}$ && -z "$known_host_extra" ]]
-          openssl version >/dev/null
-          proxy_command="openssl s_client -quiet -verify_return_error \
-          -verify_hostname $DEPLOY_HOST -connect $DEPLOY_HOST:$DEPLOY_PORT \
-          -servername $DEPLOY_HOST"
+          proxy_command="$cloudflared access ssh --hostname %h"
+          probe_output="$RUNNER_TEMP/cloudflare-access-probe.log"
           set +e
-          ssh -T -p "$DEPLOY_PORT" -i "$RUNNER_TEMP/ssh/key" \
-            -o BatchMode=yes -o IdentitiesOnly=yes \
+          printf invalid-envelope | ssh -T -p "$DEPLOY_PORT" -i "$RUNNER_TEMP/ssh/key" \
+            -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
             -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
             -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o RequestTTY=no \
+            -o "ProxyCommand=$proxy_command" \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" rockingest-deploy >"$probe_output" 2>&1
+          probe_status=$?
+          set -e
+          [[ $probe_status == 65 ]]
+          grep -q 'deployment envelope could not be decompressed within its fixed limit' "$probe_output"
+          rm -f "$probe_output"
+          jq -cnS --arg runId "$GITHUB_RUN_ID" --arg runAttempt "$GITHUB_RUN_ATTEMPT" \
+            --arg commit "$GITHUB_SHA" --arg hostname "$DEPLOY_HOST" \
+            --arg testedAt "$(date -u +%Y-%m-%dT%H:%M:%S.%6NZ)" \
+            '{schemaVersion:"topomare.rockingest.github-delivery-probe.v1",runId:$runId,
+              runAttempt:$runAttempt,commit:$commit,hostname:$hostname,
+              cloudflaredVersion:"2026.8.3",serviceAuth:true,hostKeyPinned:true,
+              forcedCommandRejectedInvalidEnvelope:true,testedAt:$testedAt}' \
+            >"$RUNNER_TEMP/github-delivery-probe.json"
+          set +e
+          ssh -T -p "$DEPLOY_PORT" -i "$RUNNER_TEMP/ssh/key" \
+            -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            -o ClearAllForwardings=yes -o ForwardAgent=no -o RequestTTY=no \
             -o "ProxyCommand=$proxy_command" \
             -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" \
             "$DEPLOY_USER@$DEPLOY_HOST" rockingest-deploy \
@@ -372,6 +410,24 @@ jobs:
           set -e
           [[ $status == 0 ]] || exit "$status"
           echo 'deployed=true' >>"$GITHUB_OUTPUT"
+
+      - name: Sign the real GitHub-to-target delivery probe
+        if: steps.deploy.outputs.deployed == 'true'
+        run: |
+          cosign sign-blob --yes \
+            --bundle "$RUNNER_TEMP/github-delivery-probe.bundle" \
+            "$RUNNER_TEMP/github-delivery-probe.json"
+
+      - name: Retain the real GitHub-to-target delivery probe
+        if: steps.deploy.outputs.deployed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rockingest-cloudflare-delivery-probe-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/github-delivery-probe.json
+            ${{ runner.temp }}/github-delivery-probe.bundle
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Record active and previous registry protections
         if: steps.deploy.outputs.deployed == 'true'

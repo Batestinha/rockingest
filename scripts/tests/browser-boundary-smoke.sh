@@ -24,8 +24,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-test "$(docker image inspect --format '{{.Config.User}}' "$web_image")" = "10001:10001"
-test "$(docker image inspect --format '{{.Config.User}}' "$gateway_image")" = "10001:10001"
+test "$(docker image inspect --format '{{.Config.User}}' "$web_image")" = "62005:62005"
+test "$(docker image inspect --format '{{.Config.User}}' "$gateway_image")" = "62005:62005"
 docker network create --internal "$network" >/dev/null
 
 docker run -d --name "$web_container" --network "$network" --network-alias web \
@@ -61,14 +61,14 @@ docker run -d --name "$api_container" --network "$network" --network-alias api \
   ' >/dev/null
 
 docker run -d --name "$gateway_container" --network "$network" \
-  --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --tmpfs /tmp:size=32m,uid=10001,gid=10001,mode=0700 \
+  --user 62005:62005 --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:size=32m,uid=62005,gid=62005,mode=0700 \
   "$gateway_image" >/dev/null
 
-test "$(docker exec "$web_container" id -u)" = "10001"
-test "$(docker exec "$web_container" id -g)" = "10001"
-test "$(docker exec "$gateway_container" id -u)" = "10001"
-test "$(docker exec "$gateway_container" id -g)" = "10001"
+test "$(docker exec "$web_container" id -u)" = "62005"
+test "$(docker exec "$web_container" id -g)" = "62005"
+test "$(docker exec "$gateway_container" id -u)" = "62005"
+test "$(docker exec "$gateway_container" id -g)" = "62005"
 
 docker run --rm -i --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
   "$node_image" node - "$gateway_container" <<'NODE'

@@ -26,10 +26,9 @@ authorize moving, deleting, adopting, or cleaning any pre-existing resource.
 
 ## Protected provenance
 
-Every path matching `/home/sidecar/climbing-guide-ingest*`, including all
-checkouts and live storage under such a path, is read-only provenance outside
-Rockingest ownership. No deployment, migration, cleanup, or recovery operation
-may inspect, mount, alter, adopt, or delete it.
+Every historical checkout and live-storage source is read-only provenance
+outside Rockingest ownership. No deployment, migration, cleanup, or recovery
+operation may mount, alter, adopt, or delete it.
 
 ## External authority
 
@@ -55,10 +54,13 @@ Rockingest owns only the fixed paths and storage classes listed below. The local
 Restic repository shares the evidence-media fault domain and is not sufficient
 off-host recovery by itself.
 
-`strongsidecar` is an approved coordinated node. Rockingest may use only its
-dedicated account, pinned host key, forced compute command, signed image
-allowlist, and explicitly provisioned Rockingest storage. It does not gain
-general shell, sudo, Docker, or unrelated filesystem authority.
+A profile-selected recovery node may be used only through the dedicated
+`topomare-recovery-executor` account, pinned host key, restricted account
+shell, forced recovery command, signed image allowlist, and explicitly
+provisioned runtime tmpfs. That account can reach rootful Docker solely so the
+reviewed launcher can stage and run the fixed image; it has no general shell,
+sudo, PTY, forwarding, or unrelated filesystem authority. The separate
+`topomare-recovery` append-only repository account has no Docker access.
 
 GitHub owns Actions and GHCR infrastructure. Rockingest owns its workflow
 policy, signed Inventory V3 bundles, release evidence, and seven package
@@ -83,7 +85,7 @@ Current production may create or manage only these state-host paths:
 - `/opt/topomare/rockingest/incoming/{envelope,validation}.*` bounded transient
   trees
 - `/run/topomare/rockingest-ingress-disabled` transient deployment gate
-- `/run/topomare-rockingest-compute-egress-firewall.sha256` live firewall
+- `/run/topomare-rockingest-recovery-egress-firewall.sha256` live firewall
   receipt
 
 Signed release directories contain minimal runtime files and verification
@@ -98,7 +100,8 @@ current commissioning release/environment alias.
 - `/usr/local/libexec/topomare-rockingest-container-launcher`
 - `/usr/local/libexec/topomare-rockingest-provision-deploy-transport`
 - `/usr/local/libexec/topomare-rockingest-provision-storage`
-- `/usr/local/libexec/topomare-rockingest-compute-egress`
+- `/usr/local/libexec/topomare-rockingest-recovery-egress`
+- `/usr/local/libexec/topomare-rockingest-provision-recovery-executor`
 - `/usr/local/libexec/topomare-rockingest-cleanup`
 - `/usr/local/libexec/topomare-rockingest-codex-auth-import`
 - `/usr/local/libexec/topomare-rockingest-record-subscription-cutover-acceptance`
@@ -106,15 +109,15 @@ current commissioning release/environment alias.
 - `topomare-rockingest-deploy-ssh.service`
 - `topomare-rockingest-backup.service` and `.timer`
 - `topomare-rockingest-restore-rehearsal.service` and `.timer`
-- the exact compute-egress drop-in for the shared egress firewall unit.
+- the exact recovery-egress drop-in for the shared egress firewall unit.
 
 The host runs only Docker Compose and reviewed launchers. Backup and restore
 timers invoke only the operation-allowlisted container launcher. No host Node,
 Python, parser, Codex, application, or arbitrary scheduler job is owned.
 
-On `strongsidecar`, the only Rockingest execution boundary is the dedicated
-forced SSH entry point and the installed
-`topomare-rockingest-compute-launcher` inside the bounded compute instance.
+On a remote recovery node, the only Rockingest execution boundary is the
+dedicated forced SSH entry point and installed recovery-executor launcher,
+guarded by the client-IP firewall and dedicated sshd units.
 Its accepted operations are `boundary-status`, `stage-image`, and
 `restore-rehearsal` for one exact database-image digest.
 
@@ -122,15 +125,15 @@ Its accepted operations are `boundary-status`, `stage-image`, and
 
 | Resource | Backing/role |
 | --- | --- |
-| `/srv/topomare-data/apps/rockingest/evidence` | encrypted HDD; immutable originals/evidence; `10001:10001` mode `0750` with exact ACL |
-| `/srv/topomare-data/apps/rockingest/restore-scratch` | encrypted HDD; root-only bounded recovery staging; mode `0700` |
-| `/srv/topomare-data/apps/rockingest/restic-repository` | encrypted HDD; root-only encrypted repository; mode `0700`, 30-day retention |
-| `rockingest-database-volume-v1` | PostgreSQL state on the Docker root |
-| `rockingest-immutable-evidence-v1` | exact bind volume for the evidence path |
-| `rockingest-backup-scratch-v1` | exact bind volume for restore scratch |
-| `rockingest-backup-repository-v1` | exact bind volume for the Restic path |
-| `rockingest-automation-work-v1` | generated worktrees and automation state |
-| `rockingest-automation-git-<commit>` | release-labelled Git metadata for one verified commit |
+| `/srv/topomare-data/apps/rockingest/evidence` | encrypted HDD; immutable originals/evidence; `62005:62005` mode `0750` with exact ACL |
+| `/var/lib/topomare/rockingest/backup-scratch` | root-only bounded recovery staging; mode `0700` |
+| `/var/lib/topomare/rockingest/restic-repository` | root-only encrypted repository; mode `0700`, 30-day retention |
+| `topomare-rockingest-postgres-v1` | PostgreSQL state under `/var/lib/topomare/rockingest` |
+| `topomare-rockingest-evidence-v1` | exact bind volume for the evidence path |
+| `topomare-rockingest-backup-scratch-v1` | exact bind volume for restore scratch |
+| `topomare-rockingest-restic-v1` | exact bind volume for the Restic path |
+| `topomare-rockingest-automation-work-v1` | generated worktrees and automation state |
+| `topomare-rockingest-automation-git-v1` | clean-start automation Git metadata, reset to the enabled signed release before each queued run |
 
 No Platform or RockDB storage is mounted. Source originals, rendered evidence,
 extraction artifacts, captured assets, page versions, and web snapshots are
@@ -163,8 +166,8 @@ historical relations even while those relations remain.
 - `rockingest-automation-egress-v1` — reviewed ChatGPT auth/product and GitHub
   HTTPS traffic on one default route; parser-patch controller only.
 - `rockingest-github-egress-v1` — GitHub traffic retained for additive rollback.
-- `rockingest-compute-egress-v1` — host-firewalled SSH to
-  `192.168.8.163:22`; backup container only.
+- `rockingest-recovery-egress-v1` — host-firewalled SSH to the exact endpoint
+  selected by the signed host profile; backup container only.
 - `topomare-providers-v1` — external coordinated Platform/RockDB network; API
   only.
 
@@ -185,8 +188,8 @@ Only these state-host endpoints are owned:
 - `127.0.0.1:3350` — gateway upstream for Platform routing;
 - `127.0.0.1:3351` — private health/readiness/Prometheus target;
 - `127.0.0.1:2222` — dedicated forced-command delivery sshd;
-- Tailscale Funnel TLS-terminated TCP `10000` — public forwarding only to the
-  dedicated loopback sshd.
+- `deploy.topomare.de` through Cloudflare Tunnel and Access Service Auth —
+  public forwarding only to the dedicated loopback sshd.
 
 Historical development ports 4100/5174 are not production inputs.
 

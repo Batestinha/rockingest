@@ -331,9 +331,9 @@ test("UID reaper stops and kills every matching non-zombie process", async () =>
   const procRoot = await mkdtemp(path.join(tmpdir(), "codex-proc-test-"));
   try {
     for (const [processId, processUid, state] of [
-      [31, 10002, "S"],
-      [32, 10002, "R"],
-      [33, 10002, "Z"],
+      [31, 62010, "S"],
+      [32, 62010, "R"],
+      [33, 62010, "Z"],
       [34, 10003, "S"]
     ] as const) {
       const processDirectory = path.join(procRoot, String(processId));
@@ -344,8 +344,8 @@ test("UID reaper stops and kills every matching non-zombie process", async () =>
       );
     }
     const signals: Array<[number, NodeJS.Signals]> = [];
-    assert.deepEqual(await childUidProcessIds(10002, procRoot), [31, 32]);
-    assert.equal(await reapChildUidProcesses(10002, {
+    assert.deepEqual(await childUidProcessIds(62010, procRoot), [31, 32]);
+    assert.equal(await reapChildUidProcesses(62010, {
       procRoot,
       killProcess: (processId, signal) => {
         signals.push([processId, signal]);
@@ -366,7 +366,7 @@ test("UID reaper stops and kills every matching non-zombie process", async () =>
 });
 
 test("child boundary reaps after success and failure, never while Codex is active", async () => {
-  const child = { uid: 10002 };
+  const child = { uid: 62010 };
   const successEvents: string[] = [];
   const result = await runWithCodexChildBoundary(
     child,

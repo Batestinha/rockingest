@@ -2,15 +2,33 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const firewallUrl = new URL("../../ops/production/restricted-egress-firewall", import.meta.url);
+const firewallPath = fileURLToPath(firewallUrl);
+const gitBash = join(
+  process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe"
+);
 const firewall = await readFile(firewallUrl, "utf8");
 const manifest = JSON.parse(await readFile(
   new URL("../../ops/integration/platform-egress-policy.rockingest.json", import.meta.url),
   "utf8"
 ));
+
+function msysPath(value) {
+  const absolute = resolve(value);
+  if (process.platform !== "win32") return absolute;
+  return absolute.replace(/^([A-Za-z]):/u,
+    (_match, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+}
+
+test("restricted egress reload atomically replaces its owned table without destroy", () => {
+  assert.match(firewall,
+    /add table \$\{firewall_family\} \$\{firewall_table\}[\s\S]*delete table \$\{firewall_family\} \$\{firewall_table\}[\s\S]*table \$\{firewall_family\} \$\{firewall_table\}/u);
+  assert.doesNotMatch(firewall, /destroy table/u);
+});
 
 test("Codex subscription egress implements the reviewed positive hostname boundary", () => {
   const codex = manifest.networks.find((network) => network.class === "codex-subscription");
@@ -77,10 +95,19 @@ async function reviewDnsWith(records) {
   });
   await chmod(getent, 0o700);
   try {
-    return spawnSync("bash", [firewallUrl.pathname, "review-dns"], {
-      encoding: "utf8",
-      env: { ...process.env, PATH: `${directory}:${process.env.PATH}` }
-    });
+    if (process.platform !== "win32") {
+      return spawnSync("bash", [firewallPath, "review-dns"], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${directory}:${process.env.PATH}` }
+      });
+    }
+    return spawnSync(gitBash, [
+      "-lc",
+      'export PATH="$1:$PATH"; exec "$2" review-dns',
+      "restricted-egress-test",
+      msysPath(directory),
+      msysPath(firewallPath)
+    ], { encoding: "utf8", timeout: 10_000 });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

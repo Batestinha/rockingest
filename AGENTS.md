@@ -28,8 +28,9 @@
 - `ops/production/compose.yaml` is the only state-host production Compose
   input. Images are digest-qualified; no builds, source mounts, Docker socket,
   host app runtime, mutable tags, or host dependency aliases are allowed.
-- `strongsidecar` is an approved Rockingest compute and durable-storage node.
-  It may retain only explicitly provisioned Rockingest storage classes, such as
+- Recovery execution is selected only by `topomare.host-profile.v1`: `local`
+  or `pinned-ssh` through the `topomare.recovery-executor.v1` forced-command
+  boundary. A recovery node may retain only explicitly provisioned Rockingest storage classes, such as
   encrypted Restic repositories, backups, evidence, database replicas, or
   automation work. Every persistent class needs a fixed dedicated path,
   ownership and mode checks, encryption at rest, capacity monitoring, an
@@ -38,21 +39,20 @@
   Compute jobs still require signed digest-pinned images, bounded input/output,
   explicit CPU/memory/time limits, and tmpfs for ephemeral input, credentials,
   and scratch.
-- State-host remote orchestration must use a dedicated pinned-host-key SSH
+- Remote recovery orchestration must use a dedicated pinned-host-key SSH
   identity and fixed forced command with reviewed operation-specific compute
-  and storage allowlists in `topomare-rockingest-compute-launcher`. Never
+  and storage allowlists in `topomare-rockingest-recovery-executor`. Never
   request interactive SSH, sudo, or browser authentication. A workload
   configured for remote execution or storage must fail closed rather than
   silently fall back to the state host. Registry or repository authentication
   may be received only on stdin into `/run` and must be destroyed on every
   exit.
 - GitHub production delivery uses only the dedicated sshd bound to
-  `127.0.0.1:2222` and the persistent TLS-terminated TCP Tailscale Funnel on
-  port `10000`. GitHub SSH must traverse an OpenSSL proxy that verifies the
-  Funnel certificate hostname before applying the pinned SSH host key. Both
+  `127.0.0.1:2222` and `deploy.topomare.de` through a pinned Cloudflare Tunnel
+  and Access Service Auth policy. Both
   sshd and its sole `authorized_keys` entry must force
   `topomare-rockingest-restricted-deploy`; interactive login, forwarding, TTYs,
-  passwords, the host's ordinary SSH listener, and alternate Funnel ports are
+  passwords, the host's ordinary SSH listener, and alternate public ports are
   forbidden. GitHub receives the client key and pinned host key only from
   `/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519` and
   `/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts` on stdin.
@@ -73,8 +73,8 @@
 
 ## Change hygiene
 
-- Do not alter or clean `/home/sidecar/climbing-guide-ingest*` provenance
-  checkouts or live storage.
+- Do not alter, clean, or delete retained pre-migration provenance checkouts,
+  source releases, or archived experimental storage.
 - Keep stable wire identifiers (`CLIMBING_INGEST`, `climbing-ingest`,
   `climbing_ingest.submit`) unless owners version the contracts together.
 - Use append-only migrations. Never rewrite an applied migration.

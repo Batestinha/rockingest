@@ -47,14 +47,14 @@ RUN npm ci --omit=dev --workspace @topomare/rockingest-core --workspace @topomar
     /usr/local/bin/yarn \
     /usr/local/bin/yarnpkg
 
-RUN groupadd --gid 10001 rockingest \
-  && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin rockingest
+RUN groupadd --gid 62005 rockingest \
+  && useradd --uid 62005 --gid 62005 --no-create-home --shell /usr/sbin/nologin rockingest
 
-COPY --chown=10001:10001 --from=build /app/packages/core/dist packages/core/dist
-COPY --chown=10001:10001 --from=build /app/apps/api/dist apps/api/dist
-COPY --chown=10001:10001 db db
-COPY --chown=10001:10001 ops/database ops/database
+COPY --chown=62005:62005 --from=build /app/packages/core/dist packages/core/dist
+COPY --chown=62005:62005 --from=build /app/apps/api/dist apps/api/dist
+COPY --chown=62005:62005 db db
+COPY --chown=62005:62005 ops/database ops/database
 
-USER 10001:10001
+USER 62005:62005
 EXPOSE 4100
 CMD ["node", "apps/api/dist/server.js"]

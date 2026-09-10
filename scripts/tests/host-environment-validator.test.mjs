@@ -8,7 +8,7 @@ import test from "node:test";
 const deploy = await readFile(
   new URL("../../ops/production/host-deploy-release.sh", import.meta.url),
   "utf8"
-);
+).then((contents) => contents.replaceAll("\r\n", "\n"));
 const programMatch = deploy.match(
   /# BEGIN ROCKINGEST_ENVIRONMENT_FILE_VALIDATOR\nif ! awk '\n([\s\S]*?)\n' "\$environment_path"; then\n/u
 );
@@ -19,13 +19,16 @@ const valuePatternMatch = deploy.match(
 );
 assert.ok(valuePatternMatch?.[1], "the host scalar-value pattern must remain extractable");
 const valuePattern = valuePatternMatch[1];
+const posixTool = (name) => process.platform === "win32"
+  ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "usr", "bin", `${name}.exe`)
+  : name;
 
 async function validationStatus(contents) {
   const directory = await mkdtemp(join(tmpdir(), "rockingest-environment-validator."));
   const fixture = join(directory, "production.env");
   try {
     await writeFile(fixture, contents, { mode: 0o600 });
-    return spawnSync("awk", [program, fixture], { encoding: "utf8" });
+    return spawnSync(posixTool("awk"), [program, fixture], { encoding: "utf8" });
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
@@ -63,7 +66,7 @@ test("host environment validator rejects malformed or ambiguous assignments", as
 test("host scalar reader accepts OCI references and rejects shell syntax", () => {
   const accepted = [
     `ghcr.io/batestinha/rockingest-api@sha256:${"a".repeat(64)}`,
-    "rockingest-automation-git-5843ecd224061e40f25448a310116c3623d52e43",
+    "topomare-rockingest-automation-git-v1",
     "rockingest-database-network-v1",
     "5843ecd224061e40f25448a310116c3623d52e43"
   ];
@@ -78,14 +81,14 @@ test("host scalar reader accepts OCI references and rejects shell syntax", () =>
     "value=other"
   ];
   for (const value of accepted) {
-    const result = spawnSync("grep", ["-E", `^ROCKINGEST_VALUE=${valuePattern}$`], {
+    const result = spawnSync(posixTool("grep"), ["-E", `^ROCKINGEST_VALUE=${valuePattern}$`], {
       input: `ROCKINGEST_VALUE=${value}\n`,
       encoding: "utf8"
     });
     assert.equal(result.status, 0, `unexpectedly rejected ${value}`);
   }
   for (const value of rejected) {
-    const result = spawnSync("grep", ["-E", `^ROCKINGEST_VALUE=${valuePattern}$`], {
+    const result = spawnSync(posixTool("grep"), ["-E", `^ROCKINGEST_VALUE=${valuePattern}$`], {
       input: `ROCKINGEST_VALUE=${value}\n`,
       encoding: "utf8"
     });
