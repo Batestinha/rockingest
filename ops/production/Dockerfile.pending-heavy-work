@@ -1,0 +1,6 @@
+ARG RETAINED_API_IMAGE
+FROM ${RETAINED_API_IMAGE}
+USER 0:0
+COPY ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
+RUN chmod 0444 /app/ops/production/pending-heavy-work.mjs
+USER 10001:10001

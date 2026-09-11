@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { pendingHeavyWork } from "./pending-heavy-work.mjs";
 import {
   parseEnvironment,
   renderCompose,
@@ -211,4 +212,26 @@ test("images, source binds, resources, and host limits remain release locked", (
   excessiveMemory.services["ingestion-worker"].mem_limit = "3g";
   assert.throws(() => validateRenderedCompose(excessiveMemory, environment, { allowExample: true }),
     /compose_memory_limit_invalid:ingestion-worker/u);
+});
+
+test("pending heavy work includes interrupted last items and retains due-time and read-only boundaries", async () => {
+  const queries = [];
+  const database = { query: async (sql, values) => {
+    queries.push({ sql, values });
+    assert.match(sql, /^SELECT EXISTS /u);
+    assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|FOR UPDATE|SKIP LOCKED)\b/u);
+    const interruptedIngestion = sql.includes("FROM ingestion_runs WHERE status IN ('queued','processing')");
+    const interruptedCodex = sql.includes("FROM codex_jobs") && sql.includes("state = 'running' OR");
+    return { rows: [{ pending: interruptedIngestion || interruptedCodex }] };
+  } };
+  const pending = await pendingHeavyWork(database);
+  assert.deepEqual(pending, { "rockingest-capture": false, "rockingest-ingestion": true,
+    "rockingest-runtime-review": true, "rockingest-candidate-review": true, "rockingest-automation": true });
+  for (const { sql, values } of queries.filter(({ sql }) => sql.includes("FROM codex_jobs"))) {
+    assert.match(sql, /available_at <= now\(\)/u);
+    assert.match(sql, /state = 'rate_limited' AND next_retry_at <= now\(\)/u);
+    assert.ok(values[0].every((workload) => ["runtime_review", "candidate_review", "targeted_repair", "parser_patch"].includes(workload)));
+  }
+  const empty = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: false }] }) });
+  assert.ok(Object.values(empty).every((hint) => hint === false));
 });
