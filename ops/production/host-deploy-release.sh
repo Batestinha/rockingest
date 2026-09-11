@@ -243,15 +243,29 @@ while IFS= read -r relative_file; do
 done < <(cd "$release_source" && find . -type f -printf '%P\n' | LC_ALL=C sort)
 
 verify_release_images() {
-  local reference
+  local reference role receipt local_principal local_api
   local -a image_references=()
   mapfile -t image_references < <(jq -er '.artifacts[].reference' "$inventory")
   for reference in "${image_references[@]}"; do
     [[ $reference =~ ^ghcr\.io/batestinha/rockingest-[a-z-]+@sha256:[a-f0-9]{64}$ ]] || return 65
-    "$cosign" verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$reference" >/dev/null || return
+    role=$(jq -er --arg ref "$reference" '.artifacts[] | select(.reference == $ref) | .role' "$inventory") || return
+    receipt="$release_source/publication/$role.publication.json"
+    local_api=false
+    if [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-api-probe-image.v1 ]]; then
+      # Inventory and complete bundle have already crossed the same trusted
+      # local signature boundary; retain exact source/repository/digest checks.
+      local_principal=$(jq -er '.security.localReleaseSigner.principal' /etc/topomare/host-profile.json) || return
+      verify_local_api_image_receipt "$receipt" "$inventory" "$role" "$local_principal" || return
+      local_api=true
+    else
+      "$cosign" verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$reference" >/dev/null || return
+    fi
     /usr/bin/docker pull "$reference" || return
     [[ $(/usr/bin/docker image inspect "$reference" --format '{{json .RepoDigests}}') == *\"$reference\"* \
        && $(/usr/bin/docker image inspect "$reference" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || return 65
+    if $local_api; then
+      [[ $(/usr/bin/docker image inspect "$reference" --format '{{.Id}}') == $(jq -er .imageId "$receipt") ]] || return 65
+    fi
   done
 }
 if [[ $deployment_operation == --stage-only ]]; then

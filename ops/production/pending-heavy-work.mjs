@@ -10,12 +10,11 @@ export async function pendingHeavyWork(database) {
   const codex = (workloads) => exists(`SELECT 1 FROM codex_jobs WHERE workload = ANY($1::text[])
     AND (state = 'running' OR (available_at <= now()
       AND (state = 'queued' OR (state = 'rate_limited' AND next_retry_at <= now()))))`, [workloads]);
+  // Capture startup also retires no-longer-eligible checks. Hint their presence
+  // without selecting a source or bypassing its monitoring/attempt policy.
   const capture = await exists(`SELECT 1 FROM web_source_checks check_row
-    JOIN web_sources source ON source.id = check_row.web_source_id
-    WHERE (check_row.status = 'queued' OR (check_row.status = 'processing'
-      AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now()) AND check_row.attempt_count < 3))
-      AND source.monitoring_status <> 'archived'
-      AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')`)
+    WHERE check_row.status = 'queued' OR (check_row.status = 'processing'
+      AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now()))`)
     || await exists(`SELECT 1 FROM web_sources source WHERE source.monitoring_status = 'active'
       AND source.next_check_at <= now() AND NOT EXISTS (SELECT 1 FROM web_source_checks existing
         WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`);
@@ -31,11 +30,40 @@ export async function pendingHeavyWork(database) {
         AND NOT EXISTS (SELECT 1 FROM codex_candidate_decision_proposals proposal WHERE proposal.candidate_entity_id = candidate.id)
         AND NOT EXISTS (SELECT 1 FROM codex_jobs live_job WHERE live_job.workload = 'candidate_review'
           AND live_job.resource_type = 'ingestion_run' AND live_job.resource_id = candidate.ingestion_run_id
+          AND live_job.state IN ('queued','running','rate_limited'))`)
+    || await exists(`SELECT 1 FROM training_campaigns c
+      JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
+      JOIN training_campaign_metrics m ON m.campaign_id = c.id AND m.iteration_id = i.id
+      WHERE c.status = 'running' AND c.auto_run_enabled = true
+        AND i.status IN ('awaiting_codex','failed','awaiting_parser_patch')
+        AND jsonb_array_length(COALESCE(m.metrics_json->'blockers','[]'::jsonb)) > 0
+        AND m.pages_total > 0 AND m.pages_reviewed >= m.pages_total
+        AND COALESCE((m.metrics_json->>'reviewFailures')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'highFindings')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'mediumCriticalFindings')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'unresolvedRuntimeFindingCount')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'runtimeMustReviewCandidateCount')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'qualityFailureCount')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'routeTablePagesWithoutRoutes')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'unreviewedParserClaimCount')::int,0) = 0
+        AND COALESCE((m.metrics_json->>'untrustedParserClaimCount')::int,0) = 0
+        AND NOT EXISTS (SELECT 1 FROM candidate_entities candidate WHERE candidate.ingestion_run_id = m.ingestion_run_id
+          AND (candidate.review_state = 'pending' OR (candidate.review_state = 'needs_more_context' AND candidate.entity_type = 'access_note')))
+        AND NOT EXISTS (SELECT 1 FROM codex_jobs live_job WHERE live_job.workload = 'candidate_review'
+          AND live_job.resource_type = 'training_campaign' AND live_job.resource_id = c.id
           AND live_job.state IN ('queued','running','rate_limited'))`);
   const automation = await codex(["parser_patch"])
     || await exists(`SELECT 1 FROM auto_patch_runs WHERE status IN
       ('queued','claimed','fixtures_generated','verifying','patch_required','patched','verified','pr_opened','auto_merge_queued','rollback_queued')`)
-    || await exists(`SELECT 1 FROM parser_gap_clusters cluster WHERE cluster.status = 'eligible'
+    || await exists(`SELECT 1 FROM parser_gap_clusters cluster WHERE
+      (cluster.status = 'eligible' OR (cluster.status = 'superseded' AND cluster.eligibility_json->>'eligible' = 'true'
+        AND EXISTS (SELECT 1 FROM parser_gap_evidence e
+          JOIN deterministic_feedback_items d ON d.id = e.source_id AND e.source_kind = 'deterministic_feedback'
+          JOIN llm_runtime_reviews rr ON rr.id = d.review_id
+          JOIN training_campaign_metrics m ON m.ingestion_run_id = rr.ingestion_run_id AND m.status = 'awaiting_parser_patch'
+          JOIN training_campaigns tc ON tc.id = m.campaign_id AND tc.current_iteration_id = m.iteration_id
+          WHERE e.cluster_id = cluster.id AND rr.provider = 'codex-candidate-feedback'
+            AND d.status IN ('useful','implemented') AND tc.status = 'running' AND tc.auto_run_enabled IS TRUE)))
       AND NOT EXISTS (SELECT 1 FROM auto_patch_runs run WHERE run.cluster_id = cluster.id
         AND run.status IN ('queued','claimed','fixtures_generated','verifying','patch_required','patched','verified','pr_opened','auto_merge_queued','rollback_queued'))`);
   return { "rockingest-capture": capture, "rockingest-ingestion": ingestion,

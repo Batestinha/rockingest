@@ -159,3 +159,26 @@ export function validateRetainedImageReceipt(receipt, target, artifact, source) 
   `retained_image_receipt_invalid:${target.role}`);
   return receipt;
 }
+
+// A required local API addition is not an originally keyless-signed image.
+// Its exact build/base/probe evidence is covered by the existing trusted local
+// signatures over the inventory and complete deployment bundle.
+export function validateLocalApiImageReceipt(receipt, target, artifact, source, principal) {
+  invariant(target.role === "api" && exactKeys(receipt, ["schemaVersion", "verifiedAt", "source", "role",
+    "immutableReference", "digest", "imageId", "baseReference", "baseImageId",
+    "probeSha256", "buildReceiptSha256", "signerPrincipal"])
+    && receipt.schemaVersion === "rockingest.local-api-probe-image.v1"
+    && canonicalTimestamp(receipt.verifiedAt) && exactKeys(receipt.source, ["commit", "tree"])
+    && receipt.source.commit === source.commit && receipt.source.tree === source.tree
+    && receipt.role === "api" && receipt.immutableReference === artifact.reference
+    && receipt.digest === artifact.digest && digestPattern.test(receipt.imageId)
+    && digestPattern.test(receipt.baseImageId)
+    && receipt.baseReference.startsWith(`${target.repository}@`)
+    && digestPattern.test(receipt.baseReference.slice(target.repository.length + 1))
+    && receipt.immutableReference === `${target.repository}@${receipt.digest}`
+    && /^[a-f0-9]{64}$/u.test(receipt.probeSha256)
+    && /^[a-f0-9]{64}$/u.test(receipt.buildReceiptSha256)
+    && /^[a-z0-9][a-z0-9._-]{2,79}$/u.test(principal ?? "")
+    && receipt.signerPrincipal === principal, "local_api_image_receipt_invalid");
+  return receipt;
+}

@@ -27,3 +27,24 @@ verify_local_release_blob() {
      && $(sha256sum -- "$blob" | awk '{print $1}') == "$blob_sha" \
      && $(sha256sum -- "$signature" | awk '{print $1}') == "$signature_sha" ]] || return 65
 }
+
+# Only after the caller verifies BOTH existing local bundle/inventory signatures.
+# No GitHub runner/certificate identity is invented for this locally built API.
+verify_local_api_image_receipt() {
+  local receipt=$1 inventory=$2 role=$3 expected_principal=$4
+  [[ $role == api ]] || return 65
+  jq -e --arg role "$role" --arg principal "$expected_principal" --slurpfile inventory "$inventory" '
+    .schemaVersion == "rockingest.local-api-probe-image.v1"
+    and (keys == (["schemaVersion","verifiedAt","source","role","immutableReference","digest","imageId",
+      "baseReference","baseImageId","probeSha256","buildReceiptSha256","signerPrincipal"] | sort))
+    and .role == $role and .source == $inventory[0].source
+    and .signerPrincipal == $principal
+    and .immutableReference == ($inventory[0].artifacts[] | select(.role == $role) | .reference)
+    and .digest == ($inventory[0].artifacts[] | select(.role == $role) | .digest)
+    and (.digest | test("^sha256:[a-f0-9]{64}$"))
+    and .immutableReference == ("ghcr.io/batestinha/rockingest-api@" + .digest)
+    and (.baseReference | test("^ghcr.io/batestinha/rockingest-api@sha256:[a-f0-9]{64}$"))
+    and (.imageId | test("^sha256:[a-f0-9]{64}$")) and (.baseImageId | test("^sha256:[a-f0-9]{64}$"))
+    and (.probeSha256 | test("^[a-f0-9]{64}$")) and (.buildReceiptSha256 | test("^[a-f0-9]{64}$"))
+  ' "$receipt" >/dev/null
+}
