@@ -48,3 +48,24 @@ verify_local_api_image_receipt() {
     and (.probeSha256 | test("^[a-f0-9]{64}$")) and (.buildReceiptSha256 | test("^[a-f0-9]{64}$"))
   ' "$receipt" >/dev/null
 }
+
+verify_local_browser_image_receipt() {
+  local receipt=$1 inventory=$2 role=$3 expected_principal=$4
+  [[ $role == api || $role == web || $role == gateway ]] || return 65
+  jq -e --arg role "$role" --arg principal "$expected_principal" --slurpfile inventory "$inventory" '
+    .schemaVersion == "rockingest.local-browser-image.v1"
+    and (keys == (["schemaVersion","verifiedAt","source","role","immutableReference","digest","imageId",
+      "dockerfile","dockerfileSha256","buildReceiptSha256","signerPrincipal"] | sort))
+    and .role == $role and .source == $inventory[0].source
+    and .signerPrincipal == $principal
+    and (.verifiedAt | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"))
+    and .immutableReference == ($inventory[0].artifacts[] | select(.role == $role) | .reference)
+    and .digest == ($inventory[0].artifacts[] | select(.role == $role) | .digest)
+    and (.digest | test("^sha256:[a-f0-9]{64}$"))
+    and .immutableReference == ("ghcr.io/batestinha/rockingest-" + $role + "@" + .digest)
+    and (.imageId | test("^sha256:[a-f0-9]{64}$"))
+    and .dockerfile == (if $role == "gateway" then "ops/images/Dockerfile.gateway" else "apps/" + $role + "/Dockerfile" end)
+    and (.dockerfileSha256 | test("^[a-f0-9]{64}$"))
+    and (.buildReceiptSha256 | test("^[a-f0-9]{64}$"))
+  ' "$receipt" >/dev/null
+}

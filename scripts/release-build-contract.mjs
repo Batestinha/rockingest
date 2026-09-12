@@ -182,3 +182,23 @@ export function validateLocalApiImageReceipt(receipt, target, artifact, source, 
     && receipt.signerPrincipal === principal, "local_api_image_receipt_invalid");
   return receipt;
 }
+
+// Browser API, web and gateway builds may use the provisioned local release authority. The
+// signed inventory and bundle bind the build receipt, exact source and image;
+// no GitHub certificate or original-image attestation is asserted.
+export function validateLocalBrowserImageReceipt(receipt, target, artifact, source, principal) {
+  invariant(["api", "web", "gateway"].includes(target.role) && exactKeys(receipt, ["schemaVersion", "verifiedAt", "source", "role",
+    "immutableReference", "digest", "imageId", "dockerfile", "dockerfileSha256", "buildReceiptSha256", "signerPrincipal"])
+    && receipt.schemaVersion === "rockingest.local-browser-image.v1"
+    && canonicalTimestamp(receipt.verifiedAt) && exactKeys(receipt.source, ["commit", "tree"])
+    && receipt.source.commit === source.commit && receipt.source.tree === source.tree
+    && receipt.role === target.role && receipt.immutableReference === artifact.reference
+    && receipt.digest === artifact.digest && digestPattern.test(receipt.imageId)
+    && receipt.immutableReference === `${target.repository}@${receipt.digest}`
+    && receipt.dockerfile === (target.role === "gateway" ? "ops/images/Dockerfile.gateway" : `apps/${target.role}/Dockerfile`)
+    && /^[a-f0-9]{64}$/u.test(receipt.dockerfileSha256)
+    && /^[a-f0-9]{64}$/u.test(receipt.buildReceiptSha256)
+    && /^[a-z0-9][a-z0-9._-]{2,79}$/u.test(principal ?? "")
+    && receipt.signerPrincipal === principal, "local_browser_image_receipt_invalid");
+  return receipt;
+}

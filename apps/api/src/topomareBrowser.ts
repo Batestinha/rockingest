@@ -12,6 +12,8 @@ const MAX_PROVIDER_RESPONSE_BYTES = 8 * 1024 * 1024;
 export type RockingestProvider = "platform" | "rockdb";
 
 export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
+  { provider: "platform", method: "GET", externalPath: "/api/v1/auth/hub", upstreamPath: "/v1/auth/hub" },
+  { provider: "platform", method: "POST", externalPath: "/api/v1/auth/logout/workspace", upstreamPath: "/v1/auth/logout/workspace" },
   { provider: "platform", method: "GET", externalPath: "/api/v1/auth/login", upstreamPath: "/v1/auth/login" },
   { provider: "platform", method: "GET", externalPath: "/api/v1/auth/callback", upstreamPath: "/v1/auth/callback" },
   { provider: "platform", method: "GET", externalPath: "/api/v1/auth/session", upstreamPath: "/v1/auth/session" },

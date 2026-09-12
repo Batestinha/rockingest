@@ -59,6 +59,15 @@
   Agents may invoke the reviewed provisioning consumer but must never print
   either file or place the private key in argv or an environment variable.
 - `compose.development.yaml` is development-only and may build/mount source.
+- The provisioned local signed delivery path may stage API/web/gateway images
+  using `rockingest.local-browser-image.v1` receipts. Both inventory and bundle
+  must verify against the existing host-profile signer. Receipts bind the exact
+  source, normal Dockerfile, build evidence and published image digest/ID; the
+  installed consumer checks source labels. A configuration-only gateway build
+  may select the normal Dockerfile's `retained-browser-gateway` target with the
+  exact previously verified gateway digest, preserving its binary and packages.
+  Other roles keep their existing
+  verification, and this path does not claim a GitHub signing identity.
 - Production validator changes need positive and negative targeted tests.
 - Do not add host Node/Python/application systemd jobs. Scheduling may invoke
   only a reviewed container launcher.
@@ -82,3 +91,9 @@
   only when explicitly authorized and required infrastructure is isolated.
 - Frontend remains Ant Design with Lucide icons; do not create substitute
   component/icon systems.
+
+## Brand wording
+
+User-facing Portuguese uses “Topo & Maré” without an article: “de Topo & Maré”,
+“em Topo & Maré”, and “para Topo & Maré”. Use “Hub” as the Hub header subtitle.
+Presentation names do not change stable application identifiers.

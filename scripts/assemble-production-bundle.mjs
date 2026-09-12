@@ -11,7 +11,8 @@ import {
   validatePublicationIndex,
   validatePublicationReceipt,
   validateRetainedImageReceipt,
-  validateLocalApiImageReceipt
+  validateLocalApiImageReceipt,
+  validateLocalBrowserImageReceipt
 } from "./release-build-contract.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 
@@ -94,7 +95,9 @@ async function main() {
     const receipt = JSON.parse(await readFile(path, "utf8"));
     const artifact = inventory.artifacts.find((candidate) => candidate.role === target.role);
     if (!artifact) fail(`inventory artifact is missing: ${target.role}`);
-    if (input.localPrincipal && receipt.schemaVersion === "rockingest.local-api-probe-image.v1") {
+    if (input.localPrincipal && receipt.schemaVersion === "rockingest.local-browser-image.v1") {
+      validateLocalBrowserImageReceipt(receipt, target, artifact, inventory.source, input.localPrincipal);
+    } else if (input.localPrincipal && receipt.schemaVersion === "rockingest.local-api-probe-image.v1") {
       validateLocalApiImageReceipt(receipt, target, artifact, inventory.source, input.localPrincipal);
     } else {
       (input.localPrincipal ? validateRetainedImageReceipt : validatePublicationReceipt)(receipt, target, artifact, inventory.source);

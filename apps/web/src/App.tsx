@@ -1,3 +1,4 @@
+import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authCopy, autoSignIn, resetLoginAttempt } from "./browser-auth.js";
 import {
   Alert,
   App as AntApp,
@@ -23,6 +24,7 @@ import {
   CheckCircle2,
   Database,
   Eye,
+  Home,
   LogIn,
   LogOut,
   RefreshCw,
@@ -32,7 +34,7 @@ import {
   Wrench,
   X
 } from "lucide-react";
-import { Component, useCallback, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   ApiError,
   beginLogin,
@@ -868,7 +870,6 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
   const logout = async () => {
     try {
       await ingestApi.logout();
-      window.location.assign("/");
     } catch (error) {
       void message.error(error instanceof Error ? error.message : "Logout failed.");
     }
@@ -895,7 +896,8 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
         </nav>
         <Space wrap className="session-actions">
           <Text className="signed-in-user">{session.user.displayName}</Text>
-          <Button icon={<LogOut size={16} />} onClick={() => void logout()}>Sign out</Button>
+          <Button icon={<Home size={16} />} href="/api/v1/auth/hub">{authCopy().hub}</Button>
+          <Button icon={<LogOut size={16} />} onClick={() => void logout()}>{authCopy().logout}</Button>
         </Space>
       </Header>
       {codexWarning ? (
@@ -918,12 +920,16 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
 }
 
 function SessionBoundary() {
+  const generation = useRef(0);
+  const stopped = useRef(false);
   const [session, setSession] = useState<Session>();
   const [access, setAccess] = useState<WorkspaceAccess>({ review: false, operate: false, submit: false, configure: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    if (stopped.current) return;
+    const attempt = ++generation.current;
     void ingestApi.session()
       .then(async (value) => {
         const [review, operation, submission, configuration] = await Promise.allSettled([
@@ -950,18 +956,49 @@ function SessionBoundary() {
         if (!Object.values(nextAccess).some(Boolean)) {
           throw new ApiError(403, "application_access_denied", "This account has no Rockingest workspace grant.");
         }
+        if (attempt !== generation.current) return;
+        resetLoginAttempt();
         setAccess(nextAccess);
         setSession(value);
         setError(undefined);
       })
       .catch((reason: unknown) => {
+        if (attempt !== generation.current) return;
         setSession(undefined);
-        setError(reason instanceof ApiError && reason.status === 401
-          ? undefined
-          : reason instanceof Error ? reason.message : "Session service is unavailable.");
+        if (reason instanceof ApiError && reason.status === 401) {
+          if (reason.code === 'session_signed_out') {
+            stopped.current = true;
+            setError(authCopy().signedOut);
+          } else if (!autoSignIn('/api')) setError(authCopy().loop);
+        } else setError(reason instanceof Error ? reason.message : authCopy().failed);
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (attempt === generation.current) setLoading(false); });
   }, []);
+
+  useEffect(() => {
+    const visible = () => { if (document.visibilityState === 'visible') load(); };
+    const signedOut = () => {
+      stopped.current = true;
+      ++generation.current;
+      setSession(undefined);
+      setLoading(false);
+      setError(authCopy().signedOut);
+    };
+    load();
+    window.addEventListener('focus', load);
+    window.addEventListener('pageshow', load);
+    document.addEventListener('visibilitychange', visible);
+    window.addEventListener(AUTH_INVALID_EVENT, load);
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut);
+    return () => {
+      ++generation.current;
+      window.removeEventListener('focus', load);
+      window.removeEventListener('pageshow', load);
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener(AUTH_INVALID_EVENT, load);
+      window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
+    };
+  }, [load]);
 
   if (loading) {
     return (
@@ -977,14 +1014,10 @@ function SessionBoundary() {
         <Card className="session-card">
           <Text className="eyebrow">TOPOMARE</Text>
           <Title level={2}>Rockingest workspace</Title>
-          <Paragraph>
-            Sign in with the dedicated Topomare browser session to capture immutable sources, supervise extraction,
-            apply a human Final Stamp, and submit strict Catalog proposals.
-          </Paragraph>
-          {error ? <Alert type="error" showIcon message="Session unavailable" description={error} /> : null}
-          <Button type="primary" size="large" icon={<LogIn size={18} />} onClick={beginLogin}>
-            Sign in with Topomare
-          </Button>
+          {error ? <Alert type="error" showIcon message={error} /> : <Spin />}
+          {error === authCopy().signedOut || error === authCopy().loop ? <Button type="primary" size="large" icon={<LogIn size={18} />} onClick={beginLogin}>
+            {authCopy().login}
+          </Button> : null}
         </Card>
       </div>
     );

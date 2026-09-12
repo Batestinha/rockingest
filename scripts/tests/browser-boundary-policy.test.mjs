@@ -26,6 +26,8 @@ const exactRoutes = [
   "/api/v1/auth/callback",
   "/api/v1/auth/session",
   "/api/v1/auth/logout",
+  "/api/v1/auth/hub",
+  "/api/v1/auth/logout/workspace",
   "/api/v1/integrations/climbing-ingest/review-authorization",
   "/api/v1/integrations/climbing-ingest/operation-authorization",
   "/api/v1/integrations/climbing-ingest/submission-authorization",
@@ -44,6 +46,9 @@ test("Caddy exposes only the reviewed browser API boundary", () => {
   assert.match(caddyfile, /handle \/api\/\* \{\s+respond [^\n]+ 404/u);
   assert.doesNotMatch(caddyfile, /handle \/api\/\* \{\s+reverse_proxy/u);
   assert.match(caddyfile, /header_up -Authorization/u);
+  assert.match(caddyfile, /@centralGet \{\s+method GET\s+path [^\n]*\/api\/v1\/auth\/hub(?: |\n)/u);
+  assert.match(caddyfile, /@centralPost \{\s+method POST\s+path [^\n]*\/api\/v1\/auth\/logout\/workspace(?: |\n)/u);
+  assert.doesNotMatch(caddyfile, /backchannel-logout/u);
   assert.match(caddyfile, /reverse_proxy web:8080/u);
   for (const retiredPublicRoute of [
     "/api/review/catalog-proposals",

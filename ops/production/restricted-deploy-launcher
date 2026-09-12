@@ -269,7 +269,9 @@ for role in database api web gateway ingestion web-capture automation; do
   jq -e --arg name "$role.publication.json" '.receipts | index($name) != null' \
     "$release_dir/publication-index.json" >/dev/null
   if $local_stage; then
-    if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-api-probe-image.v1 ]]; then
+    if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
+      verify_local_browser_image_receipt "$receipt" "$release_dir/inventory.json" "$role" "$manifest_signer"
+    elif [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-api-probe-image.v1 ]]; then
       verify_local_api_image_receipt "$receipt" "$release_dir/inventory.json" "$role" "$manifest_signer"
     else
     jq -e --arg role "$role" --arg signer "$signer" --arg issuer "$issuer" --argjson inventory "$(cat "$release_dir/inventory.json")" '

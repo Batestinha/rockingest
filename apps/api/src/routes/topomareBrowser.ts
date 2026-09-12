@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CatalogPublicationError } from "../catalogPublication.js";
 import {
   projectTopomareBrowserSession,
+  requireBrowserMutationCsrf,
   TOPOMARE_BROWSER_ROUTE_MAPPINGS,
   TopomareBrowserError,
   type TopomareBrowserUpstream
@@ -96,6 +97,7 @@ export async function registerTopomareBrowserRoutes(
         try {
           const upstream = upstreams[mapping.provider];
           const context = upstream.context(request.headers);
+          if (mapping.upstreamPath === "/v1/auth/logout/workspace") requireBrowserMutationCsrf(context);
           let exactReplayBody: string | null = null;
           if (mapping.upstreamPath === "/v1/catalog/proposals") {
             exactReplayBody = await exactReceiptedCatalogReplayBody(request.body, context);

@@ -23,6 +23,33 @@ function createUpstream(fetcher: typeof fetch, provider: "platform" | "rockdb" =
 }
 
 describe("Topomare climbing-ingest browser boundary", () => {
+  it("relays Hub navigation and shared logout, guards CSRF, and keeps notifications private", async () => {
+    const calls: string[] = [];
+    const platform = createUpstream(async (input) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(path);
+      if (path.endsWith("/hub")) return new Response(null, { status: 302, headers: { location: "https://hub.topomare.test/" } });
+      if (path.endsWith("/session")) return Response.json({ code: "session_signed_out" }, { status: 401 });
+      return Response.json({ logoutUrl: "https://auth.topomare.test/realms/test/protocol/openid-connect/logout?client_id=test" });
+    });
+    const app = Fastify();
+    await registerTopomareBrowserRoutes(app, { platform, rockdb: createUpstream(fetch, "rockdb") }, async () => null);
+    try {
+      const headers = { host: "rockingest.topomare.de", origin: "https://rockingest.topomare.de", cookie: "__Host-topomare-session=test; __Host-topomare-csrf=csrf" };
+      const hub = await app.inject({ url: "/api/v1/auth/hub", headers });
+      assert.equal(hub.statusCode, 302);
+      assert.equal(hub.headers.location, "https://hub.topomare.test/");
+      assert.equal((await app.inject({ method: "POST", url: "/api/v1/auth/logout/workspace", headers })).statusCode, 403);
+      const logout = await app.inject({ method: "POST", url: "/api/v1/auth/logout/workspace", headers: { ...headers, "x-topomare-csrf": "csrf" } });
+      assert.equal(logout.statusCode, 200);
+      assert.ok(logout.json().logoutUrl);
+      const revoked = await app.inject({ url: "/api/v1/auth/session", headers });
+      assert.equal(revoked.statusCode, 401);
+      assert.equal(revoked.json().code, "session_signed_out");
+      assert.equal((await app.inject({ method: "POST", url: "/api/v1/auth/backchannel-logout", headers })).statusCode, 404);
+      assert.deepEqual(calls, ["/v1/auth/hub", "/v1/auth/logout/workspace", "/v1/auth/session"]);
+    } finally { await app.close(); }
+  });
   it("projects only the opaque user from Platform's shared browser session", () => {
     const session = {
       authenticated: true,
@@ -216,7 +243,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     );
   });
 
-  it("proxies only the nine exact mappings and preserves the browser boundary headers", async () => {
+  it("proxies only exact mappings and preserves the browser boundary headers", async () => {
     const requests: Array<{ url: string; init?: RequestInit }> = [];
     const fetcher: typeof fetch = async (input, init) => {
       const url = String(input);

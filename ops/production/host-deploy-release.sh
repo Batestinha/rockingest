@@ -251,7 +251,11 @@ verify_release_images() {
     role=$(jq -er --arg ref "$reference" '.artifacts[] | select(.reference == $ref) | .role' "$inventory") || return
     receipt="$release_source/publication/$role.publication.json"
     local_api=false
-    if [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-api-probe-image.v1 ]]; then
+    if [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
+      local_principal=$(jq -er '.security.localReleaseSigner.principal' /etc/topomare/host-profile.json) || return
+      verify_local_browser_image_receipt "$receipt" "$inventory" "$role" "$local_principal" || return
+      local_api=true
+    elif [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-api-probe-image.v1 ]]; then
       # Inventory and complete bundle have already crossed the same trusted
       # local signature boundary; retain exact source/repository/digest checks.
       local_principal=$(jq -er '.security.localReleaseSigner.principal' /etc/topomare/host-profile.json) || return
@@ -265,6 +269,10 @@ verify_release_images() {
        && $(/usr/bin/docker image inspect "$reference" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || return 65
     if $local_api; then
       [[ $(/usr/bin/docker image inspect "$reference" --format '{{.Id}}') == $(jq -er .imageId "$receipt") ]] || return 65
+      if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
+        [[ $(/usr/bin/docker image inspect "$reference" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == $(jq -er .source.commit "$receipt") \
+           && $(/usr/bin/docker image inspect "$reference" --format '{{index .Config.Labels "de.topomare.source.tree"}}') == $(jq -er .source.tree "$receipt") ]] || return 65
+      fi
     fi
   done
 }

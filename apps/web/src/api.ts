@@ -1,3 +1,4 @@
+import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./browser-auth.js";
 import { z } from "zod";
 
 const WORKSPACE = "/api/workspace/v1";
@@ -429,7 +430,7 @@ function apiError(status: number, body: unknown): ApiError {
 }
 
 async function requestJson<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
+  const response = await observedFetch(url, { credentials: "same-origin", cache: "no-store", ...init });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) throw apiError(response.status, body);
   const parsed = schema.safeParse(body);
@@ -465,6 +466,7 @@ export function uploadDocument(file: File, onProgress: (percentage: number) => v
     request.addEventListener("error", () => reject(new ApiError(0, "network_error", "The upload connection failed.")));
     request.addEventListener("abort", () => reject(new ApiError(0, "upload_aborted", "The upload was cancelled.")));
     request.addEventListener("load", () => {
+      if (request.status === 401) window.dispatchEvent(new Event(AUTH_INVALID_EVENT));
       const body: unknown = request.response ?? (() => { try { return JSON.parse(request.responseText) as unknown; } catch { return null; } })();
       if (request.status < 200 || request.status >= 300) return reject(apiError(request.status, body));
       const parsed = DocumentMutationSchema.safeParse(body);
@@ -482,7 +484,7 @@ const OkSchema = z.object({ ok: z.literal(true) }).passthrough();
 const EntityMutationSchema = z.object({}).passthrough();
 
 export const ingestApi = {
-  session: () => requestJson("/api/v1/auth/session", SessionSchema),
+  session: () => requestJson("/api/v1/auth/session", SessionSchema, { signal: AbortSignal.timeout(10_000) }),
   reviewAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/review-authorization", ReviewAuthorizationSchema),
   operationAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/operation-authorization", OperationAuthorizationSchema),
   submissionAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/submission-authorization", SubmissionAuthorizationSchema),
@@ -525,12 +527,15 @@ export const ingestApi = {
   settings: () => requestJson(`${WORKSPACE}/operations/settings`, SettingsPageSchema),
   updateSetting: (key: string, value: unknown) => mutationJson("PUT", `${WORKSPACE}/operations/settings/${encodeURIComponent(key)}`, EntityMutationSchema, { value }),
   logout: async () => {
-    const response = await fetch("/api/v1/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "x-topomare-csrf": csrfToken() } });
-    if (!response.ok && response.status !== 204) throw new ApiError(response.status, "logout_failed", `Logout failed with HTTP ${response.status}.`);
+    const response = await fetch("/api/v1/auth/logout/workspace", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { "x-topomare-csrf": csrfToken() } });
+    if (!response.ok) throw new ApiError(response.status, "logout_failed", `Logout failed with HTTP ${response.status}.`);
+    const body = z.object({ logoutUrl: z.string().url() }).strict().parse(await response.json());
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    window.location.assign(body.logoutUrl);
   }
 };
 
 export function beginLogin(): void {
-  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  window.location.assign(`/api/v1/auth/login?returnTo=${encodeURIComponent(returnTo)}`);
+  resetLoginAttempt();
+  window.location.assign(loginUrl("/api"));
 }

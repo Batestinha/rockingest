@@ -1,3 +1,12 @@
+# A configuration-only release may retain the exact previously verified binary
+# and runtime packages. The signed build receipt binds its digest-qualified base.
+# The ordinary release target below still rebuilds the complete Caddy runtime.
+ARG ROCKINGEST_GATEWAY_RETAINED_IMAGE=scratch
+FROM ${ROCKINGEST_GATEWAY_RETAINED_IMAGE} AS retained-browser-gateway
+COPY --chown=0:0 --chmod=0444 ops/caddy/Caddyfile /etc/caddy/Caddyfile
+RUN test "$(/usr/bin/caddy version)" = "v2.11.4" \
+    && /usr/bin/caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate >/dev/null
+
 # Rebuild the exact stable Caddy source with the current Go toolchain and
 # explicit module floors. The upstream runtime image currently carries a
 # Caddy binary built before these standard-library and module fixes.

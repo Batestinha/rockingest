@@ -4,6 +4,7 @@ import { workspaceActorForRequest } from "./workspaceFacade.js";
 
 const BROWSER_AUTHORIZED_MUTATION_ROUTES = new Set([
   "/api/v1/auth/logout",
+  "/api/v1/auth/logout/workspace",
   "/api/v1/catalog/proposals"
 ]);
 
