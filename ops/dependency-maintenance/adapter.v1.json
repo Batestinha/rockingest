@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "topomare.dependency-adapter.v1",
+  "application": "rockingest",
+  "repository": "https://github.com/Batestinha/rockingest",
+  "channels": {
+    "npm:@rolldown/pluginutils": "prerelease",
+    "npm:gensync": "prerelease"
+  },
+  "historicalPaths": [],
+  "validationChecks": [
+    "rockingest:source-build",
+    "rockingest:contract-authentication",
+    "rockingest:offline-acceptance",
+    "rockingest:rebuilt-container"
+  ],
+  "rollbackChecks": [
+    "rockingest:upgrade-accepted-write-rollback",
+    "rockingest:forced-rollback"
+  ],
+  "requiredState": [
+    "application-database",
+    "immutable-originals",
+    "rendered-evidence",
+    "sealed-proposals",
+    "submission-receipts",
+    "processing-receipts",
+    "job-leases",
+    "model-artifacts",
+    "configuration"
+  ]
+}
