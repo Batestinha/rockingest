@@ -427,27 +427,12 @@ start_database "${restore_database}" \
   --volume "${backup_directory}:/backup:ro,z"
 docker exec --user 0 "${restore_database}" pg_restore --list /backup/database.dump \
   >"${backup_directory}/restore.list.raw"
-awk '
-  BEGIN { skipped = 0 }
-  /^;/ { print; next }
-  / EXTENSION / {
-    if ($0 ~ / EXTENSION - (postgis|postgis_topology|postgis_tiger_geocoder|fuzzystrmatch|pg_trgm|uuid-ossp|"uuid-ossp"|pgcrypto)( |$)/ ||
-        $0 ~ / COMMENT - EXTENSION (postgis|postgis_topology|postgis_tiger_geocoder|fuzzystrmatch|pg_trgm|uuid-ossp|"uuid-ossp"|pgcrypto)( |$)/) {
-      print ";" $0
-      skipped += 1
-      next
-    }
-    print "unexpected extension archive entry: " $0 > "/dev/stderr"
-    exit 42
-  }
-  { print }
-  END {
-    if (skipped != 14) {
-      print "expected exactly 14 extension create/comment entries, found " skipped > "/dev/stderr"
-      exit 43
-    }
-  }
-' "${backup_directory}/restore.list.raw" >"${backup_directory}/restore.list"
+extensions='postgis pg_trgm uuid-ossp pgcrypto'
+if [[ ${database_image} == "${canonical_database_image}" ]]; then
+  extensions+=' postgis_topology postgis_tiger_geocoder fuzzystrmatch'
+fi
+awk -v extensions="${extensions}" -f "${repository_root}/scripts/lib/restore-extensions.awk" \
+  "${backup_directory}/restore.list.raw" >"${backup_directory}/restore.list"
 
 docker exec --user 0 -e "PGPASSWORD=${bootstrap_password}" "${restore_database}" \
   pg_restore --exit-on-error --no-owner --no-privileges \
