@@ -65,6 +65,7 @@ else
     --mount "type=bind,source=$certificates/server.key,target=/certs/server.key,readonly" \
     --mount "type=bind,source=$certificates/ca.crt,target=/certs/ca.crt,readonly" "$image" >/dev/null
 fi
+docker container inspect topomare-local-registry | node "$(dirname "$(readlink -e "$0")")/validate-registry.mjs" "$configuration"
 for attempt in {1..20}; do
   if curl --silent --fail --cacert "$client/ca.crt" --cert "$certificates/client.crt" --key "$client/client.key" \
       "https://127.0.0.1:$port/v2/" >/dev/null; then

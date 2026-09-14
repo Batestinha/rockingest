@@ -68,6 +68,30 @@ Restic/Gosu/Caddy archives; their upstream URLs are provenance and refresh
 inputs, not build-time network requests. Historical workflow files are under
 `docs/retired-github` and are not runnable Actions workflows.
 
+Before activation, `artifact-recovery.py` retains the candidate images and the
+current Rockingest, Platform and RockDB images, then backs up that exact closure,
+source history, build inputs, configuration and Rockingest backup repository to
+the existing encrypted Restic repository on the recovery machine. It restores
+the snapshot onto encrypted scratch storage and verifies its archive hashes
+and Git history. `cold-images.py` loads and executes those restored image bytes
+in an empty, bounded Docker engine in a network namespace with no routes.
+The database restore rehearsal separately checks the actual application data.
+
+The release authority preserves signed evidence and defers when the configured
+128 GiB artifact budget or free-space reserve is reached. Retention requires at
+least ten verified releases and thirty days; it never automatically removes
+active or rollback images, source history or signed receipts. Restic storage
+keeps its separately provisioned quota and retention policy.
+
+The recovery machine retains a dedicated encrypted key escrow under
+`/srv/topomare-recovery/rockingest-authority-escrow`. Its age identity is sealed
+to that machine's host key and TPM2 PCR7. The escrow contains the existing host
+release signer and encrypted-backup access keys. Verification recovers them in
+RAM, proves a signature and opens the backup repository without network access.
+The storage class retains every key version, refuses more than ten versions or
+16 MiB, and permits only root-owned encrypted files and verification receipts.
+Its consumer is `ops/local-release/key-escrow.py`; it never prints key material.
+
 Commissioning is complete only after full image and integration verification,
 a signed recovery transfer and restore, encrypted artifact backup, a cold
 recovery with GitHub unavailable, and a healthy production activation. Record

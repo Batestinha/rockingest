@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reviewed host launcher: candidate code executes only in disposable containers.
-import { constants } from "node:fs";
+import { constants, statfsSync } from "node:fs";
 import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, open, readFile, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { validateVerification } from "../../scripts/lib/local-verification.mjs";
 import { stageRecovery } from "./recovery.mjs";
 import { assertActivationOwner, assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
 import { checkedProcess, integrationCheck, scanImage } from "./checks.mjs";
+import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
 import { randomUUID } from "node:crypto";
 import { canonicalJson, sha256, COMMIT, DIGEST, requireValue, validateLocalInventory } from "../../scripts/lib/local-release-contract.mjs";
 import { assertCurrentBase, importCandidate, git, promoteVerifiedCandidate, validatePromotionRequest } from "../../scripts/lib/parser-promotion.mjs";
@@ -67,6 +68,14 @@ function admission(profile, memoryMiB) {
   if (Number(memory) / 1024 <= required || os.loadavg()[0] >= profile.resources.heavyWork.maximumLoad1) {
     const error = new Error("local release deferred by host resource limits"); error.exitCode = 75; throw error;
   }
+}
+function storageAdmission(config, profile, reserveGiB = 12) {
+  const free = directory => { const value = statfsSync(directory); return value.bavail * value.bsize; };
+  const roots = [config.artifactsRoot, config.registryStorage, config.repository, config.providersRoot, config.buildInputs];
+  const retainedBytes = execute("du", ["--summarize", "--block-size=1", "--one-file-system", ...roots])
+    .split("\n").reduce((total, line) => total + Number(line.split(/\s/u)[0]), 0);
+  return validateReleaseCapacity({ stateFree: free(profile.storage.state.mountPoint), bulkFree: free(profile.storage.bulk.mountPoint),
+    retainedBytes, policy: config.retention, stateMinimumGiB: profile.storage.state.minimumFreeAfterGiB, reserveGiB });
 }
 async function signBlob(filename, signature, signer) {
   const data = await readFile(filename);
@@ -148,7 +157,9 @@ async function buildRelease(context, commit, candidate) {
   await mkdir(config.artifactsRoot, { recursive: true, mode: 0o700 });
   const attempt = path.join(config.artifactsRoot, `release-${candidate?.request.runId ?? commit}`);
   await mkdir(attempt, { recursive: true, mode: 0o700 });
-  if (await lstat(path.join(attempt, "candidate-release.json")).catch(() => null)) return loadBuilt(attempt);
+  const retained = await lstat(path.join(attempt, "candidate-release.json")).catch(() => null);
+  await writeJson(path.join(attempt, "capacity.json"), storageAdmission(config, profile, retained ? 0 : 12));
+  if (retained) return loadBuilt(attempt);
   if (await lstat(path.join(attempt, "release.tar.gz")).catch(() => null)) {
     const inventory = validateLocalInventory(await readBoundedJson(path.join(attempt, "images/inventory.json")));
     const verificationBytes = await readFile(path.join(attempt, "verification.json"));
@@ -167,7 +178,10 @@ async function buildRelease(context, commit, candidate) {
   git(workspace, ["update-ref", "refs/heads/main", commit]);
   git(workspace, ["bundle", "create", path.join(sourceBundle, "source.bundle"), "refs/heads/main"]);
   const buildRequestFile = path.join(attempt, "build-request.json");
-  await writeJson(buildRequestFile, { schemaVersion: "rockingest.local-build-request.v1", source, purpose: "build-unverified-candidate" });
+  const request = { schemaVersion: "rockingest.local-build-request.v1", source, purpose: "build-unverified-candidate" };
+  const existingRequest = await readBoundedJson(buildRequestFile).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+  if (existingRequest) requireValue(canonicalJson(existingRequest) === canonicalJson(request), "retained build request changed");
+  else await writeJson(buildRequestFile, request);
   const verificationFile = path.join(attempt, "verification.json");
   const verification = { schemaVersion: "rockingest.local-verification.v1", source, ok: true,
     checks: [], baseCommit: candidate?.request.baseCommit ?? commit,
@@ -340,6 +354,7 @@ async function activate(context, built) {
       env: { ...process.env, ROCKINGEST_DATABASE_IMAGE: built.inventory.artifacts.find(item => item.role === "database").reference,
         ROCKINGEST_RELEASE_COMMIT: built.source.commit },
     });
+    execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "backup", built.attempt]);
     state.status = "starting"; await writeJson(activationFile, state);
   }
   const startedAt = state.startedAt;
