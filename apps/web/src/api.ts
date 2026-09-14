@@ -435,7 +435,7 @@ function apiError(status: number, body: unknown): ApiError {
   return new ApiError(status, code, message);
 }
 
-async function requestJson<T>(url: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+async function requestJson<T>(url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, init?: RequestInit): Promise<T> {
   const response = await observedFetch(url, { credentials: "same-origin", cache: "no-store", ...init });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) throw apiError(response.status, body);
@@ -444,7 +444,7 @@ async function requestJson<T>(url: string, schema: z.ZodType<T>, init?: RequestI
   return parsed.data;
 }
 
-async function mutationJson<T>(method: "POST" | "PUT" | "PATCH", url: string, schema: z.ZodType<T>, body: unknown): Promise<T> {
+async function mutationJson<T>(method: "POST" | "PUT" | "PATCH", url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): Promise<T> {
   return requestJson(url, schema, {
     method,
     headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() },
