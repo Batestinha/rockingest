@@ -72,5 +72,47 @@ class ArtifactRecoveryTest(unittest.TestCase):
         link = self.root / 'symlink'; link.symlink_to(git)
         with self.assertRaises(AssertionError): recovery.compact_paths([link])
 
+    def test_restore_scratch_is_retained_when_recovery_fails(self):
+        with self.assertRaisesRegex(RuntimeError, 'engine still running'):
+            with recovery.restoration_directory(self.root) as failed:
+                (failed / 'fixture').write_text('restored image')
+                raise RuntimeError('engine still running')
+        self.assertEqual((failed / 'fixture').read_text(), 'restored image')
+        with recovery.restoration_directory(self.root) as successful:
+            (successful / 'fixture').write_text('restored image')
+        self.assertFalse(successful.exists())
+
+    def test_deployment_evidence_requires_the_exact_signed_source_and_images(self):
+        for image in self.inventory['artifacts']:
+            image.update(runtimeKey=image['role'], reference='127.0.0.1:5055/fixture@sha256:' + 'c' * 64)
+        self.prepare()
+        receipt = {'sourceCommit': self.inventory['source']['commit'], 'status': 'successful',
+            'inventorySha256': recovery.sha(self.directory / 'images/inventory.json'),
+            'imageDigests': {image['runtimeKey']: image['reference'] for image in self.inventory['artifacts']}}
+        file = self.directory / 'deployment-receipt.json'
+        def signed(value):
+            file.write_bytes(recovery.escrow.encoded(value))
+            file.with_suffix('.sig').write_bytes(recovery.run(['ssh-keygen', '-Y', 'sign',
+                '-f', str(self.key), '-n', self.signer['namespace']], data=file.read_bytes()))
+        signed(receipt)
+        self.assertEqual(recovery.signed_deployment_receipt(self.directory, self.inventory, self.signer), file.read_bytes())
+        for changes in [{'sourceCommit': 'd' * 40}, {'status': 'failed'}, {'inventorySha256': 'e' * 64}, {'imageDigests': {}}]:
+            signed(receipt | changes)
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                recovery.signed_deployment_receipt(self.directory, self.inventory, self.signer)
+        signed(receipt)
+        file.write_bytes(file.read_bytes() + b' ')
+        with self.assertRaises(RuntimeError): recovery.signed_deployment_receipt(self.directory, self.inventory, self.signer)
+
+    def test_backup_requires_one_full_snapshot_identity(self):
+        source = self.root / 'git'; source.mkdir()
+        for snapshots in [[], ['a' * 8], ['a' * 64, 'b' * 64]]:
+            output = b'\n'.join(recovery.escrow.encoded({'message_type': 'summary', 'snapshot_id': item}) for item in snapshots)
+            with patch.object(recovery, 'restic', return_value=output), self.assertRaises(AssertionError):
+                recovery.backup_paths([source], 'a' * 40, 'fixture')
+        output = recovery.escrow.encoded({'message_type': 'summary', 'snapshot_id': 'a' * 64})
+        with patch.object(recovery, 'restic', return_value=output):
+            self.assertEqual(recovery.backup_paths([source], 'a' * 40, 'fixture'), 'a' * 64)
+
 if __name__ == '__main__':
     unittest.main()

@@ -1034,6 +1034,13 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            # The fixture is a read-only dependency for the unprivileged child.
+            # Git inherits the controller's private umask; make only this
+            # disposable fixture readable without granting the child writes.
+            for directory, _, filenames in os.walk(root):
+                Path(directory).chmod(0o755)
+                for filename in filenames:
+                    (Path(directory) / filename).chmod(0o644)
             config = AutoPatchConfig(
                 database_url="postgres://controller-secret",
                 repo_root=root,

@@ -3,7 +3,7 @@
 ## Outcome
 
 Rockingest has a test-gated parser-improvement loop that turns accepted review
-evidence into narrowly scoped parser pull requests. It is autonomous engineering
+evidence into narrowly scoped, independently verified local parser releases. It is autonomous engineering
 assistance, not runtime self-modification: ingestion containers never edit their
 own code, generated patches never deploy themselves, and parser/model output
 never becomes Catalog truth.
@@ -14,20 +14,22 @@ never becomes Catalog truth.
 2. Only an eligible cluster with useful accepted evidence and no active run is
    queued.
 3. The controller exports positive/negative fixtures into an isolated worktree.
-4. It runs the baseline tests/eval and records a shadow comparison.
+4. It freezes the triggering fixtures before synthesis.
 5. The subscription-authenticated Codex `gpt-5.6-sol` controller proposes a
    minimal patch in its private staged workspace.
 6. The controller rejects any path outside the exact parser/test allowlist,
-   requires a deterministic parser-version bump, and reruns all verification
-   and eval gates.
-7. A passing patch is committed to an automation branch and opened as a GitHub
-   pull request with evidence, fixture, test, eval, risk, and rollback details.
-8. Only an approved low-risk parser-only PR can ask GitHub to auto-merge after
-   required checks. Medium/high-risk work remains draft/human-reviewed. Local
-   merges are disabled.
-9. A merged commit goes through the ordinary seven-image signed release and
-   forced host deployment. The new parser version is marked deployed only after
+   requires a deterministic parser-version bump, and exports the exact candidate
+   bundle and immutable promotion request.
+7. The reviewed local authority reproduces the trigger on the base and verifies
+   the candidate against protected fixtures, application tests and runtime gates.
+8. Eligible parser-only candidates at every risk level merge into authoritative
+   local Git after those checks. There is no human code-review queue. Human
+   Final Stamp for publishing climbing facts is unchanged.
+9. The exact tested commit goes through the seven-image locally signed release
+   and restricted host deployment. The new parser version is marked deployed only after
    the ten-minute gate creates its digest-bound deployment receipt.
+
+See [Local releases](LOCAL_RELEASES.md) for commissioning and recovery gates.
 
 ## Hard code boundary
 
@@ -42,13 +44,13 @@ Generated changes may touch only:
 
 Migrations, contracts, IAM/auth, proposal/Final Stamp logic, operations,
 workflows, dependency manifests/locks, Dockerfiles, secret handling, and all
-other paths are rejected mechanically. Access, closure, and hazard behavior is
-never a low-risk auto-merge.
+other paths are rejected mechanically. Risk classification remains visible in
+the evidence; it does not bypass independent checks or human Final Stamp.
 
 The controller works from image-contained release code. It receives a
 release-specific `.git` volume and a separate generated-work volume, never a
 host source checkout or Docker socket. Review controllers see immutable
-evidence read-only. The fine-grained bot PAT is mounted only into auto-patch.
+evidence read-only. No GitHub credential is mounted into auto-patch.
 
 ## Codex subscription boundary
 
@@ -76,11 +78,10 @@ least 1.5 GiB. The controller is capped at 1.5 GiB/one CPU and has a PID limit.
 Pressure, lease contention, OOM, interruption, and verification failure are
 recorded and retried without taking down the API/review UI.
 
-Interrupted pre-PR states are safely requeued. Once a commit/PR exists, the
-worker reconciles external state instead of generating an unrelated duplicate.
-Branches/worktrees are eligible for scoped cleanup only after merge/closure and
-the relevant deployment receipt; incident-held or active release state remains
-protected.
+Interrupted synthesis is requeued; exported candidates resume through a durable
+promotion journal. Git promotion and runtime activation use ownership checks
+so a stale candidate cannot overwrite a newer release. Incident-held and active
+release evidence remains protected.
 
 ## Required verification
 
@@ -103,13 +104,14 @@ silently promoted.
 
 ## Acceptance drills
 
-Before enabling repository auto-merge, exercise three isolated fixtures:
+Before enabling the local promotion timer, exercise isolated fixtures:
 
-- low-risk parser-only: PR opens, required checks pass, GitHub merges, ordinary
-  signed deployment succeeds, and the parser version links to its receipt;
-- medium-risk: draft PR remains unmerged until a human acts;
-- high-risk/safety-sensitive or forbidden-path: automatic merge is impossible
-  and the run records the refusal.
+- eligible low-, medium-, and high-risk parser-only candidates pass the same
+  independent checks and produce signed local promotion/deployment receipts;
+- forbidden paths, missing evidence, failing checks, cancellation, or stale
+  parents prevent promotion and record the refusal;
+- an unhealthy deployment restores the prior runtime without reversing an
+  applied migration or overwriting a newer canonical commit.
 
 Also verify that the child environment/image/bundle/logs contain neither the
 canonical ChatGPT cache nor GitHub PAT, that non-Codex workers cannot reach

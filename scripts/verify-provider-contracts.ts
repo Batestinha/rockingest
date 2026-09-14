@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { validateProviderRoutes } from "./lib/provider-route-contract.mjs";
 import { pathToFileURL } from "node:url";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -62,7 +64,8 @@ const localRoutes = TOPOMARE_BROWSER_ROUTE_MAPPINGS
     externalPath,
     centralPath: upstreamPath
   }));
-assert.deepEqual(localRoutes, Object.values(boundary.routes));
+validateProviderRoutes(localRoutes, Object.values(boundary.routes),
+  await readFile(resolve(platformRoot, "services/api/src/server.ts"), "utf8"));
 assert.deepEqual(boundary.requestBinding, {
   preserveExactHost: true,
   preserveOrigin: true,

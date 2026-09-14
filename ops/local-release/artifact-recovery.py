@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Back up a signed release and its current providers to encrypted Restic storage."""
 import datetime
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -105,6 +106,70 @@ def restic(arguments):
         environment.pop('RESTIC_REST_PASSWORD', None)
         os.close(fd)
 
+@contextmanager
+def restoration_directory(parent):
+    # A failed cold-engine stop must retain its enclosing restored data too.
+    # This encrypted scratch is counted by the authority's artifact quota.
+    directory = Path(tempfile.mkdtemp(prefix='verify-', dir=parent))
+    try:
+        yield directory
+    except BaseException:
+        raise
+    else:
+        shutil.rmtree(directory)
+
+def backup_paths(paths, commit, tag):
+    paths = compact_paths(paths)
+    with tempfile.TemporaryDirectory(prefix='rockingest-backup-', dir='/run') as temporary:
+        path_list = Path(temporary) / 'paths'
+        path_list.write_bytes(b''.join(os.fsencode(path) + b'\0' for path in paths))
+        output = restic(['backup', '--quiet', '--host', 'strongsidecar', '--tag', tag,
+            '--tag', commit, '--files-from-raw', str(path_list)])
+    summaries = [json.loads(line) for line in output.splitlines() if line.startswith(b'{')]
+    snapshots = [item['snapshot_id'] for item in summaries if item.get('message_type') == 'summary' and item.get('snapshot_id')]
+    assert len(snapshots) == 1 and re.fullmatch(r'[a-f0-9]{64}', snapshots[0]), 'no exact artifact backup snapshot'
+    return snapshots[0]
+
+def signed_deployment_receipt(directory, inventory, signer):
+    file = directory / 'deployment-receipt.json'
+    contents = escrow.private_file(file)
+    receipt = json.loads(contents)
+    assert receipt['sourceCommit'] == inventory['source']['commit'] and receipt['status'] == 'successful'
+    assert receipt['inventorySha256'] == sha(directory / 'images/inventory.json')
+    assert receipt['imageDigests'] == {image['runtimeKey']: image['reference'] for image in inventory['artifacts']}
+    run(['ssh-keygen', '-Y', 'verify', '-f', signer['allowedSignersFile'], '-I', signer['principal'],
+        '-n', signer['namespace'], '-s', str(file.with_suffix('.sig'))], data=contents)
+    return contents
+
+def backup_receipts(directory):
+    profile = json.loads(escrow.private_file(Path('/etc/topomare/host-profile.json'), public=True))
+    inventory, signer = candidate(directory, profile)
+    contents = signed_deployment_receipt(directory, inventory, signer)
+    result_file = directory / 'receipt-backup.json'
+    if result_file.exists():
+        result = json.loads(escrow.private_file(result_file))
+        assert result['source'] == inventory['source'] and result['deploymentReceiptSha256'] == escrow.digest(contents)
+        assert result['status'] == 'verified'
+        return result
+    active_file = Path('/etc/topomare/enabled-release-set.json').resolve()
+    active = json.loads(escrow.private_file(active_file, public=True))
+    assert [{key: item['source'][key] for key in ('commit', 'tree')}
+        for item in active['services'] if item['name'] == 'rockingest'] == [inventory['source']]
+    files = [directory / name for name in ['deployment-receipt.json', 'deployment-receipt.sig',
+        'artifact-backup.json', 'artifact-backup.sig', 'cold-recovery.json', 'release-set.json', 'activation.json']]
+    expected = {str(file): escrow.private_file(file, 2 * 1024 * 1024) for file in files}
+    snapshot = backup_paths(files + [Path('/etc/topomare/rockingest'), active_file.parent],
+        inventory['source']['commit'], 'rockingest-local-deployment-receipts')
+    for filename, data in expected.items():
+        assert restic(['dump', snapshot, filename]) == data, 'deployment evidence backup differs from signed local bytes'
+    result = {'schemaVersion': 'rockingest.local-receipt-backup.v1', 'status': 'verified', 'source': inventory['source'],
+        'snapshot': snapshot, 'deploymentReceiptSha256': escrow.digest(contents), 'verifiedFiles': len(files),
+        'verifiedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    escrow.immutable(result_file, escrow.encoded(result))
+    escrow.immutable(result_file.with_suffix('.sig'), run(['ssh-keygen', '-Y', 'sign', '-f', signer['privateKeyFile'],
+        '-n', signer['namespace']], data=escrow.encoded(result)))
+    return result
+
 def backup(directory):
     profile = json.loads(escrow.private_file(Path('/etc/topomare/host-profile.json'), public=True))
     inventory, signer = candidate(directory, profile)
@@ -155,22 +220,13 @@ def backup(directory):
         receipt = json.loads(escrow.private_file(receipt_file))
         assert receipt['closureSha256'] == sha(closure) and receipt['status'] == 'verified'
         return receipt
-    paths = compact_paths([Path(path) for path in value['backupPaths']])
     # The path list is public metadata. Credentials remain in sealed memfds
     # and the Restic child environment, never command arguments or log output.
-    with tempfile.TemporaryDirectory(prefix='rockingest-backup-', dir='/run') as temporary:
-        path_list = Path(temporary) / 'paths'
-        path_list.write_bytes(b''.join(os.fsencode(path) + b'\0' for path in paths))
-        output = restic(['backup', '--quiet', '--host', 'strongsidecar', '--tag', 'rockingest-local-authority',
-            '--tag', inventory['source']['commit'], '--files-from-raw', str(path_list)])
-    summaries = [json.loads(line) for line in output.splitlines() if line.startswith(b'{')]
-    snapshots = [item['snapshot_id'] for item in summaries if item.get('message_type') == 'summary' and item.get('snapshot_id')]
-    assert len(snapshots) == 1 and re.fullmatch(r'[a-f0-9]{64}', snapshots[0]), 'no exact artifact backup snapshot'
+    snapshot = backup_paths([Path(path) for path in value['backupPaths']], inventory['source']['commit'], 'rockingest-local-authority')
     restores = ROOT / 'artifacts/recovery-restores'
     escrow.directory(restores, create=True)
-    with tempfile.TemporaryDirectory(prefix='verify-', dir=restores) as temporary:
-        restored = Path(temporary)
-        restic(['restore', snapshots[0], '--verify', '--target', str(restored)])
+    with restoration_directory(restores) as restored:
+        restic(['restore', snapshot, '--verify', '--target', str(restored)])
         copy = restored / closure.relative_to('/')
         assert sha(copy) == sha(closure)
         for image in value['images']:
@@ -186,7 +242,7 @@ def backup(directory):
         assert cold['emptyEngineVerified'] and cold['networkNamespaceIsolated'] and cold['networkRoutes'] == 0
         escrow.immutable(cold_file, escrow.encoded(cold))
     receipt = {'schemaVersion': 'rockingest.local-artifact-backup.v1', 'status': 'verified', 'source': inventory['source'],
-        'snapshot': snapshots[0], 'closureSha256': sha(closure), 'restoredArchiveCount': len(value['images']),
+        'snapshot': snapshot, 'closureSha256': sha(closure), 'restoredArchiveCount': len(value['images']),
         'resticRestoreVerified': True, 'sourceHistoryVerified': True, 'coldImagesVerified': True,
         'verifiedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
     escrow.immutable(receipt_file, escrow.encoded(receipt))
@@ -196,9 +252,10 @@ def backup(directory):
 
 if __name__ == '__main__':
     try:
-        assert os.getuid() == 0 and len(sys.argv) == 3 and sys.argv[1] == 'backup'
+        assert os.getuid() == 0 and len(sys.argv) == 3 and sys.argv[1] in ('backup', 'receipts')
         os.umask(0o077)
-        print(json.dumps(backup(Path(sys.argv[2])), sort_keys=True))
+        action = backup if sys.argv[1] == 'backup' else backup_receipts
+        print(json.dumps(action(Path(sys.argv[2])), sort_keys=True))
     except Exception as error:
         import traceback
         frame = traceback.extract_tb(error.__traceback__)[-1]

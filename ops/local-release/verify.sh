@@ -24,7 +24,19 @@ case $1 in
   js-tests) npm test ;;
   worker-tests) /app/.venv/bin/python -m unittest discover -s workers/ingestion/tests ;;
   capture-tests) PYTHONPATH=/workspace/workers/web_capture/src python -m unittest discover -s workers/web_capture/tests ;;
-  provider-contracts) npm run test:provider-contracts ;;
+  provider-contracts)
+    # Provider checkouts remain read-only on the host. Copy their contract
+    # packages into this container's workspace and resolve the retained Zod
+    # dependency there; ESM does not use NODE_PATH for external source trees.
+    for provider in platform rockdb; do
+      mkdir -p "/workspace/.providers/$provider/packages/contracts"
+      cp -a "/providers/$provider/packages/contracts/." "/workspace/.providers/$provider/packages/contracts/"
+      ln -s /app/node_modules "/workspace/.providers/$provider/node_modules"
+    done
+    mkdir -p /workspace/.providers/platform/services/api/src
+    cp /providers/platform/services/api/src/server.ts /workspace/.providers/platform/services/api/src/server.ts
+    TOPOMARE_PLATFORM_ROOT=/workspace/.providers/platform ROCKDB_ROOT=/workspace/.providers/rockdb npm run test:provider-contracts
+    ;;
   protected-tests)
     /app/.venv/bin/python -m unittest discover -s /protected/tests
     /app/.venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures /protected/fixtures /protected/generated

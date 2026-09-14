@@ -87,14 +87,14 @@ const exactResourceValues = new Map([
   ["ROCKINGEST_AUTOMATION_WORK_VOLUME", "topomare-rockingest-automation-work-v1"],
   ["ROCKINGEST_BACKUP_SCRATCH_VOLUME", "topomare-rockingest-backup-scratch-v1"],
   ["ROCKINGEST_BACKUP_REPOSITORY_VOLUME", "topomare-rockingest-restic-v1"],
-  ["ROCKINGEST_APP_NETWORK", "rockingest-app-v1"],
-  ["ROCKINGEST_DATABASE_NETWORK", "rockingest-database-network-v1"],
+  ["ROCKINGEST_APP_NETWORK", "topomare-rockingest-app-v1"],
+  ["ROCKINGEST_DATABASE_NETWORK", "topomare-rockingest-database-v1"],
   ["ROCKINGEST_PROVIDER_NETWORK", "topomare-providers-v1"],
-  ["ROCKINGEST_EDGE_NETWORK", "rockingest-edge-v1"],
-  ["ROCKINGEST_CAPTURE_EGRESS_NETWORK", "rockingest-capture-egress-v1"],
-  ["ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "rockingest-codex-subscription-egress-v1"],
-  ["ROCKINGEST_AUTOMATION_EGRESS_NETWORK", "rockingest-automation-egress-v1"],
-  ["ROCKINGEST_RECOVERY_EGRESS_NETWORK", "rockingest-recovery-egress-v1"],
+  ["ROCKINGEST_EDGE_NETWORK", "topomare-rockingest-edge-v1"],
+  ["ROCKINGEST_CAPTURE_EGRESS_NETWORK", "topomare-rockingest-capture-egress-v1"],
+  ["ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "topomare-rockingest-codex-subscription-egress-v1"],
+  ["ROCKINGEST_AUTOMATION_EGRESS_NETWORK", "topomare-rockingest-automation-egress-v1"],
+  ["ROCKINGEST_RECOVERY_EGRESS_NETWORK", "topomare-rockingest-recovery-egress-v1"],
 ]);
 const exactResticRepository = "/var/lib/topomare/rockingest/restic-repository";
 const migrationCeilings = new Map([
@@ -492,7 +492,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],
     ["codex-runtime-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
     ["codex-candidate-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
-    ["backup", ["CHOWN", "DAC_READ_SEARCH"]],
+    ["backup", ["CHOWN", "DAC_READ_SEARCH", "FOWNER"]],
   ]);
   for (const [serviceName, expected] of exactCapabilities) {
     invariant(JSON.stringify([...(model.services[serviceName].cap_add ?? [])].sort()) ===

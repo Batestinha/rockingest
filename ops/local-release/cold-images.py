@@ -39,8 +39,9 @@ def verify(directory, restored):
         '-s', str(manifest_file.with_suffix('.sig'))], data=manifest_bytes)
     assert artifacts.run(['lsblk', '-ndo', 'TYPE', artifacts.run(['findmnt', '-T', str(restored), '-no', 'SOURCE']).decode().strip()]).strip() == b'crypt'
     assert shutil.disk_usage(restored).free > 80 * 1024**3
-    temporary = tempfile.TemporaryDirectory(prefix='cold-engine-', dir=restored)
-    engine = Path(temporary.name)
+    # No automatic finalizer: retain scratch if the engine cannot be confirmed
+    # stopped. Removing a live engine's data would corrupt the recovery run.
+    engine = Path(tempfile.mkdtemp(prefix='cold-engine-', dir=restored))
     token = hashlib.sha256(str(engine).encode()).hexdigest()[:16]
     unit = 'topomare-rockingest-cold-' + token + '.service'
     runroot = Path('/run/topomare') / ('rockingest-cold-' + token)
@@ -111,12 +112,22 @@ def verify(directory, restored):
             'closureSha256': hashlib.sha256(manifest_bytes).hexdigest(),
             'images': results, 'completedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
     finally:
-        if owner:
-            current = artifacts.run(['systemctl', 'show', unit, '--value', '-p', 'InvocationID']).decode().strip()
-            assert current in ('', owner), 'refusing to stop a different recovery engine invocation'
-            if current == owner: artifacts.run(['systemctl', 'stop', unit], timeout=240)
-        temporary.cleanup()
+        stop_owned_engine(unit, owner)
+        shutil.rmtree(engine)
         shutil.rmtree(runroot)
+
+def stop_owned_engine(unit, owner):
+    def state():
+        return dict(line.split('=', 1) for line in artifacts.run(['systemctl', 'show', unit,
+            '-p', 'InvocationID', '-p', 'ActiveState', '-p', 'MainPID']).decode().splitlines())
+    observed = state()
+    current = observed.get('InvocationID', '')
+    assert not current or owner and current == owner, 'recovery engine ownership uncertain; retaining encrypted scratch'
+    if current:
+        artifacts.run(['systemctl', 'stop', unit], timeout=240)
+        observed = state()
+    assert observed.get('ActiveState') in ('inactive', 'failed') and observed.get('MainPID') == '0', \
+        'recovery engine may still be running; retaining encrypted scratch'
 
 if __name__ == '__main__':
     try:

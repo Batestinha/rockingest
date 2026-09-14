@@ -104,9 +104,11 @@ are provisioned, or the two-phase cutover has been accepted.
   62007 has no Docker access. The signed digest image and registry input are
   bounded, credentials live only in `/run`, work runs in tmpfs without
   network, and remote configuration has no local fallback.
-- GitHub delivers Inventory V3 only through the dedicated loopback sshd and
-  Cloudflare Tunnel with Access Service Auth. The exact archive, signer, source,
-  image digests, provider commits, phase, and ceiling are verified before use.
+- Local Git, bounded builds and the loopback mutual-TLS registry produce locally
+  signed Inventory V4. The restricted consumer verifies the exact archive,
+  signer, source, image digests, provider commits, phase and ceiling. Historical
+  Inventory V3 remains readable for retained rollback evidence. See
+  [Local releases](LOCAL_RELEASES.md) for the required commissioning gates.
 - Container-only backup captures a database/evidence recovery epoch. Daily
   backup, 30-day retention, monthly isolated restore rehearsal, recovery
   receipts, metrics, and alerts are defined.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Reviewed host launcher: candidate code executes only in disposable containers.
 import { constants, statfsSync } from "node:fs";
-import { chmod, copyFile, cp, lstat, mkdir, mkdtemp, open, readFile, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, lstat, mkdir, open, readFile, realpath, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
@@ -113,26 +113,68 @@ async function checkout(config, commit, destination) {
 async function writeJson(filename, value) {
   await atomicJson(filename, value);
 }
-async function checkContainer({ config, image, workspace, protectedRoot, triggers, name, logs }) {
-  const results = await mkdtemp(path.join(logs, ".result-"));
-  const args = ["run", "--rm", "--pull=never", "--name", "topomare-rockingest-release-check",
+export async function checkContainer({ config, image, workspace, protectedRoot, triggers, name, logs }) {
+  const owner = randomUUID();
+  const containerName = `topomare-rockingest-release-check-${owner}`;
+  const args = ["run", "--detach", "--pull=never", "--name", containerName,
+    "--label", `topomare.rockingest.check-owner=${owner}`, "--log-driver", "none",
     "--label", "topomare.rockingest.local-release=true", "--network", "none", "--read-only",
-    "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID",
-    "--security-opt", "no-new-privileges", "--memory", `${config.verificationMemoryMiB}m`, "--cpus", "1", "--pids-limit", "192",
-    "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--tmpfs", "/workspace:rw,nosuid,nodev,size=512m,mode=0700",
+    "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
+    "--security-opt", "no-new-privileges", "--memory", `${config.verificationMemoryMiB}m`,
+    "--memory-swap", `${config.verificationMemoryMiB}m`, "--cpus", "1", "--pids-limit", "192",
+    "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=512m", "--tmpfs", "/workspace:rw,exec,nosuid,nodev,size=512m,mode=0700",
     "--mount", `type=bind,source=${workspace},target=/source,readonly`,
     "--mount", `type=bind,source=${config.providersRoot},target=/providers,readonly`,
     "--mount", `type=bind,source=${installedRoot}/ops/local-release/verify.sh,target=/verify.sh,readonly`,
-    "--mount", `type=bind,source=${results},target=/results`];
+    "--tmpfs", "/results:rw,nosuid,nodev,size=8m,mode=0700"];
+  if (name === "worker-tests") {
+    // Unit fixtures create and clean child-owned private trees. The separate
+    // runtime-boundary check exercises the production capability set.
+    args.push("--tmpfs", "/opt:rw,nosuid,nodev,size=64m,mode=0755",
+      "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER");
+  }
+  if (["build", "js-tests"].includes(name)) {
+    args.push("--tmpfs", "/app/apps/web/node_modules/.vite-temp:rw,nosuid,nodev,size=32m,mode=0700",
+      "--tmpfs", "/app/node_modules/.vite:rw,nosuid,nodev,size=32m,mode=0700");
+  }
+  const tools = {};
+  if (name === "js-tests") {
+    // Compose configuration validation needs the CLI, never a Docker socket.
+    // Retain the exact reviewed host tool bytes in the verification evidence.
+    for (const filename of ["/usr/bin/docker", "/usr/libexec/docker/cli-plugins/docker-compose"]) {
+      await privateFile(filename);
+      tools[filename] = sha256(await readFile(filename));
+      args.push("--mount", `type=bind,source=${filename},target=${filename},readonly`);
+    }
+    args.push("--env", "DOCKER_HOST=unix:///run/unavailable-docker.sock");
+  }
   if (protectedRoot) args.push("--mount", `type=bind,source=${protectedRoot},target=/protected,readonly`);
   if (triggers) args.push("--mount", `type=bind,source=${triggers},target=/triggers,readonly`);
-  args.push("--entrypoint", "bash", image, "/verify.sh", name);
-  const result = await checkedProcess(name, "docker", args, logs);
-  if (name === "trigger-eval") result.details = await readBoundedJson(path.join(results, "trigger-report.json"));
-  await rm(results, { recursive: true });
-  return result;
+  args.push("--entrypoint", "/bin/sleep", image, "infinity");
+  try {
+    const container = execute("docker", args, { timeout: 120000 });
+    requireValue(/^[a-f0-9]{64}$/u.test(container), "verification container identity unavailable");
+    const result = await checkedProcess(name, "docker", ["exec", container, "bash", "/verify.sh", name], logs);
+    for (const [filename, digest] of Object.entries(tools)) {
+      requireValue(sha256(await readFile(filename)) === digest, "verification tooling changed during the check");
+    }
+    if (Object.keys(tools).length) result.tools = tools;
+    if (name === "trigger-eval") {
+      const report = execute("docker", ["exec", container, "cat", "/results/trigger-report.json"],
+        { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+      result.details = JSON.parse(report);
+    }
+    return result;
+  } finally {
+    const observed = spawnSync("docker", ["inspect", containerName], { encoding: "utf8", timeout: 30000 });
+    if (observed.status === 0) {
+      const [container] = JSON.parse(observed.stdout);
+      requireValue(container.Config.Labels["topomare.rockingest.check-owner"] === owner, "verification container owner changed");
+      execute("docker", ["rm", "--force", container.Id], { timeout: 30000 });
+    }
+  }
 }
-async function protectedCorpus(base, directory) {
+export async function protectedCorpus(base, directory) {
   await mkdir(directory, { mode: 0o700, recursive: true });
   await mkdir(path.join(directory, "tests"), { mode: 0o700, recursive: true });
   for (const file of ["test_candidates.py", "test_parsers.py", "test_rendered_tables.py", "test_eval_parser.py"]) {
@@ -412,6 +454,7 @@ async function activate(context, built) {
       completed: receipt.healthGateCompletedAt, receipt: receiptSha256 });
     await writeJson(path.join(built.attempt, "deployment-receipt.json"), receipt);
     await signBlob(path.join(built.attempt, "deployment-receipt.json"), path.join(built.attempt, "deployment-receipt.sig"), signer);
+    execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "receipts", built.attempt]);
     await writeJson(path.join(built.attempt, "activation.json"), { status: "succeeded", previousReleaseFile: priorFile, releaseFile, receiptSha256 });
     return receipt;
   } catch (error) {

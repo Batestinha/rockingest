@@ -11,6 +11,25 @@ SPEC.loader.exec_module(cold)
 
 @unittest.skipUnless(os.getuid() == 0, 'isolated root fixtures required')
 class ColdImagesTest(unittest.TestCase):
+    def test_engine_cleanup_requires_owned_and_stopped_invocation(self):
+        invocation = 'a' * 32
+        running = f'InvocationID={invocation}\nActiveState=active\nMainPID=123\n'.encode()
+        stopped = b'InvocationID=\nActiveState=inactive\nMainPID=0\n'
+        with patch.object(cold.artifacts, 'run', side_effect=[running, b'', stopped]) as run:
+            cold.stop_owned_engine('fixture.service', invocation)
+            self.assertEqual(run.call_args_list[1].args[0], ['systemctl', 'stop', 'fixture.service'])
+        for owner in (None, 'b' * 32):
+            with self.subTest(owner=owner), patch.object(cold.artifacts, 'run', return_value=running) as run:
+                with self.assertRaisesRegex(AssertionError, 'ownership uncertain'):
+                    cold.stop_owned_engine('fixture.service', owner)
+                self.assertEqual(run.call_count, 1)
+        with patch.object(cold.artifacts, 'run', side_effect=[running, b'', running]):
+            with self.assertRaisesRegex(AssertionError, 'still be running'):
+                cold.stop_owned_engine('fixture.service', invocation)
+        with patch.object(cold.artifacts, 'run', return_value=stopped) as run:
+            cold.stop_owned_engine('fixture.service', None)
+            self.assertEqual(run.call_count, 1)
+
     def test_only_bound_restored_archives_can_enter_the_empty_engine(self):
         with tempfile.TemporaryDirectory(dir='/run') as temporary:
             root = Path(temporary)
