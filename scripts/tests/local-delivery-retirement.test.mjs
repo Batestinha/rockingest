@@ -6,6 +6,19 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const root=fileURLToPath(new URL("../../",import.meta.url));
+test("local signature trust accepts only the two profiled root trust files",()=>{
+  for(const [value,allowed] of [
+    ["/etc/topomare/trust/local-release.allowed-signers",true],
+    ["/etc/topomare/trust/host-local-release.allowed-signers",true],
+    ["/tmp/host-local-release.allowed-signers",false],
+    ["/etc/topomare/trust/../foreign.allowed-signers",false],
+    ["/etc/topomare/trust/foreign.allowed-signers",false],
+  ]) {
+    const result=spawnSync("bash",["-c",'source "$1"; local_release_trust_path "$2"',"verify",
+      path.join(root,"ops/production/local-release-signature.sh"),value]);
+    assert.equal(result.status===0,allowed);
+  }
+});
 test("retired standalone activation rejects requests before touching host state",()=>{
   for(const args of [[],["/tmp/release"],["/tmp/release","activate"],["/tmp/release","--stage-only","extra"]]) {
     const result=spawnSync("bash",[path.join(root,"ops/production/host-deploy-release.sh"),...args],{encoding:"utf8"});

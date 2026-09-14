@@ -34,7 +34,7 @@ test("database image pins supported PostGIS and patched Restic build inputs", as
   assert.match(dockerfile,
     /COPY --from=rockingest-inputs \/restic\.tar\.gz[\s\S]+sha256sum --check/u);
   assert.match(dockerfile, /RESTIC_X_CRYPTO_VERSION=v0\.55\.0/u);
-  assert.match(dockerfile, /RESTIC_X_NET_VERSION=v0\.57\.0/u);
+  assert.match(dockerfile, /RESTIC_X_NET_VERSION=v0\.58\.0/u);
   assert.match(dockerfile, /RESTIC_X_TEXT_VERSION=v0\.41\.0/u);
   assert.match(dockerfile, /RESTIC_GRPC_VERSION=v1\.83\.2/u);
   assert.match(dockerfile, /GOSU_SOURCE_COMMIT=[a-f0-9]{40}/u);
@@ -81,7 +81,7 @@ test("public Caddy runtimes rebuild the pinned release with patched Go inputs", 
     assert.match(dockerfile,
       /COPY --from=rockingest-inputs \/caddy\.tar\.gz[\s\S]+sha256sum --check/u);
     assert.match(dockerfile, /CADDY_X_CRYPTO_VERSION=v0\.55\.0/u);
-    assert.match(dockerfile, /CADDY_X_NET_VERSION=v0\.57\.0/u);
+    assert.match(dockerfile, /CADDY_X_NET_VERSION=v0\.58\.0/u);
     assert.match(dockerfile, /CADDY_X_TEXT_VERSION=v0\.41\.0/u);
     assert.match(dockerfile, /CADDY_GRPC_VERSION=v1\.83\.2/u);
     assert.match(dockerfile, /go mod verify/u);

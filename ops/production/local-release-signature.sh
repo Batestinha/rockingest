@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Same explicitly installed operator authority as the coordinated release verifier.
+local_release_trust_path() {
+  [[ $1 == /etc/topomare/trust/local-release.allowed-signers \
+     || $1 == /etc/topomare/trust/host-local-release.allowed-signers ]]
+}
 verify_local_release_blob() {
   local blob=$1 signature=$2 profile=/etc/topomare/host-profile.json
   local principal namespace trust expected mode local_input blob_sha signature_sha
@@ -11,7 +15,7 @@ verify_local_release_blob() {
   trust=$(jq -er '.security.localReleaseSigner.allowedSignersFile' "$profile") || return 65
   expected=$(jq -er '.security.localReleaseSigner.allowedSignersSha256' "$profile") || return 65
   [[ $principal =~ ^[a-z0-9][a-z0-9._-]{2,79}$ && $namespace == topomare-local-release-v1 \
-     && $trust == /etc/topomare/trust/local-release.allowed-signers && $expected =~ ^[a-f0-9]{64}$ ]] || return 65
+     && $expected =~ ^[a-f0-9]{64}$ ]] && local_release_trust_path "$trust" || return 65
   for local_input in "$trust" "$blob" "$signature"; do
     [[ -f $local_input && ! -L $local_input && $(realpath -e -- "$local_input") == "$local_input" \
        && $(stat -c '%u:%g:%h' -- "$local_input") == 0:0:1 ]] || return 77
