@@ -85,16 +85,20 @@ RUN python3 -m venv .venv \
   && test -z "$(find /app/.venv/lib -path '*/site-packages/*' \
     \( -name 'pip' -o -name 'pip-*.dist-info' \
        -o -name 'setuptools' -o -name 'setuptools-*.dist-info' \
-       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
-  && .venv/bin/python -c "import climbing_ingest_worker.auto_patch, docling, img2table, PIL, psycopg, pytesseract"
+       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)"
+
+# Execute candidate application imports without network access.
+RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.auto_patch, docling, img2table, PIL, psycopg, pytesseract"
 
 # Creating the immutable application venv is the image's only packaging step.
 # Remove ensurepip and its bundled wheels from the final runtime filesystem.
 RUN apt-get purge -y --auto-remove python3-venv \
   && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
   && ! command -v pip \
-  && ! command -v pip3 \
-  && .venv/bin/python -c "import climbing_ingest_worker.auto_patch"
+  && ! command -v pip3
+
+# Execute candidate application imports without network access.
+RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.auto_patch"
 
 # The signed release supplies the exact canonical source history. Runtime only
 # imports this immutable bundle into the named metadata volume; it has no remote.

@@ -79,7 +79,8 @@ async function buildTarget(target, outputPath, source, inputs, sourceBundle, bui
     "--build-context", `rockingest-source=${sourceBundle}`,
     "--label", `org.opencontainers.image.revision=${source.commit}`,
     "--label", `de.topomare.source.tree=${source.tree}`,
-    "--platform", "linux/amd64", "--provenance=mode=max", "--sbom=true",
+    "--platform", "linux/amd64", "--provenance=mode=max",
+    "--attest", "type=sbom,generator=docker.io/docker/buildkit-syft-scanner@sha256:ae4f3b554449e7e25548e7d8ccc029d17357348e30c6e3df01b92bc93654d6a9",
     "--metadata-file", metadataPath, "--output", `type=oci,dest=${archivePath}`, "."]);
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
   const digest = metadata["containerimage.digest"];

@@ -332,6 +332,14 @@ async function activate(context, built) {
   await stageRecovery(context, built.inventory, execute, signBlob);
   if (state.status === "prepared") {
     execute("/usr/local/libexec/topomare-rockingest-container-launcher", ["backup"]);
+    // Rehearse the actual pre-deployment snapshot using the candidate's
+    // verified recovery code before any application or migration changes.
+    await stageRecovery(context, built.inventory, execute, signBlob);
+    execute("docker", [...coreCompose, "--profile", "backup", "run", "--rm", "--no-deps",
+      "--cap-add", "FOWNER", "-e", "BACKUP_MODE=restore-rehearsal", "backup"], {
+      env: { ...process.env, ROCKINGEST_DATABASE_IMAGE: built.inventory.artifacts.find(item => item.role === "database").reference,
+        ROCKINGEST_RELEASE_COMMIT: built.source.commit },
+    });
     state.status = "starting"; await writeJson(activationFile, state);
   }
   const startedAt = state.startedAt;
@@ -574,8 +582,8 @@ async function consume(context) {
 }
 async function main() {
   const [action, commit, ...extra] = process.argv.slice(2);
-  requireValue(!extra.length && ["consume", "release", "stage-recovery"].includes(action) && (action === "release" ? COMMIT.test(commit) : !commit),
-    "usage: launcher consume | release EXACT_COMMIT | stage-recovery");
+  requireValue(!extra.length && ["consume", "build", "release", "stage-recovery"].includes(action) && (["release", "build"].includes(action) ? COMMIT.test(commit) : !commit),
+    "usage: launcher consume | build EXACT_COMMIT | release EXACT_COMMIT | stage-recovery");
   const context = await configuration();
   if (action === "consume") return consume(context);
   if (action === "stage-recovery") {
@@ -583,6 +591,7 @@ async function main() {
     return stageRecovery(context, await readBoundedJson(await realpath(`${coreRoot}/inventory.json`)), execute, signBlob);
   }
   const built = await buildRelease(context, commit);
+  if (action === "build") return { status: "verified", source: built.source, artifacts: built.attempt };
   return activate(context, built);
 }
 if (process.argv[1] && await realpath(process.argv[1]) === fileURLToPath(import.meta.url)) {

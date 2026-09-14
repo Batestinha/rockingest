@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireValue, sha256 } from "../../scripts/lib/local-release-contract.mjs";
@@ -40,12 +40,21 @@ export async function scanImage(config, artifact, imageDirectory, logs) {
   const metadata = JSON.parse(await readFile(path.join(config.scannerCache, "db/metadata.json"), "utf8"));
   const age = Date.now() - Date.parse(metadata.UpdatedAt);
   requireValue(Number.isFinite(age) && age >= -3600000 && age < 7 * 86400000, "scanner database requires an explicit refresh");
-  return checkedProcess(`image-scan-${artifact.role}`, "docker", ["run", "--rm", "--pull=never",
+  // Trivy accepts an OCI layout directory, not an OCI tar archive. Skopeo
+  // validates and materializes the digest graph without contacting a registry.
+  const layout = await mkdtemp(path.join(imageDirectory, ".scan-layout-"));
+  try {
+  const prepared = await checkedProcess(`image-layout-${artifact.role}`, "skopeo", ["copy", "--all", "--preserve-digests",
+    `oci-archive:${path.join(imageDirectory, artifact.archive)}`, `oci:${layout}`], logs,
+  { env: { ...process.env, GOMAXPROCS: "1", GOMEMLIMIT: "256MiB" } });
+  requireValue(prepared.ok, `could not prepare the retained OCI graph for scanning: ${artifact.role}`);
+  return await checkedProcess(`image-scan-${artifact.role}`, "docker", ["run", "--rm", "--pull=never",
     "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--memory", "1024m", "--cpus", "1", "--pids-limit", "96", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m",
-    "--mount", `type=bind,source=${imageDirectory},target=/images,readonly`,
+    "--mount", `type=bind,source=${layout},target=/images,readonly`,
     "--mount", `type=bind,source=${config.scannerCache},target=/cache`, config.scannerImage,
     "image", "--cache-dir", "/cache", "--skip-db-update", "--skip-java-db-update", "--skip-check-update",
     "--offline-scan", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--ignore-unfixed", "--exit-code", "1",
-    "--format", "json", "--input", `/images/${artifact.archive}`], logs);
+    "--format", "json", "--input", "/images"], logs);
+  } finally { await rm(layout, { recursive: true, force: true }); }
 }

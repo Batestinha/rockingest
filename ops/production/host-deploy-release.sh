@@ -2,6 +2,11 @@
 set -euo pipefail
 umask 077
 
+# Coordinated activation belongs exclusively to the local release authority.
+# Keep the historical activation body below for migration provenance only.
+[[ $# == 2 && $2 == --stage-only ]] || {
+  printf 'standalone activation is retired; use the local release authority\n' >&2; exit 64;
+}
 readonly release_source=${1:-}
 readonly deployment_operation=${2:-activate}
 [[ $# -le 2 && ( $deployment_operation == activate || $deployment_operation == --stage-only ) ]] || exit 64
@@ -107,7 +112,6 @@ esac
   printf 'validated release or static configuration is unavailable\n' >&2
   exit 69
 }
-[[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
 if [[ $deployment_operation != --stage-only ]]; then
   [[ -x $cleanup ]] || { printf 'reviewed Rockingest cleanup is unavailable\n' >&2; exit 69; }
 fi
@@ -283,9 +287,13 @@ verify_release_images() {
       verify_local_api_image_receipt "$receipt" "$inventory" "$role" "$local_principal" || return
       local_api=true
     else
-      "$cosign" verify --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$reference" >/dev/null || return
+      /usr/bin/node /usr/local/libexec/topomare-rockingest-release/scripts/validate-retained-release.mjs \
+        "$inventory" "$receipt" "$role" || return
+      local_api=true
     fi
-    /usr/bin/docker pull "$reference" || return
+    # Historical references identify cached authenticated bytes. They must
+    # never cause an online GitHub/GHCR request during stage or rollback.
+    if [[ -n $local_registry ]]; then /usr/bin/docker pull "$reference" || return; fi
     [[ $(/usr/bin/docker image inspect "$reference" --format '{{json .RepoDigests}}') == *\"$reference\"* \
        && $(/usr/bin/docker image inspect "$reference" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || return 65
     if $local_api; then

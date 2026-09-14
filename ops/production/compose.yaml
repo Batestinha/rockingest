@@ -386,7 +386,7 @@ services:
     profiles: [backup]
     restart: "no"
     user: "0:0"
-    cap_add: [CHOWN, DAC_READ_SEARCH]
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER]
     entrypoint: [/bin/bash, -euo, pipefail, /usr/local/bin/rockingest-backup]
     environment:
       BACKUP_MODE: "${ROCKINGEST_BACKUP_MODE:-backup}"

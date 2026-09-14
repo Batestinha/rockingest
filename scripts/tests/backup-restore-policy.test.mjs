@@ -125,7 +125,7 @@ test("isolated restore postgres exists only inside the recovery executor tmpfs",
   assert.match(verifier, /work_root == \/work/u);
   assert.match(launcher, /--network none/u);
   assert.match(launcher, /--read-only/u);
-  assert.match(launcher, /--tmpfs \/work:rw,noexec,nosuid,nodev,size=3072m/u);
+  assert.match(launcher, /--tmpfs \/work:rw,noexec,nosuid,nodev,size=2048m/u);
   assert.doesNotMatch(launcher, /--volume|-v\s/u);
   assert.equal(
     verifier.match(/\^\[a-f0-9\]\{8\}-\[a-f0-9\]\{4\}-\[a-f0-9\]\{4\}-\[a-f0-9\]\{4\}-\[a-f0-9\]\{12\}\$/gu)?.length,

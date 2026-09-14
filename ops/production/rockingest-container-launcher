@@ -23,7 +23,7 @@ image=$(jq -er '.artifacts[] | select(.role == "database") | .reference' invento
 if [[ $image == ghcr.io/batestinha/rockingest-database@sha256:a76f5dc47ec676bc907c52784e688830b140a6cc957cd90fa614bade82a7237a ]]; then
   # This authenticated retained image predates the coordinated mount-path
   # correction. Supply its exact internal path for pre-cutover backups.
-  compatibility=(--volume topomare-rockingest-restic-v1:/var/lib/rockingest/restic-repository
+  compatibility=(--cap-add FOWNER --volume topomare-rockingest-restic-v1:/var/lib/rockingest/restic-repository
     --env RESTIC_REPOSITORY=/var/lib/rockingest/restic-repository)
 fi
 exec /usr/bin/docker compose --project-name rockingest \

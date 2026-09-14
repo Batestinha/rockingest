@@ -15,7 +15,7 @@ readonly max_release_archive_bytes=41943040
 [[ $(id -u) == 0 ]] || { printf 'restricted deployment requires root\n' >&2; exit 77; }
 local_stage=false
 case ${SSH_ORIGINAL_COMMAND:-} in
-  rockingest-deploy) ;;
+  rockingest-deploy) printf 'GitHub delivery is retired; use local signed staging\n' >&2; exit 64 ;;
   rockingest-stage-local) local_stage=true ;;
   *) printf 'only fixed signed deployment operations are accepted\n' >&2; exit 64 ;;
 esac
@@ -274,6 +274,9 @@ for role in database api web gateway ingestion web-capture automation; do
   jq -e --arg name "$role.publication.json" '.receipts | index($name) != null' \
     "$release_dir/publication-index.json" >/dev/null
   if $local_stage; then
+    if [[ $(jq -er .schemaVersion "$release_dir/inventory.json") == rockingest.oci-release-inventory.v4 ]]; then
+      [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-image.v1 ]] || exit 65
+    fi
     if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-image.v1 ]]; then
       verify_local_image_receipt "$receipt" "$release_dir/inventory.json" "$role" "$manifest_signer"
     elif [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then

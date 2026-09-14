@@ -31,8 +31,10 @@ RUN python -m pip install --no-cache-dir -r requirements-torch-cpu.txt \
   && test -z "$(find /usr/local/lib/python3.12/site-packages -maxdepth 1 \
     \( -name 'pip' -o -name 'pip-*.dist-info' \
        -o -name 'setuptools' -o -name 'setuptools-*.dist-info' \
-       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)" \
-  && python -c "import climbing_ingest_worker.main, docling, img2table, PIL, psycopg, pytesseract"
+       -o -name 'wheel' -o -name 'wheel-*.dist-info' \) -print -quit)"
+
+# Execute candidate application imports without network access.
+RUN --network=none python -c "import climbing_ingest_worker.main, docling, img2table, PIL, psycopg, pytesseract"
 
 RUN groupadd --gid 62005 rockingest \
   && useradd --uid 62005 --gid 62005 --no-create-home --shell /usr/sbin/nologin rockingest
