@@ -29,10 +29,14 @@ if [[ ! -e $repository ]]; then
   git -C "$repository" config receive.denyNonFastForwards true
   git -C "$repository" config core.hooksPath /dev/null
 fi
+git -C "$repository" fetch --no-tags "$bundle" refs/heads/main
+[[ $(git -C "$repository" rev-parse FETCH_HEAD) == "$commit" ]] || exit 65
 [[ $(git -C "$repository" rev-parse "$commit^{commit}") == "$commit" ]] || exit 65
-[[ $(git -C "$repository" rev-parse main) == "$commit" ]] || {
-  printf 'bootstrap must not replace an existing canonical main\n' >&2; exit 65;
+previous=$(git -C "$repository" rev-parse main)
+git -C "$repository" merge-base --is-ancestor "$previous" "$commit" || {
+  printf 'reviewed authority upgrade must preserve canonical history\n' >&2; exit 65;
 }
+git -C "$repository" update-ref refs/heads/main "$commit" "$previous"
 configuration=/etc/topomare/rockingest/local-release.json
 staging=$(mktemp "$root/.configuration.XXXXXXXX")
 cat > "$staging" <<'JSON'
@@ -73,9 +77,11 @@ fi
 # Only this reviewed authority path may be a version pointer. Candidate and
 # artifact inputs remain direct files/directories with independent checks.
 if [[ -e $installed || -L $installed ]]; then
-  [[ -L $installed && $(readlink -e "$installed") == "$version" ]] || {
-    printf 'installed authority differs; use a reviewed upgrade\n' >&2; exit 65;
-  }
+  [[ -L $installed && $(stat -c '%u:%g' "$installed") == 0:0 && $(readlink -e "$installed") == "$root/tools/authority-"* ]] || exit 65
+  if [[ $(readlink -e "$installed") != "$version" ]]; then
+    ln -s "$version" "$installed.pending"
+    mv -T "$installed.pending" "$installed"
+  fi
 else ln -s "$version" "$installed"; fi
 install -o 0 -g 0 -m 0644 "$version/ops/local-release/topomare-rockingest-local-release.service" /etc/systemd/system/
 install -o 0 -g 0 -m 0644 "$version/ops/local-release/topomare-rockingest-local-release.timer" /etc/systemd/system/

@@ -571,7 +571,7 @@ async function main() {
   const built = await buildRelease(context, commit);
   return activate(context, built);
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && await realpath(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().then(value => process.stdout.write(`${JSON.stringify(value)}\n`)).catch(error => {
     process.stderr.write(`${error.message}\n`); process.exitCode = error.exitCode ?? 1;
   });
