@@ -62,7 +62,7 @@ case "$operation" in
     ;;
   restore-rehearsal)
     available_kib=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
-    (( available_kib > 4718592 )) || { printf 'recovery rehearsal deferred by memory pressure\n' >&2; exit 75; }
+    (( available_kib > 3145728 )) || { printf 'recovery rehearsal deferred by memory pressure\n' >&2; exit 75; }
     image_id=$(timeout 30s /usr/bin/python3 "$local_importer" resolve "$image")
     [[ $image_id =~ ^sha256:[a-f0-9]{64}$ ]] || exit 69
     mapfile -t stale_containers < <("$docker" ps --all --quiet --filter "label=$executor_label")
@@ -82,8 +82,8 @@ case "$operation" in
       --label "$executor_label" --network none --read-only --pull never --user 0:0 \
       --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
       --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges:true \
-      --pids-limit 256 --memory 3g --memory-swap 3g --cpus 4 --log-driver none \
-      --tmpfs /work:rw,noexec,nosuid,nodev,size=3072m,uid=0,gid=0,mode=0700 \
+      --pids-limit 256 --memory 2g --memory-swap 2g --cpus 2 --log-driver none \
+      --tmpfs /work:rw,noexec,nosuid,nodev,size=2048m,uid=0,gid=0,mode=0700 \
       --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=0,gid=0,mode=0700 \
       --env ROCKINGEST_RECOVERY_EXECUTOR_WORK_ROOT=/work \
       --entrypoint /usr/local/bin/rockingest-recovery-executor "$image_id"

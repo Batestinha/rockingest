@@ -2,6 +2,9 @@
 # Runs inside the candidate automation image in a disposable source workspace.
 set -euo pipefail
 umask 077
+# Candidate code must never write host Git metadata: a modified fsmonitor hook
+# or Git configuration could otherwise execute during later host verification.
+cp -a /source/. /workspace/
 cd /workspace
 [[ $# == 1 ]] || exit 64
 export PYTHONPATH=/workspace/workers/ingestion/src

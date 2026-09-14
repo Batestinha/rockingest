@@ -5,7 +5,7 @@
   "defaultAction": "deny",
   "networks": [
     {
-      "name": "rockingest-capture-egress-v1",
+      "name": "topomare-rockingest-capture-egress-v1",
       "class": "capture",
       "exclusiveServices": [
         "web-capture"
@@ -13,7 +13,7 @@
       "destinationPolicy": "public-http-https-after-rockingest-ssrf-validation"
     },
     {
-      "name": "rockingest-codex-subscription-egress-v1",
+      "name": "topomare-rockingest-codex-subscription-egress-v1",
       "class": "codex-subscription",
       "exclusiveServices": [
         "codex-runtime-review",
@@ -31,7 +31,7 @@
       "arbitraryInternet": "deny"
     },
     {
-      "name": "rockingest-automation-egress-v1",
+      "name": "topomare-rockingest-automation-egress-v1",
       "class": "automation",
       "exclusiveServices": [
         "auto-patch"
@@ -48,7 +48,7 @@
       "arbitraryInternet": "deny"
     },
     {
-      "name": "rockingest-recovery-egress-v1",
+      "name": "topomare-rockingest-recovery-egress-v1",
       "class": "recovery",
       "exclusiveServices": [
         "backup"

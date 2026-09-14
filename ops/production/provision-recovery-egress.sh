@@ -7,12 +7,13 @@ readonly docker=/usr/bin/docker
 readonly nft=/usr/sbin/nft
 readonly jq=/usr/bin/jq
 readonly systemctl=/usr/bin/systemctl
-readonly network=rockingest-recovery-egress-v1
+readonly network=topomare-rockingest-recovery-egress-v1
 readonly bridge=rockingest-rec0
 readonly subnet=10.252.1.112/28
 readonly gateway=10.252.1.113
-readonly target=${ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS:-}
-readonly target_port=${ROCKINGEST_RECOVERY_EXECUTOR_PORT:-}
+readonly profile=/etc/topomare/host-profile.json
+readonly target=${ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS:-$(jq -er .recoveryExecutor.endpoint "$profile")}
+readonly target_port=${ROCKINGEST_RECOVERY_EXECUTOR_PORT:-$(jq -er .recoveryExecutor.port "$profile")}
 readonly firewall_family=inet
 readonly firewall_table=topomare_rockingest_recovery_egress
 readonly runtime_receipt=/run/topomare-rockingest-recovery-egress-firewall.sha256
@@ -28,6 +29,9 @@ die() {
 
 require_root() {
   [[ $EUID == 0 ]] || die 'recovery-egress administration requires root'
+  [[ -f $profile && ! -L $profile && $(stat -c '%u:%g:%h' "$profile") == 0:0:1 \
+     && $target == "$(jq -er .recoveryExecutor.endpoint "$profile")" \
+     && $target_port == "$(jq -er .recoveryExecutor.port "$profile")" ]] || die 'recovery destination differs from the host profile'
   [[ $target =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] ||
     die 'ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS must be the profile-selected IPv4 endpoint'
   IFS=. read -r -a octets <<<"$target"
@@ -123,7 +127,7 @@ validate_network() {
         "com.docker.network.bridge.name": $bridge
       }
       and .[0].IPAM.Driver == "default" and .[0].IPAM.Options == {}
-      and .[0].IPAM.Config == [{"Subnet": $subnet, "Gateway": $gateway}]
+      and (.[0].IPAM.Config | map(if .IPRange == "" then del(.IPRange) else . end)) == [{"Subnet": $subnet, "Gateway": $gateway}]
     ' >/dev/null || die 'recovery-egress Docker network drifted'
   [[ -d /sys/class/net/$bridge ]] || die 'recovery-egress bridge is absent'
 }

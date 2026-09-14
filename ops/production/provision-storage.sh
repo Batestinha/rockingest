@@ -211,10 +211,10 @@ fi
 ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS=$recovery_executor_address \
   ROCKINGEST_RECOVERY_EXECUTOR_PORT=$recovery_executor_port \
   "$compute_egress" --prepare
-require_restricted_egress_network rockingest-capture-egress-v1 capture
-require_restricted_egress_network rockingest-codex-subscription-egress-v1 codex-subscription
-require_restricted_egress_network rockingest-automation-egress-v1 automation
-require_restricted_egress_network rockingest-recovery-egress-v1 recovery
+require_restricted_egress_network topomare-rockingest-capture-egress-v1 capture
+require_restricted_egress_network topomare-rockingest-codex-subscription-egress-v1 codex-subscription
+require_restricted_egress_network topomare-rockingest-automation-egress-v1 automation
+require_restricted_egress_network topomare-rockingest-recovery-egress-v1 recovery
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {
   printf 'reviewed provider network is absent\n' >&2
   exit 69

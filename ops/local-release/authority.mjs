@@ -110,7 +110,8 @@ async function checkContainer({ config, image, workspace, protectedRoot, trigger
     "--label", "topomare.rockingest.local-release=true", "--network", "none", "--read-only",
     "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID",
     "--security-opt", "no-new-privileges", "--memory", `${config.verificationMemoryMiB}m`, "--cpus", "1", "--pids-limit", "192",
-    "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--mount", `type=bind,source=${workspace},target=/workspace`,
+    "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--tmpfs", "/workspace:rw,nosuid,nodev,size=512m,mode=0700",
+    "--mount", `type=bind,source=${workspace},target=/source,readonly`,
     "--mount", `type=bind,source=${config.providersRoot},target=/providers,readonly`,
     "--mount", `type=bind,source=${installedRoot}/ops/local-release/verify.sh,target=/verify.sh,readonly`,
     "--mount", `type=bind,source=${results},target=/results`];
@@ -461,8 +462,20 @@ async function consume(context) {
       ORDER BY requested_at,id LIMIT 1) candidate;`);
     if (rollback) {
       const row = JSON.parse(rollback);
-      const original = await readBoundedJson(path.join(config.artifactsRoot, `promotion-${row.patch_run_id}.json`), 4 * 1024 * 1024);
-      requireValue(original.phase === "deployed", "rollback requires a completed local parser release");
+      let original;
+      try {
+        original = await readBoundedJson(path.join(config.artifactsRoot, `promotion-${row.patch_run_id}.json`), 4 * 1024 * 1024);
+        requireValue(original.phase === "deployed", "rollback requires a completed local parser release");
+        assertRollbackHead(git(config.repository, ["rev-parse", "main"]), original.request.candidateCommit);
+        const activation = await readBoundedJson(path.join(original.built.attempt, "activation.json"));
+        assertActivationOwner(await readBoundedJson(await realpath("/etc/topomare/enabled-release-set.json")),
+          await readBoundedJson(activation.previousReleaseFile), await readBoundedJson(activation.releaseFile));
+      } catch (error) {
+        database(`UPDATE parser_release_rollbacks SET status='failed', report_json=${parameter("report")}::jsonb,
+          completed_at=now() WHERE id=${parameter("id")}::uuid;`,
+        { id: row.id, report: JSON.stringify({ status: "rejected", reason: error.message }) });
+        return { status: "rollback_rejected", rollbackId: row.id, reason: error.message };
+      }
       job = { ...original, phase: "rolling_back", rollbackId: row.id, createdAt: new Date().toISOString() };
       delete job.revertCommit;
       active = { journal: `rollback-${row.id}.json` };
@@ -513,8 +526,9 @@ async function consume(context) {
         "canonical parser base is not the active verified release");
     },
     verify: async current => {
-      database(`UPDATE auto_patch_runs SET status='promotion_verifying', updated_at=now() WHERE id=${parameter("id")}::uuid
-        AND status IN ('promotion_queued','promotion_verifying');`, { id: current.runId });
+      requireValue(database(`UPDATE auto_patch_runs SET status='promotion_verifying', updated_at=now() WHERE id=${parameter("id")}::uuid
+        AND status IN ('promotion_queued','promotion_verifying') RETURNING id::text;`, { id: current.runId }) === current.runId,
+      "parser promotion was cancelled before verification");
       const built = await buildRelease(context, current.request.candidateCommit, current);
       return { attempt: built.attempt };
     },

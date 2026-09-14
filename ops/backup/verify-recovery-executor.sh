@@ -223,15 +223,15 @@ for migration in /opt/rockingest/migrations/[0-9][0-9][0-9]_*.sql; do
   printf '%s\t%s\n' "${migration##*/}" "$(sha256sum -- "$migration" | awk '{print $1}')" \
     >>"$expected_ledger"
 done
-[[ $(wc -l <"$expected_ledger") == 29 ]] || {
-  printf 'release image does not contain the exact 29-migration chain\n' >&2
+[[ $(wc -l <"$expected_ledger") == 30 ]] || {
+  printf 'release image does not contain the exact 30-migration chain\n' >&2
   exit 65
 }
 psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -F $'\t' \
   -v ON_ERROR_STOP=1 -c 'SELECT filename, sha256 FROM schema_migrations ORDER BY filename' \
   >"$actual_ledger"
 actual_migration_count=$(wc -l <"$actual_ledger")
-[[ $actual_migration_count -ge 26 && $actual_migration_count -le 29 ]] || {
+[[ $actual_migration_count -ge 26 && $actual_migration_count -le 30 ]] || {
   printf 'restored migration ledger is outside the supported cutover range\n' >&2
   exit 65
 }
