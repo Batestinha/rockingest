@@ -207,7 +207,7 @@ start_database() {
     --env CLIMBING_INGEST_API_PASSWORD="${api_password}" \
     --volume "${init_script}:/docker-entrypoint-initdb.d/010-rockingest-roles.sh:ro,z" \
     "$@" \
-    "${database_image_id}")
+    "${database_image_id}" postgres)
   case "${container_name}" in
     "${source_database}") source_database_id=${container_id} ;;
     "${restore_database}") restore_database_id=${container_id} ;;

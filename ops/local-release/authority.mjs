@@ -103,10 +103,19 @@ function database(sql, parameters = {}) {
     "-d", "climbing_guide_ingest"], { input, timeout: 30000 });
 }
 const parameter = key => `(SELECT value->>'${key}' FROM local_release_parameters)`;
-async function checkout(config, commit, destination) {
+export async function checkout(config, commit, destination) {
   requireValue(COMMIT.test(commit), "release commit must be exact");
-  execute("git", ["clone", "--no-hardlinks", "--no-checkout", config.repository, destination]);
-  git(destination, ["checkout", "--detach", commit]);
+  // The checkout stays private through its outer directory. Git-tracked files
+  // need their normal read/execute modes: Docker COPY retains those modes, and
+  // runtime users must be able to read source configuration and init scripts.
+  await mkdir(destination, { mode: 0o700 });
+  const previousMask = process.umask(0o022);
+  try {
+    execute("git", ["clone", "--no-hardlinks", "--no-checkout", config.repository, destination]);
+    git(destination, ["checkout", "--detach", commit]);
+  } finally {
+    process.umask(previousMask);
+  }
   git(destination, ["config", "topomare.repository", "https://github.com/Batestinha/rockingest"]);
   return { commit, tree: git(destination, ["rev-parse", "HEAD^{tree}"]) };
 }
