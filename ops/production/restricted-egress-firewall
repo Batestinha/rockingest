@@ -5,13 +5,10 @@ umask 077
 readonly firewall_family=inet
 readonly firewall_table=topomare_rockingest_egress
 readonly runtime_receipt=/run/topomare-rockingest-egress-firewall.sha256
-readonly github_web_ipv4_elements='140.82.112.0/20'
-readonly github_ssh_ipv4_elements='140.82.112.0/20'
 readonly -a network_specs=(
   'rockingest-capture-egress-v1|capture|10.252.1.64/28|10.252.1.65|rockingest-cap0'
   'rockingest-codex-subscription-egress-v1|codex-subscription|10.252.1.128/28|10.252.1.129|rockingest-cdx0'
   'rockingest-automation-egress-v1|automation|10.252.1.144/28|10.252.1.145|rockingest-aut0'
-  'rockingest-github-egress-v1|github|10.252.1.96/28|10.252.1.97|rockingest-gh0'
 )
 
 codex_ipv4_elements=
@@ -52,7 +49,7 @@ resolve_public_ipv4() {
 }
 
 load_dns_sets() {
-  local auth_output chatgpt_output api_output github_output
+  local auth_output chatgpt_output api_output
   local -a auth_addresses=() chatgpt_addresses=() api_addresses=() codex_addresses=()
   auth_output=$(resolve_public_ipv4 auth.openai.com) || return
   chatgpt_output=$(resolve_public_ipv4 chatgpt.com) || return
@@ -72,16 +69,6 @@ load_dns_sets() {
   [[ -n $codex_ipv4_elements && -n $api_openai_ipv4_elements ]] ||
     die 'restricted-egress DNS sets are incomplete'
 
-  local hostname address first second third fourth
-  for hostname in github.com api.github.com; do
-    github_output=$(resolve_public_ipv4 "$hostname") || return
-    while IFS= read -r address; do
-      IFS=. read -r first second third fourth <<<"$address"
-      [[ $first == 140 && $second == 82 && $third -ge 112 && $third -le 127 \
-         && $fourth -ge 0 && $fourth -le 255 ]] ||
-        die "$hostname IPv4 answers differ from the reviewed GitHub range"
-    done <<<"$github_output"
-  done
 }
 
 render_policy() {
@@ -107,17 +94,7 @@ table ${firewall_family} ${firewall_table} {
     elements = { ${api_openai_ipv4_elements} }
   }
 
-  set github_web_ipv4 {
-    type ipv4_addr
-    flags interval
-    elements = { ${github_web_ipv4_elements} }
-  }
 
-  set github_ssh_ipv4 {
-    type ipv4_addr
-    flags interval
-    elements = { ${github_ssh_ipv4_elements} }
-  }
 
   chain constrain_forward {
     type filter hook forward priority -3; policy accept;
@@ -128,11 +105,8 @@ table ${firewall_family} ${firewall_table} {
     iifname "rockingest-cdx0" counter drop
     iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @api_openai_ipv4 counter drop
     iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @codex_subscription_ipv4 tcp dport 443 ct state new,established counter accept
-    iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @github_web_ipv4 tcp dport 443 ct state new,established counter accept
     iifname "rockingest-aut0" counter drop
     iifname "rockingest-mod0" counter drop
-    iifname "rockingest-gh0" ip saddr 10.252.1.96/28 ip daddr @github_web_ipv4 tcp dport 443 ct state new,established counter accept
-    iifname "rockingest-gh0" ip saddr 10.252.1.96/28 ip daddr @github_ssh_ipv4 tcp dport 22 ct state new,established counter accept
     iifname "rockingest-gh0" counter drop
   }
 
@@ -203,7 +177,7 @@ validate_network() {
     }'
   elif [[ $class == automation ]]; then
     expected_labels='{
-      "topomare.allowed-tls-hosts":"api.github.com,auth.openai.com,chatgpt.com,github.com",
+      "topomare.allowed-tls-hosts":"auth.openai.com,chatgpt.com",
       "topomare.default-action":"deny",
       "topomare.denied-tls-hosts":"api.openai.com",
       "topomare.egress-class":"automation",
@@ -255,7 +229,7 @@ ensure_network() {
     )
   elif [[ $class == automation ]]; then
     label_arguments+=(
-      --label topomare.allowed-tls-hosts=api.github.com,auth.openai.com,chatgpt.com,github.com
+      --label topomare.allowed-tls-hosts=auth.openai.com,chatgpt.com
       --label topomare.denied-tls-hosts=api.openai.com
       --label topomare.default-action=deny
       --label topomare.telemetry=deny

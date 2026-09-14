@@ -60,16 +60,16 @@ test("Codex subscription egress rejects API overlap and every non-allowlisted de
   );
 });
 
-test("automation egress combines only reviewed GitHub and ChatGPT TLS destinations", () => {
+test("automation egress allows ChatGPT without a GitHub dependency", () => {
   const automation = manifest.networks.find((network) => network.class === "automation");
   assert.deepEqual(automation?.exclusiveServices, ["auto-patch"]);
   assert.deepEqual(automation?.allowedTlsDestinations, [
-    "api.github.com:443", "auth.openai.com:443", "chatgpt.com:443", "github.com:443"
+    "auth.openai.com:443", "chatgpt.com:443"
   ]);
   assert.match(firewall, /rockingest-automation-egress-v1\|automation\|10\.252\.1\.144\/28/u);
   assert.match(firewall, /iifname "rockingest-aut0"[^\n]+@codex_subscription_ipv4 tcp dport 443[^\n]+accept/u);
-  assert.match(firewall, /iifname "rockingest-aut0"[^\n]+@github_web_ipv4 tcp dport 443[^\n]+accept/u);
-  assert.match(firewall, /topomare\.allowed-tls-hosts=api\.github\.com,auth\.openai\.com,chatgpt\.com,github\.com/u);
+  assert.doesNotMatch(firewall, /@github_(web|ssh)_ipv4|resolve_public_ipv4 (api\.)?github\.com/u);
+  assert.match(firewall, /topomare\.allowed-tls-hosts=auth\.openai\.com,chatgpt\.com/u);
 });
 
 test("automation egress denies OpenAI API and arbitrary destinations", () => {
@@ -117,9 +117,7 @@ test("DNS gate accepts only bounded, disjoint public sets", async () => {
   const result = await reviewDnsWith({
     "auth.openai.com": ["104.18.41.241", "172.64.146.15"],
     "chatgpt.com": ["104.18.32.47", "172.64.155.209"],
-    "api.openai.com": ["162.159.140.245", "172.66.0.243"],
-    "github.com": ["140.82.112.4"],
-    "api.github.com": ["140.82.116.5"]
+    "api.openai.com": ["162.159.140.245", "172.66.0.243"]
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /public, bounded, and disjoint/u);
@@ -129,9 +127,7 @@ test("DNS gate fails closed on an allowed/denied address overlap", async () => {
   const result = await reviewDnsWith({
     "auth.openai.com": ["104.18.41.241"],
     "chatgpt.com": ["104.18.32.47"],
-    "api.openai.com": ["104.18.41.241"],
-    "github.com": ["140.82.112.4"],
-    "api.github.com": ["140.82.116.5"]
+    "api.openai.com": ["104.18.41.241"]
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /allowed ChatGPT and denied API IPv4 sets overlap/u);
@@ -141,9 +137,7 @@ test("DNS gate fails closed on a private answer", async () => {
   const result = await reviewDnsWith({
     "auth.openai.com": ["10.0.0.8"],
     "chatgpt.com": ["104.18.32.47"],
-    "api.openai.com": ["162.159.140.245"],
-    "github.com": ["140.82.112.4"],
-    "api.github.com": ["140.82.116.5"]
+    "api.openai.com": ["162.159.140.245"]
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /resolved outside the public IPv4 boundary/u);

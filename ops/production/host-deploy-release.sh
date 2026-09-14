@@ -444,11 +444,9 @@ secret_path_keys=(
   ROCKINGEST_API_DATABASE_URL_FILE
   ROCKINGEST_BACKUP_DATABASE_URL_FILE
   ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE
-  ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE
   ROCKINGEST_RESTIC_PASSWORD_FILE
   ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE
   ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE
-  ROCKINGEST_RECOVERY_EXECUTOR_REGISTRY_CONFIG_FILE
 )
 declare -A service_readable_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
@@ -599,7 +597,6 @@ compute_user=$(environment_value ROCKINGEST_RECOVERY_EXECUTOR_USER)
 }
 compute_private_key=${host_secret_paths[ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE]}
 compute_known_hosts=${host_secret_paths[ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE]}
-compute_registry_config=${host_secret_paths[ROCKINGEST_RECOVERY_EXECUTOR_REGISTRY_CONFIG_FILE]}
 [[ $compute_known_hosts == "$(jq -er .hostKeyFile "$recovery_executor_contract")" ]] || {
   printf 'recovery executor known-hosts path differs from the signed host contract\n' >&2
   exit 65
@@ -750,7 +747,6 @@ for resource_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:rockingest-capture-egress-v1 \
   ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:rockingest-codex-subscription-egress-v1 \
   ROCKINGEST_AUTOMATION_EGRESS_NETWORK:rockingest-automation-egress-v1 \
-  ROCKINGEST_GITHUB_EGRESS_NETWORK:rockingest-github-egress-v1 \
   ROCKINGEST_RECOVERY_EGRESS_NETWORK:rockingest-recovery-egress-v1; do
   resource_key=${resource_spec%%:*}
   expected_resource=${resource_spec#*:}
@@ -810,7 +806,6 @@ for network_spec in \
   ROCKINGEST_CAPTURE_EGRESS_NETWORK:capture \
   ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:codex-subscription \
   ROCKINGEST_AUTOMATION_EGRESS_NETWORK:automation \
-  ROCKINGEST_GITHUB_EGRESS_NETWORK:github \
   ROCKINGEST_RECOVERY_EGRESS_NETWORK:recovery; do
   network_key=${network_spec%%:*}
   policy_class=${network_spec##*:}
@@ -832,7 +827,7 @@ codex_egress_network=$(environment_value ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NE
   exit 65
 }
 automation_egress_network=$(environment_value ROCKINGEST_AUTOMATION_EGRESS_NETWORK)
-[[ $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == api.github.com,auth.openai.com,chatgpt.com,github.com \
+[[ $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == auth.openai.com,chatgpt.com \
    && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.denied-tls-hosts"}}') == api.openai.com \
    && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.default-action"}}') == deny \
    && $(/usr/bin/docker network inspect "$automation_egress_network" --format '{{index .Labels "topomare.telemetry"}}') == deny \

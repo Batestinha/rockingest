@@ -170,7 +170,7 @@ require_restricted_egress_network() {
     }
   elif [[ $policy_class == automation ]]; then
     [[ $(docker network inspect "$network" --format '{{index .Labels "topomare.allowed-tls-hosts"}}') == \
-       api.github.com,auth.openai.com,chatgpt.com,github.com \
+       auth.openai.com,chatgpt.com \
        && $(docker network inspect "$network" --format '{{index .Labels "topomare.denied-tls-hosts"}}') == \
          api.openai.com \
        && $(docker network inspect "$network" --format '{{index .Labels "topomare.default-action"}}') == deny \
@@ -214,7 +214,6 @@ ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS=$recovery_executor_address \
 require_restricted_egress_network rockingest-capture-egress-v1 capture
 require_restricted_egress_network rockingest-codex-subscription-egress-v1 codex-subscription
 require_restricted_egress_network rockingest-automation-egress-v1 automation
-require_restricted_egress_network rockingest-github-egress-v1 github
 require_restricted_egress_network rockingest-recovery-egress-v1 recovery
 docker network inspect topomare-providers-v1 >/dev/null 2>&1 || {
   printf 'reviewed provider network is absent\n' >&2

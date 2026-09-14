@@ -7,8 +7,8 @@ database_image=${CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE:-}
   printf 'production database secret smoke test must run as root\n' >&2
   exit 77
 }
-[[ ${database_image} =~ ^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
-  printf 'CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE must be one local tagged image\n' >&2
+[[ ${database_image} =~ ^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$ || ${database_image} =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  printf 'CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE must be one immutable image\n' >&2
   exit 64
 }
 
@@ -80,7 +80,7 @@ container_id=$(docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit
   --env POSTGRES_USER=climbing \
   --env POSTGRES_PASSWORD_FILE=/run/secrets/bootstrap-password \
   --env ROCKINGEST_DEFER_ROLE_RECONCILIATION=true \
-  --env ROCKINGEST_CUTOVER_PHASE=api_control_retirement \
+  --env ROCKINGEST_CUTOVER_PHASE=local_parser_releases \
   --env CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE=/run/secrets/migrator-password \
   --env CLIMBING_INGEST_RUNTIME_PASSWORD_FILE=/run/secrets/runtime-password \
   --env CLIMBING_INGEST_BACKUP_PASSWORD_FILE=/run/secrets/backup-password \

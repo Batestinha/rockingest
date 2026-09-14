@@ -213,18 +213,18 @@ test("Codex egress is fail-closed to ChatGPT auth and product hosts", () => {
   }
 });
 
-test("parser automation has one combined fail-closed GitHub and ChatGPT route", () => {
+test("parser automation has only the ChatGPT subscription route", () => {
   const automationNetwork = egressPolicy.networks.find(
     (network) => network.class === "automation"
   );
   assert.deepEqual(automationNetwork.exclusiveServices, ["auto-patch"]);
   assert.deepEqual(automationNetwork.allowedTlsDestinations, [
-    "api.github.com:443", "auth.openai.com:443", "chatgpt.com:443", "github.com:443"
+    "auth.openai.com:443", "chatgpt.com:443"
   ]);
   assert.deepEqual(automationNetwork.deniedTlsDestinations, ["api.openai.com:443"]);
   assert.equal(automationNetwork.arbitraryInternet, "deny");
   for (const policy of [provisionStorage, deploy]) {
-    assert.match(policy, /api\.github\.com,auth\.openai\.com,chatgpt\.com,github\.com/u);
+    assert.match(policy, /auth\.openai\.com,chatgpt\.com/u);
     assert.match(policy, /automation egress hostname policy is absent or drifted/iu);
   }
 });

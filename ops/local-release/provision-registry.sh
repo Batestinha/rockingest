@@ -31,6 +31,9 @@ if [[ ! -e $certificates/ca.key ]]; then
   chmod 0400 "$certificates/ca.key" "$certificates/server.key" "$client/client.key"
 fi
 openssl verify -CAfile "$certificates/ca.crt" "$certificates/server.crt" "$client/client.cert" >/dev/null
+# curl interprets ':' in --cert as a password separator, including directory
+# names. Use a second public certificate path; keep the private key in place.
+install -m 0444 "$client/client.cert" "$certificates/client.crt"
 cat > "$certificates/config.yml" <<'YAML'
 version: 0.1
 log:
@@ -63,8 +66,11 @@ else
     --mount "type=bind,source=$certificates/ca.crt,target=/certs/ca.crt,readonly" "$image" >/dev/null
 fi
 for attempt in {1..20}; do
-  if curl --silent --fail --cacert "$client/ca.crt" --cert "$client/client.cert" --key "$client/client.key" \
+  if curl --silent --fail --cacert "$client/ca.crt" --cert "$certificates/client.crt" --key "$client/client.key" \
       "https://127.0.0.1:$port/v2/" >/dev/null; then
+    if curl --silent --fail --max-time 5 --cacert "$client/ca.crt" "https://127.0.0.1:$port/v2/" >/dev/null 2>&1; then
+      printf 'registry accepted an unauthenticated client\n' >&2; exit 65
+    fi
     printf 'local registry ready; mutual TLS required\n'
     exit 0
   fi
