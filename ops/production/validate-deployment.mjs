@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, join, posix, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { createPrivateKey } from "node:crypto";
 
 export const schemaVersion = "topomare.deployment-validation.v3";
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
@@ -62,11 +61,9 @@ const secretPathKeys = [
   "ROCKINGEST_API_DATABASE_URL_FILE",
   "ROCKINGEST_BACKUP_DATABASE_URL_FILE",
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
-  "ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE",
   "ROCKINGEST_RESTIC_PASSWORD_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE",
-  "ROCKINGEST_RECOVERY_EXECUTOR_REGISTRY_CONFIG_FILE",
 ];
 const serviceReadableSecretPathKeys = new Set([
   "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
@@ -80,7 +77,6 @@ const resourceKeys = [
   "ROCKINGEST_APP_NETWORK", "ROCKINGEST_DATABASE_NETWORK", "ROCKINGEST_PROVIDER_NETWORK",
   "ROCKINGEST_EDGE_NETWORK", "ROCKINGEST_CAPTURE_EGRESS_NETWORK",
   "ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "ROCKINGEST_AUTOMATION_EGRESS_NETWORK",
-  "ROCKINGEST_GITHUB_EGRESS_NETWORK",
   "ROCKINGEST_RECOVERY_EGRESS_NETWORK",
   "ROCKINGEST_BACKUP_SCRATCH_VOLUME", "ROCKINGEST_BACKUP_REPOSITORY_VOLUME",
 ];
@@ -98,13 +94,13 @@ const exactResourceValues = new Map([
   ["ROCKINGEST_CAPTURE_EGRESS_NETWORK", "rockingest-capture-egress-v1"],
   ["ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK", "rockingest-codex-subscription-egress-v1"],
   ["ROCKINGEST_AUTOMATION_EGRESS_NETWORK", "rockingest-automation-egress-v1"],
-  ["ROCKINGEST_GITHUB_EGRESS_NETWORK", "rockingest-github-egress-v1"],
   ["ROCKINGEST_RECOVERY_EGRESS_NETWORK", "rockingest-recovery-egress-v1"],
 ]);
 const exactResticRepository = "/var/lib/topomare/rockingest/restic-repository";
 const migrationCeilings = new Map([
   ["subscription_additive", "027_workspace_and_codex_subscription.sql"],
   ["api_control_retirement", "029_immutable_source_artifacts.sql"],
+  ["local_parser_releases", "030_local_parser_releases.sql"],
 ]);
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
@@ -435,7 +431,6 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ]],
     ["api_database_url", ["api"]],
     ["internal_mutation_token", ["api"]],
-    ["github_automation_pat", ["auto-patch"]],
     ["backup_database_url", ["backup"]],
     ["restic_repository_password", ["backup"]],
     ["recovery_executor_ssh_private_key", ["backup"]],
@@ -547,10 +542,10 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ? autoPatchCommandValue.join("\n")
     : String(autoPatchCommandValue);
   const homePreparation = autoPatchCommand.indexOf('install -d -m 0700 -- "$$HOME"');
-  const githubCredentialSetup = autoPatchCommand.indexOf("gh auth setup-git");
-  invariant(homePreparation >= 0 && githubCredentialSetup > homePreparation,
+  invariant(homePreparation >= 0,
     "automation_private_home_missing");
-  invariant(autoPatchCommand.includes("git -C /app fetch") &&
+  invariant(autoPatchCommand.includes("git -C /app fetch --no-tags /opt/rockingest-source.bundle refs/heads/main") &&
+    !/github|GH_TOKEN|gh auth/u.test(autoPatchCommand) &&
     autoPatchCommand.includes("git -C /app update-ref refs/heads/main"),
   "automation_source_checkout_missing");
 
@@ -663,10 +658,10 @@ async function validatePrivateFiles(environment) {
   }
   validateCodexAuthDocument(authDocument);
 
-  const computePrivateKey = createPrivateKey(await readFile(requireEnvironment(
+  const computePublicKey = command("ssh-keygen", ["-y", "-P", "", "-f", requireEnvironment(
     environment, "ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE"
-  )));
-  invariant(computePrivateKey.asymmetricKeyType === "ed25519",
+  )], { input: "", timeout: 10000 }).trim();
+  invariant(/^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: .*|)$/u.test(computePublicKey),
     "recovery_executor_ssh_key_type_invalid");
   const knownHosts = await readFile(requireEnvironment(
     environment, "ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE"
@@ -678,18 +673,7 @@ async function validatePrivateFiles(environment) {
   invariant(knownHostParts.length === 3 && knownHostParts[0] === knownHostName &&
     knownHostParts[1] === "ssh-ed25519" && /^[A-Za-z0-9+/]+={0,2}$/u.test(knownHostParts[2]),
   "recovery_executor_known_hosts_invalid");
-  const registryConfig = JSON.parse(await readFile(requireEnvironment(
-    environment, "ROCKINGEST_RECOVERY_EXECUTOR_REGISTRY_CONFIG_FILE"
-  ), "utf8"));
-  invariant(JSON.stringify(Object.keys(registryConfig).sort()) === JSON.stringify(["auths"]) &&
-    JSON.stringify(Object.keys(registryConfig.auths ?? {}).sort()) === JSON.stringify(["ghcr.io"]) &&
-    JSON.stringify(Object.keys(registryConfig.auths?.["ghcr.io"] ?? {}).sort()) ===
-      JSON.stringify(["auth"]) &&
-    /^[A-Za-z0-9+/]+={0,2}$/u.test(registryConfig.auths["ghcr.io"].auth),
-  "recovery_executor_registry_config_invalid");
-  const decodedRegistryAuth = Buffer.from(registryConfig.auths["ghcr.io"].auth, "base64").toString("utf8");
-  invariant(/^[^:\s]+:[^\s]+$/u.test(decodedRegistryAuth),
-    "recovery_executor_registry_auth_invalid");
+
 
 }
 

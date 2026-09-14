@@ -368,6 +368,12 @@ export const PatchRunSchema = z.object({
   prUrl: z.string().nullable().optional(),
   errorMessage: z.string().nullable().optional(),
   approvedForAutoMerge: z.boolean().optional(),
+  candidateTree: z.string().nullable().optional(),
+  localReleaseId: z.string().nullable().optional(),
+  localEligibility: z.record(z.unknown()).optional(),
+  localReleaseReport: z.record(z.unknown()).optional(),
+  localRollbacks: z.array(z.object({ id: z.string(), status: z.string(), report: z.record(z.unknown()),
+    requestedAt: z.string(), completedAt: z.string().nullable() })).default([]),
   createdAt: IsoDateSchema,
   updatedAt: IsoDateSchema
 }).passthrough();
@@ -522,7 +528,8 @@ export const ingestApi = {
   createCampaign: (input: { name: string; sourceDocumentIds: string[]; maxIterations: number }) => mutationJson("POST", `${WORKSPACE}/operations/campaigns`, EntityMutationSchema, { ...input, acceptanceCriteria: {}, autoRunEnabled: false, autoAcceptFindings: false, pollIntervalSeconds: 60 }),
   campaignAction: (id: string, action: "start" | "pause" | "abort" | "run-iteration" | "evaluate", body: unknown = {}) => mutationJson("POST", `${WORKSPACE}/operations/campaigns/${encodeURIComponent(id)}/${action}`, EntityMutationSchema, body),
   patchRuns: () => requestJson(`${WORKSPACE}/operations/patch-runs?status=all&limit=100&offset=0`, PatchRunListSchema),
-  patchRunAction: (id: string, action: "rollback" | "cancel" | "approve-auto-merge") => mutationJson("POST", `${WORKSPACE}/operations/patch-runs/${encodeURIComponent(id)}/${action}`, EntityMutationSchema, {}),
+  patchRun: (id: string) => requestJson(`${WORKSPACE}/operations/patch-runs/${encodeURIComponent(id)}`, z.object({ run: PatchRunSchema }).strict()),
+  patchRunAction: (id: string, action: "rollback" | "cancel") => mutationJson("POST", `${WORKSPACE}/operations/patch-runs/${encodeURIComponent(id)}/${action}`, EntityMutationSchema, {}),
   audit: () => requestJson(`${WORKSPACE}/operations/audit?limit=100&offset=0`, AuditPageSchema),
   settings: () => requestJson(`${WORKSPACE}/operations/settings`, SettingsPageSchema),
   updateSetting: (key: string, value: unknown) => mutationJson("PUT", `${WORKSPACE}/operations/settings/${encodeURIComponent(key)}`, EntityMutationSchema, { value }),

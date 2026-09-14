@@ -10,7 +10,7 @@ const caddyfile = await readText(new URL("../../ops/caddy/Caddyfile", import.met
 const compose = await readText(new URL("../../compose.development.yaml", import.meta.url), "utf8");
 const browserSmoke = await readText(new URL("./browser-boundary-smoke.sh", import.meta.url), "utf8");
 const releaseWorkflow = await readText(
-  new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+  new URL("../../docs/retired-github/release-deploy.yml", import.meta.url),
   "utf8"
 );
 const dockerfiles = await Promise.all([

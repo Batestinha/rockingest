@@ -28,11 +28,11 @@ test "$(docker image inspect --format '{{.Config.User}}' "$web_image")" = "62005
 test "$(docker image inspect --format '{{.Config.User}}' "$gateway_image")" = "62005:62005"
 docker network create --internal "$network" >/dev/null
 
-docker run -d --name "$web_container" --network "$network" --network-alias web \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 -d --name "$web_container" --network "$network" --network-alias web \
   --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=32m,mode=1777 \
   "$web_image" >/dev/null
 
-docker run -d --name "$api_container" --network "$network" --network-alias api \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 -d --name "$api_container" --network "$network" --network-alias api \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   "$node_image" node -e '
     const http = require("node:http");
@@ -60,7 +60,7 @@ docker run -d --name "$api_container" --network "$network" --network-alias api \
     }).listen(4100, "0.0.0.0");
   ' >/dev/null
 
-docker run -d --name "$gateway_container" --network "$network" \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 -d --name "$gateway_container" --network "$network" \
   --user 62005:62005 --read-only --cap-drop ALL --security-opt no-new-privileges \
   --tmpfs /tmp:size=32m,uid=62005,gid=62005,mode=0700 \
   "$gateway_image" >/dev/null
@@ -70,7 +70,7 @@ test "$(docker exec "$web_container" id -g)" = "62005"
 test "$(docker exec "$gateway_container" id -u)" = "62005"
 test "$(docker exec "$gateway_container" id -g)" = "62005"
 
-docker run --rm -i --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm -i --network "$network" --read-only --cap-drop ALL --security-opt no-new-privileges \
   "$node_image" node - "$gateway_container" <<'NODE'
 import assert from "node:assert/strict";
 import http from "node:http";

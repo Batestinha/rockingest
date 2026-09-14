@@ -22,7 +22,7 @@ const files = await Promise.all([
   "../../ops/production/compose.yaml",
   "../../ops/integration/platform-route-gate.rockingest.json",
   "../../ops/integration/platform-egress-policy.rockingest.json",
-  "../../.github/workflows/release-deploy.yml",
+  "../../docs/retired-github/release-deploy.yml",
   "../../ops/production/provision-deploy-transport.sh",
   "../../ops/production/deploy-sshd_config",
   "../../ops/production/systemd/topomare-rockingest-deploy-ssh.service",
@@ -259,8 +259,8 @@ test("the executable provider gate requires Platform browser-boundary V3", () =>
 });
 
 test("delivery accepts one signed minimal bundle over the pinned forced command", () => {
-  assert.match(restrictedLauncher, /SSH_ORIGINAL_COMMAND:-.*rockingest-deploy/u);
-  assert.match(restrictedLauncher, /only the fixed rockingest-deploy operation is accepted/u);
+  assert.match(restrictedLauncher, /SSH_ORIGINAL_COMMAND:-[\s\S]*rockingest-deploy/u);
+  assert.match(restrictedLauncher, /only fixed signed deployment operations are accepted/u);
   assert.match(restrictedLauncher, /dd .*count=17 iflag=fullblock/u);
   assert.match(restrictedLauncher, /release archive contains a link or special member/u);
   assert.match(restrictedLauncher, /release files differ from the fixed minimal deployment contract/u);
@@ -337,13 +337,13 @@ test("reviewed launchers expose no arbitrary operation or state-host fallback", 
   assert.match(containerLauncher, /arbitrary launcher arguments are forbidden/u);
   assert.doesNotMatch(containerLauncher, /model-credential|commissioning|api-control/u);
   assert.match(recoverySsh,
-    /\^\(boundary-status\|stage-image\|restore-rehearsal\).*rockingest-database@sha256/u);
+    /\^\(boundary-status\|stage-local-image\|restore-rehearsal\).*rockingest-database@sha256/u);
   assert.match(recoverySsh,
     /operation == boundary-status[\s\S]*outer_sha256=%s/u);
   assert.match(recoverySsh,
     /\$# == 2 && \$1 == -c && \$2 == "\$installed_path"/u);
   assert.match(recoverySsh, /id -u\) == 62013/u);
-  assert.match(recoverySsh, /exec \/usr\/bin\/env -i/u);
+  assert.match(recoverySsh, /exec \/usr\/bin\/setpriv --no-new-privs \/usr\/bin\/env -i/u);
   assert.match(deploy,
     /expected_status_prefix=\$'outer_sha256='.*\$'\\nlauncher_sha256='/u);
   assert.match(deploy, /topomare\.recovery-executor\.v1/u);
@@ -404,7 +404,7 @@ test("reviewed launchers expose no arbitrary operation or state-host fallback", 
     /^ExecReload=\/usr\/sbin\/nft -f \/etc\/topomare\/recovery-node\/rockingest-executor-firewall\.nft$/mu);
   assert.doesNotMatch(recoveryExecutorFirewallUnit, /^ExecStop=/mu);
   assert.match(recoveryExecutorSshUnit,
-    /^Requires=docker\.service topomare-rockingest-recovery-executor-firewall\.service$/mu);
+    /^Requires=topomare-rockingest-recovery-docker\.service topomare-rockingest-recovery-executor-firewall\.service$/mu);
   assert.match(recoveryExecutorSshUnit,
     /provision-recovery-executor check --recovery-profile/u);
   assert.match(recoveryExecutorSshUnit,

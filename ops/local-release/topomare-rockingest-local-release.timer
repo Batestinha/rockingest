@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for queued Rockingest local parser releases
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=30s
+Unit=topomare-rockingest-local-release.service
+
+[Install]
+WantedBy=timers.target

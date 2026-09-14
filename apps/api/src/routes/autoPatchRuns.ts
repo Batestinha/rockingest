@@ -5,7 +5,7 @@ import { loadRuntimeSettings } from "../runtimeSettings.js";
 
 const UuidParamsSchema = z.object({ id: z.string().uuid() });
 const CreatePatchRunBodySchema = z.object({
-  baseBranch: z.string().trim().min(1).max(120).optional(),
+  baseBranch: z.literal("main").optional(),
   triggerReason: z.string().trim().max(500).optional()
 });
 
@@ -20,6 +20,9 @@ const PatchRunStatusSchema = z.enum([
   "pr_opened",
   "merged",
   "auto_merge_queued",
+  "promotion_queued",
+  "promotion_verifying",
+  "promotion_committing",
   "rollback_queued",
   "rolled_back",
   "failed",
@@ -38,10 +41,14 @@ const activeStatuses = [
   "verified",
   "pr_opened",
   "auto_merge_queued",
+  "promotion_queued",
+  "promotion_verifying",
+  "promotion_committing",
   "rollback_queued"
 ];
 
 const terminalStatuses = [
+  "promotion_committing",
   "verified",
   "pr_opened",
   "merged",
@@ -57,6 +64,15 @@ const patchRunSelect = `
     r.base_branch AS "baseBranch",
     r.branch_name AS "branchName",
     r.base_sha AS "baseSha",
+    r.candidate_tree AS "candidateTree",
+    r.local_release_id AS "localReleaseId",
+    r.local_eligibility_json AS "localEligibility",
+    r.local_release_report_json AS "localReleaseReport",
+    COALESCE((SELECT jsonb_agg(jsonb_build_object(
+      'id', rollback.id::text, 'status', rollback.status, 'report', rollback.report_json,
+      'requestedAt', rollback.requested_at, 'completedAt', rollback.completed_at
+    ) ORDER BY rollback.requested_at DESC) FROM parser_release_rollbacks rollback
+      WHERE rollback.patch_run_id = r.id), '[]'::jsonb) AS "localRollbacks",
     r.commit_sha AS "commitSha",
     r.status,
     r.risk_level AS "riskLevel",
@@ -273,7 +289,7 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
 
     const result = await pool.query(
       `
-        ${patchRunSelect}
+        ${patchRunSelect.replace('r.local_release_report_json AS "localReleaseReport"', '(r.local_release_report_json - \'diff\') AS "localReleaseReport"')}
         ${query.q ? "JOIN parser_gap_clusters g ON g.id = r.cluster_id" : ""}
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY r.created_at DESC
@@ -352,21 +368,11 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
   app.post("/api/auto-patch-runs/:id/rollback", async (request, reply) => {
     const params = UuidParamsSchema.parse(request.params);
     const result = await pool.query(
-      `
-        UPDATE auto_patch_runs
-        SET status = 'rollback_queued',
-            rollback_requested_at = now(),
-            updated_at = now()
-        WHERE id = $1
-          AND commit_sha IS NOT NULL
-          AND status IN ('verified', 'pr_opened', 'merged')
-        RETURNING id::text
-      `,
-      [params.id]
+      `INSERT INTO parser_release_rollbacks (patch_run_id)
+       SELECT id FROM auto_patch_runs WHERE id = $1 AND status = 'merged' AND commit_sha IS NOT NULL
+       ON CONFLICT DO NOTHING RETURNING id::text`, [params.id]
     );
-    if (!result.rowCount) {
-      return reply.code(409).send({ error: "Only verified, PR-opened, or merged runs with a commit can be queued for rollback." });
-    }
+    if (!result.rowCount) return reply.code(409).send({ error: "Rollback requires a merged patch without a pending rollback." });
     return { run: await loadPatchRun(params.id) };
   });
 
@@ -414,24 +420,7 @@ export async function registerAutoPatchRoutes(app: FastifyInstance): Promise<voi
     }
   });
 
-  app.post("/api/auto-patch-runs/:id/approve-auto-merge", async (request, reply) => {
-    const params = UuidParamsSchema.parse(request.params);
-    const result = await pool.query(
-      `
-        UPDATE auto_patch_runs
-        SET approved_for_auto_merge = true,
-            status = 'auto_merge_queued',
-            updated_at = now()
-        WHERE id = $1
-          AND commit_sha IS NOT NULL
-          AND status IN ('verified', 'pr_opened')
-        RETURNING id::text
-      `,
-      [params.id]
-    );
-    if (!result.rowCount) {
-      return reply.code(409).send({ error: "Only verified or PR-opened patch runs with a commit can be queued for auto-merge." });
-    }
-    return { run: await loadPatchRun(params.id) };
+  app.post("/api/auto-patch-runs/:id/approve-auto-merge", async (_request, reply) => {
+    return reply.code(410).send({ error: "Parser changes are promoted automatically after local verification." });
   });
 }

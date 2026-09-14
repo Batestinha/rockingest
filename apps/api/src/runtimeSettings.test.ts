@@ -27,7 +27,7 @@ describe("runtime settings after provider-control retirement", () => {
     });
     assert.equal(settings.worker.renderedTableExtractionEnabled, false);
     assert.equal(settings.worker.renderedTableMaxRotationsPerPage, 4);
-    assert.equal(settings.autoPatch.baseBranch, "release");
+    assert.equal(settings.autoPatch.baseBranch, "main");
     assert.equal(settings.autoPatch.openPr, false);
     assert.equal("llm" in settings, false);
     assert.equal("provider" in settings.autoPatch, false);

@@ -52,6 +52,9 @@ export const parserPatchRunActiveStatuses = [
   "verified",
   "pr_opened",
   "auto_merge_queued",
+  "promotion_queued",
+  "promotion_verifying",
+  "promotion_committing",
   "rollback_queued"
 ];
 export const verifiedNoopParserPatchRunWhereClause = `

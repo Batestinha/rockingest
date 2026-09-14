@@ -14,7 +14,7 @@ boundary_root=$(mktemp -d /tmp/climbing-ingest-codex-boundary.XXXXXX)
 cleanup() {
   local status=$?
   if [[ ${boundary_root} == /tmp/climbing-ingest-codex-boundary.* && -d ${boundary_root} ]]; then
-    docker run --rm --user 0:0 --network none --cap-drop ALL \
+    docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --user 0:0 --network none --cap-drop ALL \
       --cap-add CHOWN --cap-add DAC_OVERRIDE \
       --security-opt no-new-privileges \
       -v "${boundary_root}:/boundary:z" \
@@ -30,7 +30,7 @@ trap cleanup EXIT
 # Codex process receives only a disposable staged ChatGPT cache; API keys,
 # retired proxy settings, database, GitHub, and browser credentials cannot
 # cross the environment or filesystem boundary.
-docker run --rm --init --user 0:0 --network none --read-only --cap-drop ALL \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --init --user 0:0 --network none --read-only --cap-drop ALL \
   --cap-add CHOWN --cap-add KILL --cap-add SETGID --cap-add SETUID \
   --security-opt no-new-privileges \
   --tmpfs /tmp:size=64m,mode=1777 \
@@ -143,7 +143,7 @@ PY
 
 # Exercise the Node controller's identical mode-before-owner handoff under the
 # production cap set (notably without DAC_OVERRIDE, DAC_READ_SEARCH, or FOWNER).
-docker run --rm --user 0:0 --network none --read-only --cap-drop ALL \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --user 0:0 --network none --read-only --cap-drop ALL \
   --cap-add CHOWN --cap-add KILL --cap-add SETGID --cap-add SETUID \
   --security-opt no-new-privileges \
   --tmpfs /tmp:size=16m,mode=1777 \
@@ -177,14 +177,14 @@ JS
 
 # The generated-code verifier must still execute ordinary Node subprocesses,
 # while socket creation and process-session escape fail with EPERM.
-docker run --rm --user 62010:62010 --network none --read-only --cap-drop ALL \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --user 62010:62010 --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --tmpfs /tmp:size=32m,uid=62010,gid=62010,mode=1777 \
   "${automation_image_id}" \
   /app/.venv/bin/python /app/workers/ingestion/src/climbing_ingest_worker/verification_exec.py -- \
   node -e 'const {spawnSync}=require("node:child_process"); const r=spawnSync(process.execPath,["-e","process.exit(0)"],{stdio:"pipe"}); if(r.status!==0) process.exit(1)'
 
-docker run --rm --user 62010:62010 --network none --read-only --cap-drop ALL \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --user 62010:62010 --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges \
   --tmpfs /tmp:size=32m,uid=62010,gid=62010,mode=1777 \
   "${automation_image_id}" \

@@ -1,0 +1,74 @@
+# Local releases
+
+The local bare Git repository is authoritative. GitHub is an optional mirror,
+disabled by default; GitHub Actions, pull requests, GHCR, OIDC signing and
+Cloudflare delivery are not prerequisites for new local releases.
+
+The reviewed authority lives at `/usr/local/libexec/topomare-rockingest-release`.
+Its root-owned configuration is `/etc/topomare/rockingest/local-release.json`.
+Source, build inputs, registry storage, image archives, verification logs and
+promotion journals live below the encrypted
+`/srv/topomare-data/release-authority` directory. The private registry listens
+only on `127.0.0.1:5055`, requires client certificates, and disables deletion.
+Signing uses the existing host-profile SSH signer; signing keys never enter
+candidate containers or the application.
+
+## Parser promotion
+
+1. The automation worker freezes the triggering fixtures before asking Codex
+   to change parser code. It exports a single-parent Git bundle and an immutable
+   request, then records `promotion_queued`.
+2. The authority copies and validates the bundle, fixtures, exact parent/tree,
+   file modes, size and parser-only allowlist. It rejects a stale base.
+3. Independent containers reproduce the failure on the base and pass the
+   candidate, protected tests, application checks and integration checks.
+   All seven images carry source labels, SBOMs, provenance and vulnerability
+   results. Missing, skipped or failed required checks prevent promotion.
+4. A database compare-and-set fences cancellation as `promotion_committing`.
+   Git advances `main` by compare-and-set to the exact tested commit.
+5. Signed Inventory V4 and the signed deployment bundle pass the restricted
+   delivery consumer. The coordinated release changes Rockingest while
+   retaining the other services' exact bindings. A backup precedes activation.
+   Ten continuous healthy minutes precede the successful deployment receipt.
+
+All eligible risk levels follow this machine gate. Operations displays the
+eligibility decision, exact diff, checks, source and deployment/rollback
+receipts. No human code-review approval is required. Human review and Final
+Stamp still govern publishing climbing facts.
+
+The durable journal resumes interrupted verification, Git promotion and
+deployment. A health failure restores the previous runtime and creates a
+forward revert commit; successful deployment records remain immutable.
+Rollback refuses to overwrite a newer canonical commit or coordinated release.
+An unrecoverable rollback writes `PAUSED.json`; repair the concrete failure and
+verify the active release before removing that operational pause.
+
+## Recovery and operation
+
+The recovery executor receives a bounded Docker archive with a locally signed
+manifest over pinned SSH. It verifies the signer, digest, archive bytes and
+image configuration before import. It uses a dedicated Docker engine and
+fixed tmpfs capacities. No registry credentials or online verification service
+are required. Historical GHCR references may identify locally retained images;
+the recovery manifest explicitly records that these are retained legacy bytes.
+
+Invoke only the reviewed launcher:
+
+```
+sudo /usr/local/libexec/topomare-rockingest-release/ops/local-release/launcher consume
+sudo /usr/local/libexec/topomare-rockingest-release/ops/local-release/launcher release EXACT_COMMIT
+```
+
+The timer shares the host heavy-work lock and defers under memory/load pressure.
+Do not run a second release controller or prune Docker globally. Retain the
+active and previous verified images and all signed source/receipt bindings.
+Scanner database refresh is explicit and uses the pinned scanner with the
+public ECR database source. Normal builds use retained, checksum-verified
+Restic/Gosu/Caddy archives; their upstream URLs are provenance and refresh
+inputs, not build-time network requests. Historical workflow files are under
+`docs/retired-github` and are not runnable Actions workflows.
+
+Commissioning is complete only after full image and integration verification,
+a signed recovery transfer and restore, encrypted artifact backup, a cold
+recovery with GitHub unavailable, and a healthy production activation. Record
+the resulting receipts; do not infer completion from unit tests or warm caches.

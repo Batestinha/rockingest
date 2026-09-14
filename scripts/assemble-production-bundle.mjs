@@ -14,6 +14,7 @@ import {
   validateLocalApiImageReceipt,
   validateLocalBrowserImageReceipt
 } from "./release-build-contract.mjs";
+import { LOCAL_INVENTORY_SCHEMA, localReleaseTargets, validateLocalImageReceipt } from "./lib/local-release-contract.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -77,6 +78,9 @@ async function copyTracked(source, target, mode = 0o600) {
 async function main() {
   const input = parseArguments();
   const inventory = validateInventoryShape(JSON.parse(await readFile(input.inventory, "utf8")), { retainedLocal: Boolean(input.localPrincipal) });
+  const isLocal = inventory.schemaVersion === LOCAL_INVENTORY_SCHEMA;
+  if (isLocal && !input.localPrincipal) fail("local releases require the installed signer principal");
+  const targets = isLocal ? localReleaseTargets(inventory.registry) : releaseTargets;
   const source = await worktreeSourceIdentity(repositoryRoot);
   if (source.commit !== inventory.source.commit || source.tree !== inventory.source.tree) {
     fail("inventory is not bound to the source tree used for bundle assembly");
@@ -88,14 +92,16 @@ async function main() {
   );
 
   const receipts = [];
-  for (const target of releaseTargets) {
+  for (const target of targets) {
     const name = `${target.role}.publication.json`;
     if (!publicationIndex.receipts.includes(name)) fail(`publication receipt is missing: ${target.role}`);
     const path = join(input.receipts, name);
     const receipt = JSON.parse(await readFile(path, "utf8"));
     const artifact = inventory.artifacts.find((candidate) => candidate.role === target.role);
     if (!artifact) fail(`inventory artifact is missing: ${target.role}`);
-    if (input.localPrincipal && receipt.schemaVersion === "rockingest.local-browser-image.v1") {
+    if (isLocal) {
+      validateLocalImageReceipt(receipt, inventory, target.role, input.localPrincipal);
+    } else if (input.localPrincipal && receipt.schemaVersion === "rockingest.local-browser-image.v1") {
       validateLocalBrowserImageReceipt(receipt, target, artifact, inventory.source, input.localPrincipal);
     } else if (input.localPrincipal && receipt.schemaVersion === "rockingest.local-api-probe-image.v1") {
       validateLocalApiImageReceipt(receipt, target, artifact, inventory.source, input.localPrincipal);
@@ -118,6 +124,11 @@ async function main() {
     mode: 0o700
   });
   await copyTracked(input.inventory, join(input.output, "inventory.json"));
+  if (isLocal) {
+    const verification = join(dirname(input.inventory), "verification.json");
+    if (await sha256(verification) !== inventory.verificationSha256) fail("verification evidence changed");
+    await copyTracked(verification, join(input.output, "verification.json"));
+  }
   await writeFile(join(input.output, "runtime-images.env"),
     `${inventory.artifacts.map((artifact) => `${artifact.runtimeKey}=${artifact.reference}`).join("\n")}\n`,
     { mode: 0o600, flag: "wx" });
@@ -150,7 +161,8 @@ async function main() {
     "provision-recovery-egress.sh",
     "provision-recovery-executor.sh",
     "recovery-executor-launcher",
-    "recovery-executor-ssh"
+    "recovery-executor-ssh",
+    ...(isLocal ? ["local-recovery-image.py"] : [])
   ]) {
     await copyTracked(
       join(repositoryRoot, "ops", "production", name),
@@ -177,6 +189,7 @@ async function main() {
   const manifestPaths = [
     ".topomare-source.json",
     "inventory.json",
+    ...(isLocal ? ["verification.json", "ops/production/local-recovery-image.py"] : []),
     "runtime-images.env",
     "publication-index.json",
     ...receipts.map((receipt) => `publication/${receipt.name}`),

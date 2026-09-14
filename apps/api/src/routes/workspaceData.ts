@@ -21,9 +21,7 @@ const WORKSPACE_SETTING_RULES = {
   "worker.renderedTableExtractionEnabled": z.boolean(),
   "worker.renderedTableMaxRotationsPerPage": z.number().int().min(1).max(4),
   "worker.renderedTableSparseTextLineThreshold": z.number().int().nonnegative().max(10_000),
-  "autoPatch.openPr": z.boolean(),
   "autoPatch.shadowModeEnabled": z.boolean(),
-  "autoPatch.baseBranch": z.string().trim().min(1).max(120),
   "autoPatch.pollIntervalSeconds": z.number().int().positive().max(86_400)
 } as const;
 
@@ -182,9 +180,7 @@ function workspaceSettingValues(settings: RuntimeSettings): Record<keyof typeof 
     "worker.renderedTableExtractionEnabled": settings.worker.renderedTableExtractionEnabled,
     "worker.renderedTableMaxRotationsPerPage": settings.worker.renderedTableMaxRotationsPerPage,
     "worker.renderedTableSparseTextLineThreshold": settings.worker.renderedTableSparseTextLineThreshold,
-    "autoPatch.openPr": settings.autoPatch.openPr,
     "autoPatch.shadowModeEnabled": settings.autoPatch.shadowModeEnabled,
-    "autoPatch.baseBranch": settings.autoPatch.baseBranch,
     "autoPatch.pollIntervalSeconds": settings.autoPatch.pollIntervalSeconds
   };
 }

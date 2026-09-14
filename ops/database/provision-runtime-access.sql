@@ -34,7 +34,7 @@ BEGIN
     END IF;
   END LOOP;
 
-  IF current_setting('rockingest.cutover_phase') = 'api_control_retirement'
+  IF current_setting('rockingest.cutover_phase') IN ('api_control_retirement', 'local_parser_releases')
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'climbing_model_proxy') THEN
     RAISE EXCEPTION 'retired climbing_model_proxy role still exists';
   END IF;
@@ -249,6 +249,12 @@ BEGIN
         protected_relation);
     END IF;
   END LOOP;
+
+  IF to_regclass('public.parser_release_rollbacks') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.parser_release_rollbacks FROM climbing_runtime, climbing_api;
+    GRANT SELECT ON TABLE public.parser_release_rollbacks TO climbing_runtime, climbing_api;
+    GRANT INSERT (patch_run_id) ON TABLE public.parser_release_rollbacks TO climbing_api;
+  END IF;
 
   IF to_regclass('public.deployment_receipts') IS NOT NULL THEN
     REVOKE ALL ON TABLE public.deployment_receipts FROM climbing_runtime, climbing_api;

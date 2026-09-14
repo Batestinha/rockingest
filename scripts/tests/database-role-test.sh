@@ -42,7 +42,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for command_name in docker npm; do
+for command_name in docker; do
   command -v "${command_name}" >/dev/null || {
     printf 'required command is unavailable: %s\n' "${command_name}" >&2
     exit 78
@@ -73,6 +73,8 @@ set -e
 }
 
 container_id=$(docker run --detach --name "${container_name}" \
+  --network "${ROCKINGEST_TEST_NETWORK:-bridge}" \
+  --memory 768m --cpus 1 --pids-limit 128 \
   --label "${test_label}" \
   --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,nodev \
   --publish 127.0.0.1::5432 \
@@ -99,9 +101,9 @@ for attempt in {1..60}; do
   sleep 1
 done
 
-published_port=$(docker port "${container_name}" 5432/tcp)
-published_port=${published_port##*:}
-migrator_url=postgresql://climbing_migrator:${migrator_password}@127.0.0.1:${published_port}/climbing_guide_ingest
+database_host=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${container_name}")
+[[ ${database_host} =~ ^[0-9.]+$ ]] || exit 65
+migrator_url=postgresql://climbing_migrator:${migrator_password}@${database_host}:5432/climbing_guide_ingest
 
 admin_psql=(docker exec -i -e "PGPASSWORD=${bootstrap_password}" "${container_name}" \
   psql -X -U climbing -d climbing_guide_ingest --set=ON_ERROR_STOP=1)
@@ -112,6 +114,14 @@ api_psql=(docker exec -i -e "PGPASSWORD=${api_password}" "${container_name}" \
 
 run_migrations() {
   local ceiling=$1
+  if [[ -n ${CLIMBING_INGEST_API_IMAGE:-} ]]; then
+    docker run --rm --pull=never --network "${ROCKINGEST_TEST_NETWORK:-bridge}" \
+      --memory 512m --cpus 1 --pids-limit 64 --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --env DATABASE_URL="${migrator_url}" --env ROCKINGEST_MIGRATION_CEILING="${ceiling}" \
+      --env PLATFORM_API_ORIGIN=https://platform.topomare.test --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
+      "${CLIMBING_INGEST_API_IMAGE}" node apps/api/dist/migrate.js >/dev/null
+    return
+  fi
   (
     cd -- "${repository_root}"
     DATABASE_URL=${migrator_url} ROCKINGEST_MIGRATION_CEILING=${ceiling} \
@@ -121,6 +131,14 @@ run_migrations() {
 
 reconcile_access() {
   local phase=$1
+  if [[ -n ${CLIMBING_INGEST_API_IMAGE:-} ]]; then
+    docker run --rm --pull=never --network "${ROCKINGEST_TEST_NETWORK:-bridge}" \
+      --memory 512m --cpus 1 --pids-limit 64 --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --env DATABASE_URL="${migrator_url}" --env ROCKINGEST_CUTOVER_PHASE="${phase}" \
+      --env PLATFORM_API_ORIGIN=https://platform.topomare.test --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
+      "${CLIMBING_INGEST_API_IMAGE}" node apps/api/dist/reconcileRuntimeAccess.js >/dev/null
+    return
+  fi
   (
     cd -- "${repository_root}"
     DATABASE_URL=${migrator_url} ROCKINGEST_CUTOVER_PHASE=${phase} \
@@ -324,4 +342,18 @@ expect_sql_failure audit-update climbing_api "${api_password}" \
 expect_sql_failure codex-event-delete climbing_runtime "${runtime_password}" \
   "DELETE FROM codex_runtime_events"
 
+run_migrations 030_local_parser_releases.sql
+reconcile_access local_parser_releases
+local_release_contract=$("${admin_psql[@]}" -At <<'SQL'
+SELECT (SELECT count(*) = 30 FROM schema_migrations)
+  AND has_column_privilege('climbing_api', 'parser_release_rollbacks', 'patch_run_id', 'INSERT')
+  AND NOT has_column_privilege('climbing_api', 'parser_release_rollbacks', 'status', 'INSERT')
+  AND NOT has_table_privilege('climbing_api', 'parser_release_rollbacks', 'UPDATE')
+  AND NOT has_table_privilege('climbing_runtime', 'parser_release_rollbacks', 'INSERT')
+  AND has_table_privilege('climbing_backup', 'parser_release_rollbacks', 'SELECT');
+SQL
+)
+[[ ${local_release_contract} == t ]] || { printf 'local release authority permissions failed\n' >&2; exit 1; }
+expect_sql_failure forged-rollback climbing_api "${api_password}" \
+  "INSERT INTO parser_release_rollbacks (patch_run_id, status) VALUES (uuid_generate_v4(), 'succeeded')"
 printf 'Database roles, staged migration ceilings, retirement preservation, and immutable evidence passed.\n'

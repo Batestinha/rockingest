@@ -42,6 +42,7 @@ from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
 from .heavy_job import heavy_job_lease
 from .parser_version import DETERMINISTIC_PARSER_VERSION
+from .local_promotion import export_candidate, resolve_local_base, retain_trigger_fixtures
 
 
 AUTO_PATCH_ALLOWED_PATHS = {
@@ -66,6 +67,9 @@ ACTIVE_PATCH_STATUSES = [
     "pr_opened",
     "auto_merge_queued",
     "rollback_queued",
+    "promotion_queued",
+    "promotion_verifying",
+    "promotion_committing",
 ]
 PATCH_SYNTHESIS_MAX_ATTEMPTS = 3
 TRUSTED_PULL_REQUEST_URL_PATTERN = re.compile(
@@ -163,9 +167,9 @@ class AutoPatchRuntimeSettings:
     enabled: bool = True
     auto_queue_eligible: bool = True
     auto_merge_enabled: bool = True
-    local_merge_enabled: bool = False
+    local_merge_enabled: bool = True
     auto_approve_low_risk: bool = True
-    open_pr: bool = True
+    open_pr: bool = False
     shadow_mode_enabled: bool = True
     allowed_risk_level: str = "high"
     base_branch: str = "main"
@@ -389,7 +393,6 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
     values = {str(row["key"]): row["value_json"] for row in rows}
 
     env_values: dict[str, Any] = {
-        "autoPatch.openPr": os.environ.get("AUTO_PATCH_OPEN_PR"),
         "autoPatch.shadowModeEnabled": os.environ.get("AUTO_PATCH_SHADOW_MODE_ENABLED"),
         "autoPatch.baseBranch": os.environ.get("AUTO_PATCH_BASE_BRANCH"),
         "autoPatch.pollIntervalSeconds": os.environ.get("AUTO_PATCH_POLL_INTERVAL_SECONDS"),
@@ -412,12 +415,12 @@ def read_auto_patch_settings(config: AutoPatchConfig) -> AutoPatchRuntimeSetting
         enabled=True,
         auto_queue_eligible=True,
         auto_merge_enabled=True,
-        local_merge_enabled=False,
+        local_merge_enabled=True,
         auto_approve_low_risk=True,
-        open_pr=_setting_bool(values, "autoPatch.openPr", True),
+        open_pr=False,
         shadow_mode_enabled=_setting_bool(values, "autoPatch.shadowModeEnabled", True),
         allowed_risk_level="high",
-        base_branch=_setting_str(values, "autoPatch.baseBranch", "main"),
+        base_branch="main",
         poll_interval_seconds=_setting_float(values, "autoPatch.pollIntervalSeconds", 10.0),
     )
 
@@ -426,8 +429,7 @@ def should_queue_local_merge(settings: AutoPatchRuntimeSettings, run: PatchRun) 
     return (
         settings.local_merge_enabled
         and settings.auto_merge_enabled
-        and run.approved_for_auto_merge
-        and run.risk_level == "low"
+        and run.risk_level in {"low", "medium", "high"}
     )
 
 
@@ -1029,6 +1031,10 @@ def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
     column_aliases = {
         "baseSha": "base_sha",
         "commitSha": "commit_sha",
+        "candidateTree": "candidate_tree",
+        "promotionBundleSha256": "promotion_bundle_sha256",
+        "localEligibility": "local_eligibility_json",
+        "localReleaseReport": "local_release_report_json",
         "generatedTestPaths": "generated_test_paths",
         "changedFilePaths": "changed_file_paths",
         "testReport": "test_report_json",
@@ -1062,6 +1068,8 @@ def update_run(config: AutoPatchConfig, run_id: str, **fields: Any) -> None:
         "shadow_report_json",
         "rollback_report_json",
         "deployment_report_json",
+        "local_eligibility_json",
+        "local_release_report_json",
     }
     for key, value in fields.items():
         column = column_aliases.get(key, re.sub(r"(?<!^)([A-Z])", r"_\1", key).lower())
@@ -1318,96 +1326,6 @@ def require_trusted_pull_request_url(pr_url: str) -> str:
     return pr_url
 
 
-def reconcile_open_pull_requests(config: AutoPatchConfig) -> list[str]:
-    """Observe human-reviewed PR outcomes without granting local merge authority."""
-
-    try:
-        with connect(config.database_url) as conn:
-            rows = conn.execute(
-                """
-                SELECT id::text, cluster_id::text, branch_name, base_branch, pr_url
-                FROM auto_patch_runs
-                WHERE status = 'pr_opened'
-                  AND pr_url IS NOT NULL
-                ORDER BY updated_at ASC, id
-                LIMIT 20
-                """
-            ).fetchall()
-    except Exception as error:
-        if getattr(error, "sqlstate", None) in {"42P01", "42703"}:
-            return []
-        raise
-
-    reconciled: list[str] = []
-    for row in rows:
-        run_id = str(row["id"])
-        cluster_id = str(row["cluster_id"])
-        branch_name = str(row["branch_name"])
-        base_branch = str(row["base_branch"])
-        pr_url = str(row["pr_url"])
-        try:
-            require_trusted_pull_request_url(pr_url)
-        except RuntimeError as error:
-            raise RuntimeError(
-                f"Refused an untrusted automation pull request URL for run {run_id}."
-            ) from error
-        result = run_command(
-            ["gh", "pr", "view", pr_url, "--json", "state,mergeCommit,headRefName,baseRefName"],
-            cwd=config.repo_root,
-            timeout_seconds=60,
-        )
-        if not result["ok"]:
-            raise RuntimeError(result["stderr"] or result["stdout"] or "Could not inspect automation PR state.")
-        state, merge_commit_sha = pull_request_rollout_state(
-            str(result["stdout"]),
-            expected_branch=branch_name,
-            expected_base_branch=base_branch,
-        )
-        if state == "open":
-            continue
-        with connect(config.database_url) as conn:
-            with conn.transaction():
-                updated = conn.execute(
-                    """
-                    UPDATE auto_patch_runs
-                    SET status = %s,
-                        commit_sha = COALESCE(%s, commit_sha),
-                        error_message = %s,
-                        completed_at = COALESCE(completed_at, now()),
-                        updated_at = now()
-                    WHERE id = %s
-                      AND status = 'pr_opened'
-                      AND pr_url = %s
-                    RETURNING id
-                    """,
-                    [
-                        "merged" if state == "merged" else "cancelled",
-                        merge_commit_sha,
-                        None if state == "merged" else "Pull request was closed without merge.",
-                        run_id,
-                        pr_url,
-                    ],
-                ).fetchone()
-        if updated is None:
-            continue
-        if state == "merged":
-            mark_cluster_status(config, cluster_id, "merged", pr_url=pr_url)
-            event_type = "auto_patch_human_pr_merged"
-            message = "Human-reviewed parser patch merged and awaits a digest-bound deployment receipt."
-        else:
-            mark_cluster_status(config, cluster_id, "eligible", pr_url=pr_url)
-            event_type = "auto_patch_human_pr_closed"
-            message = "Human-reviewed parser patch PR closed without merge."
-        write_auto_patch_campaign_event(
-            config,
-            run_id,
-            event_type=event_type,
-            status=state,
-            message=message,
-            payload={"prUrl": pr_url, "mergeCommitSha": merge_commit_sha},
-        )
-        reconciled.append(run_id)
-    return reconciled
 
 
 def reconcile_deployment_receipts(config: AutoPatchConfig) -> list[str]:
@@ -1473,43 +1391,8 @@ def prepare_worktree(config: AutoPatchConfig, run: PatchRun) -> tuple[Path, str]
 
 
 def resolve_worktree_base(repo: Path, base: str) -> tuple[str, str]:
-    """Fetch and resolve exactly the reviewed branch or commit used by a worktree."""
-
-    if base == "main":
-        remote_ref = "refs/remotes/origin/main"
-        fetched = run_command(
-            [
-                "git",
-                "fetch",
-                "--force",
-                "--no-tags",
-                "--depth=50",
-                "origin",
-                f"refs/heads/main:{remote_ref}",
-            ],
-            cwd=repo,
-            timeout_seconds=180,
-        )
-        if not fetched["ok"]:
-            raise RuntimeError(fetched["stderr"] or fetched["stdout"] or "Could not fetch the main branch.")
-        resolved = git_output(repo, "rev-parse", "--verify", f"{remote_ref}^{{commit}}")
-        if not re.fullmatch(r"[0-9a-f]{40}", resolved):
-            raise RuntimeError("The fetched main branch did not resolve to one exact commit.")
-        return remote_ref, resolved
-
-    if not re.fullmatch(r"[0-9a-f]{40}", base):
-        raise RuntimeError("Auto-patch worktrees may be based only on main or one exact commit.")
-    fetched = run_command(
-        ["git", "fetch", "--force", "--no-tags", "--depth=2", "origin", base],
-        cwd=repo,
-        timeout_seconds=180,
-    )
-    if not fetched["ok"]:
-        raise RuntimeError(fetched["stderr"] or fetched["stdout"] or "Could not fetch the exact patch commit.")
-    resolved = git_output(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
-    if resolved != base:
-        raise RuntimeError("The requested patch commit did not resolve exactly.")
-    return base, resolved
+    """Resolve the immutable released repository without contacting a remote."""
+    return resolve_local_base(repo, base)
 
 
 def prepare_worktree_for_branch(
@@ -3036,173 +2919,12 @@ def commit_verified_changes(config: AutoPatchConfig, run: PatchRun, worktree: Pa
     return git_output(worktree, "rev-parse", "HEAD")
 
 
-def maybe_open_pr(
-    config: AutoPatchConfig,
-    settings: AutoPatchRuntimeSettings,
-    run: PatchRun,
-    worktree: Path,
-    verification: dict[str, Any],
-    expected_head_commit: str,
-) -> tuple[str | None, bool, str | None]:
-    if not settings.open_pr:
-        return None, False, None
-    parser_version_after = parser_version_from_tree(worktree)
-    push = run_command(["git", "push", "-u", "origin", run.branch_name], cwd=worktree, timeout_seconds=180)
-    if not push["ok"]:
-        raise RuntimeError(push["stderr"] or push["stdout"] or "Could not push auto-patch branch.")
-    body = "\n".join(
-        [
-            f"Parser gap: `{run.cluster_id}`",
-            "",
-            run.summary,
-            "",
-            f"Risk level: `{run.risk_level}`",
-            f"Parser version before: `{run.parser_version_before}`",
-            f"Parser version after: `{parser_version_after}`",
-            "",
-            "Verification:",
-            "```json",
-            json.dumps({"ok": verification.get("ok")}, indent=2),
-            "```",
-        ]
-    )
-    create_args = [
-        "gh",
-        "pr",
-        "create",
-        "--base",
-        run.base_branch,
-        "--head",
-        run.branch_name,
-        "--title",
-        f"Improve parser for gap {run.cluster_id[:8]}",
-        "--body",
-        body,
-    ]
-    should_auto_merge = (
-        settings.auto_merge_enabled
-        and run.approved_for_auto_merge
-        and run.risk_level == "low"
-    )
-    if not should_auto_merge:
-        create_args.insert(3, "--draft")
-    result = run_command(
-        create_args,
-        cwd=worktree,
-        timeout_seconds=120,
-    )
-    if not result["ok"]:
-        raise RuntimeError(result["stderr"] or result["stdout"] or "Could not open PR.")
-    pr_url = require_trusted_pull_request_url(str(result["stdout"]).strip().splitlines()[-1])
-    if not should_auto_merge:
-        return pr_url, False, None
-
-    checks = run_command(
-        ["gh", "pr", "checks", pr_url, "--required", "--watch", "--fail-fast"],
-        cwd=worktree,
-        timeout_seconds=1800,
-    )
-    if not checks["ok"]:
-        raise RuntimeError(checks["stderr"] or checks["stdout"] or "Required PR checks did not pass.")
-    merge = run_command(
-        github_pr_merge_args(pr_url, expected_head_commit),
-        cwd=worktree,
-        timeout_seconds=180,
-    )
-    if not merge["ok"]:
-        raise RuntimeError(merge["stderr"] or merge["stdout"] or "Could not auto-merge PR.")
-    return pr_url, True, merged_pr_commit_sha(worktree, pr_url, expected_head_commit)
 
 
-def merged_pr_commit_sha(worktree: Path, pr_url: str, expected_head_commit: str) -> str:
-    merge_args = github_pr_merge_args(pr_url, expected_head_commit)
-    pr_url = merge_args[3]
-    result = run_command(
-        ["gh", "pr", "view", pr_url, "--json", "state,mergeCommit,headRefOid"],
-        cwd=worktree,
-        timeout_seconds=60,
-    )
-    if not result["ok"]:
-        raise RuntimeError(result["stderr"] or result["stdout"] or "Could not resolve merged PR commit.")
-    try:
-        payload = json.loads(str(result["stdout"]))
-    except (TypeError, ValueError) as error:
-        raise RuntimeError("GitHub returned invalid merged PR metadata.") from error
-    state = payload.get("state") if isinstance(payload, dict) else None
-    head_commit = payload.get("headRefOid") if isinstance(payload, dict) else None
-    merge_commit = payload.get("mergeCommit") if isinstance(payload, dict) else None
-    commit_sha = merge_commit.get("oid") if isinstance(merge_commit, dict) else None
-    if head_commit != expected_head_commit:
-        raise RuntimeError("Pull request head drifted from the exact verified commit.")
-    if state != "MERGED" or not isinstance(commit_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
-        raise RuntimeError("Pull request did not resolve to one exact merged commit.")
-    return commit_sha
 
 
-def github_pr_merge_args(pr_url: str, expected_head_commit: str) -> list[str]:
-    trusted_pr_url = require_trusted_pull_request_url(pr_url)
-    if not re.fullmatch(r"[0-9a-f]{40}", expected_head_commit):
-        raise RuntimeError("Pull request merge requires one exact verified head commit.")
-    return [
-        "gh",
-        "pr",
-        "merge",
-        trusted_pr_url,
-        "--squash",
-        "--match-head-commit",
-        expected_head_commit,
-    ]
 
 
-def merge_existing_pr(worktree: Path, pr_url: str, expected_head_commit: str) -> str:
-    merge_args = github_pr_merge_args(pr_url, expected_head_commit)
-    pr_url = merge_args[3]
-    merged_identity = run_command(
-        ["gh", "pr", "view", pr_url, "--json", "state,mergeCommit,headRefOid"],
-        cwd=worktree,
-        timeout_seconds=60,
-    )
-    if not merged_identity["ok"]:
-        raise RuntimeError(
-            merged_identity["stderr"]
-            or merged_identity["stdout"]
-            or "Could not inspect pull request merge state."
-        )
-    try:
-        merged_payload = json.loads(str(merged_identity["stdout"]))
-    except (TypeError, ValueError) as error:
-        raise RuntimeError("GitHub returned invalid pull request metadata.") from error
-    head_commit = merged_payload.get("headRefOid") if isinstance(merged_payload, dict) else None
-    if head_commit != expected_head_commit:
-        raise RuntimeError("Pull request head drifted from the exact verified commit.")
-    if isinstance(merged_payload, dict) and merged_payload.get("state") == "MERGED":
-        merge_commit = merged_payload.get("mergeCommit")
-        merged_sha = merge_commit.get("oid") if isinstance(merge_commit, dict) else None
-        if isinstance(merged_sha, str) and re.fullmatch(r"[0-9a-f]{40}", merged_sha):
-            return merged_sha
-        raise RuntimeError("Merged pull request did not expose one exact merge commit.")
-    if not isinstance(merged_payload, dict) or merged_payload.get("state") != "OPEN":
-        raise RuntimeError("Pull request is neither open nor already merged.")
-
-    ready = run_command(["gh", "pr", "ready", pr_url], cwd=worktree, timeout_seconds=60)
-    if not ready["ok"] and "already" not in str(ready["stderr"]).lower():
-        # `gh pr merge` returns a clearer error for non-mergeable PRs; readiness is best effort.
-        pass
-    checks = run_command(
-        ["gh", "pr", "checks", pr_url, "--required", "--watch", "--fail-fast"],
-        cwd=worktree,
-        timeout_seconds=1800,
-    )
-    if not checks["ok"]:
-        raise RuntimeError(checks["stderr"] or checks["stdout"] or "Required PR checks did not pass.")
-    merge = run_command(
-        merge_args,
-        cwd=worktree,
-        timeout_seconds=180,
-    )
-    if not merge["ok"]:
-        raise RuntimeError(merge["stderr"] or merge["stdout"] or "Could not auto-merge PR.")
-    return merged_pr_commit_sha(worktree, pr_url, expected_head_commit)
 
 
 def fixture_paths_in_worktree(worktree: Path, relative_paths: list[str]) -> list[Path]:
@@ -3211,169 +2933,14 @@ def fixture_paths_in_worktree(worktree: Path, relative_paths: list[str]) -> list
 
 
 def process_rollback_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
-    if not run.commit_sha or not re.fullmatch(r"[0-9a-f]{40}", run.commit_sha):
-        complete_run(config, run.id, "failed", errorMessage="Rollback requested but the patch run has no exact merged commit.")
-        return
-
-    rollback_branch = f"auto/rollback/{run.cluster_id[:8]}/{run.id[:8]}"
-    worktree: Path | None = None
-    try:
-        worktree, _base_sha = prepare_worktree_for_branch(config, f"{run.id}-rollback", rollback_branch, run.base_branch)
-        fetched = run_command(
-            ["git", "fetch", "--force", "--no-tags", "--depth=2", "origin", run.commit_sha],
-            cwd=worktree,
-            timeout_seconds=180,
-        )
-        if not fetched["ok"]:
-            raise RuntimeError(fetched["stderr"] or fetched["stdout"] or "Could not fetch the merged patch commit.")
-        resolved_commit = git_output(worktree, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
-        if resolved_commit != run.commit_sha:
-            raise RuntimeError("The fetched rollback target did not resolve to the exact merged patch commit.")
-        revert = run_command(["git", "revert", "--no-commit", run.commit_sha], cwd=worktree, timeout_seconds=120)
-        if not revert["ok"]:
-            raise RuntimeError(revert["stderr"] or revert["stdout"] or "Could not revert auto-patch commit.")
-
-        files = changed_files(worktree)
-        verification = run_verification(config, worktree, fixture_paths_in_worktree(worktree, run.generated_test_paths), full=True)
-        if not verification["ok"]:
-            raise RuntimeError("Rollback failed verification.")
-
-        for path in files:
-            result = run_command(["git", "add", path], cwd=worktree, timeout_seconds=60)
-            if not result["ok"]:
-                raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not stage rollback file {path}")
-        commit = run_command(["git", "commit", "-m", f"Roll back parser patch {run.id[:8]}"], cwd=worktree, timeout_seconds=120)
-        if not commit["ok"]:
-            raise RuntimeError(commit["stderr"] or commit["stdout"] or "Could not commit rollback.")
-        rollback_sha = git_output(worktree, "rev-parse", "HEAD")
-
-        pr_url: str | None = None
-        if settings.open_pr:
-            push = run_command(["git", "push", "-u", "origin", rollback_branch], cwd=worktree, timeout_seconds=180)
-            if not push["ok"]:
-                raise RuntimeError(push["stderr"] or push["stdout"] or "Could not push rollback branch.")
-            body = f"Rollback for auto patch run `{run.id}`.\n\nOriginal commit: `{run.commit_sha}`"
-            create = run_command(
-                [
-                    "gh",
-                    "pr",
-                    "create",
-                    "--draft",
-                    "--base",
-                    run.base_branch,
-                    "--head",
-                    rollback_branch,
-                    "--title",
-                    f"Roll back parser patch {run.id[:8]}",
-                    "--body",
-                    body,
-                ],
-                cwd=worktree,
-                timeout_seconds=120,
-            )
-            if not create["ok"]:
-                raise RuntimeError(create["stderr"] or create["stdout"] or "Could not open rollback PR.")
-            pr_url = require_trusted_pull_request_url(
-                str(create["stdout"]).strip().splitlines()[-1]
-            )
-
-        complete_run(
-            config,
-            run.id,
-            "rolled_back",
-            rollbackCommitSha=rollback_sha,
-            rollbackReport={"verification": verification, "changedFiles": files, "branchName": rollback_branch, "prUrl": pr_url},
-            errorMessage=None,
-        )
-        mark_cluster_status(config, run.cluster_id, "superseded", pr_url=pr_url)
-    except Exception as error:
-        complete_run(config, run.id, "failed", errorMessage=str(error))
-    finally:
-        if worktree is not None and worktree.exists():
-            remove = run_command(["git", "worktree", "remove", "--force", str(worktree)], cwd=config.repo_root, timeout_seconds=120)
-            if not remove["ok"]:
-                shutil.rmtree(worktree, ignore_errors=True)
+    # New rollback requests use their own rows so deployed receipt bindings remain immutable.
+    with connect(config.database_url) as conn:
+        conn.execute("INSERT INTO parser_release_rollbacks (patch_run_id) VALUES (%s) ON CONFLICT DO NOTHING", [run.id])
+    update_run(config, run.id, status="merged")
 
 
 def process_auto_merge_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
-    if not settings.auto_merge_enabled:
-        complete_run(config, run.id, "failed", errorMessage="Auto-merge was queued, but autoPatch.autoMergeEnabled is false.")
-        return
-    if not run.approved_for_auto_merge:
-        complete_run(config, run.id, "failed", errorMessage="Auto-merge requires explicit approval.")
-        return
-    if run.risk_level != "low":
-        complete_run(config, run.id, "failed", errorMessage="Only low-risk parser changes may auto-merge.")
-        return
-    if not run.commit_sha:
-        complete_run(config, run.id, "failed", errorMessage="Auto-merge requested but the patch run has no commit_sha.")
-        return
-
-    worktree: Path | None = None
-    retain_worktree_for_receipt = run.pr_url is not None
-    try:
-        worktree, _base_sha = prepare_worktree_for_branch(
-            config,
-            f"{run.id}-auto-merge",
-            run.branch_name,
-            run.commit_sha,
-        )
-        fixture_paths = fixture_paths_in_worktree(worktree, run.generated_test_paths)
-        verification = run_verification(config, worktree, fixture_paths, full=True)
-        if not verification["ok"]:
-            raise RuntimeError("Auto-merge verification failed.")
-        files = changed_files(worktree)
-        if files:
-            raise RuntimeError(f"Auto-merge verification left uncommitted changes: {', '.join(files)}")
-
-        pr_url = run.pr_url
-        local_merge_without_pr = settings.local_merge_enabled and not settings.open_pr
-        merged_commit_sha: str | None = None
-        if pr_url:
-            merged_commit_sha = merge_existing_pr(worktree, pr_url, run.commit_sha)
-            merged = True
-        elif local_merge_without_pr:
-            merged_commit_sha = run.commit_sha
-            merged = True
-        else:
-            pr_url, merged, merged_commit_sha = maybe_open_pr(
-                config,
-                settings,
-                run,
-                worktree,
-                verification,
-                run.commit_sha,
-            )
-            retain_worktree_for_receipt = pr_url is not None
-        if not merged or not merged_commit_sha:
-            raise RuntimeError("Auto-merge did not produce a merged local or pull-request result.")
-
-        complete_run(
-            config,
-            run.id,
-            "merged",
-            commitSha=merged_commit_sha,
-            prUrl=pr_url,
-            verificationReport={
-                **load_run_json_field(config, run.id, "verification_report_json"),
-                "autoMerge": verification,
-                "mergeIdentity": {
-                    "patchCommitSha": run.commit_sha,
-                    "mergedCommitSha": merged_commit_sha,
-                },
-            },
-            evalReport=read_eval_report(config, worktree),
-            errorMessage=None,
-        )
-        maybe_request_deployment(config, run, commit_sha=merged_commit_sha, pr_url=pr_url)
-        mark_cluster_status(config, run.cluster_id, "merged", pr_url=pr_url)
-    except Exception as error:
-        complete_run(config, run.id, "failed", errorMessage=str(error))
-    finally:
-        if not retain_worktree_for_receipt and worktree is not None and worktree.exists():
-            remove = run_command(["git", "worktree", "remove", "--force", str(worktree)], cwd=config.repo_root, timeout_seconds=120)
-            if not remove["ok"]:
-                shutil.rmtree(worktree, ignore_errors=True)
+    update_run(config, run.id, status="queued", errorMessage="Requeued for local parser promotion.")
 
 
 def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
@@ -3393,6 +2960,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             return
 
         update_run(config, run.id, status="verifying")
+        retain_trigger_fixtures(config.work_dir, run.id, fixture_paths)
         baseline_report = run_verification(config, worktree, fixture_paths, full=False)
         eval_report = read_eval_report(config, worktree)
         update_run(
@@ -3458,66 +3026,21 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             raise RuntimeError("Generated patch failed verification.")
 
         commit_sha = commit_verified_changes(config, run, worktree, changed_files(worktree))
-        pr_url, merged, merged_commit_sha = maybe_open_pr(
-            config,
-            settings,
-            run,
-            worktree,
-            verification,
-            commit_sha,
+        promotion = export_candidate(worktree, config.work_dir, run.id, commit_sha)
+        complete_run(
+            config, run.id, "promotion_queued", commitSha=commit_sha,
+            candidateTree=promotion["candidateTree"], promotionBundleSha256=promotion["bundleSha256"],
+            parserVersionAfter=parser_version_after,
+            localEligibility={"status": "pending", "riskLevel": run.risk_level,
+                              "reason": "Awaiting independent local release verification."},
+            localReleaseReport={"promotion": promotion}, errorMessage=None,
         )
-        retain_worktree_for_receipt = pr_url is not None
-        if merged:
-            if not merged_commit_sha:
-                raise RuntimeError("Merged pull request did not provide an exact merge commit.")
-            complete_run(
-                config,
-                run.id,
-                "merged",
-                commitSha=merged_commit_sha,
-                prUrl=pr_url,
-                parserVersionAfter=parser_version_after,
-                verificationReport={
-                    **load_run_json_field(config, run.id, "verification_report_json"),
-                    "mergeIdentity": {
-                        "patchCommitSha": commit_sha,
-                        "mergedCommitSha": merged_commit_sha,
-                    },
-                },
-                errorMessage=None,
-            )
-            maybe_request_deployment(config, run, commit_sha=merged_commit_sha, pr_url=pr_url)
-            mark_cluster_status(config, run.cluster_id, "merged", pr_url=pr_url)
-        elif pr_url:
-            complete_run(
-                config,
-                run.id,
-                "pr_opened",
-                commitSha=commit_sha,
-                prUrl=pr_url,
-                parserVersionAfter=parser_version_after,
-                errorMessage=None,
-            )
-            mark_cluster_status(config, run.cluster_id, "pr_opened", pr_url=pr_url)
-        elif should_queue_local_merge(settings, run):
-            update_run(
-                config,
-                run.id,
-                status="auto_merge_queued",
-                commitSha=commit_sha,
-                parserVersionAfter=parser_version_after,
-                errorMessage=None,
-            )
-        else:
-            complete_run(
-                config,
-                run.id,
-                "verified",
-                commitSha=commit_sha,
-                parserVersionAfter=parser_version_after,
-                errorMessage=None,
-            )
-            mark_cluster_status(config, run.cluster_id, "patching")
+        retain_worktree_for_receipt = True
+        write_auto_patch_campaign_event(
+            config, run.id, event_type="auto_patch_local_promotion_queued", status="queued",
+            message="Parser candidate queued for automatic local verification and release.",
+            payload={"candidateCommit": commit_sha, "candidateTree": promotion["candidateTree"]},
+        )
     except Exception as error:
         error_code = sanitized_error_code(error)
         if error_code in {"subscription_rate_limited", "codex_auth_unavailable"}:
@@ -3542,74 +3065,6 @@ def is_cleanup_safe_automation_branch(branch_name: str) -> bool:
     )
 
 
-def cleanup_deployed_remote_branches(config: AutoPatchConfig) -> list[str]:
-    """Delete only branches whose successful deployment receipt is sealed."""
-
-    try:
-        with connect(config.database_url) as conn:
-            rows = conn.execute(
-                """
-                SELECT r.id, r.branch_name
-                FROM auto_patch_runs r
-                JOIN deployment_receipts receipt ON receipt.id = r.deployment_receipt_id
-                WHERE r.status = 'merged'
-                  AND r.deployment_status = 'deployed'
-                  AND NOT (r.deployment_report_json ? 'remoteAutomationBranchDeletedAt')
-                ORDER BY receipt.deployed_at, r.id
-                LIMIT 20
-                """
-            ).fetchall()
-    except Exception as error:
-        if getattr(error, "sqlstate", None) in {"42P01", "42703"}:
-            return []
-        raise
-
-    cleaned: list[str] = []
-    for row in rows:
-        run_id = str(row["id"])
-        branch_name = str(row["branch_name"])
-        if not is_cleanup_safe_automation_branch(branch_name):
-            raise RuntimeError(f"Refused unsafe deployed automation branch: {branch_name}")
-        removed_worktrees = remove_retained_run_worktrees(config, run_id, branch_name)
-        remote = run_command(
-            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch_name}"],
-            cwd=config.repo_root,
-            timeout_seconds=120,
-        )
-        if not remote["ok"]:
-            raise RuntimeError(remote["stderr"] or "Could not inspect the deployed automation branch.")
-        branch_existed = bool(str(remote["stdout"]).strip())
-        if branch_existed:
-            deleted = run_command(
-                ["git", "push", "origin", "--delete", branch_name],
-                cwd=config.repo_root,
-                timeout_seconds=180,
-            )
-            if not deleted["ok"]:
-                raise RuntimeError(deleted["stderr"] or "Could not delete the deployed automation branch.")
-        with connect(config.database_url) as conn:
-            with conn.transaction():
-                updated = conn.execute(
-                    """
-                    UPDATE auto_patch_runs
-                    SET deployment_report_json = deployment_report_json || jsonb_build_object(
-                          'remoteAutomationBranch', %s,
-                          'remoteAutomationBranchExisted', %s,
-                          'remoteAutomationBranchDeletedAt', to_jsonb(now()),
-                          'localAutomationWorktreesRemoved', %s
-                        ),
-                        updated_at = now()
-                    WHERE id = %s
-                      AND deployment_status = 'deployed'
-                      AND deployment_receipt_id IS NOT NULL
-                    RETURNING id
-                    """,
-                    [branch_name, branch_existed, len(removed_worktrees), run_id],
-                ).fetchone()
-                if updated is None:
-                    raise RuntimeError("Deployment receipt disappeared during automation branch cleanup.")
-        cleaned.append(branch_name)
-    return cleaned
 
 
 def run_loop(config: AutoPatchConfig) -> None:
@@ -3619,15 +3074,6 @@ def run_loop(config: AutoPatchConfig) -> None:
     requeue_interrupted_jobs(config.database_url, "parser_patch")
     last_pause_reason: str | None = None
     while True:
-        try:
-            reconciled_pull_requests = reconcile_open_pull_requests(config)
-            if reconciled_pull_requests:
-                print(
-                    f"Reconciled {len(reconciled_pull_requests)} human-reviewed pull request(s).",
-                    flush=True,
-                )
-        except Exception as error:
-            print(f"Deferred human-reviewed pull request reconciliation: {error}", flush=True)
         try:
             reconciled_receipts = reconcile_deployment_receipts(config)
             if reconciled_receipts:
@@ -3646,15 +3092,6 @@ def run_loop(config: AutoPatchConfig) -> None:
                 )
         except Exception as error:
             print(f"Deferred parser-patch deployment request reconciliation: {error}", flush=True)
-        try:
-            cleaned_branches = cleanup_deployed_remote_branches(config)
-            if cleaned_branches:
-                print(
-                    f"Deleted {len(cleaned_branches)} deployment-receipted automation branch(es).",
-                    flush=True,
-                )
-        except Exception as error:
-            print(f"Deferred deployed automation branch cleanup: {error}", flush=True)
         settings = read_auto_patch_settings(config)
         pause_reason = automation_pause_reason(
             safe_mode_enabled=settings.automation_safe_mode_enabled,

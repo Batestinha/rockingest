@@ -47,7 +47,7 @@
   silently fall back to the state host. Registry or repository authentication
   may be received only on stdin into `/run` and must be destroyed on every
   exit.
-- GitHub production delivery uses only the dedicated sshd bound to
+- Historical GitHub production delivery used only the dedicated sshd bound to
   `127.0.0.1:2222` and `deploy.topomare.de` through a pinned Cloudflare Tunnel
   and Access Service Auth policy. Both
   sshd and its sole `authorized_keys` entry must force
@@ -59,7 +59,14 @@
   Agents may invoke the reviewed provisioning consumer but must never print
   either file or place the private key in argv or an environment variable.
 - `compose.development.yaml` is development-only and may build/mount source.
-- The provisioned local signed delivery path may stage API/web/gateway images
+- The authoritative release path is local Git, bounded container builds, the
+  loopback mutual-TLS registry, and the host-profile SSH signer. Inventory V4
+  binds all seven roles and independent verification. Parser-only candidates
+  at every risk level may merge and deploy after the required machine checks;
+  there is no human code-review queue. Human Final Stamp for facts is unchanged.
+  GitHub mirroring is optional and disabled. Historical Inventory V3 remains
+  readable for rollback and audit; it must not cause an online GitHub request.
+- The retained local browser delivery path may stage API/web/gateway images
   using `rockingest.local-browser-image.v1` receipts. Both inventory and bundle
   must verify against the existing host-profile signer. Receipts bind the exact
   source, normal Dockerfile, build evidence and published image digest/ID; the
@@ -69,8 +76,10 @@
   Other roles keep their existing
   verification, and this path does not claim a GitHub signing identity.
 - Production validator changes need positive and negative targeted tests.
-- Do not add host Node/Python/application systemd jobs. Scheduling may invoke
-  only a reviewed container launcher.
+- Do not run application or candidate code as host Node/Python jobs. The
+  reviewed local release authority may orchestrate Git, signatures, Docker,
+  and the coordinated release manager on the host. It executes candidate
+  code only in bounded, isolated containers and shares the heavy-work lock.
 - Provider credentials supplied for unattended work must be named by a
   root-owned mode `0400` file path under Rockingest's secret directory. Agents
   may invoke the reviewed consumer but must never print, copy into argv or an

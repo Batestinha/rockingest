@@ -72,7 +72,7 @@ write_secret runtime-password "${runtime_password}"
 write_secret backup-password "${backup_password}"
 write_secret api-password "${api_password}"
 
-container_id=$(docker run --detach \
+container_id=$(docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --detach \
   --name "${container_name}" \
   --label "${test_label}" \
   --network none \

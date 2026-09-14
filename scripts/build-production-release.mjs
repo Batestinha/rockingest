@@ -13,7 +13,10 @@ import {
   releaseTargets
 } from "./release-build-contract.mjs";
 import { readOciArchiveAttestations } from "./lib/oci-attestations.mjs";
+import { LOCAL_INVENTORY_SCHEMA, LOCAL_MIGRATION_CEILING, localReleaseTargets, requireValue, validateLocalInventory, canonicalJson } from "./lib/local-release-contract.mjs";
+import { verifyBuildInputs } from "./local-build-inputs.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
+import { atomicJson, readBoundedJson } from "./lib/release-journal.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -67,10 +70,15 @@ function outputArgument() {
   return resolve(arguments_[1]);
 }
 
-async function buildTarget(target, outputPath) {
+async function buildTarget(target, outputPath, source, inputs, sourceBundle, builder) {
   const archivePath = join(outputPath, `${target.role}.oci.tar`);
   const metadataPath = join(outputPath, `${target.role}.metadata.json`);
   run("docker", ["buildx", "build", "--file", target.dockerfile,
+    "--builder", builder,
+    "--build-context", `rockingest-inputs=${inputs}`,
+    "--build-context", `rockingest-source=${sourceBundle}`,
+    "--label", `org.opencontainers.image.revision=${source.commit}`,
+    "--label", `de.topomare.source.tree=${source.tree}`,
     "--platform", "linux/amd64", "--provenance=mode=max", "--sbom=true",
     "--metadata-file", metadataPath, "--output", `type=oci,dest=${archivePath}`, "."]);
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
@@ -96,6 +104,7 @@ async function buildTarget(target, outputPath) {
     metadataBytes: buildMetadata.size,
     metadataSha256: await sha256File(metadataPath),
     attestations,
+    dockerfileSha256: await sha256File(resolve(root, target.dockerfile)),
   };
 }
 
@@ -108,42 +117,78 @@ async function main() {
     fail("production images require the exact committed source tree with no tracked or untracked drift");
   }
   const composeSha256 = await sha256File(resolve(root, "ops/production/compose.yaml"));
-  const cutoverPhase = requiredCutoverPhase();
+  const cutoverPhase = "local_parser_releases";
+  const registry = process.env.ROCKINGEST_LOCAL_REGISTRY;
+  const targets = localReleaseTargets(registry);
+  const inputs = process.env.ROCKINGEST_BUILD_INPUTS;
+  const sourceBundle = process.env.ROCKINGEST_SOURCE_BUNDLE_DIRECTORY;
+  const verificationFile = process.env.ROCKINGEST_RELEASE_VERIFICATION;
+  const builder = process.env.ROCKINGEST_BUILDER;
+  requireValue([inputs, sourceBundle, verificationFile].every(value => typeof value === "string" && isAbsolute(value)),
+    "retained build inputs, source bundle directory and verification file are required");
+  requireValue(/^rockingest-[a-z0-9-]+$/u.test(builder ?? ""), "a dedicated Rockingest builder is required");
+  await verifyBuildInputs(inputs, JSON.parse(await readFile(resolve(root, "ops/local-release/build-inputs.lock.json"), "utf8")));
+  const verification = JSON.parse(await readFile(verificationFile, "utf8"));
+  requireValue(verification.schemaVersion === "rockingest.local-build-request.v1" &&
+    verification.source?.commit === source.commit && verification.source?.tree === source.tree &&
+    verification.purpose === "build-unverified-candidate",
+    "build request must identify the exact unverified source");
+  const verificationSha256 = await sha256File(verificationFile);
+  const bundleHeads = run("git", ["bundle", "list-heads", join(sourceBundle, "source.bundle")], { capture: true });
+  requireValue(bundleHeads.split("\n").some(line => line === `${source.commit} refs/heads/main`),
+    "automation source bundle main differs from the release commit");
   const providerContracts = {
     browserBoundaryVersion: 3,
     catalogProposalVersion: 1,
     platformCommit: requiredCommit("TOPOMARE_PLATFORM_CONTRACT_COMMIT"),
     rockdbCommit: requiredCommit("ROCKDB_CONTRACT_COMMIT")
   };
-  await mkdir(outputPath, { mode: 0o700 });
+  await mkdir(outputPath, { mode: 0o700, recursive: true });
+  const stateFile = join(outputPath, "build-state.json");
+  const identity = { source, registry, providerContracts, composeSha256, verificationSha256 };
+  const state = await readBoundedJson(stateFile).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+  if (state) requireValue(canonicalJson(state) === canonicalJson(identity), "retained build belongs to another source or request");
+  else await atomicJson(stateFile, identity);
   const artifacts = [];
-  for (const target of releaseTargets) {
-    artifacts.push(await buildTarget(target, outputPath));
-    // The signed release retains each immutable OCI archive, not disposable
-    // BuildKit layers. Bound hosted-runner disk use before starting the next
-    // image while leaving the completed archive and metadata untouched.
-    run("docker", ["buildx", "prune", "--all", "--force"]);
+  for (const target of targets) {
+    const receiptFile = join(outputPath, `${target.role}.built.json`);
+    let artifact = await readBoundedJson(receiptFile).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+    if (artifact) {
+      requireValue(artifact.role === target.role && artifact.reference === `${target.repository}@${artifact.digest}` &&
+        artifact.archiveSha256 === await sha256File(join(outputPath, `${target.role}.oci.tar`)) &&
+        artifact.metadataSha256 === await sha256File(join(outputPath, `${target.role}.metadata.json`)) &&
+        artifact.dockerfileSha256 === await sha256File(resolve(root, target.dockerfile)), "retained build artifact changed");
+    } else {
+      artifact = await buildTarget(target, outputPath, source, inputs, sourceBundle, builder);
+      await atomicJson(receiptFile, artifact);
+    }
+    artifacts.push(artifact);
   }
   const finalSource = await worktreeSourceIdentity(root);
   if (source.commit !== finalSource.commit || source.tree !== finalSource.tree) {
     fail("source changed while images were built");
   }
   const inventory = {
-    schemaVersion: releaseSchemaVersion,
+    schemaVersion: LOCAL_INVENTORY_SCHEMA,
+    registry,
+    verificationSha256,
     createdAt: new Date().toISOString(),
     source,
     composeSha256,
     codexCliVersion,
     cutoverPhase,
-    migrationCeiling: releaseCutoverPhases[cutoverPhase],
+    migrationCeiling: LOCAL_MIGRATION_CEILING,
     providerContracts,
     artifacts,
   };
+  validateLocalInventory(inventory);
+  requireValue(await sha256File(verificationFile) === verificationSha256, "verification evidence changed during build");
+  await writeFile(join(outputPath, "verification.json"), await readFile(verificationFile), { mode: 0o600 });
   await writeFile(join(outputPath, "inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`,
-    { mode: 0o600, flag: "wx" });
+    { mode: 0o600 });
   await writeFile(join(outputPath, "runtime-images.env"),
     `${artifacts.map((artifact) => `${artifact.runtimeKey}=${artifact.reference}`).join("\n")}\n`,
-    { mode: 0o600, flag: "wx" });
+    { mode: 0o600 });
   process.stdout.write(`${join(outputPath, "inventory.json")}\n`);
 }
 

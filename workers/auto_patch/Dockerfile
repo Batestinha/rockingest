@@ -16,7 +16,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates \
     git \
-    gh \
+    openssh-client \
     libseccomp2 \
     python3 \
     python3-venv \
@@ -55,6 +55,8 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY .gitignore .gitignore
 COPY packages/core/package.json packages/core/package.json
 COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/development-mobile/package.json apps/development-mobile/package.json
 COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
@@ -94,16 +96,15 @@ RUN apt-get purge -y --auto-remove python3-venv \
   && ! command -v pip3 \
   && .venv/bin/python -c "import climbing_ingest_worker.auto_patch"
 
-# Auto-patch operates on a release-bound repository snapshot inside the image.
-# Production mounts only the mutable .git metadata and generated worktrees as
-# named volumes; it never mounts a host checkout or Docker socket.
+# The signed release supplies the exact canonical source history. Runtime only
+# imports this immutable bundle into the named metadata volume; it has no remote.
+COPY --from=rockingest-source /source.bundle /opt/rockingest-source.bundle
 RUN git init -b main \
   && git config user.name Rockingest-Automation \
   && git config user.email rockingest-automation@invalid \
-  && git add .gitignore package.json package-lock.json tsconfig.base.json packages/core apps/api workers/ingestion db \
-  && GIT_AUTHOR_DATE=2026-08-20T00:00:00Z GIT_COMMITTER_DATE=2026-08-20T00:00:00Z \
-     git commit -m 'Rockingest immutable automation source snapshot' \
-  && git remote add origin https://github.com/Batestinha/rockingest.git
+  && git fetch --no-tags /opt/rockingest-source.bundle refs/heads/main \
+  && git reset --hard FETCH_HEAD \
+  && git config topomare.repository rockingest
 
 RUN groupadd --gid 62010 codex-child \
   && useradd --uid 62010 --gid 62010 --home-dir /var/lib/rockingest/codex-child --create-home \

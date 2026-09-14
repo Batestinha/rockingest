@@ -3,7 +3,7 @@ import { closeDb, pool } from "./db.js";
 
 async function main(): Promise<void> {
   const cutoverPhase = process.env.ROCKINGEST_CUTOVER_PHASE ?? "api_control_retirement";
-  if (cutoverPhase !== "subscription_additive" && cutoverPhase !== "api_control_retirement") {
+  if (cutoverPhase !== "subscription_additive" && cutoverPhase !== "api_control_retirement" && cutoverPhase !== "local_parser_releases") {
     throw new Error("ROCKINGEST_CUTOVER_PHASE is invalid");
   }
   const sql = await readFile(

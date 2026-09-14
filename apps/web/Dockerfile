@@ -25,13 +25,16 @@ ENV CADDY_VERSION=v2.11.4 \
     CADDY_X_NET_VERSION=v0.57.0 \
     CADDY_X_TEXT_VERSION=v0.41.0 \
     CADDY_GRPC_VERSION=v1.83.1 \
+    GOMEMLIMIT=512MiB \
+    GOMAXPROCS=1 \
+    GOFLAGS=-p=1 \
     GOTOOLCHAIN=local \
     GOPROXY=https://proxy.golang.org \
     GOSUMDB=sum.golang.org
 
 WORKDIR /src/caddy
-ADD --checksum=sha256:a593bd7077c76102ca76d19287a5e247d4e359dd67eddbc933f865afd3c131eb \
-  https://github.com/caddyserver/caddy/archive/e2eee6a7fce366321294c9c2a79f3146891dcbdf.tar.gz /tmp/caddy.tar.gz
+COPY --from=rockingest-inputs /caddy.tar.gz /tmp/caddy.tar.gz
+RUN echo "a593bd7077c76102ca76d19287a5e247d4e359dd67eddbc933f865afd3c131eb  /tmp/caddy.tar.gz" | sha256sum --check --strict
 RUN set -eux; \
   tar --extract --gzip --file /tmp/caddy.tar.gz --strip-components=1; \
   rm /tmp/caddy.tar.gz; \

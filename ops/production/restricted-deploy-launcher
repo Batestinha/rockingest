@@ -25,6 +25,7 @@ if $local_stage; then
   source "$local_verifier"
 fi
 [[ -x $deployer ]] || { printf 'reviewed host deployer is unavailable\n' >&2; exit 69; }
+if ! $local_stage; then
 [[ -x $cosign ]] || { printf 'reviewed cosign binary is unavailable\n' >&2; exit 69; }
 installed_cosign_version=$("$cosign" version --json 2>/dev/null | jq -er '.gitVersion') || {
   printf 'reviewed cosign version could not be established\n' >&2
@@ -34,6 +35,7 @@ installed_cosign_version=$("$cosign" version --json 2>/dev/null | jq -er '.gitVe
   printf 'reviewed cosign version is unavailable\n' >&2
   exit 69
 }
+fi
 install -d -o 0 -g 0 -m 0700 -- "$incoming_root"
 validation_dir=$(mktemp -d "$incoming_root/validation.XXXXXXXX")
 envelope="$validation_dir/envelope.tar.gz"
@@ -198,6 +200,9 @@ expected_release_files=(
   runtime-images.env
   workers/ingestion/src/climbing_ingest_worker/parser_version.py
 )
+if $local_stage && [[ $(jq -er .schemaVersion "$release_dir/inventory.json") == rockingest.oci-release-inventory.v4 ]]; then
+  expected_release_files+=(verification.json ops/production/local-recovery-image.py)
+fi
 mapfile -t expected_release_files < <(printf '%s\n' "${expected_release_files[@]}" | LC_ALL=C sort)
 [[ ${#actual_release_files[@]} -eq ${#declared_release_files[@]} \
    && ${#actual_release_files[@]} -eq ${#expected_release_files[@]} \
@@ -269,7 +274,9 @@ for role in database api web gateway ingestion web-capture automation; do
   jq -e --arg name "$role.publication.json" '.receipts | index($name) != null' \
     "$release_dir/publication-index.json" >/dev/null
   if $local_stage; then
-    if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
+    if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-image.v1 ]]; then
+      verify_local_image_receipt "$receipt" "$release_dir/inventory.json" "$role" "$manifest_signer"
+    elif [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
       verify_local_browser_image_receipt "$receipt" "$release_dir/inventory.json" "$role" "$manifest_signer"
     elif [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-api-probe-image.v1 ]]; then
       verify_local_api_image_receipt "$receipt" "$release_dir/inventory.json" "$role" "$manifest_signer"

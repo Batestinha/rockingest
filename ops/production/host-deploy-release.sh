@@ -134,7 +134,17 @@ fi
 inventory=$release_source/inventory.json
 commit=$(jq -er '.source.commit | select(test("^[a-f0-9]{40}$"))' "$inventory")
 tree=$(jq -er '.source.tree | select(test("^[a-f0-9]{40}$"))' "$inventory")
-[[ $(jq -er '.schemaVersion' "$inventory") == rockingest.oci-release-inventory.v3 ]] || exit 65
+inventory_schema=$(jq -er '.schemaVersion' "$inventory")
+local_registry=
+case "$inventory_schema" in
+  rockingest.oci-release-inventory.v3) ;;
+  rockingest.oci-release-inventory.v4)
+    [[ $deployment_operation == --stage-only ]] || exit 65
+    /usr/bin/node /usr/local/libexec/topomare-rockingest-release/scripts/validate-local-release.mjs "$inventory" "$release_source/verification.json"
+    local_registry=$(jq -er .registry "$inventory")
+    ;;
+  *) exit 65 ;;
+esac
 [[ $(jq -er '.codexCliVersion' "$inventory") == 0.153.4 ]] || exit 65
 [[ $(jq -er '.providerContracts.browserBoundaryVersion' "$inventory") == 3 ]] || exit 65
 [[ $(jq -er '.providerContracts.catalogProposalVersion' "$inventory") == 1 ]] || exit 65
@@ -144,6 +154,7 @@ migration_ceiling=$(jq -er '.migrationCeiling' "$inventory")
 case "$cutover_phase:$migration_ceiling" in
   subscription_additive:027_workspace_and_codex_subscription.sql) ;;
   api_control_retirement:029_immutable_source_artifacts.sql) ;;
+  local_parser_releases:030_local_parser_releases.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   *) printf 'signed cutover phase and migration ceiling do not match\n' >&2; exit 65 ;;
 esac
 release_artifact_specs=(
@@ -155,6 +166,12 @@ release_artifact_specs=(
   web-capture:ROCKINGEST_WEB_CAPTURE_IMAGE:ghcr.io/batestinha/rockingest-web-capture
   automation:ROCKINGEST_AUTOMATION_IMAGE:ghcr.io/batestinha/rockingest-automation
 )
+if [[ -n $local_registry ]]; then
+  for index in "${!release_artifact_specs[@]}"; do
+    spec=${release_artifact_specs[$index]}
+    release_artifact_specs[$index]=${spec/ghcr.io\/batestinha/$local_registry}
+  done
+fi
 mapfile -t runtime_image_lines <"$release_source/runtime-images.env"
 [[ ${#runtime_image_lines[@]} == 7 ]] || exit 65
 artifact_index=0
@@ -247,11 +264,15 @@ verify_release_images() {
   local -a image_references=()
   mapfile -t image_references < <(jq -er '.artifacts[].reference' "$inventory")
   for reference in "${image_references[@]}"; do
-    [[ $reference =~ ^ghcr\.io/batestinha/rockingest-[a-z-]+@sha256:[a-f0-9]{64}$ ]] || return 65
+    [[ $reference =~ ^ghcr\.io/batestinha/rockingest-[a-z-]+@sha256:[a-f0-9]{64}$ || ( -n $local_registry && $reference == "$local_registry"/rockingest-*@sha256:* ) ]] || return 65
     role=$(jq -er --arg ref "$reference" '.artifacts[] | select(.reference == $ref) | .role' "$inventory") || return
     receipt="$release_source/publication/$role.publication.json"
     local_api=false
-    if [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
+    if [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-image.v1 ]]; then
+      local_principal=$(jq -er '.security.localReleaseSigner.principal' /etc/topomare/host-profile.json) || return
+      verify_local_image_receipt "$receipt" "$inventory" "$role" "$local_principal" || return
+      local_api=true
+    elif [[ $deployment_operation == --stage-only && $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
       local_principal=$(jq -er '.security.localReleaseSigner.principal' /etc/topomare/host-profile.json) || return
       verify_local_browser_image_receipt "$receipt" "$inventory" "$role" "$local_principal" || return
       local_api=true
@@ -269,7 +290,7 @@ verify_release_images() {
        && $(/usr/bin/docker image inspect "$reference" --format '{{.Os}}/{{.Architecture}}') == linux/amd64 ]] || return 65
     if $local_api; then
       [[ $(/usr/bin/docker image inspect "$reference" --format '{{.Id}}') == $(jq -er .imageId "$receipt") ]] || return 65
-      if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 ]]; then
+      if [[ $(jq -er .schemaVersion "$receipt") == rockingest.local-browser-image.v1 || $(jq -er .schemaVersion "$receipt") == rockingest.local-image.v1 ]]; then
         [[ $(/usr/bin/docker image inspect "$reference" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == $(jq -er .source.commit "$receipt") \
            && $(/usr/bin/docker image inspect "$reference" --format '{{index .Config.Labels "de.topomare.source.tree"}}') == $(jq -er .source.tree "$receipt") ]] || return 65
       fi

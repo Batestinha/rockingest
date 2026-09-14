@@ -258,13 +258,10 @@ services:
     command:
       - |
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        export GH_TOKEN="$$(cat /run/secrets/github-automation-pat)"
         install -d -m 0700 -- "$$HOME"
         printf '%s\n' "$$ROCKINGEST_RELEASE_COMMIT" | grep -Eq '^[a-f0-9]{40}$$'
         printf '%s\n' "$$ROCKINGEST_RELEASE_TREE" | grep -Eq '^[a-f0-9]{40}$$'
-        test "$$(git -C /app remote get-url origin)" = https://github.com/Batestinha/rockingest.git
-        gh auth setup-git
-        git -C /app fetch --force --no-tags --depth=2 origin "$$ROCKINGEST_RELEASE_COMMIT"
+        git -C /app fetch --no-tags /opt/rockingest-source.bundle refs/heads/main
         test "$$(git -C /app rev-parse --verify FETCH_HEAD)" = "$$ROCKINGEST_RELEASE_COMMIT"
         test "$$(git -C /app rev-parse --verify "$$ROCKINGEST_RELEASE_COMMIT^{tree}")" = "$$ROCKINGEST_RELEASE_TREE"
         git -C /app update-ref refs/heads/main "$$ROCKINGEST_RELEASE_COMMIT"
@@ -272,10 +269,9 @@ services:
     environment:
       AUTO_PATCH_REPO_ROOT: /app
       AUTO_PATCH_WORKDIR: /var/lib/rockingest/auto-patch
-      AUTO_PATCH_OPEN_PR: "true"
       AUTO_PATCH_SHADOW_MODE_ENABLED: "true"
       AUTO_PATCH_BASE_BRANCH: main
-      AUTO_PATCH_LOCAL_MERGE_ENABLED: "false"
+      AUTO_PATCH_LOCAL_MERGE_ENABLED: "true"
       AUTO_PATCH_ALLOWED_RISK_LEVEL: high
       ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
       ROCKINGEST_RELEASE_TREE: "${ROCKINGEST_RELEASE_TREE:?set signed release tree}"
@@ -286,8 +282,6 @@ services:
     secrets:
       - source: runtime_database_url
         target: runtime-database-url
-      - source: github_automation_pat
-        target: github-automation-pat
     volumes:
       - type: volume
         source: automation_git
@@ -463,8 +457,6 @@ secrets:
     file: "${ROCKINGEST_API_DATABASE_URL_FILE:?set API database URL file}"
   internal_mutation_token:
     file: "${ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE:?set internal mutation token file}"
-  github_automation_pat:
-    file: "${ROCKINGEST_GITHUB_AUTOMATION_PAT_FILE:?set fine-grained automation PAT file}"
   backup_database_url:
     file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
   restic_repository_password:

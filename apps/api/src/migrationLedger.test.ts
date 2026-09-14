@@ -50,7 +50,8 @@ const pinnedMigrationHashes = [
   ["026_machine_model_credential_commissioning.sql", "2f8022c4422fb88fc26f3209d2008d9bd198e64a7f7f5997849a2f6a1f944fbe"],
   ["027_workspace_and_codex_subscription.sql", "2a46fcf1a64ab35d72709d05994a39a479224c87815a9ee3b4255e975ffd4356"],
   ["028_retire_model_api_control.sql", "1419e998355fd425b6cedd7260dedf4cd48522c8afba782c0f98093434f10001"],
-  ["029_immutable_source_artifacts.sql", "d504ed96c434bd74f9598d8eed5af80395fa57a145c24ac82b6e4ffc831a2238"]
+  ["029_immutable_source_artifacts.sql", "d504ed96c434bd74f9598d8eed5af80395fa57a145c24ac82b6e4ffc831a2238"],
+  ["030_local_parser_releases.sql", "9e8bf551a230c62d0d30d454cca1074d5cdae09aeb353719abf4627103dbcb80"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

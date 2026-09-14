@@ -30,6 +30,12 @@ verify_local_release_blob() {
 
 # Only after the caller verifies BOTH existing local bundle/inventory signatures.
 # No GitHub runner/certificate identity is invented for this locally built API.
+verify_local_image_receipt() {
+  local receipt=$1 inventory=$2 role=$3 expected_principal=$4
+  /usr/bin/node /usr/local/libexec/topomare-rockingest-release/scripts/validate-local-release.mjs \
+    "$inventory" "$receipt" "$role" "$expected_principal"
+}
+
 verify_local_api_image_receipt() {
   local receipt=$1 inventory=$2 role=$3 expected_principal=$4
   [[ $role == api ]] || return 65

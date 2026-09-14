@@ -1,3 +1,4 @@
+import { LOCAL_INVENTORY_SCHEMA, validateLocalInventory } from "./lib/local-release-contract.mjs";
 export const releaseSchemaVersion = "rockingest.oci-release-inventory.v3";
 export const codexCliVersion = "0.153.4";
 export const releaseCutoverPhases = Object.freeze({
@@ -43,6 +44,7 @@ function canonicalTimestamp(value) {
 }
 
 export function validateInventoryShape(inventory, { retainedLocal = false } = {}) {
+  if (inventory?.schemaVersion === LOCAL_INVENTORY_SCHEMA) return validateLocalInventory(inventory);
   invariant(exactKeys(inventory, [
     "schemaVersion", "createdAt", "source", "composeSha256",
     "codexCliVersion", "cutoverPhase", "migrationCeiling", "providerContracts", "artifacts"

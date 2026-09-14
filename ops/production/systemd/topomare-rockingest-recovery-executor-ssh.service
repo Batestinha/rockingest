@@ -1,8 +1,8 @@
 [Unit]
 Description=Rockingest forced-command recovery-executor SSH transport
-After=network-online.target docker.service topomare-rockingest-recovery-executor-firewall.service
+After=network-online.target topomare-rockingest-recovery-docker.service topomare-rockingest-recovery-executor-firewall.service
 Wants=network-online.target
-Requires=docker.service topomare-rockingest-recovery-executor-firewall.service
+Requires=topomare-rockingest-recovery-docker.service topomare-rockingest-recovery-executor-firewall.service
 ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-recovery-executor-ssh
 ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-recovery-executor-launcher
 ConditionFileIsExecutable=/usr/local/libexec/topomare-rockingest-provision-recovery-executor
@@ -17,7 +17,9 @@ ExecStartPre=/usr/sbin/sshd -t -f /etc/topomare/recovery-node/rockingest-executo
 ExecStart=/usr/sbin/sshd -D -e -f /etc/topomare/recovery-node/rockingest-executor-sshd_config
 Restart=on-failure
 RestartSec=5s
-NoNewPrivileges=true
+# OpenSSH must transition from sshd_t to sshd_session_t on SELinux hosts.
+# The authenticated forced-command wrapper sets no-new-privileges itself.
+NoNewPrivileges=false
 PrivateDevices=true
 PrivateTmp=true
 ProtectHome=true

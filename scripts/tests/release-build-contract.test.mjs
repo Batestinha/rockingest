@@ -32,14 +32,14 @@ test("database image pins supported PostGIS and patched Restic build inputs", as
     /^FROM docker\.io\/library\/postgres@sha256:[a-f0-9]{64}$/mu);
   assert.match(dockerfile, /RESTIC_SOURCE_COMMIT=[a-f0-9]{40}/u);
   assert.match(dockerfile,
-    /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+restic\/archive\/[a-f0-9]{40}\.tar\.gz/u);
+    /COPY --from=rockingest-inputs \/restic\.tar\.gz[\s\S]+sha256sum --check/u);
   assert.match(dockerfile, /RESTIC_X_CRYPTO_VERSION=v0\.55\.0/u);
   assert.match(dockerfile, /RESTIC_X_NET_VERSION=v0\.57\.0/u);
   assert.match(dockerfile, /RESTIC_X_TEXT_VERSION=v0\.41\.0/u);
   assert.match(dockerfile, /RESTIC_GRPC_VERSION=v1\.83\.1/u);
   assert.match(dockerfile, /GOSU_SOURCE_COMMIT=[a-f0-9]{40}/u);
   assert.match(dockerfile,
-    /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+gosu\/archive\/[a-f0-9]{40}\.tar\.gz/u);
+    /COPY --from=rockingest-inputs \/gosu\.tar\.gz[\s\S]+sha256sum --check/u);
   assert.match(dockerfile, /GOTOOLCHAIN=local/u);
   assert.match(dockerfile, /go mod verify/u);
   assert.match(dockerfile, /-buildvcs=false -trimpath -tags disable_grpc_modules/u);
@@ -79,7 +79,7 @@ test("public Caddy runtimes rebuild the pinned release with patched Go inputs", 
     assert.match(dockerfile, /CADDY_VERSION=v2\.11\.4/u);
     assert.match(dockerfile, /CADDY_SOURCE_COMMIT=[a-f0-9]{40}/u);
     assert.match(dockerfile,
-      /ADD --checksum=sha256:[a-f0-9]{64}[\s\S]+caddy\/archive\/[a-f0-9]{40}\.tar\.gz/u);
+      /COPY --from=rockingest-inputs \/caddy\.tar\.gz[\s\S]+sha256sum --check/u);
     assert.match(dockerfile, /CADDY_X_CRYPTO_VERSION=v0\.55\.0/u);
     assert.match(dockerfile, /CADDY_X_NET_VERSION=v0\.57\.0/u);
     assert.match(dockerfile, /CADDY_X_TEXT_VERSION=v0\.41\.0/u);
@@ -147,6 +147,7 @@ test("automation image copies only source roots present in the release tree", as
   const copyLines = dockerfile.match(/^COPY\s+[^\n]+$/gmu) ?? [];
   assert.ok(copyLines.length > 0);
   for (const line of copyLines) {
+    if (line.startsWith("COPY --from=")) continue;
     const fields = line.trim().split(/\s+/u);
     const sources = fields.slice(1, -1);
     assert.ok(sources.length > 0);
@@ -159,9 +160,9 @@ test("automation image copies only source roots present in the release tree", as
   assert.doesNotMatch(dockerfile, /ops\/auto-patch/u);
 });
 
-test("release vulnerability policy scans every image before publication", async () => {
+test("historical GitHub releases retain their seven-image vulnerability policy", async () => {
   const [workflow, builder] = await Promise.all([
-    readText(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8"),
+    readText(new URL("../../docs/retired-github/release-deploy.yml", import.meta.url), "utf8"),
     readText(new URL("../build-production-release.mjs", import.meta.url), "utf8")
   ]);
   const actionUses = workflow.match(/uses: aquasecurity\/trivy-action@[a-f0-9]{40}/gu) ?? [];
@@ -199,8 +200,8 @@ test("release vulnerability policy scans every image before publication", async 
   );
   assert.ok(workflow.indexOf("Verify isolated database roles") < rehearsalCleanup);
   assert.ok(rehearsalCleanup < workflow.indexOf("Build the seven-image Inventory V3 release"));
-  assert.match(builder,
-    /for \(const target of releaseTargets\)[\s\S]+artifacts\.push\(await buildTarget\(target, outputPath\)\);[\s\S]+run\("docker", \["buildx", "prune", "--all", "--force"\]\);/u);
+  assert.doesNotMatch(builder, /"prune", "--all"/u);
+  assert.match(builder, /ROCKINGEST_BUILD_INPUTS/u);
   for (const [index, target] of releaseTargets.entries()) {
     const preparation = `Prepare ${target.role === "api" ? "API" : target.role} OCI layout for vulnerability scanning`;
     const invocation = `scripts/prepare-oci-scan-layout.sh "$RUNNER_TEMP/rockingest-release" ${target.role}`;
@@ -220,7 +221,7 @@ test("release vulnerability policy scans every image before publication", async 
 
 test("release proves root-only database secret handoff using the built image", async () => {
   const workflow = await readText(
-    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    new URL("../../docs/retired-github/release-deploy.yml", import.meta.url),
     "utf8"
   );
   const smoke = workflow.indexOf("Verify root-only database secret handoff before publication");
@@ -236,7 +237,7 @@ test("release proves root-only database secret handoff using the built image", a
 
 test("release boundary suite restores the pruned pinned rehearsal database image", async () => {
   const workflow = await readText(
-    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    new URL("../../docs/retired-github/release-deploy.yml", import.meta.url),
     "utf8"
   );
   const pinnedDatabase =
@@ -260,7 +261,7 @@ test("release boundary suite restores the pruned pinned rehearsal database image
 
 test("release evidence survives an Actions artifact quota failure", async () => {
   const workflow = await readText(
-    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    new URL("../../docs/retired-github/release-deploy.yml", import.meta.url),
     "utf8"
   );
   assert.match(workflow, /contents: write/u);
@@ -297,8 +298,8 @@ test("provider contract checkouts cannot enter source identity or image build co
 
 test("CI and release run Python suites only in pinned worker images", async () => {
   const [ci, release] = await Promise.all([
-    readText(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
-    readText(new URL("../../.github/workflows/release-deploy.yml", import.meta.url), "utf8")
+    readText(new URL("../../docs/retired-github/ci.yml", import.meta.url), "utf8"),
+    readText(new URL("../../docs/retired-github/release-deploy.yml", import.meta.url), "utf8")
   ]);
   for (const workflow of [ci, release]) {
     assert.match(workflow,
@@ -319,7 +320,7 @@ test("CI and release run Python suites only in pinned worker images", async () =
 
 test("release runs the isolated maximum-size upload RSS acceptance", async () => {
   const workflow = await readText(
-    new URL("../../.github/workflows/release-deploy.yml", import.meta.url),
+    new URL("../../docs/retired-github/release-deploy.yml", import.meta.url),
     "utf8"
   );
   assert.match(

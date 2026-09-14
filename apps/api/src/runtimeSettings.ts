@@ -55,7 +55,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
     autoMergeEnabled: true,
     localMergeEnabled: false,
     autoApproveLowRisk: true,
-    openPr: true,
+    openPr: false,
     shadowModeEnabled: true,
     allowedRiskLevel: "high",
     baseBranch: "main",
@@ -110,10 +110,10 @@ export function resolveRuntimeSettings(values: Record<string, unknown> = {}): Ru
       autoMergeEnabled: true,
       localMergeEnabled: false,
       autoApproveLowRisk: true,
-      openPr: settingBoolean(values, "autoPatch.openPr", true),
+      openPr: false,
+      baseBranch: "main",
       shadowModeEnabled: settingBoolean(values, "autoPatch.shadowModeEnabled", true),
       allowedRiskLevel: "high",
-      baseBranch: optionalString(values["autoPatch.baseBranch"]) ?? "main",
       pollIntervalSeconds: Math.max(
         1,
         Math.trunc(settingNumber(values, "autoPatch.pollIntervalSeconds", 10))
@@ -197,15 +197,12 @@ export function runtimeSettingEntriesFromEnv(env: NodeJS.ProcessEnv): RuntimeSet
     ["RENDERED_TABLE_EXTRACTION_ENABLED", "worker.renderedTableExtractionEnabled", env.RENDERED_TABLE_EXTRACTION_ENABLED, "Enable deterministic rendered-table extraction."],
     ["RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE", "worker.renderedTableMaxRotationsPerPage", env.RENDERED_TABLE_MAX_ROTATIONS_PER_PAGE, "Bound deterministic page rotations."],
     ["RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD", "worker.renderedTableSparseTextLineThreshold", env.RENDERED_TABLE_SPARSE_TEXT_LINE_THRESHOLD, "Sparse-text render threshold."],
-    ["AUTO_PATCH_OPEN_PR", "autoPatch.openPr", env.AUTO_PATCH_OPEN_PR, "Allow reviewed automation to open a pull request."],
     ["AUTO_PATCH_SHADOW_MODE_ENABLED", "autoPatch.shadowModeEnabled", env.AUTO_PATCH_SHADOW_MODE_ENABLED, "Keep patch execution in shadow mode."],
-    ["AUTO_PATCH_BASE_BRANCH", "autoPatch.baseBranch", env.AUTO_PATCH_BASE_BRANCH, "Reviewed automation base branch."],
     ["AUTO_PATCH_POLL_INTERVAL_SECONDS", "autoPatch.pollIntervalSeconds", env.AUTO_PATCH_POLL_INTERVAL_SECONDS, "Automation poll interval."]
   ];
   const booleans = new Set([
     "automation.safeModeEnabled",
     "worker.renderedTableExtractionEnabled",
-    "autoPatch.openPr",
     "autoPatch.shadowModeEnabled"
   ]);
   const numbers = new Set([

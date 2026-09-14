@@ -4,6 +4,7 @@ umask 077
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+export DOCKER_HOST=unix:///run/topomare/recovery-docker.sock
 unset BASH_ENV CDPATH ENV GLOBIGNORE
 
 readonly identity=topomare-recovery-executor
@@ -14,12 +15,13 @@ readonly repository_identity_uid=62007
 readonly repository_identity_gid=62007
 readonly installed_provisioner=/usr/local/libexec/topomare-rockingest-provision-recovery-executor
 readonly installed_outer=/usr/local/libexec/topomare-rockingest-recovery-executor-ssh
+readonly installed_image_importer=/usr/local/libexec/topomare-rockingest-local-recovery-image
 readonly installed_launcher=/usr/local/libexec/topomare-rockingest-recovery-executor-launcher
 readonly config_root=/etc/topomare/recovery-node
 readonly client_public_key=$config_root/rockingest-executor-client.pub
 readonly host_private_key=$config_root/rockingest-executor-host-ed25519
 readonly host_public_key=$host_private_key.pub
-readonly authorized_keys=$config_root/rockingest-executor-authorized-keys
+readonly authorized_keys=/etc/topomare/recovery-executor-local/authorized-keys
 readonly known_hosts=$config_root/rockingest-executor-known-hosts
 readonly sshd_config=$config_root/rockingest-executor-sshd_config
 readonly firewall_config=$config_root/rockingest-executor-firewall.nft
@@ -27,11 +29,11 @@ readonly tmpfiles_config=/etc/tmpfiles.d/topomare-rockingest-recovery-executor.c
 readonly firewall_unit=topomare-rockingest-recovery-executor-firewall.service
 readonly ssh_unit=topomare-rockingest-recovery-executor-ssh.service
 readonly firewall_unit_sha256=99b87efb82416d1be97747a495552560eb795590b676fdb0d5f329cbddba4be9
-readonly ssh_unit_sha256=75ff9ec2d95d92002c3b19532a01c72ff56edb5590ed40d69f1291d462b37769
+readonly ssh_unit_sha256=6a7806ab22ba8ab3959a22433fb26128fe2dbc245c397a60f1e87e56a6131e75
 readonly recovery_manager=/usr/local/libexec/topomare-recovery-node
 readonly cosign=/usr/local/bin/cosign
 readonly docker=/usr/bin/docker
-readonly docker_socket=/run/docker.sock
+readonly docker_socket=/run/topomare/recovery-docker.sock
 readonly script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 die() {
@@ -113,6 +115,17 @@ port=$(jq -er .port "$executor_contract")
 allowed_client=$(jq -er .network.allowedClientIpv4 "$recovery_profile")
 [[ $endpoint == "$(jq -er .network.listenAddress "$recovery_profile")" ]] \
   || die 'executor endpoint differs from the recovery-node listen address'
+
+check_selinux_port() {
+  if command -v selinuxenabled >/dev/null && selinuxenabled; then
+    command -v semanage >/dev/null || die 'SELinux port management is unavailable'
+    # Read policy without semanage's writable database lock: service preflight
+    # runs with ProtectSystem=strict.
+    python3 -c 'import sepolicy, sys; port=int(sys.argv[1]); sys.exit(not any(
+      p["type"] == "ssh_port_t" and p["protocol"] == "tcp" and p["low"] <= port <= p["high"]
+      for p in sepolicy.info(sepolicy.PORT)))' "$port"
+  fi
+}
 
 working_parent=/run
 if [[ $mode == check ]]; then
@@ -247,7 +260,7 @@ read_client_key() {
 
 render_expected_files() {
   host_public=$(
-    ssh-keygen -y -f "$host_private_key"
+    ssh-keygen -y -f "$host_private_key" | awk '{print $1 " " $2}'
   )
   [[ $host_public =~ ^ssh-ed25519[[:space:]][A-Za-z0-9+/]+={0,2}$ ]] \
     || die 'executor host private key is not Ed25519'
@@ -270,12 +283,13 @@ check_state() {
     "$installed_provisioner:555" \
     "$installed_outer:555" \
     "$installed_launcher:555" \
+    "$installed_image_importer:555" \
     "/etc/systemd/system/$firewall_unit:644" \
     "/etc/systemd/system/$ssh_unit:644" \
     "$sshd_config:600" \
     "$firewall_config:600" \
     "$tmpfiles_config:644" \
-    "$authorized_keys:600" \
+    "$authorized_keys:444" \
     "$known_hosts:444" \
     "$host_private_key:600" \
     "$host_public_key:644" \
@@ -344,8 +358,18 @@ check_state() {
   "$cosign" version >/dev/null || die 'installed cosign cannot execute'
   [[ -x $docker && -f $docker && ! -L $docker ]] \
     || die 'rootful Docker client is unavailable'
-  systemctl is-active --quiet docker.service \
+  systemctl is-active --quiet topomare-rockingest-recovery-docker.service \
     || die 'rootful Docker service is not active'
+  [[ $("$docker" info --format '{{.DockerRootDir}}') == /run/topomare/recovery-docker
+     && $(findmnt -T /run/topomare/recovery-docker -no FSTYPE) == tmpfs ]] \
+    || die 'recovery image cache must use its dedicated tmpfs'
+  [[ $(stat -f -c '%S %b' /run/topomare/recovery-docker | awk '{printf "%.0f", $1 * $2}') == 2147483648 ]] \
+    || die 'recovery image cache must have its fixed 2 GiB capacity'
+  [[ $(findmnt -T /run/topomare/recovery-executor -no FSTYPE) == tmpfs ]] \
+    || die 'recovery image input must use tmpfs'
+
+  check_selinux_port || die 'SELinux does not permit SSH on the profiled executor port'
+
   sshd -t -f "$sshd_config"
   nft --check --file "$firewall_config"
 
@@ -373,7 +397,7 @@ check_state() {
 }
 
 if [[ $mode == apply ]]; then
-  for command in awk cat chage chmod chown chpasswd cmp cut date dirname getent grep \
+  for command in awk cat findmnt chage chmod chown chpasswd cmp cut date dirname getent grep \
     groupadd id install jq ln mktemp nft openssl readlink rm sha256sum ss ssh-keygen \
     sshd stat sync systemctl systemd-tmpfiles tr unlink useradd usermod; do
     command -v "$command" >/dev/null || die "required command is unavailable: $command"
@@ -381,6 +405,7 @@ if [[ $mode == apply ]]; then
   for source in \
     "$script_dir/recovery-executor-ssh" \
     "$script_dir/recovery-executor-launcher" \
+    "$script_dir/local-recovery-image.py" \
     "$script_dir/systemd/$firewall_unit" \
     "$script_dir/systemd/$ssh_unit"; do
     [[ -f $source && ! -L $source ]] || die "signed provisioning input is unavailable: $source"
@@ -402,7 +427,7 @@ if [[ $mode == apply ]]; then
   read_client_key
 
   for target in \
-    "$installed_provisioner" "$installed_outer" "$installed_launcher" \
+    "$installed_provisioner" "$installed_outer" "$installed_launcher" "$installed_image_importer" \
     "/etc/systemd/system/$firewall_unit" "/etc/systemd/system/$ssh_unit" \
     "$host_public_key" "$authorized_keys" "$known_hosts" "$sshd_config" \
     "$firewall_config" "$tmpfiles_config"; do
@@ -415,6 +440,8 @@ if [[ $mode == apply ]]; then
     "$script_dir/recovery-executor-ssh" "$installed_outer"
   install --owner=root --group=root --mode=0555 \
     "$script_dir/recovery-executor-launcher" "$installed_launcher"
+  install --owner=root --group=root --mode=0555 \
+    "$script_dir/local-recovery-image.py" "$installed_image_importer"
   install --owner=root --group=root --mode=0644 \
     "$script_dir/systemd/$firewall_unit" "/etc/systemd/system/$firewall_unit"
   install --owner=root --group=root --mode=0644 \
@@ -470,12 +497,18 @@ if [[ $mode == apply ]]; then
   read_client_key
   render_expected_files
   install --owner=root --group=root --mode=0644 "$working/host-public" "$host_public_key"
-  install --owner=root --group=root --mode=0600 "$working/authorized-keys" "$authorized_keys"
+  install --owner=root --group=root --mode=0444 "$working/authorized-keys" "$authorized_keys"
   install --owner=root --group=root --mode=0444 "$working/known-hosts" "$known_hosts"
   install --owner=root --group=root --mode=0600 "$working/sshd-config" "$sshd_config"
   install --owner=root --group=root --mode=0600 "$working/firewall" "$firewall_config"
   install --owner=root --group=root --mode=0644 "$working/tmpfiles" "$tmpfiles_config"
   systemd-tmpfiles --create "$tmpfiles_config"
+
+  if ! check_selinux_port; then
+    # Add only an unassigned port. Never replace another service's port label.
+    semanage port -a -t ssh_port_t -p tcp "$port" \
+      || die 'could not assign the dedicated SSH port in SELinux policy'
+  fi
 
   state_json=$(check_state)
   systemctl daemon-reload
@@ -486,7 +519,11 @@ if [[ $mode == apply ]]; then
     || die 'executor firewall did not become active'
   systemctl is-active --quiet "$ssh_unit" \
     || die 'executor SSH transport did not become active'
-  mapfile -t listener_lines < <(ss -H -ltn "sport = :$port")
+  for attempt in {1..20}; do
+    mapfile -t listener_lines < <(ss -H -ltn "sport = :$port")
+    [[ ${#listener_lines[@]} == 1 && ${listener_lines[0]} == *"$endpoint:$port"* ]] && break
+    sleep 0.25
+  done
   [[ ${#listener_lines[@]} == 1 && ${listener_lines[0]} == *"$endpoint:$port"* ]] \
     || die 'executor SSH transport is not bound to its sole profiled listener'
 

@@ -84,7 +84,7 @@ cleanup() {
     /tmp/climbing-ingest-backup-rehearsal.*)
       if [[ -n ${api_image_id} && -d ${rehearsal_root} ]] \
          && command -v docker >/dev/null 2>&1; then
-        docker run --rm --network none --user 0:0 \
+        docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network none --user 0:0 \
           --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add FOWNER \
           --security-opt no-new-privileges:true --pids-limit 32 \
           --volume "${rehearsal_root}:/cleanup:z" \
@@ -107,9 +107,8 @@ trap cleanup EXIT
   exit 78
 }
 
-[[ ${database_image} == "${canonical_database_image}" ]] || {
-  printf 'CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE must equal the release-pinned PostGIS digest: %s\n' \
-    "${canonical_database_image}" >&2
+[[ ${database_image} == "${canonical_database_image}" || ${database_image} =~ ^127\.0\.0\.1:[0-9]+/topomare/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
+  printf 'CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE must be the compatibility base or a digest-pinned local release database\n' >&2
   exit 78
 }
 
@@ -153,7 +152,7 @@ setfacl -m "u:${operator_uid}:rwx,u:0:rx,u:62005:rwx,m:rwx,d:u:${operator_uid}:r
 # The API image is deliberately fail-closed in production mode. Give every
 # rehearsal API process valid, disposable boundary files with the same private
 # runtime ownership shape as production; never disable the production checks.
-docker run --rm --network none --user 0:0 --read-only --cap-drop ALL \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network none --user 0:0 --read-only --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
   --security-opt no-new-privileges:true --pids-limit 32 \
   --volume "${runtime_secrets_directory}:/secrets:z" \
@@ -194,10 +193,11 @@ start_database() {
   local container_name=$1
   shift
   local container_id
-  container_id=$(docker run --detach --name "${container_name}" \
+  container_id=$(docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --detach --name "${container_name}" \
     --label "${rehearsal_label}" \
     --network "${network_name}" \
-    --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,nodev \
+    --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,nodev,size=256m \
+    --entrypoint /usr/local/bin/docker-entrypoint.sh \
     --env POSTGRES_DB=climbing_guide_ingest \
     --env POSTGRES_USER=climbing \
     --env POSTGRES_PASSWORD="${bootstrap_password}" \
@@ -205,7 +205,7 @@ start_database() {
     --env CLIMBING_INGEST_RUNTIME_PASSWORD="${runtime_password}" \
     --env CLIMBING_INGEST_BACKUP_PASSWORD="${backup_role_password}" \
     --env CLIMBING_INGEST_API_PASSWORD="${api_password}" \
-    --volume "${init_script}:/docker-entrypoint-initdb.d/010-climbing-ingest-roles.sh:ro,z" \
+    --volume "${init_script}:/docker-entrypoint-initdb.d/010-rockingest-roles.sh:ro,z" \
     "$@" \
     "${database_image_id}")
   case "${container_name}" in
@@ -232,7 +232,7 @@ start_database() {
 run_api_tool() {
   local database_url=$1
   shift
-  docker run --rm \
+  docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm \
     --label "${rehearsal_label}" \
     --network "${network_name}" \
     --read-only \
@@ -252,7 +252,7 @@ run_api_tool() {
 wait_for_api() {
   local api_hostname=$1
   for attempt in {1..60}; do
-    if docker run --rm --network "${network_name}" --read-only --cap-drop ALL \
+    if docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network "${network_name}" --read-only --cap-drop ALL \
       --security-opt no-new-privileges:true --pids-limit 32 \
       "${api_image_id}" node -e \
       'const response = await fetch(process.argv[1]); const body = await response.json(); if (response.status !== 200 || body.ok !== true) process.exit(1)' \
@@ -273,7 +273,7 @@ start_database "${source_database}"
 run_api_tool "${source_migrator_url}" sh -euc \
   'node apps/api/dist/migrate.js && node apps/api/dist/reconcileRuntimeAccess.js'
 
-docker run --rm \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
   --read-only \
@@ -291,7 +291,7 @@ docker run --rm \
   "${api_image_id}" node /app/rehearsal/backup-rehearsal-seed.mjs \
   >"${rehearsal_root}/seed-result.json"
 
-source_api_id=$(docker run --detach --name "${source_api}" \
+source_api_id=$(docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --detach --name "${source_api}" \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
   --user 62005:62005 \
@@ -324,7 +324,7 @@ fi
   printf 'quiesced upload staging does not have the private API ownership shape\n' >&2
   exit 1
 }
-staging_entry=$(docker run --rm --network none --user 62005:62005 \
+staging_entry=$(docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network none --user 62005:62005 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
   --volume "${source_storage}:/app/storage:ro,z" \
   "${api_image_id}" find /app/storage/.upload-staging \
@@ -401,7 +401,7 @@ if find "${restore_parent}" -mindepth 1 -print -quit | grep -q .; then
   exit 1
 fi
 
-docker run --rm --network none --user 0:0 \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network none --user 0:0 \
   --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
   --security-opt no-new-privileges:true --pids-limit 32 \
   --volume "${backup_directory}:/backup:ro,z" \
@@ -463,7 +463,7 @@ docker exec -i -e "PGPASSWORD=${migrator_password}" "${restore_database}" \
   psql --username climbing_migrator --dbname climbing_guide_ingest \
     --set ON_ERROR_STOP=1 <"${fixture_directory}/verify-restored-catalog.sql"
 
-docker run --rm \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
   --user 62005:62005 \
@@ -481,21 +481,21 @@ docker run --rm \
   --volume "${fixture_directory}:/app/rehearsal:ro,z" \
   "${api_image_id}" node /app/rehearsal/verify-restored-storage.mjs
 
-docker run --rm --network none --user 0:0 \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network none --user 0:0 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
   --volume "${restore_storage}:/app/storage:ro,z" \
   "${api_image_id}" node -e \
   'const fs = await import("node:fs/promises"); const value = await fs.readFile("/app/storage/originals/rehearsal-source.bin", "utf8"); if (value !== "topomare climbing ingest backup rehearsal source v1\n") process.exit(1)'
 
-docker run --rm --network none --user 62005:62005 \
+docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --rm --network none --user 62005:62005 \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 32 \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
   --volume "${restore_storage}:/app/storage:z" \
   "${api_image_id}" node -e \
   'const fs = await import("node:fs/promises"); await fs.readFile("/app/storage/originals/rehearsal-source.bin"); await fs.writeFile("/app/storage/rehearsal-acl-probe", "ok\n", { flag: "wx" }); await fs.unlink("/app/storage/rehearsal-acl-probe")'
 
-restore_api_id=$(docker run --detach --name "${restore_api}" \
+restore_api_id=$(docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 --detach --name "${restore_api}" \
   --label "${rehearsal_label}" \
   --network "${network_name}" \
   --user 62005:62005 \

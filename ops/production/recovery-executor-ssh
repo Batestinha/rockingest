@@ -29,11 +29,11 @@ readonly launcher=/usr/local/libexec/topomare-rockingest-recovery-executor-launc
 }
 
 original=${SSH_ORIGINAL_COMMAND:-}
-if [[ $original =~ ^(boundary-status|stage-image|restore-rehearsal)[[:space:]](ghcr\.io/batestinha/rockingest-database@sha256:[a-f0-9]{64})$ ]]; then
+if [[ $original =~ ^(boundary-status|stage-local-image|restore-rehearsal)[[:space:]]((ghcr\.io/batestinha|127\.0\.0\.1:[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64})$ ]]; then
   readonly operation=${BASH_REMATCH[1]}
   readonly image=${BASH_REMATCH[2]}
 else
-  printf 'accepted recovery operation: boundary-status|stage-image|restore-rehearsal with one database digest\n' >&2
+  printf 'accepted recovery operation: boundary-status|stage-local-image|restore-rehearsal with one database digest\n' >&2
   exit 64
 fi
 
@@ -41,7 +41,7 @@ if [[ $operation == boundary-status ]]; then
   printf 'outer_sha256=%s\n' "$(sha256sum -- "$installed_path" | awk '{print $1}')"
 fi
 
-exec /usr/bin/env -i \
+exec /usr/bin/setpriv --no-new-privs /usr/bin/env -i \
   HOME=/run/topomare/recovery-executor \
   LC_ALL=C \
   PATH="$PATH" \

@@ -4,12 +4,11 @@ umask 077
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+export DOCKER_HOST=unix:///run/topomare/recovery-docker.sock
 unset BASH_ENV CDPATH ENV GLOBIGNORE
 
 readonly docker=/usr/bin/docker
-readonly cosign=/usr/local/bin/cosign
-readonly signer='https://github.com/Batestinha/rockingest/.github/workflows/release-deploy.yml@refs/heads/main'
-readonly issuer='https://token.actions.githubusercontent.com'
+readonly local_importer=/usr/local/libexec/topomare-rockingest-local-recovery-image
 readonly image=${ROCKINGEST_DATABASE_IMAGE:-}
 readonly operation=${ROCKINGEST_RECOVERY_EXECUTOR_OPERATION:-}
 readonly installed_path=/usr/local/libexec/topomare-rockingest-recovery-executor-launcher
@@ -21,11 +20,12 @@ readonly executor_label=topomare.rockingest.recovery-executor=restore-rehearsal
   printf 'recovery executor launcher requires fixed service-account execution\n' >&2
   exit 77
 }
-[[ $image =~ ^ghcr\.io/batestinha/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
+[[ $image =~ ^(ghcr\.io/batestinha|127\.0\.0\.1:[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
   printf 'recovery image is not the exact database repository and a digest\n' >&2
   exit 64
 }
-[[ -x $docker && -x $cosign ]] || {
+[[ -x $docker && -f $local_importer && ! -L $local_importer \
+   && $(stat -c '%u:%g:%a:%h' -- "$local_importer") == 0:0:555:1 ]] || {
   printf 'reviewed recovery executor dependencies are unavailable\n' >&2
   exit 69
 }
@@ -42,60 +42,29 @@ readonly executor_label=topomare.rockingest.recovery-executor=restore-rehearsal
   exit 65
 }
 
+if [[ $operation == stage-local-image || $operation == restore-rehearsal ]]; then
+  exec {executor_lock_fd}>"$runtime_root/restore.lock"
+  flock --nonblock "$executor_lock_fd" || { printf 'recovery executor is busy\n' >&2; exit 75; }
+fi
 case "$operation" in
   boundary-status)
     printf 'launcher_sha256=%s\n' "$(sha256sum -- "$installed_path" | awk '{print $1}')"
-    if "$docker" image inspect "$image" >/dev/null 2>&1 \
-       && [[ $("$docker" image inspect "$image" --format '{{json .RepoDigests}}') == *\"$image\"* ]]; then
+    printf 'image_helper_sha256=%s\n' "$(sha256sum -- "$local_importer" | awk '{print $1}')"
+    if timeout 30s /usr/bin/python3 "$local_importer" resolve "$image" >/dev/null 2>&1; then
       printf 'staged_image=%s\n' "$image"
     else
       printf 'staged_image=absent\n'
     fi
     ;;
-  stage-image)
-    auth_dir=$(mktemp -d "$runtime_root/registry.XXXXXXXX")
-    auth_file=$auth_dir/config.json
-    cleanup_auth() {
-      [[ ! -e ${auth_file:-} ]] || unlink -- "$auth_file"
-      [[ ! -d ${auth_dir:-} ]] || rmdir -- "$auth_dir" 2>/dev/null || true
-    }
-    trap cleanup_auth EXIT
-    dd of="$auth_file" bs=1 count=16385 iflag=fullblock status=none
-    auth_size=$(stat -c %s -- "$auth_file")
-    [[ $auth_size -gt 0 && $auth_size -le 16384 ]] || {
-      printf 'recovery registry credential exceeds the fixed limit\n' >&2
-      exit 65
-    }
-    chmod 0400 -- "$auth_file"
-    jq -e 'keys == ["auths"] and (.auths | keys == ["ghcr.io"])
-      and (.auths["ghcr.io"] | keys == ["auth"])
-      and (.auths["ghcr.io"].auth | type == "string" and test("^[A-Za-z0-9+/]+={0,2}$"))' \
-      "$auth_file" >/dev/null || {
-      printf 'recovery registry credential lacks the exact registry entry\n' >&2
-      exit 65
-    }
-    DOCKER_CONFIG="$auth_dir" "$cosign" verify \
-      --certificate-identity "$signer" --certificate-oidc-issuer "$issuer" "$image" >/dev/null
-    "$docker" --config "$auth_dir" pull "$image" >/dev/null
-    [[ $("$docker" image inspect "$image" --format '{{json .RepoDigests}}') == *\"$image\"* ]] || {
-      printf 'staged recovery image digest is unavailable\n' >&2
-      exit 65
-    }
-    cleanup_auth
-    trap - EXIT
-    [[ ! -e $auth_file && ! -e $auth_dir ]] || exit 70
+  stage-local-image)
+    timeout --signal=TERM --kill-after=10s 15m /usr/bin/python3 "$local_importer" stage "$image" >/dev/null
     printf 'staged_image=%s\n' "$image"
     ;;
   restore-rehearsal)
-    [[ $("$docker" image inspect "$image" --format '{{json .RepoDigests}}') == *\"$image\"* ]] || {
-      printf 'signed recovery image has not been staged\n' >&2
-      exit 69
-    }
-    exec {executor_lock_fd}>"$runtime_root/restore.lock"
-    flock --nonblock "$executor_lock_fd" || {
-      printf 'another recovery executor job holds the fixed lease\n' >&2
-      exit 75
-    }
+    available_kib=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+    (( available_kib > 4718592 )) || { printf 'recovery rehearsal deferred by memory pressure\n' >&2; exit 75; }
+    image_id=$(timeout 30s /usr/bin/python3 "$local_importer" resolve "$image")
+    [[ $image_id =~ ^sha256:[a-f0-9]{64}$ ]] || exit 69
     mapfile -t stale_containers < <("$docker" ps --all --quiet --filter "label=$executor_label")
     if (( ${#stale_containers[@]} > 0 )); then
       "$docker" rm --force "${stale_containers[@]}" >/dev/null
@@ -117,12 +86,12 @@ case "$operation" in
       --tmpfs /work:rw,noexec,nosuid,nodev,size=3072m,uid=0,gid=0,mode=0700 \
       --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=0,gid=0,mode=0700 \
       --env ROCKINGEST_RECOVERY_EXECUTOR_WORK_ROOT=/work \
-      --entrypoint /usr/local/bin/rockingest-recovery-executor "$image"
+      --entrypoint /usr/local/bin/rockingest-recovery-executor "$image_id"
     cleanup_container
     trap - EXIT
     ;;
   *)
-    printf 'accepted recovery operation: boundary-status|stage-image|restore-rehearsal\n' >&2
+    printf 'accepted recovery operation: boundary-status|stage-local-image|restore-rehearsal\n' >&2
     exit 64
     ;;
 esac

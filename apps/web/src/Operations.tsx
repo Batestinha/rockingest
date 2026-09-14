@@ -259,24 +259,62 @@ function Campaigns({ campaigns, documents, reload }: { campaigns: Campaign[]; do
 
 function PatchRuns({ runs, reload }: { runs: PatchRun[]; reload: () => Promise<void> }) {
   const { message, modal } = AntApp.useApp();
-  const action = (run: PatchRun, name: "rollback" | "cancel" | "approve-auto-merge") => modal.confirm({
-    title: `${name.replaceAll("-", " ")} ${run.branchName}?`,
-    content: name === "approve-auto-merge" ? "Confirm that the verification and safety reports justify automatic merge." : "This changes run state but preserves all reports and evidence.",
-    okButtonProps: { danger: name !== "approve-auto-merge" },
+  const [detail, setDetail] = useState<PatchRun>();
+  const view = async (run: PatchRun) => {
+    try { setDetail((await ingestApi.patchRun(run.id)).run); }
+    catch (reason) { void message.error(reason instanceof Error ? reason.message : "Could not load release evidence."); }
+  };
+  const action = (run: PatchRun, name: "rollback" | "cancel") => modal.confirm({
+    title: `${name === "rollback" ? "Roll back" : "Cancel"} ${run.branchName}?`,
+    content: name === "rollback" ? "The local release controller will verify and deploy a revert. Existing release receipts are retained."
+      : "Stop this run and retain its reports and evidence.",
+    okButtonProps: { danger: true },
     onOk: async () => {
-      try { await ingestApi.patchRunAction(run.id, name); await reload(); void message.success("Patch run updated."); }
+      try { await ingestApi.patchRunAction(run.id, name); await reload(); void message.success(name === "rollback" ? "Rollback queued." : "Patch run cancelled."); }
       catch (reason) { void message.error(reason instanceof Error ? reason.message : "Patch run action failed."); throw reason; }
     }
   });
-  return runs.length ? <List dataSource={runs} renderItem={(run) => (
-    <List.Item actions={[
-      <Button key="merge" type="primary" size="small" disabled={!['verified', 'pr_opened'].includes(run.status)} onClick={() => action(run, "approve-auto-merge")}>Approve auto-merge</Button>,
-      <Button key="rollback" size="small" icon={<RotateCcw size={14} />} disabled={!['verified', 'pr_opened', 'merged'].includes(run.status)} onClick={() => action(run, "rollback")}>Rollback</Button>,
-      <Button key="cancel" danger size="small" icon={<X size={14} />} disabled={['merged', 'failed', 'cancelled', 'rolled_back'].includes(run.status)} onClick={() => action(run, "cancel")}>Cancel</Button>
-    ]}>
-      <List.Item.Meta title={<Space wrap><Text strong>{run.branchName}</Text><Tag>{run.status}</Tag><Tag color={run.riskLevel === "high" ? "red" : run.riskLevel === "medium" ? "gold" : "green"}>{run.riskLevel} risk</Tag></Space>} description={<Space direction="vertical" size={1}><Text>{run.triggerReason ?? "No trigger note"}</Text><Text type="secondary">{run.prUrl ?? run.errorMessage ?? displayDate(run.updatedAt)}</Text></Space>} />
-    </List.Item>
-  )} /> : <Empty description="No parser patch runs" />;
+  const checks = Array.isArray(detail?.localReleaseReport?.checks)
+    ? detail.localReleaseReport.checks.filter((check): check is { name: string; ok: boolean } =>
+      typeof check === "object" && check !== null && typeof check.name === "string" && typeof check.ok === "boolean") : [];
+  const diff = typeof detail?.localReleaseReport?.diff === "string" ? detail.localReleaseReport.diff : undefined;
+  return <>
+    {runs.length ? <List dataSource={runs} renderItem={(run) => (
+      <List.Item actions={[
+        <Button key="evidence" size="small" onClick={() => void view(run)}>Details</Button>,
+        <Button key="rollback" size="small" icon={<RotateCcw size={14} />}
+          disabled={run.status !== "merged" || run.localRollbacks.some(rollback => ["queued", "running", "succeeded"].includes(rollback.status))}
+          onClick={() => action(run, "rollback")}>Rollback</Button>,
+        <Button key="cancel" danger size="small" icon={<X size={14} />} disabled={['merged', 'failed', 'cancelled', 'rolled_back', 'promotion_committing'].includes(run.status)} onClick={() => action(run, "cancel")}>Cancel</Button>
+      ]}>
+        <List.Item.Meta title={<Space wrap><Text strong>{run.branchName}</Text><Tag>{run.status}</Tag><Tag color={run.riskLevel === "high" ? "red" : run.riskLevel === "medium" ? "gold" : "green"}>{run.riskLevel} risk</Tag></Space>}
+          description={<Space direction="vertical" size={1}><Text>{run.triggerReason ?? "No trigger note"}</Text>
+            <Text type="secondary">{run.errorMessage ?? (typeof run.localEligibility?.reason === "string" ? run.localEligibility.reason : null) ?? displayDate(run.updatedAt)}</Text>
+          </Space>} />
+      </List.Item>
+    )} /> : <Empty description="No parser patch runs" />}
+    <Modal title="Parser change and local release" open={Boolean(detail)} onCancel={() => setDetail(undefined)} footer={null} width={960}>
+      {detail ? <Space direction="vertical" size="large" className="full-width">
+        <Descriptions column={1} size="small" items={[
+          { key: "status", label: "Status", children: detail.status },
+          { key: "release", label: "Local release", children: detail.localReleaseId ?? "Pending verification" },
+          { key: "commit", label: "Commit", children: typeof detail.commitSha === "string" ? <Text code>{detail.commitSha}</Text> : "Pending" },
+          { key: "eligibility", label: "Eligibility", children: typeof detail.localEligibility?.reason === "string" ? detail.localEligibility.reason : "Local checks have not completed." }
+        ]} />
+        <div><Title level={5}>Verification</Title>{checks.length ? <Space wrap>{checks.map(check =>
+          <Tag key={check.name} color={check.ok ? "green" : "red"}>{check.name}: {check.ok ? "passed" : "failed"}</Tag>
+        )}</Space> : <Text type="secondary">Verification results will appear here.</Text>}</div>
+        <div className="full-width"><Title level={5}>Changes</Title>{diff ?
+          <pre style={{ maxHeight: 480, overflow: "auto", whiteSpace: "pre-wrap", fontSize: 12 }}>{diff}</pre>
+          : <Text type="secondary">No retained diff is available yet.</Text>}</div>
+        <div className="full-width"><Title level={5}>Rollback history</Title>{detail.localRollbacks.length ?
+          <List size="small" dataSource={detail.localRollbacks} renderItem={rollback => <List.Item>
+            <List.Item.Meta title={<Space><Tag>{rollback.status}</Tag><Text>{displayDate(rollback.requestedAt)}</Text></Space>}
+              description={typeof rollback.report.reason === "string" ? rollback.report.reason : "Waiting for the local release controller."} />
+          </List.Item>} /> : <Text type="secondary">No rollback requests.</Text>}</div>
+      </Space> : null}
+    </Modal>
+  </>;
 }
 
 function SettingEditor({ setting, onSave }: { setting: { key: string; value: unknown; description: string }; onSave: (value: unknown) => Promise<void> }) {

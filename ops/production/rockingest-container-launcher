@@ -12,39 +12,15 @@ case "$operation" in
 esac
 [[ $# == 1 ]] || { printf 'arbitrary launcher arguments are forbidden\n' >&2; exit 64; }
 
-if [[ -L /opt/topomare/rockingest/current && -L /etc/topomare/rockingest/production.env ]]; then
-  readonly release_link=/opt/topomare/rockingest/current
-  readonly environment_link=/etc/topomare/rockingest/production.env
-else
-  printf 'no active release exists\n' >&2
-  exit 69
-fi
-
-release_root=$(/usr/bin/readlink -e -- "$release_link") || {
-  printf 'reviewed release alias does not resolve\n' >&2
-  exit 69
-}
-environment_file=$(/usr/bin/readlink -e -- "$environment_link") || {
-  printf 'reviewed environment alias does not resolve\n' >&2
-  exit 69
-}
-readonly release_root environment_file
-readonly release_commit=${release_root##*/}
-readonly compose_file=$release_root/ops/production/compose.yaml
-
-[[ $release_commit =~ ^[a-f0-9]{40}$ \
-  && $release_root == /opt/topomare/rockingest/releases/$release_commit \
-  && $environment_file == /etc/topomare/rockingest/environments/$release_commit.env \
-  && -d $release_root && ! -L $release_root \
-  && -f $compose_file && ! -L $compose_file \
-  && -f $environment_file && ! -L $environment_file ]] || {
-  printf 'reviewed release or static environment is unavailable\n' >&2
-  exit 69
-}
-
-cd "$release_root"
-exec /usr/bin/docker compose \
-  --env-file "$environment_file" \
-  --file "$compose_file" \
-  --profile backup \
-  run --rm --no-deps -e "BACKUP_MODE=$mode" backup
+# Resolve and verify the same coordinated release and configuration used by the
+# core service. The retired per-app production.env alias is not an authority.
+/usr/local/libexec/topomare-host-portability/cli.mjs verify-service \
+  --profile /etc/topomare/host-profile.json --service rockingest >/dev/null
+/usr/bin/node /usr/local/libexec/topomare-rockingest-release/ops/local-release/authority.mjs stage-recovery >/dev/null
+cd /opt/topomare/rockingest/current
+exec /usr/bin/docker compose --project-name rockingest \
+  --env-file /etc/topomare/rockingest/runtime.env \
+  --env-file /etc/topomare/rockingest/release.env \
+  --file ops/production/compose.yaml \
+  --file /etc/topomare/rockingest/compose.security.yaml \
+  --profile backup run --rm --no-deps -e "BACKUP_MODE=$mode" backup
