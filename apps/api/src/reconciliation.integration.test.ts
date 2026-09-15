@@ -10,12 +10,12 @@ const databaseUrl = process.env.RECONCILIATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
 const actor = { topomareUserId: randomUUID(), displayName: "Isolated fixture reviewer" };
 
-async function source(pool: pg.Pool, name: string, grade: string, entityType = "boulder_problem") {
+async function source(pool: pg.Pool, name: string, grade: string, entityType = "boulder_problem", gradeSystem?: string) {
   const documentId = randomUUID(); const runId = randomUUID(); const candidateId = randomUUID();
   const digest = createHash("sha256").update(documentId).digest("hex");
   await pool.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'fixture.pdf','application/pdf',$2,'/isolated/fixture.pdf')`, [documentId, digest]);
   await pool.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')", [runId, documentId]);
-  const raw = { entityType, name: { value: name }, ...(grade ? { grade: { value: grade } } : {}),
+  const raw = { entityType, name: { value: name }, ...(grade ? { grade: { value: grade } } : {}), ...(gradeSystem ? { gradeSystem } : {}),
     sourceIdentity: { hierarchy: [{ kind: "crag", name: "Pedra do Urso" }], hierarchyCertain: true, citationIds: [] } };
   await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,entity_type,display_name,raw_payload,source_citations)
     VALUES($1,$2,$3,$4,$5,$6::jsonb,'[]'::jsonb)`, [candidateId, runId, documentId, entityType, name, JSON.stringify(raw)]);
@@ -25,7 +25,7 @@ async function source(pool: pg.Pool, name: string, grade: string, entityType = "
 databaseTest("Mecosdino retains both grades, rejects premature Final Stamp, and invalidates approval on new bibliography", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const reconciliation = new ReconciliationService(pool); const subjects = new ReviewSubjectService(pool);
   try {
-    const a = await source(pool, "Mecosdino", "V7"); const b = await source(pool, "Mecosdino", "V8");
+    const a = await source(pool, "Mecosdino", "V7", "boulder_problem", "hueco_boulder"); const b = await source(pool, "Mecosdino", "V8", "boulder_problem", "hueco_boulder");
     const cluster = await reconciliation.create(actor, { requestId: randomUUID(), candidateIds: [a.candidateId, b.candidateId], reason: "Fixture identities reviewed" });
     assert.ok(cluster.publicationIssues.includes("unresolved_field_conflict"));
     await assert.rejects(subjects.stamp(actor, cluster.subjectId, { requestId: randomUUID(), expectedRevision: cluster.revision,
@@ -39,6 +39,10 @@ databaseTest("Mecosdino retains both grades, rejects premature Final Stamp, and 
     const stale = await subjects.get(cluster.subjectId); assert.equal(stale.stale, true);
     const refreshed = await reconciliation.refresh(actor, cluster.subjectId, { requestId: randomUUID(), expectedRevision: cluster.revision, reason: "Resolve against confirmed dates" });
     assert.equal((refreshed.payload.selectedValues as Record<string, unknown>).grade, "V8");
+    assert.equal((refreshed.payload.selectedValues as Record<string, unknown>).gradeSystem, "hueco_boulder");
+    const systemObservations = (await pool.query("SELECT observation_json FROM reconciliation_field_observations WHERE candidate_id=ANY($1::uuid[]) AND field_name='gradeSystem'", [[a.candidateId, b.candidateId]])).rows;
+    assert.ok(systemObservations.length >= 2);
+    assert.ok(systemObservations.every((row) => row.observation_json.value === "hueco_boulder"));
     const approved = await subjects.stamp(actor, cluster.subjectId, { requestId: randomUUID(), expectedRevision: refreshed.revision,
       expectedDependencySha256: refreshed.dependencySha256, decision: "approve" });
     assert.equal(approved.stamp?.reviewerId, actor.topomareUserId);
