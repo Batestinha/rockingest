@@ -219,6 +219,91 @@ databaseTest("manual immutable crops and native attestations support exact stamp
   } finally { await server.close(); await pool.end(); await rm(directory, { recursive: true, force: true }); }
 });
 
+databaseTest("raster-backed place publication requires the exact Asset Stamp and seals its immutable pixels", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }), directory = await mkdtemp(path.join(os.tmpdir(), "publication-place-raster-"));
+  const subjects = new ReviewSubjectService(pool), assets = new SourceAssetAttestationService(pool, directory), reconciliation = new ReconciliationService(pool);
+  const { catalog, received } = transport(), publication = new SubjectPublicationService(pool, catalog);
+  try {
+    const knownImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQ1Y38D8IMMAYAM+YGaW/gw7sAAAAASUVORK5CYII=", "base64");
+    const pageBytes = await sharp(knownImage).withMetadata({ exif: { IFD0: { ImageDescription: randomUUID() } } }).png().toBuffer();
+    const documentId = randomUUID(), pageId = randomUUID(), runId = randomUUID(), filename = path.join(directory, "place.png");
+    await writeFile(filename, pageBytes);
+    await pool.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+      VALUES($1,'place.png','image/png',$2,$3)`, [documentId, createHash("sha256").update(pageBytes).digest("hex"), filename]);
+    await pool.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')", [runId, documentId]);
+    await pool.query(`INSERT INTO source_pages(id,source_document_id,page_number,width,height,image_storage_path,ingestion_run_id)
+      VALUES($1,$2,1,2,2,$3,$4)`, [pageId, documentId, filename, runId]);
+    const citationId = await registerEvidenceCitation(pool, { sourceDocumentId: documentId, sourcePageId: pageId, citation: { sourceLocator: { pageNumber: 1 } } });
+    const work = await reconciliation.sourceWork(actor, { requestId: randomUUID(), title: "Isolated visual place edition" });
+    const edition = await reconciliation.edition(actor, documentId, { requestId: randomUUID(), expectedRevision: 0, sourceWorkId: work.id,
+      editionLabel: "2022", date: { precision: "year", value: "2022" }, reason: "Reviewed the isolated source bibliography", citationIds: [citationId] });
+    const createAsset = async (height: number) => {
+      const crop = await assets.crop(pageId, { requestId: randomUUID(), rectangle: { x: 0, y: 0, width: 2, height }, orientationDegrees: 0 }) as Record<string, unknown>;
+      const attested = await assets.attest(String(crop.assetId));
+      const { attestationId: _attestationId, sourceDocumentId: _sourceDocumentId, ...binding } = attested;
+      return approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", dependencies: [],
+        payload: { schemaVersion: "rockingest-source-asset.v1", ...binding,
+          usageDeclaration: { visibility: "MEMBERS", allowed: true, description: "Isolated raster usage reviewed" } },
+        sourceDocumentIds: [documentId], citationIds: [citationId], reason: "Reviewed the exact immutable source crop" }));
+    };
+    const asset = await createAsset(1), wrongAsset = await createAsset(2);
+    assert.notEqual(asset.payload.assetId, wrongAsset.payload.assetId);
+    assert.notEqual(asset.payload.sha256, wrongAsset.payload.sha256);
+    const assetBinding = (value: ReviewSubject) => ({ subjectId: value.subjectId, revision: value.revision, stampId: value.stamp!.id });
+    const payload = { schemaVersion: "rockingest-place-observations.v1", observations: [{ id: "rock", kind: "attribute", attribute: "rock",
+      subjectName: "Isolated source crag", sourceWording: "Granite", value: "granite", disposition: "accepted",
+      provenance: { sourceDocumentId: documentId, sourcePageId: pageId, sourceWorkId: work.id, editionAssertionId: edition.id,
+        assetId: asset.payload.assetId, cropSha256: asset.payload.sha256, extractionVersion: "human-visual-fixture",
+        origin: "human_corrected", citationIds: [citationId] } }] };
+    const createObservation = (dependencies: ReviewSubject["dependencies"]) => subjects.create(actor, { requestId: randomUUID(),
+      subjectKind: "place_observation", payload, dependencies, sourceDocumentIds: [documentId], citationIds: [citationId], reason: "Reviewed the source-attributed rock observation" });
+    const requestFor = (subject: ReviewSubject) => {
+      const request = publicationRequest(subject, 2); request.selection.place = request.selection.boulder; delete request.selection.boulder;
+      return request;
+    };
+    const invalidDependencies: ReviewSubject["dependencies"][] = [[], [assetBinding(wrongAsset)], [{ subjectId: asset.subjectId, revision: asset.revision }]];
+    for (const dependencies of invalidDependencies) {
+      const draft = await createObservation(dependencies);
+      await assert.rejects(approve(subjects, draft), /visual_asset_stamp_required/);
+      // Model a retained pre-gate approval in this disposable fixture only. Publication must revalidate it.
+      await pool.query(`INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision,reason,citation_ids)
+        VALUES($1,$2,$3,$4,'approve','Isolated historical stamp fixture',$5::text[])`,
+      [draft.subjectId, draft.revision, draft.dependencySha256, actor.topomareUserId, draft.citationIds]);
+      const historical = await subjects.get(draft.subjectId), request = requestFor(historical);
+      await assert.rejects(publication.preview(draft.subjectId, request, context, actor.topomareUserId), /visual_asset_stamp_required/);
+      await assert.rejects(publication.submit(draft.subjectId, request, context, actor.topomareUserId), /visual_asset_stamp_required/);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_subject_publication_snapshots WHERE subject_id=$1", [draft.subjectId])).rows[0].n, 0);
+    }
+    assert.equal(received.length, 0);
+    const observation = await approve(subjects, await createObservation([assetBinding(asset)])), request = requestFor(observation);
+    const preview = await publication.preview(observation.subjectId, request, context, actor.topomareUserId);
+    const change = preview.envelope.changes[0]!;
+    assert.equal(change.entityKind, "PLACE_CONTEXT");
+    if (change.entityKind !== "PLACE_CONTEXT") throw new Error("Expected the strict place-context projection");
+    assert.equal(change.observation.kind, "ATTRIBUTE");
+    assert.equal(change.observation.sourceWording, "Granite");
+    const result = await publication.submit(observation.subjectId, request, context, actor.topomareUserId);
+    const snapshot = await publication.snapshot(observation.subjectId, result.snapshotId);
+    assert.equal(result.envelopeSha256, preview.envelopeSha256); assert.equal(result.evidenceSha256, preview.evidenceSha256);
+    const dependencies = snapshot.evidence.dependencies as ReviewSubject[];
+    assert.equal(dependencies.length, 1); assert.deepEqual(dependencies[0]!.payload, asset.payload);
+    assert.equal(dependencies[0]!.stamp!.id, asset.stamp!.id);
+    const exactEvidence = snapshot.evidence.assetEvidence as Record<string, unknown>[];
+    assert.equal(exactEvidence.length, 1); assert.equal(exactEvidence[0]!.source_asset_id, asset.payload.assetId);
+    assert.equal(exactEvidence[0]!.sha256, asset.payload.sha256); assert.equal(exactEvidence[0]!.source_page_id, pageId);
+    const pixels = snapshot.evidence.pixelAttestations as Record<string, unknown>[];
+    assert.equal(pixels.length, 1); assert.equal(pixels[0]!.canonical_pixel_sha256, asset.payload.canonicalPixelSha256);
+    assert.equal(pixels[0]!.pixel_decoder_sha256, asset.payload.pixelDecoderSha256);
+    await subjects.stamp(actor, asset.subjectId, { requestId: randomUUID(), expectedRevision: asset.revision,
+      expectedDependencySha256: asset.dependencySha256, decision: "return", reason: "Recheck the isolated crop approval" });
+    await assert.rejects(publication.preview(observation.subjectId, { ...request, requestId: randomUUID() }, context, actor.topomareUserId), /no longer current/);
+    const replay = await publication.submit(observation.subjectId, request, context, actor.topomareUserId);
+    assert.equal(replay.replayed, true); assert.equal(replay.envelopeSha256, result.envelopeSha256);
+    assert.deepEqual((await publication.snapshot(observation.subjectId, result.snapshotId)).evidence, snapshot.evidence);
+    assert.deepEqual(await readFile(filename), pageBytes);
+  } finally { await pool.end(); await rm(directory, { recursive: true, force: true }); }
+});
+
 databaseTest("QR evidence capture retains the original bytes, derived artifact and complete bounded attempt", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }), client = await pool.connect();
   try {
