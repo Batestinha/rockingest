@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { evidenceApi, EVIDENCE_API, evidenceLabel, type ReviewSubjectDto, type SubjectSummary } from "./evidenceApi.js";
 import { ReviewedTargetSelect, type ReviewedTarget } from "./ReviewedTargetSelect.js";
 import { MapReferencePicker } from "./MapReferencePicker.js";
+import { PlaceObservationComparison } from "./PlaceObservationComparison.js";
 
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {};
@@ -126,6 +127,7 @@ export function GuidebookEvidenceEditor({ subject, value, onChange }: {
           {field("Interpretation uncertainty", "uncertainty", item, change)}
           <Space wrap>{Array.isArray(item.alternatives) ? item.alternatives.map((alternative, alternativeIndex) => <Tag key={alternativeIndex}>{alternative === null ? "Unknown" : text(alternative)}</Tag>) : null}</Space>
           <Collapse items={[{ key: "provenance", label: "Source and extraction provenance", children: <pre className="json-evidence">{JSON.stringify(item.provenance, null, 2)}</pre> }]} />
+          <PlaceObservationComparison subjectId={subject.subjectId} revision={subject.revision} observationId={String(item.id)} disabled={JSON.stringify(value) !== JSON.stringify(subject.payload)} />
         </>}
         <Form.Item label="Item disposition"><Select aria-label={`Disposition for item ${index + 1}`} value={text(item.disposition)} options={options(["unresolved", "accepted", "rejected"])} onChange={(disposition) => change({ disposition })} /></Form.Item>
       </Form> };

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { mutationJson, requestJson } from "./api.js";
 import { evidenceApi, EVIDENCE_API, evidenceLabel, type ReviewSubjectDto } from "./evidenceApi.js";
 import { SubjectCatalogSelect, type AcceptedCatalogReference } from "./SubjectCatalogSelect.js";
+import type { CatalogMatchContext } from "./catalogMatchRanking.js";
 
 const RecordValue = z.record(z.unknown());
 const PreviewSchema = z.object({ envelope: RecordValue, envelopeSha256: z.string(), evidenceSha256: z.string(), subjectId: z.string().uuid(), subjectRevision: z.number().int(), finalStampId: z.string().uuid() }).strict();
@@ -17,6 +18,14 @@ const familyFor = (subject: ReviewSubjectDto): string => {
   if (subject.subjectKind === "reconciliation") return ["area", "crag", "sector", "wall", "boulder"].includes(kind) ? "PLACE" : kind === "boulder_problem" ? "PROBLEM" : kind === "pitch" ? "PITCH" : "ROUTE";
   const families: Partial<Record<ReviewSubjectDto["subjectKind"], string>> = { topo_mapping: "ROCKINGEST_TOPO", access_map: "ACCESS_MAP", geographic_feature: "ACCESS_FEATURE", place_observation: "PLACE_CONTEXT" };
   return families[subject.subjectKind] ?? "EVIDENCE";
+};
+const matchingContext = (subject: ReviewSubjectDto): CatalogMatchContext => {
+  const values = subject.payload.selectedValues as Record<string, unknown> | undefined;
+  return { name: evidenceLabel(subject),
+    placeKind: ["area", "crag", "sector", "wall", "boulder"].includes(String(subject.payload.entityType)) ? String(subject.payload.entityType).toUpperCase() : undefined,
+    ancestors: Array.isArray(subject.payload.hierarchy) ? subject.payload.hierarchy.map(item => String((item as { name: string }).name)) : [],
+    gradeSystem: typeof values?.gradeSystem === "string" ? values.gradeSystem : undefined,
+    gradeValue: typeof values?.grade === "string" ? values.grade : undefined };
 };
 export function SubjectPublicationPanel({ subject }: { subject: ReviewSubjectDto }) {
   const { message, modal } = App.useApp();
@@ -72,13 +81,13 @@ export function SubjectPublicationPanel({ subject }: { subject: ReviewSubjectDto
     {schemaVersion === 2 ? <Alert showIcon type={families.includes(family) ? "success" : "warning"} message={families.includes(family) ? `Catalog supports ${family.replaceAll("_", " ")}` : capabilityError ?? `Catalog has not enabled ${family.replaceAll("_", " ")}`} action={<Button icon={<RefreshCw size={14} />} onClick={() => void loadCapabilities()}>Refresh</Button>} /> : null}
     {subject.subjectKind === "reconciliation" ? <Select aria-label="Catalog visibility" value={selection.visibility} onChange={(visibility) => edit({ ...selection, visibility })} options={["PRIVATE", "MEMBERS", "PUBLIC"].map((value) => ({ value, label: value.toLowerCase() }))} /> : <Tag>Members only</Tag>}
     {["topo_mapping", "access_map", "place_observation"].includes(subject.subjectKind) ? <Input aria-label="Catalog evidence name" value={selection.name ?? ""} onChange={(event) => edit({ ...selection, name: event.target.value })} placeholder="Name for this source topo, map, or place observation" maxLength={240} /> : null}
-    <SubjectCatalogSelect label="Update an existing Catalog entity (optional)" entityKind={family === "ROCKINGEST_TOPO" ? "TOPO" : family as "PLACE" | "PROBLEM" | "ROUTE" | "PITCH" | "ACCESS_MAP" | "ACCESS_FEATURE" | "PLACE_CONTEXT"} value={selection.target} onChange={(value) => reference("target", value)} />
+    <SubjectCatalogSelect sourceSubjectId={subject.subjectKind === "reconciliation" ? subject.subjectId : undefined} matching={matchingContext(subject)} label="Update an existing Catalog entity (optional)" entityKind={family === "ROCKINGEST_TOPO" ? "TOPO" : family as "PLACE" | "PROBLEM" | "ROUTE" | "PITCH" | "ACCESS_MAP" | "ACCESS_FEATURE" | "PLACE_CONTEXT"} value={selection.target} onChange={(value) => reference("target", value)} />
     {subject.subjectKind === "reconciliation" && ["area", "crag", "sector", "wall", "boulder"].includes(type) ? <SubjectCatalogSelect label={type === "area" ? "Parent place (optional)" : "Accepted parent place"} entityKind="PLACE" value={selection.parent} onChange={(value) => reference("parent", value)} /> : null}
     {type === "boulder_problem" ? <SubjectCatalogSelect label="Accepted boulder" entityKind="PLACE" value={selection.boulder} onChange={(value) => reference("boulder", value)} /> : null}
     {type === "pitch" ? <SubjectCatalogSelect label="Accepted multipitch route" entityKind="ROUTE" value={selection.route} onChange={(value) => reference("route", value)} /> : null}
     {subject.subjectKind !== "reconciliation" || ["sport_route", "multipitch_route"].includes(type) ? <SubjectCatalogSelect label="Accepted place for this evidence" entityKind="PLACE" value={selection.place} onChange={(value) => reference("place", value)} /> : null}
     {subject.subjectKind === "place_observation" ? <Collapse items={[{ key: "walking", label: "Walking duration references", children: <Space direction="vertical" className="full-width"><SubjectCatalogSelect label="Accepted starting point" entityKind="ACCESS_FEATURE" value={selection.startingPoint} onChange={(value) => reference("startingPoint", value)} /><SubjectCatalogSelect label="Accepted approach" entityKind="ACCESS_FEATURE" value={selection.approach} onChange={(value) => reference("approach", value)} /></Space> }]} /> : null}
-    {dependencies.length ? <Collapse items={[{ key: "mappings", label: `Map ${dependencies.length} reviewed source identities to Catalog entries`, children: <List dataSource={dependencies} renderItem={(dependency) => <List.Item><Space direction="vertical" className="full-width"><Typography.Text strong>{evidenceLabel(dependency)} · reviewed revision {dependency.revision}</Typography.Text><SubjectCatalogSelect label={`Catalog identity for ${evidenceLabel(dependency)}`} value={selection.references.find((item) => item.subjectId === dependency.subjectId)?.catalog} onChange={(catalog) => {
+    {dependencies.length ? <Collapse items={[{ key: "mappings", label: `Map ${dependencies.length} reviewed source identities to Catalog entries`, children: <List dataSource={dependencies} renderItem={(dependency) => <List.Item><Space direction="vertical" className="full-width"><Typography.Text strong>{evidenceLabel(dependency)} · reviewed revision {dependency.revision}</Typography.Text><SubjectCatalogSelect sourceSubjectId={dependency.subjectId} matching={matchingContext(dependency)} entityKind={familyFor(dependency) as "PLACE" | "PROBLEM" | "ROUTE" | "PITCH"} label={`Catalog identity for ${evidenceLabel(dependency)}`} value={selection.references.find((item) => item.subjectId === dependency.subjectId)?.catalog} onChange={(catalog) => {
       const bound = subject.dependencies.find((item) => item.subjectId === dependency.subjectId)!;
       edit({ ...selection, references: [...selection.references.filter((item) => item.subjectId !== dependency.subjectId), ...(catalog && bound.stampId ? [{ subjectId: dependency.subjectId, subjectRevision: bound.revision, stampId: bound.stampId, catalog }] : [])] });
     }} /></Space></List.Item>} /> }]} /> : null}

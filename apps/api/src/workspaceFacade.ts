@@ -80,6 +80,9 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
     ...reviewRead, mutation: true, auditAction: "evidence.asset.attest", resourceType: "source_asset", resourceId: (match) => match[1] ?? "unknown"
   }),
   route("GET", "/evidence/catalog-capabilities", "/api/internal/evidence/catalog-capabilities", { ...reviewRead, resourceType: "catalog_capabilities" }),
+  route("GET", `/evidence/subjects/${UUID_PART}/catalog-accepted-targets`, (match) => `/api/internal/evidence/subjects/${match[1]}/catalog-accepted-targets`, {
+    ...reviewRead, resourceType: "review_subject", resourceId: (match) => match[1] ?? "unknown"
+  }),
   route("GET", `/evidence/subjects/${UUID_PART}/publications`, (match) => `/api/internal/evidence/subjects/${match[1]}/publications`, {
     ...reviewRead, resourceType: "review_subject", resourceId: (match) => match[1] ?? "unknown"
   }),
