@@ -4,6 +4,7 @@ import { ReviewSubjectKindSchema } from "@topomare/rockingest-core";
 import { pool } from "../db.js";
 import { evidenceRow } from "../evidenceReviewStore.js";
 import { PlaceEvidenceService } from "../placeEvidenceService.js";
+import { listPlaceEvidenceItems } from "../placeEvidenceReads.js";
 import { ReviewSubjectService } from "../reviewSubjectService.js";
 import { EvidencePaginationSchema, evidenceActor, evidenceHandler, evidenceId } from "./reconciliation.js";
 
@@ -49,8 +50,7 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
     FROM extraction_artifacts WHERE id=$1 AND artifact_type IN('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1','affine_georeference_v1')`, [evidenceId(request)])).rows)));
   app.get(`${prefix}/items`, evidenceHandler(async (request) => {
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid() }).parse(request.query);
-    return { items: (await pool.query(`SELECT id,item_kind AS kind,payload_json AS payload,source_page_id AS "sourcePageId",extraction_artifact_id AS "extractionArtifactId",citation_ids AS "citationIds"
-      FROM place_evidence_items WHERE source_document_id=$1 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, [sourceDocumentId, limit, offset])).rows, limit, offset };
+    return listPlaceEvidenceItems(pool, sourceDocumentId, limit, offset);
   }));
   app.post(`${prefix}/items/:id/coordinate-interpretation`, evidenceHandler(async (request) => evidence.createCoordinateInterpretation(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/items/:id/dismiss`, evidenceHandler(async (request) => evidence.dismissItem(evidenceActor(request), evidenceId(request), request.body)));

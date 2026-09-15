@@ -6,6 +6,7 @@ import type { ReviewSubject } from "@topomare/rockingest-core";
 import { ReconciliationService } from "./reconciliationService.js";
 import { ReviewSubjectService, assertCurrentSubjectStamp } from "./reviewSubjectService.js";
 import { PlaceEvidenceService } from "./placeEvidenceService.js";
+import { listPlaceEvidenceItems } from "./placeEvidenceReads.js";
 import { evidenceHash, registerEvidenceCitation } from "./evidenceReviewStore.js";
 import { sourceReviewReadiness } from "./reconciliationCoordinator.js";
 
@@ -246,5 +247,33 @@ databaseTest("readiness caps dependency inspection at500 subjects and reports co
     t.diagnostic(`500 current asset subjects inspected in ${Math.round(performance.now() - started)}ms in the isolated bounded lane`);
     assert.equal(readiness.totalSubjects, 502); assert.equal(readiness.checkedSubjects, 500); assert.equal(readiness.truncated, true);
     assert.equal(readiness.complete, false); assert.equal(readiness.publicationComplete, false);
+  } finally { await pool.end(); }
+});
+
+databaseTest("evidence items link only current interpretation revisions with visible bounded truncation", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool);
+    const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId,
+      JSON.stringify({ items: [{ status: "coordinate_candidate", datum: "WGS84", coordinates: [-9, 38.8], issues: [] }] })])).rows[0].id;
+    const itemId = ((await place.importArtifact(actor, artifact, { requestId: randomUUID() })).itemIds as string[])[0]!;
+    const empty = (await listPlaceEvidenceItems(pool, source.documentId)).items[0]!;
+    assert.deepEqual(empty.interpretations, []); assert.equal(empty.interpretationsTruncated, false);
+    const draft = await place.createCoordinateInterpretation(actor, itemId, { requestId: randomUUID(), kind: "parking", label: "Source parking", reason: "Review destination" });
+    await subjects.revise(actor, draft.subjectId, { requestId: randomUUID(), expectedRevision: 1, payload: { ...draft.payload, disposition: "rejected" },
+      sourceDocumentIds: draft.sourceDocumentIds, citationIds: draft.citationIds, dependencies: draft.dependencies, reason: "Location does not identify the source parking" });
+    const current = (await listPlaceEvidenceItems(pool, source.documentId, 1, 0)).items[0]!;
+    assert.deepEqual(current.interpretations, [{ subjectId: draft.subjectId, subjectKind: "geographic_feature", revision: 2, disposition: "rejected" }]);
+    assert.equal((await listPlaceEvidenceItems(pool, source.documentId, 1, 1)).items.length, 0);
+    const ids = Array.from({ length: 11 }, () => randomUUID());
+    await pool.query("INSERT INTO review_subjects(id,subject_kind) SELECT unnest($1::uuid[]),'geographic_feature'", [ids]);
+    await pool.query(`INSERT INTO review_subject_revisions(subject_id,revision,payload_json,dependencies_json,source_document_ids,citation_ids,evidence_context_json,
+      dependency_sha256,origin,actor_topomare_user_id,reason) SELECT id,1,r.payload_json,r.dependencies_json,r.source_document_ids,r.citation_ids,r.evidence_context_json,
+      r.dependency_sha256,'machine',NULL,'Bounded navigation fixture' FROM unnest($1::uuid[]) id CROSS JOIN review_subject_revisions r WHERE r.subject_id=$2 AND r.revision=1`, [ids, draft.subjectId]);
+    await pool.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) SELECT unnest($1::uuid[]),1,$2,'unresolved'", [ids, itemId]);
+    const bounded = (await listPlaceEvidenceItems(pool, source.documentId)).items[0]!;
+    assert.equal(bounded.interpretations.length, 10); assert.equal(bounded.interpretationsTruncated, true);
+    assert.equal(new Set(bounded.interpretations.map((link) => link.subjectId)).size, 10);
   } finally { await pool.end(); }
 });
