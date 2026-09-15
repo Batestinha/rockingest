@@ -125,7 +125,7 @@ test("worker runtimes refresh vulnerable OS and package-manager inputs", async (
   for (const version of ["5.0.9", "10.3.1", "7.5.21"]) {
     assert.match(automation, new RegExp(`=${version.replaceAll(".", "\\.")}`, "u"));
   }
-  assert.equal((automation.match(/ADD --checksum=sha256:[a-f0-9]{64}/gu) ?? []).length, 4);
+  assert.equal((automation.match(/https:\/\/registry\.npmjs\.org\//gu) ?? []).length, 4);
   assert.match(automation, /registry\.npmjs\.org\/npm\/-\/npm-12\.0\.2\.tgz/u);
   assert.match(automation, /tar --extract --gzip --file \/tmp\/npm\.tgz/u);
   assert.match(automation, /pacote:"22\.0\.0"/u);

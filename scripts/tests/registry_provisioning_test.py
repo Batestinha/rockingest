@@ -76,7 +76,7 @@ class RegistryProvisioningTest(unittest.TestCase):
     def setUp(self):
         if os.geteuid() != 0:
             self.skipTest("requires the bounded root fixture container")
-        self.temporary = tempfile.TemporaryDirectory(prefix="registry-provisioning-", dir="/run")
+        self.temporary = tempfile.TemporaryDirectory(prefix="registry-provisioning-", dir="/tmp")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.certificates = self.root / "etc/topomare/rockingest/secrets/local-registry"
