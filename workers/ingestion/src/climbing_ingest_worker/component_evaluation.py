@@ -214,7 +214,7 @@ def evaluate_component(fixture: dict[str, Any], *, workspace: Path) -> dict[str,
             image.close()
 
 
-def require_held_out_polarities(fixtures: list[dict[str, Any]]) -> None:
+def require_held_out_polarities(fixtures: list[dict[str, Any]], *, require_work_context: bool = False) -> None:
     components = [fixture for fixture in fixtures if fixture.get("schemaVersion") == SCHEMA_VERSION]
     if not components:
         return
@@ -222,3 +222,13 @@ def require_held_out_polarities(fixtures: list[dict[str, Any]]) -> None:
     held_out = [fixture for fixture in components if fixture["partition"] == "held_out"]
     if {fixture["polarity"] for fixture in held_out} != {"positive", "negative"} or any(fixture["sourceDocumentId"] in trigger_sources for fixture in held_out):
         raise ValueError("Component patch requires independent held-out positive and negative source evidence")
+    if require_work_context or any("sourceWorkId" in fixture for fixture in components):
+        if any(not isinstance(fixture.get("sourceWorkId"),str) or not fixture["sourceWorkId"].strip()
+               or len(fixture["sourceWorkId"]) > 4000 for fixture in components):
+            raise ValueError("New component qualification requires every source work identity")
+        if require_work_context and any(not isinstance(fixture.get("editionAssertionId"),str)
+                or not fixture["editionAssertionId"].strip() for fixture in components):
+            raise ValueError("New component qualification requires confirmed source edition bindings")
+        trigger_works={fixture["sourceWorkId"] for fixture in components if fixture["partition"]=="trigger"}
+        if any(fixture["sourceWorkId"] in trigger_works for fixture in held_out):
+            raise ValueError("Held-out evidence must come from a different source work, not another document or edition of the trigger work")

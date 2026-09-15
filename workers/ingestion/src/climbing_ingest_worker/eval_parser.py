@@ -167,10 +167,10 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
     }
 
 
-def evaluate(paths: list[Path], *, allow_empty: bool = False) -> dict[str, Any]:
+def evaluate(paths: list[Path], *, allow_empty: bool = False, require_work_context: bool = False) -> dict[str, Any]:
     from .component_evaluation import require_held_out_polarities
     selected = _fixture_paths(paths)
-    require_held_out_polarities([_load_json(path) for path in selected])
+    require_held_out_polarities([_load_json(path) for path in selected],require_work_context=require_work_context)
     fixtures = [evaluate_fixture(path) for path in selected]
     entity_types: Counter[str] = Counter()
     for fixture in fixtures:
@@ -208,9 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--output", type=Path, help="Optional path to write the JSON report.")
     parser.add_argument("--allow-empty", action="store_true", help="Return success when no fixture files exist.")
+    parser.add_argument("--require-component-work-context", action="store_true", help="Require confirmed independent source works for component promotion.")
     args = parser.parse_args(argv)
 
-    report = evaluate(args.fixtures, allow_empty=args.allow_empty)
+    report = evaluate(args.fixtures, allow_empty=args.allow_empty,require_work_context=args.require_component_work_context)
     output = json.dumps(report, indent=2, sort_keys=True)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

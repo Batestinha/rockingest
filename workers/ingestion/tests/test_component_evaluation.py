@@ -80,6 +80,23 @@ class ComponentEvaluationTest(unittest.TestCase):
             with self.subTest(fixtures=fixtures), self.assertRaisesRegex(ValueError, "held-out"):
                 require_held_out_polarities(fixtures)
 
+    def test_new_component_promotion_requires_different_works_and_confirmed_editions(self):
+        trigger={**self.fixture(),"sourceWorkId":"work-a","editionAssertionId":"edition-a"}
+        positive={**self.fixture("other-pdf","held_out"),"sourceWorkId":"work-b","editionAssertionId":"edition-b"}
+        negative={**self.fixture("other-page","held_out","negative"),"sourceWorkId":"work-b","editionAssertionId":"edition-b"}
+        require_held_out_polarities([trigger,positive,negative],require_work_context=True)
+        with self.assertRaisesRegex(ValueError,"different source work"):
+            require_held_out_polarities([trigger,{**positive,"sourceWorkId":"work-a","editionAssertionId":"new-edition"},negative],require_work_context=True)
+        for missing in ("sourceWorkId","editionAssertionId"):
+            incomplete={key:value for key,value in positive.items() if key!=missing}
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError,"requires"):
+                require_held_out_polarities([trigger,incomplete,negative],require_work_context=True)
+        # Legacy corpus files remain readable but cannot qualify a new patch.
+        legacy=[self.fixture(),self.fixture("positive","held_out"),self.fixture("negative","held_out","negative")]
+        require_held_out_polarities(legacy)
+        with self.assertRaisesRegex(ValueError,"source work identity"):
+            require_held_out_polarities(legacy,require_work_context=True)
+
     def test_held_out_evidence_and_results_are_not_exposed_to_patch_model(self):
         with tempfile.TemporaryDirectory() as directory:
             files = []

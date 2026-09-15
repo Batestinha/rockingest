@@ -1816,7 +1816,7 @@ def export_component_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: 
     for row in rows:
         fixture = validate_fixture(row["suggested_value_json"]["componentFixture"])
         fixtures.append({**fixture, "id": row["id"], "partition": "held_out", "sourceWorkId": row["source_work_id"], "editionAssertionId": row["edition_id"]})
-    require_held_out_polarities(fixtures)
+    require_held_out_polarities(fixtures, require_work_context=True)
     if len(fixtures) > 128:
         raise RuntimeError("Component fixture count exceeds protected evaluation bound")
     fixture_dir = worktree / "workers/ingestion/evals/generated"
@@ -2039,6 +2039,7 @@ def verification_commands(
                 config.python_executable,
                 "-m",
                 "climbing_ingest_worker.eval_parser",
+                "--require-component-work-context",
                 "--fixtures",
                 *fixtures_arg,
                 "--output",

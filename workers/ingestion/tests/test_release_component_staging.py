@@ -29,6 +29,7 @@ class ReleaseComponentStagingTest(unittest.TestCase):
             digest = hashlib.sha256(expected.read_bytes()).hexdigest()
             fixture = {"schemaVersion": "extraction-component-fixture.v1", "component": "ocr_region_classification",
                        "sourceDocumentId": "held-out", "partition": "held_out", "polarity": "negative",
+                       "sourceWorkId":"independent-work","editionAssertionId":"confirmed-source-edition",
                        "input": {"role": "picture"}, "expected": {"ordinaryProse": False},
                        "sourceCrop": {"sha256": digest, "sourcePixelBox": [10, 10, 30, 40], "storagePath": str(source)}}
             filename = fixtures / "held-out.json"
@@ -36,6 +37,9 @@ class ReleaseComponentStagingTest(unittest.TestCase):
             original = source.read_bytes(), filename.read_bytes()
             result = self.helper().stage(roots=[fixtures], destination=output, storage_root=storage)
             self.assertEqual(result["crops"][0]["sha256"], digest)
+            self.assertEqual(result["fixtures"][0]["sha256"],hashlib.sha256(original[1]).hexdigest())
+            self.assertEqual(json.loads(filename.read_text())["sourceWorkId"],"independent-work")
+            self.assertEqual(json.loads(filename.read_text())["editionAssertionId"],"confirmed-source-edition")
             self.assertEqual(original, (source.read_bytes(), filename.read_bytes()))
             self.assertEqual((output / "source-evidence" / (digest + ".png")).stat().st_mode & 0o222, 0)
             source.rename(storage / "original.png")

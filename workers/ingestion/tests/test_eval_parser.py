@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import io
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 
-from climbing_ingest_worker.eval_parser import evaluate
+from climbing_ingest_worker.eval_parser import evaluate, main
 
 
 class ParserEvalTest(unittest.TestCase):
@@ -75,6 +77,30 @@ class ParserEvalTest(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertEqual(report["failedFixtures"], 1)
         self.assertEqual(report["totals"]["missedExpected"], 1)
+
+    def test_promotion_cli_requires_independent_work_bindings_before_evaluation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            fixtures=[]
+            for name,partition,polarity,work in (("trigger","trigger","positive","work-a"),
+                    ("positive","held_out","positive","work-b"),("negative","held_out","negative","work-b")):
+                fixtures.append(self.write_fixture(directory,name+".json",{
+                    "schemaVersion":"extraction-component-fixture.v1","id":name,"component":"coordinate_extraction",
+                    "sourceDocumentId":name,"sourceWorkId":work,"editionAssertionId":"edition-"+work,
+                    "partition":partition,"polarity":polarity,"input":{"text":"geo:38.7,-9.4","format":"url"},
+                    "expected":{"coordinates":[-9.4,38.7]}}))
+            args=["--require-component-work-context","--fixtures",*[str(path) for path in fixtures]]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(args),0)
+            value=json.loads(fixtures[1].read_text())
+            value["sourceWorkId"]="work-a"
+            fixtures[1].write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError,"different source work"):
+                main(args)
+            del value["sourceWorkId"]
+            fixtures[1].write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError,"source work identity"):
+                main(args)
 
 
 if __name__ == "__main__":
