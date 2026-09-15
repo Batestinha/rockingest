@@ -121,6 +121,8 @@ services:
       INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
       CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/catalog-evidence-token
       CATALOG_SOURCE_TOKEN_FILE: /run/secrets/catalog-source-token
+      CATALOG_PROVIDER_TLS_CERT_FILE: /run/secrets/catalog-provider-tls-cert
+      CATALOG_PROVIDER_TLS_KEY_FILE: /run/secrets/catalog-provider-tls-key
       MONITORING_HOST: 0.0.0.0
       MONITORING_PORT: "4102"
     secrets:
@@ -132,11 +134,19 @@ services:
         target: catalog-evidence-token
       - source: catalog_source_token
         target: catalog-source-token
+      - source: catalog_provider_tls_cert
+        target: catalog-provider-tls-cert
+      - source: catalog_provider_tls_key
+        target: catalog-provider-tls-key
     volumes:
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
-    networks: [app, database, providers]
+    networks:
+      app: {}
+      database: {}
+      providers:
+        aliases: [rockingest-provider]
     ports:
       - "127.0.0.1:${ROCKINGEST_MONITORING_LOOPBACK_PORT:?set monitoring loopback port}:4102"
     depends_on:
@@ -467,6 +477,10 @@ secrets:
     file: "${ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE:?set distinct Catalog evidence provider token file}"
   catalog_source_token:
     file: "${ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE:?set distinct Catalog source byte provider token file}"
+  catalog_provider_tls_cert:
+    file: "${ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE:?set private Catalog provider TLS certificate file}"
+  catalog_provider_tls_key:
+    file: "${ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE:?set private Catalog provider TLS key file}"
   backup_database_url:
     file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
   restic_repository_password:

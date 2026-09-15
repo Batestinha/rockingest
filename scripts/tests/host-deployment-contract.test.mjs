@@ -89,7 +89,7 @@ test("evidence review keeps its new migration and provider credentials scoped to
   assert.match(deploy, /evidence_review:037_qr_capture_requests\.sql\) \[\[ \$inventory_schema == rockingest\.oci-release-inventory\.v4 \]\]/u);
   assert.match(deploy, /if \[\[ \$cutover_phase == evidence_review \]\]; then expected_catalog_proposal_version=2/u);
   assert.match(deploy, /expected_catalog_proposal_version=1/u);
-  assert.match(deploy, /secret_path_keys\+=\(ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE\)/u);
+  assert.match(deploy, /secret_path_keys\+=\(ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE\s+ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE\)/u);
   assert.match(deploy, /Catalog provider credentials must be valid, paired, and separate from internal mutation/u);
   for (const file of ["../../ops/database/postgres-init.sh", "../../ops/database/adopt-existing-roles.sh", "../../apps/api/src/reconcileRuntimeAccess.ts"]) {
     assert.match(await readFile(new URL(file, import.meta.url), "utf8"), /evidence_review/u);

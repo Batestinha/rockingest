@@ -63,6 +63,8 @@ const secretPathKeys = [
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
   "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
   "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
+  "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE",
+  "ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE",
   "ROCKINGEST_RESTIC_PASSWORD_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE",
@@ -74,6 +76,8 @@ const serviceReadableSecretPathKeys = new Set([
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
   "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
   "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
+  "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE",
+  "ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE",
 ]);
 const resourceKeys = [
   "ROCKINGEST_DATABASE_VOLUME", "ROCKINGEST_EVIDENCE_VOLUME",
@@ -438,6 +442,8 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["internal_mutation_token", ["api"]],
     ["catalog_evidence_token", ["api"]],
     ["catalog_source_token", ["api"]],
+    ["catalog_provider_tls_cert", ["api"]],
+    ["catalog_provider_tls_key", ["api"]],
     ["backup_database_url", ["backup"]],
     ["restic_repository_password", ["backup"]],
     ["recovery_executor_ssh_private_key", ["backup"]],
@@ -616,6 +622,8 @@ export function validateCatalogProviderBoundary(model, environment) {
   for (const [name, key, target] of [
     ["catalog_evidence_token", "CATALOG_EVIDENCE_TOKEN_FILE", "catalog-evidence-token"],
     ["catalog_source_token", "CATALOG_SOURCE_TOKEN_FILE", "catalog-source-token"],
+    ["catalog_provider_tls_cert", "CATALOG_PROVIDER_TLS_CERT_FILE", "catalog-provider-tls-cert"],
+    ["catalog_provider_tls_key", "CATALOG_PROVIDER_TLS_KEY_FILE", "catalog-provider-tls-key"],
   ]) {
     invariant(model.secrets?.[name]?.file === requireEnvironment(environment, `ROCKINGEST_${key}`), `catalog_provider_secret_file_invalid:${name}`);
     const mounts = (model.services.api.secrets ?? []).filter(secret => typeof secret === "object" && secret.source === name);
@@ -627,6 +635,11 @@ export function validateCatalogProviderBoundary(model, environment) {
       invariant(serviceName === "api" || !serviceSecrets(service).includes(name), `catalog_provider_secret_scope_invalid:${serviceName}:${name}`);
       invariant(service.environment?.[key.replace(/_FILE$/u, "")] === undefined, `catalog_provider_plaintext_forbidden:${serviceName}`);
     }
+  }
+  invariant(JSON.stringify(model.services.api.networks?.providers?.aliases) === JSON.stringify(["rockingest-provider"]), "catalog_provider_tls_alias_invalid");
+  for (const [name, service] of Object.entries(model.services)) {
+    invariant(name === "api" || !(service.networks?.providers?.aliases ?? []).includes("rockingest-provider"), "catalog_provider_tls_alias_scope_invalid");
+    invariant(!(service.ports ?? []).some(port => Number(port.target) === 4103), "catalog_provider_tls_host_port_forbidden");
   }
 }
 

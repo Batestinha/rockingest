@@ -85,7 +85,7 @@ test("cutover phases reject a mismatched migration ceiling", () => {
 test("the two Catalog machine credentials are exact API-only mounts with distinct protected values", () => {
   const model = renderCompose(environmentPath.pathname);
   assert.doesNotThrow(() => validateCatalogProviderBoundary(model, environment));
-  for (const name of ["catalog_evidence_token", "catalog_source_token"]) {
+  for (const name of ["catalog_evidence_token", "catalog_source_token", "catalog_provider_tls_cert", "catalog_provider_tls_key"]) {
     const leaked = structuredClone(model); leaked.services["ingestion-worker"].secrets.push({ source: name, target: name });
     assert.throws(() => validateCatalogProviderBoundary(leaked, environment), /secret_scope_invalid/u);
     const missing = structuredClone(model); delete missing.secrets[name];
@@ -93,7 +93,7 @@ test("the two Catalog machine credentials are exact API-only mounts with distinc
     const wrong = structuredClone(model); wrong.services.api.secrets.find(secret => secret.source === name).target = "internal-mutation-token";
     assert.throws(() => validateCatalogProviderBoundary(wrong, environment), /secret_mount_invalid/u);
   }
-  for (const key of ["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE"]) {
+  for (const key of ["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE", "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE", "ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE"]) {
     assert.doesNotThrow(() => validateSecretFileMetadata(key, metadata({ gid: 62005, mode: 0o100440 })));
     for (const bad of [{ gid: 0 }, { mode: 0o100444 }, { uid: 62005 }, { symlink: true }]) {
       assert.throws(() => validateSecretFileMetadata(key, metadata({ gid: 62005, mode: 0o100440, ...bad })));
@@ -110,6 +110,10 @@ test("the two Catalog machine credentials are exact API-only mounts with distinc
     const changed = new Map(values); changed.set("ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", bad);
     assert.throws(() => validateCatalogProviderSecretValues(changed));
   }
+  const exposed = structuredClone(model); exposed.services.api.ports.push({ target: 4103, published: "4103" });
+  assert.throws(() => validateCatalogProviderBoundary(exposed, environment), /tls_host_port_forbidden/u);
+  const missingAlias = structuredClone(model); delete missingAlias.services.api.networks.providers.aliases;
+  assert.throws(() => validateCatalogProviderBoundary(missingAlias, environment), /tls_alias_invalid/u);
 });
 
 test("only the three Codex controllers receive the auth mount and scoped restricted egress", () => {

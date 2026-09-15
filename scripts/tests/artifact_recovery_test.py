@@ -135,10 +135,15 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
             return file
         producer = {'ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE': '/etc/topomare/rockingest/secrets/evidence',
             'ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE': '/etc/topomare/rockingest/secrets/source',
-            'ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE': '/etc/topomare/rockingest/secrets/internal'}
+            'ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE': '/etc/topomare/rockingest/secrets/internal',
+            'ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE': '/etc/topomare/rockingest/secrets/catalog-provider-tls-cert',
+            'ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE': '/etc/topomare/rockingest/secrets/catalog-provider-tls-key'}
         catalog = {'ROCKDB_SOURCE_EVIDENCE_ENABLED': 'true',
             'ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE': '/etc/topomare/rockdb/secrets/evidence',
-            'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE': '/etc/topomare/rockdb/secrets/source'}
+            'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE': '/etc/topomare/rockdb/secrets/source',
+            'ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN': 'https://rockingest-provider:4103',
+            'ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN': 'https://rockingest-provider:4103',
+            'ROCKDB_ROCKINGEST_PROVIDER_CA_FILE': '/etc/topomare/rockdb/secrets/rockingest-provider-ca'}
         for name in ['ROCKINGEST_TOPO', 'ACCESS_FEATURE', 'ACCESS_MAP', 'PLACE_CONTEXT']: catalog['ROCKDB_ENABLE_' + name] = 'true'
         encode = lambda values: ''.join(key + '=' + value + '\n' for key, value in values.items())
         write('/etc/topomare/rockingest/static.env', encode(producer))
@@ -148,6 +153,11 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
             write('/etc/topomare/rockingest/secrets/' + name, token, gid=62005, mode=0o440)
             write('/etc/topomare/rockdb/secrets/' + name, token, uid=uid, gid=uid, mode=0o400)
         write(producer['ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE'], 'i' * 40, gid=62005, mode=0o440)
+        for name in ['catalog-provider-tls-cert', 'catalog-provider-tls-key']:
+            write('/etc/topomare/rockingest/secrets/' + name, 'isolated-' + name, gid=62005, mode=0o440)
+        write('/etc/topomare/rockingest/secrets/catalog-provider-ca', 'isolated-public-ca', mode=0o444)
+        write('/etc/topomare/rockdb/secrets/rockingest-provider-ca', 'isolated-public-ca', mode=0o444)
+        write('/etc/topomare/rockingest/secrets/catalog-provider-ca-key', 'isolated-ca-private-key', mode=0o400)
         write(str(recovery.source_evidence.UNIT), '[Service]\nWorkingDirectory=/opt/topomare/rockdb/current\n')
         arguments = ('/usr/bin/docker compose --project-name rockdb --env-file /etc/topomare/rockdb/runtime.env --env-file /etc/topomare/rockdb/release.env '
             '--file ops/production/compose.yaml --file ops/production/compose.heavy.yaml '
@@ -164,12 +174,23 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
     def test_evidence_recovery_binds_both_provider_credentials_and_restores_exact_metadata(self):
         root, write, inventory = self.evidence_configuration()
         captured = recovery.source_evidence.capture(inventory, root)
-        self.assertEqual(len(captured['files']), 15)
+        self.assertEqual(len(captured['files']), 20)
         recovery.source_evidence.verify_restored(captured, root)
         write('/etc/topomare/rockdb/secrets/source', 'x' * 40, uid=62011, gid=62011, mode=0o400)
         with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
         with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
         self.assertIsNone(recovery.source_evidence.capture(self.inventory, root))
+
+    def test_evidence_recovery_requires_exact_tls_ca_mirror_and_retains_private_keys(self):
+        root, write, inventory = self.evidence_configuration()
+        captured = recovery.source_evidence.capture(inventory, root)
+        self.assertTrue(captured['providerTlsCaMirrorVerified'])
+        write('/etc/topomare/rockdb/secrets/rockingest-provider-ca', 'wrong-public-ca', mode=0o444)
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
+        write('/etc/topomare/rockdb/secrets/rockingest-provider-ca', 'isolated-public-ca', mode=0o444)
+        (root / 'etc/topomare/rockingest/secrets/catalog-provider-ca-key').unlink()
+        with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
 
     def test_evidence_recovery_rejects_missing_or_public_tokens_and_an_omitted_overlay(self):
         root, write, inventory = self.evidence_configuration()

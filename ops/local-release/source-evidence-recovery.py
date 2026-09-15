@@ -81,6 +81,17 @@ def capture(inventory, root=Path('/')):
     assert mutation_path.parent == Path('/etc/topomare/rockingest/secrets') and mutation_path not in paths
     mutation = read(mutation_path, uid=0, gid=62005, mode=0o440, maximum=16384).removesuffix(b'\n')
     assert len(set([*values, mutation])) == 3
+    for key in ['ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN', 'ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN']:
+        assert catalog[key] == 'https://rockingest-provider:4103'
+    for key in ['ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE', 'ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE']:
+        logical = Path(producer[key])
+        assert logical.parent == Path('/etc/topomare/rockingest/secrets') and logical not in paths and logical != mutation_path
+        paths.add(logical)
+        read(logical, uid=0, gid=62005, mode=0o440, maximum=16384)
+    ca = read('/etc/topomare/rockingest/secrets/catalog-provider-ca', mode=0o444, maximum=16384)
+    read('/etc/topomare/rockingest/secrets/catalog-provider-ca-key', mode=0o400, maximum=16384)
+    assert catalog['ROCKDB_ROCKINGEST_PROVIDER_CA_FILE'] == '/etc/topomare/rockdb/secrets/rockingest-provider-ca'
+    assert ca == read(catalog['ROCKDB_ROCKINGEST_PROVIDER_CA_FILE'], mode=0o444, maximum=16384)
     assert b'WorkingDirectory=/opt/topomare/rockdb/current' in read(UNIT).splitlines()
     validate_source_unit(read(DROPIN))
     read('/etc/topomare/rockdb/compose.security.yaml')
@@ -94,11 +105,11 @@ def capture(inventory, root=Path('/')):
         if name == 'compose.source-evidence.yaml':
             assert b'ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE' in data and b'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE' in data
     return {'schemaVersion': 'rockingest.source-evidence-recovery.v1', 'files': files,
-            'credentialPairsVerified': True, 'sourceUnitVerified': True}
+            'credentialPairsVerified': True, 'sourceUnitVerified': True, 'providerTlsCaMirrorVerified': True}
 
 def verify_restored(receipt, restored):
     assert receipt['schemaVersion'] == 'rockingest.source-evidence-recovery.v1'
-    assert receipt['credentialPairsVerified'] and receipt['sourceUnitVerified']
+    assert receipt['credentialPairsVerified'] and receipt['sourceUnitVerified'] and receipt['providerTlsCaMirrorVerified']
     for item in receipt['files']:
         _, observed = read_bound_file(Path(item['path']), restored, uid=item['uid'], gid=item['gid'],
                                       mode=int(item['mode'], 8), maximum=item['bytes'])

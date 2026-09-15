@@ -198,6 +198,16 @@ must be commissioned together and differ from the internal mutation token.
 They authorize machine evidence reads and byte copying; human review and
 submission continue to use the exact browser session and Platform UUID.
 
+The API also mounts `ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE` and
+`ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE` as separate `root:62005` mode `0440`
+files. Its private listener exposes only the two machine provider routes at
+`https://rockingest-provider:4103` on the provider network; port 4103 is never
+published on the host. The private CA certificate at
+`/etc/topomare/rockingest/secrets/catalog-provider-ca` is `root:root` mode `0444`,
+mirrored byte-for-byte to RockDB's `rockingest-provider-ca` file. The CA signing
+key `catalog-provider-ca-key` is `root:root` mode `0400` and enters no container.
+The recovery closure binds all four producer TLS files and the public CA mirror.
+
 An `evidence_review` recovery closure also binds both mirrored credential pairs,
 their exact owner/group/mode and hashes, and the installed RockDB source overlay,
 security inputs and unit drop-in. The encrypted restore must reproduce those
