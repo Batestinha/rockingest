@@ -42,9 +42,16 @@ export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
     externalPath: "/api/v1/integrations/climbing-ingest/configuration-authorization",
     upstreamPath: "/v1/integrations/climbing-ingest/configuration-authorization"
   },
-  { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/search", upstreamPath: "/v1/catalog/search" },
-  { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/tree", upstreamPath: "/v1/catalog/tree" },
+  { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/search", upstreamPath: "/v2/catalog/search" },
+  { provider: "rockdb", method: "GET", externalPath: "/api/v1/catalog/tree", upstreamPath: "/v2/catalog/tree" },
   { provider: "rockdb", method: "POST", externalPath: "/api/v1/catalog/proposals", upstreamPath: "/v1/catalog/proposals" }
+] as const;
+
+// Only sealed-subject services can use these provider paths. Keeping them out of
+// browser route mappings prevents an unsealed V2 proposal passthrough route.
+const SUBJECT_PUBLICATION_PROVIDER_PATHS = [
+  { provider: "rockdb", method: "GET", upstreamPath: "/v2/catalog/capabilities" },
+  { provider: "rockdb", method: "POST", upstreamPath: "/v2/catalog/proposals" }
 ] as const;
 
 const UuidSchema = z.string().uuid();
@@ -382,7 +389,7 @@ export class TopomareBrowserUpstream {
   async fetch(input: TopomareUpstreamRequest): Promise<Response> {
     requireNoBrowserAuthorization(input.context);
     const upstreamPath = input.pathAndQuery.split("?", 1)[0];
-    const mapping = TOPOMARE_BROWSER_ROUTE_MAPPINGS.find((candidate) => (
+    const mapping = [...TOPOMARE_BROWSER_ROUTE_MAPPINGS, ...SUBJECT_PUBLICATION_PROVIDER_PATHS].find((candidate) => (
       candidate.provider === this.#provider
       && candidate.method === input.method
       && candidate.upstreamPath === upstreamPath

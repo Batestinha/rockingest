@@ -21,7 +21,7 @@ test("resumable upload transactions preserve identity, retry receipts and source
   await admin.query(`CREATE DATABASE ${databaseName}`);
   connection.pathname = `/${databaseName}`;
   const database = new pg.Pool({ connectionString: connection.toString(), max: 6 });
-  const root = await mkdtemp(path.join(tmpdir(), "resumable-db-test-"));
+  const root = await mkdtemp(path.join(process.env.ROCKINGEST_TEST_STORAGE_ROOT ?? tmpdir(), "resumable-db-test-"));
   try {
     const locker = await database.connect();
     const migrator = await database.connect();

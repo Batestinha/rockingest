@@ -177,3 +177,43 @@ test("rewrites raw evidence URLs in JSON responses back into the façade", async
   );
   await app.close();
 });
+
+test("evidence boundary preserves sealed bytes and permits only exact revision and snapshot reads", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  await registerWorkspaceFacadeHooks(app, { platform: platform(), database: {
+    async query() { return { rowCount: 1, rows: [{ id: "audit" }] }; }, async connect() { throw new Error("unexpected"); }
+  } });
+  const sealed = { envelope: { imageUrl: `/api/source-pages/${webSourceId}/image`, sourceWording: `Literal /api/review/source-pages/${candidateId}/image`, citation: { imageUrl: `/api/source-pages/${webSourceId}/image` } } };
+  app.get("/api/internal/evidence/subjects/:id/publications/:snapshotId", async () => sealed);
+  const response = await app.inject({ method: "GET", url: `/api/workspace/v1/evidence/subjects/${candidateId}/publications/${webSourceId}`, headers: mutationHeaders });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body, JSON.stringify(sealed));
+  const revision = { method: "GET", url: `/api/workspace/v1/evidence/subjects/${candidateId}/revisions/12` };
+  assert.equal(workspaceFacadeRewriteUrl(revision), `/api/internal/evidence/subjects/${candidateId}/revisions/12`);
+  for (const url of [`/api/workspace/v1/evidence/subjects/${candidateId}/revisions/0`, `/api/workspace/v1/evidence/subjects/${candidateId}/revisions/12extra`, "/api/workspace/v1/internal/v1/catalog-source", "/api/workspace/v1/catalog/proposals", "/api/v2/catalog/proposals"]) {
+    const request = { method: "POST", url }; assert.equal(workspaceFacadeRewriteUrl(request), url);
+  }
+  await app.close();
+});
+
+test("subject actions use fresh review or submission authority and reject missing CSRF", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl }); const authorization = platform();
+  const handled: string[] = []; const auditValues: unknown[][] = [];
+  await registerWorkspaceFacadeHooks(app, { platform: authorization, database: {
+    async query(_sql: string, values?: unknown[]) { auditValues.push(values ?? []); return { rowCount: 1, rows: [{ id: "audit" }] }; }, async connect() { throw new Error("unexpected"); }
+  } });
+  for (const action of ["stamps", "publication-preview", "publications", "geographic-features"]) app.post(`/api/internal/evidence/subjects/:id/${action}`, async () => { handled.push(action); return { ok: true }; });
+  for (const action of ["stamps", "publication-preview", "publications", "geographic-features"]) {
+    authorization.calls.length = 0;
+    const response = await app.inject({ method: "POST", url: `/api/workspace/v1/evidence/subjects/${candidateId}/${action}`, headers: mutationHeaders, payload: { requestId: webSourceId } });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(authorization.calls, ["session", action.startsWith("publication") ? "submit" : "review"]);
+    const { "x-topomare-csrf": csrf, ...withoutCsrf } = mutationHeaders;
+    const rejected = await app.inject({ method: "POST", url: `/api/workspace/v1/evidence/subjects/${candidateId}/${action}`, headers: withoutCsrf, payload: {} });
+    assert.equal(rejected.statusCode, 403, rejected.body);
+  }
+  assert.equal(handled.length, 4);
+  assert.equal(auditValues.length, 4);
+  assert.ok(auditValues.every((values) => values[0] === userId));
+  await app.close();
+});

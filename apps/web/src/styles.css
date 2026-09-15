@@ -97,9 +97,15 @@ button, input, textarea, select { font: inherit; }
 .operations-split .ant-list-item { padding-inline: 0; }
 .campaign-form { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(260px, 2fr) 160px auto; gap: 12px; align-items: end; }
 .campaign-form .ant-select { width: 100%; }
+.evidence-image-editor { width: 100%; max-height: 72vh; min-height: 220px; border: 1px solid #bcb8af; border-radius: 8px; background: #e5e1d8; touch-action: none; user-select: none; }
+.evidence-editor-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
+.evidence-pagination { margin-top: 16px; }
+.reference-map { width: 100%; min-height: 340px; border-radius: 8px; border: 1px solid #bcb8af; }
+.evidence-preview { width: 100%; max-height: 60vh; object-fit: contain; background: #ede9e0; border-radius: 8px; }
 
 @media (max-width: 900px) {
   .workbench { grid-template-columns: 1fr; }
+  .evidence-editor-layout { grid-template-columns: 1fr; }
   .proposal-queue, .proposal-detail { min-height: auto; }
   .metric-grid, .metric-grid.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .phase-track { overflow-x: auto; grid-template-columns: repeat(5, minmax(120px, 1fr)); }

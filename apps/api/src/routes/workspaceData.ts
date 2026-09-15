@@ -14,6 +14,11 @@ const PaginationSchema = z.object({
 });
 
 const WORKSPACE_SETTING_RULES = {
+  "extraction.automaticTopoDetectionEnabled": z.boolean(),
+  "extraction.automaticMapDetectionEnabled": z.boolean(),
+  "extraction.georeferencingEnabled": z.boolean(),
+  "reconciliation.automaticMatchingEnabled": z.boolean(),
+  "reconciliation.shadowModeEnabled": z.boolean(),
   "automation.safeModeEnabled": z.boolean(),
   "automation.safeModeReason": z.string().trim().max(500),
   "automation.maxHostLoad1m": z.number().nonnegative().max(128),
@@ -168,11 +173,24 @@ const workflowSql = `
 `;
 
 function settingDescription(key: string): string {
+  const descriptions: Record<string, string> = {
+    "extraction.automaticTopoDetectionEnabled": "Detect source topo images and propose route-line geometry for human review.",
+    "extraction.automaticMapDetectionEnabled": "Detect access maps and propose depicted features for human review.",
+    "extraction.georeferencingEnabled": "Run requested map alignments with independent checks and a 10-metre acceptance limit.",
+    "reconciliation.automaticMatchingEnabled": "Compare candidates across independent sources using the reviewed identity rules.",
+    "reconciliation.shadowModeEnabled": "Record automatic matching suggestions without changing cluster membership."
+  };
+  if (descriptions[key]) return descriptions[key];
   return `Workspace operator control for ${key}.`;
 }
 
 function workspaceSettingValues(settings: RuntimeSettings): Record<keyof typeof WORKSPACE_SETTING_RULES, unknown> {
   return {
+    "extraction.automaticTopoDetectionEnabled": false,
+    "extraction.automaticMapDetectionEnabled": false,
+    "extraction.georeferencingEnabled": false,
+    "reconciliation.automaticMatchingEnabled": false,
+    "reconciliation.shadowModeEnabled": true,
     "automation.safeModeEnabled": settings.automation.safeModeEnabled,
     "automation.safeModeReason": settings.automation.safeModeReason ?? "",
     "automation.maxHostLoad1m": settings.automation.maxHostLoad1m,

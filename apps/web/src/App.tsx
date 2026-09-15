@@ -17,6 +17,7 @@ import {
   Space,
   Spin,
   Tag,
+  Tabs,
   Typography
 } from "antd";
 import {
@@ -51,6 +52,9 @@ import { CatalogEntitySelect } from "./CatalogEntitySelect.js";
 import { Dashboard } from "./Dashboard.js";
 import { Operations } from "./Operations.js";
 import { Sources } from "./Sources.js";
+import { ReconciliationWorkspace } from "./ReconciliationWorkspace.js";
+import { SourceEditions } from "./SourceEditions.js";
+import { EvidenceWorkspace } from "./EvidenceWorkspace.js";
 import {
   buildCatalogSelection,
   catalogMappingRule,
@@ -912,7 +916,12 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
       <Content className="workspace-content">
         {view === "dashboard" && access.operate ? <Dashboard onNavigate={setView} /> : null}
         {view === "sources" && access.operate ? <Sources /> : null}
-        {view === "review" && access.review ? <ReviewWorkspace canReview={access.review} canSubmit={access.submit} /> : null}
+        {view === "review" && access.review ? <Tabs items={[
+          { key: "reconciliation", label: "Source reconciliation", children: <ReconciliationWorkspace canOperate={access.operate} canSubmit={access.submit} /> },
+          { key: "evidence", label: "Maps and guidebook evidence", children: <EvidenceWorkspace canOperate={access.operate} canSubmit={access.submit} /> },
+          { key: "editions", label: "Source editions and priorities", children: <SourceEditions canConfigure={access.configure} /> },
+          { key: "candidates", label: "Candidate proposals", children: <ReviewWorkspace canReview={access.review} canSubmit={access.submit} /> }
+        ]} /> : null}
         {view === "operations" && access.operate ? <Operations /> : null}
       </Content>
     </Layout>

@@ -32,7 +32,7 @@ it("uploads bounded chunks with CSRF and resumes from the server after a lost ch
   let resumed = false;
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     expect(init.credentials).toBe("same-origin");
-    expect(init.headers).not.toHaveProperty("authorization");
+    expect(init.headers ?? {}).not.toHaveProperty("authorization");
     if (url.endsWith("/uploads")) {
       const payload = JSON.parse(String(init.body));
       requestId = payload.requestId;

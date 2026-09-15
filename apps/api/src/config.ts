@@ -40,9 +40,17 @@ const EnvSchema = z.object({
   ROCKDB_API_ORIGIN: exactTransportOriginSchema(ROCKDB_INTERNAL_API_ORIGIN, "RockDB"),
   PROVIDER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5_000),
   INTERNAL_MUTATION_TOKEN_FILE: z.string().refine(isAbsolute).optional(),
+  CATALOG_EVIDENCE_TOKEN_FILE: z.string().refine(isAbsolute).optional(),
+  CATALOG_SOURCE_TOKEN_FILE: z.string().refine(isAbsolute).optional(),
   MONITORING_HOST: z.string().default("0.0.0.0"),
   MONITORING_PORT: z.coerce.number().int().positive().default(4102)
 }).superRefine((value, context) => {
+  if (Boolean(value.CATALOG_EVIDENCE_TOKEN_FILE) !== Boolean(value.CATALOG_SOURCE_TOKEN_FILE)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["CATALOG_EVIDENCE_TOKEN_FILE"], message: "Catalog evidence and source-byte providers must be configured together" });
+  }
+  if (value.CATALOG_EVIDENCE_TOKEN_FILE && (value.CATALOG_EVIDENCE_TOKEN_FILE === value.CATALOG_SOURCE_TOKEN_FILE || value.CATALOG_EVIDENCE_TOKEN_FILE === value.INTERNAL_MUTATION_TOKEN_FILE || value.CATALOG_SOURCE_TOKEN_FILE === value.INTERNAL_MUTATION_TOKEN_FILE)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["CATALOG_SOURCE_TOKEN_FILE"], message: "Catalog provider credentials must use distinct secret files" });
+  }
   if (value.NODE_ENV === "production") {
     for (const key of ["INTERNAL_MUTATION_TOKEN_FILE"] as const) {
       if (!value[key]) {

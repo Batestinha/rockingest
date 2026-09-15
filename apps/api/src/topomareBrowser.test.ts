@@ -23,6 +23,23 @@ function createUpstream(fetcher: typeof fetch, provider: "platform" | "rockdb" =
 }
 
 describe("Topomare climbing-ingest browser boundary", () => {
+  it("allows fixed V2 publication transport only through sealed services", async () => {
+    const received: Array<{ url: string; headers: Headers }> = [];
+    const rockdb = createUpstream(async (input, init) => { received.push({ url: String(input), headers: new Headers(init?.headers) }); return Response.json({ ok: true }); }, "rockdb");
+    const headers = { host: "rockingest.topomare.de", origin: "https://rockingest.topomare.de", cookie: "__Host-topomare-session=exact; __Host-topomare-csrf=csrf", "x-topomare-csrf": "csrf" };
+    const context = rockdb.context(headers);
+    await rockdb.fetch({ method: "GET", pathAndQuery: "/v2/catalog/capabilities", context });
+    await rockdb.fetch({ method: "POST", pathAndQuery: "/v2/catalog/proposals", context, body: "{}", contentType: "application/json" });
+    assert.equal(received.length, 2);
+    assert.ok(received.every((call) => call.headers.get("cookie") === headers.cookie && call.headers.get("authorization") === null));
+    await assert.rejects(rockdb.fetch({ method: "POST", pathAndQuery: "/v2/catalog/proposals/extra", context, body: "{}", contentType: "application/json" }));
+    const app = Fastify();
+    await registerTopomareBrowserRoutes(app, { platform: createUpstream(fetch), rockdb }, async () => null);
+    try {
+      for (const url of ["/api/v2/catalog/proposals", "/api/v2/catalog/capabilities"]) assert.equal((await app.inject({ method: "POST", url, headers, payload: {} })).statusCode, 404);
+      assert.equal(received.length, 2);
+    } finally { await app.close(); }
+  });
   it("relays Hub navigation and shared logout, guards CSRF, and keeps notifications private", async () => {
     const calls: string[] = [];
     const platform = createUpstream(async (input) => {
@@ -291,7 +308,7 @@ describe("Topomare climbing-ingest browser boundary", () => {
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { ok: true });
-    assert.equal(requests[0]?.url, "https://rockdb.topomare.test/v1/catalog/search?q=Serra%20Azul&limit=5");
+    assert.equal(requests[0]?.url, "https://rockdb.topomare.test/v2/catalog/search?q=Serra%20Azul&limit=5");
     const requestHeaders = new Headers(requests[0]?.init?.headers);
     assert.equal(requestHeaders.get("host"), "rockingest.topomare.de");
     assert.equal(requestHeaders.get("origin"), "https://rockingest.topomare.de");

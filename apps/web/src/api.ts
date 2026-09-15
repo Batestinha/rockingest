@@ -244,13 +244,14 @@ export const ReviewProposalPageSchema = z.object({ proposals: z.array(ReviewProp
 
 const CatalogBreadcrumbSchema = z.object({
   id: UuidSchema,
-  placeKind: z.enum(["REGION", "AREA", "CRAG", "SECTOR", "BOULDER"]),
+  entityKind: z.enum(["PLACE", "ROUTE"]),
+  placeKind: z.enum(["REGION", "AREA", "CRAG", "SECTOR", "WALL", "BOULDER"]).optional(),
   name: z.string().min(1)
 }).strict();
 export const CatalogSearchResultSchema = z.object({
   id: UuidSchema,
   entityKind: z.enum(["PLACE", "PROBLEM"]),
-  placeKind: z.enum(["REGION", "AREA", "CRAG", "SECTOR", "BOULDER"]).optional(),
+  placeKind: z.enum(["REGION", "AREA", "CRAG", "SECTOR", "WALL", "BOULDER"]).optional(),
   name: z.string().min(1),
   parentId: UuidSchema.optional(),
   ancestors: z.array(CatalogBreadcrumbSchema),
@@ -437,7 +438,7 @@ function apiError(status: number, body: unknown): ApiError {
   return new ApiError(status, code, message);
 }
 
-async function requestJson<T>(url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, init?: RequestInit): Promise<T> {
   const response = await observedFetch(url, { credentials: "same-origin", cache: "no-store", ...init });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) throw apiError(response.status, body);
@@ -446,7 +447,7 @@ async function requestJson<T>(url: string, schema: z.ZodType<T, z.ZodTypeDef, un
   return parsed.data;
 }
 
-async function mutationJson<T>(method: "POST" | "PUT" | "PATCH", url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): Promise<T> {
+export async function mutationJson<T>(method: "POST" | "PUT" | "PATCH", url: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>, body: unknown): Promise<T> {
   return requestJson(url, schema, {
     method,
     headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() },

@@ -9,6 +9,7 @@ import {
   type WorkspacePlatformAuthorization
 } from "./workspaceAuthorization.js";
 import { TopomareBrowserError } from "./topomareBrowser.js";
+import { EVIDENCE_WORKSPACE_ROUTES } from "./evidenceWorkspaceRoutes.js";
 
 const WORKSPACE_PREFIX = "/api/workspace/v1";
 const UUID_PART = "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})";
@@ -55,7 +56,43 @@ const operationRead = { permission: "operate" as const, resourceType: "workspace
 const reviewRead = { permission: "review" as const, resourceType: "review" };
 
 export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
+  ...EVIDENCE_WORKSPACE_ROUTES.map((entry) => {
+    const parameters = [...entry.path.matchAll(/:([A-Za-z]+)/gu)].map((match) => match[1]!);
+    const pattern = entry.path.replace(/:([A-Za-z]+)/gu, (_, name: string) => name === "revision" ? "([1-9][0-9]{0,8})" : UUID_PART);
+    return route(entry.method, pattern, (match) => {
+      let target = entry.internalPath;
+      parameters.forEach((name, index) => { target = target.replace(`:${name}`, match[index + 1]!); });
+      return target;
+    }, {
+      permission: entry.permission, resourceType: entry.resourceType,
+      ...(entry.auditAction ? { mutation: true, auditAction: entry.auditAction } : {}),
+      ...(entry.responseIdPath ? { responseIdPath: entry.responseIdPath } : {}),
+      ...(parameters.length ? { resourceId: (match: RegExpExecArray) => match[1] ?? "unknown" } : {})
+    });
+  }),
   route("GET", "/summary", "/api/internal/workspace/summary", operationRead),
+  route("GET", "/evidence/assets", "/api/internal/evidence/assets", { ...reviewRead, resourceType: "source_asset" }),
+  route("GET", "/evidence/source-pages", "/api/internal/evidence/source-pages", { ...reviewRead, resourceType: "source_page" }),
+  route("POST", `/evidence/source-pages/${UUID_PART}/crops`, (match) => `/api/internal/evidence/source-pages/${match[1]}/crops`, {
+    ...reviewRead, mutation: true, auditAction: "evidence.asset.crop", resourceType: "source_page", resourceId: (match) => match[1] ?? "unknown"
+  }),
+  route("POST", `/evidence/assets/${UUID_PART}/attest`, (match) => `/api/internal/evidence/assets/${match[1]}/attest`, {
+    ...reviewRead, mutation: true, auditAction: "evidence.asset.attest", resourceType: "source_asset", resourceId: (match) => match[1] ?? "unknown"
+  }),
+  route("GET", "/evidence/catalog-capabilities", "/api/internal/evidence/catalog-capabilities", { ...reviewRead, resourceType: "catalog_capabilities" }),
+  route("GET", `/evidence/subjects/${UUID_PART}/publications`, (match) => `/api/internal/evidence/subjects/${match[1]}/publications`, {
+    ...reviewRead, resourceType: "review_subject", resourceId: (match) => match[1] ?? "unknown"
+  }),
+  route("GET", `/evidence/subjects/${UUID_PART}/publications/${UUID_PART}`, (match) => `/api/internal/evidence/subjects/${match[1]}/publications/${match[2]}`, {
+    ...reviewRead, resourceType: "review_subject", resourceId: (match) => match[1] ?? "unknown"
+  }),
+  ...(["publication-preview", "publications"] as const).map((action) => route("POST", `/evidence/subjects/${UUID_PART}/${action}`, (match) => `/api/internal/evidence/subjects/${match[1]}/${action}`, {
+    permission: "submit", mutation: true, auditAction: action === "publications" ? "evidence.subject.submit" : "evidence.subject.preview",
+    resourceType: "review_subject", resourceId: (match) => match[1] ?? "unknown"
+  })),
+  route("GET", `/evidence/assets/${UUID_PART}/image`, (match) => `/api/internal/evidence/assets/${match[1]}/image`, {
+    ...reviewRead, resourceType: "source_asset", resourceId: (match) => match[1] ?? "unknown"
+  }),
   route("GET", "/workflow-status", "/api/internal/workspace/workflow-status", operationRead),
 
   route("GET", "/documents", "/api/documents", { ...operationRead, resourceType: "source_document" }),
@@ -289,9 +326,8 @@ function parsedPayload(payload: unknown): unknown {
 
 function rewriteWorkspaceUrls(payload: unknown): unknown {
   if (typeof payload !== "string") return payload;
-  return payload
-    .replaceAll("/api/review/source-pages/", `${WORKSPACE_PREFIX}/source-pages/`)
-    .replaceAll("/api/source-pages/", `${WORKSPACE_PREFIX}/source-pages/`);
+  return payload.replace(/("imageUrl"\s*:\s*")\/api\/(?:review\/)?source-pages\/([0-9a-fA-F-]{36})\/image(")/gu,
+    `$1${WORKSPACE_PREFIX}/source-pages/$2/image$3`);
 }
 
 interface UploadLeaseClient extends WorkspaceAuditClient {
@@ -393,6 +429,8 @@ export async function registerWorkspaceFacadeHooks(
         details: { statusCode: reply.statusCode }
       });
     }
+    // Evidence and sealed envelopes must retain their exact source content.
+    if (match?.rule.internalPath(match.captures).startsWith("/api/internal/evidence/")) return payload;
     return rewriteWorkspaceUrls(payload);
   });
 

@@ -6,6 +6,15 @@ import { closeDb, pool } from "./db.js";
 import { cleanupAbandonedDocumentUploads, MAX_UPLOAD_BYTES } from "./documentUpload.js";
 import { ResumableUploadService } from "./resumableUploadService.js";
 import { registerResumableUploadRoutes } from "./routes/resumableUploads.js";
+import { registerReconciliationRoutes } from "./routes/reconciliation.js";
+import { registerEvidenceImageRoutes } from "./routes/evidenceImages.js";
+import { registerPlaceEvidenceRoutes } from "./routes/placeEvidence.js";
+import { advanceReconciliationOnce } from "./reconciliationCoordinator.js";
+import { SubjectCatalogClient } from "./subjectCatalogClient.js";
+import { SubjectPublicationService } from "./subjectPublicationService.js";
+import { SourceAssetAttestationService } from "./sourceAssetAttestation.js";
+import { RockingestCatalogProvider } from "./rockingestCatalogProvider.js";
+import { registerSubjectPublicationRoutes, registerRockingestCatalogProviderRoutes } from "./routes/subjectPublications.js";
 import { registerInternalMutationAuthorization } from "./internalAuthorization.js";
 import { readRuntimeToken } from "./runtimeSecret.js";
 import { buildMonitoringApp } from "./monitoring.js";
@@ -81,6 +90,20 @@ await registerTopomareBrowserRoutes(
 await registerDocumentRoutes(app);
 const resumableUploads = new ResumableUploadService(pool, config.STORAGE_DIR);
 await registerResumableUploadRoutes(app, resumableUploads);
+await registerReconciliationRoutes(app);
+await registerEvidenceImageRoutes(app);
+await registerPlaceEvidenceRoutes(app);
+await registerSubjectPublicationRoutes(app,
+  new SubjectPublicationService(pool, new SubjectCatalogClient(platformBrowser, rockdbBrowser)),
+  platformBrowser, new SourceAssetAttestationService(pool, config.STORAGE_DIR));
+if (config.CATALOG_EVIDENCE_TOKEN_FILE && config.CATALOG_SOURCE_TOKEN_FILE) {
+  const evidenceToken = await readRuntimeToken(config.CATALOG_EVIDENCE_TOKEN_FILE);
+  const sourceToken = await readRuntimeToken(config.CATALOG_SOURCE_TOKEN_FILE);
+  if (evidenceToken === internalMutationToken || sourceToken === internalMutationToken) {
+    throw new Error("Catalog provider credentials must be distinct from the internal mutation credential");
+  }
+  await registerRockingestCatalogProviderRoutes(app, new RockingestCatalogProvider(pool, config.STORAGE_DIR), { evidenceToken, sourceToken });
+}
 await registerWorkspaceDataRoutes(app);
 await registerCandidateRoutes(app);
 await registerCatalogPublicationRoutes(
@@ -114,6 +137,20 @@ let trainingCampaignAutonomyStartupTimer: ReturnType<typeof setTimeout> | undefi
 let trainingCampaignAutonomyRunning = false;
 let abandonedUploadCleanupTimer: ReturnType<typeof setInterval> | undefined;
 let abandonedUploadCleanupRunning = false;
+let reconciliationRunning = false;
+let reconciliationClosing = false;
+async function runReconciliation(): Promise<void> {
+  if (reconciliationRunning || reconciliationClosing) return;
+  reconciliationRunning = true;
+  try {
+    const result = await advanceReconciliationOnce(pool);
+    if (result.status === "blocked") app.log.warn({ ingestionRunId: result.ingestionRunId, code: result.code }, "source reconciliation requires attention");
+  } catch (error) {
+    app.log.error({ err: error }, "source reconciliation step failed");
+  } finally { reconciliationRunning = false; }
+}
+const reconciliationTimer = setInterval(() => { void runReconciliation(); }, 5_000);
+reconciliationTimer.unref();
 
 async function runTrainingCampaignAutonomy(): Promise<void> {
   if (trainingCampaignAutonomyRunning) {
@@ -167,6 +204,8 @@ abandonedUploadCleanupTimer = setInterval(() => {
 abandonedUploadCleanupTimer.unref?.();
 
 app.addHook("onClose", async () => {
+  reconciliationClosing = true;
+  clearInterval(reconciliationTimer);
   if (trainingCampaignAutonomyTimer) {
     clearInterval(trainingCampaignAutonomyTimer);
   }

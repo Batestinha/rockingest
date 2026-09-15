@@ -61,3 +61,13 @@ test("requires the internal-mutation boundary in production", () => {
   delete missing.INTERNAL_MUTATION_TOKEN_FILE;
   assert.throws(() => parseApiConfig(missing), /INTERNAL_MUTATION_TOKEN_FILE/u);
 });
+
+test("commissions distinct paired Catalog machine providers", () => {
+  const pair = { CATALOG_EVIDENCE_TOKEN_FILE: "/run/secrets/catalog-evidence", CATALOG_SOURCE_TOKEN_FILE: "/run/secrets/catalog-source" };
+  assert.equal(parseApiConfig({ ...valid, ...pair }).CATALOG_SOURCE_TOKEN_FILE, pair.CATALOG_SOURCE_TOKEN_FILE);
+  assert.throws(() => parseApiConfig({ ...valid, CATALOG_EVIDENCE_TOKEN_FILE: pair.CATALOG_EVIDENCE_TOKEN_FILE }), /configured together/);
+  assert.throws(() => parseApiConfig({ ...valid, CATALOG_SOURCE_TOKEN_FILE: pair.CATALOG_SOURCE_TOKEN_FILE }), /configured together/);
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, CATALOG_SOURCE_TOKEN_FILE: pair.CATALOG_EVIDENCE_TOKEN_FILE }), /distinct secret files/);
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, INTERNAL_MUTATION_TOKEN_FILE: pair.CATALOG_SOURCE_TOKEN_FILE }), /distinct secret files/);
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, CATALOG_EVIDENCE_TOKEN_FILE: "relative-token" }));
+});

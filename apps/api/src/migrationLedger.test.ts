@@ -51,7 +51,13 @@ const pinnedMigrationHashes = [
   ["027_workspace_and_codex_subscription.sql", "2a46fcf1a64ab35d72709d05994a39a479224c87815a9ee3b4255e975ffd4356"],
   ["028_retire_model_api_control.sql", "1419e998355fd425b6cedd7260dedf4cd48522c8afba782c0f98093434f10001"],
   ["029_immutable_source_artifacts.sql", "d504ed96c434bd74f9598d8eed5af80395fa57a145c24ac82b6e4ffc831a2238"],
-  ["030_local_parser_releases.sql", "9e8bf551a230c62d0d30d454cca1074d5cdae09aeb353719abf4627103dbcb80"]
+  ["030_local_parser_releases.sql", "9e8bf551a230c62d0d30d454cca1074d5cdae09aeb353719abf4627103dbcb80"],
+  ["031_cross_source_reconciliation.sql", "016dbcf91945e71ad83e46817458691f6949f83922d773044ff710163819cd77"],
+  ["032_ocr_topo_evidence.sql", "b61edc40172b70fdd1d80b2a5355169d8ae5edf4187de330077ff7376b80207b"],
+  ["033_place_evidence_and_interpretations.sql", "0494b8c35fb418c91e65cf84667bf5144b7a95f6a472a520aad007d8fcb4004d"],
+  ["034_resumable_source_uploads.sql", "f823ae26bec5936aec4114653ce07b8cddc62f08d4c5faff5b5c20223a053cb1"],
+  ["035_subject_publications.sql", "b1da73ee07932c2c4670b008d81d110ea64f4a9571c6642d095cc408e3090f0a"],
+  ["036_reconciliation_coordinator.sql", "9e5b4eb7a791434b63e98196f47330b4a18d9ac53999020f093e561a5ccf7da3"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

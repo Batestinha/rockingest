@@ -18,7 +18,7 @@ test("exactly 10 GB upload remains bounded to chunk-scale API memory", {
     ? false
     : "set ROCKINGEST_RUN_UPLOAD_LOAD_ACCEPTANCE=1 in an isolated CI runner"
 }, async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "rockingest-upload-load-"));
+  const root = await mkdtemp(path.join(process.env.ROCKINGEST_TEST_STORAGE_ROOT ?? tmpdir(), "rockingest-upload-load-"));
   const firstChunk = Buffer.alloc(CHUNK_BYTES, 0x20);
   firstChunk.write("%PDF-1.7\n", 0, "ascii");
   const repeatedChunk = Buffer.alloc(CHUNK_BYTES, 0x61);
