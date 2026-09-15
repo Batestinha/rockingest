@@ -6,6 +6,7 @@ import { appendSubjectRevision, assertCurrentSubjectStamp, createSubject, loadSu
 import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
 import { prepareTopoMatchImport } from "./topoMatchEvidence.js";
 import { prepareQrCaptureImport } from "./qrCaptureEvidence.js";
+import { matchingVisualAssetDependencies } from "./visualInterpretationAssets.js";
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 const ArtifactImportSchema = z.object({ requestId: z.string().uuid(), assetSubjectId: z.string().uuid().optional(), assetStampId: z.string().uuid().optional() }).strict();
@@ -102,8 +103,6 @@ export class PlaceEvidenceService {
         for (const observed of observations) {
           const itemKind = String(observed.kind);
           if (!["attribute", "rating", "pictogram", "chart", "legend"].includes(itemKind)) throw new EvidenceReviewError(400, "unknown_place_evidence_kind", "Guidebook observations require a supported typed item");
-          bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId, kind: itemKind, value: observed, citationIds }), disposition: "unresolved" });
-          if (!edition) continue;
           const { regionId: region, cropSha256: crop, boundingBox: bounds, runtimeReviewId: reviewId, origin: originValue, provenance: sourceProvenance, ...fields } = observed;
           const originalProvenance = rawRecord(sourceProvenance);
           const regionId = region ?? originalProvenance.regionId;
@@ -111,27 +110,40 @@ export class PlaceEvidenceService {
           const boundingBox = bounds ?? originalProvenance.boundingBox;
           const runtimeReviewId = reviewId ?? originalProvenance.runtimeReviewId;
           const origin = originValue ?? originalProvenance.origin;
+          // The raw item locator comes from extraction, never from the reviewer's optional asset selection.
+          const recordedAssetId = originalProvenance.assetId ?? value.assetId ?? value.sourceAssetId;
+          bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId: recordedAssetId ? String(recordedAssetId) : null,
+            artifactId, kind: itemKind, value: observed, citationIds }), disposition: "unresolved" });
+          if (!edition) continue;
+          let observedAssetId = recordedAssetId ? String(recordedAssetId) : undefined;
+          if (!observedAssetId && cropSha256) {
+            const crops = (await client.query(`SELECT source_asset_id FROM source_asset_evidence WHERE source_document_id=$1
+              AND source_page_id IS NOT DISTINCT FROM $2::uuid AND ingestion_run_id=$3 AND sha256=$4 ORDER BY source_asset_id LIMIT 2`,
+            [sourceDocumentId, sourcePageId, artifact.ingestion_run_id, cropSha256])).rows;
+            if (crops.length === 1) observedAssetId = String(crops[0]!.source_asset_id);
+          }
           const box = rawRecord(boundingBox);
           const provenance = { sourceDocumentId,
             sourceWorkId: String(edition.source_work_id), editionAssertionId: String(edition.id), ...(sourcePageId ? { sourcePageId } : {}),
-            ...(assetId ? { assetId } : {}), extractionArtifactId: artifactId, extractionVersion: String(artifact.extractor_version ?? "unknown"),
+            ...(observedAssetId ? { assetId: observedAssetId } : {}), extractionArtifactId: artifactId, extractionVersion: String(artifact.extractor_version ?? "unknown"),
             origin: runtimeReviewId || String(origin ?? "").startsWith("codex_") ? "codex_proposed" : "deterministic", citationIds,
             ...(originalProvenance.section ? { section: originalProvenance.section } : {}),
             ...(runtimeReviewId ? { runtimeReviewId } : {}), ...(regionId ? { regionId } : {}), ...(cropSha256 ? { cropSha256 } : {}),
             ...(boundingBox ? { boundingBox: Array.isArray(boundingBox) ? boundingBox : [box.x, box.y, box.width, box.height] } : {}) };
+          const visualDependencies = (await matchingVisualAssetDependencies(client, [provenance], dependencies)).dependencies;
           if (edition && itemKind === "legend") {
             const symbols = z.array(z.record(z.unknown())).min(1).max(250).parse(fields.symbols).map((symbol) => ({ ...symbol, citationIds, disposition: "unresolved" }));
             const created = await createSubject(client, { subjectKind: "legend", payload: { schemaVersion: "rockingest-legend.v1", sourceWorkId: edition.source_work_id,
-              editionAssertionId: edition.id, ...(fields.section ? { section: fields.section } : {}), symbols, provenance }, dependencies: [], sourceDocumentIds: [sourceDocumentId], citationIds, reason: "Imported source-scoped legend interpretation proposal" });
+              editionAssertionId: edition.id, ...(fields.section ? { section: fields.section } : {}), symbols, provenance }, dependencies: visualDependencies, sourceDocumentIds: [sourceDocumentId], citationIds, reason: "Imported source-scoped legend interpretation proposal" });
             observationSubjects.push(created);
             await client.query(`INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'unresolved')`, [created.subjectId, created.revision, bindings.at(-1)!.id]);
           } else if (edition) ready.push({ ...fields, subjectName: typeof fields.subjectName === "string" && fields.subjectName.trim() ? fields.subjectName : null,
-            disposition: "unresolved", provenance, _itemId: bindings.at(-1)!.id });
+            disposition: "unresolved", provenance, _itemId: bindings.at(-1)!.id, _dependencies: visualDependencies });
         }
         for (const observed of ready) {
-          const { _itemId, ...fields } = observed;
+          const { _itemId, _dependencies, ...fields } = observed;
           const observedSubject = await createSubject(client, { subjectKind: "place_observation", payload: { schemaVersion: "rockingest-place-observations.v1", observations: [fields] },
-            dependencies: [], sourceDocumentIds: [sourceDocumentId], citationIds, reason: "Imported source-attributed guidebook observation" });
+            dependencies: _dependencies as ReviewDependency[], sourceDocumentIds: [sourceDocumentId], citationIds, reason: "Imported source-attributed guidebook observation" });
           observationSubjects.push(observedSubject);
           await client.query(`INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,$4)`,
             [observedSubject.subjectId, observedSubject.revision, _itemId, "unresolved"]);

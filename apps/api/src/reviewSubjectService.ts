@@ -9,6 +9,7 @@ import {
   type EvidenceClient, type EvidencePool
 } from "./evidenceReviewStore.js";
 import { validateSubjectPayload } from "./evidenceSubjectValidation.js";
+import { preserveVisualSourceLocators } from "./visualInterpretationAssets.js";
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 interface EvidenceContext { sources: Record<string, unknown>[]; policyVersions: string[]; pendingIdentityReviews?: Record<string, unknown>[] }
@@ -121,6 +122,7 @@ export async function appendSubjectRevision(client: EvidenceClient, subjectId: s
     const revisedItems = (validation.payload[key] ?? []) as Array<{ id: string }>;
     const ids = new Set(revisedItems.map((item) => item.id));
     if (originalItems.some((item) => !ids.has(item.id))) throw new EvidenceReviewError(400, "item_disposition_required", "Detected items must remain in review history with an explicit rejected, accepted or unresolved disposition");
+    if (["legend", "place_observation"].includes(String(subject.subject_kind))) preserveVisualSourceLocators(current.payload_json as Record<string, unknown>, validation.payload);
   }
   const context = await currentEvidenceContext(client, input.sourceDocumentIds, subject.subject_kind as ReviewSubjectKind);
   await client.query(`INSERT INTO review_subject_revisions(subject_id,revision,payload_json,dependencies_json,source_document_ids,citation_ids,

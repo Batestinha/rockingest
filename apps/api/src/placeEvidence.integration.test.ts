@@ -181,7 +181,11 @@ databaseTest("Asset and Mapping stamps bind exact pixels, preserve rejected feat
 databaseTest("visual legends and unnamed walking observations import with exact OCR provenance and edition scope", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
   try {
-    const source = await fixture(pool); const reviewId = randomUUID(); const crop = evidenceHash("source region"); const regionId = "legend-region";
+    const source = await fixture(pool); const visualAsset = await assetFixture(pool, source); await visualAsset.attest();
+    const stampedAsset = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: visualAsset.payload,
+      dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Verify the exact isolated OCR crop" }));
+    const assetDependency = { subjectId: stampedAsset.subjectId, revision: stampedAsset.revision, stampId: stampedAsset.stamp!.id };
+    const reviewId = randomUUID(); const crop = visualAsset.payload.sha256; const regionId = "legend-region";
     await pool.query(`INSERT INTO llm_runtime_reviews(id,ingestion_run_id,source_document_id,source_page_id,provider,prompt_version,status)
       VALUES($1,$2,$3,$4,'codex','fixture','reviewed')`, [reviewId, source.runId, source.documentId, source.pageId]);
     await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
@@ -203,6 +207,12 @@ databaseTest("visual legends and unnamed walking observations import with exact 
     assert.equal(item.sourceWording, sourceWording);
     assert.deepEqual((item.provenance as Record<string, unknown>).boundingBox, [0.1, 0.1, 0.3, 0.2]);
     assert.equal((item.provenance as Record<string, unknown>).editionAssertionId, source.editionId);
+    assert.equal((item.provenance as Record<string, unknown>).assetId, visualAsset.assetId);
+    assert.ok(observation.publicationIssues.includes("visual_asset_stamp_required"));
+    await assert.rejects(approve(subjects, observation), /visual_asset_stamp_required/);
+    const boundImport = await place.importArtifact(actor, artifact, { requestId: randomUUID(), assetSubjectId: stampedAsset.subjectId, assetStampId: stampedAsset.stamp!.id });
+    assert.deepEqual((boundImport.subjects as ReviewSubject[])[0]!.dependencies, [assetDependency]);
+    assert.deepEqual(boundImport.itemIds, imported.itemIds);
     assert.equal((await pool.query("SELECT origin FROM place_evidence_items WHERE id=$1", [(imported.itemIds as string[])[0]])).rows[0].origin, "codex_proposed");
     await assert.rejects(subjects.revise(actor, observation.subjectId, { requestId: randomUUID(), expectedRevision: 1,
       payload: { ...observation.payload, observations: [{ ...item, disposition: "accepted" }] }, dependencies: [], sourceDocumentIds: observation.sourceDocumentIds,
@@ -213,12 +223,12 @@ databaseTest("visual legends and unnamed walking observations import with exact 
     const legendArtifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'legend_hypotheses_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ items: [{ kind: "legend", id: "legend", provenance,
         symbols: [{ id: "parking", shape: "P", colours: ["blue"], label: "Parking", meaning: "Parking present", category: "facility", state: "active", truthValue: "true", disposition: "unresolved", citationIds: [] }] }] })])).rows[0].id;
-    const legend = ((await place.importArtifact(actor, legendArtifact, { requestId: randomUUID() })).subjects as ReviewSubject[])[0]!;
+    const legend = ((await place.importArtifact(actor, legendArtifact, { requestId: randomUUID(), assetSubjectId: stampedAsset.subjectId, assetStampId: stampedAsset.stamp!.id })).subjects as ReviewSubject[])[0]!;
     assert.equal(legend.subjectKind, "legend"); assert.equal(legend.payload.sourceWorkId, source.workId);
     assert.ok(legend.publicationIssues.includes("unresolved_legend_symbol"));
     const acceptedLegend = await approve(subjects, await subjects.revise(actor, legend.subjectId, { requestId: randomUUID(), expectedRevision: 1,
       payload: { ...legend.payload, symbols: (legend.payload.symbols as Record<string, unknown>[]).map((symbol) => ({ ...symbol, disposition: "accepted" })) },
-      dependencies: [], sourceDocumentIds: legend.sourceDocumentIds, citationIds: legend.citationIds, reason: "Verified printed symbol meaning" }));
+      dependencies: legend.dependencies, sourceDocumentIds: legend.sourceDocumentIds, citationIds: legend.citationIds, reason: "Verified printed symbol meaning" }));
     const other = await fixture(pool);
     await assert.rejects(subjects.create(actor, { requestId: randomUUID(), subjectKind: "place_observation", payload: {
       schemaVersion: "rockingest-place-observations.v1", observations: [{ id: "parking", kind: "pictogram", subjectName: "Different edition", sourceWording: "P",
@@ -227,6 +237,54 @@ databaseTest("visual legends and unnamed walking observations import with exact 
           origin: "human_corrected", citationIds: [other.citationId] } }] },
     dependencies: [{ subjectId: legend.subjectId, revision: acceptedLegend.revision, stampId: acceptedLegend.stamp!.id }], sourceDocumentIds: [other.documentId],
     citationIds: [other.citationId], reason: "Attempt to reuse another edition's legend" }), /outside its declared edition and section/);
+  } finally { await pool.end(); }
+});
+
+databaseTest("visual interpretation approval requires exact current asset approval and cannot erase its source locator", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool);
+  try {
+    const source = await fixture(pool);
+    const createAsset = async () => {
+      const asset = await assetFixture(pool, source); await asset.attest();
+      return approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: asset.payload,
+        dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Verify immutable isolated raster bytes" }));
+    };
+    const asset = await createAsset(); const wrongAsset = await createAsset();
+    const binding = (value: ReviewSubject) => ({ subjectId: value.subjectId, revision: value.revision, stampId: value.stamp!.id });
+    const provenance = { sourceDocumentId: source.documentId, sourcePageId: source.pageId, sourceWorkId: source.workId,
+      editionAssertionId: source.editionId, assetId: asset.payload.assetId, cropSha256: asset.payload.sha256,
+      extractionVersion: "human-visual-fixture", origin: "human_corrected", citationIds: [source.citationId] };
+    const approved: ReviewSubject[] = [];
+    for (const subjectKind of ["legend", "place_observation"] as const) {
+      const payload = subjectKind === "legend" ? { schemaVersion: "rockingest-legend.v1", sourceWorkId: source.workId, editionAssertionId: source.editionId,
+        provenance, symbols: [{ id: "rock", shape: "G", colours: [], label: "Granite", meaning: "Granite", category: "rock", state: "active", disposition: "accepted", citationIds: [source.citationId] }] }
+        : { schemaVersion: "rockingest-place-observations.v1", observations: [{ id: "rock", kind: "attribute", attribute: "rock", subjectName: "Fixture crag", sourceWording: "Granite",
+          value: "granite", disposition: "accepted", provenance }] };
+      const create = (dependencies: ReviewSubject["dependencies"]) => subjects.create(actor, { requestId: randomUUID(), subjectKind, payload,
+        dependencies, sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Review source-attributed visual interpretation" });
+      const draft = await create([]);
+      assert.ok((await subjects.get(draft.subjectId)).publicationIssues.includes("visual_asset_stamp_required"));
+      await assert.rejects(approve(subjects, draft), /visual_asset_stamp_required/);
+      await assert.rejects(approve(subjects, await create([binding(wrongAsset)])), /visual_asset_stamp_required/);
+      await assert.rejects(approve(subjects, await create([{ subjectId: asset.subjectId, revision: asset.revision }])), /visual_asset_stamp_required/);
+      const revision = await subjects.revise(actor, draft.subjectId, { requestId: randomUUID(), expectedRevision: draft.revision,
+        payload, dependencies: [binding(asset)], sourceDocumentIds: draft.sourceDocumentIds, citationIds: draft.citationIds, reason: "Bind the verified exact source raster" });
+      const stamped = await approve(subjects, revision); approved.push(stamped);
+      assert.equal(stamped.publicationIssues.includes("visual_asset_stamp_required"), false);
+      assert.equal((await assertCurrentSubjectStamp(pool, stamped.subjectId, stamped.stamp!.id)).revision, revision.revision);
+      const { assetId: _assetId, cropSha256: _cropSha256, ...strippedProvenance } = provenance;
+      const stripped = subjectKind === "legend" ? { ...payload, provenance: strippedProvenance }
+        : { ...payload, observations: (payload.observations as Record<string, unknown>[]).map((item) => ({ ...item, provenance: strippedProvenance })) };
+      await assert.rejects(subjects.revise(actor, stamped.subjectId, { requestId: randomUUID(), expectedRevision: stamped.revision, payload: stripped,
+        dependencies: [], sourceDocumentIds: stamped.sourceDocumentIds, citationIds: stamped.citationIds, reason: "Attempt to remove protected raster attribution" }), /immutable visual source locator/);
+    }
+    await subjects.stamp(actor, asset.subjectId, { requestId: randomUUID(), expectedRevision: asset.revision,
+      expectedDependencySha256: asset.dependencySha256, decision: "return", reason: "Recheck the exact source crop and permission" });
+    for (const interpretation of approved) {
+      assert.equal((await subjects.get(interpretation.subjectId)).stale, true);
+      await assert.rejects(assertCurrentSubjectStamp(pool, interpretation.subjectId, interpretation.stamp!.id), /no longer current/);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM review_subject_stamps WHERE subject_id=$1", [interpretation.subjectId])).rows[0].n, 1);
+    }
   } finally { await pool.end(); }
 });
 

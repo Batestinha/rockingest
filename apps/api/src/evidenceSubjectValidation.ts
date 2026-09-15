@@ -6,6 +6,7 @@ import {
 } from "@topomare/rockingest-core";
 import { EvidenceReviewError, evidenceRow, type EvidenceClient } from "./evidenceReviewStore.js";
 import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
+import { matchingVisualAssetDependencies, visualProvenances } from "./visualInterpretationAssets.js";
 
 export interface SubjectValidation { payload: Record<string, unknown>; publicationIssues: string[]; stampIssues: string[]; safetySensitive: boolean }
 function invalid(code: string, message: string): never { throw new EvidenceReviewError(400, code, message); }
@@ -229,6 +230,13 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     }
   } else invalid("legacy_subject_read_only", "Legacy candidate stamps remain in their original review workflow");
 
+  if (["legend", "place_observation"].includes(input.subjectKind)) {
+    const assets = await matchingVisualAssetDependencies(client, visualProvenances(payload), input.dependencies);
+    if (!assets.complete) {
+      issues.push("visual_asset_stamp_required");
+      stampIssues.push("visual_asset_stamp_required");
+    }
+  }
   const inspectCitations = (value: unknown): void => {
     if (Array.isArray(value)) { value.forEach(inspectCitations); return; }
     if (!value || typeof value !== "object") return;
