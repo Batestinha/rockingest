@@ -203,3 +203,44 @@ databaseTest("manual immutable crops and native attestations support exact stamp
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM review_subject_stamps WHERE subject_id=$1", [asset.subjectId])).rows[0].n, 1);
   } finally { await server.close(); await pool.end(); await rm(directory, { recursive: true, force: true }); }
 });
+
+databaseTest("QR evidence capture retains the original bytes, derived artifact and complete bounded attempt", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }), client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (!(await client.query("SELECT to_regclass('public.qr_capture_requests') AS relation")).rows[0].relation) {
+      await client.query(await readFile(new URL("../../../db/migrations/037_qr_capture_requests.sql", import.meta.url), "utf8"));
+    }
+    const documentId = randomUUID(), runId = randomUUID(), pageId = randomUUID(), originalId = randomUUID(), resultId = randomUUID(), requestId = randomUUID(), attemptId = randomUUID();
+    await client.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+      VALUES($1,'qr-fixture.png','image/png',$2,'/isolated/qr-fixture.png')`, [documentId, evidenceHash(documentId)]);
+    await client.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')", [runId, documentId]);
+    await client.query("INSERT INTO source_pages(id,source_document_id,page_number,ingestion_run_id) VALUES($1,$2,1,$3)", [pageId, documentId, runId]);
+    const url = "https://maps.app.goo.gl/isolated-fixture", payloadSha256 = createHash("sha256").update(url).digest("hex");
+    const raw = { items: [{ decoded: true, rawPayloadBase64: Buffer.from(url).toString("base64"), payloadSha256,
+      location: { status: "capture_required", semantics: "shortened_map_link", captureUrl: url } }] };
+    await client.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,source_page_id,artifact_type,extractor_name,payload)
+      VALUES($1,$2,$3,'qr_observations_v1','isolated-fixture',$4::jsonb)`, [originalId, runId, pageId, JSON.stringify(raw)]);
+    const requested = { schemaVersion: "rockingest-qr-capture-request.v1", sourceArtifactId: originalId, itemIndex: 0,
+      sourceDocumentId: documentId, sourcePageId: pageId, ingestionRunId: runId, requestedUrl: url, payloadSha256 };
+    await client.query(`INSERT INTO qr_capture_requests(id,qr_artifact_id,qr_item_index,ingestion_run_id,source_document_id,source_page_id,request_json)
+      VALUES($1,$2,0,$3,$4,$5,$6::jsonb)`, [requestId, originalId, runId, documentId, pageId, JSON.stringify(requested)]);
+    const captured = { originalQrArtifactId: originalId, itemIndex: 0, captureRequestId: requestId, captureAttemptId: attemptId,
+      redirectChain: [{ url, status: 302, location: "https://www.google.com/maps?q=38.8,-9.2" }], finalUrl: "https://www.google.com/maps?q=38.8,-9.2" };
+    await client.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,source_page_id,artifact_type,extractor_name,storage_path,payload)
+      VALUES($1,$2,$3,'qr_capture_observation_v1','isolated-fixture','/isolated/qr-capture-manifest.json',$4::jsonb)`, [resultId, runId, pageId, JSON.stringify(captured)]);
+    await client.query("UPDATE qr_capture_requests SET state='running',attempt_count=1,claim_token=$2,lease_expires_at=now()+interval '1 minute' WHERE id=$1", [requestId, randomUUID()]);
+    await client.query(`INSERT INTO qr_capture_attempts(request_id,attempt_number,state,artifact_id,capture_manifest_sha256,capture_manifest_storage_path,capture_json,id)
+      VALUES($1,1,'succeeded',$2,$3,'/isolated/qr-capture-manifest.json',$4::jsonb,$5)`, [requestId, resultId, evidenceHash(captured), JSON.stringify(captured), attemptId]);
+    await client.query("UPDATE qr_capture_requests SET state='succeeded',result_artifact_id=$2,claim_token=NULL,lease_expires_at=NULL WHERE id=$1", [requestId, resultId]);
+    const citationId = await registerEvidenceCitation(client, { sourceDocumentId: documentId, sourcePageId: pageId, extractionArtifactId: resultId, citation: { originalQrArtifactId: originalId } });
+    const subject: ReviewSubject = { subjectId: randomUUID(), subjectKind: "geographic_feature", revision: 1,
+      payload: { provenance: { extractionArtifactId: resultId } }, dependencies: [], sourceDocumentIds: [documentId], citationIds: [citationId],
+      dependencySha256: evidenceHash(requestId), stale: false, staleReasons: [], publicationIssues: [], createdAt: new Date().toISOString(), stamp: null };
+    const request = SubjectPublicationRequestSchema.parse({ requestId: randomUUID(), expectedRevision: 1, finalStampId: randomUUID(), schemaVersion: 2, selection: { visibility: "MEMBERS" } });
+    const { evidence } = await captureSubjectPublicationEvidence(client, subject, [], request, actor.topomareUserId);
+    assert.deepEqual((evidence.qrCaptureRequests as { request_json: unknown }[])[0]!.request_json, requested);
+    assert.deepEqual((evidence.qrCaptureAttempts as { capture_json: unknown }[])[0]!.capture_json, captured);
+    assert.deepEqual((evidence.extractionArtifacts as { id: string; payload: unknown }[]).find(item => item.id === originalId)!.payload, raw);
+  } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); await pool.end(); }
+});

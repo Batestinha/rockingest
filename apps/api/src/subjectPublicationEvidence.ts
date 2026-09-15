@@ -41,7 +41,7 @@ export async function captureSubjectPublicationEvidence(client: EvidenceClient, 
       SELECT count(*) AS row_count,COALESCE(sum(octet_length(value::text)),0) AS byte_size FROM selected)
       SELECT b.row_count,b.byte_size,s.value FROM bounds b LEFT JOIN LATERAL (
         SELECT value FROM selected WHERE b.row_count<=10000 AND b.byte_size<=${budgetParameter}::bigint
-      ) s ON true ORDER BY s.value->>'id'`, [...values, Math.max(0, remaining)]);
+      ) s ON true ORDER BY COALESCE(s.value->>'id',s.value->>'request_id'),s.value::text`, [...values, Math.max(0, remaining)]);
     const count = Number(result.rows[0]?.row_count ?? 0), byteSize = Number(result.rows[0]?.byte_size ?? 0);
     if (count > 10_000 || !Number.isSafeInteger(byteSize) || byteSize > remaining) requirePublicationEvidenceBytes(publicationEvidenceByteLimit + 1);
     const loaded = result.rows.flatMap(row => row.value === null || row.value === undefined ? [] : [z.record(z.unknown()).parse(row.value)]);
@@ -95,6 +95,10 @@ export async function captureSubjectPublicationEvidence(client: EvidenceClient, 
   const scope = "a.ingestion_run_id=ANY($2::uuid[]) AND (a.source_page_id IS NULL OR a.source_page_id=ANY($3::uuid[]) OR a.ingestion_run_id=ANY($4::uuid[]))";
   const artifactIds = unique(ids(citations, "extraction_artifact_id"), ids(bibliography, "extraction_artifact_id"), ids(interpretationItems, "extraction_artifact_id"), referencedIds(reviewed, "extractionArtifactId"), referencedIds(reviewed, "computationArtifactId"));
   const artifacts = await rows("extractionArtifacts", `SELECT to_jsonb(a) AS value FROM extraction_artifacts a WHERE a.id=ANY($1::uuid[]) OR (${scope})`, [artifactIds, runIds, pageIds, wholeRunIds], artifactIds);
+  if ((await client.query("SELECT to_regclass('public.qr_capture_requests') AS relation")).rows[0]?.relation) {
+    const qrRequests = await rows("qrCaptureRequests", "SELECT to_jsonb(q) AS value FROM qr_capture_requests q WHERE qr_artifact_id=ANY($1::uuid[]) OR result_artifact_id=ANY($1::uuid[])", [ids(artifacts, "id")]);
+    await rows("qrCaptureAttempts", "SELECT to_jsonb(a) AS value FROM qr_capture_attempts a WHERE request_id=ANY($1::uuid[])", [ids(qrRequests, "id")]);
+  }
   const runtimeIds = referencedIds(reviewed, "runtimeReviewId");
   const runtimeReviews = await rows("runtimeReviews", `SELECT to_jsonb(a) AS value FROM llm_runtime_reviews a WHERE a.id=ANY($1::uuid[]) OR (${scope})`, [runtimeIds, runIds, pageIds, wholeRunIds], runtimeIds);
   await rows("runtimeFindings", "SELECT to_jsonb(f) AS value FROM llm_runtime_review_findings f WHERE review_id=ANY($1::uuid[]) OR created_candidate_id=ANY($2::uuid[])", [ids(runtimeReviews, "id"), candidateIds]);

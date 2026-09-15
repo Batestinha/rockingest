@@ -93,6 +93,9 @@ test("place observations preserve declared subjective scales and reject grouped 
   const s = subject("place_observation", { schemaVersion: "rockingest-place-observations.v1", observations: [item] }), setup = input(s);
   const change = projectSubjectPublication(setup).changes[0]!; assert.ok(change.entityKind === "PLACE_CONTEXT" && change.observation.kind === "RATING");
   assert.equal(change.observation.value, 3); assert.equal(change.observation.declaredScale, item.declaredScale);
+  s.payload.observations = [{ ...item, sourceWording: "x".repeat(16_000) }];
+  const full = projectSubjectPublication(setup).changes[0]!;
+  assert.ok(full.entityKind === "PLACE_CONTEXT"); assert.equal(full.observation.sourceWording.length, 16_000);
   s.payload.observations = [item, { ...item, id: "rating:2" }];
   assert.throws(() => projectSubjectPublication(setup), /exactly one accepted place observation/);
 });
