@@ -1,6 +1,6 @@
 {
   "owner": "rockdb",
-  "revision": "fae2e4e455ed85e22b74c9705871b4069c2f691a",
+  "revision": "803b727dfc08ec8eddb08bc5c53a05cc37cb3011",
   "sourceDirectory": "packages/contracts/src",
   "files": {
     "catalog.ts": "f51033f0ac57aa536e85b351d19cce5d65f2ad5e86e1608888b5eff3ac80763f",
