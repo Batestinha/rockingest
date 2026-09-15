@@ -111,6 +111,7 @@ function sourceChange(input: SubjectProjectionInput): CatalogProposalChangeV2 {
   if (subject.subjectKind === "geographic_feature") {
     const payload = GeographicFeaturePayloadSchema.parse(subject.payload);
     if (payload.disposition !== "accepted") return invalid("Geographic feature needs an accepted disposition");
+    if (typeof payload.uncertaintyMeters !== "number" || !Number.isFinite(payload.uncertaintyMeters)) return invalid("Accepted geography requires independently verified numeric uncertainty");
     let origin: Extract<CatalogProposalChangeV2, { entityKind: "ACCESS_FEATURE" }>["origin"];
     if (payload.origin === "accepted_map_transform") {
       const mapSubject = dependency(input, need(payload.mapSubjectId, "map subject"), payload.mapStampId);
@@ -130,7 +131,7 @@ function sourceChange(input: SubjectProjectionInput): CatalogProposalChangeV2 {
         sourcePrecisionMeters: check.sourcePrecisionMeters, citationIds: payload.provenance.citationIds,
         independentCheck: { coordinates: check.coordinates, uncertaintyMeters: check.uncertaintyMeters, reference: check.reference } };
     }
-    if (payload.target) mappedReference(input, payload.target);
+    if (payload.target && JSON.stringify(mappedReference(input, payload.target)) !== JSON.stringify(place)) return invalid("Geographic target differs from the selected Catalog place");
     return { ...common, entityKind: "ACCESS_FEATURE", name: payload.label, place, featureKind: mapKinds[payload.kind],
       geometry: payload.geometry, crs: "EPSG:4326", axisOrder: "longitude_latitude", uncertaintyMeters: payload.uncertaintyMeters,
       origin, safetyAcknowledged: acknowledged };

@@ -139,7 +139,9 @@ databaseTest("manual immutable crops and native attestations support exact stamp
     await assert.rejects(publication.submit(map.subjectId, request, context, actor.topomareUserId), /family unavailable/);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_subject_publication_snapshots WHERE id=$1", [request.requestId])).rows[0].n, 0);
     controls.unavailable = false;
-    const result = await publication.submit(map.subjectId, request, context, actor.topomareUserId), snapshot = (await publication.history(map.subjectId)).publications[0]!;
+    const result = await publication.submit(map.subjectId, request, context, actor.topomareUserId), history = (await publication.history(map.subjectId)).publications[0]!;
+    assert.equal(history.requestId, request.requestId); assert.equal("evidence" in history, false); assert.equal("envelope" in history, false);
+    const snapshot = await publication.snapshot(map.subjectId, result.snapshotId);
     const evidenceRequest = { schemaVersion: 1, contract: "topomare.rockingest.catalog-evidence.v1", requestId: randomUUID(), proposalId: result.centralProposalId,
       proposalPayloadSha256: result.envelopeSha256, sourceRecordId: snapshot.envelope.sourceRecordId, sourceVersion: snapshot.envelope.sourceVersion, localRef: snapshot.envelope.changes[0]!.localRef };
     const evidence = await provider.evidence(result.centralProposalId, evidenceRequest); assert.ok(evidence.rasterSource);

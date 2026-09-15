@@ -92,6 +92,22 @@ test("clockwise crop transforms map exact pixel centres in all supported rotatio
   assert.deepEqual(transformed(180, 10, 20), [3, 2]); assert.deepEqual(transformed(270, 10, 20), [0, 3]);
   assert.deepEqual(transformed(90, 13, 22), [0, 3]);
 });
+test("accepted geography binds measured uncertainty and the reviewed Catalog parent", () => {
+  const parent = cluster("crag", { name: "Surveyed crag" });
+  const payload = { schemaVersion: "rockingest-geographic-feature.v1", kind: "parking", label: "Source parking", origin: "explicit_source_coordinates",
+    crs: "EPSG:4326", axisOrder: "longitude_latitude", geometry: { type: "Point", coordinates: [-9.2, 38.8] }, uncertaintyMeters: 3,
+    coordinateObservationId: randomUUID(), verifiedExplicitCoordinates: true, disposition: "accepted",
+    explicitVerification: { coordinates: [-9.2, 38.8], reference: "Independent survey", sourcePrecisionMeters: 1, uncertaintyMeters: 1 },
+    target: { clusterId: parent.subjectId, clusterRevision: 1, clusterStampId: parent.stamp!.id },
+    provenance: { sourceDocumentId: sourceId, sourceWorkId: randomUUID(), editionAssertionId: randomUUID(), extractionVersion: "fixture1", origin: "source_native", citationIds: ["citation:page:1"] } };
+  const reviewed = subject("geographic_feature", payload), setup = input(reviewed); setup.dependencies = [parent];
+  reviewed.dependencies = [{ subjectId: parent.subjectId, revision: 1, stampId: parent.stamp!.id }];
+  setup.request.selection.references = [{ subjectId: parent.subjectId, subjectRevision: 1, stampId: parent.stamp!.id, catalog: setup.request.selection.place! }];
+  assert.equal(projectSubjectPublication(setup).changes[0]!.entityKind, "ACCESS_FEATURE");
+  assert.throws(() => projectSubjectPublication({ ...setup, request: { ...setup.request, selection: { ...setup.request.selection,
+    place: { ...setup.request.selection.place!, catalogEntityId: randomUUID() } } } }), /Geographic target differs/);
+  assert.throws(() => projectSubjectPublication({ ...setup, subject: { ...reviewed, payload: { ...payload, uncertaintyMeters: null } } }), /measured uncertainty/);
+});
 test("the producer executes the pinned Catalog pixel decoder known answer", async () => {
   await verifyPixelDecoderKnownAnswer();
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQ1Y38D8IMMAYAM+YGaW/gw7sAAAAASUVORK5CYII=", "base64");

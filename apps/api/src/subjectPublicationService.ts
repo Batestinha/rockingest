@@ -137,9 +137,25 @@ export class SubjectPublicationService {
   async history(subjectId: string, limit = 25, offset = 0) {
     const client = await this.pool.connect();
     try {
-      const rows = (await client.query(`SELECT s.*,COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.created_at) FROM catalog_subject_publication_receipts r WHERE r.snapshot_id=s.id),'[]') AS receipts
+      const rows = (await client.query(`SELECT s.id,s.subject_id,s.subject_kind,s.subject_revision,s.final_stamp_id,s.submitted_by_user_id,
+        s.schema_version,s.envelope_sha256,s.evidence_sha256,s.selection,s.created_at,
+        COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.created_at) FROM catalog_subject_publication_receipts r WHERE r.snapshot_id=s.id),'[]') AS receipts
         FROM catalog_subject_publication_snapshots s WHERE subject_id=$1 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, [z.string().uuid().parse(subjectId), Math.min(100, Math.max(1, limit)), Math.max(0, offset)])).rows;
-      return { publications: rows.map(row => ({ ...parseSubjectPublicationSnapshot(row), receipts: row.receipts })), limit, offset };
+      return { publications: rows.map(row => ({ id: String(row.id), requestId: String(row.id), subjectId: String(row.subject_id),
+        subjectKind: String(row.subject_kind), subjectRevision: Number(row.subject_revision), finalStampId: String(row.final_stamp_id),
+        submittedByUserId: String(row.submitted_by_user_id), schemaVersion: Number(row.schema_version), envelopeSha256: String(row.envelope_sha256),
+        evidenceSha256: String(row.evidence_sha256), selection: SubjectPublicationRequestSchema.shape.selection.parse(row.selection),
+        createdAt: evidenceDate(row.created_at), receipts: row.receipts })), limit, offset };
+    } finally { client.release(); }
+  }
+  async snapshot(subjectId: string, snapshotId: string) {
+    const client = await this.pool.connect();
+    try {
+      const row = evidenceRow((await client.query(`SELECT s.*,COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.created_at)
+        FROM catalog_subject_publication_receipts r WHERE r.snapshot_id=s.id),'[]') AS receipts
+        FROM catalog_subject_publication_snapshots s WHERE s.subject_id=$1 AND s.id=$2`,
+      [z.string().uuid().parse(subjectId), z.string().uuid().parse(snapshotId)])).rows);
+      return { ...parseSubjectPublicationSnapshot(row), receipts: row.receipts };
     } finally { client.release(); }
   }
 }

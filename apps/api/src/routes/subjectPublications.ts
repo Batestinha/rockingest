@@ -19,6 +19,11 @@ export async function registerSubjectPublicationRoutes(app: FastifyInstance, ser
     evidenceActor(request); const { limit, offset } = EvidencePaginationSchema.parse(request.query);
     return service.history(evidenceId(request), limit, offset);
   }));
+  app.get(`${prefix}/subjects/:id/publications/:snapshotId`, evidenceHandler(async request => {
+    evidenceActor(request);
+    const params = z.object({ id: z.string().uuid(), snapshotId: z.string().uuid() }).strict().parse(request.params);
+    return service.snapshot(params.id, params.snapshotId);
+  }));
   app.post(`${prefix}/subjects/:id/publication-preview`, { bodyLimit: 2 * 1024 * 1024 }, evidenceHandler(async request => {
     const actor = evidenceActor(request); return service.preview(evidenceId(request), request.body, upstream.context(request.headers), actor.topomareUserId);
   }));
