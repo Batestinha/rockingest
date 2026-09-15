@@ -166,6 +166,29 @@ class EvidenceDatabaseTest(unittest.TestCase):
                     JOIN review_subject_revisions r ON r.subject_id=s.subject_id AND r.revision=s.revision
                     WHERE %s=ANY(r.source_document_ids)""",[job.source_document_id]).fetchone()["n"],0)
 
+    def test_retained_asset_promotion_keeps_historical_run_and_page_exact(self):
+        from climbing_ingest_worker.promote_retained_assets import promote_retained_page
+        with tempfile.TemporaryDirectory() as directory:
+            job,page,region=self.source(directory,role="legend")
+            other,other_page,_=self.source(directory,role="text")
+            with self.db.connect() as conn:
+                before=conn.execute("SELECT artifact FROM source_pages WHERE id=%s",[page]).fetchone()["artifact"]
+            first=promote_retained_page(self.db,ingestion_run_id=job.run_id,source_page_id=page,storage_dir=Path(directory))
+            self.assertEqual(first,promote_retained_page(self.db,ingestion_run_id=job.run_id,source_page_id=page,storage_dir=Path(directory)))
+            self.assertFalse(first["humanStampCreated"])
+            with self.assertRaisesRegex(ValueError,"exact original run"):
+                promote_retained_page(self.db,ingestion_run_id=other.run_id,source_page_id=page,storage_dir=Path(directory))
+            with self.db.connect() as conn:
+                asset=conn.execute("SELECT * FROM source_asset_evidence WHERE source_asset_id=%s",[first["assetIds"][0]]).fetchone()
+                self.assertEqual(str(asset["ingestion_run_id"]),job.run_id)
+                self.assertEqual(str(asset["source_page_id"]),page)
+                self.assertEqual(asset["sha256"],region["cropSha256"])
+                self.assertEqual(conn.execute("SELECT artifact FROM source_pages WHERE id=%s",[page]).fetchone()["artifact"],before)
+                self.assertEqual(conn.execute("SELECT count(*) AS n FROM extraction_artifacts WHERE source_page_id=%s AND artifact_type='source_asset_set_v1'",[page]).fetchone()["n"],1)
+                self.assertEqual(conn.execute("""SELECT count(*) AS n FROM review_subject_stamps s
+                    JOIN review_subject_revisions r ON r.subject_id=s.subject_id AND r.revision=s.revision
+                    WHERE %s=ANY(r.source_document_ids)""",[job.source_document_id]).fetchone()["n"],0)
+
     def subject(self, conn, job, kind, payload, *, revision=1, subject_id=None):
         from psycopg.types.json import Jsonb
         subject_id = subject_id or str(uuid4())
