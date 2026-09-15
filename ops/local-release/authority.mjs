@@ -208,7 +208,7 @@ export async function protectedCorpus(base, directory) {
   for (const file of ["test_candidates.py", "test_parsers.py", "test_rendered_tables.py", "test_eval_parser.py",
     "test_ocr_regions.py", "test_topo_extraction.py", "test_map_extraction.py", "test_guidebook_observations.py",
     "test_visual_observations.py", "test_component_evaluation.py", "test_georeference.py", "test_pdf_objects.py",
-    "test_evidence_pipeline.py", "test_topo_matching.py", "test_model_provenance.py", "test_release_component_staging.py", "test_retained_assets.py", "test_native_extraction.py"]) {
+    "test_evidence_pipeline.py", "test_topo_matching.py", "test_model_provenance.py", "test_release_component_staging.py", "test_retained_assets.py", "test_pdf_page_input.py", "test_native_extraction.py"]) {
     // Older bases do not contain the extraction component test suites.
     if (!(await lstat(path.join(base, "workers/ingestion/tests", file)).catch(() => null))) continue;
     await copyFile(path.join(base, "workers/ingestion/tests", file), path.join(directory, "tests", file));
