@@ -10,7 +10,7 @@ import hashlib
 import math
 import re
 from typing import Any, Mapping
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 from .evidence import MAX_FEATURES, MAX_IMAGE_PIXELS, canonical_json, validate_bbox, validate_point
@@ -19,8 +19,9 @@ from .topo_extraction import detect_topo
 MAX_QR_PAYLOAD_BYTES = 8192
 MAX_QR_CODES = 64
 COORDINATE_VERSION = "source-coordinate-v1"
+QR_DETECTOR_VERSION = "opencv-qr-bounded-v2"
 DECIMAL_PAIR = re.compile(r"^\s*([+-]?\d{1,3}(?:\.\d+)?)\s*[,;]\s*([+-]?\d{1,3}(?:\.\d+)?)\s*$")
-DMS_PART = re.compile(r"(?P<degree>[+-]?\d{1,3})\s*[°º]\s*(?:(?P<minute>\d{1,2})\s*['′]\s*(?:(?P<second>\d{1,2}(?:\.\d+)?)\s*[\"″]?)?)?\s*(?P<hemisphere>[NSEWO])", re.IGNORECASE)
+DMS_PART = re.compile(r"(?P<degree>[+-]?\d{1,3})\s*[°º]\s*(?:(?P<minute>\d{1,2}(?:[.,]\d+)?)\s*['′]\s*(?:(?P<second>\d{1,2}(?:[.,]\d+)?)\s*[\"″]?)?)?\s*(?P<hemisphere>[NSEWO])", re.IGNORECASE)
 
 
 def _coordinates(latitude: float, longitude: float) -> list[float]:
@@ -44,10 +45,13 @@ def parse_printed_coordinates(text: str, *, datum: str | None = None, axis_order
             values = {}
             for part in dms:
                 degree = int(part.group("degree"))
-                minute = int(part.group("minute") or 0)
-                second = float(part.group("second") or 0)
+                minute_text = part.group("minute") or "0"
+                minute = float(minute_text.replace(",", "."))
+                second = float((part.group("second") or "0").replace(",", "."))
                 if minute >= 60 or second >= 60:
                     raise ValueError("DMS minutes and seconds must be below 60")
+                if part.group("second") and ("," in minute_text or "." in minute_text):
+                    raise ValueError("Fractional minutes cannot also declare seconds")
                 hemisphere = part.group("hemisphere").upper()
                 axis = "latitude" if hemisphere in "NS" else "longitude"
                 if axis in values or (degree < 0 and hemisphere in "NE"):
@@ -58,10 +62,10 @@ def parse_printed_coordinates(text: str, *, datum: str | None = None, axis_order
             result["coordinates"] = _coordinates(values["latitude"], values["longitude"])
         else:
             # Decimal hemispheres (including Portuguese oeste) preserve axes.
-            hemispheres = re.fullmatch(r"\s*([+-]?\d{1,3}(?:\.\d+)?)\s*([NS])\s*[,; ]+\s*([+-]?\d{1,3}(?:\.\d+)?)\s*([EWO])\s*", text, re.IGNORECASE)
+            hemispheres = re.fullmatch(r"\s*([+-]?\d{1,3}(?:[.,]\d+)?)\s*([NS])\s*[,; ]+\s*([+-]?\d{1,3}(?:[.,]\d+)?)\s*([EWO])\s*", text, re.IGNORECASE)
             pair = DECIMAL_PAIR.fullmatch(text)
             if hemispheres:
-                latitude, longitude = float(hemispheres[1]), float(hemispheres[3])
+                latitude, longitude = float(hemispheres[1].replace(",", ".")), float(hemispheres[3].replace(",", "."))
                 if (latitude < 0 and hemispheres[2].upper() == "N") or (longitude < 0 and hemispheres[4].upper() == "E"):
                     raise ValueError("Contradictory coordinate hemisphere")
                 latitude = abs(latitude) * (-1 if hemispheres[2].upper() == "S" else 1)
@@ -134,7 +138,9 @@ def parse_map_payload(payload: str) -> dict[str, Any]:
             coordinate = params["ll"][0]
             result["semantics"] = "explicit_pin" if params.get("q") else "camera_center"
     if coordinate:
-        parsed = parse_printed_coordinates(unquote(coordinate), datum="WGS84", axis_order="latitude_longitude")
+        # parse_qs already decoded the query exactly once. A second pass would
+        # silently reinterpret doubly escaped source text as coordinate evidence.
+        parsed = parse_printed_coordinates(coordinate, datum="WGS84", axis_order="latitude_longitude")
         result.update({key: value for key, value in parsed.items() if key not in {"schemaVersion", "status", "issues"}})
         result["issues"].extend(parsed["issues"])
         if parsed["status"] == "coordinate_candidate" and result["semantics"] in {"explicit_pin", "explicit_point", "route_destination"}:
@@ -152,28 +158,62 @@ def decode_qr_codes(image: Any) -> list[dict[str, Any]]:
 
     if image.width * image.height > MAX_IMAGE_PIXELS:
         raise ValueError("QR image exceeds pixel bound")
-    rgb = np.asarray(image.convert("RGB"))
+    source_scale = min(1.0, 2048 / max(image.size))
+    base = image.resize((max(1, round(image.width * source_scale)), max(1, round(image.height * source_scale)))) if source_scale < 1 else image
+    rgb = np.asarray(base.convert("RGB"))
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    variants = [("original", gray), ("contrast", cv2.createCLAHE(2, (8, 8)).apply(gray))]
+    variants = [("original", gray, 0, 1), ("contrast", cv2.createCLAHE(2, (8, 8)).apply(gray), 0, 1),
+                ("rotate90", cv2.rotate(gray, cv2.ROTATE_90_CLOCKWISE), 90, 1),
+                ("rotate270", cv2.rotate(gray, cv2.ROTATE_90_COUNTERCLOCKWISE), 270, 1)]
+    if base.width * base.height <= 4_000_000:
+        variants.append(("scale2", cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST), 0, 2))
     found: dict[tuple[int, ...], dict[str, Any]] = {}
-    for recipe, pixels in variants:
+    for recipe, pixels, rotation, scale in variants:
         detector = cv2.QRCodeDetector()
-        decoded, texts, points, _ = detector.detectAndDecodeMulti(pixels)
+        decode_issue = None
+        try:
+            _, texts, points, _ = detector.detectAndDecodeMulti(pixels)
+        except UnicodeDecodeError:
+            _, points = detector.detectMulti(pixels)
+            texts = []
+            decode_issue = "unsupported_non_utf8_payload"
         if points is None:
             continue
+        if len(points) > MAX_QR_CODES:
+            raise ValueError("Source exceeds QR code count bound")
         for index, polygon in enumerate(points):
             payload = texts[index] if index < len(texts) else ""
             if len(payload.encode("utf-8")) > MAX_QR_PAYLOAD_BYTES:
                 raise ValueError("QR payload exceeds bound")
+            polygon = polygon.astype(float) / scale
+            if rotation == 90:
+                polygon = np.column_stack((polygon[:, 1], base.height - 1 - polygon[:, 0]))
+            elif rotation == 270:
+                polygon = np.column_stack((base.width - 1 - polygon[:, 1], polygon[:, 0]))
+            polygon[:, 0] *= image.width / base.width
+            polygon[:, 1] *= image.height / base.height
+            polygon[:, 0] = np.clip(polygon[:, 0], 0, image.width)
+            polygon[:, 1] = np.clip(polygon[:, 1], 0, image.height)
             x1, y1 = polygon.min(axis=0)
             x2, y2 = polygon.max(axis=0)
             key = tuple(round(float(v) / 4) for v in (x1, y1, x2, y2))
             box = {"x": max(0, float(x1) / image.width), "y": max(0, float(y1) / image.height), "width": float(x2 - x1) / image.width, "height": float(y2 - y1) / image.height}
+            if box["width"] <= 0 or box["height"] <= 0:
+                continue
+            for prior_key, prior in found.items():
+                old = prior["boundingBox"]
+                overlap = max(0, min(box["x"]+box["width"],old["x"]+old["width"])-max(box["x"],old["x"])) * max(0,min(box["y"]+box["height"],old["y"]+old["height"])-max(box["y"],old["y"]))
+                union = box["width"]*box["height"]+old["width"]*old["height"]-overlap
+                if union > 0 and overlap / union >= .7:
+                    key = prior_key
+                    break
             candidate = {
                 "boundingBox": validate_bbox(box), "polygon": [[float(p[0]) / image.width, float(p[1]) / image.height] for p in polygon],
-                "recipe": recipe, "decoded": bool(payload), "rawPayloadBase64": base64.b64encode(payload.encode("utf-8")).decode(),
+                "detectorVersion": QR_DETECTOR_VERSION, "opencvVersion": cv2.__version__,
+                "recipe": recipe, "sourceDimensions": [image.width, image.height], "decoderDimensions": [pixels.shape[1], pixels.shape[0]],
+                "decoded": bool(payload), "rawPayloadBase64": base64.b64encode(payload.encode("utf-8")).decode(),
                 "payloadSha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
-                "location": parse_map_payload(payload) if payload else {"status": "unresolved", "issues": ["undecodable_qr"]},
+                "location": parse_map_payload(payload) if payload else {"status": "unresolved", "issues": [decode_issue or "undecodable_qr"]},
             }
             if key not in found or (payload and not found[key]["decoded"]):
                 found[key] = candidate

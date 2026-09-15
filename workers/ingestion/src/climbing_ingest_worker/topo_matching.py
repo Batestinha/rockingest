@@ -99,6 +99,11 @@ def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = Non
             document_id = str(run["source_document_id"])
             candidates, memberships = _candidates(conn, source_document_id=document_id, run_id=run_id)
             source_input = hashlib.sha256(canonical_json({"candidates": candidates, "memberships": memberships})).hexdigest()
+            source_state = None
+            if conn.execute("SELECT to_regclass('public.current_reconciliation_source_inputs') AS view_name").fetchone()["view_name"]:
+                state = conn.execute("""SELECT input_sha256 FROM current_reconciliation_source_inputs
+                    WHERE source_document_id=%s AND ingestion_run_id=%s""", [document_id, run_id]).fetchone()
+                source_state = state["input_sha256"] if state else None
             artifacts = conn.execute("""SELECT a.id,a.payload,a.source_page_id,p.artifact AS page_artifact
                 FROM extraction_artifacts a LEFT JOIN source_pages p ON p.id=a.source_page_id
                 WHERE a.ingestion_run_id=%s AND a.artifact_type='topo_hypothesis_v1'
@@ -113,11 +118,13 @@ def match_run_topos(db: Any, run_id: str, *, after_artifact_id: str | None = Non
                     hierarchy=_page_hierarchy({**(artifact["page_artifact"] or {}), **payload}, candidates, page_id), memberships=memberships)
                 result = {"schemaVersion": "topo_match_hypothesis_v1", "sourceDocumentId": document_id,
                     "sourcePageId": page_id, "ingestionRunId": run_id, "assetId": payload["assetId"],
-                    "topoArtifactId": str(artifact["id"]), "sourceInputSha256": source_input, "matches": matches}
+                    "topoArtifactId": str(artifact["id"]), "sourceInputSha256": source_input,
+                    "sourceStateSha256": source_state, "matches": matches}
                 validate_artifact_size(result)
                 existing = conn.execute("""SELECT id FROM extraction_artifacts WHERE ingestion_run_id=%s
                     AND artifact_type='topo_match_hypothesis_v1' AND payload->>'topoArtifactId'=%s
-                    AND payload->>'sourceInputSha256'=%s LIMIT 1""", [run_id, str(artifact["id"]), source_input]).fetchone()
+                    AND payload->>'sourceInputSha256'=%s AND payload->>'sourceStateSha256' IS NOT DISTINCT FROM %s LIMIT 1""",
+                    [run_id, str(artifact["id"]), source_input, source_state]).fetchone()
                 if existing:
                     written.append(str(existing["id"]))
                     continue

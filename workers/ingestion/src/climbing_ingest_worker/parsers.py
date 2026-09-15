@@ -1575,15 +1575,20 @@ class DoclingParser:
     def iter_parse(
         self, media_type: str, path: Path, storage_dir: Path,
         source_document_id: str, ingestion_run_id: str | None = None,
+        *, page_range: tuple[int, int] | None = None,
     ) -> Iterator[PageArtifact]:
         from PIL import Image
-        from .ocr_regions import engine_manifest, extract_region_set, admitted_region_tables, classify_regions, uncovered_text_regions
+        from .ocr_regions import engine_manifest, extract_region_set, admitted_region_tables, classify_regions, uncovered_text_regions, native_aligned_text_rows
 
         manifest = engine_manifest()
         converter = self._converter()
         is_pdf = media_type == "application/pdf" or path.suffix.casefold() == ".pdf"
         count = native_pdf_page_count(path) if is_pdf else 1
-        for page_number in range(1, count + 1):
+        first, last = page_range or (1, count)
+        if (any(isinstance(value, bool) or not isinstance(value, int) for value in (first, last))
+                or not 1 <= first <= last <= count or (page_range is not None and last - first >= 256)):
+            raise ValueError("Selected source page range is invalid or exceeds 256 pages")
+        for page_number in range(first, last + 1):
             native = native_pdf_text(path, page_number) if is_pdf else []
             # One Docling result and one rendered page live at a time. The
             # converter/model is reused; document-level markdown is never OCR.
@@ -1600,8 +1605,19 @@ class DoclingParser:
                     raise ValueError("Rendered page exceeds bounded pixel count")
                 image.load()
                 layout_regions = classify_regions(page.artifact)
+                native_rows = native_aligned_text_rows(native,layout_regions)
+                if native_rows:
+                    def inside_native_row(region: dict[str, Any]) -> bool:
+                        if region["role"] not in {"text","unknown"}:
+                            return False
+                        box=region["boundingBox"]
+                        cx,cy=box["x"]+box["width"]/2,box["y"]+box["height"]/2
+                        return any(row["boundingBox"]["x"]<=cx<=row["boundingBox"]["x"]+row["boundingBox"]["width"] and
+                            row["boundingBox"]["y"]<=cy<=row["boundingBox"]["y"]+row["boundingBox"]["height"] for row in native_rows)
+                    layout_regions = [region for region in layout_regions if not inside_native_row(region)] + native_rows
                 added_regions = uncovered_text_regions(image, layout_regions,
-                    [picture["boundingBox"] for picture in page.artifact.get("imageRegions",[]) if picture.get("kind")=="docling_picture"])
+                    [picture["boundingBox"] for picture in page.artifact.get("imageRegions",[]) if picture.get("kind")=="docling_picture"]
+                    + [region["boundingBox"] for region in layout_regions if region["role"]=="picture"])
                 layout_artifact = {**page.artifact,"regions":[*layout_regions,*added_regions]}
                 regions = extract_region_set(image, layout_artifact, manifest=manifest, native_blocks=native)
                 width, height = image.size

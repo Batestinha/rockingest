@@ -14,6 +14,15 @@ class MapExtractionTest(unittest.TestCase):
         for args in (("38.5,-9.2", {}), ("38.5,-9.2", {"datum": "WGS84"}), ("-38.5 N,9.2 E", {"datum": "WGS84"}), ("91 N,9 W", {"datum": "WGS84"}), ("38° 80' N, 9° 0' W", {"datum": "WGS84"})):
             self.assertEqual(parse_printed_coordinates(args[0], **args[1])["status"], "unresolved")
 
+    def test_decimal_commas_and_fractional_minutes_preserve_explicit_axes(self):
+        for text in ("38,5 N; 9,25 O", "38°30' N; 9°15' W", "38°30,0' N; 9°15,0' W"):
+            result=parse_printed_coordinates(text,datum="WGS84")
+            self.assertEqual(result["status"],"coordinate_candidate")
+            self.assertEqual(result["coordinates"],[-9.25,38.5])
+            self.assertEqual(result["sourceText"],text)
+        for text in ("38,5,9,25", "38°30,5'10\"N 9°15'W"):
+            self.assertEqual(parse_printed_coordinates(text,datum="WGS84")["status"],"unresolved")
+
     def test_map_pin_and_camera_center_have_different_semantics(self):
         pin = parse_map_payload("https://maps.google.com/?q=38.5,-9.25")
         self.assertEqual(pin["status"], "coordinate_candidate")
@@ -34,6 +43,7 @@ class MapExtractionTest(unittest.TestCase):
     def test_arbitrary_urls_payloads_credentials_and_duplicate_queries_never_act(self):
         for payload in ("javascript:alert(1)", "file:///etc/passwd", "https://127.0.0.1/?q=38,-9", "https://maps.google.com.attacker.test/?q=38,-9", "https://user:secret@maps.google.com/?q=38,-9", "https://maps.google.com/?q=38,-9&q=0,0"):
             self.assertEqual(parse_map_payload(payload)["status"], "unresolved")
+        self.assertEqual(parse_map_payload("https://maps.google.com/?q=38.5%252C-9.25")["status"],"unresolved")
 
     def test_subject_association_needs_explicit_unique_leader(self):
         subjects = [{"id": "parking", "panelId": "panel"}, {"id": "sector", "panelId": "panel"}]

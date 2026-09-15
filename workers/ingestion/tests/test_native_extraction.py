@@ -1,6 +1,7 @@
 """Explicit native qualification, executed only in the isolated engine lane."""
 import os
 import json
+import base64
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,7 @@ class NativeExtractionTest(unittest.TestCase):
 
     def test_native_tesseract_diacritics_low_contrast_and_rotation(self):
         for image, recipe in [
+            (self.text_image("Aproximação 20 minutos"), "deskew_gray_psm6"),
             (self.text_image("Mecósdino 6a+"), "contrast_psm6"),
             (self.text_image("Aproximação 20 minutos", foreground="#999999"), "adaptive_psm6"),
             (self.text_image("Pedra do Urso").rotate(-90, expand=True), "rotate90_psm6"),
@@ -32,7 +34,7 @@ class NativeExtractionTest(unittest.TestCase):
                 self.assertIsNone(result["rejectionReason"])
                 self.assertTrue(result["words"])
                 self.assertTrue(all(0 <= word["confidence"] <= 100 for word in result["words"]))
-                expected = {"contrast_psm6": "Mecósdino", "adaptive_psm6": "Aproximação", "rotate90_psm6": "Pedra do Urso"}[recipe]
+                expected = {"deskew_gray_psm6":"Aproximação","contrast_psm6": "Mecósdino", "adaptive_psm6": "Aproximação", "rotate90_psm6": "Pedra do Urso"}[recipe]
                 self.assertIn(expected, result["text"])
 
     def test_native_negative_texture_kept_out_of_prose(self):
@@ -61,6 +63,22 @@ class NativeExtractionTest(unittest.TestCase):
         self.assertEqual(len(structures[0]["rows"]),4)
         self.assertTrue(all(len(row)==3 for row in structures[0]["rows"]))
         self.assertEqual(bounded_table_structure(Image.new("RGB",(200,200),"white")),[])
+
+    def test_native_qr_multiple_rotated_payloads_and_negative_image(self):
+        import cv2
+        from climbing_ingest_worker.map_extraction import decode_qr_codes
+        payloads=["geo:38.5,-9.25","https://maps.google.com/?q=38.6,-9.3"]
+        canvas=Image.new("RGB",(1100,600),"white")
+        for index,payload in enumerate(payloads):
+            code=cv2.QRCodeEncoder_create().encode(payload)
+            tile=Image.fromarray(code).resize((360,360),Image.Resampling.NEAREST)
+            canvas.paste(tile.rotate(90*index),(60+550*index,100))
+        decoded=decode_qr_codes(canvas)
+        self.assertEqual(len(decoded),2)
+        self.assertEqual({base64.b64decode(item["rawPayloadBase64"]).decode() for item in decoded},set(payloads))
+        self.assertTrue(all(item["location"]["status"]=="coordinate_candidate" for item in decoded))
+        self.assertTrue(all(0<=point[0]<=1 and 0<=point[1]<=1 for item in decoded for point in item["polygon"]))
+        self.assertEqual(decode_qr_codes(Image.new("RGB",(200,150),"white")),[])
 
     def test_native_image_only_layout_routes_scan_text_to_recorded_ocr(self):
         from climbing_ingest_worker.parsers import DoclingParser

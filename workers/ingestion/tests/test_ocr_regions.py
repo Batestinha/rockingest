@@ -2,11 +2,33 @@ import unittest
 from PIL import Image
 from climbing_ingest_worker.ocr_regions import (
     admit_region, apply_action, classify_regions, extract_region_set,
-    parser_gap_for_action, validate_action,
+    parser_gap_for_action, validate_action, native_aligned_text_rows,
 )
 
 
 class OcrRegionsTest(unittest.TestCase):
+    def test_native_aligned_columns_propose_rows_but_never_admit_uncorroborated_text(self):
+        blocks=[]
+        for index,name in enumerate(("Pedra Bonita","Via da Rocha","Outra Via")):
+            for x,width,text in ((.05,.04,f"{index+1}."),(.13,.2,name),(.4,.04,"6a")):
+                blocks.append({"text":text,"boundingBox":{"x":x,"y":.1+index*.05,"width":width,"height":.025},"origin":"source_native"})
+        rows=native_aligned_text_rows(blocks,[{"role":"picture","boundingBox":{"x":0,"y":0,"width":1,"height":1}}])
+        self.assertEqual(len(rows),3)
+        self.assertTrue(all(row["layoutRoleConflict"] for row in rows))
+        self.assertEqual(rows[0]["nativeRowText"],"1. Pedra Bonita 6a")
+        self.assertEqual(native_aligned_text_rows(blocks[:6],[]),[])
+        def empty(image,recipe):
+            return {"recipe":recipe,"text":"","confidence":None,"words":[],"rejectionReason":"empty_ocr"}
+        extracted=extract_region_set(Image.new("RGB",(600,500),"white"),{"regions":rows},manifest={},native_blocks=blocks,recipe_runner=empty)
+        self.assertTrue(all(not row["ordinaryProse"] for row in extracted["regions"]))
+
+    def test_native_chart_grade_counts_do_not_become_route_rows(self):
+        blocks=[]
+        for index,grade in enumerate(("6a","6b","6c")):
+            for x,width,text in ((.05,.04,str(index+1)),(.4,.04,grade)):
+                blocks.append({"text":text,"boundingBox":{"x":x,"y":.1+index*.05,"width":width,"height":.025}})
+        self.assertEqual(native_aligned_text_rows(blocks,[]),[])
+
     def region(self, role="text", texts=("Mecósdino V7", "Mecósdino V7")):
         return {"regionId": "region:one", "cropSha256": "a" * 64, "role": role,
                 "boundingBox": {"x": .1, "y": .1, "width": .8, "height": .3},

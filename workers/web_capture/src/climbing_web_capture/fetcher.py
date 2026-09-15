@@ -61,6 +61,8 @@ class SafeHttpFetcher:
         client: httpx.Client | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
+        max_fetch_seconds: float | None = None,
+        retain_cookies: bool = True,
     ) -> None:
         self.policy = policy
         self.user_agent = user_agent
@@ -70,6 +72,8 @@ class SafeHttpFetcher:
         self.clock = clock
         self.sleeper = sleeper
         self._last_request_at: float | None = None
+        self.max_fetch_seconds = max_fetch_seconds
+        self.retain_cookies = retain_cookies
         self._owns_client = client is None
         self.client = client or httpx.Client(
             follow_redirects=False,
@@ -127,6 +131,7 @@ class SafeHttpFetcher:
         extra_delay_seconds: float = 0.0,
         max_response_bytes: int | None = None,
         redirect_validator: Callable[[str], float | None] | None = None,
+        response_observer: Callable[[dict[str, object]], None] | None = None,
     ) -> FetchResult:
         requested_url = self.policy.validate(url)
         current_url = requested_url
@@ -134,14 +139,24 @@ class SafeHttpFetcher:
         redirect_chain: list[str] = []
         request_headers = dict(conditional_headers or {})
         limit = min(self.max_response_bytes, max_response_bytes or self.max_response_bytes)
+        started_at = self.clock()
+
+        def require_time() -> None:
+            if self.max_fetch_seconds is not None and self.clock() - started_at > self.max_fetch_seconds:
+                raise FetchError("Bounded capture deadline exceeded.")
 
         for redirect_number in range(self.max_redirects + 1):
+            require_time()
             self._throttle(current_delay_seconds)
+            if not self.retain_cookies:
+                self.client.cookies.clear()
             try:
                 with self.client.stream("GET", current_url, headers=request_headers) as response:
                     self._last_request_at = self.clock()
                     self._validate_connected_peer(response)
                     headers = safe_response_headers(response.headers)
+                    if response_observer is not None:
+                        response_observer({"url":current_url,"status":response.status_code,"headers":headers})
                     if response.status_code in REDIRECT_STATUSES:
                         location = response.headers.get("location")
                         if not location:
@@ -170,6 +185,7 @@ class SafeHttpFetcher:
                     chunks: list[bytes] = []
                     size = 0
                     for chunk in response.iter_bytes():
+                        require_time()
                         size += len(chunk)
                         if size > limit:
                             raise ResponseTooLargeError(f"Response from {current_url} exceeds {limit} bytes.")

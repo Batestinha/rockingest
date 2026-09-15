@@ -89,9 +89,13 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
                 excluded = [r["boundingBox"] for r in local_regions if r["role"] in {"text", "table", "legend", "chart", "qr_code", "pictogram"}]
                 payloads.append(("topo_hypothesis_v1", detect_topo(image, asset_sha256=asset["sha256"], labels=labels_from_regions(local_set), excluded_boxes=excluded)))
         for kind, payload in payloads:
-            written.append(db.write_extraction_artifact(job=job, source_page_id=source_page_id, artifact_type=kind,
+            artifact_id=db.write_extraction_artifact(job=job, source_page_id=source_page_id, artifact_type=kind,
                 extractor_name="source-visual-workflow", extractor_version=DETERMINISTIC_PARSER_VERSION,
-                payload={**payload, **common, "assetId": str(asset["source_asset_id"]), "assetSha256": asset["sha256"]}))
+                payload={**payload, **common, "assetId": str(asset["source_asset_id"]), "assetSha256": asset["sha256"]})
+            written.append(artifact_id)
+            if kind=="qr_observations_v1":
+                from .qr_requests import enqueue_qr_capture_requests
+                enqueue_qr_capture_requests(db,artifact_id=artifact_id,job=job,source_page_id=source_page_id,payload=payload)
     # Typed coordinate and attribute text is kept outside ordinary route parsing.
     coordinates = []
     observations = [item for item in visual_items if item["kind"] in {"attribute", "pictogram", "rating", "chart"}]

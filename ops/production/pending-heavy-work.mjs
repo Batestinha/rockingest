@@ -17,7 +17,9 @@ export async function pendingHeavyWork(database) {
       AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now()))`)
     || await exists(`SELECT 1 FROM web_sources source WHERE source.monitoring_status = 'active'
       AND source.next_check_at <= now() AND NOT EXISTS (SELECT 1 FROM web_source_checks existing
-        WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`);
+        WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`)
+    || await exists(`SELECT 1 FROM qr_capture_requests WHERE (state='queued' AND available_at<=now())
+      OR (state='running' AND lease_expires_at<=now())`);
   // The host calls this only after its global live-job fence. Recovery stays
   // in worker startup; a stranded last item must still cause that startup.
   const ingestion = await exists("SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing')")

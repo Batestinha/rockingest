@@ -12,6 +12,7 @@ from .db import WebCaptureDatabase
 from .models import CheckJob
 from .storage import ContentAddressedStore
 from .heavy_job import heavy_job_lease
+from .qr_capture import QrCaptureWorker
 
 logger = logging.getLogger("climbing_web_capture")
 
@@ -130,6 +131,7 @@ def main() -> None:
     )
     store = ContentAddressedStore(config.storage_dir)
     engine = WebCaptureEngine(config=config, store=store)
+    qr_capture = QrCaptureWorker(database,config,store)
     shutdown = ShutdownState()
 
     def request_shutdown(_signum: int, _frame: object) -> None:
@@ -141,8 +143,16 @@ def main() -> None:
     while not shutdown.requested:
         database.enqueue_due_checks()
         next_check_id = database.next_runnable_check_id()
+        next_qr_id = qr_capture.next_runnable()
         processed = False
-        if next_check_id is not None:
+        if next_qr_id is not None:
+            with heavy_job_lease(config.database_url,run_id=next_qr_id) as acquired:
+                if acquired:
+                    try:
+                        processed=qr_capture.process(next_qr_id)
+                    except Exception:
+                        logger.exception("Bounded QR capture failed; its finite lease recovery remains visible.")
+        elif next_check_id is not None:
             with heavy_job_lease(config.database_url, run_id=next_check_id) as acquired:
                 if acquired:
                     processed = process_one(

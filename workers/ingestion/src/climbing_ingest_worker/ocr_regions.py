@@ -17,7 +17,7 @@ from .evidence import (
 )
 
 SCHEMA_VERSION = "ocr_region_set_v2"
-CLASSIFIER_VERSION = "region-roles-v2"
+CLASSIFIER_VERSION = "region-roles-v3"
 MAX_WORDS = 4000
 MAX_TEXT_CHARS = 24000
 MAX_RETRIES = 2
@@ -188,6 +188,71 @@ def uncovered_text_regions(image: Any, regions: list[dict[str, Any]], picture_bo
     return output
 
 
+def native_aligned_text_rows(blocks: list[dict[str, Any]], regions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Recover separated table columns from native positions, before any OCR.
+
+    Repeated grade columns and numbered source rows identify a table layout;
+    they do not establish route identity or trust native text. Every combined
+    row still passes the same independent pixel OCR admission afterwards.
+    """
+    import re
+    from statistics import median
+
+    if len(blocks) > 4096:
+        raise ValueError("Native source text exceeds bounded layout input")
+    grade = re.compile(r"^(?:[1-9][abcABC][+]?|V(?:[0-9]{1,2}|B)|IV|VI{0,3}|proj[.]?)$",re.IGNORECASE)
+    anchors = [block for block in blocks if grade.fullmatch(str(block.get("text") or "").strip())]
+    columns: list[list[dict[str, Any]]] = []
+    for block in sorted(anchors,key=lambda value:value["boundingBox"]["x"]):
+        x=block["boundingBox"]["x"]
+        column=next((column for column in columns if abs(median(item["boundingBox"]["x"] for item in column)-x)<=.015),None)
+        if column is None:
+            columns.append([block])
+        else:
+            column.append(block)
+    output=[]
+    for column in columns:
+        if len(column)<3:
+            continue
+        recovered=[]
+        for anchor in column:
+            a=anchor["boundingBox"]
+            cy=a["y"]+a["height"]/2
+            same_row=[block for block in blocks if block["boundingBox"]["x"]<=a["x"]+.002 and
+                abs(block["boundingBox"]["y"]+block["boundingBox"]["height"]/2-cy)<=max(a["height"],block["boundingBox"]["height"])*.35]
+            starts=[block for block in same_row if re.match(r"^\s*\d{1,3}(?:[.:]|\s+\D)",str(block.get("text") or "")) and
+                    .04<a["x"]-block["boundingBox"]["x"]<.5]
+            if not starts:
+                continue
+            start=max(starts,key=lambda block:block["boundingBox"]["x"])
+            selected=sorted([block for block in same_row if block["boundingBox"]["x"]>=start["boundingBox"]["x"]-.002],
+                            key=lambda block:block["boundingBox"]["x"])
+            text=" ".join(str(block["text"]).strip() for block in selected)
+            if not re.search(r"\d+[.:]?\s+[^\d\W][\w\s.'’+-]{2,}\s+\S+$",text,re.UNICODE):
+                continue
+            padding=min(.003,a["height"]*.12)
+            left=max(0,min(block["boundingBox"]["x"] for block in selected)-padding)
+            top=max(0,min(block["boundingBox"]["y"] for block in selected)-padding)
+            right=min(1,max(block["boundingBox"]["x"]+block["boundingBox"]["width"] for block in selected)+padding)
+            bottom=min(1,max(block["boundingBox"]["y"]+block["boundingBox"]["height"] for block in selected)+padding)
+            box={"x":left,"y":top,"width":right-left,"height":bottom-top}
+            picture=False
+            for region in regions:
+                if region["role"]!="picture":
+                    continue
+                b=region["boundingBox"]
+                overlap=max(0,min(right,b["x"]+b["width"])-max(left,b["x"]))*max(0,min(bottom,b["y"]+b["height"])-max(top,b["y"]))
+                if overlap/(box["width"]*box["height"])>.55:
+                    picture=True
+            recovered.append({"role":"text","boundingBox":box,"layoutText":text,"nativeRowText":text,
+                "layoutOrigin":"source_native_aligned_columns","layoutRoleConflict":picture,"nativeComponents":selected})
+        if len(recovered)>=3:
+            output.extend(recovered)
+    if len(output)>MAX_REGIONS:
+        raise ValueError("Native table rows exceed bounded source region count")
+    return output
+
+
 def _valid_table(region: Mapping[str, Any]) -> bool:
     rows = region.get("rows")
     if not isinstance(rows, list) or len(rows) < 2:
@@ -243,7 +308,7 @@ def _prepare_image(image: Any, recipe: Mapping[str, Any]) -> tuple[Any, float]:
         lines = cv2.HoughLinesP(binary, 1, np.pi / 1800, threshold=40, minLineLength=max(30, image.width // 4), maxLineGap=12)
         angles = []
         if lines is not None:
-            for x1, y1, x2, y2 in lines[:, 0][:2000]:
+            for x1, y1, x2, y2 in np.asarray(lines).reshape(-1, 4)[:2000]:
                 value = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
                 if abs(value) <= 12:
                     angles.append(value)
@@ -331,7 +396,7 @@ def extract_region_set(
             r = region["boundingBox"]
             if r["x"] <= center[0] <= r["x"] + r["width"] and r["y"] <= center[1] <= r["y"] + r["height"]:
                 native.append(str(block.get("text") or ""))
-        region["nativeText"] = "\n".join(native)
+        region["nativeText"] = region.get("nativeRowText") or "\n".join(native)
         region["hypotheses"] = []
         if region["role"] in TEXT_ROLES | TYPED_TEXT_ROLES:
             recipe_ids = ["deskew_gray_psm6", "contrast_psm6", "adaptive_psm6"]

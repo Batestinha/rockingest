@@ -1,5 +1,6 @@
 """Cross-migration integration in the explicitly isolated disposable PostgreSQL lane."""
 import hashlib
+import base64
 import os
 import tempfile
 import unittest
@@ -33,6 +34,9 @@ class EvidenceDatabaseTest(unittest.TestCase):
         migrations = sorted(Path("db/migrations").glob("0*.sql"))
         migrations = [path for path in migrations if int(path.name[:3]) <= 30]
         migrations += [Path("/contract-migrations/031.sql"), Path("db/migrations/032_ocr_topo_evidence.sql"), Path("/contract-migrations/033.sql")]
+        if Path("/contract-migrations/036.sql").exists():
+            migrations.append(Path("/contract-migrations/036.sql"))
+        migrations.append(Path("db/migrations/037_qr_capture_requests.sql"))
         with cls.db.connect() as conn:
             for migration in migrations:
                 conn.execute(migration.read_text(encoding="utf-8"), prepare=False)
@@ -210,6 +214,9 @@ class EvidenceDatabaseTest(unittest.TestCase):
                 payload = conn.execute("SELECT payload FROM extraction_artifacts WHERE id=%s",[result["artifactIds"][0]]).fetchone()["payload"]
                 self.assertEqual(payload["matches"][0]["sourceCandidateId"],str(candidate))
                 self.assertNotIn("reconciliationTarget",payload["matches"][0])
+                first_source_state = payload["sourceStateSha256"]
+                if Path("/contract-migrations/036.sql").exists():
+                    self.assertEqual(first_source_state,conn.execute("SELECT input_sha256 FROM current_reconciliation_source_inputs WHERE ingestion_run_id=%s",[job.run_id]).fetchone()["input_sha256"])
                 competitor = str(conn.execute("""INSERT INTO candidate_entities(ingestion_run_id,source_document_id,source_page_id,entity_type,display_name,raw_payload)
                     VALUES(%s,%s,%s,'boulder_problem','Competing route','{}') RETURNING id""",[job.run_id,job.source_document_id,page]).fetchone()["id"])
                 conn.execute("INSERT INTO candidate_identity_contexts(candidate_id,revision,identity_json,origin,reason) VALUES(%s,1,%s,'source_native','fixture')",[competitor,Jsonb(identity)])
@@ -219,6 +226,87 @@ class EvidenceDatabaseTest(unittest.TestCase):
                 payload = conn.execute("SELECT payload FROM extraction_artifacts WHERE id=%s",[changed["artifactIds"][0]]).fetchone()["payload"]
                 self.assertEqual(payload["matches"][0]["status"],"needs_match_review")
                 self.assertEqual(len(payload["matches"][0]["candidateIds"]),2)
+                if first_source_state:
+                    self.assertNotEqual(payload["sourceStateSha256"],first_source_state)
+
+    def qr_request(self,directory):
+        from climbing_ingest_worker.map_extraction import parse_map_payload
+        from climbing_ingest_worker.qr_requests import enqueue_qr_capture_requests
+        job,page,region=self.source(directory)
+        review=self.review(job,page)
+        persist_page_adjudication(self.db,job=job,source_page_id=page,runtime_review_id=review,actions=[self.action(region)])
+        url="https://maps.app.goo.gl/fixture"
+        payload={"schemaVersion":"qr_observations_v1","sourceDocumentId":job.source_document_id,"sourcePageId":page,"items":[{
+            "decoded":True,"rawPayloadBase64":base64.b64encode(url.encode()).decode(),"payloadSha256":hashlib.sha256(url.encode()).hexdigest(),
+            "location":parse_map_payload(url)}]}
+        artifact=self.db.write_extraction_artifact(job=job,source_page_id=page,artifact_type="qr_observations_v1",extractor_name="fixture",extractor_version="fixture",payload=payload)
+        request=enqueue_qr_capture_requests(self.db,artifact_id=artifact,job=job,source_page_id=page,payload=payload)[0]
+        self.assertEqual(enqueue_qr_capture_requests(self.db,artifact_id=artifact,job=job,source_page_id=page,payload=payload),[])
+        return job,page,artifact,request
+
+    def test_qr_capture_binds_raw_source_redirect_files_and_terminal_artifact(self):
+        import httpx
+        import psycopg
+        from types import SimpleNamespace
+        from climbing_web_capture.qr_capture import QrCaptureWorker,capture_link
+        from climbing_web_capture.storage import ContentAddressedStore
+        with tempfile.TemporaryDirectory() as directory:
+            job,page,original,request_id=self.qr_request(directory)
+            config=SimpleNamespace(user_agent="FixtureCapture/1")
+            store=ContentAddressedStore(Path(directory))
+            worker=QrCaptureWorker(self.db,config,store)
+            request=worker.claim(request_id)
+            self.assertEqual(request["attempt_count"],1)
+            self.assertIsNone(worker.claim(request_id))
+            with httpx.Client(transport=httpx.MockTransport(lambda request:httpx.Response(302,headers={"Location":"https://maps.google.com/?q=38.5,-9.25"})
+                if request.url.host=="maps.app.goo.gl" else httpx.Response(200,content=b"source response"))) as client:
+                result=capture_link(request,config=config,store=store,client=client,resolver=lambda host,port:["93.184.216.34"])
+            artifact_id=worker.finish(request,result)
+            with self.db.connect() as conn:
+                row=conn.execute("SELECT * FROM qr_capture_requests WHERE id=%s",[request_id]).fetchone()
+                self.assertEqual(row["state"],"succeeded")
+                self.assertEqual(str(row["result_artifact_id"]),artifact_id)
+                artifact=conn.execute("SELECT * FROM extraction_artifacts WHERE id=%s",[artifact_id]).fetchone()
+                self.assertEqual(artifact["payload"]["originalQrArtifactId"],original)
+                self.assertEqual(artifact["payload"]["items"][0]["coordinates"],[-9.25,38.5])
+                attempt=conn.execute("SELECT * FROM qr_capture_attempts WHERE request_id=%s",[request_id]).fetchone()
+                self.assertEqual(attempt["capture_manifest_storage_path"],artifact["storage_path"])
+                self.assertEqual(attempt["capture_json"]["responseSha256"],hashlib.sha256(b"source response").hexdigest())
+                self.assertEqual(conn.execute("SELECT count(*) AS n FROM extraction_artifacts WHERE ingestion_run_id=%s AND storage_path IS NOT NULL",[job.run_id]).fetchone()["n"],2)
+                with self.assertRaises(psycopg.Error),conn.transaction():
+                    conn.execute("UPDATE qr_capture_requests SET state='queued',result_artifact_id=NULL WHERE id=%s",[request_id])
+                with self.assertRaises(psycopg.Error),conn.transaction():
+                    conn.execute("UPDATE qr_capture_attempts SET capture_json='{}' WHERE request_id=%s",[request_id])
+            with self.assertRaisesRegex(RuntimeError,"lease lost"):
+                worker.finish(request,result)
+
+    def test_qr_capture_interrupted_claims_end_after_three_attempts(self):
+        import psycopg
+        from types import SimpleNamespace
+        from climbing_web_capture.qr_capture import QrCaptureWorker
+        from climbing_web_capture.storage import ContentAddressedStore
+        with tempfile.TemporaryDirectory() as directory:
+            job,page,original,request_id=self.qr_request(directory)
+            worker=QrCaptureWorker(self.db,SimpleNamespace(user_agent="FixtureCapture/1"),ContentAddressedStore(Path(directory)))
+            for number in (1,2,3):
+                with self.db.connect() as conn:
+                    conn.execute("UPDATE qr_capture_requests SET available_at=now() WHERE id=%s",[request_id])
+                request=worker.claim(request_id)
+                self.assertEqual(request["attempt_count"],number)
+                with self.db.connect() as conn:
+                    with self.assertRaises(psycopg.Error),conn.transaction():
+                        conn.execute("UPDATE qr_capture_requests SET attempt_count=0 WHERE id=%s",[request_id])
+                    with self.assertRaises(psycopg.Error),conn.transaction():
+                        conn.execute("UPDATE qr_capture_requests SET request_json='{}' WHERE id=%s",[request_id])
+                    conn.execute("UPDATE qr_capture_requests SET lease_expires_at=now()-interval '1 second' WHERE id=%s",[request_id])
+                worker.next_runnable()
+            self.assertIsNone(worker.claim(request_id))
+            with self.db.connect() as conn:
+                self.assertEqual(conn.execute("SELECT state FROM qr_capture_requests WHERE id=%s",[request_id]).fetchone()["state"],"failed")
+                self.assertEqual(conn.execute("SELECT count(*) AS n FROM qr_capture_attempts WHERE request_id=%s",[request_id]).fetchone()["n"],3)
+                with self.assertRaises(psycopg.Error),conn.transaction():
+                    conn.execute("""INSERT INTO qr_capture_requests(qr_artifact_id,qr_item_index,ingestion_run_id,source_document_id,source_page_id,request_json)
+                        VALUES(%s,1,%s,%s,%s,'{}')""",[original,job.run_id,job.source_document_id,page])
 
 
 if __name__ == "__main__":
