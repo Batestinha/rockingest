@@ -106,7 +106,7 @@ export const CandidatePayloadSchema = z.discriminatedUnion("entityType", [
   }),
   RouteBaseCandidateSchema.extend({
     entityType: z.literal("boulder_problem"),
-    gradeSystem: z.literal("font_boulder").default("font_boulder"),
+    gradeSystem: z.enum(["font_boulder", "hueco_boulder"]).default("font_boulder"),
     sitStart: ExtractedFieldSchema(z.boolean()).optional()
   }),
   RouteBaseCandidateSchema.extend({

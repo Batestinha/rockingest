@@ -66,7 +66,7 @@ export type GradeNormalization =
   | {
       kind: "grade";
       raw: string;
-      system: "french_sport" | "font_boulder";
+      system: "french_sport" | "font_boulder" | "hueco_boulder";
       normalized: string;
       confidence: number;
     }
@@ -119,6 +119,14 @@ export function normalizeFontGrade(raw: string): GradeNormalization {
     reason: "Not a recognized Font boulder grade",
     confidence: 0.2
   };
+}
+
+export function normalizeHuecoGrade(raw: string): GradeNormalization {
+  const normalized = raw.trim().replace(/^hueco\s*[:\s-]\s*/iu, "").toUpperCase();
+  if (/^V(?:B|[0-9]|1[0-7])[+-]?$/u.test(normalized)) {
+    return { kind: "grade", raw, system: "hueco_boulder", normalized, confidence: 0.98 };
+  }
+  return { kind: "unrecognized", raw, reason: "Not a recognized explicit Hueco boulder grade", confidence: 0.2 };
 }
 
 export function normalizeLengthMeters(raw: string): { raw: string; meters?: number; confidence: number } {
