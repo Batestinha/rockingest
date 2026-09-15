@@ -1,4 +1,9 @@
-import { canonicalJson, requireValue } from "./local-release-contract.mjs";
+import { canonicalJson, requireValue, validateLocalInventory } from "./local-release-contract.mjs";
+
+export function applicationRuntimeForInventory(inventory) {
+  validateLocalInventory(inventory);
+  return { cutoverPhase: inventory.cutoverPhase, migrationCeiling: inventory.migrationCeiling };
+}
 
 // A release authority may resume its own transition. It may never reactivate
 // an old coordinated set over work another release manager has since enabled.

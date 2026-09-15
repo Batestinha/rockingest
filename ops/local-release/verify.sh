@@ -11,6 +11,7 @@ export PYTHONPATH=/workspace/workers/ingestion/src
 export PYTHONDONTWRITEBYTECODE=1
 export TOPOMARE_PLATFORM_ROOT=/providers/platform
 export ROCKDB_ROOT=/providers/rockdb
+if [[ $1 == worker-tests || $1 == protected-tests ]]; then export ROCKINGEST_NATIVE_TESTS=1; fi
 if [[ -d /component-evidence ]]; then
   [[ ! -e source-evidence && ! -L source-evidence ]] || { echo "candidate contains controller evidence path" >&2; exit 1; }
   ln -s /component-evidence source-evidence

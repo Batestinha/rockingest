@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { atomicJson, atomicBytes, readBoundedJson, runPromotion } from "../../scripts/lib/release-journal.mjs";
 import { validateVerification } from "../../scripts/lib/local-verification.mjs";
 import { stageRecovery } from "./recovery.mjs";
-import { assertActivationOwner, assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
+import { applicationRuntimeForInventory, assertActivationOwner, assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
 import { checkedProcess, integrationCheck, scanImage } from "./checks.mjs";
 import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
 import { randomUUID } from "node:crypto";
@@ -208,7 +208,7 @@ export async function protectedCorpus(base, directory) {
   for (const file of ["test_candidates.py", "test_parsers.py", "test_rendered_tables.py", "test_eval_parser.py",
     "test_ocr_regions.py", "test_topo_extraction.py", "test_map_extraction.py", "test_guidebook_observations.py",
     "test_visual_observations.py", "test_component_evaluation.py", "test_georeference.py", "test_pdf_objects.py",
-    "test_evidence_pipeline.py", "test_topo_matching.py", "test_model_provenance.py", "test_release_component_staging.py"]) {
+    "test_evidence_pipeline.py", "test_topo_matching.py", "test_model_provenance.py", "test_release_component_staging.py", "test_native_extraction.py"]) {
     // Older bases do not contain the extraction component test suites.
     if (!(await lstat(path.join(base, "workers/ingestion/tests", file)).catch(() => null))) continue;
     await copyFile(path.join(base, "workers/ingestion/tests", file), path.join(directory, "tests", file));
@@ -400,6 +400,7 @@ async function activate(context, built) {
     const app = release.services.find(service => service.name === "rockingest");
     app.source.commit = built.source.commit; app.source.tree = built.source.tree;
     app.applicationInventorySchema = built.inventory.schemaVersion;
+    app.applicationRuntime = applicationRuntimeForInventory(built.inventory);
     app.images = built.inventory.artifacts.map(artifact => ({ name: artifact.runtimeKey, reference: artifact.reference,
       digest: artifact.digest, platform: "linux/amd64" })).sort((a, b) => a.name.localeCompare(b.name));
     release.signing = { method: "ssh-verify-blob", principal: signer.principal, namespace: signer.namespace,

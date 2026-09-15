@@ -6,6 +6,7 @@ import path from "node:path";
 import { LOCAL_CUTOVER_PHASE, LOCAL_MIGRATION_CEILING, localReleaseTargets, validateLocalInventory, validateLocalImageReceipt, sha256 } from "../lib/local-release-contract.mjs";
 import { validateInventoryShape } from "../release-build-contract.mjs";
 import { verifyBuildInputs } from "../local-build-inputs.mjs";
+import { applicationRuntimeForInventory } from "../lib/release-activation.mjs";
 
 function fixture() {
   const digest = `sha256:${"a".repeat(64)}`;
@@ -82,6 +83,16 @@ test("evidence review binds Catalog V2 to migration 037 and preserves historical
   ]) { const changed = structuredClone(next); mutate(changed); assert.throws(() => validateInventoryShape(changed)); }
   const rewritten = structuredClone(historical); rewritten.providerContracts.catalogProposalVersion = 2;
   assert.throws(() => validateInventoryShape(rewritten), /providers_invalid/u);
+});
+test("coordinated runtime binds the exact verified application phase and migration ceiling", () => {
+  const old = fixture();
+  assert.deepEqual(applicationRuntimeForInventory(old), { cutoverPhase: "local_parser_releases", migrationCeiling: "030_local_parser_releases.sql" });
+  const next = { ...old, cutoverPhase: "evidence_review", migrationCeiling: "037_qr_capture_requests.sql", providerContracts: { ...old.providerContracts, catalogProposalVersion: 2 } };
+  assert.deepEqual(applicationRuntimeForInventory(next), { cutoverPhase: "evidence_review", migrationCeiling: "037_qr_capture_requests.sql" });
+  for (const change of [value => value.migrationCeiling = "030_local_parser_releases.sql", value => value.cutoverPhase = "unknown", value => value.providerContracts.catalogProposalVersion = 1,
+    value => value.artifacts[0].reference = "169.254.74.1:5055/topomare/rockingest-database:latest"]) {
+    const invalid = structuredClone(next); change(invalid); assert.throws(() => applicationRuntimeForInventory(invalid));
+  }
 });
 test("retained build inputs reject missing, changed and indirect archives", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rockingest-inputs-"));
