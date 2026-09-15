@@ -19,7 +19,7 @@ SOURCE_ROOT = Path('/srv/topomare-data/release-authority/providers/platform-host
 REPOSITORY = 'https://github.com/Batestinha/topomare-platform'
 FILES = sorted(['build-release-set.mjs', 'cli.mjs', 'cutover-manager.mjs', 'gateway-manager.mjs', 'hardware-gates.mjs',
     'heavy-work-dispatch.mjs', 'heavy-work-runner.mjs', 'host-inspect.mjs', 'platform-restore-contract.mjs',
-    'platform-restore.mjs', 'pressure-guard.mjs', 'readiness-manager.mjs', 'recovery-manager.mjs', 'recovery-snapshot.mjs',
+    'platform-restore.mjs', 'pressure-guard.mjs', 'readiness-manager.mjs', 'recovery-manager.mjs', 'recovery-snapshot.mjs', 'security-gates.mjs',
     'rehearsal-manager.mjs', 'release-manager.mjs', 'soak-manager.mjs', 'storage-guard.mjs', 'storage-monitor.mjs',
     'volume-manager.mjs', 'lib/container-policy.mjs', 'lib/contract.mjs', 'lib/gateway.mjs', 'lib/render.mjs',
     'lib/runtime-environment.mjs', 'schemas/host-profile.v1.schema.json', 'schemas/release-set.v1.schema.json',
