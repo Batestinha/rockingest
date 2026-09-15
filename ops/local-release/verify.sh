@@ -35,10 +35,12 @@ case $1 in
     for provider in platform rockdb; do
       mkdir -p "/workspace/.providers/$provider/packages/contracts"
       cp -a "/providers/$provider/packages/contracts/." "/workspace/.providers/$provider/packages/contracts/"
+      mkdir -p "/workspace/.providers/$provider/services/api/src"
+      cp "/providers/$provider/services/api/src/server.ts" "/workspace/.providers/$provider/services/api/src/server.ts"
       ln -s /app/node_modules "/workspace/.providers/$provider/node_modules"
     done
-    mkdir -p /workspace/.providers/platform/services/api/src
-    cp /providers/platform/services/api/src/server.ts /workspace/.providers/platform/services/api/src/server.ts
+    mkdir -p /workspace/.providers/rockdb/packages/pixel-decoder/src
+    cp /providers/rockdb/packages/pixel-decoder/src/index.ts /workspace/.providers/rockdb/packages/pixel-decoder/src/index.ts
     TOPOMARE_PLATFORM_ROOT=/workspace/.providers/platform ROCKDB_ROOT=/workspace/.providers/rockdb npm run test:provider-contracts
     ;;
   protected-tests)
