@@ -12,8 +12,9 @@ import {
   type FileHandle
 } from "node:fs/promises";
 import path from "node:path";
+import { MAX_SOURCE_UPLOAD_BYTES } from "@topomare/rockingest-core";
 
-export const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = MAX_SOURCE_UPLOAD_BYTES;
 export const ABANDONED_UPLOAD_AGE_MS = 24 * 60 * 60 * 1_000;
 const HEADER_BYTES = 16;
 const STAGING_DIRECTORY = ".upload-staging";
@@ -132,7 +133,7 @@ export function detectUploadMediaType(header: Uint8Array): SupportedUploadMediaT
   return null;
 }
 
-function allowedExtensions(mediaType: SupportedUploadMediaType): readonly string[] {
+export function allowedExtensions(mediaType: SupportedUploadMediaType): readonly string[] {
   switch (mediaType) {
     case "application/pdf": return [".pdf"];
     case "image/png": return [".png"];
@@ -155,7 +156,7 @@ async function requireSafeDirectory(directory: string): Promise<void> {
   }
 }
 
-async function prepareUploadDirectories(storageRoot: string): Promise<{
+export async function prepareUploadDirectories(storageRoot: string): Promise<{
   stagingDirectory: string;
   originalsDirectory: string;
 }> {
@@ -354,13 +355,22 @@ async function sha256PublishedFile(
   }
 }
 
-export async function publishStagedDocumentUpload(upload: StagedDocumentUpload): Promise<void> {
+export async function publishStagedDocumentUpload(
+  upload: StagedDocumentUpload,
+  options: { retainStaging?: boolean } = {}
+): Promise<void> {
   const stagedMetadata = await lstat(upload.stagingPath);
+  // A resumable completion retains its staging name until the DB commit. A
+  // crashed completion can therefore replay the exact already-published inode.
+  const previousTarget = options.retainStaging && stagedMetadata.nlink === 2
+    ? await lstat(upload.storagePath).catch(() => null) : null;
+  const replayLink = previousTarget?.isFile() && !previousTarget.isSymbolicLink()
+    && previousTarget.dev === stagedMetadata.dev && previousTarget.ino === stagedMetadata.ino;
   if (
     !stagedMetadata.isFile()
     || stagedMetadata.isSymbolicLink()
     || (stagedMetadata.mode & 0o7777) !== 0o400
-    || stagedMetadata.nlink !== 1
+    || (stagedMetadata.nlink !== 1 && !replayLink)
     || stagedMetadata.size !== upload.sizeBytes
   ) {
     throw new DocumentUploadError("unsafe_storage", "Upload staging file is unsafe.", 500);
@@ -384,6 +394,7 @@ export async function publishStagedDocumentUpload(upload: StagedDocumentUpload):
   if (published) {
     await syncDirectory(path.dirname(upload.storagePath));
   }
+  if (options.retainStaging) return;
   await unlink(upload.stagingPath);
   await syncDirectory(path.dirname(upload.stagingPath));
 }

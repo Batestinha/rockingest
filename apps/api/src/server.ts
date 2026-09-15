@@ -3,7 +3,9 @@ import Fastify, { LogController } from "fastify";
 import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
 import { ROCKINGEST_CANONICAL_ORIGIN, config } from "./config.js";
 import { closeDb, pool } from "./db.js";
-import { cleanupAbandonedDocumentUploads } from "./documentUpload.js";
+import { cleanupAbandonedDocumentUploads, MAX_UPLOAD_BYTES } from "./documentUpload.js";
+import { ResumableUploadService } from "./resumableUploadService.js";
+import { registerResumableUploadRoutes } from "./routes/resumableUploads.js";
 import { registerInternalMutationAuthorization } from "./internalAuthorization.js";
 import { readRuntimeToken } from "./runtimeSecret.js";
 import { buildMonitoringApp } from "./monitoring.js";
@@ -36,7 +38,7 @@ const app = Fastify({
 await app.register(multipart, {
   throwFileSizeLimit: false,
   limits: {
-    fileSize: 250 * 1024 * 1024,
+    fileSize: MAX_UPLOAD_BYTES,
     files: 1,
     fields: 0,
     parts: 1
@@ -77,6 +79,8 @@ await registerTopomareBrowserRoutes(
 );
 
 await registerDocumentRoutes(app);
+const resumableUploads = new ResumableUploadService(pool, config.STORAGE_DIR);
+await registerResumableUploadRoutes(app, resumableUploads);
 await registerWorkspaceDataRoutes(app);
 await registerCandidateRoutes(app);
 await registerCatalogPublicationRoutes(
@@ -145,6 +149,7 @@ async function cleanAbandonedUploads(): Promise<void> {
   abandonedUploadCleanupRunning = true;
   try {
     const removed = await cleanupAbandonedDocumentUploads(config.STORAGE_DIR);
+    await resumableUploads.cleanupExpired();
     if (removed.length) {
       app.log.info({ removedCount: removed.length }, "removed abandoned upload staging files");
     }

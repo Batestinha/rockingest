@@ -1,8 +1,10 @@
-import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./browser-auth.js";
+import { SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./browser-auth.js";
 import { z } from "zod";
+import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
+import { hashSourceUpload } from "./uploadManifest.js";
 
 const WORKSPACE = "/api/workspace/v1";
-export const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = MAX_SOURCE_UPLOAD_BYTES;
 export const ACCEPTED_UPLOAD_TYPES = [
   "application/pdf",
   "image/png",
@@ -458,32 +460,75 @@ function queryString(input: Record<string, string | number | undefined>): string
   return query.toString();
 }
 
-export function uploadDocument(file: File, onProgress: (percentage: number) => void = () => undefined): Promise<z.infer<typeof DocumentMutationSchema>> {
-  if (file.size > MAX_UPLOAD_BYTES) return Promise.reject(new ApiError(413, "file_too_large", "Files must be 250 MiB or smaller."));
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    request.open("POST", `${WORKSPACE}/documents`);
-    request.withCredentials = true;
-    request.responseType = "json";
-    request.setRequestHeader("x-topomare-csrf", csrfToken());
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
-    });
-    request.addEventListener("error", () => reject(new ApiError(0, "network_error", "The upload connection failed.")));
-    request.addEventListener("abort", () => reject(new ApiError(0, "upload_aborted", "The upload was cancelled.")));
-    request.addEventListener("load", () => {
-      if (request.status === 401) window.dispatchEvent(new Event(AUTH_INVALID_EVENT));
-      const body: unknown = request.response ?? (() => { try { return JSON.parse(request.responseText) as unknown; } catch { return null; } })();
-      if (request.status < 200 || request.status >= 300) return reject(apiError(request.status, body));
-      const parsed = DocumentMutationSchema.safeParse(body);
-      if (!parsed.success) return reject(new ApiError(502, "invalid_response", "The server returned an invalid upload response."));
-      onProgress(100);
-      resolve(parsed.data);
-    });
-    const form = new FormData();
-    form.append("file", file, file.name);
-    request.send(form);
-  });
+export type UploadPhase = "checking source" | "uploading" | "verifying source";
+const ResumeSchema = z.object({ uploadId: z.string().uuid().optional(), requestId: z.string().uuid(), manifestSha256: z.string().regex(/^[a-f0-9]{64}$/u) }).strict();
+function resumeKey(file: File): string { return `rockingest.upload.v1:${JSON.stringify([file.name, file.size, file.lastModified])}`; }
+function clearUploadResume(file: File) { try { localStorage.removeItem(resumeKey(file)); } catch { /* Transfer still works without browser persistence. */ } }
+
+export async function cancelDocumentUpload(file: File, uploadId?: string): Promise<void> {
+  if (!uploadId) {
+    try {
+      const saved = ResumeSchema.safeParse(JSON.parse(localStorage.getItem(resumeKey(file)) ?? "null"));
+      if (saved.success) uploadId = saved.data.uploadId;
+    } catch { /* No persisted session. */ }
+  }
+  if (uploadId) await mutationJson("POST", `${WORKSPACE}/uploads/${uploadId}/cancel`, SourceUploadStatusSchema, {});
+  clearUploadResume(file);
+}
+
+export async function uploadDocument(file: File, onProgress: (percentage: number) => void = () => undefined,
+  options: { signal?: AbortSignal; onPhase?: (phase: UploadPhase, session?: SourceUploadStatus) => void } = {}
+): Promise<z.infer<typeof DocumentMutationSchema>> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, "file_too_large", "Files must be 10 GB (10,000,000,000 bytes) or smaller.");
+  if (!file.size) throw new ApiError(400, "empty_upload", "Source files must not be empty.");
+  const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
+  const mediaType = ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp" } as Record<string, string>)[extension];
+  if (!mediaType) throw new ApiError(415, "unsupported_format", "Use PDF, PNG, JPEG, WebP, TIFF, or BMP.");
+  options.onPhase?.("checking source");
+  const { manifest, manifestSha256 } = await hashSourceUpload(file, mediaType, onProgress, options.signal);
+  let resume: z.infer<typeof ResumeSchema> = { requestId: crypto.randomUUID(), manifestSha256 };
+  try {
+    const found = ResumeSchema.safeParse(JSON.parse(localStorage.getItem(resumeKey(file)) ?? "null"));
+    if (found.success && found.data.manifestSha256 === manifestSha256) resume = found.data;
+  } catch { /* Missing or invalid persistence starts a fresh verified transfer. */ }
+  const save = () => { try { localStorage.setItem(resumeKey(file), JSON.stringify(resume)); } catch { /* Optional persistence. */ } };
+  save();
+  let session: SourceUploadStatus | undefined;
+  if (resume.uploadId) {
+    try { session = await requestJson(`${WORKSPACE}/uploads/${resume.uploadId}`, SourceUploadStatusSchema, { signal: options.signal ?? null }); }
+    catch (error) { if (!(error instanceof ApiError && [404, 410].includes(error.status))) throw error; }
+  }
+  if (!session || ["cancelled", "expired"].includes(session.status)) {
+    if (resume.uploadId || session) resume = { requestId: crypto.randomUUID(), manifestSha256 };
+    save();
+    session = await requestJson(`${WORKSPACE}/uploads`, SourceUploadStatusSchema, { method: "POST", signal: options.signal ?? null,
+      headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() }, body: JSON.stringify({ requestId: resume.requestId, manifest }) });
+    resume.uploadId = session.uploadId;
+    save();
+  }
+  if (session.manifestSha256 !== manifestSha256 || session.sizeBytes !== file.size) throw new ApiError(409, "resume_source_changed", "The selected source does not match this upload session.");
+  options.onPhase?.("uploading", session);
+  onProgress(Math.floor(session.committedBytes / file.size * 100));
+  while (session.status === "active" && session.committedBytes < file.size) {
+    options.signal?.throwIfAborted();
+    const offset = session.committedBytes;
+    const chunk = file.slice(offset, Math.min(offset + manifest.chunkSizeBytes, file.size), "application/octet-stream");
+    const next: SourceUploadStatus = await requestJson(`${WORKSPACE}/uploads/${session.uploadId}/chunks/${offset}`, SourceUploadStatusSchema,
+      { method: "PUT", signal: options.signal ?? null, headers: { "content-type": "application/octet-stream", "x-topomare-csrf": csrfToken(),
+        "x-upload-sha256": manifest.chunkSha256s[offset / manifest.chunkSizeBytes]! }, body: chunk });
+    if (next.uploadId !== session.uploadId || next.manifestSha256 !== manifestSha256 || next.committedBytes !== offset + chunk.size) {
+      throw new ApiError(502, "invalid_upload_checkpoint", "The server returned an invalid upload checkpoint.");
+    }
+    session = next;
+    options.onPhase?.("uploading", session);
+    onProgress(Math.floor(session.committedBytes / file.size * 100));
+  }
+  options.onPhase?.("verifying source", session);
+  const result = await requestJson(`${WORKSPACE}/uploads/${session.uploadId}/complete`, DocumentMutationSchema,
+    { method: "POST", signal: options.signal ?? null, headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() }, body: "{}" });
+  clearUploadResume(file);
+  onProgress(100);
+  return result;
 }
 
 const OkSchema = z.object({ ok: z.literal(true) }).passthrough();

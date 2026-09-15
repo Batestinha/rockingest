@@ -13,7 +13,7 @@ const RUN_LOAD_ACCEPTANCE = process.env.ROCKINGEST_RUN_UPLOAD_LOAD_ACCEPTANCE ==
 const CHUNK_BYTES = 1024 * 1024;
 const MAX_RSS_GROWTH_BYTES = 96 * 1024 * 1024;
 
-test("250 MiB upload remains bounded to chunk-scale API memory", {
+test("exactly 10 GB upload remains bounded to chunk-scale API memory", {
   skip: RUN_LOAD_ACCEPTANCE
     ? false
     : "set ROCKINGEST_RUN_UPLOAD_LOAD_ACCEPTANCE=1 in an isolated CI runner"
@@ -27,9 +27,9 @@ test("250 MiB upload remains bounded to chunk-scale API memory", {
 
   async function* exactMaximumUpload(): AsyncGenerator<Uint8Array> {
     yield firstChunk;
-    for (let index = 1; index < MAX_UPLOAD_BYTES / CHUNK_BYTES; index += 1) {
+    for (let offset = CHUNK_BYTES; offset < MAX_UPLOAD_BYTES; offset += CHUNK_BYTES) {
       peakRss = Math.max(peakRss, process.memoryUsage().rss);
-      yield repeatedChunk;
+      yield repeatedChunk.subarray(0, Math.min(CHUNK_BYTES, MAX_UPLOAD_BYTES - offset));
     }
   }
 

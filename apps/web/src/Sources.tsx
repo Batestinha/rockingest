@@ -36,6 +36,7 @@ import {
   MAX_UPLOAD_BYTES,
   ingestApi,
   uploadDocument,
+  cancelDocumentUpload,
   type DocumentPage,
   type SourceDocument,
   type WebSource
@@ -44,13 +45,14 @@ import {
 const { Paragraph, Text, Title } = Typography;
 const allowedExtensions = new Set(["pdf", "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp"]);
 
-type UploadState = "queued" | "uploading" | "complete" | "failed";
+type UploadState = "queued" | "uploading" | "complete" | "failed" | "paused" | "cancelled";
 interface QueuedUpload {
   id: string;
   file: File;
   status: UploadState;
   progress: number;
   note?: string;
+  uploadId?: string;
 }
 
 function displayDate(value: unknown): string {
@@ -66,14 +68,16 @@ function value(item: Record<string, unknown>, key: string): string {
 }
 
 function uploadValidation(file: File): string | null {
-  if (file.size > MAX_UPLOAD_BYTES) return "File exceeds the 250 MiB limit.";
+  if (file.size > MAX_UPLOAD_BYTES) return "File exceeds the 10 GB (10,000,000,000 bytes) limit.";
+  if (!file.size) return "Source files must not be empty.";
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const knownMime = ACCEPTED_UPLOAD_TYPES.includes(file.type as (typeof ACCEPTED_UPLOAD_TYPES)[number]);
   if (!knownMime && !allowedExtensions.has(extension)) return "Use PDF, PNG, JPEG, WebP, TIFF, or BMP.";
   return null;
 }
 
-function UploadQueue({ entries }: { entries: QueuedUpload[] }) {
+function UploadQueue({ entries, pause, resume, cancel }: { entries: QueuedUpload[];
+  pause: (entry: QueuedUpload) => void; resume: (entry: QueuedUpload) => void; cancel: (entry: QueuedUpload) => void }) {
   if (!entries.length) return null;
   return (
     <List
@@ -90,6 +94,11 @@ function UploadQueue({ entries }: { entries: QueuedUpload[] }) {
             </Space>
             <Progress percent={entry.progress} status={entry.status === "failed" ? "exception" : entry.status === "complete" ? "success" : "active"} size="small" />
             {entry.note ? <Text type={entry.status === "failed" ? "danger" : "secondary"}>{entry.note}</Text> : null}
+            <Space>
+              {entry.status === "uploading" ? <Button size="small" icon={<Pause size={14} />} onClick={() => pause(entry)}>Pause</Button> : null}
+              {["failed", "paused"].includes(entry.status) ? <Button size="small" icon={<Play size={14} />} onClick={() => resume(entry)}>Resume</Button> : null}
+              {!["complete", "cancelled"].includes(entry.status) ? <Button size="small" onClick={() => cancel(entry)}>Cancel transfer</Button> : null}
+            </Space>
           </div>
         </List.Item>
       )}
@@ -106,6 +115,7 @@ function FileSources() {
   const [loading, setLoading] = useState(true);
   const [pagesLoading, setPagesLoading] = useState(false);
   const uploadActive = useRef(false);
+  const activeUpload = useRef<{ id: string; controller: AbortController } | undefined>(undefined);
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -128,10 +138,16 @@ function FileSources() {
     const next = uploads.find((entry) => entry.status === "queued");
     if (!next || uploadActive.current) return;
     uploadActive.current = true;
+    const controller = new AbortController();
+    activeUpload.current = { id: next.id, controller };
     setUploads((current) => current.map((entry) => entry.id === next.id ? { ...entry, status: "uploading" } : entry));
     void uploadDocument(next.file, (progress) => {
       setUploads((current) => current.map((entry) => entry.id === next.id ? { ...entry, progress } : entry));
-    }).then((result) => {
+    }, { signal: controller.signal, onPhase: (phase, session) => {
+      setUploads((current) => current.map((entry) => entry.id === next.id ? {
+        ...entry, note: phase, ...(session ? { uploadId: session.uploadId } : {})
+      } : entry));
+    } }).then((result) => {
       setUploads((current) => current.map((entry) => entry.id === next.id ? {
         ...entry,
         status: "complete",
@@ -141,14 +157,30 @@ function FileSources() {
     }).catch((reason: unknown) => {
       setUploads((current) => current.map((entry) => entry.id === next.id ? {
         ...entry,
-        status: "failed",
-        note: reason instanceof Error ? reason.message : "Upload failed."
+        status: entry.status === "cancelled" ? "cancelled" : controller.signal.aborted ? "paused" : "failed",
+        note: controller.signal.aborted ? "Transfer paused. Resume with the same source file." : reason instanceof Error ? reason.message : "Upload failed. Resume to retry."
       } : entry));
     }).finally(() => {
       uploadActive.current = false;
+      if (activeUpload.current?.id === next.id) activeUpload.current = undefined;
       void loadDocuments();
     });
   }, [loadDocuments, uploads]);
+
+  const pauseUpload = (entry: QueuedUpload) => {
+    if (activeUpload.current?.id === entry.id) activeUpload.current.controller.abort();
+  };
+  const resumeUpload = (entry: QueuedUpload) => {
+    setUploads((current) => current.map((item) => item.id === entry.id ? { ...item, status: "queued", note: "Resuming source transfer…" } : item));
+  };
+  const cancelUpload = async (entry: QueuedUpload) => {
+    pauseUpload(entry);
+    setUploads((current) => current.map((item) => item.id === entry.id ? { ...item, status: "paused", note: "Cancelling transfer…" } : item));
+    try {
+      await cancelDocumentUpload(entry.file, entry.uploadId);
+      setUploads((current) => current.map((item) => item.id === entry.id ? { ...item, status: "cancelled", note: "Transfer cancelled." } : item));
+    } catch (reason) { void message.error(reason instanceof Error ? reason.message : "Could not cancel the transfer."); }
+  };
 
   const queueFile = (file: File) => {
     const error = uploadValidation(file);
@@ -189,7 +221,7 @@ function FileSources() {
 
   return (
     <Space direction="vertical" size="large" className="full-width">
-      <Alert type="info" showIcon message="Source originals and evidence are immutable" description="Uploads are streamed to same-filesystem staging, checked by content signature, SHA-256 deduplicated, and processed one browser upload at a time. There is no delete action." />
+      <Alert type="info" showIcon message="Upload and resume guidebooks" description="Sources are checked before capture. If a transfer stops, resume it here or select the same file after reopening this page. Unfinished transfers expire after 24 hours without progress." />
       <Upload.Dragger
         accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
         multiple
@@ -198,9 +230,9 @@ function FileSources() {
       >
         <p><UploadCloud size={34} /></p>
         <p className="ant-upload-text">Choose or drop source files</p>
-        <p className="ant-upload-hint">PDF, PNG, JPEG, WebP, TIFF, or BMP · up to 250 MiB each · sequential transfer</p>
+        <p className="ant-upload-hint">PDF, PNG, JPEG, WebP, TIFF, or BMP · up to 10 GB each · resumable transfer</p>
       </Upload.Dragger>
-      <UploadQueue entries={uploads} />
+      <UploadQueue entries={uploads} pause={pauseUpload} resume={resumeUpload} cancel={(entry) => void cancelUpload(entry)} />
       <Card title={`Immutable file sources (${documents.length})`} loading={loading} extra={<Button icon={<RefreshCw size={15} />} onClick={() => void loadDocuments()}>Refresh</Button>}>
         {documents.length ? (
           <List

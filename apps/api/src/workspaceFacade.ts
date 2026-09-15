@@ -59,6 +59,21 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
   route("GET", "/workflow-status", "/api/internal/workspace/workflow-status", operationRead),
 
   route("GET", "/documents", "/api/documents", { ...operationRead, resourceType: "source_document" }),
+  route("POST", "/uploads", "/api/source-uploads", {
+    permission: "operate", mutation: true, auditAction: "source.upload.start", resourceType: "source_upload",
+    responseIdPath: ["uploadId"], uploadLease: true
+  }),
+  route("GET", `/uploads/${UUID_PART}`, (match) => `/api/source-uploads/${match[1]}`, {
+    ...operationRead, resourceType: "source_upload", resourceId: (match) => match[1] ?? "unknown"
+  }),
+  route("PUT", `/uploads/${UUID_PART}/chunks/(0|[1-9][0-9]{0,10})`, (match) => `/api/source-uploads/${match[1]}/chunks/${match[2]}`, {
+    permission: "operate", mutation: true, auditAction: "source.upload.chunk", resourceType: "source_upload",
+    resourceId: (match) => match[1] ?? "unknown", uploadLease: true
+  }),
+  ...(["complete", "cancel"] as const).map((action) => route("POST", `/uploads/${UUID_PART}/${action}`, (match) => `/api/source-uploads/${match[1]}/${action}`, {
+    permission: "operate", mutation: true, auditAction: `source.upload.${action}`, resourceType: "source_upload",
+    resourceId: (match) => match[1] ?? "unknown", uploadLease: true
+  })),
   route("POST", "/documents", "/api/documents", {
     permission: "operate", mutation: true, auditAction: "source.upload", resourceType: "source_document",
     responseIdPath: ["document", "id"], uploadLease: true

@@ -200,7 +200,7 @@ export function existingUploadDecision(document: Record<string, unknown>): Exist
   return { kind: "reuse" };
 }
 
-async function createQueuedIngestionRun(client: DocumentQueryClient, documentId: string): Promise<Record<string, unknown>> {
+export async function createQueuedIngestionRun(client: DocumentQueryClient, documentId: string): Promise<Record<string, unknown>> {
   const runResult = await client.query(
     `
       INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
