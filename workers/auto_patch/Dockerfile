@@ -15,6 +15,7 @@ RUN apt-get update \
   && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
     ca-certificates \
+    fonts-dejavu-core=2.37-8 \
     git \
     jq \
     openssh-client \
@@ -29,6 +30,9 @@ RUN apt-get update \
     tesseract-ocr-por=1:4.1.0-2 \
     gdal-bin=3.10.3+dfsg-1 \
     proj-bin=9.6.0-1 \
+  && printf '%s  %s\n' \
+    57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e \
+    /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf | sha256sum --check - \
   && rm -rf /var/lib/apt/lists/*
 
 # Same qualified, offline layout/table models as the ingestion image.
