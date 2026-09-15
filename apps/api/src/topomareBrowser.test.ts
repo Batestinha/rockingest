@@ -23,6 +23,27 @@ function createUpstream(fetcher: typeof fetch, provider: "platform" | "rockdb" =
 }
 
 describe("Topomare climbing-ingest browser boundary", () => {
+  it("allows one exact owner review lookup without exposing curator routes to the browser", async () => {
+    const received: string[] = [];
+    const fetcher: typeof fetch = async input => { received.push(String(input)); return Response.json({ ok: true }); };
+    const rockdb = createUpstream(fetcher, "rockdb"), platform = createUpstream(fetcher, "platform");
+    const headers = { host: "rockingest.topomare.de", cookie: "__Host-topomare-session=exact" };
+    const path = "/v2/catalog/review/proposals/10000000-0000-4000-8000-000000000001", context = rockdb.context(headers);
+    await rockdb.fetch({ method: "GET", pathAndQuery: path, context });
+    for (const pathAndQuery of [path + "/accept", path + "?include=all", path + "/", path + "#fragment", path.replace("10000000", "invalid"), "/v2/catalog/review/proposals"]) {
+      await assert.rejects(rockdb.fetch({ method: "GET", pathAndQuery, context }));
+    }
+    await assert.rejects(rockdb.fetch({ method: "POST", pathAndQuery: path, context }));
+    await assert.rejects(platform.fetch({ method: "GET", pathAndQuery: path, context }));
+    const app = Fastify();
+    try {
+      await registerTopomareBrowserRoutes(app, { platform, rockdb }, async () => null);
+      for (const prefix of ["/api/v1/catalog/review/proposals/", "/api/v2/catalog/review/proposals/"]) {
+        assert.equal((await app.inject({ method: "GET", url: prefix + path.split("/").at(-1), headers })).statusCode, 404);
+      }
+      assert.deepEqual(received, ["https://rockdb.topomare.test" + path]);
+    } finally { await app.close(); }
+  });
   it("allows fixed V2 publication transport only through sealed services", async () => {
     const received: Array<{ url: string; headers: Headers }> = [];
     const rockdb = createUpstream(async (input, init) => { received.push({ url: String(input), headers: new Headers(init?.headers) }); return Response.json({ ok: true }); }, "rockdb");

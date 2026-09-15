@@ -38,7 +38,7 @@ export async function registerSubjectPublicationRoutes(app: FastifyInstance, ser
   }));
 }
 /** Private fixed paths only. Distinct credentials cannot authorize fact submission, review or Final Stamp. */
-export async function registerRockingestCatalogProviderRoutes(app: FastifyInstance, provider: RockingestCatalogProvider,
+export async function registerRockingestCatalogProviderRoutes(app: FastifyInstance, provider: Pick<RockingestCatalogProvider, "evidence" | "source">,
   credentials: { evidenceToken: string; sourceToken: string }): Promise<void> {
   for (const token of Object.values(credentials)) if (!/^[A-Za-z0-9._~-]{32,512}$/.test(token)) throw new Error("Catalog provider credentials must be nonempty bounded machine tokens");
   if (credentials.evidenceToken === credentials.sourceToken) throw new Error("Evidence and byte-provider credentials must be distinct");

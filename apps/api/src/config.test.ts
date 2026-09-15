@@ -63,11 +63,15 @@ test("requires the internal-mutation boundary in production", () => {
 });
 
 test("commissions distinct paired Catalog machine providers", () => {
-  const pair = { CATALOG_EVIDENCE_TOKEN_FILE: "/run/secrets/catalog-evidence", CATALOG_SOURCE_TOKEN_FILE: "/run/secrets/catalog-source" };
+  const pair = { CATALOG_EVIDENCE_TOKEN_FILE: "/run/secrets/catalog-evidence", CATALOG_SOURCE_TOKEN_FILE: "/run/secrets/catalog-source", CATALOG_PROVIDER_TLS_CERT_FILE: "/run/secrets/catalog-provider-tls-cert", CATALOG_PROVIDER_TLS_KEY_FILE: "/run/secrets/catalog-provider-tls-key" };
   assert.equal(parseApiConfig({ ...valid, ...pair }).CATALOG_SOURCE_TOKEN_FILE, pair.CATALOG_SOURCE_TOKEN_FILE);
   assert.throws(() => parseApiConfig({ ...valid, CATALOG_EVIDENCE_TOKEN_FILE: pair.CATALOG_EVIDENCE_TOKEN_FILE }), /configured together/);
   assert.throws(() => parseApiConfig({ ...valid, CATALOG_SOURCE_TOKEN_FILE: pair.CATALOG_SOURCE_TOKEN_FILE }), /configured together/);
   assert.throws(() => parseApiConfig({ ...valid, ...pair, CATALOG_SOURCE_TOKEN_FILE: pair.CATALOG_EVIDENCE_TOKEN_FILE }), /distinct secret files/);
   assert.throws(() => parseApiConfig({ ...valid, ...pair, INTERNAL_MUTATION_TOKEN_FILE: pair.CATALOG_SOURCE_TOKEN_FILE }), /distinct secret files/);
   assert.throws(() => parseApiConfig({ ...valid, ...pair, CATALOG_EVIDENCE_TOKEN_FILE: "relative-token" }));
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, CATALOG_PROVIDER_TLS_KEY_FILE: undefined }), /configured together/);
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, CATALOG_PROVIDER_TLS_KEY_FILE: pair.CATALOG_EVIDENCE_TOKEN_FILE }), /distinct secret files/);
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, API_PORT: "4103" }), /reserved/);
+  assert.throws(() => parseApiConfig({ ...valid, ...pair, MONITORING_PORT: "4103" }), /reserved/);
 });

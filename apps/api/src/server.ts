@@ -14,7 +14,8 @@ import { SubjectCatalogClient } from "./subjectCatalogClient.js";
 import { SubjectPublicationService } from "./subjectPublicationService.js";
 import { SourceAssetAttestationService } from "./sourceAssetAttestation.js";
 import { RockingestCatalogProvider } from "./rockingestCatalogProvider.js";
-import { registerSubjectPublicationRoutes, registerRockingestCatalogProviderRoutes } from "./routes/subjectPublications.js";
+import { registerSubjectPublicationRoutes } from "./routes/subjectPublications.js";
+import { buildCatalogProviderTlsApp, CATALOG_PROVIDER_TLS_PORT } from "./catalogProviderTls.js";
 import { registerInternalMutationAuthorization } from "./internalAuthorization.js";
 import { readRuntimeToken } from "./runtimeSecret.js";
 import { buildMonitoringApp } from "./monitoring.js";
@@ -97,13 +98,17 @@ await registerPlaceEvidenceRoutes(app);
 await registerSubjectPublicationRoutes(app,
   new SubjectPublicationService(pool, new SubjectCatalogClient(platformBrowser, rockdbBrowser)),
   platformBrowser, new SourceAssetAttestationService(pool, config.STORAGE_DIR));
-if (config.CATALOG_EVIDENCE_TOKEN_FILE && config.CATALOG_SOURCE_TOKEN_FILE) {
+let catalogProviderApp: Awaited<ReturnType<typeof buildCatalogProviderTlsApp>> | undefined;
+if (config.CATALOG_EVIDENCE_TOKEN_FILE && config.CATALOG_SOURCE_TOKEN_FILE && config.CATALOG_PROVIDER_TLS_CERT_FILE && config.CATALOG_PROVIDER_TLS_KEY_FILE) {
   const evidenceToken = await readRuntimeToken(config.CATALOG_EVIDENCE_TOKEN_FILE);
   const sourceToken = await readRuntimeToken(config.CATALOG_SOURCE_TOKEN_FILE);
   if (evidenceToken === internalMutationToken || sourceToken === internalMutationToken) {
     throw new Error("Catalog provider credentials must be distinct from the internal mutation credential");
   }
-  await registerRockingestCatalogProviderRoutes(app, new RockingestCatalogProvider(pool, config.STORAGE_DIR), { evidenceToken, sourceToken });
+  catalogProviderApp = await buildCatalogProviderTlsApp({
+    certificateFile: config.CATALOG_PROVIDER_TLS_CERT_FILE, keyFile: config.CATALOG_PROVIDER_TLS_KEY_FILE,
+    provider: new RockingestCatalogProvider(pool, config.STORAGE_DIR), credentials: { evidenceToken, sourceToken }
+  });
 }
 await registerWorkspaceDataRoutes(app);
 await registerCandidateRoutes(app);
@@ -145,7 +150,7 @@ async function runReconciliation(): Promise<void> {
   reconciliationRunning = true;
   try {
     const result = await advanceReconciliationOnce(pool);
-    if (result.status !== "idle" && result.status !== "disabled") workspaceReadinessCache.invalidate();
+    if (result.status === "reconciled" || result.status === "blocked" || result.status === "shadow_evaluated") workspaceReadinessCache.invalidate();
     if (result.status === "blocked") app.log.warn({ ingestionRunId: result.ingestionRunId, code: result.code }, "source reconciliation requires attention");
   } catch (error) {
     app.log.error({ err: error }, "source reconciliation step failed");
@@ -220,6 +225,7 @@ app.addHook("onClose", async () => {
 });
 
 const shutdown = async () => {
+  await catalogProviderApp?.close();
   await monitoringApp.close();
   await app.close();
   await closeDb();
@@ -232,6 +238,7 @@ process.on("SIGTERM", () => {
   shutdown().finally(() => process.exit(0));
 });
 
+await catalogProviderApp?.listen({ host: config.API_HOST, port: CATALOG_PROVIDER_TLS_PORT });
 await monitoringApp.listen({ host: config.MONITORING_HOST, port: config.MONITORING_PORT });
 await app.listen({
   host: config.API_HOST,

@@ -394,7 +394,12 @@ export class TopomareBrowserUpstream {
       && candidate.method === input.method
       && candidate.upstreamPath === upstreamPath
     ));
-    if (!mapping || input.pathAndQuery.includes("#")) {
+    // Only the sealed publication service can request this exact owner review
+    // detail. No external browser route maps to Catalog's curator endpoints.
+    const ownerReviewDetail = this.#provider === "rockdb" && input.method === "GET"
+      && /^\/v2\/catalog\/review\/proposals\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(input.pathAndQuery)
+      && UuidSchema.safeParse(input.pathAndQuery.slice("/v2/catalog/review/proposals/".length)).success;
+    if ((!mapping && !ownerReviewDetail) || input.pathAndQuery.includes("#")) {
       throw new Error("Topomare upstream request is outside the allowlisted browser boundary.");
     }
     if (this.#allowedOriginsByHost.get(input.context.host) !== input.context.expectedOrigin) {
