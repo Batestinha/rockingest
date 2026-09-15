@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import unicodedata
 from difflib import SequenceMatcher
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 from uuid import NAMESPACE_URL, uuid5
 
 from .evidence import (
@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v4"
+DETECTOR_VERSION = "topo-strokes-v5"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -49,7 +49,7 @@ def skeletonize(mask: Any) -> Any:
     raise ValueError("Stroke thinning did not converge within its iteration bound")
 
 
-def trace_skeleton(skeleton: Any) -> list[list[list[float]]]:
+def _skeleton_graph(skeleton: Any) -> dict[tuple[int,int],list[tuple[int,int]]]:
     import numpy as np
 
     ys, xs = np.where(skeleton > 0)
@@ -68,9 +68,14 @@ def trace_skeleton(skeleton: Any) -> list[list[list[float]]]:
                 continue
             neighbors.append(p)
         adjacency[(x, y)] = sorted(neighbors)
+    return adjacency
+
+
+def trace_skeleton(skeleton: Any) -> list[list[list[float]]]:
+    adjacency=_skeleton_graph(skeleton)
     seen: set[tuple[tuple[int, int], tuple[int, int]]] = set()
     paths = []
-    starts = sorted(vertices, key=lambda p: (len(adjacency[p]) == 2, p))
+    starts = sorted(adjacency, key=lambda p: (len(adjacency[p]) == 2, p))
     for start in starts:
         for neighbor in adjacency[start]:
             edge = tuple(sorted((start, neighbor)))
@@ -94,6 +99,48 @@ def trace_skeleton(skeleton: Any) -> list[list[list[float]]]:
     return paths
 
 
+def continuous_stroke_path(skeleton: Any, *, thickness: float) -> list[list[float]] | None:
+    """Trace between two terminal pixels without letting raster loops cut gaps.
+
+    Every point follows the original skeleton. Alternate branches are collapsed
+    only within half the observed stroke width, capped at eight source pixels;
+    a real fork or larger loop retains all its branches for explicit review.
+    """
+    import heapq
+    import cv2
+    import numpy as np
+
+    graph=_skeleton_graph(skeleton)
+    terminals=sorted(point for point,neighbors in graph.items() if len(neighbors)==1)
+    if len(terminals)!=2:
+        return None
+    start,end=terminals
+    distances={start:0.0};parents={};queue=[(0.0,start)]
+    while queue:
+        distance,current=heapq.heappop(queue)
+        if distance!=distances[current]:
+            continue
+        if current==end:
+            break
+        for following in graph[current]:
+            cost=distance+math.dist(current,following)
+            if cost<distances.get(following,math.inf):
+                distances[following]=cost;parents[following]=current
+                heapq.heappush(queue,(cost,following))
+    if end not in distances:
+        return None
+    points=[end]
+    while points[-1]!=start:
+        points.append(parents[points[-1]])
+    path_mask=np.ones(skeleton.shape,dtype=np.uint8)
+    for x,y in points:
+        path_mask[y,x]=0
+    deviation=cv2.distanceTransform(path_mask,cv2.DIST_L2,3)
+    if float(deviation[skeleton>0].max())>max(2,min(8,thickness/2)):
+        return None
+    return [[float(x),float(y)] for x,y in reversed(points)]
+
+
 def simplify_path(points: list[list[float]], *, epsilon_pixels: float = 1.0) -> list[list[float]]:
     import cv2
     import numpy as np
@@ -109,6 +156,33 @@ def simplify_path(points: list[list[float]], *, epsilon_pixels: float = 1.0) -> 
 
 def _path_length(path: Sequence[Sequence[float]]) -> float:
     return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+
+
+def prune_raster_spurs(skeleton: Any, *, max_length: float) -> Any:
+    """Remove only terminal teeth shorter than the observed stroke width.
+
+    Internal segments and loops are never removed. Real intersections with
+    longer arms remain explicit branches for review; no gap is bridged here.
+    """
+    from collections import Counter
+
+    result=skeleton.copy()
+    for _ in range(8):
+        paths=trace_skeleton(result)
+        degree=Counter(tuple(point) for path in paths for point in (path[0],path[-1]))
+        removed=set()
+        for path in paths:
+            if _path_length(path)>max_length:
+                continue
+            if degree[tuple(path[0])]==1 and degree[tuple(path[-1])]>=3:
+                removed.update((int(x),int(y)) for x,y in path[:-1])
+            elif degree[tuple(path[-1])]==1 and degree[tuple(path[0])]>=3:
+                removed.update((int(x),int(y)) for x,y in path[1:])
+        if not removed:
+            return result
+        for x,y in removed:
+            result[y,x]=0
+    return result
 
 
 def photographic_texture(image: Any) -> bool:
@@ -136,23 +210,40 @@ def photographic_texture(image: Any) -> bool:
         return False
     smooth=cv2.GaussianBlur(gray,(5,5),1)
     variation=np.abs(gray.astype(np.int16)-smooth.astype(np.int16))
-    return bool(np.mean(variation>6)>.12)
+    broad=cv2.GaussianBlur(gray,(21,21),6)
+    broad_variation=np.abs(gray.astype(np.int16)-broad.astype(np.int16))
+    return bool(np.mean(variation>6)>.12 or np.mean(broad_variation>3)>.12)
 
 
-def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]]) -> list[tuple[str, Any]]:
+def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]], *, strict: bool = False) -> Iterator[tuple[str, Any]]:
     import cv2
     import numpy as np
 
     rgb = np.asarray(image.convert("RGB"))
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
-    masks = []
-    for label, low, high in (("red", 0, 12), ("orange", 13, 27), ("yellow", 28, 38), ("green", 39, 85), ("blue", 86, 130), ("purple", 131, 179)):
-        mask = cv2.inRange(hsv, np.array([low, 110, 55]), np.array([high, 255, 255]))
-        if label == "red":
-            mask |= cv2.inRange(hsv, np.array([170, 110, 55]), np.array([179, 255, 255]))
-        if label == "purple":
-            mask[hsv[:, :, 0] >= 170] = 0
-        masks.append((label, mask))
+    # Learn at most six source hue modes from strongly coloured pixels. Fixed
+    # named-colour boundaries split a continuous antialiased/gradient stroke.
+    # Nearby hues share one mode, while each pixel belongs to at most one mask.
+    strong=(hsv[:,:,1]>=110)&(hsv[:,:,2]>=55)
+    for box in excluded_boxes:
+        x1,y1,x2,y2=pixel_box(box,image.width,image.height)
+        strong[max(0,y1-2):min(image.height,y2+2),max(0,x1-2):min(image.width,x2+2)]=False
+    histogram=np.bincount(hsv[:,:,0][strong],minlength=180).astype(float)
+    smooth=sum(np.roll(histogram,offset) for offset in range(-2,3))/5
+    peaks=[]
+    for hue in sorted(range(180),key=lambda h:(-smooth[h],h)):
+        if smooth[hue]<3.2 or len(peaks)>=6:
+            break
+        if all(min(abs(hue-other),180-abs(hue-other))>=24 for other in peaks):
+            peaks.append(hue)
+    assigned=np.full(180,255,dtype=np.uint8)
+    if peaks:
+        distances=np.abs(np.arange(180)[:,None]-np.asarray(peaks)[None,:])
+        distances=np.minimum(distances,180-distances)
+        nearest=np.argmin(distances,axis=1)
+        eligible=distances[np.arange(180),nearest]<=24
+        assigned[eligible]=nearest[eligible]
+    classes=assigned[hsv[:,:,0]]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     # Monochrome hypotheses need review; texture is filtered by component width
     # and graph complexity below, never promoted directly to route candidates.
@@ -160,15 +251,29 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]]) -> list[tuple[
     monochrome[hsv[:, :, 1] > 80] = 0
     if photographic_texture(image):
         monochrome[:]=0
-    masks.append(("monochrome", monochrome))
-    for _, mask in masks:
+    # Yield one mask at a time so a 40 MP source does not retain six full-size
+    # colour masks alongside the image, OCR model and component labels.
+    def chromatic_masks():
+        if strict:
+            # Separated marks need narrow colour identity: broad palette modes
+            # could group unrelated yellow/green natural flecks into dashes.
+            for label,low,high in (("red",0,12),("orange",13,27),("yellow",28,38),("green",39,85),("blue",86,130),("purple",131,169)):
+                selected=(hsv[:,:,0]>=low)&(hsv[:,:,0]<=high)
+                if label=="red":
+                    selected|=hsv[:,:,0]>=170
+                yield label,((selected&strong)*255).astype(np.uint8)
+        else:
+            for index,peak in enumerate(peaks):
+                yield f"source_hue_{peak}",(((classes==index)&strong)*255).astype(np.uint8)
+        yield "monochrome",monochrome
+    for label,mask in chromatic_masks():
         margin = max(2, round(min(image.size) * 0.008))
         mask[:margin, :] = mask[-margin:, :] = 0
         mask[:, :margin] = mask[:, -margin:] = 0
         for box in excluded_boxes:
             x1, y1, x2, y2 = pixel_box(box, image.width, image.height)
             mask[max(0, y1 - 2):min(image.height, y2 + 2), max(0, x1 - 2):min(image.width, x2 + 2)] = 0
-    return masks
+        yield label,mask
 
 
 def detect_topo(
@@ -200,6 +305,9 @@ def detect_topo(
     # short marks remain available in the source for native/manual extraction.
     min_length = max(24, min(image.size) * .15) if photograph else max(12, min(image.size) * .03)
     for colour, mask in _line_masks(image, exclusions):
+        for line in broken:
+            for x1,y1,x2,y2 in line["componentBoxes"]:
+                mask[max(0,y1-2):min(image.height,y2+2),max(0,x1-2):min(image.width,x2+2)]=0
         count, component, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         if count > 100_000:
             raise ValueError("Topo connected components exceed bound")
@@ -211,22 +319,41 @@ def detect_topo(
             if max(width, height) < min_length or area < min_length:
                 continue
             # Solid blocks/photos/letters do not look like thin overlaid strokes.
-            if min(width, height) > 12 and area / (width * height) > 0.65:
+            if min(width, height) > 12 and max(width,height)/min(width,height)<6 and area / (width * height) > 0.65:
                 continue
             crop = ((component[y:y + height, x:x + width] == index) * 255).astype(np.uint8)
             # Tight horizontal/vertical component crops can be entirely ink;
             # distanceTransform needs an explicit background border then.
             thickness = float(cv2.distanceTransform(np.pad(crop, 1), cv2.DIST_L2, 3).max()) * 2
-            if thickness > max(12, min(image.size) * 0.018):
+            if thickness > max(12, min(image.size) * 0.025):
                 continue
             padded = np.pad(crop, 1)
-            raw_paths = trace_skeleton(skeletonize(padded))
-            raw_paths = [path for path in raw_paths if _path_length(path) >= min_length / (1 if photograph else 2)]
+            # Fill only enclosed pinholes of at most 4x4 source pixels: every
+            # added centre is at most two source pixels from actual ink. Unlike
+            # morphological closing, this never bridges separate strokes or
+            # connects neighbouring texture marks across an open gap.
+            holes,hole_labels,hole_stats,_=cv2.connectedComponentsWithStats((padded==0).astype(np.uint8),connectivity=8)
+            if holes>100_000:
+                raise ValueError("Stroke pinhole count exceeds bounded detection")
+            for hole in range(1,holes):
+                hx,hy,hw,hh,ha=(int(v) for v in hole_stats[hole])
+                if hx>0 and hy>0 and hx+hw<padded.shape[1] and hy+hh<padded.shape[0] and hw<=4 and hh<=4:
+                    patch=padded[hy:hy+hh,hx:hx+hw]
+                    patch[hole_labels[hy:hy+hh,hx:hx+hw]==hole]=255
+            skeleton=prune_raster_spurs(skeletonize(padded),max_length=min(12,thickness))
+            continuous=continuous_stroke_path(skeleton,thickness=thickness)
+            raw_paths = [continuous] if continuous is not None else trace_skeleton(skeleton)
+            # The component already passed a global source-span bound. Cutting
+            # short *internal* edges here would silently create holes in a long
+            # stroke; retain its complete graph or require manual tracing.
             if not raw_paths:
                 continue
             if len(raw_paths) > MAX_PATHS:
                 issues.append({"code": "complex_stroke_requires_manual_trace", "colour": colour, "boundingBox": {"x": x / image.width, "y": y / image.height, "width": width / image.width, "height": height / image.height}})
                 continue
+            if len(raw_paths)>1:
+                issues.append({"code":"branched_stroke_requires_explicit_review","colour":colour,
+                    "boundingBox":{"x":x/image.width,"y":y/image.height,"width":width/image.width,"height":height/image.height}})
             polylines = []
             for path in raw_paths:
                 source = [[p[0] + x - 1, p[1] + y - 1] for p in path]

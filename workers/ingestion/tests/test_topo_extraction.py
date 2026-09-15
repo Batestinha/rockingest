@@ -105,6 +105,65 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertFalse(photographic_texture(image))
         self.assertTrue(detect_topo(image,asset_sha256="a"*64)["features"])
 
+    def test_low_frequency_gray_photo_texture_requires_explicit_dark_trace(self):
+        import numpy as np
+        from climbing_ingest_worker.topo_extraction import photographic_texture
+        rng=np.random.default_rng(81819)
+        low=np.clip(rng.normal(125,30,(28,28)),35,210).astype(np.uint8)
+        image=Image.fromarray(low).resize((440,440),Image.Resampling.BICUBIC).convert("RGB")
+        ImageDraw.Draw(image).line([(70,410),(135,260),(110,40)],fill="#242424",width=3)
+        self.assertTrue(photographic_texture(image))
+        self.assertEqual(detect_topo(image,asset_sha256="9"*64)["features"],[])
+
+    def test_continuous_hue_gradient_does_not_split_a_source_stroke(self):
+        import cv2
+        import numpy as np
+        # Paint gradients straddle every old hard colour boundary. Nearby hue
+        # samples belong to one continuous printed stroke, including red wrap.
+        for hue in (0,12,27,38,85,130,170):
+            with self.subTest(hue=hue):
+                rgb=np.full((500,400,3),235,dtype=np.uint8)
+                hsv=np.array([[(hue+offset)%180,210,200] for offset in range(-4,5)],dtype=np.uint8).reshape(1,9,3)
+                palette=cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB)[0]
+                for y in range(35,465):
+                    x=175+int(20*math.sin(y/90))
+                    rgb[y,x-3:x+4]=palette[min(8,(y-35)*9//430)]
+                result=detect_topo(Image.fromarray(rgb),asset_sha256="8"*64)
+                self.assertEqual(len(result["features"]),1,result)
+                paths=result["features"][0]["polylines"]
+                self.assertEqual(len(paths),1,result)
+                endpoints=[point[1]*500 for point in (paths[0][0],paths[0][-1])]
+                self.assertAlmostEqual(min(endpoints),35,delta=5)
+                self.assertAlmostEqual(max(endpoints),464,delta=5)
+
+    def test_source_supported_spurs_and_tiny_holes_do_not_discard_main_path(self):
+        image=Image.new("RGB",(700,800),"#b0b0b0")
+        draw=ImageDraw.Draw(image)
+        draw.line([(250,45),(250,750)],fill="#2277dd",width=16)
+        # Raster antialiasing can leave a pinhole or one short lateral tooth.
+        # Neither removes the printed vertical path through that row.
+        for y in range(100,701,75):
+            draw.rectangle((248,y-2,251,y+1),fill="#b0b0b0")
+            draw.line([(250,y+20),(260,y+20)],fill="#2277dd",width=2)
+        result=detect_topo(image,asset_sha256="7"*64)
+        self.assertEqual(len(result["features"]),1,result)
+        paths=result["features"][0]["polylines"]
+        self.assertEqual(len(paths),1,result)
+        endpoints=[point[1]*800 for point in (paths[0][0],paths[0][-1])]
+        self.assertAlmostEqual(min(endpoints),45,delta=10)
+        self.assertAlmostEqual(max(endpoints),750,delta=10)
+
+    def test_real_source_loop_keeps_its_alternate_branches(self):
+        image=Image.new("RGB",(400,400),"white")
+        draw=ImageDraw.Draw(image)
+        draw.line([(200,30),(200,140)],fill="red",width=4)
+        draw.ellipse((145,140,255,250),outline="red",width=4)
+        draw.line([(200,250),(200,370)],fill="red",width=4)
+        result=detect_topo(image,asset_sha256="6"*64)
+        self.assertEqual(len(result["features"]),1,result)
+        self.assertGreaterEqual(len(result["features"][0]["polylines"]),3)
+        self.assertTrue(any(isinstance(issue,dict) and issue["code"]=="branched_stroke_requires_explicit_review" for issue in result["issues"]))
+
     def test_curved_dashes_group_on_colour_texture_and_small_flecks_stay_out(self):
         import numpy as np
         rng=np.random.default_rng(4321)

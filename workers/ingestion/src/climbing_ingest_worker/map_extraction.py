@@ -284,7 +284,7 @@ def broken_map_lines(image: Any, *, excluded_boxes: list[dict[str, Any]]) -> lis
 
     output=[]
     photograph = photographic_texture(image)
-    for colour,mask in _line_masks(image,excluded_boxes):
+    for colour,mask in _line_masks(image,excluded_boxes,strict=True):
         count,components,stats,centers=cv2.connectedComponentsWithStats(mask,connectivity=8)
         if count>100000:
             raise ValueError("Map component count exceeds bounded detection")
