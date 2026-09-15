@@ -124,8 +124,8 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
       AND NOT EXISTS(SELECT 1 FROM catalog_proposal_snapshots s WHERE s.candidate_entity_id=c.id)
       AND NOT EXISTS(SELECT 1 FROM codex_candidate_decision_proposals p WHERE p.candidate_entity_id=c.id AND p.status='applied')) AS unclustered,
     (SELECT count(*)::int FROM extraction_artifacts a WHERE a.ingestion_run_id=(SELECT r.id FROM ingestion_runs r WHERE r.source_document_id=d.id AND r.status='completed' ORDER BY r.created_at DESC,r.id DESC LIMIT 1)
-      AND a.artifact_type IN('topo_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1')
-      AND (coalesce(jsonb_array_length(a.payload->'features'),0)>0 OR coalesce(jsonb_array_length(a.payload->'items'),0)>0
+      AND a.artifact_type IN('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','coordinate_observations_v1','qr_observations_v1','qr_capture_observation_v1','printed_coordinates_v1')
+      AND (coalesce(jsonb_array_length(a.payload->'features'),0)>0 OR coalesce(jsonb_array_length(a.payload->'matches'),0)>0 OR coalesce(jsonb_array_length(a.payload->'items'),0)>0
         OR coalesce(jsonb_array_length(a.payload->'observations'),0)>0 OR coalesce(jsonb_array_length(a.payload->'qrCodes'),0)>0 OR a.payload ? 'coordinates')
       AND NOT EXISTS(SELECT 1 FROM place_evidence_items i WHERE i.extraction_artifact_id=a.id)
       AND NOT EXISTS(SELECT 1 FROM evidence_citations c JOIN review_subject_revisions r ON c.id=ANY(r.citation_ids) WHERE c.extraction_artifact_id=a.id)) AS pending_imports,

@@ -47,12 +47,12 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid() }).parse(request.query);
     return { artifacts: (await pool.query(`SELECT a.id,a.artifact_type AS "artifactType",a.source_page_id AS "sourcePageId",a.extractor_name AS "extractorName",a.extractor_version AS "extractorVersion",a.created_at AS "createdAt"
       FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id WHERE r.source_document_id=$1
-      AND a.artifact_type IN ('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1','affine_georeference_v1')
+      AND a.artifact_type IN ('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','qr_capture_observation_v1','printed_coordinates_v1','affine_georeference_v1')
       ORDER BY a.created_at DESC,a.id LIMIT $2 OFFSET $3`, [sourceDocumentId, limit, offset])).rows, limit, offset };
   }));
   app.post(`${prefix}/artifacts/:id/import`, evidenceHandler(async (request) => evidence.importArtifact(evidenceActor(request), evidenceId(request), request.body)));
   app.get(`${prefix}/artifacts/:id`, evidenceHandler(async (request) => evidenceRow((await pool.query(`SELECT id,artifact_type AS "artifactType",source_page_id AS "sourcePageId",payload
-    FROM extraction_artifacts WHERE id=$1 AND artifact_type IN('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1','affine_georeference_v1')`, [evidenceId(request)])).rows)));
+    FROM extraction_artifacts WHERE id=$1 AND artifact_type IN('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','qr_capture_observation_v1','printed_coordinates_v1','affine_georeference_v1')`, [evidenceId(request)])).rows)));
   app.get(`${prefix}/items`, evidenceHandler(async (request) => {
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid() }).parse(request.query);
     return listPlaceEvidenceItems(pool, sourceDocumentId, limit, offset);

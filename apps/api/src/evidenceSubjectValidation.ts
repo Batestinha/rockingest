@@ -209,7 +209,7 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
       if (observation.source_document_id !== parsed.provenance.sourceDocumentId || !coordinate.eligible || canonicalEvidenceJson(coordinate.coordinates) !== canonicalEvidenceJson(parsed.geometry.coordinates)) {
         invalid("coordinate_evidence_mismatch", "A source point requires explicit destination coordinates with known datum and unambiguous axes");
       }
-      if (!parsed.verifiedExplicitCoordinates) issues.push("explicit_coordinate_verification_required");
+      if (parsed.disposition !== "rejected" && !parsed.verifiedExplicitCoordinates) issues.push("explicit_coordinate_verification_required");
       if (parsed.verifiedExplicitCoordinates && parsed.explicitVerification && parsed.geometry.type === "Point") {
         const requiredUncertainty = explicitCoordinateErrorMeters(parsed.geometry.coordinates, parsed.explicitVerification.coordinates) +
           parsed.explicitVerification.sourcePrecisionMeters + parsed.explicitVerification.uncertaintyMeters;

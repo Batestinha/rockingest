@@ -5,6 +5,7 @@ import { EvidenceReviewError, evidenceHash, evidenceOperation, evidenceRow, regi
 import { appendSubjectRevision, assertCurrentSubjectStamp, createSubject, loadSubject } from "./reviewSubjectService.js";
 import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
 import { prepareTopoMatchImport } from "./topoMatchEvidence.js";
+import { prepareQrCaptureImport } from "./qrCaptureEvidence.js";
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 const ArtifactImportSchema = z.object({ requestId: z.string().uuid(), assetSubjectId: z.string().uuid().optional(), assetStampId: z.string().uuid().optional() }).strict();
@@ -16,14 +17,25 @@ const CoordinateInterpretationSchema = z.object({ requestId: z.string().uuid(), 
 const rawRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 async function persistItem(client: EvidenceClient, input: { sourceDocumentId: string; sourcePageId: string | null; assetId: string | null;
   artifactId: string; kind: string; value: Record<string, unknown>; citationIds: string[] }): Promise<string> {
-  const hash = evidenceHash(input.value);
-  const existing = (await client.query("SELECT id FROM place_evidence_items WHERE source_document_id=$1 AND item_kind=$2 AND payload_sha256=$3", [input.sourceDocumentId, input.kind, hash])).rows[0];
+  // The identity digest binds the immutable locator as well as the untouched raw payload.
+  // Older payload-only keys may be reused only for that same exact occurrence.
+  const hash = evidenceHash({ schemaVersion: "rockingest-place-item-identity.v1", payload: input.value, sourceDocumentId: input.sourceDocumentId,
+    sourcePageId: input.sourcePageId, assetId: input.assetId, extractionArtifactId: input.artifactId, itemKind: input.kind });
+  const existing = (await client.query(`SELECT id FROM place_evidence_items WHERE source_document_id=$1 AND item_kind=$2 AND
+    (payload_sha256=$3 OR(payload_sha256=$4 AND source_page_id IS NOT DISTINCT FROM $5::uuid AND source_asset_id IS NOT DISTINCT FROM $6::uuid AND extraction_artifact_id=$7)) LIMIT 1`,
+  [input.sourceDocumentId, input.kind, hash, evidenceHash(input.value), input.sourcePageId, input.assetId, input.artifactId])).rows[0];
   if (existing) return String(existing.id);
   const row = evidenceRow((await client.query(`INSERT INTO place_evidence_items(source_document_id,source_page_id,source_asset_id,extraction_artifact_id,item_kind,schema_version,payload_json,payload_sha256,citation_ids,origin)
     VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10) RETURNING id`, [input.sourceDocumentId, input.sourcePageId, input.assetId, input.artifactId,
     input.kind, String(input.value.schemaVersion ?? "rockingest-source-observation.v1"), JSON.stringify(input.value), hash, input.citationIds,
     input.value.runtimeReviewId || rawRecord(input.value.provenance).runtimeReviewId || String(input.value.origin ?? rawRecord(input.value.provenance).origin ?? "").startsWith("codex_") ? "codex_proposed" : "deterministic"])).rows);
   return String(row.id);
+}
+async function interpretationItemIds(client: EvidenceClient, item: Record<string, unknown>): Promise<string[]> {
+  const originalId = rawRecord(item.payload_json).originalQrEvidenceItemId;
+  if (!originalId) return [String(item.id)];
+  const parent = evidenceRow((await client.query("SELECT id FROM place_evidence_items WHERE id=$1 AND item_kind='qr' AND source_document_id=$2", [z.string().uuid().parse(originalId), item.source_document_id])).rows);
+  return [String(item.id), String(parent.id)];
 }
 export class PlaceEvidenceService {
   constructor(private readonly pool: EvidencePool) {}
@@ -55,7 +67,15 @@ export class PlaceEvidenceService {
       const observationSubjects: ReviewSubject[] = [];
       const dependencies: ReviewDependency[] = asset ? [{ subjectId: asset.subjectId, revision: asset.revision, stampId: input.assetStampId! }] : [];
       const kind = String(artifact.artifact_type);
-      if (kind === "topo_match_hypothesis_v1") {
+      if (kind === "qr_capture_observation_v1") {
+        const captured = await prepareQrCaptureImport(client, artifact);
+        citationIds.push(...captured.citationIds);
+        const parentId = await persistItem(client, { sourceDocumentId, sourcePageId: captured.sourcePageId, assetId: captured.assetId,
+          artifactId: captured.originalQrArtifactId, kind: "qr", value: captured.originalQr, citationIds: [captured.originalCitation] });
+        const id = await persistItem(client, { sourceDocumentId, sourcePageId: captured.sourcePageId, assetId: captured.assetId, artifactId, kind: "coordinate",
+          value: { ...captured.coordinate, originalQrEvidenceItemId: parentId }, citationIds: captured.citationIds });
+        bindings.push({ id: parentId, disposition: "unresolved" }, { id, disposition: "unresolved" });
+      } else if (kind === "topo_match_hypothesis_v1") {
         if (!asset) throw new EvidenceReviewError(400, "asset_stamp_required", "Select the exact source topo Asset Stamp before importing matching suggestions");
         const proposed = await prepareTopoMatchImport(client, artifact, asset);
         citationIds.push(...proposed.citationIds);
@@ -219,7 +239,7 @@ export class PlaceEvidenceService {
           ...(item.source_page_id ? { sourcePageId: item.source_page_id } : {}), ...(item.source_asset_id ? { assetId: item.source_asset_id } : {}),
           ...(item.extraction_artifact_id ? { extractionArtifactId: item.extraction_artifact_id } : {}), extractionVersion: "coordinate-interpretation.v1", origin: "human_corrected", citationIds: item.citation_ids } },
       dependencies: [], sourceDocumentIds: [String(item.source_document_id)], citationIds: item.citation_ids as string[], reason: input.reason, actor });
-      await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'unresolved')", [created.subjectId, created.revision, itemId]);
+      for (const linkedId of await interpretationItemIds(client, item)) await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'unresolved')", [created.subjectId, created.revision, linkedId]);
       return created;
     });
   }
@@ -241,7 +261,7 @@ export class PlaceEvidenceService {
           ...(item.source_page_id ? { sourcePageId: item.source_page_id } : {}), ...(item.extraction_artifact_id ? { extractionArtifactId: item.extraction_artifact_id } : {}),
           extractionVersion: "evidence-disposition.v1", origin: "human_corrected", citationIds: item.citation_ids } }] },
       dependencies: [], sourceDocumentIds: [String(item.source_document_id)], citationIds: item.citation_ids as string[], reason: input.reason, actor });
-      await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'rejected')", [subject.subjectId, subject.revision, itemId]);
+      for (const linkedId of await interpretationItemIds(client, item)) await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'rejected')", [subject.subjectId, subject.revision, linkedId]);
       return subject;
     });
   }

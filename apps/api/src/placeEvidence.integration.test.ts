@@ -9,6 +9,7 @@ import { PlaceEvidenceService } from "./placeEvidenceService.js";
 import { listPlaceEvidenceItems } from "./placeEvidenceReads.js";
 import { evidenceHash, registerEvidenceCitation } from "./evidenceReviewStore.js";
 import { sourceReviewReadiness } from "./reconciliationCoordinator.js";
+import { prepareQrCaptureImport } from "./qrCaptureEvidence.js";
 
 const databaseUrl = process.env.RECONCILIATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
@@ -41,6 +42,39 @@ async function assetFixture(pool: pg.Pool, source: Awaited<ReturnType<typeof fix
 }
 async function approve(subjects: ReviewSubjectService, subject: ReviewSubject) {
   return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision, expectedDependencySha256: subject.dependencySha256, decision: "approve" });
+}
+
+async function qrCaptureFixture(pool: pg.Pool, source: Awaited<ReturnType<typeof fixture>>, cameraOnly = false) {
+  const originalArtifactId = randomUUID(); const requestId = randomUUID(); const attemptId = randomUUID(); const artifactId = randomUUID();
+  const rawUrl = `https://maps.app.goo.gl/${randomUUID()}`;
+  const original = { decoded: true, recipe: "rotation_0", boundingBox: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+    rawPayloadBase64: Buffer.from(rawUrl).toString("base64"), payloadSha256: evidenceHash(rawUrl),
+    location: { rawPayload: rawUrl, captureUrl: rawUrl, status: "capture_required", semantics: "shortened_map_link", issues: [] } };
+  original.payloadSha256 = createHash("sha256").update(rawUrl).digest("hex");
+  await pool.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+    VALUES($1,$2,$3,'qr_observations_v1','fixture','1',$4::jsonb)`, [originalArtifactId, source.runId, source.pageId, JSON.stringify({ items: [original] })]);
+  const request = { schemaVersion: "rockingest-qr-capture-request.v1", sourceArtifactId: originalArtifactId, itemIndex: 0,
+    sourceDocumentId: source.documentId, sourcePageId: source.pageId, ingestionRunId: source.runId, requestedUrl: rawUrl, payloadSha256: original.payloadSha256 };
+  await pool.query(`INSERT INTO qr_capture_requests(id,qr_artifact_id,qr_item_index,source_document_id,source_page_id,ingestion_run_id,request_json)
+    VALUES($1,$2,0,$3,$4,$5,$6::jsonb)`, [requestId, originalArtifactId, source.documentId, source.pageId, source.runId, JSON.stringify(request)]);
+  await pool.query("UPDATE qr_capture_requests SET state='running',attempt_count=1,claim_token=$2,lease_expires_at=now()+interval '5 minutes' WHERE id=$1", [requestId, randomUUID()]);
+  const finalUrl = cameraOnly ? "https://www.google.com/maps/@38.8,-9,12z" : "https://maps.google.com/?q=38.8,-9";
+  const manifest = { schemaVersion: "rockingest-qr-capture-evidence.v1", captureVersion: "qr-map-capture-v1", requestId, attemptNumber: 1, request,
+    responses: [{ url: rawUrl, status: 302, headers: { location: finalUrl } }, { url: finalUrl, status: 200, headers: { "content-type": "text/html" } }],
+    redirectChain: [rawUrl, finalUrl], finalUrl, responseSha256: evidenceHash("immutable response fixture"), responseStoragePath: "/isolated/qr-response.html", responseBytes: 10,
+    failure: null, policy: { allowedHosts: ["maps.app.goo.gl", "maps.google.com", "www.google.com"], maxRedirects: 5, maxResponseBytes: 8388608, maxFetchSeconds: 300,
+      networkPolicy: "existing-public-dns-and-connected-peer-validation", browserCredentials: false, cookies: false } };
+  const captureEvidence = { requestId, attemptId, manifestSha256: evidenceHash(manifest), responseSha256: manifest.responseSha256, redirectChain: manifest.redirectChain, finalUrl };
+  const coordinate = { kind: "coordinate", rawPayload: finalUrl, sourceText: finalUrl, status: cameraOnly ? "unresolved" : "coordinate_candidate",
+    semantics: cameraOnly ? "camera_center" : "explicit_pin", datum: "WGS84", axisOrder: "longitude_latitude", coordinates: [-9, 38.8], issues: [], captureEvidence };
+  const payload = { schemaVersion: "qr_capture_observation_v1", sourceDocumentId: source.documentId, sourcePageId: source.pageId, ingestionRunId: source.runId,
+    originalQrArtifactId: originalArtifactId, originalQrItemIndex: 0, captureRequestId: requestId, captureAttemptId: attemptId, items: [coordinate], captureEvidence, failure: null };
+  await pool.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+    VALUES($1,$2,$3,'qr_capture_observation_v1','bounded-qr-capture','qr-map-capture-v1',$4::jsonb)`, [artifactId, source.runId, source.pageId, JSON.stringify(payload)]);
+  await pool.query(`INSERT INTO qr_capture_attempts(id,request_id,attempt_number,state,artifact_id,capture_manifest_sha256,capture_manifest_storage_path,capture_json)
+    VALUES($1,$2,1,'succeeded',$3,$4,'/isolated/qr-manifest.json',$5::jsonb)`, [attemptId, requestId, artifactId, captureEvidence.manifestSha256, JSON.stringify(manifest)]);
+  await pool.query("UPDATE qr_capture_requests SET state='succeeded',result_artifact_id=$2,claim_token=NULL,lease_expires_at=NULL WHERE id=$1", [requestId, artifactId]);
+  return { originalArtifactId, artifactId, original, coordinate, payload, requestId, attemptId };
 }
 
 databaseTest("Asset and Mapping stamps bind exact pixels, preserve rejected features and become stale transitively", async () => {
@@ -380,5 +414,83 @@ databaseTest("topo-match imports preserve source geometry and require explicit c
     await reconciliation.identity(actor, candidateId, { requestId: randomUUID(), expectedRevision: 0,
       identity: { hierarchy: [{ kind: "crag", name: "Source crag" }], hierarchyCertain: true, sourceLabel: "2", citationIds: [source.citationId] }, reason: "Corrected printed label" });
     await assert.rejects(place.importArtifact(actor, matchArtifactId, { ...request, requestId: randomUUID() }), /rerun topo matching/);
+  } finally { await pool.end(); }
+});
+
+databaseTest("captured short QR links preserve original bytes and exact capture evidence through human interpretation", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const captured = await qrCaptureFixture(pool, source);
+    const input = { requestId: randomUUID() };
+    // The derived artifact is importable before the original QR queue has been opened.
+    const imported = await place.importArtifact(actor, captured.artifactId, input);
+    assert.deepEqual(await place.importArtifact(actor, captured.artifactId, input), imported);
+    assert.equal(imported.subject, null); assert.equal((imported.itemIds as string[]).length, 2);
+    const items = (await listPlaceEvidenceItems(pool, source.documentId)).items;
+    const parent = items.find((item) => item.kind === "qr")!; const child = items.find((item) => item.kind === "coordinate")!;
+    assert.deepEqual(parent.payload, captured.original); assert.equal(child.coordinateInterpretation.eligible, true);
+    assert.deepEqual(child.payload, { ...captured.coordinate, originalQrEvidenceItemId: parent.id });
+    const originalImport = await place.importArtifact(actor, captured.originalArtifactId, { requestId: randomUUID() });
+    assert.deepEqual(originalImport.itemIds, [parent.id]); assert.equal((await listPlaceEvidenceItems(pool, source.documentId)).items.length, 2);
+    const storedArtifact = (await pool.query(`SELECT a.*,r.source_document_id FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id WHERE a.id=$1`, [captured.artifactId])).rows[0];
+    await assert.rejects(prepareQrCaptureImport(pool, { ...storedArtifact, payload: { ...captured.payload,
+      captureEvidence: { ...captured.payload.captureEvidence, responseSha256: "0".repeat(64) } } }), /exact immutable redirect/);
+    await assert.rejects(prepareQrCaptureImport(pool, { ...storedArtifact, payload: { ...captured.payload, originalQrArtifactId: randomUUID() } }), /exact successful request/);
+    const draft = await place.createCoordinateInterpretation(actor, child.id, { requestId: randomUUID(), kind: "parking", label: "Source QR parking", reason: "Reviewed printed QR label" });
+    assert.equal(draft.stamp, null); assert.equal(draft.payload.uncertaintyMeters, null);
+    assert.equal(draft.payload.coordinateObservationId, child.id);
+    assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.uninterpretedEvidenceItems, 0);
+    const rejected = await subjects.revise(actor, draft.subjectId, { requestId: randomUUID(), expectedRevision: 1, payload: { ...draft.payload, disposition: "rejected" },
+      dependencies: [], sourceDocumentIds: draft.sourceDocumentIds, citationIds: draft.citationIds, reason: "Reviewed destination does not represent this parking place" });
+    const stamped = await approve(subjects, rejected);
+    await assertCurrentSubjectStamp(pool, stamped.subjectId, stamped.stamp!.id);
+    const readiness = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
+    assert.equal(readiness.complete, true); assert.equal(readiness.currentApprovedPublishable, 0);
+    for (const item of (await listPlaceEvidenceItems(pool, source.documentId)).items) {
+      assert.equal(item.interpretations[0]!.subjectId, draft.subjectId); assert.equal(item.interpretations[0]!.revision, 2); assert.equal(item.interpretations[0]!.disposition, "rejected");
+    }
+    const sealedCitations = (await pool.query("SELECT extraction_artifact_id FROM evidence_citations WHERE id=ANY($1::text[])", [stamped.citationIds])).rows.map((row) => row.extraction_artifact_id);
+    assert.ok(sealedCitations.includes(captured.artifactId)); assert.ok(sealedCitations.includes(captured.originalArtifactId));
+    await assert.rejects(pool.query("UPDATE qr_capture_attempts SET capture_json='{}' WHERE id=$1", [captured.attemptId]), /immutable/);
+  } finally { await pool.end(); }
+});
+
+databaseTest("a captured map camera remains unresolved and rejection accounts for both QR observations", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const captured = await qrCaptureFixture(pool, source, true);
+    await place.importArtifact(actor, captured.originalArtifactId, { requestId: randomUUID() });
+    await place.importArtifact(actor, captured.artifactId, { requestId: randomUUID() });
+    const items = (await listPlaceEvidenceItems(pool, source.documentId)).items;
+    assert.equal(items.length, 2); assert.ok(items.every((item) => !item.coordinateInterpretation.eligible));
+    const child = items.find((item) => item.kind === "coordinate")!;
+    await assert.rejects(place.createCoordinateInterpretation(actor, child.id, { requestId: randomUUID(), kind: "parking", label: "Camera only", reason: "Check exact source semantics" }), /explicit destination coordinates/);
+    const subject = await place.dismissItem(actor, child.id, { requestId: randomUUID(), reason: "This captured URL positions a map camera and specifies no destination" });
+    for (const item of (await listPlaceEvidenceItems(pool, source.documentId)).items) assert.equal(item.interpretations[0]!.subjectId, subject.subjectId);
+    assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.uninterpretedEvidenceItems, 0);
+  } finally { await pool.end(); }
+});
+
+databaseTest("identical coordinate wording on different source pages retains both locators and reuses exact legacy occurrences", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const secondPage = randomUUID();
+    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,width,height,text_content) VALUES($1,$2,$3,2,1000,1000,'Repeated coordinate')", [secondPage, source.documentId, source.runId]);
+    const coordinate = { sourceText: "38.8 N, 9 W", coordinates: [-9, 38.8], datum: "WGS84", axisOrder: "longitude_latitude", status: "coordinate_candidate", issues: [] };
+    const artifacts: string[] = [];
+    for (const pageId of [source.pageId, secondPage]) {
+      artifacts.push((await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+        VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, pageId, JSON.stringify({ items: [coordinate] })])).rows[0].id);
+    }
+    const legacyId = (await pool.query(`INSERT INTO place_evidence_items(source_document_id,source_page_id,extraction_artifact_id,item_kind,schema_version,payload_json,payload_sha256,citation_ids,origin)
+      VALUES($1,$2,$3,'coordinate','source-coordinate-v1',$4::jsonb,$5,$6,'deterministic') RETURNING id`, [source.documentId, source.pageId, artifacts[0], JSON.stringify(coordinate), evidenceHash(coordinate), [source.citationId]])).rows[0].id;
+    const first = await place.importArtifact(actor, artifacts[0]!, { requestId: randomUUID() });
+    const second = await place.importArtifact(actor, artifacts[1]!, { requestId: randomUUID() });
+    assert.deepEqual(first.itemIds, [legacyId]); assert.notDeepEqual(first.itemIds, second.itemIds);
+    const rows = (await pool.query("SELECT source_page_id,extraction_artifact_id,payload_json FROM place_evidence_items WHERE source_document_id=$1 ORDER BY source_page_id", [source.documentId])).rows;
+    assert.equal(rows.length, 2); assert.deepEqual(new Set(rows.map((row) => row.source_page_id)), new Set([source.pageId, secondPage]));
+    assert.ok(rows.every((row) => JSON.stringify(row.payload_json) === JSON.stringify(rows[0].payload_json)));
+    assert.deepEqual((await place.importArtifact(actor, artifacts[1]!, { requestId: randomUUID() })).itemIds, second.itemIds);
+    assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.pendingEvidenceImports, 0);
   } finally { await pool.end(); }
 });
