@@ -1,1 +1,1 @@
-DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v16"
+DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v17"

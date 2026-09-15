@@ -45,6 +45,36 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"], "6b+")
         self.assertEqual(candidates[0]["raw_payload"]["lengthMeters"]["value"], 25)
 
+    def test_explicit_hueco_headings_preserve_system_grade_labels_and_start_variant(self):
+        for source,grade,name,start in (("1 - Moonlit Arete (V7)","V7","Moonlit Arete",False),
+                ("2 – North Slab CS (VB)","VB","North Slab",True),("3. Round Corner V0-","V0-","Round Corner",False),
+                ("4 Echo Wall (V17+)","V17+","Echo Wall",False)):
+            with self.subTest(source=source):
+                candidates=extract_candidates(self.job,self.page(source))
+                self.assertEqual(len(candidates),1,candidates)
+                value=candidates[0]
+                self.assertEqual(value["display_name"],name)
+                self.assertEqual(value["entity_type"],"boulder_problem")
+                self.assertEqual(value["raw_payload"]["gradeSystem"],"hueco_boulder")
+                self.assertEqual(value["raw_payload"]["grade"]["value"],grade)
+                self.assertEqual(value["raw_payload"]["sourceLabel"]["value"],source[0])
+                self.assertEqual(value["raw_payload"].get("sitStart",{}).get("value",False),start)
+                self.assertEqual(value["source_citations"][0]["sourceText"],source)
+
+    def test_hueco_does_not_reinterpret_roman_grades_versions_or_unknown_tokens(self):
+        for source in ("Firmware version V7","1 Moonlit Arete (V99)","1 Moonlit Arete (VX)","1 Moonlit Arete (V-7)"):
+            self.assertEqual(extract_candidates(self.job,self.page(source)),[],source)
+        roman=extract_candidates(self.job,self.page("Bloco\n1 Moonlit Arete V"))
+        self.assertEqual(roman[0]["raw_payload"]["gradeSystem"],"font_boulder")
+
+    def test_native_table_hueco_cells_are_boulder_evidence_without_grade_conversion(self):
+        row={"rowIndex":0,"cells":[{"text":"1"},{"text":"Quiet Corner"},{"text":"V4"}],"text":"1 Quiet Corner V4"}
+        candidates=extract_candidates(self.job,self.page("",artifact={"tables":[{"rows":[row]}]}))
+        self.assertEqual(len(candidates),1,candidates)
+        self.assertEqual(candidates[0]["entity_type"],"boulder_problem")
+        self.assertEqual(candidates[0]["raw_payload"]["gradeSystem"],"hueco_boulder")
+        self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"],"V4")
+
     def test_extracts_boulder_problem(self) -> None:
         candidates = extract_candidates(self.job, self.page("The Wave 7A+ bloc sit start"))
 

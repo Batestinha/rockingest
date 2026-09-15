@@ -73,6 +73,35 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertEqual(feature["disposition"],"unresolved")
         self.assertEqual(len(feature["polylines"]),1)
 
+    def test_photo_texture_does_not_become_dark_topo_paths_and_colour_overlay_survives(self):
+        import numpy as np
+        from climbing_ingest_worker.topo_extraction import photographic_texture
+        rng=np.random.default_rng(2906)
+        texture=np.clip(rng.normal(135,47,(400,400)),0,255).astype(np.uint8)
+        image=Image.fromarray(texture).convert("RGB")
+        # Larger dark crack-like marks deliberately tempt connected-component
+        # tracing; this synthetic development source contains no route overlay.
+        draw=ImageDraw.Draw(image)
+        for x in range(30,380,35):
+            draw.line([(x,380),(x+10,210),(x-15,25)],fill="#222222",width=3)
+        self.assertTrue(photographic_texture(image))
+        negative=detect_topo(image,asset_sha256="a"*64)
+        self.assertEqual(negative["features"],[])
+        self.assertTrue(any(issue["code"]=="monochrome_photo_texture_requires_explicit_trace" for issue in negative["issues"]))
+        draw.line([(200,370),(220,250),(180,130),(230,20)],fill="red",width=4)
+        positive=detect_topo(image,asset_sha256="b"*64)
+        self.assertEqual(len(positive["features"]),1)
+        self.assertEqual(positive["features"][0]["disposition"],"unresolved")
+
+    def test_monochrome_overlay_on_smooth_tonal_background_remains_supported(self):
+        import numpy as np
+        from climbing_ingest_worker.topo_extraction import photographic_texture
+        background=np.tile(np.linspace(60,210,400,dtype=np.uint8),(400,1))
+        image=Image.fromarray(background).convert("RGB")
+        ImageDraw.Draw(image).line([(120,360),(180,40)],fill="black",width=4)
+        self.assertFalse(photographic_texture(image))
+        self.assertTrue(detect_topo(image,asset_sha256="a"*64)["features"])
+
 
 if __name__ == "__main__":
     unittest.main()

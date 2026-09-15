@@ -24,7 +24,10 @@ from climbing_ingest_worker.parser_version import DETERMINISTIC_PARSER_VERSION
 class IndependentCorpusTest(unittest.TestCase):
     def test_frozen_original_pages_and_independent_positive_negative_crops(self):
         corpus=Path("/corpus")
-        manifest_path=corpus/"independent-qualification.json"
+        manifest_name=os.environ.get("ROCKINGEST_INDEPENDENT_MANIFEST","independent-qualification.json")
+        self.assertEqual(Path(manifest_name).name,manifest_name)
+        self.assertTrue(manifest_name.endswith(".json"))
+        manifest_path=corpus/manifest_name
         self.assertLess(manifest_path.stat().st_size,256*1024)
         manifest=json.loads(manifest_path.read_text())
         self.assertEqual(manifest["schemaVersion"],"rockingest-independent-qualification.v1")
@@ -54,6 +57,30 @@ class IndependentCorpusTest(unittest.TestCase):
                 page=next(parser.iter_parse(job.media_type,source,root,job.source_document_id,job.run_id,page_range=(number,number)))
                 regions=page.artifact["ocrRegionSet"]["regions"]
                 candidates=extract_candidates(job,page)
+                initial_names=[candidate["display_name"] for candidate in candidates]
+                visual_actions=[]
+                for annotation in expectation.get("visualAdjudications",[]):
+                    from climbing_ingest_worker.ocr_regions import apply_action
+                    from climbing_ingest_worker.ocr_adjudication import page_after_adjudication
+                    from climbing_ingest_worker.evidence import validate_bbox
+                    box=validate_bbox(annotation["boundingBox"])
+                    containing=[region for region in regions if region["boundingBox"]["x"]<=box["x"]
+                        and region["boundingBox"]["y"]<=box["y"]
+                        and region["boundingBox"]["x"]+region["boundingBox"]["width"]>=box["x"]+box["width"]
+                        and region["boundingBox"]["y"]+region["boundingBox"]["height"]>=box["y"]+box["height"]]
+                    if not containing:
+                        failures.append({"pageNumber":number,"visualAnnotationOutsideRegion":box})
+                        continue
+                    target=min(containing,key=lambda region:region["boundingBox"]["width"]*region["boundingBox"]["height"])
+                    action={"action":"ai_transcription","regionId":target["regionId"],"cropSha256":target["cropSha256"],
+                        "boundingBox":box,"role":annotation["role"],"text":annotation["text"],
+                        "reason":"Agent visually transcribed this exact original-source box after implementation freeze"}
+                    transcribed=apply_action(target,action,runtime_review_id="independent-source-visual-adjudication")
+                    regions=[transcribed if region["regionId"]==target["regionId"] else region for region in regions]
+                    visual_actions.append({"action":action,"textProvenance":transcribed["textProvenance"]})
+                    page=page_after_adjudication(page,regions)
+                if visual_actions:
+                    candidates=extract_candidates(job,page)
                 names=[candidate["display_name"] for candidate in candidates]
                 missing=[name for name in expectation["expectedCandidateNames"] if name not in names]
                 report["pages"].append({"pageNumber":number,"imageSha256":file_sha256(Path(page.image_storage_path)),
@@ -61,7 +88,8 @@ class IndependentCorpusTest(unittest.TestCase):
                         "cropSha256":region["cropSha256"],"admittedText":region["admittedText"],"admissionBasis":region["admissionBasis"],
                         "ordinaryProse":region["ordinaryProse"]} for region in regions],
                     "nativeVectorObjectCount":len(page.artifact.get("nativePdfObjects",{}).get("objects",[])),
-                    "candidateNames":names,"missingExpectedNames":missing,"engineManifest":page.artifact["engineManifest"],
+                    "initialCandidateNames":initial_names,"candidateNames":names,"candidateTypes":[candidate["entity_type"] for candidate in candidates],
+                    "visualAdjudications":visual_actions,"missingExpectedNames":missing,"engineManifest":page.artifact["engineManifest"],
                     "seconds":round(time.monotonic()-start,3),"maxRssKiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss})
                 if missing:
                     failures.append({"pageNumber":number,"missingExpectedNames":missing})

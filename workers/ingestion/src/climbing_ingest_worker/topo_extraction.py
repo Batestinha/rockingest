@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v2"
+DETECTOR_VERSION = "topo-strokes-v3"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -111,6 +111,34 @@ def _path_length(path: Sequence[Sequence[float]]) -> float:
     return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
 
 
+def photographic_texture(image: Any) -> bool:
+    """Conservative appearance gate for ambiguous dark paths in photographs.
+
+    Monochrome paths remain available on flat/line-art backgrounds and through
+    corroborated native objects. Photographic cracks cannot be distinguished
+    from black overlays by thresholding alone and require explicit tracing.
+    """
+    import cv2
+    import numpy as np
+
+    sample=image.convert("RGB")
+    sample.thumbnail((256,256))
+    rgb=np.asarray(sample,dtype=np.uint8)
+    gray=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    if np.mean((gray>32)&(gray<224))<=.25:
+        return False
+    quantized=rgb.astype(np.uint16)//32
+    codes=quantized[:,:,0]*64+quantized[:,:,1]*8+quantized[:,:,2]
+    histogram=np.bincount(codes.ravel(),minlength=512)
+    probabilities=histogram[histogram>0]/codes.size
+    entropy=float(-np.sum(probabilities*np.log2(probabilities)))
+    if max(probabilities)>=.7 or entropy<=1.4:
+        return False
+    smooth=cv2.GaussianBlur(gray,(5,5),1)
+    variation=np.abs(gray.astype(np.int16)-smooth.astype(np.int16))
+    return bool(np.mean(variation>6)>.12)
+
+
 def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]]) -> list[tuple[str, Any]]:
     import cv2
     import numpy as np
@@ -130,6 +158,8 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]]) -> list[tuple[
     # and graph complexity below, never promoted directly to route candidates.
     monochrome = cv2.inRange(gray, 0, 65)
     monochrome[hsv[:, :, 1] > 80] = 0
+    if photographic_texture(image):
+        monochrome[:]=0
     masks.append(("monochrome", monochrome))
     for _, mask in masks:
         margin = max(2, round(min(image.size) * 0.008))
@@ -161,7 +191,9 @@ def detect_topo(
         from .map_extraction import broken_map_lines
         broken=broken_map_lines(image,excluded_boxes=exclusions)
     features = []
-    issues = []
+    issues = ([{"code":"monochrome_photo_texture_requires_explicit_trace",
+                "reason":"Dark photographic contours are ambiguous; native objects or manual tracing retain these paths"}]
+              if photographic_texture(image) else [])
     min_length = max(12, min(image.size) * 0.03)
     for colour, mask in _line_masks(image, exclusions):
         count, component, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)

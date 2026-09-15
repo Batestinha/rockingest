@@ -11,6 +11,7 @@ from .parsers import PageArtifact
 ORDINAL_SPORT_GRADE_RE = r"[1-9][º°]\+?"
 FRENCH_SPORT_GRADE_RE = rf"(?:proj\.?|[1-9][abc](?:\+)?(?:/[1-9]?[abc]?(?:\+)?)?\??|{ORDINAL_SPORT_GRADE_RE}|[1-9]\+?)"
 FONT_GRADE_RE = rf"(?:proj\.?|[1-9][a-cA-C](?:\+)?(?:/[1-9]?[a-cA-C]?(?:\+)?)?\??|{ORDINAL_SPORT_GRADE_RE}|[1-9]\+?|(?:VIII|VII|VI|IV|V)\+?)"
+HUECO_GRADE_RE = r"V(?:B|1[0-7]|[0-9])[+-]?"
 LENGTH_RE = r"(?P<length>\d+(?:[.,]\d+)?)\s*(?:m|meter|meters|metre|metres)\b"
 
 
@@ -373,6 +374,8 @@ def _normalize_ocr_grade_token(value: str) -> str | None:
     percent_match = re.fullmatch(r"(?P<number>[1-9])%", token)
     if percent_match:
         return f"{percent_match.group('number')}b"
+    if re.fullmatch(HUECO_GRADE_RE, token, re.IGNORECASE):
+        return token.upper()
     if re.fullmatch(FONT_GRADE_RE, token, re.IGNORECASE):
         return token
 
@@ -919,6 +922,7 @@ def make_route_candidate(
     protection_count: int | None = None,
     raw_protection_text: str | None = None,
     source_label: str | None = None,
+    sit_start: bool | None = None,
 ) -> dict[str, Any] | None:
     name = name.strip(" -:;")
     raw_name = name
@@ -937,12 +941,16 @@ def make_route_candidate(
     if re.fullmatch(r"[\d\s*./$%\"'_-]+", name):
         return None
 
+    is_hueco=bool(grade and re.fullmatch(HUECO_GRADE_RE,grade,re.IGNORECASE))
+    if is_hueco:
+        entity_type="boulder_problem"
     is_boulder = entity_type == "boulder_problem"
+    grade_system="hueco_boulder" if is_hueco else "font_boulder" if is_boulder else "french_sport"
     name_value = None if source_name_state == "source_placeholder" else name
     payload: dict[str, Any] = {
         "entityType": entity_type,
         "name": field(job, page, name_value, source_text, confidence, raw=raw_name if raw_name != name or source_name_state else None),
-        "gradeSystem": "font_boulder" if is_boulder else "french_sport",
+        "gradeSystem": grade_system,
     }
     if grade and not is_project_grade(grade):
         payload["grade"] = field(job, page, normalize_grade(grade, boulder=is_boulder), source_text, 0.82, raw=grade)
@@ -950,6 +958,8 @@ def make_route_candidate(
         payload["description"] = field(job, page, "Project listed without a completed grade.", source_text, 0.62, raw=grade)
     if source_label:
         payload["sourceLabel"] = field(job, page, source_label, source_text, 0.8)
+    if is_boulder and sit_start is not None:
+        payload["sitStart"]=field(job,page,sit_start,source_text,confidence)
     if length is not None:
         payload["lengthMeters"] = field(job, page, length, source_text, 0.65, raw=length_raw)
     parsed_protection, parsed_protection_count, parsed_raw_protection = _protection_from_table_cell(raw_protection_text or protection or "")
@@ -964,7 +974,7 @@ def make_route_candidate(
         payload["rawProtectionText"] = field(job, page, raw_protection_text, source_text, 0.62)
 
     normalized_payload = {
-        "gradeSystem": "font_boulder" if is_boulder else "french_sport",
+        "gradeSystem": grade_system,
         "lengthMeters": length,
     }
     if source_name_state:
@@ -1310,6 +1320,14 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     if ROUTE_PROSE_RE.search(cleaned):
         return None
 
+    hueco=re.fullmatch(rf"\s*(?:(?P<label>\d{{1,3}})(?:\s*[).:\-–—]\s*|\s+))?"
+        rf"(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?:\((?P<parenthesized>{HUECO_GRADE_RE})\)|(?P<bare>{HUECO_GRADE_RE}))\s*[*∗]*\s*",
+        cleaned,re.IGNORECASE)
+    if hueco and (hueco["label"] or boulder_context):
+        return make_route_candidate(job,page,entity_type="boulder_problem",name=hueco["name"],
+            grade=hueco["parenthesized"] or hueco["bare"],source_text=cleaned,confidence=.76,
+            source_label=hueco["label"],sit_start=True if hueco["sit"] else None)
+
     has_leading_label = bool(re.match(r"^\s*(?:\d{1,3}|[A-Z])[\).:-]?\s+", cleaned))
     numbered = re.sub(r"^\s*(?:\d+|[A-Z])[\).:-]\s*", "", cleaned)
     project_only_match = re.search(
@@ -1374,6 +1392,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
             protection_count=int(protection_count) if protection_count is not None else None,
             raw_protection_text=protection_count,
             source_label=source_label,
+            sit_start=True if sit_start else None,
         )
 
     sport_match = re.search(
@@ -1482,6 +1501,7 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                         protection_count=int(group["protectionCount"]) if isinstance(group.get("protectionCount"), int) else None,
                         raw_protection_text=str(group.get("rawProtectionText")) if group.get("rawProtectionText") is not None else None,
                         source_label=str(group.get("label")) if group.get("label") is not None else None,
+                        sit_start=True if sit_start else None,
                     )
                 if candidate:
                     if isinstance(group.get("tableContext"), dict) and group["tableContext"]:
@@ -1845,7 +1865,7 @@ def _apply_boulder_table_grade_from_provenance(job: IngestionJob, page: PageArti
             continue
         source_text = _table_row_full_text(row)
         raw_payload["grade"] = field(job, page, normalize_grade(raw_grade, boulder=True), source_text, 0.72, raw=raw_grade)
-        raw_payload.setdefault("gradeSystem", "font_boulder")
+        raw_payload["gradeSystem"] = "hueco_boulder" if re.fullmatch(HUECO_GRADE_RE,raw_grade,re.IGNORECASE) else "font_boulder"
         return
 
 
