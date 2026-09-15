@@ -131,7 +131,7 @@ export const CatalogSourceMapItemV2Schema = z.object({
 }).strict();
 
 const SourceObservationCommon = {
-  sourceWording: z.string().trim().min(1).max(10_000),
+  sourceWording: z.string().trim().min(1).max(16_000),
   sourceWorkId: UuidSchema,
   editionAssertionId: UuidSchema.optional(),
   citationIds: CitationIds,
