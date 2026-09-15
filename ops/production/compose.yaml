@@ -119,6 +119,8 @@ services:
       ROCKDB_API_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN:?set exact RockDB origin}"
       PROVIDER_TIMEOUT_MS: "${ROCKINGEST_PROVIDER_TIMEOUT_MS:-5000}"
       INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
+      CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/catalog-evidence-token
+      CATALOG_SOURCE_TOKEN_FILE: /run/secrets/catalog-source-token
       MONITORING_HOST: 0.0.0.0
       MONITORING_PORT: "4102"
     secrets:
@@ -126,6 +128,10 @@ services:
         target: api-database-url
       - source: internal_mutation_token
         target: internal-mutation-token
+      - source: catalog_evidence_token
+        target: catalog-evidence-token
+      - source: catalog_source_token
+        target: catalog-source-token
     volumes:
       - type: volume
         source: immutable_evidence
@@ -457,6 +463,10 @@ secrets:
     file: "${ROCKINGEST_API_DATABASE_URL_FILE:?set API database URL file}"
   internal_mutation_token:
     file: "${ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE:?set internal mutation token file}"
+  catalog_evidence_token:
+    file: "${ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE:?set distinct Catalog evidence provider token file}"
+  catalog_source_token:
+    file: "${ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE:?set distinct Catalog source byte provider token file}"
   backup_database_url:
     file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
   restic_repository_password:

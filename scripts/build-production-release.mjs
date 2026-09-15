@@ -13,7 +13,7 @@ import {
   releaseTargets
 } from "./release-build-contract.mjs";
 import { readOciArchiveAttestations } from "./lib/oci-attestations.mjs";
-import { LOCAL_INVENTORY_SCHEMA, LOCAL_MIGRATION_CEILING, localReleaseTargets, requireValue, validateLocalInventory, canonicalJson } from "./lib/local-release-contract.mjs";
+import { LOCAL_INVENTORY_SCHEMA, LOCAL_CUTOVER_PHASE, LOCAL_MIGRATION_CEILING, LOCAL_RELEASE_PHASES, localReleaseTargets, requireValue, validateLocalInventory, canonicalJson } from "./lib/local-release-contract.mjs";
 import { verifyBuildInputs } from "./local-build-inputs.mjs";
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 import { atomicJson, readBoundedJson } from "./lib/release-journal.mjs";
@@ -118,7 +118,7 @@ async function main() {
     fail("production images require the exact committed source tree with no tracked or untracked drift");
   }
   const composeSha256 = await sha256File(resolve(root, "ops/production/compose.yaml"));
-  const cutoverPhase = "local_parser_releases";
+  const cutoverPhase = LOCAL_CUTOVER_PHASE;
   const registry = process.env.ROCKINGEST_LOCAL_REGISTRY;
   const targets = localReleaseTargets(registry);
   const inputs = process.env.ROCKINGEST_BUILD_INPUTS;
@@ -140,13 +140,13 @@ async function main() {
     "automation source bundle main differs from the release commit");
   const providerContracts = {
     browserBoundaryVersion: 3,
-    catalogProposalVersion: 1,
+    catalogProposalVersion: LOCAL_RELEASE_PHASES[cutoverPhase].catalogProposalVersion,
     platformCommit: requiredCommit("TOPOMARE_PLATFORM_CONTRACT_COMMIT"),
     rockdbCommit: requiredCommit("ROCKDB_CONTRACT_COMMIT")
   };
   await mkdir(outputPath, { mode: 0o700, recursive: true });
   const stateFile = join(outputPath, "build-state.json");
-  const identity = { source, registry, providerContracts, composeSha256, verificationSha256 };
+  const identity = { source, registry, providerContracts, composeSha256, verificationSha256, cutoverPhase, migrationCeiling: LOCAL_MIGRATION_CEILING };
   const state = await readBoundedJson(stateFile).catch(error => { if (error.code === "ENOENT") return null; throw error; });
   if (state) requireValue(canonicalJson(state) === canonicalJson(identity), "retained build belongs to another source or request");
   else await atomicJson(stateFile, identity);

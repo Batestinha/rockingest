@@ -8,6 +8,8 @@ import {
   validateCodexAuthDirectoryMetadata,
   validateCodexAuthDocument,
   validateCodexAuthFileMetadata,
+  validateCatalogProviderBoundary,
+  validateCatalogProviderSecretValues,
   validateComposeSourceContract,
   validateDatabaseSecretValues,
   validateImageReference,
@@ -60,6 +62,10 @@ test("Codex auth bind safety is explicit in the production Compose source", () =
 });
 
 test("cutover phases reject a mismatched migration ceiling", () => {
+  for (const [phase, ceiling] of [["local_parser_releases", "030_local_parser_releases.sql"], ["evidence_review", "037_qr_capture_requests.sql"]]) {
+    const accepted = new Map(environment); accepted.set("ROCKINGEST_CUTOVER_PHASE", phase); accepted.set("ROCKINGEST_MIGRATION_CEILING", ceiling);
+    assert.doesNotThrow(() => validateReleaseEnvironment(accepted, { allowExample: true }));
+  }
   const mismatched = new Map(environment);
   mismatched.set("ROCKINGEST_CUTOVER_PHASE", "subscription_additive");
   mismatched.set("ROCKINGEST_MIGRATION_CEILING", "029_immutable_source_artifacts.sql");
@@ -74,6 +80,36 @@ test("cutover phases reject a mismatched migration ceiling", () => {
     () => validateReleaseEnvironment(unknown, { allowExample: true }),
     /migration_cutover_pair_invalid/u
   );
+});
+
+test("the two Catalog machine credentials are exact API-only mounts with distinct protected values", () => {
+  const model = renderCompose(environmentPath.pathname);
+  assert.doesNotThrow(() => validateCatalogProviderBoundary(model, environment));
+  for (const name of ["catalog_evidence_token", "catalog_source_token"]) {
+    const leaked = structuredClone(model); leaked.services["ingestion-worker"].secrets.push({ source: name, target: name });
+    assert.throws(() => validateCatalogProviderBoundary(leaked, environment), /secret_scope_invalid/u);
+    const missing = structuredClone(model); delete missing.secrets[name];
+    assert.throws(() => validateCatalogProviderBoundary(missing, environment), /secret_file_invalid/u);
+    const wrong = structuredClone(model); wrong.services.api.secrets.find(secret => secret.source === name).target = "internal-mutation-token";
+    assert.throws(() => validateCatalogProviderBoundary(wrong, environment), /secret_mount_invalid/u);
+  }
+  for (const key of ["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE"]) {
+    assert.doesNotThrow(() => validateSecretFileMetadata(key, metadata({ gid: 62005, mode: 0o100440 })));
+    for (const bad of [{ gid: 0 }, { mode: 0o100444 }, { uid: 62005 }, { symlink: true }]) {
+      assert.throws(() => validateSecretFileMetadata(key, metadata({ gid: 62005, mode: 0o100440, ...bad })));
+    }
+    const missing = new Map(environment); missing.delete(key);
+    assert.throws(() => validateReleaseEnvironment(missing, { allowExample: true }), /environment_missing/u);
+    const alias = new Map(environment); alias.set(key, environment.get("ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE"));
+    assert.throws(() => validateReleaseEnvironment(alias, { allowExample: true }), /secret_paths_not_distinct/u);
+  }
+  const values = new Map([["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "e".repeat(40)],
+    ["ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE", "s".repeat(40)], ["ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE", "i".repeat(40)]]);
+  assert.doesNotThrow(() => validateCatalogProviderSecretValues(values));
+  for (const bad of ["short", "x".repeat(513), "i".repeat(40), "s".repeat(40)]) {
+    const changed = new Map(values); changed.set("ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", bad);
+    assert.throws(() => validateCatalogProviderSecretValues(changed));
+  }
 });
 
 test("only the three Codex controllers receive the auth mount and scoped restricted egress", () => {

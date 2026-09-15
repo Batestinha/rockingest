@@ -1,0 +1,105 @@
+"""Bind the commissioned private provider configuration to encrypted cold recovery."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+
+UNIT = Path('/etc/systemd/system/topomare-rockdb.service')
+DROPIN = Path('/etc/systemd/system/topomare-rockdb.service.d/source-evidence.conf')
+
+def read_bound_file(logical, root, *, uid=0, gid=0, mode=None, maximum=65536):
+    path = root / logical.relative_to('/')
+    info = path.lstat()
+    assert path.resolve() == path and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    assert info.st_uid == uid and info.st_gid == gid and 0 < info.st_size <= maximum
+    if mode is None: assert not info.st_mode & 0o022
+    else: assert stat.S_IMODE(info.st_mode) == mode
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC), 'rb') as handle:
+        before = os.fstat(handle.fileno())
+        data = handle.read(maximum + 1)
+        after = os.fstat(handle.fileno())
+    stable = lambda value: (value.st_dev, value.st_ino, value.st_uid, value.st_gid, value.st_mode,
+                            value.st_nlink, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    assert stable(info) == stable(before) == stable(after) and len(data) == info.st_size
+    return data, {'path': str(logical), 'uid': uid, 'gid': gid, 'mode': format(stat.S_IMODE(info.st_mode), '04o'),
+                  'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+def environment(data):
+    result = {}
+    for line in data.decode().splitlines():
+        if not line or line.startswith('#'): continue
+        key, separator, value = line.partition('=')
+        assert separator and re.fullmatch(r'[A-Z][A-Z0-9_]*', key) and key not in result
+        assert value == value.strip()
+        result[key] = value
+    return result
+
+def validate_source_unit(data):
+    text = data.decode()
+    arguments = ('/usr/bin/docker compose --project-name rockdb '
+                 '--env-file /etc/topomare/rockdb/runtime.env --env-file /etc/topomare/rockdb/release.env '
+                 '--file ops/production/compose.yaml --file ops/production/compose.heavy.yaml '
+                 '--file ops/production/compose.source-evidence.yaml --file /etc/topomare/rockdb/compose.security.yaml --profile core ')
+    for verb, suffix in [('ExecStart', 'up -d --no-build --pull never'), ('ExecStop', 'stop')]:
+        commands = [line for line in text.splitlines() if line.startswith(verb + '=')]
+        assert commands == [verb + '=', verb + '=' + arguments + suffix]
+
+def capture(inventory, root=Path('/')):
+    if inventory.get('cutoverPhase') != 'evidence_review': return None
+    assert inventory['migrationCeiling'] == '037_qr_capture_requests.sql'
+    assert inventory['providerContracts']['catalogProposalVersion'] == 2
+    files = []
+    def read(logical, **options):
+        data, receipt = read_bound_file(Path(logical), root, **options)
+        files.append(receipt)
+        return data
+    producer = environment(read('/etc/topomare/rockingest/static.env', mode=0o600))
+    catalog = environment(read('/etc/topomare/rockdb/runtime.env', mode=0o600))
+    catalog.update(environment(read('/etc/topomare/rockdb/release.env')))
+    assert catalog.get('ROCKDB_SOURCE_EVIDENCE_ENABLED') == 'true'
+    for flag in ['ROCKDB_ENABLE_ROCKINGEST_TOPO', 'ROCKDB_ENABLE_ACCESS_FEATURE', 'ROCKDB_ENABLE_ACCESS_MAP', 'ROCKDB_ENABLE_PLACE_CONTEXT']:
+        assert catalog.get(flag) == 'true'
+    values = []
+    paths = set()
+    for producer_key, catalog_key, catalog_uid in [
+        ('ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE', 'ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE', 62006),
+        ('ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE', 'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE', 62011),
+    ]:
+        producer_path, catalog_path = Path(producer[producer_key]), Path(catalog[catalog_key])
+        assert producer_path.parent == Path('/etc/topomare/rockingest/secrets')
+        assert catalog_path.parent == Path('/etc/topomare/rockdb/secrets')
+        assert producer_path not in paths and catalog_path not in paths
+        paths.update([producer_path, catalog_path])
+        source = read(producer_path, uid=0, gid=62005, mode=0o440, maximum=513)
+        target = read(catalog_path, uid=catalog_uid, gid=catalog_uid, mode=0o400, maximum=513)
+        token = source.removesuffix(b'\n')
+        assert re.fullmatch(rb'[A-Za-z0-9_-]{32,512}', token) and not token.startswith(b'replace-')
+        assert token == target.removesuffix(b'\n')
+        values.append(token)
+    mutation_path = Path(producer['ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE'])
+    assert mutation_path.parent == Path('/etc/topomare/rockingest/secrets') and mutation_path not in paths
+    mutation = read(mutation_path, uid=0, gid=62005, mode=0o440, maximum=16384).removesuffix(b'\n')
+    assert len(set([*values, mutation])) == 3
+    assert b'WorkingDirectory=/opt/topomare/rockdb/current' in read(UNIT).splitlines()
+    validate_source_unit(read(DROPIN))
+    read('/etc/topomare/rockdb/compose.security.yaml')
+    read('/etc/topomare/rockdb/compose.heavy.security.yaml')
+    # Capture the resolved, immutable selected release rather than a mutable current symlink.
+    selected = (root / 'opt/topomare/rockdb/current').resolve()
+    assert selected.is_relative_to(root / 'opt/topomare/rockdb')
+    for name in ['compose.yaml', 'compose.heavy.yaml', 'compose.source-evidence.yaml']:
+        logical = Path('/') / (selected / 'ops/production' / name).relative_to(root)
+        data = read(logical)
+        if name == 'compose.source-evidence.yaml':
+            assert b'ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE' in data and b'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE' in data
+    return {'schemaVersion': 'rockingest.source-evidence-recovery.v1', 'files': files,
+            'credentialPairsVerified': True, 'sourceUnitVerified': True}
+
+def verify_restored(receipt, restored):
+    assert receipt['schemaVersion'] == 'rockingest.source-evidence-recovery.v1'
+    assert receipt['credentialPairsVerified'] and receipt['sourceUnitVerified']
+    for item in receipt['files']:
+        _, observed = read_bound_file(Path(item['path']), restored, uid=item['uid'], gid=item['gid'],
+                                      mode=int(item['mode'], 8), maximum=item['bytes'])
+        assert observed == item

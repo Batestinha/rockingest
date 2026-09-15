@@ -18,6 +18,9 @@ sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location('escrow', Path(__file__).with_name('key-escrow.py'))
 escrow = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(escrow)
+SOURCE_SPEC = importlib.util.spec_from_file_location('source_evidence', Path(__file__).with_name('source-evidence-recovery.py'))
+source_evidence = importlib.util.module_from_spec(SOURCE_SPEC)
+SOURCE_SPEC.loader.exec_module(source_evidence)
 ROOT = Path('/srv/topomare-data/release-authority')
 CONFIG = Path('/etc/topomare/automated-recovery.json')
 ROLES = {'database', 'api', 'web', 'gateway', 'ingestion', 'web-capture', 'automation'}
@@ -78,7 +81,7 @@ def compact_paths(paths):
     result = []
     for path in unique:
         assert path.is_absolute() and path.resolve() == path and path.exists()
-        assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository')
+        assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository') or path in {source_evidence.UNIT, source_evidence.DROPIN}
         assert path != ROOT and not path.is_relative_to(ROOT / 'artifacts/recovery-restores')
         if not any(path == parent or path.is_relative_to(parent) for parent in result): result.append(path)
     return sorted(result)
@@ -144,6 +147,7 @@ def signed_deployment_receipt(directory, inventory, signer):
 def backup_receipts(directory):
     profile = json.loads(escrow.private_file(Path('/etc/topomare/host-profile.json'), public=True))
     inventory, signer = candidate(directory, profile)
+    source_evidence.capture(inventory)
     contents = signed_deployment_receipt(directory, inventory, signer)
     result_file = directory / 'receipt-backup.json'
     if result_file.exists():
@@ -173,6 +177,7 @@ def backup_receipts(directory):
 def backup(directory):
     profile = json.loads(escrow.private_file(Path('/etc/topomare/host-profile.json'), public=True))
     inventory, signer = candidate(directory, profile)
+    provider_configuration = source_evidence.capture(inventory)
     assert run(['lsblk', '-ndo', 'TYPE', run(['findmnt', '-T', str(ROOT), '-no', 'SOURCE']).decode().strip()]).strip() == b'crypt'
     assert shutil.disk_usage(ROOT).free > 100 * 1024**3
     closure = directory / 'recovery-closure.json'
@@ -203,16 +208,20 @@ def backup(directory):
         for name in SERVICES:
             roots.extend([Path('/etc/topomare') / name, (Path('/opt/topomare') / name / 'current').resolve()])
         roots.extend(Path(image['archive']) for image in images)
+        if provider_configuration:
+            roots.extend([source_evidence.UNIT, source_evidence.DROPIN])
         value = {'schemaVersion': 'rockingest.local-recovery-closure.v1', 'source': inventory['source'],
             'previousReleaseSha256': sha(active_file), 'inventorySha256': sha(directory / 'images/inventory.json'),
             'services': sorted(SERVICES), 'images': images, 'backupPaths': [str(path) for path in compact_paths(roots)],
             'retention': {'verifiedReleases': 10, 'minimumDays': 30, 'atCapacity': 'defer; never remove signed evidence automatically'},
             'createdAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        if provider_configuration: value['sourceEvidence'] = provider_configuration
         escrow.immutable(closure, escrow.encoded(value))
         escrow.immutable(closure.with_suffix('.sig'), run(['ssh-keygen', '-Y', 'sign', '-f', signer['privateKeyFile'],
             '-n', signer['namespace']], data=escrow.encoded(value)))
     value = json.loads(escrow.private_file(closure, 2 * 1024 * 1024))
     assert value['source'] == inventory['source'] and value['inventorySha256'] == sha(directory / 'images/inventory.json')
+    if provider_configuration: assert value.get('sourceEvidence') == provider_configuration
     run(['ssh-keygen', '-Y', 'verify', '-f', signer['allowedSignersFile'], '-I', signer['principal'], '-n', signer['namespace'],
         '-s', str(closure.with_suffix('.sig'))], data=escrow.encoded(value))
     receipt_file = directory / 'artifact-backup.json'
@@ -229,6 +238,7 @@ def backup(directory):
         restic(['restore', snapshot, '--verify', '--target', str(restored)])
         copy = restored / closure.relative_to('/')
         assert sha(copy) == sha(closure)
+        if provider_configuration: source_evidence.verify_restored(value['sourceEvidence'], restored)
         for image in value['images']:
             file = restored / Path(image['archive']).relative_to('/')
             assert file.stat().st_size == image['archiveBytes'] and sha(file) == image['archiveSha256']

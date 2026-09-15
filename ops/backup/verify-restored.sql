@@ -7,6 +7,8 @@ DECLARE
   retirement_applied boolean;
   subscription_applied boolean;
   immutability_applied boolean;
+  evidence_review_applied boolean;
+  qr_capture_applied boolean;
 BEGIN
   FOREACH relation_name IN ARRAY ARRAY[
     'areas', 'crags', 'sectors', 'walls', 'routes', 'pitches',
@@ -43,6 +45,109 @@ BEGIN
     SELECT 1 FROM schema_migrations
     WHERE filename = '029_immutable_source_artifacts.sql'
   ) INTO immutability_applied;
+  SELECT EXISTS (
+    SELECT 1 FROM schema_migrations WHERE filename = '036_reconciliation_coordinator.sql'
+  ) INTO evidence_review_applied;
+  SELECT EXISTS (
+    SELECT 1 FROM schema_migrations WHERE filename='037_qr_capture_requests.sql'
+  ) INTO qr_capture_applied;
+
+  IF qr_capture_applied THEN
+    FOREACH relation_name IN ARRAY ARRAY['qr_capture_requests','qr_capture_attempts'] LOOP
+      IF to_regclass(format('public.%I',relation_name)) IS NULL THEN
+        RAISE EXCEPTION 'restored QR capture relation is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    FOREACH relation_name IN ARRAY ARRAY['qr_capture_requests_source_binding','qr_capture_requests_identity_immutable','qr_capture_attempts_immutable','qr_capture_attempts_source_binding'] LOOP
+      IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname=relation_name AND tgenabled='O' AND NOT tgisinternal) THEN
+        RAISE EXCEPTION 'restored QR capture trigger is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    IF EXISTS(SELECT 1 FROM qr_capture_attempts attempt LEFT JOIN qr_capture_requests request ON request.id=attempt.request_id
+      WHERE request.id IS NULL) THEN RAISE EXCEPTION 'restored QR capture attempt has lost its source request'; END IF;
+  END IF;
+
+  IF evidence_review_applied THEN
+    FOREACH relation_name IN ARRAY ARRAY[
+      'source_works', 'source_edition_assertions', 'source_bibliography_observations',
+      'source_priority_policy_versions', 'candidate_identity_contexts', 'evidence_citations',
+      'review_subjects', 'review_subject_revisions', 'review_subject_stamps', 'evidence_review_operations',
+      'reconciliation_clusters', 'reconciliation_membership_events', 'reconciliation_field_observations',
+      'reconciliation_match_decisions', 'reconciliation_lineage_events',
+      'source_asset_evidence', 'source_asset_pixel_attestations', 'ocr_adjudications', 'ocr_retry_jobs',
+      'place_evidence_items', 'place_interpretation_revision_items', 'evidence_computation_jobs',
+      'source_upload_sessions', 'catalog_subject_publication_snapshots', 'catalog_subject_publication_receipts',
+      'source_asset_crop_requests', 'reconciliation_run_receipts', 'reconciliation_candidate_match_inputs',
+      'reconciliation_coordinator_state', 'reconciliation_source_index_state'
+    ] LOOP
+      IF to_regclass(format('public.%I', relation_name)) IS NULL THEN
+        RAISE EXCEPTION 'restored evidence review relation is missing: %', relation_name;
+      END IF;
+    END LOOP;
+    IF EXISTS (
+      SELECT 1 FROM catalog_subject_publication_snapshots snapshot
+      LEFT JOIN review_subject_stamps stamp ON stamp.id=snapshot.final_stamp_id
+      LEFT JOIN review_subject_revisions revision ON revision.subject_id=snapshot.subject_id AND revision.revision=snapshot.subject_revision
+      WHERE stamp.id IS NULL OR revision.subject_id IS NULL OR stamp.decision IS DISTINCT FROM 'approve'
+        OR stamp.subject_id IS DISTINCT FROM snapshot.subject_id OR stamp.revision IS DISTINCT FROM snapshot.subject_revision
+        OR stamp.reviewer_topomare_user_id IS DISTINCT FROM snapshot.submitted_by_user_id
+        OR snapshot.envelope->>'submittedByUserId' IS DISTINCT FROM snapshot.submitted_by_user_id::text
+        OR snapshot.envelope->>'idempotencyKey' IS DISTINCT FROM snapshot.id::text
+        OR snapshot.evidence->'subject'->'payload' IS DISTINCT FROM revision.payload_json
+        OR snapshot.evidence->'subject'->'stamp'->>'id' IS DISTINCT FROM stamp.id::text
+        OR snapshot.envelope_canonical_json::jsonb IS DISTINCT FROM snapshot.envelope
+        OR snapshot.evidence_canonical_json::jsonb IS DISTINCT FROM snapshot.evidence
+        OR encode(digest(convert_to(snapshot.envelope_canonical_json,'UTF8'),'sha256'),'hex') IS DISTINCT FROM snapshot.envelope_sha256
+        OR encode(digest(convert_to(snapshot.evidence_canonical_json,'UTF8'),'sha256'),'hex') IS DISTINCT FROM snapshot.evidence_sha256
+    ) THEN RAISE EXCEPTION 'restored subject publication violates its immutable human stamp or evidence digest'; END IF;
+    IF EXISTS (
+      SELECT 1 FROM catalog_subject_publication_receipts receipt
+      LEFT JOIN catalog_subject_publication_snapshots snapshot ON snapshot.id=receipt.snapshot_id
+      WHERE snapshot.id IS NULL OR receipt.central_payload_sha256 IS DISTINCT FROM snapshot.envelope_sha256
+    ) OR EXISTS (
+      SELECT 1 FROM catalog_subject_publication_receipts GROUP BY snapshot_id HAVING count(DISTINCT central_proposal_id)>1
+    ) OR EXISTS (
+      SELECT 1 FROM catalog_subject_publication_receipts GROUP BY central_proposal_id HAVING count(DISTINCT snapshot_id)>1
+    ) THEN RAISE EXCEPTION 'restored subject receipt does not bind exactly one immutable publication'; END IF;
+    FOREACH relation_name IN ARRAY ARRAY[
+      'source_works', 'evidence_citations', 'source_bibliography_observations', 'source_edition_assertions',
+      'source_priority_policy_versions', 'candidate_identity_contexts',
+      'review_subjects', 'review_subject_revisions', 'review_subject_stamps', 'evidence_review_operations',
+      'reconciliation_clusters', 'reconciliation_membership_events', 'reconciliation_field_observations',
+      'reconciliation_match_decisions', 'reconciliation_lineage_events', 'source_asset_pixel_attestations',
+      'catalog_subject_publication_snapshots', 'catalog_subject_publication_receipts', 'source_asset_crop_requests',
+      'place_evidence_items', 'place_interpretation_revision_items', 'reconciliation_run_receipts', 'reconciliation_candidate_match_inputs'
+    ] LOOP
+      IF NOT has_table_privilege('climbing_api', format('public.%I',relation_name), 'SELECT')
+        OR NOT has_table_privilege('climbing_api', format('public.%I',relation_name), 'INSERT')
+        OR has_any_column_privilege('climbing_api', format('public.%I',relation_name), 'UPDATE')
+        OR has_table_privilege('climbing_api', format('public.%I',relation_name), 'DELETE,TRUNCATE')
+        OR NOT has_table_privilege('climbing_runtime', format('public.%I',relation_name), 'SELECT')
+        OR has_any_column_privilege('climbing_runtime', format('public.%I',relation_name), 'INSERT')
+        OR has_any_column_privilege('climbing_runtime', format('public.%I',relation_name), 'UPDATE')
+        OR has_table_privilege('climbing_runtime', format('public.%I',relation_name), 'DELETE,TRUNCATE') THEN
+        RAISE EXCEPTION 'restored human evidence privileges are invalid: %', relation_name;
+      END IF;
+    END LOOP;
+    FOREACH relation_name IN ARRAY ARRAY[
+      'review_subject_revisions_immutable', 'review_subject_stamps_immutable',
+      'source_asset_evidence_immutable', 'source_asset_pixel_attestations_immutable', 'ocr_adjudications_immutable',
+      'place_evidence_items_immutable', 'place_interpretation_revision_items_immutable',
+      'catalog_subject_snapshot_valid', 'catalog_subject_receipt_valid', 'catalog_subject_snapshots_immutable',
+      'catalog_subject_receipts_immutable', 'catalog_subject_snapshots_no_truncate', 'catalog_subject_receipts_no_truncate',
+      'source_asset_crop_requests_immutable', 'source_asset_crop_requests_no_truncate',
+      'reconciliation_run_receipts_immutable', 'reconciliation_match_inputs_immutable'
+    ] LOOP
+      IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname=relation_name AND tgenabled='O' AND NOT tgisinternal) THEN
+        RAISE EXCEPTION 'restored evidence review trigger is missing: %', relation_name;
+      END IF;
+    END LOOP;
+    IF to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') IS NULL
+      OR NOT has_function_privilege('climbing_api','public.rockingest_page_adjudications_complete(uuid)','EXECUTE')
+      OR NOT has_function_privilege('climbing_runtime','public.rockingest_page_adjudications_complete(uuid)','EXECUTE') THEN
+      RAISE EXCEPTION 'restored OCR readiness helper permission is missing';
+    END IF;
+  END IF;
 
   IF subscription_applied THEN
     IF to_regclass('public.workspace_audit_events') IS NULL
@@ -134,9 +239,12 @@ BEGIN
           AND dependency.deptype = 'e'
       )
       AND (
-        has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
-        OR has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
-        OR has_function_privilege('climbing_api', procedure.oid, 'EXECUTE')
+        has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
+        OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(procedure.proacl,acldefault('f',procedure.proowner))) acl
+          WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
+        OR ((NOT evidence_review_applied OR procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')) AND (
+          has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
+          OR has_function_privilege('climbing_api', procedure.oid, 'EXECUTE')))
       )
   ) THEN
     RAISE EXCEPTION 'restored application routines expose unreviewed execution privileges';
@@ -170,7 +278,7 @@ BEGIN
       'source_assets_immutable', 'extraction_artifacts_immutable',
       'rendered_page_tables_immutable', 'web_snapshots_immutable',
       'web_snapshot_pages_immutable', 'web_page_versions_immutable',
-      'web_sources_no_delete'
+      'web_sources_identity_immutable'
     ] LOOP
       IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
@@ -186,7 +294,11 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 29
+  AND count(*) <= 37
+  AND count(*) IN (26,27,28,29,30,36,37)
+  AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
+  AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
+  AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

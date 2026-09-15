@@ -56,7 +56,7 @@ unset defer_role_reconciliation
 cutover_phase=${ROCKINGEST_CUTOVER_PHASE:-api_control_retirement}
 case ${cutover_phase} in
   subscription_additive) retire_model_proxy_role=false ;;
-  api_control_retirement|local_parser_releases) retire_model_proxy_role=true ;;
+  api_control_retirement|local_parser_releases|evidence_review) retire_model_proxy_role=true ;;
   *)
     printf 'ROCKINGEST_CUTOVER_PHASE is invalid\n' >&2
     exit 78

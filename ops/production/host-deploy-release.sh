@@ -151,7 +151,6 @@ case "$inventory_schema" in
 esac
 [[ $(jq -er '.codexCliVersion' "$inventory") == 0.153.4 ]] || exit 65
 [[ $(jq -er '.providerContracts.browserBoundaryVersion' "$inventory") == 3 ]] || exit 65
-[[ $(jq -er '.providerContracts.catalogProposalVersion' "$inventory") == 1 ]] || exit 65
 [[ $(jq '.artifacts | length' "$inventory") == 7 ]] || exit 65
 cutover_phase=$(jq -er '.cutoverPhase' "$inventory")
 migration_ceiling=$(jq -er '.migrationCeiling' "$inventory")
@@ -159,8 +158,12 @@ case "$cutover_phase:$migration_ceiling" in
   subscription_additive:027_workspace_and_codex_subscription.sql) ;;
   api_control_retirement:029_immutable_source_artifacts.sql) ;;
   local_parser_releases:030_local_parser_releases.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
+  evidence_review:037_qr_capture_requests.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   *) printf 'signed cutover phase and migration ceiling do not match\n' >&2; exit 65 ;;
 esac
+expected_catalog_proposal_version=1
+if [[ $cutover_phase == evidence_review ]]; then expected_catalog_proposal_version=2; fi
+[[ $(jq -er '.providerContracts.catalogProposalVersion' "$inventory") == "$expected_catalog_proposal_version" ]] || exit 65
 release_artifact_specs=(
   database:ROCKINGEST_DATABASE_IMAGE:ghcr.io/batestinha/rockingest-database
   api:ROCKINGEST_API_IMAGE:ghcr.io/batestinha/rockingest-api
@@ -456,11 +459,16 @@ secret_path_keys=(
   ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE
   ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE
 )
+if [[ $cutover_phase == evidence_review ]]; then
+  secret_path_keys+=(ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE)
+fi
 declare -A service_readable_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
   [ROCKINGEST_RUNTIME_DATABASE_URL_FILE]=1
   [ROCKINGEST_API_DATABASE_URL_FILE]=1
   [ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE]=1
+  [ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE]=1
+  [ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE]=1
 )
 [[ -d $secrets_root && ! -L $secrets_root \
    && $(stat -c %u -- "$secrets_root") == 0 \
@@ -681,6 +689,19 @@ for database_spec in \
     exit 65
   }
 done
+
+if [[ $cutover_phase == evidence_review ]]; then
+  catalog_evidence_token=$(single_line_file_value "${host_secret_paths[ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE]}" ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE)
+  catalog_source_token=$(single_line_file_value "${host_secret_paths[ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE]}" ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE)
+  internal_mutation_token=$(single_line_file_value "${host_secret_paths[ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE]}" ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE)
+  [[ $catalog_evidence_token =~ ^[A-Za-z0-9_-]{32,512}$ && $catalog_source_token =~ ^[A-Za-z0-9_-]{32,512}$ \
+     && $catalog_evidence_token != "$catalog_source_token" && $catalog_evidence_token != "$internal_mutation_token" \
+     && $catalog_source_token != "$internal_mutation_token" ]] || {
+    printf 'Catalog provider credentials must be valid, paired, and separate from internal mutation\n' >&2
+    exit 65
+  }
+  unset catalog_evidence_token catalog_source_token internal_mutation_token
+fi
 
 automation_git_volume=topomare-rockingest-automation-git-v1
 if ! /usr/bin/docker volume inspect "$automation_git_volume" >/dev/null 2>&1; then

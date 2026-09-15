@@ -180,11 +180,37 @@ matching password. There is no current model-proxy database role.
 
 All secret paths are distinct direct children of
 `/etc/topomare/rockingest/secrets`. Only the migrator/runtime/API URL files and
-internal mutation token are `root:62005` mode `0440`. Database password files,
+internal mutation token and the two Catalog provider tokens are `root:62005` mode `0440`. Database password files,
 the backup URL, GitHub automation PAT, Restic password, recovery-executor SSH key,
 pinned known-hosts, and GHCR-only registry configuration are `root:root` mode
 `0400`. The host deployer rejects extra permissions, links, malformed values,
 duplicate passwords, or a non-GHCR registry entry.
+
+New signed Inventory V4 releases use `evidence_review` with
+`037_qr_capture_requests.sql` and Catalog proposal contract version 2.
+Historical `local_parser_releases` inventories retain ceiling 030 and contract
+version 1. Their signed identity and sealed V1 payloads remain readable.
+
+The production API mounts `ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE` and
+`ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE` as separate files. Their values match the
+RockDB API evidence client and bounded source-copy worker, respectively. Both
+must be commissioned together and differ from the internal mutation token.
+They authorize machine evidence reads and byte copying; human review and
+submission continue to use the exact browser session and Platform UUID.
+
+An `evidence_review` recovery closure also binds both mirrored credential pairs,
+their exact owner/group/mode and hashes, and the installed RockDB source overlay,
+security inputs and unit drop-in. The encrypted restore must reproduce those
+files before it can report verified recovery. Stage the selected RockDB release
+and its private provider configuration before capturing that closure.
+
+For isolated validator regression tests, seed the subject-publication integration
+database, then run `scripts/tests/fixtures/verify-source-evidence-restore.mjs` in
+the bounded Node test container with `SOURCE_EVIDENCE_RESTORE_ADMIN_URL` and
+`SOURCE_EVIDENCE_RESTORE_SOURCE_DATABASE`. It creates a disposable clone and
+checks successful restoration plus altered-evidence, unsafe-grant, and QR trigger cases;
+all temporary role changes roll back. Full release qualification still runs the
+normal database and immutable-file restore rehearsal.
 
 ## Codex ChatGPT authentication
 

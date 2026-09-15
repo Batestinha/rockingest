@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { localReleaseTargets, validateLocalInventory, validateLocalImageReceipt, sha256 } from "../lib/local-release-contract.mjs";
+import { LOCAL_CUTOVER_PHASE, LOCAL_MIGRATION_CEILING, localReleaseTargets, validateLocalInventory, validateLocalImageReceipt, sha256 } from "../lib/local-release-contract.mjs";
 import { validateInventoryShape } from "../release-build-contract.mjs";
 import { verifyBuildInputs } from "../local-build-inputs.mjs";
 
@@ -56,6 +56,25 @@ test("all seven locally built roles require exact build receipts and signer", ()
       assert.throws(() => validateLocalImageReceipt({ ...receipt, ...change }, inventory, target.role, receipt.signerPrincipal));
     }
   }
+});
+test("evidence review binds Catalog V2 to migration 037 and preserves historical V4 V1 inventories", () => {
+  const historical = fixture();
+  assert.equal(validateInventoryShape(historical), historical);
+  const next = structuredClone(historical);
+  next.cutoverPhase = LOCAL_CUTOVER_PHASE; next.migrationCeiling = LOCAL_MIGRATION_CEILING;
+  next.providerContracts.catalogProposalVersion = 2;
+  assert.equal(next.cutoverPhase, "evidence_review");
+  assert.equal(next.migrationCeiling, "037_qr_capture_requests.sql");
+  assert.equal(validateInventoryShape(next), next);
+  for (const mutate of [
+    value => { value.providerContracts.catalogProposalVersion = 1; },
+    value => { value.migrationCeiling = "030_local_parser_releases.sql"; },
+    value => { value.cutoverPhase = "local_parser_releases"; },
+    value => { value.schemaVersion = "rockingest.oci-release-inventory.v3"; },
+    value => { value.providerContracts.browserBoundaryVersion = 4; },
+  ]) { const changed = structuredClone(next); mutate(changed); assert.throws(() => validateInventoryShape(changed)); }
+  const rewritten = structuredClone(historical); rewritten.providerContracts.catalogProposalVersion = 2;
+  assert.throws(() => validateInventoryShape(rewritten), /providers_invalid/u);
 });
 test("retained build inputs reject missing, changed and indirect archives", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rockingest-inputs-"));

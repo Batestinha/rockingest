@@ -114,5 +114,78 @@ class ArtifactRecoveryTest(unittest.TestCase):
         with patch.object(recovery, 'restic', return_value=output):
             self.assertEqual(recovery.backup_paths([source], 'a' * 40, 'fixture'), 'a' * 64)
 
+@unittest.skipUnless(os.getuid() == 0, 'isolated root metadata fixtures required')
+class SourceEvidenceRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='rockingest-source-recovery-', dir='/run')
+        self.root = Path(self.temporary.name)
+        self.inventory = {'schemaVersion': 'rockingest.oci-release-inventory.v4', 'cutoverPhase': 'local_parser_releases'}
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def evidence_configuration(self):
+        root = self.root / 'source-evidence'; root.mkdir()
+        def write(logical, value, uid=0, gid=0, mode=0o600):
+            file = root / Path(logical).relative_to('/')
+            file.parent.mkdir(parents=True, exist_ok=True)
+            if file.exists(): file.unlink()
+            file.write_bytes(value if isinstance(value, bytes) else value.encode())
+            file.chmod(mode); os.chown(file, uid, gid)
+            return file
+        producer = {'ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE': '/etc/topomare/rockingest/secrets/evidence',
+            'ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE': '/etc/topomare/rockingest/secrets/source',
+            'ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE': '/etc/topomare/rockingest/secrets/internal'}
+        catalog = {'ROCKDB_SOURCE_EVIDENCE_ENABLED': 'true',
+            'ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE': '/etc/topomare/rockdb/secrets/evidence',
+            'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE': '/etc/topomare/rockdb/secrets/source'}
+        for name in ['ROCKINGEST_TOPO', 'ACCESS_FEATURE', 'ACCESS_MAP', 'PLACE_CONTEXT']: catalog['ROCKDB_ENABLE_' + name] = 'true'
+        encode = lambda values: ''.join(key + '=' + value + '\n' for key, value in values.items())
+        write('/etc/topomare/rockingest/static.env', encode(producer))
+        write('/etc/topomare/rockdb/runtime.env', encode(catalog))
+        write('/etc/topomare/rockdb/release.env', 'ROCKDB_RELEASE_ID=fixture\n')
+        for name, token, uid in [('evidence', 'e' * 40, 62006), ('source', 's' * 40, 62011)]:
+            write('/etc/topomare/rockingest/secrets/' + name, token, gid=62005, mode=0o440)
+            write('/etc/topomare/rockdb/secrets/' + name, token, uid=uid, gid=uid, mode=0o400)
+        write(producer['ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE'], 'i' * 40, gid=62005, mode=0o440)
+        write(str(recovery.source_evidence.UNIT), '[Service]\nWorkingDirectory=/opt/topomare/rockdb/current\n')
+        arguments = ('/usr/bin/docker compose --project-name rockdb --env-file /etc/topomare/rockdb/runtime.env --env-file /etc/topomare/rockdb/release.env '
+            '--file ops/production/compose.yaml --file ops/production/compose.heavy.yaml '
+            '--file ops/production/compose.source-evidence.yaml --file /etc/topomare/rockdb/compose.security.yaml --profile core ')
+        write(str(recovery.source_evidence.DROPIN), '[Service]\nExecStart=\nExecStart=' + arguments + 'up -d --no-build --pull never\nExecStop=\nExecStop=' + arguments + 'stop\n')
+        for name in ['compose.security.yaml', 'compose.heavy.security.yaml']: write('/etc/topomare/rockdb/' + name, 'services: {}\n')
+        for name in ['compose.yaml', 'compose.heavy.yaml', 'compose.source-evidence.yaml']:
+            write('/opt/topomare/rockdb/current/ops/production/' + name,
+                '# ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE\nservices: {}\n')
+        inventory = self.inventory | {'cutoverPhase': 'evidence_review', 'migrationCeiling': '037_qr_capture_requests.sql',
+            'providerContracts': {'catalogProposalVersion': 2}}
+        return root, write, inventory
+
+    def test_evidence_recovery_binds_both_provider_credentials_and_restores_exact_metadata(self):
+        root, write, inventory = self.evidence_configuration()
+        captured = recovery.source_evidence.capture(inventory, root)
+        self.assertEqual(len(captured['files']), 15)
+        recovery.source_evidence.verify_restored(captured, root)
+        write('/etc/topomare/rockdb/secrets/source', 'x' * 40, uid=62011, gid=62011, mode=0o400)
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
+        self.assertIsNone(recovery.source_evidence.capture(self.inventory, root))
+
+    def test_evidence_recovery_rejects_missing_or_public_tokens_and_an_omitted_overlay(self):
+        root, write, inventory = self.evidence_configuration()
+        secret = root / 'etc/topomare/rockingest/secrets/source'
+        secret.chmod(0o444)
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        secret.chmod(0o440)
+        dropin = root / recovery.source_evidence.DROPIN.relative_to('/')
+        previous = dropin.read_bytes()
+        dropin.write_bytes(previous.replace(b'--file ops/production/compose.source-evidence.yaml ', b''))
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        dropin.write_bytes(previous.replace(b'--profile core', b'--file /tmp/unreviewed.yaml --profile core'))
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        dropin.write_bytes(previous)
+        secret.unlink()
+        with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
+
 if __name__ == '__main__':
     unittest.main()

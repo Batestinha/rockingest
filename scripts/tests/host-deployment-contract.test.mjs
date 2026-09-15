@@ -85,6 +85,16 @@ test("deployment backs up, reconciles roles, migrates, and checks prior compatib
   assert.doesNotMatch(deploy, /api\/runtime-settings/u);
   assert.match(deploy, /--remove-orphans[\s\S]+database api web gateway/u);
 });
+test("evidence review keeps its new migration and provider credentials scoped to the signed phase", async () => {
+  assert.match(deploy, /evidence_review:037_qr_capture_requests\.sql\) \[\[ \$inventory_schema == rockingest\.oci-release-inventory\.v4 \]\]/u);
+  assert.match(deploy, /if \[\[ \$cutover_phase == evidence_review \]\]; then expected_catalog_proposal_version=2/u);
+  assert.match(deploy, /expected_catalog_proposal_version=1/u);
+  assert.match(deploy, /secret_path_keys\+=\(ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE\)/u);
+  assert.match(deploy, /Catalog provider credentials must be valid, paired, and separate from internal mutation/u);
+  for (const file of ["../../ops/database/postgres-init.sh", "../../ops/database/adopt-existing-roles.sh", "../../apps/api/src/reconcileRuntimeAccess.ts"]) {
+    assert.match(await readFile(new URL(file, import.meta.url), "utf8"), /evidence_review/u);
+  }
+});
 
 test("retirement requires a durable additive baseline and two complete accepted flows", () => {
   const receiptGate = deploy.indexOf("retirement requires a root-owned acceptance receipt");

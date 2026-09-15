@@ -61,6 +61,8 @@ const secretPathKeys = [
   "ROCKINGEST_API_DATABASE_URL_FILE",
   "ROCKINGEST_BACKUP_DATABASE_URL_FILE",
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
+  "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
+  "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
   "ROCKINGEST_RESTIC_PASSWORD_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE",
@@ -70,6 +72,8 @@ const serviceReadableSecretPathKeys = new Set([
   "ROCKINGEST_RUNTIME_DATABASE_URL_FILE",
   "ROCKINGEST_API_DATABASE_URL_FILE",
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
+  "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
+  "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
 ]);
 const resourceKeys = [
   "ROCKINGEST_DATABASE_VOLUME", "ROCKINGEST_EVIDENCE_VOLUME",
@@ -101,6 +105,7 @@ const migrationCeilings = new Map([
   ["subscription_additive", "027_workspace_and_codex_subscription.sql"],
   ["api_control_retirement", "029_immutable_source_artifacts.sql"],
   ["local_parser_releases", "030_local_parser_releases.sql"],
+  ["evidence_review", "037_qr_capture_requests.sql"],
 ]);
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
@@ -431,6 +436,8 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ]],
     ["api_database_url", ["api"]],
     ["internal_mutation_token", ["api"]],
+    ["catalog_evidence_token", ["api"]],
+    ["catalog_source_token", ["api"]],
     ["backup_database_url", ["backup"]],
     ["restic_repository_password", ["backup"]],
     ["recovery_executor_ssh_private_key", ["backup"]],
@@ -503,6 +510,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
   invariant(apiEnvironment.NODE_ENV === "production", "api_node_environment_invalid");
   invariant(apiEnvironment.INTERNAL_MUTATION_TOKEN_FILE === "/run/secrets/internal-mutation-token",
     "api_internal_mutation_token_invalid");
+  validateCatalogProviderBoundary(model, environment);
   const backupEnvironment = model.services.backup.environment ?? {};
   invariant(backupEnvironment.RESTIC_CACHE_DIR === "/tmp/restic-cache",
     "backup_cache_not_ephemeral");
@@ -604,6 +612,32 @@ export function validateSecretFileMetadata(key, metadata) {
   invariant(metadata.size > 0 && metadata.size <= 16384, `secret_size_invalid:${key}`);
 }
 
+export function validateCatalogProviderBoundary(model, environment) {
+  for (const [name, key, target] of [
+    ["catalog_evidence_token", "CATALOG_EVIDENCE_TOKEN_FILE", "catalog-evidence-token"],
+    ["catalog_source_token", "CATALOG_SOURCE_TOKEN_FILE", "catalog-source-token"],
+  ]) {
+    invariant(model.secrets?.[name]?.file === requireEnvironment(environment, `ROCKINGEST_${key}`), `catalog_provider_secret_file_invalid:${name}`);
+    const mounts = (model.services.api.secrets ?? []).filter(secret => typeof secret === "object" && secret.source === name);
+    invariant(mounts.length === 1 && mounts[0].target === target && mounts[0].uid === undefined && mounts[0].gid === undefined && mounts[0].mode === undefined,
+      `catalog_provider_secret_mount_invalid:${name}`);
+    for (const [serviceName, service] of Object.entries(model.services)) {
+      invariant(service.environment?.[key] === (serviceName === "api" ? `/run/secrets/${target}` : undefined),
+        `catalog_provider_environment_invalid:${serviceName}:${key}`);
+      invariant(serviceName === "api" || !serviceSecrets(service).includes(name), `catalog_provider_secret_scope_invalid:${serviceName}:${name}`);
+      invariant(service.environment?.[key.replace(/_FILE$/u, "")] === undefined, `catalog_provider_plaintext_forbidden:${serviceName}`);
+    }
+  }
+}
+
+export function validateCatalogProviderSecretValues(secrets) {
+  const keys = ["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE"];
+  const tokens = keys.map(key => singleLineSecret(secrets.get(key) ?? "", key));
+  for (const token of tokens) invariant(/^[A-Za-z0-9_-]{32,512}$/u.test(token) && !token.startsWith("replace-"), "catalog_provider_token_invalid");
+  const internal = singleLineSecret(secrets.get("ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE") ?? "", "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE");
+  invariant(new Set([...tokens, internal]).size === 3, "catalog_provider_tokens_not_distinct");
+}
+
 export function validateCodexAuthDirectoryMetadata(metadata) {
   invariant(metadata.isDirectory() && !metadata.isSymbolicLink(), "codex_auth_directory_type_invalid");
   invariant(metadata.uid === 0 && metadata.gid === 0 && (metadata.mode & 0o777) === 0o700,
@@ -642,6 +676,11 @@ async function validatePrivateFiles(environment) {
     databaseSecrets.set(key, (await readFile(requireEnvironment(environment, key), "utf8")));
   }
   validateDatabaseSecretValues(databaseSecrets);
+  const providerSecrets = new Map();
+  for (const key of ["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE", "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE"]) {
+    providerSecrets.set(key, await readFile(requireEnvironment(environment, key), "utf8"));
+  }
+  validateCatalogProviderSecretValues(providerSecrets);
   const authDirectory = requireEnvironment(environment, "ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR");
   invariant(await realpath(authDirectory) === authDirectory, "codex_auth_directory_canonical_invalid");
   validateCodexAuthDirectoryMetadata(await lstat(authDirectory));

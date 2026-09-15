@@ -2,6 +2,12 @@
 set -Eeuo pipefail
 umask 077
 
+cutover_phase=${ROCKINGEST_CUTOVER_PHASE:-api_control_retirement}
+case ${cutover_phase} in
+  subscription_additive|api_control_retirement|local_parser_releases|evidence_review) ;;
+  *) printf 'ROCKINGEST_CUTOVER_PHASE is invalid\n' >&2; exit 78 ;;
+esac
+
 bootstrap_password=${POSTGRES_BOOTSTRAP_PASSWORD:?missing bootstrap database password}
 migrator_password=${CLIMBING_INGEST_MIGRATOR_PASSWORD:?missing migrator database password}
 runtime_password=${CLIMBING_INGEST_RUNTIME_PASSWORD:?missing runtime database password}
@@ -38,3 +44,4 @@ done
 
 unset bootstrap_password migrator_password runtime_password backup_password api_password
 unset password password_name observed_passwords
+unset cutover_phase

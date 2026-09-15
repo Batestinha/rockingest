@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { releaseTargets, codexCliVersion } from "../release-build-contract.mjs";
 
 export const LOCAL_INVENTORY_SCHEMA = "rockingest.oci-release-inventory.v4";
-export const LOCAL_MIGRATION_CEILING = "030_local_parser_releases.sql";
+export const LOCAL_CUTOVER_PHASE = "evidence_review";
+export const LOCAL_MIGRATION_CEILING = "037_qr_capture_requests.sql";
+export const LOCAL_RELEASE_PHASES = Object.freeze({
+  local_parser_releases: Object.freeze({ migrationCeiling: "030_local_parser_releases.sql", catalogProposalVersion: 1 }),
+  evidence_review: Object.freeze({ migrationCeiling: LOCAL_MIGRATION_CEILING, catalogProposalVersion: 2 }),
+});
 export const HASH = /^[a-f0-9]{64}$/u;
 export const COMMIT = /^[a-f0-9]{40}$/u;
 export const DIGEST = /^sha256:[a-f0-9]{64}$/u;
@@ -38,11 +43,12 @@ export function validateLocalInventory(value) {
     new Date(value.createdAt).toISOString() === value.createdAt, "local_inventory_date_invalid");
   requireValue(validSource(value.source) && HASH.test(value.composeSha256) && HASH.test(value.verificationSha256),
     "local_inventory_source_or_evidence_invalid");
-  requireValue(value.codexCliVersion === codexCliVersion && value.cutoverPhase === "local_parser_releases" &&
-    value.migrationCeiling === LOCAL_MIGRATION_CEILING, "local_inventory_runtime_invalid");
+  const phase = Object.hasOwn(LOCAL_RELEASE_PHASES, value.cutoverPhase) ? LOCAL_RELEASE_PHASES[value.cutoverPhase] : null;
+  requireValue(value.codexCliVersion === codexCliVersion && phase &&
+    value.migrationCeiling === phase.migrationCeiling, "local_inventory_runtime_invalid");
   const providers = value.providerContracts;
   requireValue(exactKeys(providers, ["browserBoundaryVersion", "catalogProposalVersion", "platformCommit", "rockdbCommit"])
-    && providers.browserBoundaryVersion === 3 && providers.catalogProposalVersion === 1 &&
+    && providers.browserBoundaryVersion === 3 && providers.catalogProposalVersion === phase.catalogProposalVersion &&
     COMMIT.test(providers.platformCommit) && COMMIT.test(providers.rockdbCommit), "local_inventory_providers_invalid");
   const targets = localReleaseTargets(value.registry);
   requireValue(Array.isArray(value.artifacts) && value.artifacts.length === targets.length, "local_inventory_roles_invalid");

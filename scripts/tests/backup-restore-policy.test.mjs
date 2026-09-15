@@ -154,7 +154,15 @@ test("runtime and restored ACL checks enforce the post-retirement role boundary"
   assert.match(verifier, /retired API-control relation/u);
   assert.match(verifier, /reject_runtime_provider_secret/u);
   assert.match(verifier, /restored immutable evidence trigger is missing/u);
-  assert.match(verifier, /count\(\*\) >= 26[\s\S]+count\(\*\) <= 29/u);
+  assert.match(verifier, /count\(\*\) >= 26[\s\S]+count\(\*\) <= 37/u);
+  assert.match(verifier, /count\(\*\) IN \(26,27,28,29,30,36,37\)/u);
+  assert.match(verifier, /036_reconciliation_coordinator\.sql/u);
+  assert.match(verifier, /037_qr_capture_requests\.sql/u);
+  assert.match(verifier, /qr_capture_attempts_immutable/u);
+  assert.match(verifier, /rockingest_page_adjudications_complete\(uuid\)/u);
+  assert.match(verifier, /acl\.grantee=0 AND acl\.privilege_type='EXECUTE'/u);
+  assert.match(verifier, /restored subject receipt does not bind exactly one immutable publication/u);
+  assert.match(verifier, /restored subject publication violates its immutable human stamp or evidence digest/u);
   assert.match(runtimeAccess, /current_setting\('rockingest\.cutover_phase'\)/u);
   assert.match(runtimeAccess, /retired climbing_model_proxy role still exists/u);
   assert.match(runtimeAccess, /workspace audit privileges are invalid/u);
