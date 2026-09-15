@@ -205,7 +205,7 @@ def labels_from_regions(region_set: Mapping[str, Any], role: str = "topo_label")
     for region in region_set.get("regions", []):
         if region.get("role") != role:
             continue
-        alternatives = list(dict.fromkeys(str(h["text"]) for h in region.get("hypotheses", []) if h.get("text")))
+        alternatives = list(dict.fromkeys([*(str(h["text"]) for h in region.get("hypotheses", []) if h.get("text")), *region.get("alternatives", [])]))
         text = region.get("admittedText") or ""
         confidences = [h["confidence"] / 100 for h in region.get("hypotheses", []) if isinstance(h.get("confidence"), (int, float))]
         labels.append({"regionId": region["regionId"], "text": text, "alternatives": alternatives, "boundingBox": validate_bbox(region["boundingBox"]), "confidence": min(confidences) if confidences else None})

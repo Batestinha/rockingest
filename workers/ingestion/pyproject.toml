@@ -4,13 +4,16 @@ version = "0.1.0"
 description = "Ingestion worker for personal climbing guide PDFs and images"
 requires-python = ">=3.12"
 dependencies = [
-  "docling>=2.0.0",
-  "img2table>=2.0.0",
-  "pydantic>=2.10",
-  "pydantic-settings>=2.7",
-  "psycopg[binary]>=3.2",
-  "Pillow>=11.0",
-  "pytesseract>=0.3.13"
+  "docling==2.126.0",
+  "img2table==2.0.0",
+  "numpy==2.5.2",
+  "opencv-python==5.0.0.93",
+  "opencv-contrib-python==5.0.0.93",
+  "pydantic==2.13.5",
+  "pydantic-settings==2.15.0",
+  "psycopg[binary]==3.3.5",
+  "Pillow==12.3.0",
+  "pytesseract==0.3.13"
 ]
 
 [project.optional-dependencies]

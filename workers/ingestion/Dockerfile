@@ -9,10 +9,12 @@ RUN apt-get update \
     file \
     libgl1 \
     libglib2.0-0 \
-    poppler-utils \
-    tesseract-ocr \
-    tesseract-ocr-eng \
-    tesseract-ocr-por \
+    poppler-utils=25.03.0-5+deb13u4 \
+    tesseract-ocr=5.5.0-1+b1 \
+    tesseract-ocr-eng=1:4.1.0-2 \
+    tesseract-ocr-por=1:4.1.0-2 \
+    gdal-bin=3.10.3+dfsg-1 \
+    proj-bin=9.6.0-1 \
   && rm -rf /var/lib/apt/lists/*
 
 RUN python -m pip install --no-cache-dir --upgrade \

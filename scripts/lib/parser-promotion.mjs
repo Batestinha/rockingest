@@ -10,9 +10,17 @@ export const PARSER_PATHS = new Set([
   "workers/ingestion/src/climbing_ingest_worker/parsers.py",
   "workers/ingestion/src/climbing_ingest_worker/parser_version.py",
   "workers/ingestion/src/climbing_ingest_worker/rendered_tables.py",
+  "workers/ingestion/src/climbing_ingest_worker/ocr_regions.py",
+  "workers/ingestion/src/climbing_ingest_worker/topo_extraction.py",
+  "workers/ingestion/src/climbing_ingest_worker/map_extraction.py",
+  "workers/ingestion/src/climbing_ingest_worker/guidebook_observations.py",
   "workers/ingestion/tests/test_candidates.py",
   "workers/ingestion/tests/test_parsers.py",
   "workers/ingestion/tests/test_rendered_tables.py",
+  "workers/ingestion/tests/test_ocr_regions.py",
+  "workers/ingestion/tests/test_topo_extraction.py",
+  "workers/ingestion/tests/test_map_extraction.py",
+  "workers/ingestion/tests/test_guidebook_observations.py",
 ]);
 export function git(repository, args, options = {}) {
   const result = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-C", repository, ...args], {
@@ -73,6 +81,14 @@ export function candidateChanges(repository, request) {
       `ineligible parser path: ${file}`);
     const entry = git(repository, ["ls-tree", request.candidateCommit, "--", file]);
     requireValue(/^100644 blob [a-f0-9]{40}\t/u.test(entry), `parser path is deleted, executable or indirect: ${file}`);
+  }
+  const versionPath = "workers/ingestion/src/climbing_ingest_worker/parser_version.py";
+  if (files.some(file => file.startsWith("workers/ingestion/src/") && file !== versionPath)) {
+    const before = git(repository, ["show", `${request.baseCommit}:${versionPath}`]);
+    const after = git(repository, ["show", `${request.candidateCommit}:${versionPath}`]);
+    const version = text => /^DETERMINISTIC_PARSER_VERSION\s*=\s*["']([^"']+)["']\s*$/mu.exec(text)?.[1];
+    requireValue(version(before) && version(after) && version(before) !== version(after),
+      "parser extraction changes require a deterministic parser version bump");
   }
   const diff = git(repository, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", request.baseCommit, request.candidateCommit, "--"]);
   requireValue(Buffer.byteLength(diff) <= 2 * 1024 * 1024, "parser diff exceeds size limit");

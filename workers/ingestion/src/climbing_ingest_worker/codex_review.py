@@ -150,6 +150,10 @@ def export_review_contexts(
                 break
             candidates = _load_candidates(conn, str(row["ingestion_run_id"]), str(row["source_page_id"]))
             artifact = row["artifact"] if isinstance(row["artifact"], dict) else {}
+            if artifact.get("ocrRegionSet"):
+                from .ocr_adjudication import load_region_set
+                artifact = {**artifact, "ocrRegionSet": load_region_set(conn,
+                    ingestion_run_id=str(row["ingestion_run_id"]), source_page_id=str(row["source_page_id"]), artifact=artifact)}
             page = PageArtifact(
                 page_number=int(row["page_number"]),
                 width=row.get("width"),
@@ -248,6 +252,13 @@ def import_reviews(database_url: str, payload: Any) -> list[str]:
                 },
                 confidence=result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
             )
+            from .ocr_adjudication import persist_page_adjudication
+            adjudication = persist_page_adjudication(db, job=job, source_page_id=source_page_id,
+                runtime_review_id=review_id, actions=result.get("ocrActions", []), visual_readings=result.get("visualReadings", []))
+            if "ocrActions" in result and not adjudication["retryCount"]:
+                from .visual_pipeline import extract_visual_artifacts
+                extract_visual_artifacts(db, job=job, source_page_id=source_page_id,
+                    storage_dir=Path(os.environ["STORAGE_DIR"]))
             review_ids.append(review_id)
 
     return review_ids
@@ -287,6 +298,10 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
         }
         if "confidence" in record:
             result["confidence"] = record["confidence"]
+        if "ocrActions" in record:
+            result["ocrActions"] = record["ocrActions"]
+        if "visualReadings" in record:
+            result["visualReadings"] = record["visualReadings"]
 
     # Model output is candidate evidence, never trusted runtime provenance.
     # Fix these fields at the controller boundary and return a closed payload
@@ -332,6 +347,8 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
         "checklist",
         "confidence",
         "warnings",
+        "ocrActions",
+        "visualReadings",
     }
     result = {key: value for key, value in result.items() if key in allowed_result_keys}
     validated = validate_runtime_review_result(result)
@@ -489,7 +506,11 @@ def _load_page_rows(
     limit: int,
     source_page_id: str | None = None,
 ) -> Sequence[Mapping[str, Any]]:
-    reviewed_filter = "" if include_reviewed else "AND existing_review_count = 0"
+    reviewed_filter = "" if include_reviewed else """AND (existing_review_count = 0 OR (
+      artifact ? 'ocrRegionSet' AND NOT EXISTS (
+        SELECT 1 FROM extraction_artifacts done WHERE done.source_page_id=pages.source_page_id::uuid
+        AND done.ingestion_run_id=pages.ingestion_run_id::uuid AND done.artifact_type='source_visual_workflow_v1'
+      )))"""
     page_filter = "AND source_page_id = %s" if source_page_id else ""
     params: list[Any]
     if campaign_id:
@@ -793,6 +814,13 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "For result, include provider codex-local, model gpt-5.6-luna, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
             "Each finding must include severity, findingType, evidenceText, and optional entityType.",
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule.",
+            "For every pageArtifact.ocrRegionSet region, return exactly one result.ocrActions item with action, regionId, cropSha256 and reason. Actions: retain, suppress, retry_with_recipe, select_hypothesis, ai_transcription, uncertain.",
+            "retry_with_recipe requires one allowlisted recipe from the region engine settings; no region may be retried more than twice. select_hypothesis requires an existing hypothesisId.",
+            "ai_transcription requires visually read text, its source-normalized boundingBox contained within the crop, and role text/table/topo_label/map_label/legend/coordinate_text/chart. Preserve every diacritic and never infer missing grades.",
+            "Picture, unknown, map, legend, pictogram and chart pixels do not imply ordinary prose or new routes. Suppress dirty OCR and mark uncertain source readings explicitly.",
+            "When visually present, also return visualReadings. Each has kind, regionId, cropSha256, boundingBox (source-normalized), sourceWording, optional explicitly printed subjectName, and data. Do not derive subjectName from a filename. All readings remain proposals. Omit visualReadings while any region is awaiting retry.",
+            "visualReadings kinds/data: topo_labels or map_labels {labels:[{text,boundingBox,alternatives:[]}]}; legend {symbols:[{shape,colours:[],label,meaning,category,state:active|inactive|unknown,truthValue?:true|false|unknown,unit?,scale?:{min,max,direction}}],section?}; pictogram {criterion,observedState:active|inactive|absent|unknown,shape,colours:[]}; rating {criterion,filled:[0..1 fractions including empty symbols],direction:higher_is_more|higher_is_less|nominal,declaredScale}; chart {title,scope,horizontalAxis,verticalAxis,unit,categories:[{category,value,basis:explicit|estimated,uncertainty}],statedTotal?,gradeSystem?}; attribute {attribute:walking_duration|aspect|elevation|rock|landing|facilities|access|hazard|other,value,unit?,startingPoint?}.",
+            "Unknown legend meanings must literally remain unknown; absent pictograms never mean false. Preserve partial/empty stars, publisher-specific rating criteria/scales, exact versus estimated chart values (estimates need nonzero uncertainty), contradictory totals, source units and duration start points. Chart totals never create routes. Never include target IDs, stamps or acceptance decisions.",
             "Use passRecommendation pass only when every parser claim on the page is source-grounded and no parser change is needed.",
             "Source-authored placeholder names such as '?' are acceptable when the parser preserves sourceNameState=source_placeholder and the source citation/table row supports the placeholder.",
             "When codexImagePath is present and imageReadableByCodex is true, inspect that staged image before setting checkedPageImage or imagePathReviewed true.",
@@ -814,6 +842,9 @@ def _stage_runtime_review_images(context: Mapping[str, Any], workspace: Path) ->
         return staged_context
 
     image_dir = workspace / "rendered-page-images"
+    if len(raw_contexts) > 20:
+        raise ValueError("Runtime review exceeds the 20-image staging bound")
+    staged_bytes = 0
     staged_items: list[Any] = []
     for index, item in enumerate(raw_contexts, start=1):
         if not isinstance(item, Mapping):
@@ -830,7 +861,12 @@ def _stage_runtime_review_images(context: Mapping[str, Any], workspace: Path) ->
                 image_dir.mkdir(parents=True, exist_ok=True)
                 suffix = source.suffix if source.suffix else ".png"
                 page_number = _context_page_number(item) or index
-                target = image_dir / f"page-{page_number:04d}{suffix}"
+                document_key = re.sub(r"[^A-Za-z0-9_-]", "_", str(item.get("sourceDocumentId") or f"document-{index}"))[:100]
+                page_key = re.sub(r"[^A-Za-z0-9_-]", "_", str(item.get("sourcePageId") or index))[:100]
+                target = image_dir / f"{document_key}-page-{page_number:04d}-{page_key}{suffix}"
+                staged_bytes += source.stat().st_size
+                if source.stat().st_size > 64 * 1024 * 1024 or staged_bytes > 128 * 1024 * 1024:
+                    raise ValueError("Runtime review image bytes exceed bounded staging capacity")
                 copy_storage_file_into_workspace(Path(raw_storage_root), source, target)
                 staged_item["codexImagePath"] = str(target)
                 staged_item["imageReadableByCodex"] = True
@@ -1127,7 +1163,7 @@ def auto_review_once(
             source_page_id=queue_job.resource_id,
             limit=1,
             mode=mode,
-            include_reviewed=False,
+            include_reviewed=bool(queue_job.input_payload.get("ocrRetry")),
         )
         context["contexts"] = [
             item for item in context["contexts"]
@@ -1210,9 +1246,9 @@ def auto_review_once(
                 db,
                 job=ingestion_job,
                 review_context=review_context,
-                event_type="runtime_review_completed",
-                status=str(result.get("passRecommendation", "completed")),
-                message="Codex runtime review completed.",
+                event_type="runtime_review_waiting_for_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "runtime_review_completed",
+                status="awaiting_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else str(result.get("passRecommendation", "completed")),
+                message="Targeted OCR must complete before candidate review." if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "Codex runtime review completed.",
                 payload={
                     "mode": mode,
                     "codexJobId": queue_job.id,

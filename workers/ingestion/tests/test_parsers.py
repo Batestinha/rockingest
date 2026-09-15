@@ -104,7 +104,7 @@ class DoclingParserTest(unittest.TestCase):
             source.write_bytes(b"%PDF-1.7")
             parser = DoclingParser()
             parser._converter = lambda: FakeConverter(document)  # type: ignore[method-assign]
-            first = parser.parse(
+            first = parser._layout_pages(
                 "application/pdf",
                 source,
                 root / "storage",
@@ -116,7 +116,7 @@ class DoclingParserTest(unittest.TestCase):
 
             # An exact retry is idempotent, but changed rendering output for
             # the same run/page identity is a hard collision.
-            parser.parse(
+            parser._layout_pages(
                 "application/pdf",
                 source,
                 root / "storage",
@@ -125,7 +125,7 @@ class DoclingParserTest(unittest.TestCase):
             )
             document.pages[1].image.pil_image = ChangedFakeImage()
             with self.assertRaisesRegex(RuntimeError, "Immutable rendered evidence collision"):
-                parser.parse(
+                parser._layout_pages(
                     "application/pdf",
                     source,
                     root / "storage",
@@ -157,12 +157,12 @@ class DoclingParserTest(unittest.TestCase):
             parser = DoclingParser()
             parser._converter = lambda: FakeConverter(document)  # type: ignore[method-assign]
 
-            pages = parser.parse("application/pdf", source, Path(tmp) / "storage", "22222222-2222-2222-2222-222222222222")
+            pages = parser._layout_pages("application/pdf", source, Path(tmp) / "storage", "22222222-2222-2222-2222-222222222222")
 
         self.assertEqual(len(pages), 1)
         page = pages[0]
-        self.assertEqual(page.width, 200)
-        self.assertEqual(page.height, 300)
+        self.assertEqual(page.width, 400)
+        self.assertEqual(page.height, 600)
         self.assertEqual(page.text_content, "Sector 1: North Wall")
         self.assertEqual(page.artifact["parser"], "docling")
         self.assertEqual(page.artifact["mode"], "docling_document")
@@ -176,7 +176,8 @@ class DoclingParserTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "guide.pdf"
             source.write_bytes(b"%PDF-1.7")
-            with patch.object(DoclingParser, "_converter", return_value=FakeConverter(document)):
+            with patch.object(DoclingParser, "_converter", return_value=FakeConverter(document)), \
+                 patch.object(DoclingParser, "parse", DoclingParser._layout_pages):
                 pages = parse_document("application/pdf", source, Path(tmp) / "storage", "22222222-2222-2222-2222-222222222222")
 
         self.assertEqual(pages[0].artifact["parser"], "docling")

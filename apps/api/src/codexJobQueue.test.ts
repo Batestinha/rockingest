@@ -4,8 +4,17 @@ import type { Pool } from "pg";
 import {
   codexErrorCode,
   codexRetryDelaySeconds,
+  codexRepairTask,
   deferCodexJobForAuth
 } from "./codexJobQueue.js";
+
+test("targeted repair consumes its persisted task and rejects unknown actions", () => {
+  const job = { id: "job", workload: "targeted_repair" as const, resourceType: "candidate", resourceId: "candidate", attemptCount: 1, input: { task: "match_topo_labels" } };
+  assert.equal(codexRepairTask(job), "match_topo_labels");
+  assert.throws(() => codexRepairTask({ ...job, input: {} }), /input_json task/u);
+  assert.throws(() => codexRepairTask({ ...job, input: { task: "publish_without_review" } }), /allowlisted/u);
+  assert.equal(codexRepairTask({ ...job, workload: "candidate_review" }), null);
+});
 
 test("Codex runtime errors collapse to bounded non-secret codes", () => {
   assert.equal(codexErrorCode(new Error("401 unauthorized token secret")), "codex_auth_unavailable");

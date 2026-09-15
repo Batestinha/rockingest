@@ -34,6 +34,7 @@ import {
   type CodexJob,
   type CodexWorkload,
   claimCodexJob,
+  codexRepairTask,
   codexErrorCode,
   deferCodexJobForAuth,
   failCodexJob,
@@ -549,6 +550,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
   try {
     queueJob = await claimCodexJob(pool, workload);
     if (!queueJob) return { action: "idle" };
+    const repairTask = codexRepairTask(queueJob);
 
     if (queueJob.resourceType === "training_campaign") {
       const campaign = await activeCriteriaCampaign(queueJob.resourceId);
@@ -599,7 +601,12 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     });
     const response = await runCodexExec(config, async (workspace) => {
       const stagedContext = await stageCandidateReviewImages(context, workspace);
-      return buildPrompt(stagedContext);
+      const taskInstructions = repairTask
+        ? `\nTargeted task from the durable job input_json: ${repairTask}.\n${repairTask === "match_topo_labels"
+          ? "Match observed labels to source-local candidates using label, normalized name, hierarchy, order and neighbouring anchors. Grades never establish identity. Record ambiguities and keep every Catalog target under human choice."
+          : "Address this task against the staged source evidence. Retain uncertain readings as unresolved and preserve source citations."}\n`
+        : "";
+      return buildPrompt(stagedContext) + taskInstructions;
     });
     const payload = CodexCandidateDecisionImportSchema.parse(
       JSON.parse(extractJsonObjectText(response)) as unknown
@@ -612,7 +619,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
       message: "Codex candidate recommendations staged for human Final Stamp.",
       payload: { codexJobId: queueJob.id, candidateCount: context.candidates.length, result }
     });
-    await succeedCodexJob(pool, queueJob, { candidateCount: context.candidates.length });
+    await succeedCodexJob(pool, queueJob, { candidateCount: context.candidates.length, ...(repairTask ? { task: repairTask } : {}) });
     await heavyLease.release("completed");
     return {
       action: queueJob.workload === "targeted_repair" ? "repaired_candidate" : "reviewed_candidates",

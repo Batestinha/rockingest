@@ -16,6 +16,23 @@ test("normalizes gap text into stable key parts", () => {
   assert.equal(normalizeGapText(""), "unspecified");
 });
 
+test("OCR feedback retains immutable component fixture targets after human triage", () => {
+  const componentFixture = { schemaVersion: "extraction-component-fixture.v1", component: "ocr_region_classification",
+    polarity: "negative", sourceCrop: { sha256: "a".repeat(64) }, expected: { ordinaryProse: false, admittedText: "" } };
+  const now = new Date("2026-09-15T00:36:24Z");
+  const base = { sourceKind: "deterministic_feedback", sourceId: "11111111-1111-4111-8111-111111111111",
+    reviewId: "22222222-2222-4222-8222-222222222222", sourceDocumentId: "33333333-3333-4333-8333-333333333333", sourcePageId: null,
+    parserVersion: "worker-heuristic-v13", humanStatus: "useful", severity: "high", component: "ocr_region_classification",
+    problem: "Non-text image evidence produced dirty OCR", suggestedRule: "Reject recorded image gibberish", evidenceText: "Noise 6a",
+    componentFixture, findingType: "ocr_image_gibberish", createdAt: now, updatedAt: now } as const;
+  const kept = buildParserGapEvidence(base as Parameters<typeof buildParserGapEvidence>[0]);
+  assert.deepEqual(kept.suggestedValue, { componentFixture });
+  assert.equal(kept.findingType, "ocr_image_gibberish");
+  assert.equal(kept.entityType, null);
+  const untyped = buildParserGapEvidence({ ...base, componentFixture: null, findingType: null } as Parameters<typeof buildParserGapEvidence>[0]);
+  assert.equal(untyped.suggestedValue, undefined);
+});
+
 test("builds route parser gap evidence from accepted findings", () => {
   const now = new Date("2026-07-12T10:00:00Z");
   const evidence = buildParserGapEvidence({

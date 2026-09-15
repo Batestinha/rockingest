@@ -13,7 +13,9 @@ from .heavy_job import heavy_job_lease
 from .host_pressure import automation_pause_reason
 from .llm import triage_page_for_runtime_review, with_deterministic_provenance
 from .parser_version import DETERMINISTIC_PARSER_VERSION
-from .parsers import parse_document
+from .parsers import iter_document_pages
+from .source_asset_storage import promote_page_assets
+from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
 
 logger = logging.getLogger("climbing_ingest_worker")
@@ -86,27 +88,20 @@ def process_job(db: Database, job: IngestionJob) -> None:
         message="Document parsing started.",
         payload={"storagePath": job.storage_path},
     )
-    page_artifacts = parse_document(
+    page_artifacts = iter_document_pages(
         job.media_type,
         source_path,
         config.storage_dir,
         job.source_document_id,
         job.run_id,
     )
-    db.write_campaign_event(
-        job=job,
-        event_type="document_parse_completed",
-        phase="parser",
-        status="completed",
-        message=f"Document parsing produced {len(page_artifacts)} page artifact(s).",
-        payload={"pageCount": len(page_artifacts), "parserVersion": DETERMINISTIC_PARSER_VERSION},
-    )
-
+    page_count = 0
     rendered_table_pages = 0
     queued_runtime_reviews = 0
     candidate_count = 0
     db.clear_pending_candidates(job)
     for artifact in page_artifacts:
+        page_count += 1
         db.write_campaign_event(
             job=job,
             event_type="page_parse_started",
@@ -121,7 +116,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
             "pageNumber": artifact.page_number,
             "preliminaryCandidateCount": len(preliminary_candidates),
         }
-        if runtime_settings.rendered_table_extraction_enabled and should_extract_rendered_tables(
+        if artifact.artifact.get("mode") != "region_grounded_v2" and runtime_settings.rendered_table_extraction_enabled and should_extract_rendered_tables(
             artifact,
             preliminary_candidates,
             sparse_text_line_threshold=runtime_settings.rendered_table_sparse_text_line_threshold,
@@ -157,6 +152,18 @@ def process_job(db: Database, job: IngestionJob) -> None:
             artifact=artifact.artifact,
         )
         artifact = replace(artifact, source_page_id=page_id)
+        if artifact.artifact.get("ocrRegionSet"):
+            db.write_extraction_artifact(job=job, source_page_id=page_id,
+                artifact_type="ocr_region_set_v2", extractor_name="region-grounded-ocr",
+                extractor_version=DETERMINISTIC_PARSER_VERSION,
+                payload={**artifact.artifact["ocrRegionSet"], "sourcePageId": page_id})
+        assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir)
+        if assets:
+            db.write_extraction_artifact(job=job, source_page_id=page_id,
+                artifact_type="source_asset_set_v1", extractor_name="lossless-source-crop",
+                extractor_version=DETERMINISTIC_PARSER_VERSION,
+                payload={"schemaVersion": "source_asset_set_v1", "sourceDocumentId": job.source_document_id,
+                         "sourcePageId": page_id, "assets": assets})
         db.write_campaign_event(
             job=job,
             source_page_id=page_id,
@@ -183,7 +190,9 @@ def process_job(db: Database, job: IngestionJob) -> None:
                 payload=rendered_payload,
             )
 
-        deterministic_candidates = extract_candidates(job, artifact)
+        # Region-grounded pages produce candidates only after the final OCR
+        # actions. The runtime review sees original hypotheses first.
+        deterministic_candidates = [] if artifact.artifact.get("ocrRegionSet") else extract_candidates(job, artifact)
         stored_candidates: list[dict[str, object]] = []
         for candidate in deterministic_candidates:
             enriched = with_deterministic_provenance(candidate, artifact)
@@ -248,7 +257,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         status="completed",
         message=f"Completed deterministic ingestion run for {job.original_filename}.",
         payload={
-            "pageCount": len(page_artifacts),
+            "pageCount": page_count,
             "candidateCount": candidate_count,
             "queuedRuntimeReviewCount": queued_runtime_reviews,
             "candidateReviewQueued": True,
@@ -278,6 +287,7 @@ def run_loop() -> None:
     config = get_config()
     db = Database(config.database_url)
     wait_for_schema(db, config.poll_interval_seconds, config.run_once)
+    requeue_interrupted_computations(db)
     for job in db.requeue_interrupted_jobs():
         logger.warning("Requeued interrupted ingestion run %s for %s", job.run_id, job.original_filename)
         db.write_campaign_event(
@@ -309,6 +319,17 @@ def run_loop() -> None:
                 time.sleep(config.poll_interval_seconds)
                 continue
             last_pause_reason = None
+            computation = next_computation(db)
+            if computation is not None:
+                kind, computation_id = computation
+                with heavy_job_lease(config.database_url, workload="ingestion", run_id=computation_id) as acquired:
+                    if acquired:
+                        process_computation(db, kind, computation_id, storage_dir=config.storage_dir)
+                if config.run_once:
+                    return
+                if not acquired:
+                    time.sleep(config.poll_interval_seconds)
+                continue
             next_run_id = db.next_queued_job_id()
             if next_run_id is None:
                 if config.run_once:

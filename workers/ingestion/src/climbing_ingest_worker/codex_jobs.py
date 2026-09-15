@@ -6,6 +6,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping
 
 CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair", "parser_patch"]
+ADJUDICATION_GATE_SQL = """(
+  workload NOT IN ('candidate_review','targeted_repair')
+  OR (resource_type='training_campaign'
+    AND EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
+    AND NOT EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id
+      AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id)))
+  OR rockingest_page_adjudications_complete(CASE
+    WHEN resource_type='ingestion_run' THEN resource_id
+    WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
+    ELSE NULL END)
+)"""
 
 
 @dataclass(frozen=True)
@@ -140,12 +151,13 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
                 [workload],
             )
             row = conn.execute(
-                """
+                f"""
                 SELECT id::text
                 FROM codex_jobs
                 WHERE workload = %s
                   AND state = 'queued'
                   AND available_at <= now()
+                  AND {ADJUDICATION_GATE_SQL}
                 ORDER BY available_at ASC, created_at ASC, id ASC
                 LIMIT 1
                 """,
@@ -161,12 +173,13 @@ def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:
     with psycopg.connect(database_url, row_factory=dict_row) as conn:
         with conn.transaction():
             row = conn.execute(
-                """
+                f"""
                 SELECT id, workload, resource_type, resource_id, attempt_count, input_json
                 FROM codex_jobs
                 WHERE workload = %s
                   AND state = 'queued'
                   AND available_at <= now()
+                  AND {ADJUDICATION_GATE_SQL}
                 ORDER BY available_at ASC, created_at ASC, id ASC
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1

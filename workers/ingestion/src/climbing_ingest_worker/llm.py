@@ -48,6 +48,16 @@ def validate_runtime_review_result(value: Any) -> dict[str, Any]:
     ):
         if not isinstance(value.get(key), expected_type):
             raise ValueError(f"Runtime review response is missing {key}.")
+    if "ocrActions" in value:
+        from .ocr_regions import validate_action
+        if not isinstance(value["ocrActions"], list) or len(value["ocrActions"]) > 256:
+            raise ValueError("Runtime OCR actions exceed the region bound")
+        value["ocrActions"] = [validate_action(action) for action in value["ocrActions"]]
+    if "visualReadings" in value:
+        from .visual_observations import validate_visual_reading
+        if not isinstance(value["visualReadings"], list) or len(value["visualReadings"]) > 250:
+            raise ValueError("Runtime visual readings exceed the source feature bound")
+        value["visualReadings"] = [validate_visual_reading(reading) for reading in value["visualReadings"]]
     return value
 
 
@@ -101,6 +111,8 @@ def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
         for key in ("confidence", "mode", "parser", "mediaType", "warnings")
         if key in artifact
     }
+    if isinstance(artifact.get("ocrRegionSet"), dict):
+        compacted["ocrRegionSet"] = artifact["ocrRegionSet"]
     source = artifact.get("source")
     if isinstance(source, dict):
         compacted["source"] = {

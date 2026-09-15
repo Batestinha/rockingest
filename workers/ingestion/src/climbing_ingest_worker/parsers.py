@@ -5,12 +5,14 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
+import xml.etree.ElementTree as ElementTree
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol
+from typing import Any, Iterator, Protocol
 
 
 @dataclass(frozen=True)
@@ -1285,19 +1287,17 @@ class DoclingParser:
             from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
 
             pipeline_options = PdfPipelineOptions()
-            pipeline_options.do_ocr = True
+            # OCR belongs to the recorded, region-specific pipeline. Docling
+            # provides layout/native text only; no hidden engine fallback.
+            pipeline_options.do_ocr = False
             pipeline_options.do_table_structure = True
             pipeline_options.generate_page_images = True
             pipeline_options.generate_picture_images = True
             pipeline_options.images_scale = 2.0
             if hasattr(pipeline_options, "table_structure_options"):
                 pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
-            try:
-                from docling.datamodel.pipeline_options import TesseractCliOcrOptions
-
-                pipeline_options.ocr_options = TesseractCliOcrOptions(lang=["eng", "por"])
-            except Exception:
-                pass
+            from docling.datamodel.pipeline_options import TesseractCliOcrOptions
+            pipeline_options.ocr_options = TesseractCliOcrOptions(lang=["eng", "por"])
 
             format_options: dict[Any, Any] = {}
             allowed_formats: list[Any] = []
@@ -1312,10 +1312,8 @@ class DoclingParser:
             return DocumentConverter(allowed_formats=allowed_formats or None, format_options=format_options or None)
         except ModuleNotFoundError as error:
             raise RuntimeError("Docling is required for ingestion. Install workers/ingestion with the docling dependency.") from error
-        except Exception:
-            from docling.document_converter import DocumentConverter
-
-            return DocumentConverter()
+        except Exception as error:
+            raise RuntimeError("Invalid qualified Docling configuration; OCR fallback is prohibited") from error
 
     def _page_items(self, document: Any) -> dict[int, Any]:
         pages = _obj_value(document, "pages", {})
@@ -1418,7 +1416,7 @@ class DoclingParser:
                     "tableIndex": table_index,
                     "rows": rows,
                     "text": table_text,
-                    "confidence": 0.86 if rows else 0.35,
+                    "confidence": None,
                     **self._item_metadata(item, level),
                 }
                 bbox = _item_bbox(item, page_width=page_width, page_height=page_height)
@@ -1428,12 +1426,12 @@ class DoclingParser:
                 continue
 
             text = _clean_text(_obj_value(item, "text"))
-            if not text:
+            if type_name in {"PictureItem", "GroupItem", "ListGroup", "KeyValueItem"}:
                 continue
             block: dict[str, Any] = {
                 "kind": "docling_text",
                 "text": text,
-                "confidence": 0.9,
+                "confidence": None,
                 **self._item_metadata(item, level),
             }
             bbox = _item_bbox(item, page_width=page_width, page_height=page_height)
@@ -1446,16 +1444,19 @@ class DoclingParser:
 
         return text_blocks_by_page, tables_by_page
 
-    def parse(
+    def _layout_pages(
         self,
         media_type: str,
         path: Path,
         storage_dir: Path,
         source_document_id: str,
         ingestion_run_id: str | None = None,
+        *,
+        converter: Any = None,
+        page_range: tuple[int, int] | None = None,
     ) -> list[PageArtifact]:
-        converter = self._converter()
-        result = converter.convert(path)
+        converter = converter or self._converter()
+        result = converter.convert(path, page_range=page_range) if page_range else converter.convert(path)
         document = getattr(result, "document", None)
         if document is None:
             raise RuntimeError("Docling conversion did not return a document.")
@@ -1481,28 +1482,28 @@ class DoclingParser:
             )
             if image_storage_path is None and media_type.startswith("image/") and page_number == 1:
                 image_storage_path = str(path)
-            width = width or image_width
-            height = height or image_height
+            # Stored evidence geometry uses rendered source pixels; PDF points
+            # remain in normalized Docling boxes and must not replace pixels.
+            width = image_width or width
+            height = image_height or height
 
             text_blocks = text_blocks_by_page.get(page_number, [])
             tables = tables_by_page.get(page_number, [])
             text_content = "\n".join(block["text"] for block in text_blocks if block.get("text"))
-            if not text_content and markdown and page_number == 1:
-                text_content = markdown
-                text_blocks = [
-                    {
-                        "kind": "docling_markdown",
-                        "text": markdown,
-                        "confidence": 0.65,
-                    }
-                ]
-
-            image_regions = [
+            image_regions = []
+            for picture in _obj_value(document, "pictures", []) or []:
+                if _page_number_from_item(picture) == page_number:
+                    page_width, page_height = _page_size(page)
+                    picture_box = _item_bbox(picture, page_width=page_width, page_height=page_height)
+                    if picture_box:
+                        image_regions.append({"kind": "docling_picture", "role": "picture", "boundingBox": picture_box})
+            if not image_regions and image_storage_path:
+                image_regions = [
                 {
                     "kind": "docling_page_image",
                     "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1},
                 }
-            ] if image_storage_path else []
+                ]
 
             artifacts.append(
                 PageArtifact(
@@ -1520,7 +1521,7 @@ class DoclingParser:
                         "tables": tables,
                         "imageRegions": image_regions,
                         "warnings": warnings,
-                        "confidence": 0.9 if text_blocks or tables else 0.3,
+                        "confidence": None,
                         "docling": {
                             "version": self._docling_version(),
                             "status": str(status) if status is not None else None,
@@ -1532,6 +1533,105 @@ class DoclingParser:
             )
 
         return artifacts
+
+    def iter_parse(
+        self, media_type: str, path: Path, storage_dir: Path,
+        source_document_id: str, ingestion_run_id: str | None = None,
+    ) -> Iterator[PageArtifact]:
+        from PIL import Image
+        from .ocr_regions import engine_manifest, extract_region_set
+
+        manifest = engine_manifest()
+        converter = self._converter()
+        is_pdf = media_type == "application/pdf" or path.suffix.casefold() == ".pdf"
+        count = native_pdf_page_count(path) if is_pdf else 1
+        for page_number in range(1, count + 1):
+            native = native_pdf_text(path, page_number) if is_pdf else []
+            # One Docling result and one rendered page live at a time. The
+            # converter/model is reused; document-level markdown is never OCR.
+            pages = self._layout_pages(media_type, path, storage_dir, source_document_id, ingestion_run_id,
+                converter=converter, page_range=(page_number, page_number) if is_pdf else None)
+            if len(pages) != 1 or pages[0].page_number != page_number:
+                raise RuntimeError("Bounded Docling conversion returned unexpected page identity")
+            page = pages[0]
+            if not page.image_storage_path:
+                raise RuntimeError("Region OCR requires rendered source evidence")
+            with Image.open(page.image_storage_path) as image:
+                from .evidence import MAX_IMAGE_PIXELS
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise ValueError("Rendered page exceeds bounded pixel count")
+                image.load()
+                regions = extract_region_set(image, page.artifact, manifest=manifest, native_blocks=native)
+                width, height = image.size
+            regions.update({"sourceDocumentId": source_document_id, "pageNumber": page_number})
+            artifact = {**page.artifact, "mode": "region_grounded_v2", "ocrRegionSet": regions,
+                        "nativeTextBlocks": native, "engineManifest": manifest}
+            artifact["textBlocks"] = [
+                {"kind": "admitted_region_text", "text": r["admittedText"], "boundingBox": r["boundingBox"],
+                 "regionId": r["regionId"], "admissionBasis": r["admissionBasis"]}
+                for r in regions["regions"] if r["ordinaryProse"] and r["role"] == "text"
+            ]
+            # Table rows survive only a qualified table-structure admission.
+            table_boxes = [r["boundingBox"] for r in regions["regions"] if r["ordinaryProse"] and r["role"] == "table"]
+            artifact["tables"] = [t for t in artifact.get("tables", []) if t.get("boundingBox") in table_boxes]
+            yield replace(page, width=width, height=height,
+                text_content="\n".join(r["admittedText"] for r in regions["regions"] if r["ordinaryProse"]) or None,
+                artifact=artifact)
+
+    def parse(self, media_type: str, path: Path, storage_dir: Path, source_document_id: str,
+              ingestion_run_id: str | None = None) -> list[PageArtifact]:
+        return list(self.iter_parse(media_type, path, storage_dir, source_document_id, ingestion_run_id))
+
+
+def native_pdf_page_count(path: Path) -> int:
+    result = subprocess.run(["pdfinfo", str(path)], capture_output=True, text=True, timeout=60,
+                            env={**os.environ, "LC_ALL": "C"})
+    if result.returncode:
+        raise RuntimeError("Native PDF inspection failed")
+    match = re.search(r"^Pages:\s*(\d+)\s*$", result.stdout, re.MULTILINE)
+    if not match or not 1 <= int(match[1]) <= 100000:
+        raise ValueError("PDF page count is unavailable or exceeds the bounded document limit")
+    return int(match[1])
+
+
+def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
+    # Poppler writes bounded page text to scratch, never reads a document into
+    # Python memory. XML is parsed only after its explicit size check.
+    with tempfile.TemporaryDirectory(prefix="native-pdf-text-") as directory:
+        output = Path(directory) / "page.xml"
+        process = subprocess.run(["pdftotext", "-f", str(page_number), "-l", str(page_number), "-bbox-layout", str(path), str(output)],
+                                 capture_output=True, timeout=60)
+        if process.returncode or not output.is_file():
+            raise RuntimeError("Positioned native PDF text extraction failed")
+        if output.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError("Native PDF page text exceeds output bound")
+        root = ElementTree.parse(output).getroot()
+    namespace = {"x": "http://www.w3.org/1999/xhtml"}
+    page = root.find(".//x:page", namespace)
+    if page is None:
+        raise ValueError("Native PDF text has no page bounds")
+    width, height = float(page.attrib["width"]), float(page.attrib["height"])
+    blocks = []
+    for block in page.findall(".//x:block", namespace):
+        lines = [" ".join(word.text or "" for word in line.findall("x:word", namespace)) for line in block.findall("x:line", namespace)]
+        text = "\n".join(lines).strip()
+        if not text:
+            continue
+        left, top, right, bottom = [float(block.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax")]
+        blocks.append({"text": text, "boundingBox": normalize_bbox(left, top, right - left, bottom - top, width, height), "origin": "source_native"})
+    return blocks
+
+
+def iter_document_pages(media_type: str, path: Path, storage_dir: Path, source_document_id: str,
+                        ingestion_run_id: str | None = None) -> Iterator[PageArtifact]:
+    for parser in default_parsers():
+        if parser.can_parse(media_type, path):
+            if isinstance(parser, DoclingParser):
+                yield from parser.iter_parse(media_type, path, storage_dir, source_document_id, ingestion_run_id)
+            else:
+                yield from parser.parse(media_type, path, storage_dir, source_document_id, ingestion_run_id)
+            return
+    raise RuntimeError(f"No parser available for {media_type}")
 
 
 class FallbackParser:

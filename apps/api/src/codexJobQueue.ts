@@ -13,6 +13,32 @@ export interface CodexJob {
 
 type Queryable = Pick<Pool | PoolClient, "query">;
 
+// Both claim and peek use the database authority so a failed review or pending
+// targeted re-OCR cannot release candidate work prematurely.
+export const CODEX_ADJUDICATION_GATE_SQL = `(
+  workload NOT IN ('candidate_review','targeted_repair')
+  OR (resource_type = 'training_campaign'
+    AND EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
+    AND NOT EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id
+      AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id)))
+  OR rockingest_page_adjudications_complete(CASE
+    WHEN resource_type = 'ingestion_run' THEN resource_id
+    WHEN resource_type = 'candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
+    ELSE NULL END)
+)`;
+
+const REPAIR_TASKS = new Set([
+  "classify_page_regions", "extract_route_candidates", "extract_access_and_hazards",
+  "extract_approach_and_parking", "match_topo_labels"
+]);
+
+export function codexRepairTask(job: CodexJob): string | null {
+  if (job.workload !== "targeted_repair") return null;
+  const task = job.input.task;
+  if (typeof task !== "string" || !REPAIR_TASKS.has(task)) throw new Error("Targeted repair requires an allowlisted input_json task.");
+  return task;
+}
+
 export function codexErrorCode(error: unknown): string {
   const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
   if ([
@@ -115,6 +141,7 @@ export async function nextCodexJobId(database: Queryable, workload: CodexWorkloa
       SELECT id::text
       FROM codex_jobs
       WHERE workload = $1 AND state = 'queued' AND available_at <= now()
+        AND ${CODEX_ADJUDICATION_GATE_SQL}
       ORDER BY available_at ASC, created_at ASC, id ASC
       LIMIT 1
     `,
@@ -140,6 +167,7 @@ export async function claimCodexJob(database: Pool, workload: CodexWorkload): Pr
                attempt_count AS "attemptCount", input_json AS input
         FROM codex_jobs
         WHERE workload = $1 AND state = 'queued' AND available_at <= now()
+          AND ${CODEX_ADJUDICATION_GATE_SQL}
         ORDER BY available_at ASC, created_at ASC, id ASC
         FOR UPDATE SKIP LOCKED
         LIMIT 1

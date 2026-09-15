@@ -50,12 +50,21 @@ AUTO_PATCH_ALLOWED_PATHS = {
     "workers/ingestion/src/climbing_ingest_worker/parsers.py",
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py",
     "workers/ingestion/src/climbing_ingest_worker/rendered_tables.py",
+    "workers/ingestion/src/climbing_ingest_worker/ocr_regions.py",
+    "workers/ingestion/src/climbing_ingest_worker/topo_extraction.py",
+    "workers/ingestion/src/climbing_ingest_worker/map_extraction.py",
+    "workers/ingestion/src/climbing_ingest_worker/guidebook_observations.py",
     "workers/ingestion/tests/test_candidates.py",
     "workers/ingestion/tests/test_parsers.py",
     "workers/ingestion/tests/test_rendered_tables.py",
+    "workers/ingestion/tests/test_ocr_regions.py",
+    "workers/ingestion/tests/test_topo_extraction.py",
+    "workers/ingestion/tests/test_map_extraction.py",
+    "workers/ingestion/tests/test_guidebook_observations.py",
 }
 CANDIDATES_PATH = "workers/ingestion/src/climbing_ingest_worker/candidates.py"
 PARSER_VERSION_PATH = "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
+EXTRACTION_CODE_PATHS = {path for path in AUTO_PATCH_ALLOWED_PATHS if "/src/" in path and path != PARSER_VERSION_PATH}
 ACTIVE_PATCH_STATUSES = [
     "queued",
     "claimed",
@@ -1697,6 +1706,9 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
 
 def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> list[Path]:
     evidence_rows = load_gap_evidence(config, run)
+    from .component_evaluation import COMPONENTS
+    if run.component in COMPONENTS:
+        return export_component_fixtures(config, run, worktree, evidence_rows)
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     for row in evidence_rows:
         source_page_id = str(row.get("source_page_id") or "document")
@@ -1765,6 +1777,78 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         generatedTestPaths=[str(path.relative_to(worktree)) for path in paths],
     )
     return paths
+
+
+def export_component_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path, evidence_rows: list[dict[str, Any]]) -> list[Path]:
+    from .component_evaluation import validate_fixture, require_held_out_polarities
+    fixtures = []
+    for row in evidence_rows:
+        if row.get("human_status") not in {"accepted", "useful", "implemented"}:
+            continue
+        fixture = (row.get("suggested_value_json") or {}).get("componentFixture")
+        if isinstance(fixture, dict):
+            fixtures.append({**validate_fixture(fixture), "id": row["id"], "partition": "trigger"})
+    if not fixtures:
+        raise RuntimeError("No human-confirmed component evidence is available; intervention required")
+    source_documents = sorted({fixture["sourceDocumentId"] for fixture in fixtures})
+    family = ["ocr_text", "ocr_region_classification", "topo_label_extraction"] if run.component in {"ocr_text", "ocr_region_classification", "topo_label_extraction"} else [run.component]
+    with connect(config.database_url) as conn:
+        editions = conn.execute("""SELECT DISTINCT ON(source_document_id) source_document_id::text,source_work_id::text,id::text
+            FROM source_edition_assertions WHERE source_document_id=ANY(%s::uuid[])
+            ORDER BY source_document_id,revision DESC""", [source_documents]).fetchall()
+        if len(editions) != len(source_documents):
+            raise RuntimeError("Component learning needs confirmed source-work context before selecting held-out evidence")
+        works = sorted({row["source_work_id"] for row in editions})
+        rows = conn.execute("""WITH editions AS (
+            SELECT DISTINCT ON(source_document_id) source_document_id,source_work_id,id
+            FROM source_edition_assertions ORDER BY source_document_id,revision DESC)
+            SELECT e.id::text,e.suggested_value_json,editions.source_work_id::text,editions.id::text AS edition_id
+            FROM parser_gap_evidence e JOIN editions ON editions.source_document_id=e.source_document_id
+            WHERE e.cluster_id<>%s AND e.component=ANY(%s) AND e.human_status IN ('accepted','useful','implemented')
+              AND NOT e.source_document_id=ANY(%s::uuid[]) AND NOT editions.source_work_id=ANY(%s::uuid[])
+              AND e.suggested_value_json ? 'componentFixture'
+            ORDER BY e.created_at,e.id LIMIT 64""", [run.cluster_id, family, source_documents, works]).fetchall()
+    for row in rows:
+        fixture = validate_fixture(row["suggested_value_json"]["componentFixture"])
+        fixtures.append({**fixture, "id": row["id"], "partition": "held_out", "sourceWorkId": row["source_work_id"], "editionAssertionId": row["edition_id"]})
+    require_held_out_polarities(fixtures)
+    if len(fixtures) > 128:
+        raise RuntimeError("Component fixture count exceeds protected evaluation bound")
+    fixture_dir = worktree / "workers/ingestion/evals/generated"
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for index, fixture in enumerate(fixtures, 1):
+        path = fixture_dir / f"{run.cluster_id}-{index}.json"
+        path.write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        paths.append(path)
+    update_run(config, run.id, status="fixtures_generated", generatedTestPaths=[str(path.relative_to(worktree)) for path in paths])
+    return paths
+
+
+def analysis_fixture_paths(paths: list[Path]) -> list[Path]:
+    return [path for path in paths if json.loads(path.read_text(encoding="utf-8")).get("partition") != "held_out"]
+
+
+def analysis_verification_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Held-out failures remain visible to the operator, without teaching them to the patch model."""
+    output = {**report}
+    commands = []
+    for command in report.get("commands", []):
+        copied = {**command}
+        if command.get("name") == "parser-eval":
+            try:
+                result = json.loads(str(command.get("stdout", "")))
+                if any(fixture.get("partition") == "held_out" for fixture in result.get("fixtures", [])):
+                    result["fixtures"] = [fixture for fixture in result["fixtures"] if fixture.get("partition") != "held_out"]
+                    copied["stdout"] = json.dumps(result)
+                    copied["stderr"] = ""
+            except (ValueError, TypeError):
+                copied["stdout"] = "Component evaluation output is retained by the controller"
+                copied["stderr"] = ""
+        commands.append(copied)
+    if "commands" in report:
+        output["commands"] = commands
+    return output
 
 
 def eval_report_path(config: AutoPatchConfig, worktree: Path) -> Path:
@@ -2091,6 +2175,8 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
                 isolated_worktree / path.resolve(strict=True).relative_to(worktree.resolve(strict=True))
                 for path in fixture_paths
             ]
+            from .component_evaluation import stage_fixture_crops
+            stage_fixture_crops(fixture_paths, isolated_worktree, storage_root=Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else None)
             if node_modules is not None:
                 (isolated_worktree / "node_modules").symlink_to(
                     validated_dependencies[node_modules],
@@ -2197,7 +2283,7 @@ def is_runtime_worktree_path(path: str) -> bool:
 
 
 def allowed_changed_file(path: str) -> bool:
-    return path in AUTO_PATCH_ALLOWED_PATHS or path.startswith("workers/ingestion/evals/generated/")
+    return path in AUTO_PATCH_ALLOWED_PATHS or bool(re.fullmatch(r"workers/ingestion/evals/generated/[A-Za-z0-9_/-]+\.json", path))
 
 
 def enforce_allowed_changes(worktree: Path, files: list[str]) -> None:
@@ -2277,14 +2363,14 @@ def bump_parser_version(worktree: Path, current_version: str) -> str:
 
 def enforce_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
     next_version = parser_version_from_tree(worktree)
-    if CANDIDATES_PATH in files and next_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
-        raise RuntimeError("Generated parser patch changed candidates.py without bumping DETERMINISTIC_PARSER_VERSION.")
+    if EXTRACTION_CODE_PATHS.intersection(files) and next_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+        raise RuntimeError("Generated extraction patch changed parser code without bumping DETERMINISTIC_PARSER_VERSION.")
     return next_version
 
 
 def ensure_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
     current_version = parser_version_from_tree(worktree)
-    if CANDIDATES_PATH in files and current_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+    if EXTRACTION_CODE_PATHS.intersection(files) and current_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
         return bump_parser_version(worktree, current_version)
     return current_version
 
@@ -2317,7 +2403,7 @@ def build_patch_prompt(
     prior_patch_failure: str | None = None,
 ) -> str:
     fixture_texts = []
-    for path in fixture_paths[:6]:
+    for path in analysis_fixture_paths(fixture_paths)[:6]:
         fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
     candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py")
     tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
@@ -2329,14 +2415,14 @@ def build_patch_prompt(
         "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
         "- workers/ingestion/tests/test_candidates.py",
         "- workers/ingestion/evals/generated/*.json",
-        "If candidates.py changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
+        "If candidate extraction, OCR, layout, rendered tables, topo detection/labels/matching, maps or guidebook extraction changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
         "Do not touch DB schema, runtime settings, canonical promotion, dependencies, or unrelated files.",
         f"Parser gap component: {run.component}",
         f"Parser gap key: {run.gap_key}",
         f"Parser gap summary: {run.summary}",
         f"Risk level: {run.risk_level}",
         "Baseline eval report:",
-        json.dumps(baseline_report, indent=2)[:12000],
+        json.dumps(analysis_verification_report(baseline_report), indent=2)[:12000],
         "Generated fixtures:",
         "\n\n--- fixture ---\n\n".join(fixture_texts),
         "Current candidates.py:",
@@ -2364,7 +2450,7 @@ def build_file_replacement_prompt(
     prior_patch_failure: str,
 ) -> str:
     fixture_texts = []
-    for path in fixture_paths[:6]:
+    for path in analysis_fixture_paths(fixture_paths)[:6]:
         fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
     candidates_py = read_file_excerpt(
         worktree,
@@ -2386,7 +2472,7 @@ def build_file_replacement_prompt(
             "- workers/ingestion/src/climbing_ingest_worker/candidates.py",
             "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
             "- workers/ingestion/tests/test_candidates.py",
-            "If candidates.py changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
+            "Every candidate/OCR/layout/table/topo/map/guidebook extraction change must bump DETERMINISTIC_PARSER_VERSION.",
             "Do not touch DB schema, runtime settings, canonical promotion, dependencies, generated fixtures, or unrelated files.",
             f"Parser gap component: {run.component}",
             f"Parser gap key: {run.gap_key}",
@@ -2395,7 +2481,7 @@ def build_file_replacement_prompt(
             "Prior unified-diff attempts failed:",
             prior_patch_failure[:6000],
             "Baseline eval report:",
-            json.dumps(baseline_report, indent=2)[:12000],
+            json.dumps(analysis_verification_report(baseline_report), indent=2)[:12000],
             "Generated fixtures:",
             "\n\n--- fixture ---\n\n".join(fixture_texts),
             "Current parser_version.py:",
@@ -2510,6 +2596,7 @@ def copy_codex_patch_workspace(
     destination: Path,
     *,
     additional_paths: tuple[Path, ...] = (),
+    include_held_out: bool = True,
 ) -> None:
     """Copy tracked source plus explicit fixtures into a disposable workspace."""
 
@@ -2546,6 +2633,11 @@ def copy_codex_patch_workspace(
         if ".git" in relative.parts or ".codex" in relative.parts or "node_modules" in relative.parts:
             continue
         source = worktree / relative
+        if source.is_symlink():
+            continue
+        if not include_held_out and "evals" in relative.parts:
+            if "held_out" in relative.parts or (relative.suffix == ".json" and json.loads(source.read_text(encoding="utf-8")).get("partition") == "held_out"):
+                continue
         if source.is_symlink():
             continue
         source_stat = source.lstat()
@@ -2602,7 +2694,14 @@ def _run_codex_exec_locked(
         isolated_root.chmod(0o711)
         isolated_worktree = isolated_root / "workspace"
         runtime_root = isolated_root / "runtime"
-        copy_codex_patch_workspace(worktree, isolated_worktree)
+        fixtures = analysis_fixture_paths(list((worktree / "workers/ingestion/evals/generated").glob(f"{run.cluster_id}-*.json")))
+        copy_codex_patch_workspace(worktree, isolated_worktree, additional_paths=tuple(fixtures), include_held_out=False)
+        from .component_evaluation import stage_fixture_crops
+        evidence_workspace = isolated_root / "evidence"
+        evidence_workspace.mkdir(mode=0o755)
+        staged = stage_fixture_crops(fixtures, evidence_workspace, storage_root=Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else None)
+        if staged:
+            (isolated_worktree / "source-evidence").symlink_to(evidence_workspace / "source-evidence", target_is_directory=True)
         child_environment = stage_codex_home(child, runtime_root)
         output_path = create_child_handoff_file(
             isolated_root,
@@ -2900,8 +2999,8 @@ def codex_patch_context(
             "parserVersionBefore": run.parser_version_before,
         },
         "allowedPaths": sorted(AUTO_PATCH_ALLOWED_PATHS),
-        "fixturePaths": [str(path.relative_to(worktree)) if path.is_relative_to(worktree) else str(path) for path in fixture_paths],
-        "baselineReport": baseline_report,
+        "fixturePaths": [str(path.relative_to(worktree)) if path.is_relative_to(worktree) else str(path) for path in analysis_fixture_paths(fixture_paths)],
+        "baselineReport": analysis_verification_report(baseline_report),
         "prompt": build_patch_prompt(run, fixture_paths, worktree, baseline_report),
     }
 
@@ -2961,6 +3060,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
 
         update_run(config, run.id, status="verifying")
         retain_trigger_fixtures(config.work_dir, run.id, fixture_paths)
+        from .evidence import file_sha256
+        protected_fixture_hashes = {path: file_sha256(path) for path in fixture_paths}
         baseline_report = run_verification(config, worktree, fixture_paths, full=False)
         eval_report = read_eval_report(config, worktree)
         update_run(
@@ -2974,11 +3075,11 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             complete_run(
                 config,
                 run.id,
-                "verified",
+                "failed",
                 parserVersionAfter=DETERMINISTIC_PARSER_VERSION,
-                errorMessage=None,
+                errorMessage="verified_noop: protected evidence already passes; intervention required before resolving the gap",
             )
-            mark_cluster_status(config, run.cluster_id, "superseded")
+            mark_cluster_status(config, run.cluster_id, "eligible")
             return
 
         update_run(
@@ -3003,6 +3104,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             },
         )
         synthesize_and_apply_patch(config, settings, run, fixture_paths, worktree, baseline_report)
+        if any(path.is_symlink() or not path.is_file() or file_sha256(path) != digest for path, digest in protected_fixture_hashes.items()):
+            raise RuntimeError("Patch changed protected trigger or held-out fixture metadata")
         files = changed_files(worktree)
         enforce_allowed_changes(worktree, files)
         parser_version_after = ensure_parser_version_bump(run, worktree, files)

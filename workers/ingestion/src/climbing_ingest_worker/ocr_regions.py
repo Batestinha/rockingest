@@ -65,7 +65,7 @@ def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
             raise RuntimeError(f"Cannot attest Tesseract {language} trained-data bytes")
         hashes[language] = file_sha256(path)
     versions = {}
-    for package in ("docling", "img2table", "pytesseract", "opencv-python-headless", "Pillow"):
+    for package in ("docling", "img2table", "pytesseract", "opencv-python", "opencv-contrib-python", "numpy", "Pillow"):
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError as error:
@@ -138,13 +138,9 @@ def admit_region(region: Mapping[str, Any]) -> dict[str, Any]:
     basis: str | None = None
     if region.get("role") in TEXT_ROLES | TYPED_TEXT_ROLES:
         usable = [h for h in hypotheses if isinstance(h, dict) and not h.get("rejectionReason") and _has_visible_text(str(h.get("text") or ""))]
-        if native.strip():
-            # Positioned text is original native evidence; OCR agreement is
-            # recorded separately. Never replace it using a model confidence.
-            admitted_text, basis = native, "native_text"
-            if any(normalize_ocr_text(str(h["text"])) == normalize_ocr_text(native) for h in usable):
-                basis = "native_text_agreement"
-        else:
+        if native.strip() and any(normalize_ocr_text(str(h["text"])) == normalize_ocr_text(native) for h in usable):
+            admitted_text, basis = native, "native_text_agreement"
+        if not basis:
             for hypothesis in usable:
                 matching = [h for h in usable if normalize_ocr_text(str(h["text"])) == normalize_ocr_text(str(hypothesis["text"]))]
                 # A retry of the same recipe is not independent corroboration.
@@ -345,7 +341,7 @@ def apply_action(region: Mapping[str, Any], action: Mapping[str, Any], *, runtim
 def parser_gap_for_action(region: Mapping[str, Any], adjudicated: Mapping[str, Any]) -> dict[str, Any] | None:
     action = adjudicated.get("adjudication", {})
     if action.get("action") == "ai_transcription" and not adjudicated.get("textProvenance", {}).get("observedInOcr"):
-        return {"component": "ocr_text", "findingType": "ocr_missed_text", "severity": "high", "evidenceText": adjudicated["admittedText"], "problem": "OCR missed visually confirmed source text", "suggestedRule": "Recover the recorded crop text while passing positive and negative held-out evidence", "sourceCropSha256": region["cropSha256"], "polarity": "positive"}
+        return {"component": "ocr_text", "findingType": "ocr_missed_text", "severity": "high", "evidenceText": adjudicated["admittedText"], "problem": "OCR missed visually confirmed source text", "suggestedRule": "Recover the recorded crop text while passing positive and negative held-out evidence", "sourceCropSha256": region["cropSha256"], "polarity": "positive", "targetRole": adjudicated["role"]}
     if action.get("action") == "suppress" and any(h.get("text") for h in region.get("hypotheses", [])):
         return {"component": "ocr_region_classification", "findingType": "ocr_image_gibberish", "severity": "high", "evidenceText": "\n".join(str(h.get("text") or "") for h in region.get("hypotheses", [])), "problem": "Non-text image evidence produced dirty OCR", "suggestedRule": "Reject the recorded image gibberish while preserving positive text evidence", "sourceCropSha256": region["cropSha256"], "polarity": "negative"}
     return None

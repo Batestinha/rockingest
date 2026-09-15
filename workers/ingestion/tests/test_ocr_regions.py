@@ -25,6 +25,13 @@ class OcrRegionsTest(unittest.TestCase):
     def test_disagreement_or_repeat_same_recipe_does_not_admit(self):
         region = self.region(texts=("Mecósdino V7", "Mecosdino V8"))
         self.assertFalse(admit_region(region)["ordinaryProse"])
+
+    def test_native_text_requires_independent_agreement(self):
+        region = self.region(texts=("Different", "Disagree"))
+        region["nativeText"] = "Mecósdino V7"
+        self.assertFalse(admit_region(region)["ordinaryProse"])
+        region["hypotheses"][0]["text"] = "Mecósdino V7"
+        self.assertEqual(admit_region(region)["admissionBasis"], "native_text_agreement")
         region = self.region()
         region["hypotheses"][1]["recipe"] = region["hypotheses"][0]["recipe"]
         self.assertFalse(admit_region(region)["ordinaryProse"])

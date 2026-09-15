@@ -801,6 +801,15 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                     ["workers/ingestion/src/climbing_ingest_worker/candidates.py"],
                 )
 
+    def test_ocr_layout_and_topo_changes_require_parser_version_bump(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            write_parser_version(root, "worker-heuristic-v1")
+            for module in ("parsers", "rendered_tables", "ocr_regions", "topo_extraction", "map_extraction", "guidebook_observations"):
+                with self.subTest(module=module), self.assertRaisesRegex(RuntimeError, "without bumping"):
+                    enforce_parser_version_bump(make_patch_run("worker-heuristic-v1"), root,
+                        [f"workers/ingestion/src/climbing_ingest_worker/{module}.py"])
+
     def test_accepts_parser_version_bump_when_parser_changes(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -992,6 +1001,9 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             ), patch(
                 "climbing_ingest_worker.auto_patch.verification_exec_path",
                 return_value=Path("/usr/bin/true"),
+            ), patch(
+                "climbing_ingest_worker.auto_patch.resolve_verification_executable",
+                side_effect=lambda command, _environment, _child: Path("/usr/bin") / command,
             ), patch(
                 "climbing_ingest_worker.auto_patch.require_child_uid_reaped",
             ):

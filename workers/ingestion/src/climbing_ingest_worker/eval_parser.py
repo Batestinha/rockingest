@@ -134,6 +134,9 @@ def _job_from_fixture(fixture: dict[str, Any]) -> IngestionJob:
 
 def evaluate_fixture(path: Path) -> dict[str, Any]:
     fixture = _load_json(path)
+    if fixture.get("schemaVersion") == "extraction-component-fixture.v1":
+        from .component_evaluation import evaluate_component
+        return {**evaluate_component(fixture, workspace=Path.cwd()), "path": str(path)}
     expected = fixture.get("expected") if isinstance(fixture.get("expected"), dict) else {}
     must_include = expected.get("mustInclude") if isinstance(expected.get("mustInclude"), list) else []
     must_not_include = expected.get("mustNotInclude") if isinstance(expected.get("mustNotInclude"), list) else []
@@ -165,7 +168,10 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
 
 
 def evaluate(paths: list[Path], *, allow_empty: bool = False) -> dict[str, Any]:
-    fixtures = [evaluate_fixture(path) for path in _fixture_paths(paths)]
+    from .component_evaluation import require_held_out_polarities
+    selected = _fixture_paths(paths)
+    require_held_out_polarities([_load_json(path) for path in selected])
+    fixtures = [evaluate_fixture(path) for path in selected]
     entity_types: Counter[str] = Counter()
     for fixture in fixtures:
         entity_types.update(fixture["entityTypes"])

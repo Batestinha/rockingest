@@ -452,6 +452,8 @@ def copy_storage_file_into_workspace(
     storage_root: Path,
     storage_path: Path,
     destination: Path,
+    *,
+    max_bytes: int | None = None,
 ) -> None:
     """Copy one canonical, non-symlink storage file through open descriptors."""
 
@@ -474,6 +476,8 @@ def copy_storage_file_into_workspace(
             raise RuntimeError("Storage evidence must not traverse symbolic links")
         if not stat.S_ISREG(source_stat.st_mode):
             raise RuntimeError("Storage evidence must be a regular file")
+        if max_bytes is not None and (max_bytes <= 0 or source_stat.st_size > max_bytes):
+            raise RuntimeError("Storage evidence exceeds bounded staging bytes")
 
         destination_descriptor = os.open(
             destination,
@@ -481,12 +485,19 @@ def copy_storage_file_into_workspace(
             0o600,
         )
         destination_created = True
+        copied_bytes = 0
         while chunk := os.read(source_descriptor, 1024 * 1024):
+            copied_bytes += len(chunk)
+            if max_bytes is not None and copied_bytes > max_bytes:
+                raise RuntimeError("Storage evidence grew beyond bounded staging bytes")
             view = memoryview(chunk)
             while view:
                 written = os.write(destination_descriptor, view)
                 view = view[written:]
         os.fchmod(destination_descriptor, 0o600)
+        after = os.fstat(source_descriptor)
+        if after.st_size != source_stat.st_size or after.st_mtime_ns != source_stat.st_mtime_ns or copied_bytes != source_stat.st_size:
+            raise RuntimeError("Storage evidence changed while staging")
     except Exception:
         if destination_descriptor is not None:
             os.close(destination_descriptor)

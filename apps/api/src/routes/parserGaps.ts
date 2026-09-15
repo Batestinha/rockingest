@@ -57,6 +57,8 @@ interface FeedbackEvidenceRow extends Record<string, unknown> {
   component: string;
   problem: string;
   suggestedRule: string;
+  componentFixture?: Record<string, unknown> | null;
+  findingType?: string | null;
   evidenceText: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -290,6 +292,8 @@ export function buildParserGapEvidence(row: EvidenceRow): ParserGapEvidence {
     evidenceText: row.evidenceText,
     problem: row.problem,
     suggestedRule: row.suggestedRule,
+    findingType: row.findingType ?? null,
+    suggestedValue: row.componentFixture ? { componentFixture: row.componentFixture } : undefined,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   };
@@ -375,11 +379,19 @@ async function loadEvidenceRows(client: Queryable): Promise<EvidenceRow[]> {
         d.component,
         d.problem,
         d.suggested_rule AS "suggestedRule",
+        example.payload->'componentFixture' AS "componentFixture",
+        example.payload->>'findingType' AS "findingType",
         d.evidence_text AS "evidenceText",
         d.created_at AS "createdAt",
         d.updated_at AS "updatedAt"
       FROM deterministic_feedback_items d
       JOIN llm_runtime_reviews r ON r.id = d.review_id
+      LEFT JOIN LATERAL (
+        SELECT a.payload FROM extraction_artifacts a
+        WHERE a.source_page_id=r.source_page_id AND a.ingestion_run_id=r.ingestion_run_id
+          AND a.artifact_type='parser_gap_example_v1' AND a.payload->>'feedbackId'=d.id::text
+        ORDER BY a.created_at,a.id LIMIT 1
+      ) example ON true
       WHERE d.status IN ('useful', 'ignored', 'implemented')
     `
   );
