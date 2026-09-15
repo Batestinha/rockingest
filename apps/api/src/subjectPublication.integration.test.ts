@@ -18,7 +18,7 @@ import { SubjectPublicationRequestSchema, type SubjectPublicationEnvelope } from
 import { SourceAssetAttestationService, loadAttestationSourceAsset, readSourceAssetBytes } from "./sourceAssetAttestation.js";
 import { RockingestCatalogProvider } from "./rockingestCatalogProvider.js";
 import { registerRockingestCatalogProviderRoutes } from "./routes/subjectPublications.js";
-import { CatalogMediaCopyRequestV1Schema } from "./rockdb-contract/catalog.js";
+import { CatalogMediaCopyRequestV1Schema, CatalogProposalReviewDetailSchema, type CatalogProposalReviewDetail } from "./rockdb-contract/catalog.js";
 import { canonicalJson } from "./rockdb-contract/canonical-json.js";
 import { decodeImageEvidence } from "./sourcePixelDecoder.js";
 import type { TopomareBrowserRequestContext } from "./topomareBrowser.js";
@@ -32,11 +32,13 @@ const context: TopomareBrowserRequestContext = { host: "ingest.example.invalid",
 
 function transport() {
   const received: SubjectPublicationEnvelope[] = [], identities = new Map<string, string>();
-  const controls = { failResponse: false, unavailable: false, mismatchedReceipt: false, actorId: actor.topomareUserId };
+  const controls = { failResponse: false, unavailable: false, mismatchedReceipt: false, actorId: actor.topomareUserId, reviewDetail: null as CatalogProposalReviewDetail | null };
   const catalog: SubjectCatalogTransport = {
     authorize: async given => { assert.deepEqual(given, context); return { schemaVersion: 1, authorized: true, applicationKey: "climbing-ingest",
       permissionKey: "climbing_ingest.submit", topomareUserId: controls.actorId, accountStatus: "ACTIVE" }; },
     capabilities: async () => { throw new Error("fixture uses exact family preflight below"); },
+    reviewProposal: async (proposalId, given) => { assert.deepEqual(given, context);
+      if (controls.reviewDetail) assert.equal(proposalId, controls.reviewDetail.proposal.id); return controls.reviewDetail; },
     requireCapabilities: async (envelope, given) => { assert.deepEqual(given, context); if (envelope.schemaVersion === 2 && controls.unavailable) throw new Error("family unavailable"); },
     submit: async (envelope, given) => {
       assert.deepEqual(given, context); assert.equal(envelope.submittedByUserId, actor.topomareUserId);
@@ -95,6 +97,19 @@ databaseTest("actual multi-source seal preserves V1 bytes after response loss an
     controls.failResponse = false;
     const replay = await publication.submit(cluster.subjectId, request, context, actor.topomareUserId);
     assert.equal(replay.replayed, true); assert.equal(canonicalJson(received[0]), canonicalJson(received[1]));
+    assert.deepEqual((await publication.acceptedTargets(cluster.subjectId, context)).hints, []);
+    const entities = [{ localRef: `cluster:${cluster.subjectId}`, entityId: randomUUID(), version: 4 }], now = new Date().toISOString();
+    controls.reviewDetail = CatalogProposalReviewDetailSchema.parse({ envelope: received[0], archivedContract: false,
+      activeIntake: "topomare.rockdb.catalog-proposal-envelope.v1", referencedCatalogEntities: [], decisions: [],
+      proposal: { id: replay.centralProposalId, sourceSystem: "CLIMBING_INGEST", sourceRecordId: `cluster:${cluster.subjectId}`,
+        sourceVersion: received[0]!.sourceVersion, state: "ACCEPTED", title: "Reviewed route", payloadSha256: replay.envelopeSha256,
+        submittedBy: { userId: actor.topomareUserId, displayName: actor.displayName }, submittedAt: now, updatedAt: now,
+        changes: { total: 1, places: 0, problems: 1, routes: 0, pitches: 0, topos: 0 }, evidenceCount: 3 },
+      publication: { requestSha256: evidenceHash("isolated curator request"), resultSha256: evidenceHash({ proposalId: replay.centralProposalId, entities }),
+        publishedBy: { userId: randomUUID(), displayName: "Isolated curator" }, publishedAt: now, entities } });
+    const accepted = (await publication.acceptedTargets(cluster.subjectId, context)).hints[0]!;
+    assert.equal(accepted.snapshotId, request.requestId); assert.equal(accepted.catalogEntityId, entities[0]!.entityId); assert.equal(accepted.catalogVersion, 4);
+    assert.equal(accepted.subjectRevision, stamped.revision); // Later local revisions cannot rewrite the accepted historical mapping.
     await assert.rejects(publication.submit(cluster.subjectId, { ...request, requestId: randomUUID() }, context, actor.topomareUserId), /different sealed/);
     controls.actorId = randomUUID();
     await assert.rejects(publication.submit(cluster.subjectId, request, context, actor.topomareUserId), /inconsistent publication identities/);

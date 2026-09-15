@@ -9,6 +9,7 @@ import { captureSubjectPublicationEvidence, requirePublicationEvidenceBytes } fr
 import { projectSubjectPublication, SubjectPublicationRequestSchema, type SubjectPublicationEnvelope, type SubjectPublicationRequest } from "./subjectPublicationProjection.js";
 import { requireBrowserMutationCsrf, type TopomareBrowserRequestContext } from "./topomareBrowser.js";
 import type { SubjectCatalogTransport } from "./subjectCatalogClient.js";
+import { loadSubjectCatalogAcceptedTargets } from "./subjectCatalogAcceptedTargets.js";
 
 export interface SubjectPublicationSnapshot {
   id: string; subjectId: string; subjectKind: string; subjectRevision: number; finalStampId: string; submittedByUserId: string;
@@ -71,6 +72,7 @@ function verifyReplay(snapshot: SubjectPublicationSnapshot, subjectId: string, r
 }
 export class SubjectPublicationService {
   constructor(private readonly pool: EvidencePool, private readonly catalog: SubjectCatalogTransport) {}
+  acceptedTargets(subjectId: string, context: TopomareBrowserRequestContext) { return loadSubjectCatalogAcceptedTargets(this.pool, this.catalog, subjectId, context); }
   async capabilities(context: TopomareBrowserRequestContext) { await this.catalog.authorize(context); return this.catalog.capabilities(context); }
   private async authorize(context: TopomareBrowserRequestContext, expectedActorId?: string): Promise<string> {
     requireBrowserMutationCsrf(context);

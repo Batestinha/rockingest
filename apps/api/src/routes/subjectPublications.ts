@@ -15,6 +15,11 @@ export async function registerSubjectPublicationRoutes(app: FastifyInstance, ser
   app.get(`${prefix}/catalog-capabilities`, evidenceHandler(async request => {
     evidenceActor(request); return service.capabilities(upstream.context(request.headers));
   }));
+  app.get(`${prefix}/subjects/:id/catalog-accepted-targets`, evidenceHandler(async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    evidenceActor(request); z.object({}).strict().parse(request.query);
+    return service.acceptedTargets(evidenceId(request), upstream.context(request.headers));
+  }));
   app.get(`${prefix}/subjects/:id/publications`, evidenceHandler(async request => {
     evidenceActor(request); const { limit, offset } = EvidencePaginationSchema.parse(request.query);
     return service.history(evidenceId(request), limit, offset);

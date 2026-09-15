@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CatalogProposalApiClient, type CentralCatalogSubmissionAuthorization, type CentralProposalResponse } from "./catalogPublication.js";
-import { CatalogClimbingIngestIntakeV1Schema } from "./rockdb-contract/catalog.js";
+import { CatalogClimbingIngestIntakeV1Schema, CatalogProposalReviewDetailSchema, type CatalogProposalReviewDetail } from "./rockdb-contract/catalog.js";
 import { CatalogCapabilitiesV2Schema, CatalogProposalEnvelopeV2Schema, requireCatalogCapabilitiesV2 } from "./rockdb-contract/catalog-v2.js";
 import { canonicalJson } from "./rockdb-contract/canonical-json.js";
 import { EvidenceReviewError } from "./evidenceReviewStore.js";
@@ -13,10 +13,11 @@ export interface SubjectCatalogTransport {
   capabilities(context: TopomareBrowserRequestContext): Promise<SubjectCatalogCapabilities>;
   requireCapabilities(envelope: SubjectPublicationEnvelope, context: TopomareBrowserRequestContext): Promise<void>;
   submit(envelope: SubjectPublicationEnvelope, context: TopomareBrowserRequestContext): Promise<CentralProposalResponse>;
+  reviewProposal(proposalId: string, context: TopomareBrowserRequestContext): Promise<CatalogProposalReviewDetail | null>;
 }
 const ReceiptSchema = z.object({ id: z.string().uuid(), state: z.enum(["SUBMITTED", "IN_REVIEW", "CHANGES_REQUESTED", "ACCEPTED", "REJECTED", "WITHDRAWN"]),
   payloadSha256: z.string().regex(/^[a-f0-9]{64}$/), created: z.boolean() }).strict();
-async function boundedJson(response: Response): Promise<unknown> {
+async function boundedJson(response: Response, maximumBytes = 256 * 1024): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new EvidenceReviewError(502, "catalog_response_invalid", "RockDB returned an empty response");
   let size = 0; const chunks: Uint8Array[] = [];
@@ -24,7 +25,7 @@ async function boundedJson(response: Response): Promise<unknown> {
     while (true) {
       const chunk = await reader.read(); if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > 256 * 1024) throw new EvidenceReviewError(502, "catalog_response_invalid", "RockDB response exceeded its contract bound");
+      if (size > maximumBytes) throw new EvidenceReviewError(502, "catalog_response_invalid", "RockDB response exceeded its contract bound");
       chunks.push(chunk.value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -40,6 +41,15 @@ export class SubjectCatalogClient implements SubjectCatalogTransport {
     this.identity = new CatalogProposalApiClient(platform, rockdb);
   }
   authorize(context: TopomareBrowserRequestContext) { return this.identity.authorizeSubmission(context); }
+  async reviewProposal(proposalId: string, context: TopomareBrowserRequestContext): Promise<CatalogProposalReviewDetail | null> {
+    const id = z.string().uuid().parse(proposalId);
+    const response = await this.rockdb.fetch({ method: "GET", pathAndQuery: `/v2/catalog/review/proposals/${id}`, context });
+    if ([401, 403, 404].includes(response.status)) { await response.body?.cancel(); return null; }
+    if (!response.ok) throw new EvidenceReviewError(502, "catalog_review_unavailable", "Catalog accepted-target evidence is unavailable");
+    const parsed = CatalogProposalReviewDetailSchema.safeParse(await boundedJson(response, 2 * 1024 * 1024));
+    if (!parsed.success || parsed.data.proposal.id !== id) throw new EvidenceReviewError(502, "catalog_review_invalid", "RockDB returned incompatible proposal review evidence");
+    return parsed.data;
+  }
   async capabilities(context: TopomareBrowserRequestContext): Promise<SubjectCatalogCapabilities> {
     const response = await this.rockdb.fetch({ method: "GET", pathAndQuery: "/v2/catalog/capabilities", context });
     if (!response.ok) throw new EvidenceReviewError(503, "catalog_capabilities_unavailable", "RockDB V2 capabilities are unavailable");

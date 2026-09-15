@@ -52,3 +52,24 @@ test("receipt and browser mutation boundaries reject malformed responses and los
   await assert.rejects(client.submit(legacy(), withoutCsrf), /CSRF/);
   assert.equal(calls.length, 1);
 });
+test("accepted-target review uses the exact bounded owner GET and gives no hint without review access", async () => {
+  const proposalId = randomUUID(), calls: string[] = [];
+  let status = 403, body: unknown = { error: "review_denied" };
+  const rockdb = { fetch: async (request: { method: string; pathAndQuery: string; context: TopomareBrowserRequestContext }) => {
+    assert.equal(request.method, "GET"); assert.equal(request.context, context); calls.push(request.pathAndQuery);
+    return Response.json(body, { status });
+  } } as unknown as TopomareBrowserUpstream;
+  const client = new SubjectCatalogClient({} as TopomareBrowserUpstream, rockdb);
+  for (const denied of [401, 403, 404]) { status = denied; assert.equal(await client.reviewProposal(proposalId, context), null); }
+  status = 503; await assert.rejects(client.reviewProposal(proposalId, context), /unavailable/);
+  status = 200; await assert.rejects(client.reviewProposal(proposalId, context), /incompatible proposal/);
+  const envelope = legacy(), now = new Date().toISOString();
+  body = { envelope, archivedContract: false, activeIntake: "topomare.rockdb.catalog-proposal-envelope.v1", referencedCatalogEntities: [], decisions: [],
+    proposal: { id: proposalId, sourceSystem: "CLIMBING_INGEST", sourceRecordId: envelope.sourceRecordId, sourceVersion: envelope.sourceVersion,
+      state: "SUBMITTED", title: "Reviewed area", payloadSha256: evidenceHash(envelope), submittedBy: { userId: actorId, displayName: "Reviewer" },
+      submittedAt: now, updatedAt: now, changes: { total: 1, places: 1, problems: 0, routes: 0, pitches: 0, topos: 0 }, evidenceCount: 1 } };
+  assert.equal((await client.reviewProposal(proposalId, context))?.proposal.id, proposalId);
+  body = "x".repeat(2 * 1024 * 1024); await assert.rejects(client.reviewProposal(proposalId, context), /exceeded its contract bound/);
+  await assert.rejects(client.reviewProposal(`${proposalId}/publish`, context));
+  assert.deepEqual(calls, Array(7).fill(`/v2/catalog/review/proposals/${proposalId}`));
+});
