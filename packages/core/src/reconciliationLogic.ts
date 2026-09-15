@@ -139,7 +139,7 @@ export function canonicalEvidenceJson(value: unknown): string {
     return result;
   }
   if (Array.isArray(value)) return `[${value.map(canonicalEvidenceJson).join(",")}]`;
-  return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b, "en"))
+  return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
     .map(([key, item]) => `${JSON.stringify(key)}:${canonicalEvidenceJson(item)}`).join(",")}}`;
 }
 

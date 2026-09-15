@@ -22,14 +22,16 @@ export const SourceAssetReviewPayloadSchema = z.object({
   canonicalPixelSha256: Digest,
   pixelDecoderSha256: Digest,
   mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
-  byteSize: z.number().int().positive().max(10_000_000_000),
-  width: z.number().int().positive().max(100_000),
-  height: z.number().int().positive().max(100_000),
+  byteSize: z.number().int().positive().max(64 * 1024 * 1024),
+  width: z.number().int().positive().max(25_000_000),
+  height: z.number().int().positive().max(25_000_000),
   orientationDegrees: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
   sourceToCrop: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
   sourceLocator: z.record(z.unknown()),
   usageDeclaration: z.object({ visibility: z.literal("MEMBERS"), allowed: z.literal(true), description: Text }).strict()
-}).strict();
+}).strict().superRefine((asset, ctx) => {
+  if (asset.width * asset.height > 25_000_000) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Reviewed raster exceeds the 25-megapixel provider bound" });
+});
 export type SourceAssetReviewPayload = z.infer<typeof SourceAssetReviewPayloadSchema>;
 
 export const TopoFeatureSchema = z.object({
