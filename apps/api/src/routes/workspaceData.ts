@@ -120,25 +120,26 @@ const workflowSql = `
     LIMIT 1
   ) run ON true
   LEFT JOIN LATERAL (
+    WITH latest_candidates AS MATERIALIZED (
+      SELECT id, updated_at FROM candidate_entities
+      WHERE source_document_id = source.document_id AND ingestion_run_id = run.id
+    ), candidate_proposals AS MATERIALIZED (
+      SELECT proposal.id, proposal.status FROM codex_candidate_decision_proposals proposal
+      JOIN latest_candidates candidate ON candidate.id = proposal.candidate_entity_id
+    ), submitted AS (
+      SELECT receipt.snapshot_id, receipt.submitted_at
+      FROM candidate_proposals proposal
+      JOIN catalog_proposal_snapshots sealed ON sealed.final_stamp_proposal_id = proposal.id
+      JOIN catalog_proposal_submission_receipts receipt ON receipt.snapshot_id = sealed.id
+    )
     SELECT
-      COUNT(DISTINCT page.id)::int AS page_count,
-      COUNT(DISTINCT candidate.id)::int AS candidate_count,
-      COUNT(DISTINCT proposal.id) FILTER (WHERE proposal.status = 'proposed')::int AS awaiting_final_stamp_count,
-      COUNT(DISTINCT proposal.id) FILTER (WHERE proposal.status = 'applied')::int AS final_stamped_count,
-      COUNT(DISTINCT receipt.snapshot_id)::int AS submission_count,
-      MAX(candidate.updated_at) AS last_candidate_at,
-      MAX(receipt.submitted_at) AS last_submission_at
-    FROM source_documents document
-    LEFT JOIN source_pages page
-      ON page.source_document_id = document.id
-     AND page.ingestion_run_id = run.id
-    LEFT JOIN candidate_entities candidate
-      ON candidate.source_document_id = document.id
-     AND candidate.ingestion_run_id = run.id
-    LEFT JOIN codex_candidate_decision_proposals proposal ON proposal.candidate_entity_id = candidate.id
-    LEFT JOIN catalog_proposal_snapshots sealed ON sealed.final_stamp_proposal_id = proposal.id
-    LEFT JOIN catalog_proposal_submission_receipts receipt ON receipt.snapshot_id = sealed.id
-    WHERE document.id = source.document_id
+      (SELECT COUNT(*)::int FROM source_pages WHERE source_document_id = source.document_id AND ingestion_run_id = run.id) AS page_count,
+      (SELECT COUNT(*)::int FROM latest_candidates) AS candidate_count,
+      (SELECT COUNT(*)::int FROM candidate_proposals WHERE status = 'proposed') AS awaiting_final_stamp_count,
+      (SELECT COUNT(*)::int FROM candidate_proposals WHERE status = 'applied') AS final_stamped_count,
+      (SELECT COUNT(DISTINCT snapshot_id)::int FROM submitted) AS submission_count,
+      (SELECT MAX(updated_at) FROM latest_candidates) AS last_candidate_at,
+      (SELECT MAX(submitted_at) FROM submitted) AS last_submission_at
   ) document_counts ON true
   LEFT JOIN LATERAL (
     SELECT
