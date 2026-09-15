@@ -54,6 +54,22 @@ export const CandidateEntityTypeSchema = z.enum([
   "topo_image"
 ]);
 
+export const TableGradeVariantSchema = z.object({
+  columnIndex: z.number().int().min(0).max(255),
+  header: z.string().min(1).max(500),
+  rawValue: z.string().max(2000),
+  grade: z.string().min(1).max(50).optional(),
+  equivalentToColumnIndex: z.number().int().min(0).max(255).optional()
+}).strict();
+
+/** Source table evidence; conditional grades never select the route's scalar grade. */
+export const CandidateTableContextSchema = z.object({
+  subsector: z.string().max(500).optional(),
+  style: z.string().max(500).optional(),
+  type: z.string().max(500).optional(),
+  gradeVariants: z.array(TableGradeVariantSchema).max(16).optional()
+}).strict();
+
 export const RouteBaseCandidateSchema = z.object({
   name: ExtractedFieldSchema(z.string().min(1)),
   grade: ExtractedFieldSchema(z.string().min(1)).optional(),
@@ -61,7 +77,8 @@ export const RouteBaseCandidateSchema = z.object({
   protection: ExtractedFieldSchema(z.string()).optional(),
   description: ExtractedFieldSchema(z.string()).optional(),
   firstAscent: ExtractedFieldSchema(z.string()).optional(),
-  sourceLabel: ExtractedFieldSchema(z.string()).optional()
+  sourceLabel: ExtractedFieldSchema(z.string()).optional(),
+  tableContext: CandidateTableContextSchema.optional()
 });
 
 export const PitchCandidateSchema = z.object({

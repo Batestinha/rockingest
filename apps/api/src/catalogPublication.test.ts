@@ -222,6 +222,39 @@ class PublicationDb implements DbClient {
 }
 
 describe("climbing ingest Catalog publication", () => {
+  it("seals raw, normalized and edited table conditions without promoting a variant into the scalar grade", async () => {
+    const tableContext = {
+      subsector: "North wall", style: "Deep water solo", type: "Traverse",
+      gradeVariants: [
+        { columnIndex: 1, header: "Grade wet", rawValue: "6A+", grade: "6A+" },
+        { columnIndex: 2, header: "Grade dry", rawValue: "7A", grade: "7A" },
+        { columnIndex: 3, header: "Source repeat", rawValue: "=" }
+      ]
+    };
+    const rawPayload = { entityType: "boulder_problem", name: { value: "North Face" }, tableContext };
+    const editedPayload = { ...rawPayload, name: { value: "North Face (reviewed spelling)" } };
+    const normalizedPayload = { extractionSource: "deterministic", tableContext };
+    const publication = await catalogPublicationInternals.buildPublication(
+      { query: async () => ({ rowCount: 1, rows: [finalStampRow({ entityType: "boulder_problem", rawPayload, normalizedPayload,
+        finalDecision: "edited", candidateReviewState: "edited", finalDecisionEditedPayload: editedPayload })] }) },
+      finalStampProposalId, { selection: { visibility: "MEMBERS", boulderCatalogEntityId: sourceDocumentId } }, submittedByUserId
+    );
+    const db = new PublicationDb();
+    const sealed = await catalogPublicationInternals.sealSnapshot(db, publication, submittedByUserId);
+    const candidate = sealed.evidence.candidate;
+    const reviewedPayload = CandidatePayloadSchema.parse(candidate.reviewedPayload);
+    assert.ok(reviewedPayload.entityType === "boulder_problem");
+    assert.deepEqual(candidate.rawPayload, rawPayload);
+    assert.deepEqual(candidate.normalizedPayload, normalizedPayload);
+    assert.deepEqual(reviewedPayload.tableContext, tableContext);
+    assert.deepEqual(reviewedPayload.name, editedPayload.name);
+    assert.equal("grade" in reviewedPayload, false);
+    assert.equal("gradeValue" in sealed.envelope.changes[0]!, false);
+    assert.equal("tableContext" in sealed.envelope.changes[0]!, false);
+    assert.equal(sealed.evidenceSha256, catalogPublicationInternals.sha256(sealed.evidence));
+    assert.deepEqual(JSON.parse(sealed.evidenceCanonicalJson).candidate.reviewedPayload.tableContext, tableContext);
+  });
+
   it("derives Catalog changes from reviewed values and rejects unsupported coercions", () => {
     const area = catalogPublicationInternals.catalogChange(candidateId, reviewedArea, {
       visibility: "MEMBERS"
