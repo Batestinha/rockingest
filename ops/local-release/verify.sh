@@ -11,6 +11,10 @@ export PYTHONPATH=/workspace/workers/ingestion/src
 export PYTHONDONTWRITEBYTECODE=1
 export TOPOMARE_PLATFORM_ROOT=/providers/platform
 export ROCKDB_ROOT=/providers/rockdb
+if [[ -d /component-evidence ]]; then
+  [[ ! -e source-evidence && ! -L source-evidence ]] || { echo "candidate contains controller evidence path" >&2; exit 1; }
+  ln -s /component-evidence source-evidence
+fi
 if [[ ! -L node_modules && ! -e node_modules ]]; then ln -s /app/node_modules node_modules; fi
 for workspace in packages/core apps/api apps/web apps/development-mobile; do
   if [[ -d /app/$workspace/node_modules && ! -e $workspace/node_modules && ! -L $workspace/node_modules ]]; then

@@ -14,6 +14,7 @@ import { assertActivationOwner, assertRollbackHead } from "../../scripts/lib/rel
 import { checkedProcess, integrationCheck, scanImage } from "./checks.mjs";
 import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
 import { randomUUID } from "node:crypto";
+import { stageComponentEvidence } from "./component-evidence.mjs";
 import { canonicalJson, sha256, COMMIT, DIGEST, requireValue, validateLocalInventory } from "../../scripts/lib/local-release-contract.mjs";
 import { assertCurrentBase, importCandidate, git, promoteVerifiedCandidate, validatePromotionRequest } from "../../scripts/lib/parser-promotion.mjs";
 
@@ -122,7 +123,11 @@ export async function checkout(config, commit, destination) {
 async function writeJson(filename, value) {
   await atomicJson(filename, value);
 }
-export async function checkContainer({ config, image, workspace, protectedRoot, triggers, name, logs }) {
+export async function checkContainer({ config, signer, image, workspace, protectedRoot, triggers, name, logs }) {
+  const componentEvidence = ["protected-tests", "trigger-eval"].includes(name)
+    ? await stageComponentEvidence({ config, signer, installedRoot, triggers: name === "trigger-eval" ? triggers : null,
+        protectedRoot: name === "protected-tests" ? protectedRoot : null, attempt: path.dirname(logs), execute })
+    : null;
   const owner = randomUUID();
   const containerName = `topomare-rockingest-release-check-${owner}`;
   const args = ["run", "--detach", "--pull=never", "--name", containerName,
@@ -159,6 +164,7 @@ export async function checkContainer({ config, image, workspace, protectedRoot, 
   }
   if (protectedRoot) args.push("--mount", `type=bind,source=${protectedRoot},target=/protected,readonly`);
   if (triggers) args.push("--mount", `type=bind,source=${triggers},target=/triggers,readonly`);
+  if (componentEvidence) args.push("--mount", "type=bind,source=" + componentEvidence.directory + ",target=/component-evidence,readonly");
   args.push("--entrypoint", "/bin/sleep", image, "infinity");
   try {
     const container = execute("docker", args, { timeout: 120000 });
@@ -168,6 +174,7 @@ export async function checkContainer({ config, image, workspace, protectedRoot, 
       requireValue(sha256(await readFile(filename)) === digest, "verification tooling changed during the check");
     }
     if (Object.keys(tools).length) result.tools = tools;
+    if (componentEvidence) result.componentEvidence = componentEvidence.evidence;
     if (name === "trigger-eval") {
       const report = execute("docker", ["exec", container, "cat", "/results/trigger-report.json"],
         { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
@@ -181,12 +188,17 @@ export async function checkContainer({ config, image, workspace, protectedRoot, 
       requireValue(container.Config.Labels["topomare.rockingest.check-owner"] === owner, "verification container owner changed");
       execute("docker", ["rm", "--force", container.Id], { timeout: 30000 });
     }
+    if (componentEvidence) await rm(componentEvidence.parent, { recursive: true, force: true });
   }
 }
 export async function protectedCorpus(base, directory) {
   await mkdir(directory, { mode: 0o700, recursive: true });
   await mkdir(path.join(directory, "tests"), { mode: 0o700, recursive: true });
-  for (const file of ["test_candidates.py", "test_parsers.py", "test_rendered_tables.py", "test_eval_parser.py"]) {
+  for (const file of ["test_candidates.py", "test_parsers.py", "test_rendered_tables.py", "test_eval_parser.py",
+    "test_ocr_regions.py", "test_topo_extraction.py", "test_map_extraction.py", "test_guidebook_observations.py",
+    "test_visual_observations.py", "test_component_evaluation.py", "test_georeference.py"]) {
+    // Older bases do not contain the extraction component test suites.
+    if (!(await lstat(path.join(base, "workers/ingestion/tests", file)).catch(() => null))) continue;
     await copyFile(path.join(base, "workers/ingestion/tests", file), path.join(directory, "tests", file));
   }
   for (const name of ["fixtures", "generated"]) {
@@ -248,11 +260,12 @@ async function buildRelease(context, commit, candidate) {
   const baseline = path.join(attempt, "baseline");
   if (!(await lstat(baseline).catch(() => null))) await checkout(config, verification.baseCommit, baseline);
   const protectedRoot = path.join(attempt, "protected"); await protectedCorpus(baseline, protectedRoot);
-  const common = { config, image, workspace, protectedRoot, logs, triggers: candidate && path.join(candidate.staging, "fixtures") };
+  const common = { config, signer, image, workspace, protectedRoot, logs, triggers: candidate && path.join(candidate.staging, "fixtures") };
   if (candidate) {
     const before = await checkContainer({ ...common, workspace: baseline, name: "trigger-eval" });
     await copyFile(path.join(logs, "trigger-eval.log"), path.join(logs, "trigger-baseline.log"));
-    requireValue(!before.ok && before.exitCode === 1 && before.details.ok === false && before.details.fixtureCount > 0,
+    const triggerFailures = before.details?.fixtures?.filter(fixture => fixture.partition !== "held_out" && fixture.ok === false) ?? [];
+    requireValue(!before.ok && before.exitCode === 1 && before.details.ok === false && before.details.fixtureCount > 0 && triggerFailures.length > 0,
       "trigger fixture does not reproduce a parser failure on the tested base");
     delete before.details;
     verification.checks.push({ ...before, name: "trigger-baseline", ok: true, exitCode: 0,

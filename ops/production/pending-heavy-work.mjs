@@ -20,7 +20,9 @@ export async function pendingHeavyWork(database) {
         WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`);
   // The host calls this only after its global live-job fence. Recovery stays
   // in worker startup; a stranded last item must still cause that startup.
-  const ingestion = await exists("SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing')");
+  const ingestion = await exists("SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing')")
+    || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
+    || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
   const runtimeReview = await codex(["runtime_review"]);
   const candidateReview = await codex(["candidate_review", "targeted_repair"])
     || await exists(`SELECT 1 FROM candidate_entities candidate
