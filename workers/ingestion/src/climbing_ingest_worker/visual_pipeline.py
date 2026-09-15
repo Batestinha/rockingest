@@ -37,7 +37,7 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
             AND (a.id IS NOT NULL OR p.artifact->>'mode'='http_ssr_dom')""", [source_page_id, job.run_id]).fetchone()
         if page is None:
             return []
-        assets = conn.execute("""SELECT e.*,a.storage_path FROM source_asset_evidence e
+        assets = conn.execute("""SELECT e.*,a.storage_path,a.asset_type FROM source_asset_evidence e
             JOIN source_assets a ON a.id=e.source_asset_id WHERE e.ingestion_run_id=%s AND e.source_page_id=%s ORDER BY e.id""", [job.run_id, source_page_id]).fetchall()
         flags = conn.execute("SELECT key,value_json FROM runtime_settings WHERE key IN ('extraction.automaticTopoDetectionEnabled','extraction.automaticMapDetectionEnabled')").fetchall()
         readings = conn.execute("""SELECT payload FROM extraction_artifacts WHERE ingestion_run_id=%s AND source_page_id=%s
@@ -62,6 +62,10 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
               "pageNumber": page["page_number"], "sourceSha256": job.source_sha256}
     for asset_row in assets:
         asset = dict(asset_row)
+        if asset.get("asset_type")=="ocr_region" and asset["source_locator"].get("regionRole")!="qr_code":
+            # These exact crops provide Asset Stamp dependencies for typed
+            # readings. Their containing picture already owns line detection.
+            continue
         path = Path(asset["storage_path"])
         if path.is_symlink() or not path.resolve().is_relative_to(storage_dir.resolve()) or file_sha256(path) != asset["sha256"]:
             raise ValueError("Visual extraction source asset is not immutable or has a changed digest")
@@ -88,7 +92,9 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
             if artifact.get("nativePdfObjects") and asset["source_locator"].get("pixelSource")!="captured_asset":
                 from .pdf_objects import visible_native_paths
                 native_paths=visible_native_paths(image,artifact["nativePdfObjects"],source_to_crop=asset["source_to_crop"],excluded_boxes=excluded)
-            if is_map and flags.get("extraction.automaticMapDetectionEnabled", False):
+            if asset.get("asset_type")=="ocr_region":
+                pass
+            elif is_map and flags.get("extraction.automaticMapDetectionEnabled", False):
                 payloads.append(("access_map_hypothesis_v1", detect_map_features(image, asset_sha256=asset["sha256"], labels=map_labels,excluded_boxes=excluded,native_paths=native_paths)))
             elif not is_map and flags.get("extraction.automaticTopoDetectionEnabled", False):
                 payloads.append(("topo_hypothesis_v1", detect_topo(image, asset_sha256=asset["sha256"], labels=labels_from_regions(local_set), excluded_boxes=excluded,native_paths=native_paths)))

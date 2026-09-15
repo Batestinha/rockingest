@@ -104,6 +104,52 @@ class EvidencePipelineTest(unittest.TestCase):
                 store_lossless_crop(image,**args)
             self.assertEqual(hashlib.sha256(external.read_bytes()).hexdigest(),crop["sha256"])
 
+    def test_typed_ocr_crops_promote_exact_bytes_for_asset_review_without_stamps(self):
+        from climbing_ingest_worker.ocr_regions import extract_region_set
+        from PIL import ImageDraw
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"page.png"
+            image=Image.new("RGB",(101,203),"white");ImageDraw.Draw(image).rectangle((15,45,45,70),fill="black");image.save(source)
+            def empty(image,recipe):
+                return {"recipe":recipe,"text":"","confidence":None,"words":[],"rejectionReason":"empty_ocr"}
+            region_set=extract_region_set(image,{"regions":[{"role":"legend","boundingBox":{"x":.123,"y":.199,"width":.4,"height":.203}}]},manifest={},recipe_runner=empty)
+            page=PageArtifact(1,101,203,str(source),None,{"imageRegions":[],"ocrRegionSet":region_set},"page")
+            job=IngestionJob("run","document",str(root/"source.pdf"),"application/pdf","source.pdf","a"*64)
+            def record(db,**args):
+                return {**args["crop"],"sourceLocator":args["source_locator"],"assetType":args["asset_type"]}
+            before=source.read_bytes()
+            with patch("climbing_ingest_worker.source_asset_storage.persist_source_asset",side_effect=record):
+                assets=promote_page_assets(object(),job=job,page=page,storage_dir=root)
+            self.assertEqual(len(assets),1)
+            self.assertEqual(assets[0]["assetType"],"ocr_region")
+            self.assertEqual(assets[0]["sha256"],region_set["regions"][0]["cropSha256"])
+            self.assertEqual(assets[0]["sourceToCrop"],region_set["regions"][0]["sourceToCrop"])
+            self.assertEqual(assets[0]["sourceLocator"]["ocrBoundingBox"],region_set["regions"][0]["boundingBox"])
+            self.assertEqual(before,source.read_bytes())
+            self.assertNotIn("assetStampId",assets[0])
+            for corrupt in ("cropSha256","sourceToCrop","boundingBox"):
+                import copy
+                broken=copy.deepcopy(page.artifact);region=broken["ocrRegionSet"]["regions"][0]
+                region[corrupt]="b"*64 if corrupt=="cropSha256" else [1,0,0,0,1,0] if corrupt=="sourceToCrop" else {"x":.5,"y":.5,"width":.2,"height":.2}
+                bad_page=PageArtifact(1,101,203,str(source),None,broken,"page")
+                with self.subTest(corrupt=corrupt),self.assertRaisesRegex(ValueError,"Source OCR"):
+                    promote_page_assets(object(),job=job,page=bad_page,storage_dir=root)
+
+    def test_ocr_crop_reuses_identical_picture_asset_and_rejects_source_symlinks(self):
+        from climbing_ingest_worker.ocr_regions import extract_region_set
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"page.png";image=Image.new("RGB",(40,40),"blue");image.save(source)
+            box={"x":0,"y":0,"width":1,"height":1}
+            region_set=extract_region_set(image,{"regions":[{"role":"picture","boundingBox":box}]},manifest={})
+            page=PageArtifact(1,40,40,str(source),None,{"imageRegions":[{"boundingBox":box}],"ocrRegionSet":region_set},"page")
+            job=IngestionJob("run","document",str(root/"source.pdf"),"application/pdf","source.pdf","a"*64)
+            with patch("climbing_ingest_worker.source_asset_storage.persist_source_asset",side_effect=lambda db,**args:dict(args["crop"])) as persist:
+                self.assertEqual(len(promote_page_assets(object(),job=job,page=page,storage_dir=root)),1)
+                self.assertEqual(persist.call_count,1)
+            source.rename(root/"original.png");source.symlink_to(root/"original.png")
+            with self.assertRaisesRegex(ValueError,"outside immutable storage"):
+                promote_page_assets(object(),job=job,page=page,storage_dir=root)
+
     def test_oversized_lossless_asset_fails_before_decoding(self):
         class Oversized:
             width = 10000

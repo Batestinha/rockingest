@@ -14,7 +14,8 @@ from climbing_ingest_worker.db import Database, IngestionJob
 from climbing_ingest_worker.evidence_computation import process_computation
 from climbing_ingest_worker.ocr_adjudication import persist_page_adjudication
 from climbing_ingest_worker.ocr_regions import extract_region_set
-from climbing_ingest_worker.source_asset_storage import persist_source_asset, store_lossless_crop
+from climbing_ingest_worker.source_asset_storage import persist_source_asset, store_lossless_crop, promote_page_assets
+from climbing_ingest_worker.parsers import PageArtifact
 from climbing_ingest_worker.georeference import gdal_project
 from climbing_ingest_worker.topo_matching import match_run_topos
 
@@ -143,6 +144,27 @@ class EvidenceDatabaseTest(unittest.TestCase):
             with self.db.connect() as conn:
                 with self.assertRaises(psycopg.Error), conn.transaction():
                     conn.execute("UPDATE source_asset_evidence SET width=1 WHERE source_asset_id=%s", [first["assetId"]])
+
+    def test_ocr_region_promotion_has_exact_reviewable_asset_and_no_human_stamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            job,page,region=self.source(directory,role="legend")
+            artifact=PageArtifact(1,300,180,job.storage_path,None,{"imageRegions":[],"ocrRegionSet":{"regions":[region]}},page)
+            first=promote_page_assets(self.db,job=job,page=artifact,storage_dir=Path(directory))
+            self.assertEqual(first,promote_page_assets(self.db,job=job,page=artifact,storage_dir=Path(directory)))
+            self.assertEqual(len(first),1)
+            with self.db.connect() as conn:
+                rows=conn.execute("""SELECT a.id,a.asset_type,e.sha256,e.source_to_crop,e.source_locator
+                    FROM source_assets a JOIN source_asset_evidence e ON e.source_asset_id=a.id
+                    WHERE a.source_document_id=%s AND a.source_page_id=%s AND e.ingestion_run_id=%s AND e.sha256=%s""",
+                    [job.source_document_id,page,job.run_id,region["cropSha256"]]).fetchall()
+                self.assertEqual(len(rows),1)
+                self.assertEqual(str(rows[0]["id"]),first[0]["assetId"])
+                self.assertEqual(rows[0]["asset_type"],"ocr_region")
+                self.assertEqual(rows[0]["source_to_crop"],region["sourceToCrop"])
+                self.assertEqual(rows[0]["source_locator"]["ocrRegionId"],region["regionId"])
+                self.assertEqual(conn.execute("""SELECT count(*) AS n FROM review_subject_stamps s
+                    JOIN review_subject_revisions r ON r.subject_id=s.subject_id AND r.revision=s.revision
+                    WHERE %s=ANY(r.source_document_ids)""",[job.source_document_id]).fetchone()["n"],0)
 
     def subject(self, conn, job, kind, payload, *, revision=1, subject_id=None):
         from psycopg.types.json import Jsonb

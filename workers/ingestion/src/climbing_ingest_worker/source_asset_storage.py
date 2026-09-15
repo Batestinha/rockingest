@@ -18,6 +18,15 @@ MAX_ASSET_BYTES = 64 * 1024 * 1024
 
 def store_lossless_crop(image: Any, *, box: Mapping[str, float], storage_dir: Path) -> dict[str, Any]:
     pixels = pixel_box(dict(box), image.width, image.height)
+    return _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir)
+
+
+def _store_lossless_pixel_crop(image: Any, *, pixels: Any, storage_dir: Path) -> dict[str, Any]:
+    if (not isinstance(pixels,(list,tuple)) or len(pixels)!=4
+            or any(isinstance(value,bool) or not isinstance(value,int) for value in pixels)
+            or not 0 <= pixels[0] < pixels[2] <= image.width
+            or not 0 <= pixels[1] < pixels[3] <= image.height):
+        raise ValueError("Source asset requires exact bounded integer source pixels")
     if (pixels[2] - pixels[0]) * (pixels[3] - pixels[1]) > MAX_ASSET_PIXELS:
         raise ValueError("Source asset exceeds 25 million pixels; select a smaller lossless crop")
     root = storage_dir / "source-assets"
@@ -94,14 +103,19 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> l
     if not page.image_storage_path:
         return results
     source_path = Path(page.image_storage_path)
-    if not source_path.resolve().is_relative_to(storage_dir.resolve()):
+    if source_path.is_symlink() or source_path.resolve()!=source_path.absolute() or not source_path.resolve().is_relative_to(storage_dir.resolve()):
         raise ValueError("Source image is outside immutable storage")
     regions = page.artifact.get("imageRegions", [])
     if not isinstance(regions, list) or len(regions) > 250:
         raise ValueError("Source picture regions exceed bound")
+    ocr_regions=page.artifact.get("ocrRegionSet",{}).get("regions",[])
+    if not isinstance(ocr_regions,list) or len(ocr_regions)>256:
+        raise ValueError("Source OCR regions exceed bound")
     original_sha256 = file_sha256(source_path)
     seen = set()
     with Image.open(source_path) as image:
+        if image.width*image.height>40_000_000:
+            raise ValueError("Rendered source image exceeds bounded decode pixels")
         for region in regions:
             if not isinstance(region, dict) or not isinstance(region.get("boundingBox"), dict):
                 continue
@@ -118,6 +132,30 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> l
                        "sourceDocumentSha256": job.source_sha256, **page.artifact.get("source", {})}
             results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
                 original_sha256=original_sha256, source_locator=locator))
+        for region in ocr_regions:
+            if not isinstance(region,dict) or not isinstance(region.get("boundingBox"),dict):
+                raise ValueError("Source OCR asset lost its immutable region binding")
+            pixels=region.get("sourcePixelBox")
+            crop=_store_lossless_pixel_crop(image,pixels=pixels,storage_dir=storage_dir)
+            if crop["sha256"]!=region.get("cropSha256") or crop["sourceToCrop"]!=region.get("sourceToCrop"):
+                raise ValueError("Source OCR crop digest or pixel transform differs from immutable OCR evidence")
+            if any(existing["sha256"]==crop["sha256"] and existing["sourceToCrop"]==crop["sourceToCrop"] for existing in results):
+                continue
+            box={"x":pixels[0]/image.width,"y":pixels[1]/image.height,
+                 "width":(pixels[2]-pixels[0])/image.width,"height":(pixels[3]-pixels[1])/image.height}
+            observed=region["boundingBox"]
+            coordinates=[observed.get("x",float("inf"))*image.width,observed.get("y",float("inf"))*image.height,
+                (observed.get("x",0)+observed.get("width",float("inf")))*image.width,
+                (observed.get("y",0)+observed.get("height",float("inf")))*image.height]
+            padding=[coordinates[0]-pixels[0],coordinates[1]-pixels[1],pixels[2]-coordinates[2],pixels[3]-coordinates[3]]
+            if any(not -1e-6<=value<=1+1e-6 for value in padding):
+                raise ValueError("Source OCR region locator differs from its exact pixel crop")
+            locator={**page.artifact.get("source",{}),"documentId":job.source_document_id,"sourcePageId":page.source_page_id,
+                "pageNumber":page.page_number,"boundingBox":box,"sourceDocumentSha256":job.source_sha256,
+                "pixelSource":"ocr_region","ocrRegionId":region["regionId"],"ocrCropSha256":crop["sha256"],
+                "ocrBoundingBox":observed,"regionRole":region["role"]}
+            results.append(persist_source_asset(db,job=job,source_page_id=page.source_page_id,crop=crop,
+                original_sha256=original_sha256,source_locator=locator,asset_type="ocr_region"))
     return results
 
 
