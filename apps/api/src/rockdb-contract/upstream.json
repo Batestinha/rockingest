@@ -14,7 +14,7 @@
   },
   "pixelDecoder": {
     "source": "packages/pixel-decoder/src/index.ts",
-    "sharp": "0.35.3",
+    "sharp": "0.35.4",
     "sourceAdaptation": "Only canonicalJson import points to vendored owner contract; decoder algorithm and native manifest are unchanged.",
     "sha256": "af7e874a09b10f3608ac2b844fdfe94320fbb972d11872ee36ae26b3221bbc68"
   }
