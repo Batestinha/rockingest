@@ -255,7 +255,7 @@ def has_letters(value: str, minimum: int = 3) -> bool:
 
 
 def is_obscured_route_name(value: str) -> bool:
-    return bool(re.fullmatch(r"[\s?*∗./$%\"'_-]+", value))
+    return bool(re.fullmatch(r"[\s?*∗./$%\"'_-]+", value) or re.fullmatch(r"\?+\s*\((?:trav\.?|traverse|travessia)\)",value,re.IGNORECASE))
 
 
 def is_unknown_route_name_marker(value: str) -> bool:
@@ -1420,12 +1420,16 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         return None
 
     hueco=re.fullmatch(rf"\s*(?:(?P<label>\d{{1,3}})(?:\s*[).:\-–—]\s*|\s+))?"
-        rf"(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?:\((?P<parenthesized>{HUECO_GRADE_RE})\)|(?P<bare>{HUECO_GRADE_RE}))[.]?\s*[*∗]*\s*",
+        rf"(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?:\((?P<parenthesized>{HUECO_GRADE_RE})\)|(?P<bare>{HUECO_GRADE_RE}))[.]?"
+        rf"(?:\s+(?P<descriptor>Trav[.]?|traverse|travessia))?\s*[*∗]*\s*",
         cleaned,re.IGNORECASE)
     if hueco and (hueco["label"] or boulder_context):
-        return make_route_candidate(job,page,entity_type="boulder_problem",name=hueco["name"].rstrip(" ,"),
+        candidate=make_route_candidate(job,page,entity_type="boulder_problem",name=hueco["name"].rstrip(" ,"),
             grade=hueco["parenthesized"] or hueco["bare"],source_text=cleaned,confidence=.76,
             source_label=hueco["label"],sit_start=True if hueco["sit"] else None)
+        if candidate is not None and hueco["descriptor"]:
+            candidate["raw_payload"]["description"]=field(job,page,hueco["descriptor"],cleaned,.76,raw=hueco["descriptor"])
+        return candidate
 
     has_leading_label = bool(re.match(r"^\s*(?:\d{1,3}|[A-Z])[\).:-]?\s+", cleaned))
     numbered = re.sub(r"^\s*(?:\d+|[A-Z])[\).:-]\s*", "", cleaned)

@@ -67,6 +67,19 @@ class CandidateExtractionTest(unittest.TestCase):
         roman=extract_candidates(self.job,self.page("Bloco\n1 Moonlit Arete V"))
         self.assertEqual(roman[0]["raw_payload"]["gradeSystem"],"font_boulder")
 
+    def test_explicit_unnamed_hueco_traverses_keep_placeholder_and_source_wording(self):
+        for text,grade,raw in (("9. ??, V0+ Trav.","V0+","??"),("9. ? (trav.) V0","V0","? (trav.)")):
+            candidates=extract_candidates(self.job,self.page(text))
+            self.assertEqual(len(candidates),1,candidates)
+            candidate=candidates[0]
+            self.assertEqual(candidate["display_name"],"Unnamed boulder 9")
+            self.assertIsNone(candidate["raw_payload"]["name"]["value"])
+            self.assertEqual(candidate["raw_payload"]["name"]["raw"],raw)
+            self.assertEqual(candidate["raw_payload"]["grade"]["value"],grade)
+            self.assertEqual(candidate["raw_payload"]["gradeSystem"],"hueco_boulder")
+            self.assertEqual(candidate["source_citations"][0]["sourceText"],text)
+        self.assertEqual(extract_candidates(self.job,self.page("1. Firmware revision V8. Release notes")),[])
+
     def test_native_table_hueco_cells_are_boulder_evidence_without_grade_conversion(self):
         row={"rowIndex":0,"cells":[{"text":"1"},{"text":"Quiet Corner"},{"text":"V4"}],"text":"1 Quiet Corner V4"}
         candidates=extract_candidates(self.job,self.page("",artifact={"tables":[{"rows":[row]}]}))

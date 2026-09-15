@@ -218,6 +218,66 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertEqual(len(result["features"]),1,result)
         self.assertEqual(result["features"][0]["displayLabel"],"")
 
+    def test_uniform_paint_separates_from_same_hue_textured_background_without_changing_stroke_gates(self):
+        import cv2
+        import numpy as np
+        from climbing_ingest_worker.topo_extraction import photographic_texture
+        rng=np.random.default_rng(982134)
+        for hue in (10,30,70,115):
+            with self.subTest(hue=hue):
+                hsv=np.zeros((480,640,3),dtype=np.uint8)
+                hsv[:,:,0]=hue
+                hsv[:,:,1]=np.clip(rng.normal(128,5,(480,640)),112,145).astype(np.uint8)
+                tonal=np.clip(rng.normal(135,55,(80,100)),55,230).astype(np.uint8)
+                hsv[:,:,2]=cv2.resize(tonal,(640,480),interpolation=cv2.INTER_CUBIC)
+                hsv[:,:170,1]=0;hsv[:,340:,1]=0
+                image=Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB))
+                self.assertTrue(photographic_texture(image))
+                self.assertEqual(detect_topo(image,asset_sha256="a"*64)["features"],[])
+                colour=tuple(map(int,cv2.cvtColor(np.array([[[hue,210,180]]],np.uint8),cv2.COLOR_HSV2RGB)[0,0]))
+                draw=ImageDraw.Draw(image)
+                draw.line([(230,40),(260,150),(210,290),(265,440)],fill=colour,width=5)
+                result=detect_topo(image,asset_sha256="b"*64)
+                self.assertEqual(len(result["features"]),1,result)
+                self.assertEqual(len(result["features"][0]["polylines"]),1,result)
+                self.assertTrue(any(issue["code"]=="separated_paint_requires_visual_review" for issue in result["issues"]))
+                self.assertEqual(result["features"][0]["disposition"],"unresolved")
+                points=result["features"][0]["polylines"][0]
+                self.assertLess(min(point[1] for point in points)*480,45)
+                self.assertGreater(max(point[1] for point in points)*480,435)
+
+    def test_uniform_photo_paint_retains_real_forks_and_excludes_source_text(self):
+        import cv2
+        import numpy as np
+        from PIL import ImageFont
+        rng=np.random.default_rng(8395)
+        hsv=np.zeros((480,640,3),dtype=np.uint8);hsv[:,:,0]=12;hsv[:,:,1]=125
+        hsv[:,:,2]=np.clip(rng.normal(120,30,(480,640)),70,210).astype(np.uint8)
+        image=Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB));draw=ImageDraw.Draw(image)
+        colour=tuple(map(int,cv2.cvtColor(np.array([[[12,210,180]]],np.uint8),cv2.COLOR_HSV2RGB)[0,0]))
+        draw.text((430,30),"P 11",fill=colour,font=ImageFont.truetype("DejaVuSans.ttf",60))
+        draw.ellipse((440,200,560,320),fill=colour)
+        exclusions=[{"x":.65,"y":.03,"width":.32,"height":.17},{"x":.68,"y":.4,"width":.21,"height":.29}]
+        self.assertEqual(detect_topo(image,asset_sha256="c"*64,excluded_boxes=exclusions)["features"],[])
+        draw.line([(150,40),(250,250),(250,440)],fill=colour,width=5)
+        draw.line([(350,40),(250,250)],fill=colour,width=5)
+        result=detect_topo(image,asset_sha256="d"*64,excluded_boxes=exclusions)
+        self.assertEqual(len(result["features"]),1,result)
+        self.assertGreaterEqual(len(result["features"][0]["polylines"]),3,result)
+        self.assertTrue(any(issue["code"]=="branched_stroke_requires_explicit_review" for issue in result["issues"]))
+
+    def test_smooth_saturation_ripples_do_not_create_threshold_contour_paths(self):
+        import cv2
+        import numpy as np
+        from climbing_ingest_worker.topo_extraction import photographic_texture
+        ys,xs=np.indices((240,420))
+        hsv=np.zeros((240,420,3),dtype=np.uint8);hsv[:,:,0]=88
+        hsv[:,:,1]=(110+(xs+ys*3)%140).astype(np.uint8)
+        hsv[:,:,2]=(150+55*np.sin(ys*.21)).astype(np.uint8)
+        image=Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB))
+        self.assertTrue(photographic_texture(image))
+        self.assertEqual(detect_topo(image,asset_sha256="f"*64)["features"],[])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v6"
+DETECTOR_VERSION = "topo-strokes-v7"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -276,6 +276,51 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]], *, strict: boo
         yield label,mask
 
 
+def uniform_paint_components(image: Any, crop: Any, *, x: int, y: int, min_length: float) -> Iterator[tuple[int,int,int,int,int,Any]]:
+    """Separate narrow saturation modes inside one rejected hue component.
+
+    Printed paint can share a hue with adjacent rock yet have a distinct,
+    consistent saturation. This only removes source pixels: it never bridges
+    gaps, changes the thickness/branch gates, or upgrades a review proposal.
+    At most three disjoint modes and 250 retained subcomponents are examined.
+    """
+    import cv2
+    import numpy as np
+
+    height,width=crop.shape
+    saturation=cv2.cvtColor(np.asarray(image.crop((x,y,x+width,y+height)).convert("RGB")),cv2.COLOR_RGB2HSV)[:,:,1]
+    histogram=np.bincount(saturation[crop>0],minlength=256).astype(float)
+    smooth=np.convolve(histogram,np.ones(9)/9,mode="same")
+    peaks=[]
+    for value in sorted(range(110,256),key=lambda value:(-smooth[value],value)):
+        if smooth[value]<max(8,min_length/24) or len(peaks)>=3:
+            break
+        # A threshold slice through a smooth saturation gradient would invent
+        # contour-like paths in water and rock. Require an actual narrow mode,
+        # stronger than both shoulders, rather than selecting a mode's tail.
+        shoulders=[smooth[other] for other in (value-20,value+20) if 0<=other<256]
+        if (smooth[value]<float(smooth[max(0,value-16):min(256,value+17)].max())
+                or any(smooth[value]<shoulder*1.5 for shoulder in shoulders)):
+            continue
+        if all(abs(value-peak)>=32 for peak in peaks):
+            peaks.append(value)
+    retained=0
+    for peak in peaks:
+        mask=((crop>0)&(np.abs(saturation.astype(np.int16)-peak)<=12)).astype(np.uint8)
+        count,labels,stats,_=cv2.connectedComponentsWithStats(mask,connectivity=8)
+        if count>100_000:
+            raise ValueError("Paint colour separation exceeds bounded components")
+        for index in range(1,count):
+            sx,sy,sw,sh,area=map(int,stats[index])
+            if max(sw,sh)<min_length or area<min_length:
+                continue
+            retained+=1
+            if retained>MAX_FEATURES:
+                raise ValueError("Paint colour separation exceeds 250 subcomponents; trace this region explicitly")
+            selected=((labels[sy:sy+sh,sx:sx+sw]==index)*255).astype(np.uint8)
+            yield x+sx,y+sy,sw,sh,area,selected
+
+
 def detect_topo(
     image: Any, *, asset_sha256: str, labels: list[dict[str, Any]] | None = None,
     excluded_boxes: list[dict[str, Any]] | None = None,
@@ -285,6 +330,7 @@ def detect_topo(
 ) -> dict[str, Any]:
     import cv2
     import numpy as np
+    from collections import deque
 
     if image.width * image.height > MAX_IMAGE_PIXELS:
         raise ValueError("Topo source exceeds bounded pixel size")
@@ -311,8 +357,14 @@ def detect_topo(
         count, component, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         if count > 100_000:
             raise ValueError("Topo connected components exceed bound")
-        for index in range(1, count):
-            x, y, width, height, area = (int(v) for v in stats[index])
+        pending=deque((index,None) for index in range(1,count))
+        refined_count=0
+        while pending:
+            index,refined=pending.popleft()
+            if refined is None:
+                x,y,width,height,area=(int(v) for v in stats[index])
+            else:
+                x,y,width,height,area,crop=refined
             if any(any(box[0]-1<=x and box[1]-1<=y and x+width<=box[2]+1 and y+height<=box[3]+1
                            for box in line["componentBoxes"]) for line in broken):
                 continue
@@ -326,14 +378,26 @@ def detect_topo(
                     issues.append({"code":"edge_parallel_photo_stroke_requires_explicit_trace","colour":colour,
                         "boundingBox":{"x":x/image.width,"y":y/image.height,"width":width/image.width,"height":height/image.height}})
                     continue
+            if refined is None:
+                crop = ((component[y:y + height, x:x + width] == index) * 255).astype(np.uint8)
+            def separate_rejected_paint():
+                nonlocal refined_count
+                if not photograph or refined is not None or colour=="monochrome":
+                    return
+                for selected in uniform_paint_components(image,crop,x=x,y=y,min_length=min_length):
+                    refined_count+=1
+                    if refined_count>MAX_FEATURES:
+                        raise ValueError("Topo paint separation exceeds its page feature budget")
+                    pending.append((index,selected))
             # Solid blocks/photos/letters do not look like thin overlaid strokes.
             if min(width, height) > 12 and max(width,height)/min(width,height)<6 and area / (width * height) > 0.65:
+                separate_rejected_paint()
                 continue
-            crop = ((component[y:y + height, x:x + width] == index) * 255).astype(np.uint8)
             # Tight horizontal/vertical component crops can be entirely ink;
             # distanceTransform needs an explicit background border then.
             thickness = float(cv2.distanceTransform(np.pad(crop, 1), cv2.DIST_L2, 3).max()) * 2
             if thickness > max(12, min(image.size) * 0.025):
+                separate_rejected_paint()
                 continue
             padded = np.pad(crop, 1)
             # Fill only enclosed pinholes of at most 4x4 source pixels: every
@@ -358,6 +422,7 @@ def detect_topo(
                 continue
             if len(raw_paths) > MAX_PATHS:
                 issues.append({"code": "complex_stroke_requires_manual_trace", "colour": colour, "boundingBox": {"x": x / image.width, "y": y / image.height, "width": width / image.width, "height": height / image.height}})
+                separate_rejected_paint()
                 continue
             if len(raw_paths)>1:
                 issues.append({"code":"branched_stroke_requires_explicit_review","colour":colour,
@@ -382,6 +447,9 @@ def detect_topo(
                 "displayLabel": "", "sourceAlternatives": [], "citationIds": citation_ids or [],
                 "componentConfidences": {}, "disposition": "unresolved",
             })
+            if refined is not None:
+                issues.append({"code":"separated_paint_requires_visual_review","featureId":features[-1]["id"],
+                    "reason":"Source saturation separated this path from a rejected connected hue component"})
             if len(features) > MAX_FEATURES:
                 raise ValueError("Topo exceeds 250 features; split into independent source panels")
     styles={}
