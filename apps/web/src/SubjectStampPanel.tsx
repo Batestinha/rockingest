@@ -25,7 +25,7 @@ export function SubjectStampPanel({ subject, onChanged }: { subject: ReviewSubje
     {subject.publicationIssues.length ? <Alert type="warning" showIcon message="Submission needs further review" description={subject.publicationIssues.join(" · ")} /> : null}
     <Descriptions size="small" column={2}>
       <Descriptions.Item label="Revision">{subject.revision}</Descriptions.Item>
-      <Descriptions.Item label="Final Stamp">{subject.stamp ? <Tag color={subject.stamp.decision === "approve" && !subject.stale ? "green" : "orange"}>{subject.stamp.decision} · revision {subject.stamp.revision}</Tag> : "Awaiting human review"}</Descriptions.Item>
+      <Descriptions.Item label="Final Stamp">{subject.stamp ? <Tag color={subject.stamp.decision === "approve" && subject.stamp.revision === subject.revision && subject.stamp.dependencySha256 === subject.dependencySha256 && !subject.stale ? "green" : "orange"}>{subject.stamp.decision} · revision {subject.stamp.revision}</Tag> : "Awaiting human review"}</Descriptions.Item>
       <Descriptions.Item label="Sources">{subject.sourceDocumentIds.length}</Descriptions.Item>
       <Descriptions.Item label="Citations">{subject.citationIds.length}</Descriptions.Item>
     </Descriptions>

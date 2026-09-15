@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { evidenceApi, evidenceLabel, type ReviewSubjectDto } from "./evidenceApi.js";
 
 export interface ReviewedTarget { clusterId: string; clusterRevision: number; clusterStampId: string }
-export function ReviewedTargetSelect({ value, onChange, routeOnly = false }: {
-  value?: ReviewedTarget | undefined; onChange: (target: ReviewedTarget | undefined) => void; routeOnly?: boolean;
+export function ReviewedTargetSelect({ value, onChange, routeOnly = false, placeOnly = false }: {
+  value?: ReviewedTarget | undefined; onChange: (target: ReviewedTarget | undefined) => void; routeOnly?: boolean; placeOnly?: boolean;
 }) {
   const [options, setOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [loading, setLoading] = useState(false);
@@ -16,13 +16,13 @@ export function ReviewedTargetSelect({ value, onChange, routeOnly = false }: {
     setLoading(true); setError(undefined);
     try {
       const result = await evidenceApi.clusters({ limit: 100, offset: nextOffset });
-      const choices = result.clusters.filter((cluster) => cluster.state === "active" && cluster.stampId && (!routeOnly || ["sport_route", "multipitch_route", "boulder_problem", "pitch"].includes(cluster.entityType)))
+      const choices = result.clusters.filter((cluster) => cluster.state === "active" && cluster.stampId && (!routeOnly || ["sport_route", "multipitch_route", "boulder_problem", "pitch"].includes(cluster.entityType)) && (!placeOnly || ["area", "crag", "sector", "wall", "boulder"].includes(cluster.entityType)))
         .map((cluster) => ({ value: cluster.subjectId, label: `${evidenceLabel(cluster)} · ${cluster.entityType} · ${cluster.subjectId.slice(0, 8)}` }));
       setOptions((current) => nextOffset ? [...current, ...choices] : choices); setOffset(nextOffset); setMore(result.clusters.length === 100);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load reviewed targets."); }
     finally { setLoading(false); }
   };
-  useEffect(() => { void load(0); }, [routeOnly]);
+  useEffect(() => { void load(0); }, [routeOnly, placeOnly]);
   const choose = async (id?: string) => {
     if (!id) { onChange(undefined); return; }
     setLoading(true); setError(undefined);

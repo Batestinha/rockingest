@@ -1,6 +1,6 @@
 import { Alert, App, Button, Collapse, Input, List, Space, Tabs, Tag, Typography } from "antd";
 import { History, Save } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { evidenceApi, type ReviewSubjectDto } from "./evidenceApi.js";
 import { evidenceDraftDependencies, validateEvidenceDraft } from "./evidenceDraft.js";
 import { GuidebookEvidenceEditor } from "./GuidebookEvidenceEditor.js";
@@ -8,8 +8,8 @@ import { TopoMapEditor } from "./TopoMapEditor.js";
 import { SubjectStampPanel } from "./SubjectStampPanel.js";
 import { SubjectPublicationPanel } from "./SubjectPublicationPanel.js";
 
-export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, canSubmit }: {
-  subject: Awaited<ReturnType<typeof evidenceApi.subject>>; onReload: () => Promise<void>; onOpenSubject: (id: string) => Promise<void>; canSubmit: boolean;
+export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, onDirtyChange, canSubmit }: {
+  subject: Awaited<ReturnType<typeof evidenceApi.subject>>; onReload: () => Promise<void>; onOpenSubject: (id: string) => Promise<void>; onDirtyChange: (dirty: boolean) => void; canSubmit: boolean;
 }) {
   const { message } = App.useApp();
   const [draft, setDraft] = useState(subject.payload);
@@ -19,6 +19,8 @@ export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, canSubmi
   const [history, setHistory] = useState<Record<string, unknown>>();
   const errors = validateEvidenceDraft(subject.subjectKind, draft);
   const dirty = JSON.stringify(draft) !== JSON.stringify(subject.payload) || JSON.stringify(dependencies) !== JSON.stringify(subject.dependencies);
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => { if (!dirty) return; const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; }; window.addEventListener("beforeunload", beforeUnload); return () => window.removeEventListener("beforeunload", beforeUnload); }, [dirty]);
   const update = (next: Record<string, unknown>, nextDependencies?: ReviewSubjectDto["dependencies"]) => { setDraft(next); if (nextDependencies) setDependencies(nextDependencies); };
   const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not update evidence."); } finally { setBusy(false); } };
   const save = () => run(async () => {

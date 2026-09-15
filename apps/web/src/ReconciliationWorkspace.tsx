@@ -92,6 +92,8 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
   const { message } = App.useApp();
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [documents, setDocuments] = useState<Array<{ id: string; originalFilename: string }>>([]);
+  const [documentOffset, setDocumentOffset] = useState(0);
+  const [moreDocuments, setMoreDocuments] = useState(false);
   const [sourceIds, setSourceIds] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selected, setSelected] = useState<ClusterDetail>();
@@ -106,6 +108,8 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
   const [matches, setMatches] = useState<Array<Record<string, unknown>>>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [candidates, setCandidates] = useState<Awaited<ReturnType<typeof evidenceApi.candidates>>["candidates"]>([]);
+  const [candidateOffset, setCandidateOffset] = useState(0);
+  const [moreCandidates, setMoreCandidates] = useState(false);
   const [candidateIds, setCandidateIds] = useState<string[]>([]);
   const [createReason, setCreateReason] = useState("");
   const [identityConfirmed, setIdentityConfirmed] = useState(false);
@@ -117,7 +121,9 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
     finally { setLoading(false); }
   }, [message, page]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void evidenceApi.documents().then((result) => setDocuments(result.documents)).catch(() => undefined); }, []);
+  const loadDocuments = async (at = 0) => { const result = await evidenceApi.documents(at); setDocuments((current) => at ? [...current, ...result.documents] : result.documents); setDocumentOffset(at); setMoreDocuments(result.documents.length === 100); };
+  const loadCandidates = async (at = 0) => { const result = await evidenceApi.candidates(at); setCandidates((current) => at ? [...current, ...result.candidates] : result.candidates); setCandidateOffset(at); setMoreCandidates(at + result.candidates.length < result.pagination.total); };
+  useEffect(() => { void loadDocuments().catch((error) => void message.error(error instanceof Error ? error.message : "Could not load source documents.")); }, []);
   const inspect = async (id: string) => {
     try { setSelected(await evidenceApi.cluster(id)); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not load cluster."); }
   };
@@ -138,6 +144,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
       <Space direction="vertical" className="full-width">
         <Select mode="multiple" aria-label="Sources to compare" className="full-width" value={sourceIds} onChange={setSourceIds} maxCount={20}
           options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} placeholder="Select at least two source documents" />
+        {moreDocuments ? <Button loading={busy} onClick={() => void run(() => loadDocuments(documentOffset + 100))}>Load more source documents</Button> : null}
         <Space wrap><Button icon={<Search size={16} />} disabled={!canOperate || sourceIds.length < 2} loading={busy} onClick={() => void match(false)}>Compare sources</Button>
           <Button disabled={!canOperate || sourceIds.length < 2} loading={busy} onClick={() => void match(true)}>Create uniquely matched clusters</Button>
           <Button disabled={!canOperate} onClick={() => void run(async () => { const result = await evidenceApi.backfill({ requestId: crypto.randomUUID(), limit: 50 }); await load(); void message.success(`${result.clusters.length} eligible historical candidates prepared for review.`); })}>Prepare historical candidates</Button></Space>
@@ -145,7 +152,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
       </Space>
     </Card>
     <ReconciliationMatchReview onChanged={refreshDetail} onCluster={inspect} />
-    <Card title="Reconciliation clusters" extra={<Space><Button icon={<Plus size={16} />} onClick={() => void run(async () => { setCandidates((await evidenceApi.candidates()).candidates); setCreateOpen(true); })}>Create cluster</Button><Button icon={<GitMerge size={16} />} disabled={selectedIds.length < 2 || selectedIds.length > 20} onClick={() => void run(async () => {
+    <Card title="Reconciliation clusters" extra={<Space><Button icon={<Plus size={16} />} onClick={() => void run(async () => { await loadCandidates(); setCreateOpen(true); })}>Create cluster</Button><Button icon={<GitMerge size={16} />} disabled={selectedIds.length < 2 || selectedIds.length > 20} onClick={() => void run(async () => {
       const details = await Promise.all(selectedIds.map((id) => evidenceApi.cluster(id)));
       setMergeDetails(details); const citations = [...new Set(details.flatMap((item) => item.citationIds))];
       setMergeCitations(citations.length <= 100 ? citations : []); setMergeConfirmed(false); setMergeOpen(true);
@@ -185,6 +192,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
     <Modal open={createOpen} title="Create a cluster from source candidates" onCancel={() => setCreateOpen(false)} confirmLoading={busy} okText="Create cluster"
       okButtonProps={{ disabled: !candidateIds.length || !createReason.trim() || !identityConfirmed }} onOk={() => void run(async () => { const result = await evidenceApi.createCluster({ requestId: crypto.randomUUID(), candidateIds, reason: createReason, confirmAmbiguousIdentity: identityConfirmed }); setCreateOpen(false); await load(); await inspect(result.subjectId); })}>
       <Space direction="vertical" className="full-width"><Select mode="multiple" className="full-width" aria-label="Source candidates" value={candidateIds} onChange={setCandidateIds} options={candidates.map((candidate) => ({ value: candidate.id, label: `${candidate.displayName ?? candidate.entityType} · ${candidate.sourceDocument.originalFilename}` }))} />
+        {moreCandidates ? <Button loading={busy} onClick={() => void run(() => loadCandidates(candidateOffset + 200))}>Load more source candidates</Button> : null}
         <Input.TextArea aria-label="Cluster identity reason" value={createReason} onChange={(event) => setCreateReason(event.target.value)} placeholder="Explain the source identity evidence" maxLength={4000} />
         <Checkbox checked={identityConfirmed} onChange={(event) => setIdentityConfirmed(event.target.checked)}>I checked that the selected candidates describe one entity in the same hierarchy.</Checkbox></Space>
     </Modal>

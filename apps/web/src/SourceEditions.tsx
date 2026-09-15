@@ -8,6 +8,12 @@ export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
   const { message } = App.useApp();
   const [documents, setDocuments] = useState<Awaited<ReturnType<typeof evidenceApi.documents>>["documents"]>([]);
   const [works, setWorks] = useState<Awaited<ReturnType<typeof evidenceApi.sourceWorks>>["sourceWorks"]>([]);
+  const [documentOffset, setDocumentOffset] = useState(0);
+  const [moreDocuments, setMoreDocuments] = useState(false);
+  const [workOffset, setWorkOffset] = useState(0);
+  const [moreWorks, setMoreWorks] = useState(false);
+  const [policyOffset, setPolicyOffset] = useState(0);
+  const [morePolicies, setMorePolicies] = useState(false);
   const [documentId, setDocumentId] = useState<string>();
   const [source, setSource] = useState<Awaited<ReturnType<typeof evidenceApi.editions>>>();
   const [workId, setWorkId] = useState<string>();
@@ -36,9 +42,11 @@ export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
   const [policyActive, setPolicyActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } catch (error) { void message.error(error instanceof Error ? error.message : "Source update failed."); } finally { setBusy(false); } };
-  const loadWorks = async () => setWorks((await evidenceApi.sourceWorks()).sourceWorks);
+  const loadDocuments = async (at = 0) => { const result = await evidenceApi.documents(at); setDocuments((current) => at ? [...current, ...result.documents] : result.documents); setDocumentOffset(at); setMoreDocuments(result.documents.length === 100); };
+  const loadWorks = async (at = 0) => { const result = await evidenceApi.sourceWorks(at); setWorks((current) => at ? [...current, ...result.sourceWorks] : result.sourceWorks); setWorkOffset(at); setMoreWorks(result.sourceWorks.length === 100); };
+  const loadPolicies = async (at = 0) => { const result = await evidenceApi.policies(at); setPolicies((current) => at ? [...current, ...result.policies] : result.policies); setPolicyOffset(at); setMorePolicies(result.policies.length === 100); };
   const loadSource = async () => { if (documentId) setSource(await evidenceApi.editions(documentId)); };
-  useEffect(() => { void run(async () => { setDocuments((await evidenceApi.documents()).documents); await loadWorks(); if (canConfigure) setPolicies((await evidenceApi.policies()).policies); }); }, []);
+  useEffect(() => { void run(async () => { await Promise.all([loadDocuments(), loadWorks()]); if (canConfigure) await loadPolicies(); }); }, []);
   useEffect(() => { setSource(undefined); setConfirmed(false); setCitations([]); if (documentId) void run(loadSource); }, [documentId]);
   const latest = source?.assertions[0];
   const currentPolicy = policies.filter((item) => item.policyId === policyId).sort((a, b) => Number(b.version) - Number(a.version))[0];
@@ -59,8 +67,10 @@ export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
     { key: "editions", label: "Works and editions", children: <Space direction="vertical" className="full-width" size="large">
       <Alert type="info" showIcon message="Confirm editions from the guidebook" description="File timestamps and repeated parser runs do not establish a newer edition or an independent source. Keep the date unknown when the source does not support it." />
       <Select className="full-width" showSearch optionFilterProp="label" aria-label="Source document" value={documentId} onChange={setDocumentId} placeholder="Select a source document" options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} />
+      {moreDocuments ? <Button loading={busy} onClick={() => void run(() => loadDocuments(documentOffset + 100))}>Load more source documents</Button> : null}
       {source ? <Card title="Human edition assertion" extra={<Tag>Current revision {String(latest?.revision ?? 0)}</Tag>}><Space direction="vertical" className="full-width" size="middle">
         <Space.Compact className="full-width"><Select className="full-width" showSearch optionFilterProp="label" aria-label="Source work" value={workId} onChange={setWorkId} placeholder="The publication this file belongs to" options={works.map((work) => ({ value: work.id, label: `${work.title}${work.publisher ? ` · ${work.publisher}` : ""}` }))} /><Button icon={<Plus size={16} />} onClick={() => setWorkOpen(true)}>New work</Button></Space.Compact>
+        {moreWorks ? <Button loading={busy} onClick={() => void run(() => loadWorks(workOffset + 100))}>Load more source works</Button> : null}
         <Input aria-label="Edition label" value={editionLabel} onChange={(event) => setEditionLabel(event.target.value)} placeholder="Edition label printed in the guidebook" maxLength={4000} />
         <Space wrap><Select aria-label="Edition date precision" value={precision} onChange={setPrecision} options={[{ value: "unknown", label: "Date unknown" }, { value: "year", label: "Year" }, { value: "month", label: "Month" }, { value: "day", label: "Day" }]} />
           {precision !== "unknown" ? <Input aria-label="Confirmed edition date" value={date} onChange={(event) => setDate(event.target.value)} placeholder={precision === "year" ? "YYYY" : precision === "month" ? "YYYY-MM" : "YYYY-MM-DD"} /> : null}</Space>
@@ -85,9 +95,11 @@ export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
     ...(canConfigure ? [{ key: "policies", label: "Source priorities", children: <Space direction="vertical" className="full-width" size="middle">
       <Alert type="info" showIcon message="Priorities resolve eligible field conflicts" description="Comparable confirmed edition dates take precedence. The uniquely most specific matching policy applies when dates cannot resolve a conflict. Every policy change is retained." />
       <Select className="full-width" allowClear aria-label="Priority policy" value={policyId} onChange={choosePolicy} placeholder="Create a new policy" options={[...new Set(policies.map((item) => String(item.policyId)))].map((id) => ({ value: id, label: id }))} />
+      {morePolicies ? <Button loading={busy} onClick={() => void run(() => loadPolicies(policyOffset + 100))}>Load more source policies</Button> : null}
       <Input aria-label="Priority location scope" value={locationPath} onChange={(event) => setLocationPath(event.target.value)} placeholder="Location path separated by /; blank applies across locations" />
       <Space><Input aria-label="Priority entity type" value={entityType} onChange={(event) => setEntityType(event.target.value)} placeholder="Entity type, or blank for all" /><Input aria-label="Priority field" value={field} onChange={(event) => setField(event.target.value)} placeholder="Field, or blank for all" /></Space>
       <Select mode="multiple" className="full-width" aria-label="Prioritized source works" value={priorityWorks} onChange={setPriorityWorks} options={works.map((work) => ({ value: work.id, label: work.title }))} placeholder="Choose source works in preference order" />
+      {moreWorks ? <Button loading={busy} onClick={() => void run(() => loadWorks(workOffset + 100))}>Load more source works</Button> : null}
       <List dataSource={priorityWorks} renderItem={(id, index) => <List.Item actions={[<Button key="up" aria-label="Raise priority" disabled={!index} icon={<ArrowUp size={14} />} onClick={() => reorder(index, -1)} />, <Button key="down" aria-label="Lower priority" disabled={index === priorityWorks.length - 1} icon={<ArrowDown size={14} />} onClick={() => reorder(index, 1)} />]}>{index + 1}. {works.find((work) => work.id === id)?.title ?? id}</List.Item>} />
       <Checkbox checked={policyActive} onChange={(event) => setPolicyActive(event.target.checked)}>Policy active</Checkbox><Input.TextArea aria-label="Priority policy reason" value={policyReason} onChange={(event) => setPolicyReason(event.target.value)} placeholder="Reason for this priority order and scope" />
       <Button type="primary" loading={busy} disabled={!priorityWorks.length || !policyReason.trim()} onClick={() => void run(async () => { const id = policyId ?? crypto.randomUUID(); await evidenceApi.policy({ requestId: crypto.randomUUID(), policyId: id, expectedVersion: Number(currentPolicy?.version ?? 0), active: policyActive, locationPath: locationPath.split("/").map((value) => value.trim()).filter(Boolean), entityType: entityType || null, field: field || null, sourceWorkIds: priorityWorks, reason: policyReason }); setPolicies((await evidenceApi.policies()).policies); setPolicyId(id); void message.success("Priority policy version recorded."); })}>Record policy version</Button>

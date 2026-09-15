@@ -45,15 +45,17 @@ const MatchDetailSchema = z.object({ matchId: Id, status: z.string(), basis: z.s
   candidates: z.array(ClusterMemberSchema), citations: z.array(z.object({ id: z.string(), citation: RecordValue }).strict()),
   clusters: z.array(z.object({ clusterId: Id, revision: z.number().int().positive(), protectedHistory: z.boolean(), candidateIds: z.array(Id) }).strict()),
   recordedIdentitySha256: z.string().optional(), currentIdentitySha256: z.string(), stale: z.boolean() }).strict();
-const EvidenceItemSchema = z.object({ id: Id, kind: z.string(), payload: RecordValue, sourcePageId: Id.nullable(), extractionArtifactId: Id.nullable(), citationIds: z.array(z.string()) }).passthrough();
+const EvidenceItemSchema = z.object({ id: Id, kind: z.string(), payload: RecordValue, sourcePageId: Id.nullable(), extractionArtifactId: Id.nullable(), citationIds: z.array(z.string()),
+  interpretations: z.array(z.object({ subjectId: Id, subjectKind: ReviewSubjectKindSchema, revision: z.number().int().positive(), disposition: z.enum(["accepted", "rejected", "unresolved"]) }).strict()),
+  interpretationsTruncated: z.boolean(), coordinateInterpretation: z.object({ eligible: z.boolean(), issueCode: z.string().nullable() }).strict() }).strict();
 const query = (input: Record<string, string | number | undefined>) => {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(input)) if (value !== undefined && value !== "") params.set(key, String(value));
   return params.toString();
 };
 export const evidenceApi = {
-  documents: () => requestJson(`${EVIDENCE_API}/source-works/documents?limit=100`, z.object({ documents: z.array(z.object({ id: Id, originalFilename: z.string(), sha256: z.string(), sourceKind: z.string() }).passthrough()), ...Page }).passthrough()),
-  candidates: () => requestJson(`${EVIDENCE_API}/candidates?limit=200&state=pending`, z.object({ candidates: z.array(z.object({ id: Id, entityType: z.string(), displayName: z.string().nullable(), sourceDocument: z.object({ id: Id, originalFilename: z.string() }).passthrough(), sourceCitations: z.array(z.unknown()) }).passthrough()), pagination: z.object({ limit: z.number(), offset: z.number(), total: z.number() }) }).passthrough()),
+  documents: (offset = 0) => requestJson(`${EVIDENCE_API}/source-works/documents?${query({ limit: 100, offset })}`, z.object({ documents: z.array(z.object({ id: Id, originalFilename: z.string(), sha256: z.string(), sourceKind: z.string() }).passthrough()), ...Page }).passthrough()),
+  candidates: (offset = 0) => requestJson(`${EVIDENCE_API}/candidates?${query({ limit: 200, offset, state: "pending" })}`, z.object({ candidates: z.array(z.object({ id: Id, entityType: z.string(), displayName: z.string().nullable(), sourceDocument: z.object({ id: Id, originalFilename: z.string() }).passthrough(), sourceCitations: z.array(z.unknown()) }).passthrough()), pagination: z.object({ limit: z.number(), offset: z.number(), total: z.number() }) }).passthrough()),
   createCluster: (body: unknown) => mutationJson("POST", `${EVIDENCE_API}/reconciliation/clusters`, ReviewSubjectDtoSchema, body),
   clusters: (input: { sourceDocumentId?: string; limit?: number; offset?: number } = {}) => requestJson(`${EVIDENCE_API}/reconciliation/clusters?${query({ limit: 50, offset: 0, ...input })}`, z.object({ clusters: z.array(ClusterSummarySchema), ...Page }).strict()),
   cluster: (id: string) => requestJson(`${EVIDENCE_API}/reconciliation/clusters/${id}`, ClusterDetailSchema),
@@ -88,12 +90,12 @@ export const evidenceApi = {
   georeference: (id: string, body: unknown) => mutationJson("POST", `${EVIDENCE_API}/evidence/subjects/${id}/georeference-jobs`, RecordValue, body),
   georeferenceJobs: (id: string) => requestJson(`${EVIDENCE_API}/evidence/subjects/${id}/georeference-jobs`, z.object({ jobs: z.array(z.object({ id: Id, expectedRevision: z.number(), request: RecordValue, state: z.string(), errorCode: z.string().nullable(), artifactId: Id.nullable(), attemptCount: z.number(), createdAt: DateValue, completedAt: DateValue.nullable() }).strict()), ...Page }).strict()),
   importGeoreference: (id: string, jobId: string, expectedRevision: number) => mutationJson("POST", `${EVIDENCE_API}/evidence/subjects/${id}/georeference-jobs/${jobId}/import`, ReviewSubjectDtoSchema, { requestId: crypto.randomUUID(), expectedRevision }),
-  sourceWorks: () => requestJson(`${EVIDENCE_API}/source-works?limit=100`, z.object({ sourceWorks: z.array(z.object({ id: Id, title: z.string(), publisher: z.string().nullable(), authors: z.array(z.string()), createdAt: DateValue }).strict()), ...Page }).strict()),
+  sourceWorks: (offset = 0) => requestJson(`${EVIDENCE_API}/source-works?${query({ limit: 100, offset })}`, z.object({ sourceWorks: z.array(z.object({ id: Id, title: z.string(), publisher: z.string().nullable(), authors: z.array(z.string()), createdAt: DateValue }).strict()), ...Page }).strict()),
   createWork: (body: unknown) => mutationJson("POST", `${EVIDENCE_API}/source-works`, RecordValue, body),
   editions: (id: string) => requestJson(`${EVIDENCE_API}/source-works/documents/${id}`, z.object({ document: RecordValue, assertions: z.array(RecordValue), observations: z.array(RecordValue), citations: z.array(z.object({ id: z.string(), citation: RecordValue })) }).strict()),
   confirmEdition: (id: string, body: unknown) => mutationJson("POST", `${EVIDENCE_API}/source-works/documents/${id}/editions`, RecordValue, body),
   citation: (id: string, body: unknown) => mutationJson("POST", `${EVIDENCE_API}/source-works/documents/${id}/citations`, z.object({ citationId: z.string() }).strict(), body),
-  policies: () => requestJson(`${EVIDENCE_API}/priority-policies?limit=100`, z.object({ policies: z.array(RecordValue), ...Page }).strict()),
+  policies: (offset = 0) => requestJson(`${EVIDENCE_API}/priority-policies?${query({ limit: 100, offset })}`, z.object({ policies: z.array(RecordValue), ...Page }).strict()),
   policy: (body: unknown) => mutationJson("POST", `${EVIDENCE_API}/priority-policies`, RecordValue, body)
 };
 

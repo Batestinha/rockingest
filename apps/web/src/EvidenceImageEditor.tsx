@@ -12,8 +12,10 @@ export interface ImageOverlay {
   closed?: boolean | undefined;
   rejected?: boolean | undefined;
   dashed?: boolean | undefined;
+  observedLabelBox?: { x: number; y: number; width: number; height: number } | undefined;
+  arrows?: ImagePoint[] | undefined;
 }
-type Tool = "inspect" | "line" | "polygon" | "point" | "label" | "pick";
+type Tool = "inspect" | "line" | "polygon" | "point" | "label" | "pick" | "box" | "arrow";
 interface Props {
   imageUrl: string;
   width: number;
@@ -23,6 +25,8 @@ interface Props {
   onSelect?: ((id: string) => void) | undefined;
   onGeometry?: ((id: string, paths: ImagePoint[][], point?: ImagePoint) => void) | undefined;
   onAnchor?: ((id: string, point: ImagePoint) => void) | undefined;
+  onLabelBox?: ((id: string, box: NonNullable<ImageOverlay["observedLabelBox"]>) => void) | undefined;
+  onArrow?: ((id: string, point: ImagePoint) => void) | undefined;
   onDraw?: ((kind: "line" | "polygon" | "point", points: ImagePoint[]) => void) | undefined;
   onPick?: ((point: ImagePoint) => void) | undefined;
   allowPolygon?: boolean | undefined;
@@ -80,6 +84,11 @@ export function EvidenceImageEditor(props: Props) {
     const point = toPoint(event);
     if (tool === "pick") props.onPick?.(point);
     else if (tool === "label" && selectedId) { props.onAnchor?.(selectedId, point); setTool("inspect"); }
+    else if (tool === "arrow" && selectedId) { props.onArrow?.(selectedId, point); setTool("inspect"); }
+    else if (tool === "box" && selectedId) {
+      if (!draft[0]) setDraft([point]);
+      else { const first = draft[0]; props.onLabelBox?.(selectedId, { x: Math.min(first[0], point[0]), y: Math.min(first[1], point[1]), width: Math.abs(first[0] - point[0]), height: Math.abs(first[1] - point[1]) }); setDraft([]); setTool("inspect"); }
+    }
     else if (tool === "point") { props.onDraw?.("point", [point]); setTool("inspect"); }
     else if ((tool === "line" || tool === "polygon") && draft.length < (tool === "polygon" ? 511 : 512)) setDraft((current) => [...current, point]);
   };
@@ -106,6 +115,8 @@ export function EvidenceImageEditor(props: Props) {
         { value: "inspect", label: "Inspect / move points" },
         ...(props.onDraw ? [{ value: "line" as const, label: "Draw line" }, ...(props.allowPolygon ? [{ value: "polygon" as const, label: "Draw boundary" }] : []), ...(props.allowPoint ? [{ value: "point" as const, label: "Add point" }] : [])] : []),
         ...(props.onAnchor ? [{ value: "label" as const, label: "Place label", disabled: !selected }] : []),
+        ...(props.onLabelBox ? [{ value: "box" as const, label: "Label box", disabled: !selected }] : []),
+        ...(props.onArrow ? [{ value: "arrow" as const, label: "Mark source arrow", disabled: !selected }] : []),
         ...(props.onPick ? [{ value: "pick" as const, label: "Pick image anchor" }] : [])
       ]} />
       <Button aria-label="Zoom in" icon={<Plus size={16} />} disabled={zoom >= 12} onClick={() => changeZoom(zoom * 1.5)} />
@@ -121,6 +132,8 @@ export function EvidenceImageEditor(props: Props) {
       {overlays.map((overlay) => <g key={overlay.id} opacity={overlay.rejected ? 0.35 : 1} onPointerDown={(event) => {
         if (tool === "inspect" && !event.shiftKey) { event.stopPropagation(); props.onSelect?.(overlay.id); }
       }}>
+        {overlay.observedLabelBox ? <rect x={overlay.observedLabelBox.x * width} y={overlay.observedLabelBox.y * height} width={overlay.observedLabelBox.width * width} height={overlay.observedLabelBox.height * height} fill="none" stroke="#21e2ff" strokeWidth={2} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" /> : null}
+        {overlay.arrows?.map((point, index) => <g key={`arrow:${index}`}><circle cx={point[0] * width} cy={point[1] * height} r={radius * 1.1} fill="none" stroke="#9c55e5" strokeWidth={2} vectorEffect="non-scaling-stroke" /><text x={point[0] * width + radius * 1.5} y={point[1] * height} fontSize={radius * 1.6} fill="#fff" stroke="#111" strokeWidth={radius * 0.25} paintOrder="stroke">Arrow {index + 1}</text></g>)}
         {overlay.paths.map((path, index) => <polyline key={index} points={points(path)} fill={overlay.closed ? "#008b7d22" : "none"} stroke={overlay.id === selectedId ? "#ffcc00" : "#e54b35"} strokeWidth={overlay.id === selectedId ? 4 : 2.5} strokeDasharray={overlay.dashed ? "8 6" : undefined} vectorEffect="non-scaling-stroke" />)}
         {overlay.point ? <circle cx={overlay.point[0] * width} cy={overlay.point[1] * height} r={radius} fill={overlay.id === selectedId ? "#ffcc00" : "#e54b35"} stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" onPointerDown={(event) => startVertex(event, overlay, 0, 0, true)} /> : null}
         {overlay.anchor ? <text x={overlay.anchor[0] * width} y={overlay.anchor[1] * height} fontSize={radius * 2.3} fill="#fff" stroke="#111" strokeWidth={radius * 0.35} paintOrder="stroke">{overlay.label}</text> : null}
@@ -129,6 +142,6 @@ export function EvidenceImageEditor(props: Props) {
       {draft.length ? <><polyline points={points(draft)} fill="none" stroke="#21e2ff" strokeWidth={3} vectorEffect="non-scaling-stroke" />{draft.map(([x, y], index) => <circle key={index} cx={x * width} cy={y * height} r={radius * 0.65} fill="#21e2ff" />)}</> : null}
       {props.markers?.map((marker) => <g key={marker.id}><circle cx={marker.point[0] * width} cy={marker.point[1] * height} r={radius} fill="#2049df" stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" /><text x={marker.point[0] * width + radius * 1.3} y={marker.point[1] * height} fontSize={radius * 2} fill="#fff" stroke="#111" strokeWidth={radius * 0.3} paintOrder="stroke">{marker.label}</text></g>)}
     </svg>
-    <Typography.Text type="secondary">{tool === "line" || tool === "polygon" ? "Click each vertex, then finish the drawing. " : "Select a feature to inspect it; drag its visible points to correct the trace. "}Hold Shift and drag to pan. Zoom preserves the source coordinates.</Typography.Text>
+    <Typography.Text type="secondary">{tool === "box" ? "Click opposite corners around the printed label. " : tool === "arrow" ? "Click the arrow shown in the original source. The annotation marks its location; the original image retains its direction. " : tool === "line" || tool === "polygon" ? "Click each vertex, then finish the drawing. " : "Select a feature to inspect it; drag its visible points to correct the trace. "}Hold Shift and drag to pan. Zoom preserves the source coordinates.</Typography.Text>
   </Space>;
 }

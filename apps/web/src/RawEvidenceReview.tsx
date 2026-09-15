@@ -21,8 +21,11 @@ export function RawEvidenceReview({ sourceDocumentId, onCreated }: { sourceDocum
     <List dataSource={items} renderItem={(item) => <List.Item><Space direction="vertical" className="full-width"><Tag>{item.kind}</Tag>
       <details><summary>Inspect raw source observation</summary><pre className="json-evidence">{JSON.stringify(item.payload, null, 2)}</pre></details>
       {item.sourcePageId ? <a href={`${EVIDENCE_API}/source-pages/${item.sourcePageId}/image`} target="_blank" rel="noreferrer">View source page</a> : null}
-      <Space wrap>{item.kind === "coordinate" ? <Button onClick={() => { setSelected(item); setMode("coordinate"); setKind(undefined); setLabel(""); setReason(""); }}>Interpret coordinates</Button> : null}
-        <Button onClick={() => { setSelected(item); setMode("dismiss"); setReason(""); }}>Record rejection for review</Button></Space>
+      <Space wrap>{item.interpretations.map((interpretation) => <Button key={interpretation.subjectId} onClick={() => void run(() => onCreated(interpretation.subjectId))}>Open {interpretation.disposition} interpretation · revision {interpretation.revision}</Button>)}
+        {item.coordinateInterpretation.eligible && !item.interpretations.length ? <Button onClick={() => { setSelected(item); setMode("coordinate"); setKind(undefined); setLabel(""); setReason(""); }}>Interpret coordinates</Button> : null}
+        {!item.interpretations.length ? <Button onClick={() => { setSelected(item); setMode("dismiss"); setReason(""); }}>Record rejection for review</Button> : null}</Space>
+      {item.interpretationsTruncated ? <Typography.Text type="warning">More linked interpretations exist; inspect this source's evidence review queue.</Typography.Text> : null}
+      {item.coordinateInterpretation.issueCode ? <Typography.Text type="secondary">Coordinate interpretation: {item.coordinateInterpretation.issueCode.replaceAll("_", " ")}</Typography.Text> : null}
     </Space></List.Item>} />
     <Space><Button disabled={!offset} onClick={() => setOffset((value) => value - 50)}>Previous</Button><Typography.Text>Page {offset / 50 + 1}</Typography.Text><Button disabled={items.length < 50} onClick={() => setOffset((value) => value + 50)}>Next</Button></Space>
     <Modal open={Boolean(selected)} title={mode === "coordinate" ? "Interpret source coordinates" : "Record source evidence rejection"} onCancel={() => setSelected(undefined)} okText="Create review draft" confirmLoading={busy} okButtonProps={{ disabled: !reason.trim() || (mode === "coordinate" && (!kind || !label.trim())) }} onOk={() => void run(async () => {

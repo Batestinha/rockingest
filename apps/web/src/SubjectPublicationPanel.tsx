@@ -28,12 +28,14 @@ export function SubjectPublicationPanel({ subject }: { subject: ReviewSubjectDto
   const [dependencies, setDependencies] = useState<ReviewSubjectDto[]>([]);
   const [preview, setPreview] = useState<{ request: Request; result: z.infer<typeof PreviewSchema> }>();
   const [publications, setPublications] = useState<Array<Record<string, unknown>>>([]);
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [moreHistory, setMoreHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const generation = useRef(0);
   const family = familyFor(subject);
   const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } catch (error) { void message.error(error instanceof Error ? error.message : "Catalog action failed."); } finally { setBusy(false); } };
-  const loadHistory = async () => setPublications((await requestJson(`${EVIDENCE_API}/evidence/subjects/${subject.subjectId}/publications`, z.object({ publications: z.array(RecordValue), limit: z.number(), offset: z.number() }).strict())).publications);
+  const loadHistory = async (at = 0) => { const result = await requestJson(`${EVIDENCE_API}/evidence/subjects/${subject.subjectId}/publications?limit=25&offset=${at}`, z.object({ publications: z.array(RecordValue), limit: z.number(), offset: z.number() }).strict()); setPublications((current) => at ? [...current, ...result.publications] : result.publications); setHistoryOffset(at); setMoreHistory(result.publications.length === 25); };
   const loadCapabilities = async () => {
     try { const result = await requestJson(`${EVIDENCE_API}/evidence/catalog-capabilities`, z.object({ schemaVersion: z.literal(2), contract: z.literal("topomare.rockdb.catalog-capabilities.v2"), proposalContract: z.string(), families: z.array(z.object({ family: z.string(), contract: z.string() }).strict()) }).strict()); setFamilies(result.families.map((item) => item.family)); setCapabilityError(undefined); }
     catch (error) { setCapabilityError(error instanceof Error ? error.message : "Catalog capabilities are unavailable."); }
@@ -94,5 +96,6 @@ export function SubjectPublicationPanel({ subject }: { subject: ReviewSubjectDto
       <Button onClick={() => void run(async () => { const result = await requestJson(`${EVIDENCE_API}/evidence/subjects/${subject.subjectId}/publications/${String(item.id)}`, RecordValue); modal.info({ title: "Exact sealed proposal", width: 1000, content: <pre className="json-evidence">{JSON.stringify(result, null, 2)}</pre> }); })}>Inspect sealed evidence</Button>
       {Array.isArray(item.receipts) && !item.receipts.length ? <Button loading={busy} onClick={() => modal.confirm({ title: "Retry this exact sealed proposal?", content: "The original sealed envelope and source evidence will be used. No new revision will replace them.", okText: "Retry sealed submission", onOk: () => run(() => submit({ requestId: String(item.requestId), expectedRevision: Number(item.subjectRevision), finalStampId: String(item.finalStampId), schemaVersion: Number(item.schemaVersion) as 1 | 2, selection: item.selection as Selection })) })}>Retry sealed submission</Button> : null}
     </Space></List.Item>} />
+    {moreHistory ? <Button loading={busy} onClick={() => void run(() => loadHistory(historyOffset + 25))}>Load older sealed proposals</Button> : null}
   </Space>;
 }
