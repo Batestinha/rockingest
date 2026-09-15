@@ -44,7 +44,7 @@ class TopoExtractionTest(unittest.TestCase):
 
     def test_label_match_ignores_grade_and_rejects_competitors(self):
         features = [{"id": "f1", "displayLabel": "10"}]
-        candidate = {"id": "c1", "sourceDocumentId": "doc", "entityType": "boulder_problem", "name": "New route", "grade": "V7", "sourceLocalIdentity": {"sourceLabel": "10", "hierarchy": ["Urso"]}}
+        candidate = {"id": "c1", "sourceDocumentId": "doc", "entityType": "boulder_problem", "name": "New route", "grade": "V7", "sourceLocalIdentity": {"sourceLabel": "10", "hierarchy": ["Urso"], "hierarchyCertain": True}}
         result = match_topo_labels(features, [candidate], source_document_id="doc", hierarchy=["Urso"])
         self.assertEqual(result[0]["sourceCandidateId"], "c1")
         other = {**candidate, "id": "c2", "grade": "V8"}

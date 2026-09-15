@@ -7,7 +7,7 @@ from typing import Any, Mapping
 
 from .candidates import extract_candidates
 from .evidence import validate_artifact_size
-from .ocr_regions import apply_action, parser_gap_for_action, validate_action
+from .ocr_regions import apply_action, parser_gap_for_action, validate_action, admitted_region_tables
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import PageArtifact
 
@@ -45,21 +45,24 @@ def page_after_adjudication(page: PageArtifact, regions: list[dict[str, Any]]) -
                "boundingBox": r.get("textProvenance", {}).get("boundingBox", r["boundingBox"]),
                "admissionBasis": r["admissionBasis"], "textProvenance": r.get("textProvenance")}
               for r in text_regions if r["role"] == "text"]
-    accepted_table_boxes = [r["boundingBox"] for r in text_regions if r["role"] == "table"]
-    tables = [t for t in page.artifact.get("tables", []) if t.get("boundingBox") in accepted_table_boxes]
+    tables = admitted_region_tables(regions)
     return replace(page, text_content="\n".join(r["admittedText"] for r in text_regions),
                    artifact={**page.artifact, "textBlocks": blocks, "tables": tables, "ocrAdjudicationsComplete": True,
                              "ocrRegionSet": {**page.artifact["ocrRegionSet"], "regions": regions}})
 
 
-def _mark_visual_fields(value: Any, provenance: Mapping[str, Any]) -> Any:
+def _mark_visual_fields(value: Any, provenance: Mapping[str, Any], transcript: str) -> Any:
     if isinstance(value, dict):
-        result = {k: _mark_visual_fields(v, provenance) for k, v in value.items()}
+        result = {k: _mark_visual_fields(v, provenance, transcript) for k, v in value.items()}
         if "value" in result and "citation" in result:
-            result["evidenceOrigin"] = dict(provenance)
+            citation = result["citation"]
+            source_text = citation.get("sourceText", "").strip() if isinstance(citation, dict) else ""
+            lines = [line.strip() for line in transcript.splitlines() if line.strip()]
+            if source_text and any(line in source_text or (len(source_text) >= 3 and source_text in line) for line in lines):
+                result["evidenceOrigin"] = dict(provenance)
         return result
     if isinstance(value, list):
-        return [_mark_visual_fields(v, provenance) for v in value]
+        return [_mark_visual_fields(v, provenance, transcript) for v in value]
     return value
 
 
@@ -193,7 +196,7 @@ def persist_page_adjudication(db: Any, *, job: Any, source_page_id: str, runtime
                 for region in visual:
                     evidence_text = " ".join(str(c.get("sourceText", "")) for c in candidate.get("source_citations", []))
                     if any(line.strip() and line.strip() in evidence_text for line in region["admittedText"].splitlines()):
-                        candidate["raw_payload"] = _mark_visual_fields(candidate["raw_payload"], region["textProvenance"])
+                        candidate["raw_payload"] = _mark_visual_fields(candidate["raw_payload"], region["textProvenance"], region["admittedText"])
                         candidate["normalized_payload"]["textProvenance"] = region["textProvenance"]
                 conn.execute(
                     """INSERT INTO candidate_entities (ingestion_run_id,source_document_id,source_page_id,entity_type,

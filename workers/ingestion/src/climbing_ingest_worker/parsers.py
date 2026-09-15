@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -44,14 +45,12 @@ class DocumentParser(Protocol):
 
 
 def normalize_bbox(left: float, top: float, width: float, height: float, page_width: float, page_height: float) -> dict[str, float]:
-    if page_width <= 0 or page_height <= 0:
+    if not all(math.isfinite(value) for value in (left, top, width, height, page_width, page_height)) or page_width <= 0 or page_height <= 0:
         return {"x": 0, "y": 0, "width": 0, "height": 0}
-
+    x, y = max(0.0, min(1.0, left / page_width)), max(0.0, min(1.0, top / page_height))
+    right, bottom = max(x, min(1.0, (left + width) / page_width)), max(y, min(1.0, (top + height) / page_height))
     return {
-        "x": max(0, min(1, left / page_width)),
-        "y": max(0, min(1, top / page_height)),
-        "width": max(0, min(1, width / page_width)),
-        "height": max(0, min(1, height / page_height)),
+        "x": x, "y": y, "width": right - x, "height": bottom - y,
     }
 
 
@@ -123,7 +122,8 @@ def _bbox_from_docling(value: Any, *, page_width: int | None, page_height: int |
     if "BOTTOMLEFT" in origin:
         top, bottom = page_height - bottom, page_height - top
 
-    return normalize_bbox(left, top, right - left, bottom - top, page_width, page_height)
+    box = normalize_bbox(left, top, right - left, bottom - top, page_width, page_height)
+    return box if box["width"] > 0 and box["height"] > 0 else None
 
 
 def _item_bbox(item: Any, *, page_width: int | None, page_height: int | None) -> dict[str, float] | None:
@@ -1284,9 +1284,17 @@ class DoclingParser:
         try:
             from docling.datamodel.base_models import InputFormat
             from docling.datamodel.pipeline_options import PdfPipelineOptions, TableFormerMode
+            from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
             from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
+            from .model_provenance import model_directory
 
             pipeline_options = PdfPipelineOptions()
+            pipeline_options.artifacts_path = model_directory()
+            pipeline_options.accelerator_options = AcceleratorOptions(num_threads=1, device=AcceleratorDevice.CPU)
+            pipeline_options.enable_remote_services = False
+            # With Docling OCR disabled, scan text clusters have no native PDF
+            # cells. Keep their observed layout boxes for our recorded OCR.
+            pipeline_options.layout_options.keep_empty_clusters = True
             # OCR belongs to the recorded, region-specific pipeline. Docling
             # provides layout/native text only; no hidden engine fallback.
             pipeline_options.do_ocr = False
@@ -1462,7 +1470,6 @@ class DoclingParser:
             raise RuntimeError("Docling conversion did not return a document.")
 
         exported = _exported_document(document)
-        markdown = _exported_markdown(document)
         warnings = _docling_error_summary(getattr(result, "errors", []))
         status = getattr(result, "status", None)
         page_items = self._page_items(document)
@@ -1504,6 +1511,37 @@ class DoclingParser:
                     "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1},
                 }
                 ]
+            layout_regions = []
+            for result_page in getattr(result, "pages", []) or []:
+                if _obj_value(result_page, "page_no") != page_number:
+                    continue
+                layout = _obj_value(_obj_value(result_page, "predictions"), "layout")
+                page_width, page_height = _page_size(result_page)
+                for cluster in _obj_value(layout, "clusters", []) or []:
+                    box = _bbox_from_docling(_obj_value(cluster, "bbox"), page_width=page_width, page_height=page_height)
+                    if not box:
+                        continue
+                    label = str(_obj_value(cluster, "label", "unknown")).lower()
+                    role = "table" if label == "table" else "picture" if label == "picture" else "text" if label in {
+                        "text", "title", "section_header", "caption", "list_item", "paragraph", "code"} else "unknown"
+                    region = {"role": role, "boundingBox": box, "layoutLabel": label,
+                              "layoutConfidence": _number(_obj_value(cluster, "confidence")), "layoutText": ""}
+                    if role == "table":
+                        matching = next((table for table in tables if table.get("boundingBox") == box), None)
+                        if matching:
+                            region.update({"layoutText": matching["text"], "rows": matching["rows"]})
+                    layout_regions.append(region)
+            if layout_regions:
+                # Preserve source-native orphan text objects, without turning
+                # any unclassified picture into an ordinary text region.
+                for block in text_blocks:
+                    if block.get("boundingBox") and not any(region["boundingBox"] == block["boundingBox"] for region in layout_regions):
+                        layout_regions.append({"role": "text", "boundingBox": block["boundingBox"], "layoutText": block["text"]})
+                unique_regions = {}
+                for region in layout_regions:
+                    key = json.dumps([region["role"], region["boundingBox"]], sort_keys=True)
+                    unique_regions.setdefault(key, region)
+                layout_regions = list(unique_regions.values())
 
             artifacts.append(
                 PageArtifact(
@@ -1516,7 +1554,7 @@ class DoclingParser:
                         "parser": self.name,
                         "mode": "docling_document",
                         "mediaType": media_type,
-                        "regions": [],
+                        "regions": layout_regions,
                         "textBlocks": text_blocks,
                         "tables": tables,
                         "imageRegions": image_regions,
@@ -1539,7 +1577,7 @@ class DoclingParser:
         source_document_id: str, ingestion_run_id: str | None = None,
     ) -> Iterator[PageArtifact]:
         from PIL import Image
-        from .ocr_regions import engine_manifest, extract_region_set
+        from .ocr_regions import engine_manifest, extract_region_set, admitted_region_tables, classify_regions, uncovered_text_regions
 
         manifest = engine_manifest()
         converter = self._converter()
@@ -1561,7 +1599,11 @@ class DoclingParser:
                 if image.width * image.height > MAX_IMAGE_PIXELS:
                     raise ValueError("Rendered page exceeds bounded pixel count")
                 image.load()
-                regions = extract_region_set(image, page.artifact, manifest=manifest, native_blocks=native)
+                layout_regions = classify_regions(page.artifact)
+                added_regions = uncovered_text_regions(image, layout_regions,
+                    [picture["boundingBox"] for picture in page.artifact.get("imageRegions",[]) if picture.get("kind")=="docling_picture"])
+                layout_artifact = {**page.artifact,"regions":[*layout_regions,*added_regions]}
+                regions = extract_region_set(image, layout_artifact, manifest=manifest, native_blocks=native)
                 width, height = image.size
             regions.update({"sourceDocumentId": source_document_id, "pageNumber": page_number})
             artifact = {**page.artifact, "mode": "region_grounded_v2", "ocrRegionSet": regions,
@@ -1572,8 +1614,7 @@ class DoclingParser:
                 for r in regions["regions"] if r["ordinaryProse"] and r["role"] == "text"
             ]
             # Table rows survive only a qualified table-structure admission.
-            table_boxes = [r["boundingBox"] for r in regions["regions"] if r["ordinaryProse"] and r["role"] == "table"]
-            artifact["tables"] = [t for t in artifact.get("tables", []) if t.get("boundingBox") in table_boxes]
+            artifact["tables"] = admitted_region_tables(regions["regions"])
             yield replace(page, width=width, height=height,
                 text_content="\n".join(r["admittedText"] for r in regions["regions"] if r["ordinaryProse"]) or None,
                 artifact=artifact)

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import os
+import hashlib
+import io
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Mapping
 from uuid import NAMESPACE_URL, uuid5
@@ -29,13 +32,19 @@ def store_lossless_crop(image: Any, *, box: Mapping[str, float], storage_dir: Pa
         if temporary.stat().st_size > MAX_ASSET_BYTES:
             raise ValueError("Lossless crop exceeds 64 MiB asset bound")
         digest = file_sha256(temporary)
+        temporary.chmod(0o400)
         final = root / digest[:2] / f"{digest}.png"
         final.parent.mkdir(exist_ok=True)
         try:
             os.link(temporary, final)
         except FileExistsError:
-            if file_sha256(final) != digest:
+            if final.is_symlink() or not final.is_file() or file_sha256(final) != digest:
                 raise ValueError("Immutable source asset hash mismatch")
+        directory_descriptor = os.open(final.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_descriptor)
+        finally:
+            os.close(directory_descriptor)
         return {"sha256": digest, "storagePath": str(final), "mimeType": "image/png", "byteSize": temporary.stat().st_size,
                 "width": pixels[2] - pixels[0], "height": pixels[3] - pixels[1], "orientationDegrees": 0,
                 "sourceToCrop": [1, 0, -pixels[0], 0, 1, -pixels[1]], "sourcePixelBox": list(pixels)}
@@ -79,15 +88,17 @@ def persist_source_asset(db: Any, *, job: Any, source_page_id: str, crop: Mappin
 def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> list[dict[str, Any]]:
     from PIL import Image
 
-    if not page.image_storage_path or not page.source_page_id:
+    if not page.source_page_id:
         return []
+    results = promote_captured_assets(db, job=job, page=page, storage_dir=storage_dir)
+    if not page.image_storage_path:
+        return results
     source_path = Path(page.image_storage_path)
     if not source_path.resolve().is_relative_to(storage_dir.resolve()):
         raise ValueError("Source image is outside immutable storage")
     regions = page.artifact.get("imageRegions", [])
     if not isinstance(regions, list) or len(regions) > 250:
         raise ValueError("Source picture regions exceed bound")
-    results = []
     original_sha256 = file_sha256(source_path)
     seen = set()
     with Image.open(source_path) as image:
@@ -100,9 +111,64 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> l
                 continue
             seen.add(key)
             crop = store_lossless_crop(image, box=box, storage_dir=storage_dir)
+            if any(existing["sha256"] == crop["sha256"] and existing["sourceToCrop"] == crop["sourceToCrop"] for existing in results):
+                continue
             locator = {"documentId": job.source_document_id, "sourcePageId": page.source_page_id,
                        "pageNumber": page.page_number, "boundingBox": box,
                        "sourceDocumentSha256": job.source_sha256, **page.artifact.get("source", {})}
             results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
                 original_sha256=original_sha256, source_locator=locator))
+    return results
+
+
+def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> list[dict[str, Any]]:
+    """Promote verified captured image bytes without refetching a live URL."""
+    from PIL import Image
+    from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, _safe_zip_entry_name
+
+    if job.media_type != WEB_SNAPSHOT_MEDIA_TYPE:
+        return []
+    regions = page.artifact.get("imageRegions", [])
+    if not isinstance(regions, list) or len(regions) > 250:
+        raise ValueError("Captured source assets exceed the per-page bound")
+    archive_path = Path(job.storage_path)
+    if archive_path.is_symlink() or not archive_path.resolve().is_relative_to(storage_dir.resolve()):
+        raise ValueError("Captured source archive is outside immutable storage")
+    results, seen = [], set()
+    with zipfile.ZipFile(archive_path) as archive:
+        for region in regions:
+            if not isinstance(region, dict) or not region.get("archiveStoragePath"):
+                continue
+            entry = _safe_zip_entry_name(region["archiveStoragePath"])
+            digest = region.get("sha256")
+            if entry in seen:
+                continue
+            seen.add(entry)
+            if not isinstance(digest, str) or entry != f"blobs/sha256/{digest[:2]}/{digest}":
+                raise ValueError("Captured source asset lost its content-addressed identity")
+            info = archive.getinfo(entry)
+            if info.file_size > MAX_ASSET_BYTES:
+                raise ValueError("Captured raster exceeds bounded decoding bytes; retain original and select a crop")
+            # Never extract a caller-selected path. Only verified bytes are
+            # decoded; the captured original remains intact in the archive.
+            data = archive.read(info)
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("Captured asset digest changed")
+            media_type = str(region.get("mediaType") or "")
+            if media_type and media_type not in {"image/jpeg", "image/png", "image/webp"}:
+                continue
+            with Image.open(io.BytesIO(data)) as image:
+                if getattr(image, "n_frames", 1) != 1:
+                    raise ValueError("Captured animated image requires a reviewed single-frame asset")
+                if image.width * image.height > MAX_ASSET_PIXELS:
+                    raise ValueError("Captured raster exceeds 25 million pixels; retain original and select a crop")
+                crop = store_lossless_crop(image, box={"x":0,"y":0,"width":1,"height":1}, storage_dir=storage_dir)
+            locator = {**page.artifact.get("source", {}), "documentId":job.source_document_id,
+                "sourcePageId":page.source_page_id, "pageNumber":page.page_number, "pixelSource":"captured_asset",
+                "archiveStoragePath":entry, "originalAssetSha256":digest, "sourceDocumentSha256":job.source_sha256}
+            for field in ("sourceUrl","finalUrl","domPath","cssSelector","alt","title"):
+                if field in region:
+                    locator["asset" + field[0].upper() + field[1:]] = region[field]
+            results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
+                original_sha256=digest, source_locator=locator, asset_type="captured_image"))
     return results

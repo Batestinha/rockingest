@@ -17,7 +17,7 @@ from .evidence import (
 )
 
 SCHEMA_VERSION = "ocr_region_set_v2"
-CLASSIFIER_VERSION = "region-roles-v1"
+CLASSIFIER_VERSION = "region-roles-v2"
 MAX_WORDS = 4000
 MAX_TEXT_CHARS = 24000
 MAX_RETRIES = 2
@@ -50,6 +50,7 @@ def _has_visible_text(text: str) -> bool:
 def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
     """Fail explicitly; never substitute OCR languages, engines or defaults."""
     import pytesseract
+    from .model_provenance import qualified_model_manifest
 
     languages = set(pytesseract.get_languages(config=""))
     missing = {"eng", "por"} - languages
@@ -79,6 +80,7 @@ def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
         "languageDataSha256": hashes, "languages": ["eng", "por"],
         "settings": {"timeoutSeconds": OCR_TIMEOUT_SECONDS, "recipes": RECIPES, "threads": 1},
         "regionClassifierVersion": CLASSIFIER_VERSION,
+        "doclingModels": qualified_model_manifest(),
     }
 
 
@@ -118,6 +120,72 @@ def classify_regions(artifact: Mapping[str, Any]) -> list[dict[str, Any]]:
         seen.add(region["regionId"])
         region["classifierVersion"] = CLASSIFIER_VERSION
     return regions
+
+
+def uncovered_text_regions(image: Any, regions: list[dict[str, Any]], picture_boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Conservative glyph-row layout support for sparse scans Docling misses.
+
+    This classifies geometry before OCR. Text-shaped components inside an
+    observed picture stay unknown until visual adjudication assigns a role.
+    """
+    import cv2
+    import numpy as np
+
+    ratio = min(1.0, 1600 / max(image.size))
+    size = (max(1,round(image.width * ratio)),max(1,round(image.height * ratio)))
+    gray = np.asarray(image.resize(size).convert("L"))
+    _, binary = cv2.threshold(gray,0,255,cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    count, _, stats, _ = cv2.connectedComponentsWithStats(binary,connectivity=8)
+    if count > 30000:
+        return []
+    glyphs = []
+    for x,y,width,height,area in stats[1:]:
+        if (5 <= height <= max(80,size[1]*.12) and 1 <= width <= height*1.7
+                and .08 <= area / (width * height) <= .88):
+            glyphs.append([int(x),int(y),int(width),int(height)])
+    if len(glyphs) > 4096:
+        return []
+    lines: list[list[list[int]]] = []
+    for glyph in sorted(glyphs,key=lambda item:(item[1]+item[3],item[0])):
+        bottom = glyph[1]+glyph[3]
+        line = next((line for line in reversed(lines[-40:]) if abs(float(np.median([item[1]+item[3] for item in line]))-bottom) <= glyph[3]*.22),None)
+        if line is None:
+            lines.append([glyph])
+        else:
+            line.append(glyph)
+    output = []
+    for line in lines:
+        if len(line)<6:
+            continue
+        height = float(np.median([item[3] for item in line]))
+        segments: list[list[list[int]]] = [[]]
+        for glyph in sorted(line,key=lambda item:item[0]):
+            if segments[-1] and glyph[0]-(segments[-1][-1][0]+segments[-1][-1][2]) > height*2.8:
+                segments.append([])
+            segments[-1].append(glyph)
+        for segment in segments:
+            if len(segment)<6 or float(np.std([item[3] for item in segment]))/height > .4:
+                continue
+            padding = max(3,height*.3)
+            left = max(0,min(item[0] for item in segment)-padding)
+            top = max(0,min(item[1] for item in segment)-padding)
+            right = min(size[0],max(item[0]+item[2] for item in segment)+padding)
+            bottom = min(size[1],max(item[1]+item[3] for item in segment)+padding)
+            if right-left < (bottom-top)*2:
+                continue
+            box={"x":left/size[0],"y":top/size[1],"width":(right-left)/size[0],"height":(bottom-top)/size[1]}
+            def covered(existing: dict[str, Any]) -> bool:
+                overlap = max(0,min(box["x"]+box["width"],existing["x"]+existing["width"])-max(box["x"],existing["x"]))
+                overlap *= max(0,min(box["y"]+box["height"],existing["y"]+existing["height"])-max(box["y"],existing["y"]))
+                return overlap/(box["width"]*box["height"]) >= .55
+            if any(covered(region["boundingBox"]) for region in regions if region["role"] in {"text","table"}):
+                continue
+            role = "unknown" if any(covered(picture) for picture in picture_boxes) else "text"
+            output.append({"role":role,"boundingBox":box,"layoutText":"","layoutOrigin":"glyph_row_geometry",
+                           "layoutConfidence":max(0.0,1-float(np.std([item[3] for item in segment]))/height)})
+            if len(output)+len(regions)>MAX_REGIONS:
+                raise ValueError("Sparse scan exceeds bounded region count; split the source page")
+    return output
 
 
 def _valid_table(region: Mapping[str, Any]) -> bool:
@@ -270,10 +338,21 @@ def extract_region_set(
             if region["role"] in {"topo_label", "map_label"}:
                 recipe_ids = ["label_psm7", "sparse_psm11", "adaptive_psm6"]
             region["hypotheses"] = [recipe_runner(crop, recipe) for recipe in recipe_ids]
+            if region["role"] == "table" and not str(region.get("layoutText") or "").strip():
+                from .rendered_tables import recover_region_table
+                region = recover_region_table(crop, region, page_width=image.width, page_height=image.height)
         outputs.append(admit_region(region))
     result = {"schemaVersion": SCHEMA_VERSION, "engine": dict(manifest), "width": image.width, "height": image.height, "regions": outputs}
     validate_artifact_size(result)
     return result
+
+
+def admitted_region_tables(regions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep cell text only when the admitted region corroborates those cells."""
+    return [{"kind": "qualified_region_table", "renderedTableKey": region["regionId"], "boundingBox": region["boundingBox"],
+             "rows": region["rows"], "text": region["admittedText"], "admissionBasis": region["admissionBasis"]}
+        for region in regions if region.get("role") == "table" and region.get("ordinaryProse") and _valid_table(region)
+        and normalize_ocr_text(str(region.get("layoutText") or "")) == normalize_ocr_text(region["admittedText"])]
 
 
 def validate_action(value: Any) -> dict[str, Any]:
@@ -341,7 +420,7 @@ def apply_action(region: Mapping[str, Any], action: Mapping[str, Any], *, runtim
 def parser_gap_for_action(region: Mapping[str, Any], adjudicated: Mapping[str, Any]) -> dict[str, Any] | None:
     action = adjudicated.get("adjudication", {})
     if action.get("action") == "ai_transcription" and not adjudicated.get("textProvenance", {}).get("observedInOcr"):
-        return {"component": "ocr_text", "findingType": "ocr_missed_text", "severity": "high", "evidenceText": adjudicated["admittedText"], "problem": "OCR missed visually confirmed source text", "suggestedRule": "Recover the recorded crop text while passing positive and negative held-out evidence", "sourceCropSha256": region["cropSha256"], "polarity": "positive", "targetRole": adjudicated["role"]}
+        return {"component": "ocr_text", "findingType": "ocr_missed_text", "severity": "high", "evidenceText": adjudicated["admittedText"], "problem": "OCR missed visually confirmed source text", "suggestedRule": "Recover the recorded crop text while passing positive and negative held-out evidence", "sourceCropSha256": region["cropSha256"], "polarity": "positive", "targetRole": adjudicated["role"], "targetBoundingBox": adjudicated["textProvenance"]["boundingBox"]}
     if action.get("action") == "suppress" and any(h.get("text") for h in region.get("hypotheses", [])):
         return {"component": "ocr_region_classification", "findingType": "ocr_image_gibberish", "severity": "high", "evidenceText": "\n".join(str(h.get("text") or "") for h in region.get("hypotheses", [])), "problem": "Non-text image evidence produced dirty OCR", "suggestedRule": "Reject the recorded image gibberish while preserving positive text evidence", "sourceCropSha256": region["cropSha256"], "polarity": "negative"}
     return None

@@ -1,12 +1,16 @@
 """Explicit native qualification, executed only in the isolated engine lane."""
 import os
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageFont
 
 from climbing_ingest_worker.georeference import fit_affine, gdal_manifest, gdal_project, geographic_geometry
 from climbing_ingest_worker.ocr_regions import admit_region, run_recipe
+from climbing_ingest_worker.rendered_tables import bounded_table_structure
 
 
 @unittest.skipUnless(os.environ.get("ROCKINGEST_NATIVE_TESTS") == "1", "explicit native extraction qualification")
@@ -40,6 +44,40 @@ class NativeExtractionTest(unittest.TestCase):
         result = admit_region({"role": "picture", "hypotheses": hypotheses})
         self.assertFalse(result["ordinaryProse"])
         self.assertEqual(result["admittedText"], "")
+
+    def test_native_img2table_cell_geometry_and_negative_image(self):
+        image = Image.new("RGB", (900, 440), "white")
+        draw = ImageDraw.Draw(image)
+        for x in (30,110,710,870):
+            draw.line([(x,30),(x,410)], fill="black", width=2)
+        for y in (30,110,210,310,410):
+            draw.line([(30,y),(870,y)], fill="black", width=2)
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",30)
+        for y, row in zip((55,140,240,340), (("N","Nome","Grau"),("1","Pedra Bonita","6a"),("2","Mecósdino","6b"),("3","Aproximação","5c"))):
+            for x, text in zip((48,132,730),row):
+                draw.text((x,y),text,font=font,fill="black")
+        structures = bounded_table_structure(image)
+        self.assertEqual(len(structures),1)
+        self.assertEqual(len(structures[0]["rows"]),4)
+        self.assertTrue(all(len(row)==3 for row in structures[0]["rows"]))
+        self.assertEqual(bounded_table_structure(Image.new("RGB",(200,200),"white")),[])
+
+    def test_native_image_only_layout_routes_scan_text_to_recorded_ocr(self):
+        from climbing_ingest_worker.parsers import DoclingParser
+        image = Image.new("RGB",(1000,600),"white")
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",34)
+        draw = ImageDraw.Draw(image)
+        for i,line in enumerate(("Pedra do Urso","1 Pedra Bonita 6a","2 Via da Rocha 6b","Aproximação pelo trilho principal.")):
+            draw.text((65,70+i*95),line,font=font,fill="black")
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            source=root/"scan.png"
+            image.save(source)
+            page=next(DoclingParser().iter_parse("image/png",source,root,"source","run"))
+            regions=page.artifact["ocrRegionSet"]["regions"]
+            self.assertTrue(any(region["role"]=="text" and region["hypotheses"] for region in regions))
+            self.assertIn("Pedra",page.text_content or "",json.dumps([{"role":region["role"],"box":region["boundingBox"],
+                "admitted":region["admittedText"],"hypotheses":[{"text":h["text"],"confidence":h["confidence"]} for h in region["hypotheses"]]} for region in regions]))
 
     def anchors(self, check_error=0):
         pixels = [[0, 0], [1000, 0], [1000, 1000], [0, 1000], [500, 450]]

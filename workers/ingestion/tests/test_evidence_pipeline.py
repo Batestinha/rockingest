@@ -1,6 +1,8 @@
 import hashlib
+import io
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,7 +10,9 @@ from PIL import Image
 from climbing_ingest_worker.ocr_adjudication import page_after_adjudication
 from climbing_ingest_worker.ocr_regions import apply_action
 from climbing_ingest_worker.parsers import DoclingParser, PageArtifact
-from climbing_ingest_worker.source_asset_storage import store_lossless_crop
+from climbing_ingest_worker.db import IngestionJob
+from climbing_ingest_worker.parsers import WEB_SNAPSHOT_MEDIA_TYPE
+from climbing_ingest_worker.source_asset_storage import store_lossless_crop, promote_page_assets
 
 
 class EvidencePipelineTest(unittest.TestCase):
@@ -59,6 +63,45 @@ class EvidencePipelineTest(unittest.TestCase):
             with Image.open(first["storagePath"]) as crop:
                 self.assertEqual(crop.getpixel((20, 40)), image.getpixel((30, 80)))
             self.assertEqual(list((Path(directory) / "source-assets").glob(".crop-*")), [])
+            self.assertEqual(Path(first["storagePath"]).stat().st_mode & 0o222,0)
+
+    def test_captured_original_asset_promotes_without_screenshot_or_live_fetch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            original=io.BytesIO(); Image.new("RGB",(80,60),"blue").save(original,format="JPEG")
+            digest=hashlib.sha256(original.getvalue()).hexdigest()
+            entry=f"blobs/sha256/{digest[:2]}/{digest}"
+            archive=root/"source.zip"
+            with zipfile.ZipFile(archive,"w") as handle:
+                handle.writestr(entry,original.getvalue())
+            before=archive.read_bytes()
+            job=IngestionJob("run","document",str(archive),WEB_SNAPSHOT_MEDIA_TYPE,"capture.zip","a"*64)
+            page=PageArtifact(1,1200,800,None,None,{"imageRegions":[{"archiveStoragePath":entry,"sha256":digest,
+                "mediaType":"image/jpeg","sourceUrl":"https://source.invalid/map.jpg","domPath":"main/img"}]},"page")
+            with patch("climbing_ingest_worker.source_asset_storage.persist_source_asset",side_effect=lambda db,**args:args):
+                assets=promote_page_assets(object(),job=job,page=page,storage_dir=root)
+            self.assertEqual(len(assets),1)
+            self.assertEqual(assets[0]["original_sha256"],digest)
+            self.assertEqual(assets[0]["source_locator"]["pixelSource"],"captured_asset")
+            self.assertEqual(assets[0]["crop"]["sourceToCrop"],[1,0,0,0,1,0])
+            self.assertEqual((assets[0]["crop"]["width"],assets[0]["crop"]["height"]),(80,60))
+            self.assertEqual(archive.read_bytes(),before)
+            page.artifact["imageRegions"][0]["sha256"]="b"*64
+            with self.assertRaisesRegex(ValueError,"content-addressed"):
+                promote_page_assets(object(),job=job,page=page,storage_dir=root)
+
+    def test_existing_content_address_never_follows_or_overwrites_a_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            image=Image.new("RGB",(40,40),"white")
+            args={"box":{"x":0,"y":0,"width":1,"height":1},"storage_dir":root}
+            crop=store_lossless_crop(image,**args)
+            target=Path(crop["storagePath"])
+            external=root/"external.png"; external.write_bytes(target.read_bytes())
+            target.unlink(); target.symlink_to(external)
+            with self.assertRaisesRegex(ValueError,"hash mismatch"):
+                store_lossless_crop(image,**args)
+            self.assertEqual(hashlib.sha256(external.read_bytes()).hexdigest(),crop["sha256"])
 
     def test_oversized_lossless_asset_fails_before_decoding(self):
         class Oversized:

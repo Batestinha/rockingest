@@ -32,8 +32,9 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
 
     with db.connect() as conn:
         page = conn.execute("""SELECT p.*,a.payload AS adjudicated FROM source_pages p
-            JOIN extraction_artifacts a ON a.source_page_id=p.id AND a.ingestion_run_id=p.ingestion_run_id
-            AND a.artifact_type='ocr_adjudicated_page_v1' WHERE p.id=%s AND p.ingestion_run_id=%s""", [source_page_id, job.run_id]).fetchone()
+            LEFT JOIN extraction_artifacts a ON a.source_page_id=p.id AND a.ingestion_run_id=p.ingestion_run_id
+            AND a.artifact_type='ocr_adjudicated_page_v1' WHERE p.id=%s AND p.ingestion_run_id=%s
+            AND (a.id IS NOT NULL OR p.artifact->>'mode'='http_ssr_dom')""", [source_page_id, job.run_id]).fetchone()
         if page is None:
             return []
         assets = conn.execute("""SELECT e.*,a.storage_path FROM source_asset_evidence e
@@ -46,8 +47,8 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
         if completed:
             return []
     flags = {row["key"]: row["value_json"] is True for row in flags}
-    artifact = page["adjudicated"]["artifact"]
-    region_set = artifact["ocrRegionSet"]
+    artifact = page["adjudicated"]["artifact"] if page["adjudicated"] else page["artifact"]
+    region_set = artifact.get("ocrRegionSet", {"regions":[]})
     visual_items = [item for row in readings for item in row["payload"].get("items", [])]
     label_regions = []
     for item in visual_items:
@@ -65,7 +66,9 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
         if path.is_symlink() or not path.resolve().is_relative_to(storage_dir.resolve()) or file_sha256(path) != asset["sha256"]:
             raise ValueError("Visual extraction source asset is not immutable or has a changed digest")
         local_regions = []
-        for region in [*region_set["regions"], *label_regions]:
+        # Captured originals use their own raster pixels, not screenshot pixel
+        # coordinates. Page labels must never be projected onto those assets.
+        for region in [] if asset["source_locator"].get("pixelSource") == "captured_asset" else [*region_set["regions"], *label_regions]:
             observed_box = region.get("textProvenance", {}).get("boundingBox", region["boundingBox"])
             box = _crop_relative_box(observed_box, asset, page["width"], page["height"])
             if box:

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import re
+import json
+import subprocess
+import sys
 import tempfile
 import unicodedata
 from dataclasses import replace
@@ -279,6 +282,8 @@ def _recover_empty_grade_cell_text(image: Any, bbox: dict[str, float]) -> tuple[
             try:
                 text = pytesseract.image_to_string(
                     crop,
+                    lang="eng+por",
+                    timeout=30,
                     config=(
                         f"--psm {psm} "
                         "-c tessedit_char_whitelist=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+$/%"
@@ -296,6 +301,103 @@ def _recover_empty_grade_cell_text(image: Any, bbox: dict[str, float]) -> tuple[
         if source_font_grade:
             return source_font_grade, "source-font-grade-cell-template"
     return "", ""
+
+
+def bounded_table_structure(image: Any) -> list[dict[str, Any]]:
+    """Detect cell geometry in a separate bounded process with OCR disabled."""
+    if image.width * image.height > 16_000_000:
+        raise ValueError("Table structure crop exceeds 16 million pixels")
+    with tempfile.TemporaryDirectory(prefix="region-table-structure-") as directory:
+        root = Path(directory)
+        source, output, errors = root / "source.png", root / "result.json", root / "errors.txt"
+        image.save(source, format="PNG")
+        with output.open("wb") as stdout, errors.open("wb") as stderr:
+            result = subprocess.run([sys.executable, "-m", "climbing_ingest_worker.rendered_tables", "--structure", str(source)],
+                stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=60, check=False)
+        if result.returncode or output.stat().st_size > 8 * 1024 * 1024:
+            raise RuntimeError("Qualified bounded img2table structure extraction failed")
+        payload = json.loads(output.read_text(encoding="utf-8"))
+        if not isinstance(payload, list) or len(payload) > 32:
+            raise ValueError("Table structure count exceeds 32 per region")
+        return payload
+
+
+def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int, page_height: int) -> dict[str, Any]:
+    """Combine actual OCR word evidence with independent cell geometry."""
+    from .ocr_regions import normalize_ocr_text
+
+    if region.get("role") != "table" or str(region.get("layoutText") or "").strip():
+        return region
+    structures = bounded_table_structure(image)
+    result = {**region, "tableStructureHypotheses": structures}
+    if len(structures) != 1:
+        result["tableStructureIssue"] = "missing_or_competing_cell_geometry"
+        return result
+    source_left, source_top = region["sourcePixelBox"][:2]
+    rows = []
+    # Deskewed words use transformed coordinates and cannot be assigned as if
+    # they were unrotated source pixels. Raw hypotheses retain every word.
+    hypotheses = [hypothesis for hypothesis in region.get("hypotheses", [])
+        if not hypothesis.get("rejectionReason")
+        and not hypothesis.get("preprocessing", {}).get("rotation", 0)
+        and abs(hypothesis.get("preprocessing", {}).get("deskewDegrees", 0)) < 1e-9]
+    for row_index, raw_row in enumerate(structures[0]["rows"]):
+        cells = []
+        for column_index, pixels in enumerate(raw_row):
+            left, top, right, bottom = pixels
+            alternatives = []
+            for hypothesis in hypotheses:
+                words = []
+                for word in hypothesis.get("words", []):
+                    x, y, width, height = word["pixelBox"]
+                    if left <= x + width / 2 < right and top <= y + height / 2 < bottom and word["confidence"] >= 35:
+                        words.append(word)
+                text = " ".join(word["text"] for word in words)
+                alternatives.append({"recipe": hypothesis["recipe"], "text": text,
+                    "confidence": min((word["confidence"] for word in words), default=None)})
+            accepted = next((alternative for alternative in alternatives if alternative["text"] and len({
+                item["recipe"] for item in alternatives if normalize_ocr_text(item["text"]) == normalize_ocr_text(alternative["text"])
+            }) >= 2), None)
+            box = normalize_bbox(source_left + left, source_top + top, right - left, bottom - top, page_width, page_height)
+            cells.append({"columnIndex": column_index, "text": accepted["text"] if accepted else "",
+                "boundingBox": box, "ocrAlternatives": alternatives,
+                "admissionBasis": "ocr_variant_agreement" if accepted else None,
+                "confidence": accepted["confidence"] / 100 if accepted and accepted["confidence"] is not None else None})
+        rows.append({"rowIndex": row_index, "cells": cells, "text": " ".join(cell["text"] for cell in cells if cell["text"]), "boundingBox": _row_bbox(cells)})
+    result["rows"] = rows
+    result["layoutText"] = "\n".join(row["text"] for row in rows)
+    return result
+
+
+def _structure_command(filename: Path) -> list[dict[str, Any]]:
+    from PIL import Image
+    from img2table.document import Image as TableImage
+
+    with Image.open(filename) as image:
+        if image.width * image.height > 16_000_000:
+            raise ValueError("Table structure source exceeds pixel bound")
+        width, height = image.size
+    extracted = TableImage(filename, detect_rotation=False).extract_tables(
+        ocr=None, implicit_rows=False, implicit_columns=False, borderless_tables=False, min_confidence=40, max_workers=1)
+    if len(extracted) > 32:
+        raise ValueError("Table structure count exceeds bound")
+    structures = []
+    total_cells = 0
+    for table in extracted:
+        rows = []
+        for cells in table.content.values():
+            row = []
+            for cell in cells:
+                pixels = [int(getattr(cell.bbox, key)) for key in ("x1", "y1", "x2", "y2")]
+                if not (0 <= pixels[0] < pixels[2] <= width and 0 <= pixels[1] < pixels[3] <= height):
+                    raise ValueError("Detected cell lies outside source crop")
+                row.append(pixels)
+                total_cells += 1
+                if total_cells > 1024:
+                    raise ValueError("Table cell count exceeds 1024 per source region")
+            rows.append(row)
+        structures.append({"engine": "img2table", "ocr": False, "rows": rows})
+    return structures
 
 
 def _table_confidence(rows: list[dict[str, Any]]) -> float | None:
@@ -395,26 +497,14 @@ def _extract_orientation(image_path: Path, *, orientation_degrees: int) -> tuple
             rotated_path = Path(temp_dir) / "page.png"
             rendered.save(rotated_path)
 
-            last_error: Exception | None = None
-            extracted: list[Any] = []
-            for language in ("por+eng", "eng"):
-                try:
-                    ocr = TesseractOCR(n_threads=1, lang=language, psm=11)
-                    document = TableImage(rotated_path, detect_rotation=False)
-                    extracted = document.extract_tables(
-                        ocr=ocr,
-                        implicit_rows=False,
-                        implicit_columns=False,
-                        borderless_tables=False,
-                        min_confidence=40,
-                        max_workers=1,
-                    )
-                    break
-                except Exception as error:  # pragma: no cover - depends on local Tesseract/img2table installation
-                    last_error = error
-                    extracted = []
-            else:
-                warnings.append(f"img2table extraction failed at {orientation_degrees} degrees: {last_error}")
+            # Missing Portuguese data must be an explicit failure, never an
+            # English-only retry with different evidence provenance.
+            ocr = TesseractOCR(n_threads=1, lang="eng+por", psm=11)
+            document = TableImage(rotated_path, detect_rotation=False)
+            extracted = document.extract_tables(
+                ocr=ocr, implicit_rows=False, implicit_columns=False,
+                borderless_tables=False, min_confidence=40, max_workers=1,
+            )
 
     tables: list[dict[str, Any]] = []
     for table_index, table in enumerate(extracted):
@@ -554,3 +644,9 @@ def with_rendered_tables(page: PageArtifact, extraction: dict[str, Any]) -> Page
         artifact["renderedTableExtraction"]["confidence"] = sum(confidence_values) / len(confidence_values)
 
     return replace(page, artifact=artifact)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "--structure":
+        raise SystemExit("Use --structure SOURCE_PNG")
+    print(json.dumps(_structure_command(Path(sys.argv[2]))))

@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image
 
 from climbing_ingest_worker.auto_patch import analysis_fixture_paths, analysis_verification_report
-from climbing_ingest_worker.component_evaluation import SCHEMA_VERSION, evaluate_component, require_held_out_polarities, stage_fixture_crops
+from climbing_ingest_worker.component_evaluation import SCHEMA_VERSION, component_fixture, evaluate_component, require_held_out_polarities, stage_fixture_crops
 from climbing_ingest_worker.codex_environment import copy_storage_file_into_workspace
 
 
@@ -23,6 +23,53 @@ class ComponentEvaluationTest(unittest.TestCase):
         self.assertTrue(evaluate_component(fixture, workspace=Path.cwd())["ok"])
         fixture["expected"]["coordinates"] = [38.7, -9.4]
         self.assertFalse(evaluate_component(fixture, workspace=Path.cwd())["ok"])
+
+    def test_rating_chart_and_legend_evaluate_extraction_not_input_shape(self):
+        examples = [
+            ("rating_extraction", {"criterion":"beauty", "filled":[1,1,.5,0,0], "direction":"higher_is_more",
+              "declaredScale":"five stars", "sourceWording":"Beleza", "subjectName":"Crag"},
+             {"numerator":2.5,"denominator":5,"subjective":True,"disposition":"unresolved"}),
+            ("chart_extraction", {"title":"Grades", "scope":"sector", "horizontalAxis":"grade", "verticalAxis":"count", "unit":"routes",
+              "categories":[{"category":"6a","barPixels":25}],"axisPixels":100,"axisMax":40,"subjectName":"Crag","sourceWording":"Vias"},
+             {"values":[{"category":"6a","value":10.0,"uncertainty":.8,"basis":"estimated"}],"disposition":"unresolved"}),
+            ("legend_extraction", {"mode":"resolve","symbolId":"sun","legends":[],"sourceWorkId":"work","editionAssertionId":"edition"},
+             {"status":"unresolved","reason":"unknown_or_conflicting_legend","alternatives":[]}),
+        ]
+        for component, data, expected in examples:
+            with self.subTest(component=component):
+                fixture = {**self.fixture(),"component":component,"input":data,"expected":expected}
+                self.assertTrue(evaluate_component(fixture,workspace=Path.cwd())["ok"])
+                fixture["expected"] = {**expected,"invented":True}
+                self.assertFalse(evaluate_component(fixture,workspace=Path.cwd())["ok"])
+
+    def test_novel_transcription_fixture_binds_exact_target_crop_and_role(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.png"
+            image = Image.new("RGB",(100,100),"white")
+            image.save(source)
+            region = {"role":"picture","boundingBox":{"x":0,"y":0,"width":1,"height":1},
+                      "sourcePixelBox":[0,0,100,100],"cropSha256":hashlib.sha256(source.read_bytes()).hexdigest()}
+            gap = {"component":"ocr_text","polarity":"positive","evidenceText":"Pedra","targetRole":"text",
+                   "targetBoundingBox":{"x":.1,"y":.2,"width":.4,"height":.2}}
+            fixture = component_fixture(gap,region,source_document_id="document",source_page_id="page",image_storage_path=str(source))
+            self.assertEqual(fixture["input"]["role"],"text")
+            self.assertEqual(fixture["sourceCrop"]["sourcePixelBox"],[10,20,50,40])
+            self.assertNotEqual(fixture["sourceCrop"]["sha256"],region["cropSha256"])
+            metadata=root/"fixture.json"; metadata.write_text(json.dumps(fixture))
+            workspace=root/"workspace"; workspace.mkdir()
+            stage_fixture_crops([metadata],workspace,storage_root=root)
+            image.putpixel((0,0),(0,0,0)); image.save(source)
+            with self.assertRaisesRegex(ValueError,"reviewed crop"):
+                component_fixture(gap,region,source_document_id="document",source_page_id="page",image_storage_path=str(source))
+
+    def test_visual_origin_marks_only_fields_citing_the_transcription(self):
+        from climbing_ingest_worker.ocr_adjudication import _mark_visual_fields
+        value={"name":{"value":"Pedra","citation":{"sourceText":"1 Pedra 6a"}},
+               "area":{"value":"Sintra","citation":{"sourceText":"Sintra"}}}
+        result=_mark_visual_fields(value,{"origin":"codex_visual_transcription","observedInOcr":False},"1 Pedra 6a")
+        self.assertFalse(result["name"]["evidenceOrigin"]["observedInOcr"])
+        self.assertNotIn("evidenceOrigin",result["area"])
 
     def test_component_guard_requires_both_polarities_and_other_sources(self):
         trigger = self.fixture()

@@ -216,7 +216,8 @@ export async function claimCodexJob(database: Pool, workload: CodexWorkload): Pr
 export async function succeedCodexJob(
   database: Pool,
   job: CodexJob,
-  details: Record<string, unknown> = {}
+  details: Record<string, unknown> = {},
+  continuation: Record<string, unknown> | null = null
 ): Promise<void> {
   const client = await database.connect();
   await client.query("BEGIN");
@@ -231,6 +232,18 @@ export async function succeedCodexJob(
       database: client, workload: job.workload, jobId: job.id, runId: job.resourceId,
       eventType: "success", status: "succeeded", details
     });
+    if (continuation) {
+      if (job.workload !== "targeted_repair" || codexRepairTask(job) !== "match_topo_labels"
+        || continuation.task !== "match_topo_labels"
+        || typeof continuation.afterArtifactId !== "string"
+        || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu.test(continuation.afterArtifactId)) {
+        throw new Error("Invalid bounded topo-matching continuation.");
+      }
+      await client.query(
+        "INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json) VALUES('targeted_repair',$1,$2,$3)",
+        [job.resourceType, job.resourceId, continuation]
+      );
+    }
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

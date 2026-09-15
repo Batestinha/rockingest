@@ -1799,6 +1799,9 @@ def export_component_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: 
         if len(editions) != len(source_documents):
             raise RuntimeError("Component learning needs confirmed source-work context before selecting held-out evidence")
         works = sorted({row["source_work_id"] for row in editions})
+        edition_by_document = {row["source_document_id"]: row for row in editions}
+        fixtures = [{**fixture, "sourceWorkId": edition_by_document[fixture["sourceDocumentId"]]["source_work_id"],
+                     "editionAssertionId": edition_by_document[fixture["sourceDocumentId"]]["id"]} for fixture in fixtures]
         rows = conn.execute("""WITH editions AS (
             SELECT DISTINCT ON(source_document_id) source_document_id,source_work_id,id
             FROM source_edition_assertions ORDER BY source_document_id,revision DESC)
@@ -2226,7 +2229,9 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
                 require_child_uid_reaped(child)
             result["name"] = command_name
             results.append(result)
-            if command_name == "parser-eval" and result["ok"]:
+            # A valid failing evaluation is the evidence that the trigger
+            # reproduces. Do not erase it merely because assertions failed.
+            if command_name == "parser-eval" and result.get("exitCode") in {0, 1}:
                 report_payload = read_verification_report_file(isolated_eval_output, child)
             if not result["ok"]:
                 break

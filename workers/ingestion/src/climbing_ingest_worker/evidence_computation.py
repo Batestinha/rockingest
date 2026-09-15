@@ -119,7 +119,10 @@ def _affine(db: Any, job: dict[str, Any]) -> dict[str, Any]:
     with db.connect() as conn:
         asset_subject = conn.execute("""SELECT r.payload_json FROM review_subject_stamps s
             JOIN review_subject_revisions r ON r.subject_id=s.subject_id AND r.revision=s.revision
-            WHERE s.id=%s AND s.subject_id=%s""", [source_payload.get("assetStampId"), source_payload.get("assetSubjectId")]).fetchone()
+            WHERE s.id=%s AND s.subject_id=%s AND s.decision='approve'
+              AND s.sequence=(SELECT max(sequence) FROM review_subject_stamps WHERE subject_id=s.subject_id)
+              AND s.revision=(SELECT max(revision) FROM review_subject_revisions WHERE subject_id=s.subject_id)""",
+            [source_payload.get("assetStampId"), source_payload.get("assetSubjectId")]).fetchone()
     if asset_subject is None or asset_subject["payload_json"].get("assetId") != str(request.get("assetId")):
         raise ValueError("Georeferencing asset does not match the map's stamped raster")
     raw_anchors = request.get("anchors")

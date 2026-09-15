@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import tempfile
 from pathlib import Path
 from typing import Any, Mapping
 
-from .evidence import MAX_REGION_PIXELS, file_sha256, valid_sha256, validate_bbox
+from .evidence import MAX_REGION_PIXELS, file_sha256, pixel_box, valid_sha256, validate_bbox
 
 SCHEMA_VERSION = "extraction-component-fixture.v1"
 COMPONENTS = frozenset({"ocr_region_classification", "ocr_text", "topo_detection", "topo_label_extraction", "topo_matching", "map_extraction", "coordinate_extraction", "legend_extraction", "guidebook_attributes", "rating_extraction", "chart_extraction"})
@@ -17,11 +18,39 @@ COMPONENTS = frozenset({"ocr_region_classification", "ocr_text", "topo_detection
 def component_fixture(gap: Mapping[str, Any], region: Mapping[str, Any], *, source_document_id: str,
                       source_page_id: str, image_storage_path: str) -> dict[str, Any]:
     positive = gap["polarity"] == "positive"
+    source_crop = {"storagePath": image_storage_path, "sha256": region["cropSha256"],
+                   "sourcePixelBox": region["sourcePixelBox"]}
+    target_box = gap.get("targetBoundingBox")
+    if positive and target_box and target_box != region.get("boundingBox"):
+        from PIL import Image
+        # The transcription can name a small text box inside a photograph.
+        # Bind the learning target to those pixels, after verifying the parent
+        # crop the runtime review actually saw. Never reuse its broader digest.
+        source_path = Path(image_storage_path)
+        if source_path.resolve() != source_path.absolute():
+            raise ValueError("Learning evidence source cannot traverse symlinks")
+        descriptor = os.open(source_path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as source:
+            if os.fstat(source.fileno()).st_size > 64 * 1024 * 1024:
+                raise ValueError("Learning evidence source exceeds bounded bytes")
+            with Image.open(source) as image:
+                if image.width * image.height > 40_000_000:
+                    raise ValueError("Learning evidence source exceeds bounded pixels")
+                original = io.BytesIO()
+                image.crop(tuple(region["sourcePixelBox"])).save(original, format="PNG")
+                if hashlib.sha256(original.getvalue()).hexdigest() != region["cropSha256"]:
+                    raise ValueError("Learning evidence no longer matches reviewed crop")
+                pixels = pixel_box(target_box, image.width, image.height)
+                target = io.BytesIO()
+                image.crop(pixels).save(target, format="PNG")
+                source_crop = {"storagePath": image_storage_path, "sha256": hashlib.sha256(target.getvalue()).hexdigest(),
+                               "sourcePixelBox": list(pixels)}
+    target_role = gap.get("targetRole", region["role"]) if positive else region["role"]
     return {"schemaVersion": SCHEMA_VERSION, "component": gap["component"], "partition": "trigger", "polarity": gap["polarity"],
         "sourceDocumentId": source_document_id, "sourcePageId": source_page_id,
-        "sourceCrop": {"storagePath": image_storage_path, "sha256": region["cropSha256"],
-                       "sourcePixelBox": region["sourcePixelBox"]},
-        "input": {"role": region["role"], "layoutText": region.get("layoutText", ""), "nativeText": region.get("nativeText", ""), "rows": region.get("rows")},
+        "sourceCrop": source_crop,
+        "input": {"role": target_role, "layoutText": "" if positive else region.get("layoutText", ""),
+                  "nativeText": "" if positive else region.get("nativeText", ""), "rows": None if positive else region.get("rows")},
         "expected": {"admittedText": gap["evidenceText"] if positive else "", "ordinaryProse": bool(positive and gap.get("targetRole", region["role"]) in {"text", "table"})}}
 
 
@@ -147,9 +176,34 @@ def evaluate_component(fixture: dict[str, Any], *, workspace: Path) -> dict[str,
         elif component == "guidebook_attributes":
             from .guidebook_observations import extract_text_attributes
             actual = {"observations": extract_text_attributes(data["text"], subject_name=data["subjectName"], provenance={"sourceDocumentId": fixture["sourceDocumentId"]}, starting_point=data.get("startingPoint"))}
+        elif component == "legend_extraction":
+            from .guidebook_observations import legend_for_symbol, propose_legend_associations
+            if data.get("mode") == "resolve":
+                actual = legend_for_symbol(data["symbolId"], data["legends"], source_work_id=data["sourceWorkId"],
+                    edition_assertion_id=data["editionAssertionId"], section=data.get("section"))
+            else:
+                actual = {"associations": propose_legend_associations(data["symbols"], data["labels"])}
+        elif component == "rating_extraction":
+            from .guidebook_observations import rating_observation
+            actual = rating_observation(criterion=data["criterion"], filled=data["filled"], direction=data["direction"],
+                declared_scale=data["declaredScale"], source_wording=data["sourceWording"], subject_name=data["subjectName"],
+                provenance={"sourceDocumentId": fixture["sourceDocumentId"]})
+        elif component == "chart_extraction":
+            from .guidebook_observations import chart_observation, estimate_bar_value
+            categories = []
+            for category in data["categories"]:
+                if "barPixels" in category:
+                    value, uncertainty = estimate_bar_value(bar_pixels=category["barPixels"], axis_pixels=data["axisPixels"],
+                        axis_max=data["axisMax"], pixel_uncertainty=category.get("pixelUncertainty", 2))
+                    categories.append({"category": category["category"], "value": value, "uncertainty": uncertainty, "basis": "estimated"})
+                else:
+                    categories.append(dict(category))
+            actual = chart_observation(title=data["title"], scope=data["scope"], horizontal_axis=data["horizontalAxis"],
+                vertical_axis=data["verticalAxis"], unit=data["unit"], categories=categories, subject_name=data["subjectName"],
+                source_wording=data["sourceWording"], provenance={"sourceDocumentId": fixture["sourceDocumentId"]},
+                stated_total=data.get("statedTotal"), grade_system=data.get("gradeSystem"))
         else:
-            from .visual_observations import validate_visual_reading
-            actual = validate_visual_reading(data)
+            raise ValueError("Component has no qualified evaluator")
         expected = fixture["expected"]
         matched = _subset(actual, expected)
         return {"id": fixture.get("id", "component"), "component": component, "partition": fixture["partition"], "polarity": fixture["polarity"],

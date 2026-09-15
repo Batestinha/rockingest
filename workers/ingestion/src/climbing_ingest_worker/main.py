@@ -250,6 +250,10 @@ def process_job(db: Database, job: IngestionJob) -> None:
         input_payload={"sourceDocumentId": job.source_document_id},
     )
     db.complete_job(job)
+    db.enqueue_codex_job(
+        workload="targeted_repair", resource_type="ingestion_run", resource_id=job.run_id,
+        input_payload={"task": "match_topo_labels", "sourceDocumentId": job.source_document_id},
+    )
     db.write_campaign_event(
         job=job,
         event_type="ingestion_run_completed",

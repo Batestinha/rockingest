@@ -14,6 +14,8 @@ from climbing_ingest_worker.evidence_computation import process_computation
 from climbing_ingest_worker.ocr_adjudication import persist_page_adjudication
 from climbing_ingest_worker.ocr_regions import extract_region_set
 from climbing_ingest_worker.source_asset_storage import persist_source_asset, store_lossless_crop
+from climbing_ingest_worker.georeference import gdal_project
+from climbing_ingest_worker.topo_matching import match_run_topos
 
 
 @unittest.skipUnless(os.environ.get("ROCKINGEST_DATABASE_TESTS") == "1", "explicit isolated PostgreSQL integration")
@@ -119,7 +121,9 @@ class EvidenceDatabaseTest(unittest.TestCase):
                 self.assertEqual(gaps[0]["suggested_value_json"]["componentFixture"]["sourceCrop"]["sha256"], region["cropSha256"])
                 candidates = conn.execute("SELECT raw_payload FROM candidate_entities WHERE ingestion_run_id=%s", [job.run_id]).fetchall()
                 self.assertEqual(candidates[0]["raw_payload"]["name"]["evidenceOrigin"]["observedInOcr"], False)
-                self.assertEqual(conn.execute("SELECT count(*) AS n FROM review_subject_stamps").fetchone()["n"], 0)
+                self.assertEqual(conn.execute("""SELECT count(*) AS n FROM review_subject_stamps s
+                    JOIN review_subject_revisions r ON r.subject_id=s.subject_id AND r.revision=s.revision
+                    WHERE %s=ANY(r.source_document_ids)""",[job.source_document_id]).fetchone()["n"], 0)
 
     def test_asset_exact_retry_and_metadata_mutation_rejected(self):
         import psycopg
@@ -135,6 +139,86 @@ class EvidenceDatabaseTest(unittest.TestCase):
             with self.db.connect() as conn:
                 with self.assertRaises(psycopg.Error), conn.transaction():
                     conn.execute("UPDATE source_asset_evidence SET width=1 WHERE source_asset_id=%s", [first["assetId"]])
+
+    def subject(self, conn, job, kind, payload, *, revision=1, subject_id=None):
+        from psycopg.types.json import Jsonb
+        subject_id = subject_id or str(uuid4())
+        if revision == 1:
+            conn.execute("INSERT INTO review_subjects(id,subject_kind) VALUES(%s,%s)", [subject_id,kind])
+        conn.execute("""INSERT INTO review_subject_revisions(subject_id,revision,payload_json,source_document_ids,citation_ids,
+            evidence_context_json,dependency_sha256,origin,reason) VALUES(%s,%s,%s,%s,%s,'{}',%s,'machine','fixture')""",
+            [subject_id,revision,Jsonb(payload),[job.source_document_id],["fixture-citation"],"a"*64])
+        return subject_id
+
+    def test_alignment_job_binds_actor_asset_revision_and_computed_geometry(self):
+        from psycopg.types.json import Jsonb
+        with tempfile.TemporaryDirectory() as directory:
+            job, page, region = self.source(directory)
+            with Image.open(job.storage_path) as image:
+                crop = store_lossless_crop(image, box=region["boundingBox"], storage_dir=Path(directory))
+            asset = persist_source_asset(self.db, job=job, source_page_id=page, crop=crop, original_sha256=job.source_sha256, source_locator={"pageNumber":1})
+            actor, stamp, feature = str(uuid4()), str(uuid4()), str(uuid4())
+            pixels = [[0,0],[300,0],[300,180],[0,180],[150,90]]
+            coordinates = gdal_project([[485000+x*.2,4286000-y*.2] for x,y in pixels], "EPSG:32629", "EPSG:4326")
+            anchors = [{"id":str(uuid4()),"pixel":pixel,"coordinates":coordinate,"crs":"EPSG:4326","role":"check" if i==4 else "fit",
+                        "reference":f"Independent reference {i}","uncertaintyMeters":1}
+                       for i,(pixel,coordinate) in enumerate(zip(pixels,coordinates))]
+            request = {"assetId":asset["assetId"],"anchors":anchors,"sourcePrecisionMeters":1}
+            with self.db.connect() as conn:
+                conn.execute("INSERT INTO runtime_settings(key,value_json) VALUES('extraction.georeferencingEnabled','true') ON CONFLICT(key) DO UPDATE SET value_json='true'")
+                asset_subject = self.subject(conn, job, "topo_asset", {"assetId":asset["assetId"]})
+                conn.execute("""INSERT INTO review_subject_stamps(id,subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision)
+                    VALUES(%s,%s,1,%s,%s,'approve')""", [stamp,asset_subject,"a"*64,actor])
+                map_payload = {"schemaVersion":"rockingest-access-map.v1","assetStampId":stamp,"assetSubjectId":asset_subject,
+                    "features":[{"id":feature,"imageGeometry":{"type":"Point","coordinates":[.5,.5]},"disposition":"unresolved"}]}
+                map_subject = self.subject(conn, job, "access_map", map_payload)
+                computation = str(conn.execute("""INSERT INTO evidence_computation_jobs(kind,subject_id,expected_revision,request_json,requested_by_user_id)
+                    VALUES('affine_georeference',%s,1,%s,%s) RETURNING id""", [map_subject,Jsonb(request),actor]).fetchone()["id"])
+            result = process_computation(self.db, "affine_georeference", computation, storage_dir=Path(directory))
+            self.assertEqual(result["state"], "succeeded")
+            self.assertEqual(result["georeferencing"]["state"], "georeference_proposed")
+            self.assertTrue(all(anchor["reviewerUserId"]==actor for anchor in result["georeferencing"]["anchors"]))
+            with self.db.connect() as conn:
+                payload = conn.execute("SELECT payload FROM extraction_artifacts WHERE id=%s",[result["artifactId"]]).fetchone()["payload"]
+                self.assertEqual(payload["geographicFeatures"][0]["featureId"],feature)
+                self.assertLess(payload["geographicFeatures"][0]["uncertaintyMeters"],10)
+                stale = str(conn.execute("""INSERT INTO evidence_computation_jobs(kind,subject_id,expected_revision,request_json,requested_by_user_id)
+                    VALUES('affine_georeference',%s,1,%s,%s) RETURNING id""", [map_subject,Jsonb(request),actor]).fetchone()["id"])
+                self.subject(conn,job,"access_map",map_payload,revision=2,subject_id=map_subject)
+            with self.assertRaisesRegex(ValueError,"stale_revision"):
+                process_computation(self.db,"affine_georeference",stale,storage_dir=Path(directory))
+            with self.db.connect() as conn:
+                self.assertEqual(conn.execute("SELECT state FROM evidence_computation_jobs WHERE id=%s",[stale]).fetchone()["state"],"failed")
+
+    def test_topo_matching_waits_for_adjudication_and_retains_competing_source_labels(self):
+        from psycopg.types.json import Jsonb
+        with tempfile.TemporaryDirectory() as directory:
+            job,page,region = self.source(directory)
+            feature, asset = str(uuid4()), str(uuid4())
+            self.db.write_extraction_artifact(job=job,source_page_id=page,artifact_type="topo_hypothesis_v1",extractor_name="fixture",extractor_version="fixture",
+                payload={"assetId":asset,"features":[{"id":feature,"displayLabel":"1"}]})
+            with self.assertRaisesRegex(ValueError,"wait"):
+                match_run_topos(self.db,job.run_id)
+            review = self.review(job,page)
+            persist_page_adjudication(self.db,job=job,source_page_id=page,runtime_review_id=review,actions=[self.action(region)])
+            with self.db.connect() as conn:
+                candidate = conn.execute("SELECT id FROM candidate_entities WHERE ingestion_run_id=%s LIMIT 1",[job.run_id]).fetchone()["id"]
+                identity = {"hierarchy":[{"kind":"crag","name":"Pedra"}],"hierarchyCertain":True,"sourceLabel":"1"}
+                conn.execute("INSERT INTO candidate_identity_contexts(candidate_id,revision,identity_json,origin,reason) VALUES(%s,1,%s,'source_native','fixture')",[candidate,Jsonb(identity)])
+            result = match_run_topos(self.db,job.run_id)
+            with self.db.connect() as conn:
+                payload = conn.execute("SELECT payload FROM extraction_artifacts WHERE id=%s",[result["artifactIds"][0]]).fetchone()["payload"]
+                self.assertEqual(payload["matches"][0]["sourceCandidateId"],str(candidate))
+                self.assertNotIn("reconciliationTarget",payload["matches"][0])
+                competitor = str(conn.execute("""INSERT INTO candidate_entities(ingestion_run_id,source_document_id,source_page_id,entity_type,display_name,raw_payload)
+                    VALUES(%s,%s,%s,'boulder_problem','Competing route','{}') RETURNING id""",[job.run_id,job.source_document_id,page]).fetchone()["id"])
+                conn.execute("INSERT INTO candidate_identity_contexts(candidate_id,revision,identity_json,origin,reason) VALUES(%s,1,%s,'source_native','fixture')",[competitor,Jsonb(identity)])
+            changed = match_run_topos(self.db,job.run_id)
+            self.assertNotEqual(result["artifactIds"],changed["artifactIds"])
+            with self.db.connect() as conn:
+                payload = conn.execute("SELECT payload FROM extraction_artifacts WHERE id=%s",[changed["artifactIds"][0]]).fetchone()["payload"]
+                self.assertEqual(payload["matches"][0]["status"],"needs_match_review")
+                self.assertEqual(len(payload["matches"][0]["candidateIds"]),2)
 
 
 if __name__ == "__main__":

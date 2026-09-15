@@ -244,30 +244,69 @@ def match_topo_labels(
     Grades are intentionally absent from both filtering and scoring. Matches are
     suggestions, and never change a feature's unresolved review disposition.
     """
+    def hierarchy_key(values: Any) -> list[str]:
+        if not isinstance(values, list):
+            return []
+        return [_normalize(value.get("kind")) + ":" + _normalize(value.get("name")) if isinstance(value, dict) else _normalize(value) for value in values]
+
+    matching_hierarchy = hierarchy_key(hierarchy)
+    if len(features) > MAX_FEATURES or len(candidates) > 20000:
+        raise ValueError("Source-local topo matching exceeds its bounded input")
+    eligible = [candidate for candidate in candidates
+        if candidate.get("sourceDocumentId") == source_document_id
+        and candidate.get("entityType") in {"sport_route", "boulder_problem", "multipitch_route", "pitch"}
+        and candidate.get("sourceLocalIdentity", {}).get("hierarchyCertain") is True
+        and hierarchy_key(candidate["sourceLocalIdentity"].get("hierarchy", [])) == matching_hierarchy and matching_hierarchy]
     matches = []
     for feature in features:
         label = _normalize(feature.get("displayLabel"))
         possible = []
-        for candidate in candidates:
-            if candidate.get("sourceDocumentId") != source_document_id or candidate.get("entityType") not in {"sport_route", "boulder_problem", "multipitch_route", "pitch"}:
-                continue
+        basis = {}
+        for candidate in eligible:
             context = candidate.get("sourceLocalIdentity", {})
-            if [_normalize(v) for v in context.get("hierarchy", [])] != [_normalize(v) for v in hierarchy] or not hierarchy:
-                continue
             candidate_label = _normalize(context.get("sourceLabel"))
             name = _normalize(candidate.get("name") or candidate.get("displayName"))
             if label and (label == candidate_label or label == name):
                 possible.append(candidate)
-            elif label and SequenceMatcher(None, label, name).ratio() >= 0.92 and len(context.get("orderingAnchors", [])) >= 2:
-                possible.append(candidate)
+                basis[candidate["id"]] = "exact_source_label" if label == candidate_label else "exact_normalized_name"
         proposal = {"featureId": feature["id"], "status": "needs_match_review", "candidateIds": [c["id"] for c in possible]}
         if len(possible) == 1:
             candidate = possible[0]
-            proposal.update({"status": "proposed", "sourceCandidateId": candidate["id"], "basis": "unique_source_label_or_name"})
+            proposal.update({"status": "proposed", "sourceCandidateId": candidate["id"], "basis": basis[candidate["id"]]})
             membership = (memberships or {}).get(candidate["id"])
             if membership:
                 proposal["reconciliationTarget"] = dict(membership)
         matches.append(proposal)
+    # Fuzzy names need two independently exact adjacent label anchors. A bare
+    # similarity score or an unverified "orderingAnchors" array is insufficient.
+    by_id = {candidate["id"]: candidate for candidate in eligible}
+    for index in range(1, len(matches) - 1):
+        proposal, previous, following = matches[index], matches[index - 1], matches[index + 1]
+        if proposal["candidateIds"] or previous["status"] != "proposed" or following["status"] != "proposed" or not all(
+                neighbor.get("basis", "").startswith("exact_") for neighbor in (previous, following)):
+            continue
+        before, after = by_id[previous["sourceCandidateId"]], by_id[following["sourceCandidateId"]]
+        label = _normalize(features[index].get("displayLabel"))
+        possible = []
+        for candidate in eligible:
+            context = candidate["sourceLocalIdentity"]
+            if not label or SequenceMatcher(None, label, _normalize(candidate.get("name"))).ratio() < .92:
+                continue
+            adjacent_names = (_normalize(context.get("previousName")) == _normalize(before.get("name"))
+                and _normalize(context.get("nextName")) == _normalize(after.get("name"))
+                and context.get("previousName") and context.get("nextName"))
+            position = context.get("listPosition")
+            adjacent_positions = (isinstance(position, int) and not isinstance(position, bool)
+                and before["sourceLocalIdentity"].get("listPosition") == position - 1
+                and after["sourceLocalIdentity"].get("listPosition") == position + 1)
+            if adjacent_names or adjacent_positions:
+                possible.append(candidate)
+        proposal["candidateIds"] = [candidate["id"] for candidate in possible]
+        if len(possible) == 1:
+            candidate = possible[0]
+            proposal.update({"status": "proposed", "sourceCandidateId": candidate["id"], "basis": "anchored_neighbor_name"})
+            if (memberships or {}).get(candidate["id"]):
+                proposal["reconciliationTarget"] = dict(memberships[candidate["id"]])
     # Two labels claiming the same route is a competing alignment, not two
     # successful one-to-one matches.
     for proposal in matches:

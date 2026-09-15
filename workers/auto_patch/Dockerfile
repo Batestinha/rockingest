@@ -21,7 +21,29 @@ RUN apt-get update \
     libseccomp2 \
     python3 \
     python3-venv \
+    libgl1=1.7.0-1+b2 \
+    libglib2.0-0t64=2.84.4-3~deb13u5 \
+    poppler-utils=25.03.0-5+deb13u4 \
+    tesseract-ocr=5.5.0-1+b1 \
+    tesseract-ocr-eng=1:4.1.0-2 \
+    tesseract-ocr-por=1:4.1.0-2 \
+    gdal-bin=3.10.3+dfsg-1 \
+    proj-bin=9.6.0-1 \
   && rm -rf /var/lib/apt/lists/*
+
+# Same qualified, offline layout/table models as the ingestion image.
+ADD --checksum=sha256:fdea30805ce2f5666b147fca941dcdd27ad468e27d6ed21902207d3da056a97d \
+  https://huggingface.co/docling-project/docling-layout-heron/resolve/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8/config.json /opt/docling-models/docling-project--docling-layout-heron/config.json
+ADD --checksum=sha256:cd38cd59999e7a95d68e487fbe5132df3d4e5c32a0836add57e6126ba0c4eaf1 \
+  https://huggingface.co/docling-project/docling-layout-heron/resolve/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8/preprocessor_config.json /opt/docling-models/docling-project--docling-layout-heron/preprocessor_config.json
+ADD --checksum=sha256:00333a43451945aaf89db8ca9c0a17e75d1537c17db60fdb91aa95f4c7929e0c \
+  https://huggingface.co/docling-project/docling-layout-heron/resolve/8f39ad3c0b4c58e9c2d2c84a38465abf757272d8/model.safetensors /opt/docling-models/docling-project--docling-layout-heron/model.safetensors
+ADD --checksum=sha256:984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36f3cffd \
+  https://huggingface.co/docling-project/docling-models/resolve/fc0f2d45e2218ea24bce5045f58a389aed16dc23/model_artifacts/tableformer/accurate/tm_config.json /opt/docling-models/docling-project--docling-models/model_artifacts/tableformer/accurate/tm_config.json
+ADD --checksum=sha256:2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9 \
+  https://huggingface.co/docling-project/docling-models/resolve/fc0f2d45e2218ea24bce5045f58a389aed16dc23/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors /opt/docling-models/docling-project--docling-models/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors
+
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 
 # Automation intentionally retains npm for isolated candidate verification.
 # Replace its bundled tree from checksum-pinned registry archives. Direct

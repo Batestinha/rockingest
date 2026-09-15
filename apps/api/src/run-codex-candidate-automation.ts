@@ -519,6 +519,43 @@ async function runCriteriaOnce(
   };
 }
 
+async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: unknown): Promise<{
+  artifactIds: string[]; more: boolean; afterArtifactId: string | null;
+}> {
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
+  if (!uuid.test(ingestionRunId) || (afterArtifactId !== undefined && (typeof afterArtifactId !== "string" || !uuid.test(afterArtifactId)))) {
+    throw new Error("Topo matching requires exact source and cursor UUIDs.");
+  }
+  // Trusted application code runs under the existing controller's heavy lease.
+  // There is no model service, alternate authentication, shell or source path.
+  const args = ["-m", "climbing_ingest_worker.topo_matching", "--ingestion-run-id", ingestionRunId,
+    ...(typeof afterArtifactId === "string" ? ["--after-artifact-id", afterArtifactId] : [])];
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = spawn("/app/.venv/bin/python", args, {
+      stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1" }
+    });
+    let stdout = "", stderr = "", outputBytes = 0;
+    const read = (bytes: Buffer, error: boolean) => {
+      outputBytes += bytes.length;
+      if (outputBytes > 128 * 1024) { child.kill("SIGKILL"); reject(new Error("Topo matching output limit exceeded.")); return; }
+      if (error) stderr += bytes.toString(); else stdout += bytes.toString();
+    };
+    child.stdout.on("data", bytes => read(bytes as Buffer, false));
+    child.stderr.on("data", bytes => read(bytes as Buffer, true));
+    child.on("error", reject);
+    child.on("close", code => code === 0 ? resolve(stdout) : reject(new Error("Bounded topo matching failed: " + stderr.slice(-2000))));
+  });
+  const result: unknown = JSON.parse(output);
+  if (!isRecord(result) || !Array.isArray(result.artifactIds) || result.artifactIds.length > 25
+    || !result.artifactIds.every(id => typeof id === "string" && uuid.test(id))
+    || typeof result.more !== "boolean"
+    || (result.more ? typeof result.afterArtifactId !== "string" || !uuid.test(result.afterArtifactId) : result.afterArtifactId !== null)) {
+    throw new Error("Invalid bounded topo matching result.");
+  }
+  return { artifactIds: result.artifactIds as string[], more: result.more, afterArtifactId: result.afterArtifactId as string | null };
+}
+
 async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
   await enqueueEligibleCriteriaJob();
   await enqueueEligibleCandidateReviewJobs(pool, config.limit);
@@ -567,6 +604,16 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
 
     const document = await candidateDocumentForJob(queueJob);
     if (!document) throw new Error("Queued candidate-review resource is unavailable.");
+    if (repairTask === "match_topo_labels") {
+      const result = await runBoundedTopoMatching(document.ingestionRunId, queueJob.input.afterArtifactId);
+      await succeedCodexJob(pool, queueJob, { task: repairTask, artifactCount: result.artifactIds.length },
+        result.more ? { ...queueJob.input, task: repairTask, afterArtifactId: result.afterArtifactId } : null);
+      await recordCandidateAutomationEvent(document, { eventType: "topo_matches_proposed", status: "completed",
+        message: "Source-local topo matching proposals are available for human review.",
+        payload: { codexJobId: queueJob.id, ...result } });
+      await heavyLease.release("completed");
+      return { action: "matched_topo_labels", jobId: queueJob.id, ...result };
+    }
     const context = await exportCodexCandidateReviewContexts(pool, {
       documentId: document.sourceDocumentId,
       ingestionRunId: document.ingestionRunId,
