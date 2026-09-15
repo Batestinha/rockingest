@@ -50,6 +50,7 @@ export const TopoMappingPayloadSchema = z.object({
   schemaVersion: z.literal("rockingest-topo-mapping.v1"),
   assetSubjectId: Id,
   assetStampId: Id,
+  matchHypothesisArtifactId: Id.optional(),
   features: z.array(TopoFeatureSchema).max(250)
 }).strict().superRefine((value, ctx) => {
   const ids = new Set<string>(); const targets = new Set<string>();

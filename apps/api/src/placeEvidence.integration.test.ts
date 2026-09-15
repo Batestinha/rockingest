@@ -335,3 +335,50 @@ databaseTest("map import leaves decoded QR evidence in its separate location rev
     assert.equal(point.subjectKind, "geographic_feature"); assert.equal(point.payload.coordinateObservationId, items[0]!.id);
   } finally { await pool.end(); }
 });
+
+databaseTest("topo-match imports preserve source geometry and require explicit current human route choices", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  const reconciliation = new ReconciliationService(pool);
+  try {
+    const source = await fixture(pool); const raster = await assetFixture(pool, source); await raster.attest();
+    const asset = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: raster.payload,
+      dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Reviewed source topo raster" }));
+    const candidateId = randomUUID();
+    await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,source_page_id,entity_type,raw_payload,source_citations)
+      VALUES($1,$2,$3,$4,'boulder_problem','{"name":{"value":"Visible route"},"sourceIdentity":{"hierarchy":[{"kind":"crag","name":"Source crag"}],"hierarchyCertain":true,"sourceLabel":"1","citationIds":[]}}','[]')`, [candidateId, source.runId, source.documentId, source.pageId]);
+    const cluster = await approve(subjects, await reconciliation.create(actor, { requestId: randomUUID(), candidateIds: [candidateId], reason: "Reviewed route identity" }));
+    const features = [ { id: "line-one", polylines: [[[0.1, 0.1], [0.2, 0.3]], [[0.3, 0.4], [0.4, 0.6]]], displayLabel: "1", componentConfidences: { stroke: 0.8 }, citationIds: [], disposition: "unresolved" },
+      { id: "unknown-line", polylines: [[[0.7, 0.1], [0.9, 0.9]]], displayLabel: "", componentConfidences: {}, citationIds: [], disposition: "unresolved" } ];
+    const topoArtifactId = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'topo_hypothesis_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ assetId: raster.assetId, features })])).rows[0].id;
+    const target = { clusterId: cluster.subjectId, clusterRevision: cluster.revision, clusterStampId: cluster.stamp!.id };
+    const sourceStateSha256 = (await pool.query("SELECT input_sha256 FROM current_reconciliation_source_inputs WHERE ingestion_run_id=$1", [source.runId])).rows[0].input_sha256;
+    const hypothesis = { schemaVersion: "topo_match_hypothesis_v1", sourceDocumentId: source.documentId, sourcePageId: source.pageId, ingestionRunId: source.runId,
+      assetId: raster.assetId, topoArtifactId, sourceInputSha256: evidenceHash("complete immutable matcher inputs"), sourceStateSha256,
+      matches: [{ featureId: "line-one", status: "proposed", candidateIds: [candidateId], sourceCandidateId: candidateId, basis: "exact_source_label", reconciliationTarget: target },
+        { featureId: "unknown-line", status: "needs_match_review", candidateIds: [] }] };
+    const matchArtifactId = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'topo_match_hypothesis_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify(hypothesis)])).rows[0].id;
+    await assert.rejects(place.importArtifact(actor, matchArtifactId, { requestId: randomUUID() }), /exact source topo Asset Stamp/);
+    const request = { requestId: randomUUID(), assetSubjectId: asset.subjectId, assetStampId: asset.stamp!.id };
+    const imported = await place.importArtifact(actor, matchArtifactId, request); const draft = imported.subject as ReviewSubject;
+    assert.deepEqual(await place.importArtifact(actor, matchArtifactId, request), imported);
+    assert.equal(draft.payload.matchHypothesisArtifactId, matchArtifactId); assert.equal(draft.stamp, null);
+    const importedFeatures = draft.payload.features as Array<Record<string, unknown>>;
+    assert.deepEqual(importedFeatures.map((feature) => feature.polylines), features.map((feature) => feature.polylines));
+    assert.ok(importedFeatures.every((feature) => feature.disposition === "unresolved" && feature.target === undefined));
+    assert.equal(draft.dependencies.length, 1);
+    assert.ok((imported.issues as string[]).includes("topo_matches_require_human_target_selection"));
+    const chosen = await subjects.revise(actor, draft.subjectId, { requestId: randomUUID(), expectedRevision: 1,
+      payload: { ...draft.payload, features: [{ ...importedFeatures[0], disposition: "mapped", target }, { ...importedFeatures[1], disposition: "rejected" }] },
+      dependencies: [...draft.dependencies, { subjectId: cluster.subjectId, revision: cluster.revision, stampId: cluster.stamp!.id }],
+      sourceDocumentIds: draft.sourceDocumentIds, citationIds: draft.citationIds, reason: "Human confirmed the visible label and rejected the unrelated line" });
+    const stamped = await approve(subjects, chosen); await assertCurrentSubjectStamp(pool, stamped.subjectId, stamped.stamp!.id);
+    await subjects.stamp(actor, cluster.subjectId, { requestId: randomUUID(), expectedRevision: cluster.revision, expectedDependencySha256: cluster.dependencySha256,
+      decision: "return", reason: "Recheck this proposed route identity" });
+    await assert.rejects(place.importArtifact(actor, matchArtifactId, { ...request, requestId: randomUUID() }), /no longer current/);
+    await reconciliation.identity(actor, candidateId, { requestId: randomUUID(), expectedRevision: 0,
+      identity: { hierarchy: [{ kind: "crag", name: "Source crag" }], hierarchyCertain: true, sourceLabel: "2", citationIds: [source.citationId] }, reason: "Corrected printed label" });
+    await assert.rejects(place.importArtifact(actor, matchArtifactId, { ...request, requestId: randomUUID() }), /rerun topo matching/);
+  } finally { await pool.end(); }
+});

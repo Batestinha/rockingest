@@ -103,6 +103,16 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     if (!attestation.length) invalid("pixel_attestation_required", "Asset Stamp requires a verified canonical pixel attestation");
   } else if (input.subjectKind === "topo_mapping") {
     const parsed = TopoMappingPayloadSchema.parse(input.payload); payload = parsed;
+    if (parsed.matchHypothesisArtifactId) {
+      const match = evidenceRow((await client.query(`SELECT a.payload,r.source_document_id FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id
+        WHERE a.id=$1 AND a.artifact_type='topo_match_hypothesis_v1'`, [parsed.matchHypothesisArtifactId])).rows);
+      const image = evidenceRow((await client.query("SELECT payload_json FROM review_subject_revisions WHERE subject_id=$1 ORDER BY revision DESC LIMIT 1", [parsed.assetSubjectId])).rows);
+      const matchValue = match.payload as Record<string, unknown>;
+      if (!input.sourceDocumentIds.includes(String(match.source_document_id)) || matchValue.assetId !== (image.payload_json as Record<string, unknown>).assetId ||
+          !(await client.query("SELECT 1 FROM evidence_citations WHERE id=ANY($1::text[]) AND extraction_artifact_id=$2 LIMIT 1", [input.citationIds, parsed.matchHypothesisArtifactId])).rows.length) {
+        invalid("topo_match_evidence_mismatch", "Matching proposals must remain cited against the exact source topo raster");
+      }
+    }
     requireDependency(input.dependencies, parsed.assetSubjectId, parsed.assetStampId);
     await assertDependencyKind(client, parsed.assetSubjectId, "topo_asset");
     for (const feature of parsed.features) {

@@ -4,6 +4,7 @@ import { AccessMapPayloadSchema, GeoreferenceJobCreateSchema, SourceAssetReviewP
 import { EvidenceReviewError, evidenceHash, evidenceOperation, evidenceRow, registerEvidenceCitation, requireRevision, type EvidenceClient, type EvidencePool } from "./evidenceReviewStore.js";
 import { appendSubjectRevision, assertCurrentSubjectStamp, createSubject, loadSubject } from "./reviewSubjectService.js";
 import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
+import { prepareTopoMatchImport } from "./topoMatchEvidence.js";
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 const ArtifactImportSchema = z.object({ requestId: z.string().uuid(), assetSubjectId: z.string().uuid().optional(), assetStampId: z.string().uuid().optional() }).strict();
@@ -45,7 +46,7 @@ export class PlaceEvidenceService {
         if (!input.assetSubjectId || !input.assetStampId) throw new EvidenceReviewError(400, "asset_stamp_required", "Select both the source asset subject and its exact Asset Stamp");
         asset = await assertCurrentSubjectStamp(client, input.assetSubjectId, input.assetStampId);
         const assetPayload = SourceAssetReviewPayloadSchema.parse(asset.payload);
-        if (!asset.sourceDocumentIds.includes(sourceDocumentId) || (value.assetSha256 && value.assetSha256 !== assetPayload.sha256)) throw new EvidenceReviewError(400, "artifact_asset_mismatch", "Hypothesis must bind the stamped source raster");
+        if (!asset.sourceDocumentIds.includes(sourceDocumentId) || (value.assetId && value.assetId !== assetPayload.assetId) || (value.assetSha256 && value.assetSha256 !== assetPayload.sha256)) throw new EvidenceReviewError(400, "artifact_asset_mismatch", "Hypothesis must bind the stamped source raster");
       }
       const assetId = asset ? String(asset.payload.assetId) : value.assetId ? String(value.assetId) : value.sourceAssetId ? String(value.sourceAssetId) : null;
       const bindings: Array<{ id: string; disposition: "accepted" | "rejected" | "unresolved" }> = [];
@@ -54,7 +55,14 @@ export class PlaceEvidenceService {
       const observationSubjects: ReviewSubject[] = [];
       const dependencies: ReviewDependency[] = asset ? [{ subjectId: asset.subjectId, revision: asset.revision, stampId: input.assetStampId! }] : [];
       const kind = String(artifact.artifact_type);
-      if (["topo_hypothesis_v1", "access_map_hypothesis_v1"].includes(kind)) {
+      if (kind === "topo_match_hypothesis_v1") {
+        if (!asset) throw new EvidenceReviewError(400, "asset_stamp_required", "Select the exact source topo Asset Stamp before importing matching suggestions");
+        const proposed = await prepareTopoMatchImport(client, artifact, asset);
+        citationIds.push(...proposed.citationIds);
+        subject = await createSubject(client, { subjectKind: "topo_mapping", payload: { schemaVersion: "rockingest-topo-mapping.v1",
+          assetSubjectId: asset.subjectId, assetStampId: input.assetStampId!, matchHypothesisArtifactId: proposed.matchHypothesisArtifactId, features: proposed.features },
+          dependencies, sourceDocumentIds: [sourceDocumentId], citationIds, reason: "Imported source-local route match suggestions for explicit human target selection" });
+      } else if (["topo_hypothesis_v1", "access_map_hypothesis_v1"].includes(kind)) {
         const features = z.array(z.record(z.unknown())).max(250).parse(value.features).map((feature) => ({ ...feature, citationIds, disposition: "unresolved" }));
         if (kind === "access_map_hypothesis_v1") {
           for (const feature of features) bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId, kind: "map_feature", value: feature, citationIds }), disposition: "unresolved" });
@@ -114,7 +122,7 @@ export class PlaceEvidenceService {
           kind: kind === "qr_observations_v1" ? "qr" : "coordinate", value: item, citationIds }), disposition: "unresolved" });
       } else throw new EvidenceReviewError(400, "unsupported_artifact_import", "This artifact remains in its specialized extraction workflow");
       if (subject) for (const binding of bindings) if (!separatelyReviewedItems.has(binding.id)) await client.query(`INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,$4)`, [subject.subjectId, subject.revision, binding.id, binding.disposition]);
-      return { subject, subjects: observationSubjects, itemIds: bindings.map((binding) => binding.id), citationIds, issues: subject || observationSubjects.length ? [] : [["guidebook_observations_v1", "legend_hypotheses_v1"].includes(kind) ? "edition_confirmation_required" : "asset_stamp_or_typed_review_required"] };
+      return { subject, subjects: observationSubjects, itemIds: bindings.map((binding) => binding.id), citationIds, issues: kind === "topo_match_hypothesis_v1" ? ["topo_matches_require_human_target_selection"] : subject || observationSubjects.length ? [] : [["guidebook_observations_v1", "legend_hypotheses_v1"].includes(kind) ? "edition_confirmation_required" : "asset_stamp_or_typed_review_required"] };
     });
   }
   async createGeoreferenceJob(actor: WorkspaceActor, subjectId: string, raw: unknown): Promise<Record<string, unknown>> {
