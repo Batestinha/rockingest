@@ -128,6 +128,20 @@ export async function appendSubjectRevision(client: EvidenceClient, subjectId: s
   [subjectId, input.expectedRevision + 1, JSON.stringify(validation.payload), JSON.stringify(input.dependencies), [...new Set(input.sourceDocumentIds)].sort(),
     [...new Set(input.citationIds)].sort(), JSON.stringify(context), dependencyHash(context, input.dependencies), input.actor ? "human" : "machine",
     input.actor?.topomareUserId ?? null, input.reason]);
+  if (input.expectedRevision > 0) {
+    const items = (await client.query(`SELECT b.item_id,b.disposition,i.item_kind,i.payload_json FROM place_interpretation_revision_items b
+      JOIN place_evidence_items i ON i.id=b.item_id WHERE b.subject_id=$1 AND b.revision=$2`, [subjectId, input.expectedRevision])).rows;
+    for (const item of items) {
+      const raw = item.payload_json as Record<string, unknown>;
+      const values = (validation.payload.features ?? validation.payload.observations ?? validation.payload.symbols ?? []) as Array<{ id: string; disposition: string }>;
+      const selected = item.item_kind === "legend" ? values : values.filter((value) => value.id === raw.id);
+      const dispositions = selected.map((value) => value.disposition === "mapped" ? "accepted" : value.disposition);
+      const disposition = validation.payload.coordinateObservationId === item.item_id ? String(validation.payload.disposition)
+        : !dispositions.length ? String(item.disposition) : dispositions.includes("unresolved") ? "unresolved" : dispositions.includes("accepted") ? "accepted" : "rejected";
+      await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,$4)",
+        [subjectId, input.expectedRevision + 1, item.item_id, disposition]);
+    }
+  }
   return loadSubject(client, subjectId);
 }
 

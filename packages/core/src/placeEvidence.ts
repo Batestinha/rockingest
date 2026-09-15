@@ -223,7 +223,7 @@ export const GeographicFeaturePayloadSchema = z.object({
     z.object({ type: z.literal("LineString"), coordinates: z.array(Coordinate).min(2).max(512) }).strict(),
     z.object({ type: z.literal("Polygon"), coordinates: z.array(z.array(Coordinate).min(4).max(512)).min(1).max(8) }).strict()
   ]),
-  uncertaintyMeters: z.number().finite().nonnegative().max(10),
+  uncertaintyMeters: z.number().finite().nonnegative().nullable(),
   target: ReviewedClusterTargetSchema.optional(),
   mapSubjectId: Id.optional(),
   mapRevision: z.number().int().positive().optional(),
@@ -240,6 +240,7 @@ export const GeographicFeaturePayloadSchema = z.object({
   disposition: z.enum(["accepted", "rejected", "unresolved"]),
   provenance: EvidenceProvenanceSchema
 }).strict().superRefine((value, ctx) => {
+  if ((value.disposition === "accepted" || value.verifiedExplicitCoordinates) && (value.uncertaintyMeters === null || value.uncertaintyMeters > 10)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Accepted or verified geography requires measured uncertainty within ten metres" });
   if (value.origin === "explicit_source_coordinates" && (value.geometry.type !== "Point" || !value.coordinateObservationId)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Explicit coordinates require a point and immutable coordinate observation" });
   if (value.verifiedExplicitCoordinates && !value.explicitVerification) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Verified coordinates require independent reference evidence and source precision" });
   if (value.origin === "accepted_map_transform" && (!value.mapSubjectId || !value.mapRevision || !value.mapStampId || !value.mapFeatureId)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Derived geography requires an exact reviewed map feature" });

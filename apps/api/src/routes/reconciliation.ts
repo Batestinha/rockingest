@@ -56,6 +56,10 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
   app.post(`${prefix}/clusters/:id/refresh`, evidenceHandler(async (request) => service.refresh(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/clusters/:id/override`, evidenceHandler(async (request) => service.override(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/candidates/:id/identity`, evidenceHandler(async (request) => service.identity(evidenceActor(request), evidenceId(request), request.body)));
+  app.get(`${prefix}/candidates/:id/identity`, evidenceHandler(async (request) => {
+    const candidate = (await reconciliationInternals.candidates(pool, [evidenceId(request)]))[0]!;
+    return { candidate, citations: candidate.citations };
+  }));
   app.post(`${prefix}/match`, evidenceHandler(async (request) => service.match(evidenceActor(request), request.body)));
   app.get(`${prefix}/matches`, evidenceHandler(async (request) => {
     const { limit, offset } = EvidencePaginationSchema.parse(request.query);
@@ -78,6 +82,26 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
     return { runs, indexing, limit, offset };
   }));
   app.post(`${prefix}/matches/:id/review`, evidenceHandler(async (request) => service.reviewMatch(evidenceActor(request), evidenceId(request), request.body)));
+  app.get(`${prefix}/matches/:id`, evidenceHandler(async (request) => {
+    const id = evidenceId(request);
+    const match = evidenceRow((await pool.query("SELECT * FROM reconciliation_match_decisions WHERE id=$1", [id])).rows);
+    const candidates = await reconciliationInternals.candidates(pool, [String(match.left_candidate_id), String(match.right_candidate_id)]);
+    const recordedIdentitySha256 = (match.detail_json as Record<string, unknown>).identitySha256;
+    const currentIdentitySha256 = reconciliationInternals.identityFingerprint(candidates[0]!, candidates[1]!);
+    const superseded = (await pool.query(`SELECT 1 FROM candidate_entities c WHERE c.id=ANY($1::uuid[]) AND c.ingestion_run_id<>
+      (SELECT id FROM ingestion_runs WHERE source_document_id=c.source_document_id AND status='completed' ORDER BY created_at DESC,id DESC LIMIT 1) LIMIT 1`, [candidates.map((candidate) => candidate.id)])).rows.length > 0;
+    const memberships = (await pool.query("SELECT candidate_id,cluster_id FROM current_reconciliation_memberships WHERE candidate_id=ANY($1::uuid[])", [candidates.map((candidate) => candidate.id)])).rows;
+    const clusters = [];
+    for (const clusterId of [...new Set(memberships.map((row) => String(row.cluster_id)))]) {
+      const subject = await subjects.get(clusterId);
+      clusters.push({ clusterId, revision: subject.revision, protectedHistory: await reconciliationInternals.protectedCluster(pool, clusterId),
+        candidateIds: memberships.filter((row) => row.cluster_id === clusterId).map((row) => String(row.candidate_id)) });
+    }
+    const citationIds = [...new Set(candidates.flatMap((candidate) => candidate.citationIds))];
+    const citations = (await pool.query("SELECT id,citation_json AS citation FROM evidence_citations WHERE id=ANY($1::text[])", [citationIds])).rows;
+    return { matchId: id, status: match.status, basis: match.basis, detail: match.detail_json, candidates, citations, clusters,
+      recordedIdentitySha256, currentIdentitySha256, stale: superseded || recordedIdentitySha256 !== currentIdentitySha256 };
+  }));
   app.post(`${prefix}/backfill`, evidenceHandler(async (request) => service.backfill(evidenceActor(request), request.body)));
   app.get("/api/internal/source-works", evidenceHandler(async (request) => {
     const { limit, offset } = EvidencePaginationSchema.parse(request.query);

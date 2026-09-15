@@ -105,5 +105,117 @@ databaseTest("visual legends and unnamed walking observations import with exact 
     const legend = ((await place.importArtifact(actor, legendArtifact, { requestId: randomUUID() })).subjects as ReviewSubject[])[0]!;
     assert.equal(legend.subjectKind, "legend"); assert.equal(legend.payload.sourceWorkId, source.workId);
     assert.ok(legend.publicationIssues.includes("unresolved_legend_symbol"));
+    const acceptedLegend = await approve(subjects, await subjects.revise(actor, legend.subjectId, { requestId: randomUUID(), expectedRevision: 1,
+      payload: { ...legend.payload, symbols: (legend.payload.symbols as Record<string, unknown>[]).map((symbol) => ({ ...symbol, disposition: "accepted" })) },
+      dependencies: [], sourceDocumentIds: legend.sourceDocumentIds, citationIds: legend.citationIds, reason: "Verified printed symbol meaning" }));
+    const other = await fixture(pool);
+    await assert.rejects(subjects.create(actor, { requestId: randomUUID(), subjectKind: "place_observation", payload: {
+      schemaVersion: "rockingest-place-observations.v1", observations: [{ id: "parking", kind: "pictogram", subjectName: "Different edition", sourceWording: "P",
+        criterion: "Parking", value: "true", disposition: "accepted", legend: { subjectId: legend.subjectId, revision: acceptedLegend.revision, stampId: acceptedLegend.stamp!.id, symbolId: "parking" },
+        provenance: { sourceDocumentId: other.documentId, sourceWorkId: other.workId, editionAssertionId: other.editionId, extractionVersion: "fixture",
+          origin: "human_corrected", citationIds: [other.citationId] } }] },
+    dependencies: [{ subjectId: legend.subjectId, revision: acceptedLegend.revision, stampId: acceptedLegend.stamp!.id }], sourceDocumentIds: [other.documentId],
+    citationIds: [other.citationId], reason: "Attempt to reuse another edition's legend" }), /outside its declared edition and section/);
+  } finally { await pool.end(); }
+});
+
+databaseTest("geographic acceptance binds the completed worker artifact and refuses changed metrics or image geometry", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const raster = await assetFixture(pool, source); await raster.attest();
+    const asset = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: raster.payload,
+      dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Reviewed source map asset" }));
+    const map = await subjects.create(actor, { requestId: randomUUID(), subjectKind: "access_map", payload: {
+      schemaVersion: "rockingest-access-map.v1", assetSubjectId: asset.subjectId, assetStampId: asset.stamp!.id, state: "image_only",
+      features: [{ id: "parking", kind: "parking", imageGeometry: { type: "Point", coordinates: [0.25, 0.25] }, label: "P", disposition: "accepted", citationIds: [source.citationId] },
+        { id: "road", kind: "road", imageGeometry: { type: "LineString", coordinates: [[0.1, 0.1], [0.2, 0.2]] }, label: "Road", disposition: "accepted", citationIds: [source.citationId] }] },
+    dependencies: [{ subjectId: asset.subjectId, revision: 1, stampId: asset.stamp!.id }], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Confirmed printed parking symbol" });
+    const anchors = [
+      { id: "a", pixel: [0, 0], role: "fit", projectedCoordinates: [500000, 4300000] },
+      { id: "b", pixel: [1000, 0], role: "fit", projectedCoordinates: [501000, 4300000] },
+      { id: "c", pixel: [0, 1000], role: "fit", projectedCoordinates: [500000, 4301000] },
+      { id: "check", pixel: [250, 250], role: "check", projectedCoordinates: [500250, 4300250] }
+    ].map((anchor) => ({ ...anchor, coordinates: [-9, 38.8], crs: "EPSG:4326", reference: `Independent surveyed fixture ${anchor.id}`, uncertaintyMeters: 1 }));
+    const input = { requestId: randomUUID(), expectedRevision: 1, assetId: raster.assetId, sourcePrecisionMeters: 1,
+      anchors: anchors.map(({ projectedCoordinates: _projected, ...anchor }) => anchor) };
+    await assert.rejects(place.createGeoreferenceJob(actor, map.subjectId, { ...input, uncertaintyMeters: 0 }), /Unrecognized key/);
+    const job = await place.createGeoreferenceJob(actor, map.subjectId, input);
+    await assert.rejects(place.importGeoreferenceJob(actor, map.subjectId, String(job.id), { requestId: randomUUID(), expectedRevision: 1 }), /not completed successfully/);
+    const georeferencing = { schemaVersion: "rockingest-affine-georeference.v1", state: "georeference_proposed", sourceCrs: "IMAGE_PIXELS", targetCrs: "EPSG:4326", fitCrs: "EPSG:32629",
+      axisOrder: "longitude_latitude", anchors: anchors.map((anchor) => ({ ...anchor, reviewerUserId: actor.topomareUserId })),
+      coefficients: [1, 0, 500000, 0, 1, 4300000], validityExtent: [[0, 0], [1000, 0], [0, 1000]],
+      fitResidualsMeters: ["a", "b", "c"].map((anchorId) => ({ anchorId, error: 0 })), independentCheckErrorsMeters: [{ anchorId: "check", error: 0 }],
+      sourcePrecisionMeters: 1, uncertaintyMeters: 2, toleranceMeters: 10, engine: { fixture: "bounded worker output" }, issues: [] };
+    const output = { schemaVersion: "affine_georeference_v1", sourceDocumentId: source.documentId, sourcePageId: source.pageId, subjectId: map.subjectId,
+      expectedRevision: 1, computationJobId: job.id, georeferencing, geographicFeatures: [{ featureId: "parking", geometry: { type: "Point", coordinates: [-9, 38.8] }, uncertaintyMeters: 2 },
+        { featureId: "road", geometry: { type: "LineString", coordinates: [[-9, 38.8], [-8.999, 38.801]] }, uncertaintyMeters: 2 }] };
+    const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'affine_georeference_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify(output)])).rows[0].id;
+    await pool.query("UPDATE evidence_computation_jobs SET state='succeeded',artifact_id=$2,attempt_count=1,completed_at=clock_timestamp() WHERE id=$1", [job.id, artifact]);
+    const proposed = await place.importGeoreferenceJob(actor, map.subjectId, String(job.id), { requestId: randomUUID(), expectedRevision: 1 });
+    assert.equal(proposed.payload.state, "georeference_proposed"); assert.ok(proposed.publicationIssues.includes("georeference_not_accepted"));
+    const acceptedPayload = { ...proposed.payload, state: "georeference_accepted", georeferencing: { ...(proposed.payload.georeferencing as Record<string, unknown>), state: "georeference_accepted" } };
+    const revision = { requestId: randomUUID(), expectedRevision: 2, payload: acceptedPayload, dependencies: proposed.dependencies,
+      sourceDocumentIds: proposed.sourceDocumentIds, citationIds: proposed.citationIds, reason: "Independent checks reviewed within ten metres" };
+    await assert.rejects(subjects.revise(actor, map.subjectId, { ...revision, payload: { ...acceptedPayload,
+      georeferencing: { ...acceptedPayload.georeferencing, uncertaintyMeters: 0 } } }), /exact bounded worker output/);
+    await assert.rejects(subjects.revise(actor, map.subjectId, { ...revision, payload: { ...acceptedPayload,
+      features: (proposed.payload.features as Record<string, unknown>[]).map((feature) => ({ ...feature, imageGeometry: { type: "Point", coordinates: [0.3, 0.3] } })) } }), /geometry changed since computation/);
+    const accepted = await approve(subjects, await subjects.revise(actor, map.subjectId, revision));
+    await assertCurrentSubjectStamp(pool, map.subjectId, accepted.stamp!.id);
+    const selection = { requestId: randomUUID(), expectedRevision: accepted.revision, mapStampId: accepted.stamp!.id, featureIds: ["parking", "road"] };
+    const selected = await place.createGeographicFeatures(actor, map.subjectId, selection);
+    const draft = (selected.subjects as ReviewSubject[])[0]!;
+    assert.equal(draft.payload.disposition, "unresolved"); assert.equal(draft.stamp, null);
+    assert.equal((selected.issues as Array<{ code: string }>)[0]!.code, "unsupported_geographic_meaning");
+    assert.deepEqual(draft.payload.geometry, output.geographicFeatures[0]!.geometry);
+    assert.deepEqual(await place.createGeographicFeatures(actor, map.subjectId, selection), selected);
+    await assert.rejects(place.createGeographicFeatures(actor, map.subjectId, { ...selection, requestId: randomUUID(), geometry: { type: "Point", coordinates: [0, 0] } }), /Unrecognized key/);
+    const point = await subjects.create(actor, { requestId: randomUUID(), subjectKind: "geographic_feature", payload: {
+      schemaVersion: "rockingest-geographic-feature.v1", kind: "parking", label: "Parking", origin: "accepted_map_transform", crs: "EPSG:4326", axisOrder: "longitude_latitude",
+      geometry: output.geographicFeatures[0]!.geometry, uncertaintyMeters: 2, mapSubjectId: map.subjectId, mapRevision: accepted.revision, mapStampId: accepted.stamp!.id,
+      mapFeatureId: "parking", verifiedExplicitCoordinates: false, disposition: "accepted", provenance: { sourceDocumentId: source.documentId, sourcePageId: source.pageId,
+        sourceWorkId: source.workId, editionAssertionId: source.editionId, extractionArtifactId: artifact, extractionVersion: "fixture", origin: "deterministic", citationIds: [source.citationId] } },
+    dependencies: [{ subjectId: map.subjectId, revision: accepted.revision, stampId: accepted.stamp!.id }], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Reviewed exact transformed parking feature" });
+    const stamped = await approve(subjects, point); await assertCurrentSubjectStamp(pool, point.subjectId, stamped.stamp!.id);
+    await assert.rejects(pool.query("UPDATE evidence_computation_jobs SET request_json='{}' WHERE id=$1", [job.id]), /immutable/);
+  } finally { await pool.end(); }
+});
+
+databaseTest("coordinate interpretation preserves unknown precision and requires independent human verification", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool);
+    const observation = { status: "coordinate_candidate", crs: "EPSG:4326", semantics: "destination", coordinates: [-9, 38.8], issues: [] };
+    const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ items: [observation] })])).rows[0].id;
+    const imported = await place.importArtifact(actor, artifact, { requestId: randomUUID() });
+    const draft = await place.createCoordinateInterpretation(actor, (imported.itemIds as string[])[0]!, { requestId: randomUUID(), kind: "parking", label: "Printed parking point", reason: "Explicit source destination selected" });
+    assert.equal(draft.payload.uncertaintyMeters, null); assert.equal(draft.payload.disposition, "unresolved"); assert.equal(draft.stamp, null);
+    assert.ok(draft.publicationIssues.includes("explicit_coordinate_verification_required"));
+    const revision = { requestId: randomUUID(), expectedRevision: 1, dependencies: draft.dependencies, sourceDocumentIds: draft.sourceDocumentIds,
+      citationIds: draft.citationIds, reason: "Compared source destination with independent survey" };
+    await assert.rejects(subjects.revise(actor, draft.subjectId, { ...revision, payload: { ...draft.payload, disposition: "accepted" } }), /measured uncertainty within ten metres/);
+    const accepted = await subjects.revise(actor, draft.subjectId, { ...revision, payload: { ...draft.payload, disposition: "accepted", uncertaintyMeters: 2,
+      verifiedExplicitCoordinates: true, explicitVerification: { sourcePrecisionMeters: 1, coordinates: [-9, 38.8], reference: "Independent survey fixture", uncertaintyMeters: 1 } } });
+    const stamped = await approve(subjects, accepted); await assertCurrentSubjectStamp(pool, draft.subjectId, stamped.stamp!.id);
+  } finally { await pool.end(); }
+});
+
+databaseTest("readiness caps dependency inspection at500 subjects and reports conservative truncation", async (t) => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool);
+  try {
+    const source = await fixture(pool); const raster = await assetFixture(pool, source); await raster.attest();
+    const asset = await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: raster.payload, dependencies: [],
+      sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Readiness performance fixture" });
+    const ids = Array.from({ length: 501 }, () => randomUUID());
+    await pool.query("INSERT INTO review_subjects(id,subject_kind) SELECT unnest($1::uuid[]),'topo_asset'", [ids]);
+    await pool.query(`INSERT INTO review_subject_revisions(subject_id,revision,payload_json,dependencies_json,source_document_ids,citation_ids,evidence_context_json,
+      dependency_sha256,origin,actor_topomare_user_id,reason) SELECT id,1,r.payload_json,r.dependencies_json,r.source_document_ids,r.citation_ids,r.evidence_context_json,
+      r.dependency_sha256,'machine',NULL,'Readiness cardinality fixture' FROM unnest($1::uuid[]) id CROSS JOIN review_subject_revisions r WHERE r.subject_id=$2 AND r.revision=1`, [ids, asset.subjectId]);
+    const started = performance.now(); const readiness = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
+    t.diagnostic(`500 current asset subjects inspected in ${Math.round(performance.now() - started)}ms in the isolated bounded lane`);
+    assert.equal(readiness.totalSubjects, 502); assert.equal(readiness.checkedSubjects, 500); assert.equal(readiness.truncated, true);
+    assert.equal(readiness.complete, false); assert.equal(readiness.publicationComplete, false);
   } finally { await pool.end(); }
 });

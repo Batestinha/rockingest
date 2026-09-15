@@ -15,6 +15,8 @@ import { appendSubjectRevision, assertCurrentSubjectStamp, createSubject, loadSu
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 interface CandidateRecord extends IdentityCandidate {
+  identityRevision: number;
+  citations: Array<{ id: string; citation: Record<string, unknown> }>;
   sourcePageId: string | null; ingestionRunId: string; payload: Record<string, unknown>;
   citationIds: string[]; sourceWorkId: string | null; editionAssertionId: string | null;
   confirmedDate: FieldObservation["confirmedDate"]; sourceSha256: string; sourceKind: string; capturedAt: string;
@@ -42,9 +44,9 @@ function inferredIdentity(payload: Record<string, unknown>, entityType: string, 
 
 async function candidates(client: EvidenceClient, ids: readonly string[], recordCitations = false): Promise<CandidateRecord[]> {
   const rows = (await client.query(`SELECT c.*,d.sha256,d.source_kind,d.captured_at,
-    i.identity_json,a.id AS edition_assertion_id,a.source_work_id,a.date_value,a.date_precision
+    i.identity_json,i.revision AS identity_revision,a.id AS edition_assertion_id,a.source_work_id,a.date_value,a.date_precision
     FROM candidate_entities c JOIN source_documents d ON d.id=c.source_document_id
-    LEFT JOIN LATERAL (SELECT identity_json FROM candidate_identity_contexts WHERE candidate_id=c.id ORDER BY revision DESC LIMIT 1) i ON true
+    LEFT JOIN LATERAL (SELECT identity_json,revision FROM candidate_identity_contexts WHERE candidate_id=c.id ORDER BY revision DESC LIMIT 1) i ON true
     LEFT JOIN LATERAL (SELECT * FROM source_edition_assertions WHERE source_document_id=c.source_document_id ORDER BY revision DESC LIMIT 1) a ON true
     WHERE c.id=ANY($1::uuid[]) ORDER BY c.created_at,c.id`, [[...new Set(ids)]])).rows;
   if (rows.length !== new Set(ids).size) throw new EvidenceReviewError(404, "candidate_not_found", "One or more candidates do not exist");
@@ -54,16 +56,18 @@ async function candidates(client: EvidenceClient, ids: readonly string[], record
     const normalized = asRecord(row.normalized_payload);
     const payload = { ...raw, ...normalized };
     const citationIds: string[] = [];
+    const sourceCitations: CandidateRecord["citations"] = [];
     for (const citation of (row.source_citations as unknown[]).length ? row.source_citations as unknown[] : [{}]) {
       const citationValue = { ...asRecord(citation), candidateId: String(row.id), sourceDocumentId: String(row.source_document_id),
         ...(row.source_page_id ? { sourcePageId: String(row.source_page_id) } : {}) };
-      citationIds.push(recordCitations ? await registerEvidenceCitation(client, { sourceDocumentId: String(row.source_document_id), sourcePageId: row.source_page_id ? String(row.source_page_id) : null,
-        citation: citationValue }) : `citation:${evidenceHash(citationValue)}`);
+      const citationId = recordCitations ? await registerEvidenceCitation(client, { sourceDocumentId: String(row.source_document_id), sourcePageId: row.source_page_id ? String(row.source_page_id) : null,
+        citation: citationValue }) : `citation:${evidenceHash(citationValue)}`;
+      citationIds.push(citationId); sourceCitations.push({ id: citationId, citation: citationValue });
     }
     const identity = row.identity_json ? IdentityContextSchema.parse(row.identity_json) : inferredIdentity(payload, String(row.entity_type), citationIds);
     records.push({ id: String(row.id), sourceDocumentId: String(row.source_document_id), sourcePageId: row.source_page_id ? String(row.source_page_id) : null,
       ingestionRunId: String(row.ingestion_run_id), entityType: String(row.entity_type), name: textField(payload, "name") ?? textField(payload, "title") ?? String(row.display_name ?? ""),
-      payload, citationIds, identity, sourceWorkId: row.source_work_id ? String(row.source_work_id) : null,
+      payload, citationIds, citations: sourceCitations, identity, identityRevision: Number(row.identity_revision ?? 0), sourceWorkId: row.source_work_id ? String(row.source_work_id) : null,
       editionAssertionId: row.edition_assertion_id ? String(row.edition_assertion_id) : null,
       confirmedDate: row.date_precision ? { precision: row.date_precision as "year" | "month" | "day", value: String(row.date_value) } : null,
       sourceSha256: String(row.sha256), sourceKind: String(row.source_kind), capturedAt: evidenceDate(row.captured_at) });
@@ -377,7 +381,7 @@ export class ReconciliationService {
   async identity(actor: WorkspaceActor, candidateId: string, raw: unknown): Promise<Record<string, unknown>> {
     const input = CandidateIdentityUpdateSchema.parse(raw);
     return evidenceOperation(this.pool, actor, `candidate.identity:${candidateId}`, input, async (client) => {
-      const candidate = (await candidates(client, [candidateId]))[0]!;
+      const candidate = (await candidates(client, [candidateId], true))[0]!;
       const latest = (await client.query("SELECT revision FROM candidate_identity_contexts WHERE candidate_id=$1 ORDER BY revision DESC LIMIT 1", [candidateId])).rows[0];
       requireRevision(latest ? Number(latest.revision) : 0, input.expectedRevision);
       await assertEvidenceCitations(client, input.identity.citationIds, [candidate.sourceDocumentId]);
@@ -513,4 +517,4 @@ export class ReconciliationService {
   }
 }
 
-export const reconciliationInternals = { candidates, inferredIdentity, activePolicies, currentMembers, protectedCluster, clusterPayload, createCluster, refreshCluster, BackfillSchema };
+export const reconciliationInternals = { candidates, inferredIdentity, identityFingerprint, activePolicies, currentMembers, protectedCluster, clusterPayload, createCluster, refreshCluster, BackfillSchema };

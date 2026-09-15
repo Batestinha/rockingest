@@ -109,6 +109,7 @@ export async function advanceReconciliationOnce(pool: EvidencePool): Promise<Rec
 export interface SourceReviewReadiness {
   sourceDocumentId: string; totalSubjects: number; checkedSubjects: number; currentApproved: number;
   pending: number; stale: number; blocked: number; unclusteredCandidates: number; truncated: boolean; complete: boolean;
+  currentApprovedPublishable: number; pendingPublication: number; submitted: number; publicationComplete: boolean;
 }
 /** Bounded, conservative summaries: an unchecked subject never counts as ready. */
 export async function sourceReviewReadiness(client: EvidenceClient, sourceDocumentIds: string[]): Promise<SourceReviewReadiness[]> {
@@ -123,10 +124,15 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
       AND NOT EXISTS(SELECT 1 FROM codex_candidate_decision_proposals p WHERE p.candidate_entity_id=c.id AND p.status='applied')) AS unclustered
     FROM source_documents d LEFT JOIN latest l ON d.id=ANY(l.source_document_ids) WHERE d.id=ANY($1::uuid[]) GROUP BY d.id`, [sourceDocumentIds])).rows;
   const summaries = new Map(totals.map((row) => [String(row.id), { sourceDocumentId: String(row.id), totalSubjects: Number(row.total), checkedSubjects: 0,
-    currentApproved: 0, pending: 0, stale: 0, blocked: 0, unclusteredCandidates: Number(row.unclustered), truncated: false, complete: false }]));
+    currentApproved: 0, pending: 0, stale: 0, blocked: 0, unclusteredCandidates: Number(row.unclustered), truncated: false, complete: false,
+    currentApprovedPublishable: 0, pendingPublication: 0, submitted: 0, publicationComplete: false }]));
   const ids = (await client.query(`SELECT subject_id FROM(SELECT DISTINCT ON(subject_id) subject_id,source_document_ids,payload_json FROM review_subject_revisions ORDER BY subject_id,revision DESC) r
     JOIN review_subjects s ON s.id=r.subject_id WHERE source_document_ids && $1::uuid[] AND(s.subject_kind<>'reconciliation' OR r.payload_json->>'state'='active')
     ORDER BY subject_id LIMIT 500`, [sourceDocumentIds])).rows;
+  const receipts = (await client.query(`SELECT p.subject_id,p.final_stamp_id,r.central_state FROM catalog_subject_publication_snapshots p
+    JOIN LATERAL(SELECT central_state FROM catalog_subject_publication_receipts WHERE snapshot_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON true
+    WHERE p.subject_id=ANY($1::uuid[])`, [ids.map((row) => row.subject_id)])).rows;
+  const publicationKinds = new Set(["reconciliation", "topo_mapping", "access_map", "geographic_feature", "place_observation"]);
   for (const row of ids) {
     const subject = await loadSubject(client, String(row.subject_id));
     const currentStamp = subject.stamp?.decision === "approve" && subject.stamp.revision === subject.revision && subject.stamp.dependencySha256 === subject.dependencySha256;
@@ -137,11 +143,20 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
       else if (subject.publicationIssues.length) summary.blocked += 1;
       else if (currentStamp) summary.currentApproved += 1;
       else summary.pending += 1;
+      const acceptedInterpretation = subject.subjectKind === "place_observation" ? (subject.payload.observations as Array<{ disposition: string }>).some((item) => item.disposition === "accepted")
+        : subject.subjectKind === "geographic_feature" ? subject.payload.disposition === "accepted" : true;
+      const supportedEntity = subject.subjectKind !== "reconciliation" || ["area", "crag", "sector", "wall", "boulder", "boulder_problem", "sport_route", "multipitch_route", "pitch"].includes(String(subject.payload.entityType));
+      if (!subject.stale && !subject.publicationIssues.length && currentStamp && publicationKinds.has(subject.subjectKind) && acceptedInterpretation && supportedEntity) {
+        summary.currentApprovedPublishable += 1;
+        if (receipts.some((receipt) => receipt.subject_id === subject.subjectId && receipt.final_stamp_id === subject.stamp!.id && ["SUBMITTED", "IN_REVIEW", "ACCEPTED"].includes(String(receipt.central_state)))) summary.submitted += 1;
+        else summary.pendingPublication += 1;
+      }
     }
   }
   for (const summary of summaries.values()) {
     summary.truncated = summary.checkedSubjects < summary.totalSubjects;
     summary.complete = !summary.truncated && summary.pending === 0 && summary.stale === 0 && summary.blocked === 0 && summary.unclusteredCandidates === 0;
+    summary.publicationComplete = summary.complete && summary.pendingPublication === 0;
   }
   return [...summaries.values()];
 }

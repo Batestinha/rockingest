@@ -7,6 +7,10 @@ import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 const ArtifactImportSchema = z.object({ requestId: z.string().uuid(), assetSubjectId: z.string().uuid().optional(), assetStampId: z.string().uuid().optional() }).strict();
 const JobImportSchema = z.object({ requestId: z.string().uuid(), expectedRevision: z.number().int().positive() }).strict();
+const GeographicFeaturesSchema = z.object({ requestId: z.string().uuid(), expectedRevision: z.number().int().positive(), mapStampId: z.string().uuid(),
+  featureIds: z.array(z.string().trim().min(1).max(4000)).min(1).max(250) }).strict();
+const CoordinateInterpretationSchema = z.object({ requestId: z.string().uuid(), kind: z.enum(["parking", "trailhead", "access", "hazard"]),
+  label: z.string().trim().min(1).max(4000), reason: z.string().trim().min(1).max(4000) }).strict();
 const rawRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 async function persistItem(client: EvidenceClient, input: { sourceDocumentId: string; sourcePageId: string | null; assetId: string | null;
   artifactId: string; kind: string; value: Record<string, unknown>; citationIds: string[] }): Promise<string> {
@@ -144,6 +148,63 @@ export class PlaceEvidenceService {
       const georeferencing = { ...rawGeo, state: "georeference_proposed", computationArtifactId: String(job.artifact_id) };
       return appendSubjectRevision(client, subjectId, { expectedRevision: subject.revision, payload: { ...payload, state: "georeference_proposed", georeferencing },
         dependencies: subject.dependencies, sourceDocumentIds: subject.sourceDocumentIds, citationIds: subject.citationIds, reason: "Imported bounded affine alignment for human review", actor });
+    });
+  }
+  async createGeographicFeatures(actor: WorkspaceActor, subjectId: string, raw: unknown): Promise<Record<string, unknown>> {
+    const input = GeographicFeaturesSchema.parse(raw);
+    return evidenceOperation(this.pool, actor, `map.geographic_features:${subjectId}`, input, async (client) => {
+      if (new Set(input.featureIds).size !== input.featureIds.length) throw new EvidenceReviewError(400, "duplicate_feature_selection", "Select each map feature once");
+      const subject = await assertCurrentSubjectStamp(client, subjectId, input.mapStampId); requireRevision(subject.revision, input.expectedRevision);
+      if (subject.subjectKind !== "access_map") throw new EvidenceReviewError(400, "invalid_subject_kind", "Geographic feature selection requires an access map");
+      const map = AccessMapPayloadSchema.parse(subject.payload);
+      if (map.state !== "georeference_accepted" || !map.georeferencing) throw new EvidenceReviewError(409, "map_georeference_required", "Review and stamp accepted map alignment before deriving geography");
+      const asset = await assertCurrentSubjectStamp(client, map.assetSubjectId, map.assetStampId);
+      const raster = SourceAssetReviewPayloadSchema.parse(asset.payload);
+      const source = evidenceRow((await client.query("SELECT source_document_id,source_page_id FROM source_asset_evidence WHERE source_asset_id=$1 AND id=$2", [raster.assetId, raster.evidenceId])).rows);
+      const edition = evidenceRow((await client.query("SELECT id,source_work_id FROM source_edition_assertions WHERE source_document_id=$1 ORDER BY revision DESC LIMIT 1", [source.source_document_id])).rows,
+        "Confirm this map's source edition before deriving geographic observations");
+      const artifact = evidenceRow((await client.query("SELECT payload,extractor_version FROM extraction_artifacts WHERE id=$1 AND artifact_type='affine_georeference_v1'", [map.georeferencing.computationArtifactId])).rows);
+      const computed = rawRecord(artifact.payload).geographicFeatures as Array<{ featureId: string; geometry: Record<string, unknown>; uncertaintyMeters: number }>;
+      const subjects: ReviewSubject[] = []; const issues: Array<{ featureId: string; code: string; message: string }> = [];
+      const kinds: Record<string, string> = { parking: "parking", trailhead: "trailhead", approach: "approach", depicted_boundary: "boundary", access: "access", hazard: "hazard" };
+      for (const id of input.featureIds) {
+        const feature = map.features.find((item) => item.id === id && item.disposition === "accepted");
+        if (!feature) throw new EvidenceReviewError(400, "map_feature_not_accepted", "Every selected feature must be accepted in this exact reviewed map revision");
+        const geographic = computed?.find((item) => item.featureId === id);
+        if (!geographic) throw new EvidenceReviewError(409, "georeference_feature_missing", "A selected feature has no immutable worker geometry");
+        if (!kinds[feature.kind]) { issues.push({ featureId: id, code: "unsupported_geographic_meaning", message: "Road depictions and sector markers need a separately reviewed geographic meaning" }); continue; }
+        if (feature.kind === "depicted_boundary" && !feature.meaningConfirmed) { issues.push({ featureId: id, code: "boundary_meaning_unconfirmed", message: "Confirm what the depicted boundary means before interpreting geographic extent" }); continue; }
+        if (!feature.label.trim()) { issues.push({ featureId: id, code: "map_feature_label_required", message: "Review a descriptive feature label before creating its geographic interpretation" }); continue; }
+        subjects.push(await createSubject(client, { subjectKind: "geographic_feature", payload: {
+          schemaVersion: "rockingest-geographic-feature.v1", kind: kinds[feature.kind], label: feature.label, origin: "accepted_map_transform", crs: "EPSG:4326", axisOrder: "longitude_latitude",
+          geometry: geographic.geometry, uncertaintyMeters: geographic.uncertaintyMeters, mapSubjectId: subjectId, mapRevision: subject.revision, mapStampId: input.mapStampId,
+          mapFeatureId: id, verifiedExplicitCoordinates: false, disposition: "unresolved", ...(feature.target ? { target: feature.target } : {}),
+          provenance: { sourceDocumentId: source.source_document_id, sourceWorkId: edition.source_work_id, editionAssertionId: edition.id,
+            ...(source.source_page_id ? { sourcePageId: source.source_page_id } : {}), assetId: raster.assetId, extractionArtifactId: map.georeferencing.computationArtifactId,
+            extractionVersion: String(artifact.extractor_version ?? "unknown"), origin: "deterministic", citationIds: subject.citationIds } },
+        dependencies: [{ subjectId, revision: subject.revision, stampId: input.mapStampId }, ...(feature.target ? [{ subjectId: feature.target.clusterId, revision: feature.target.clusterRevision, stampId: feature.target.clusterStampId }] : [])],
+        sourceDocumentIds: subject.sourceDocumentIds, citationIds: subject.citationIds, reason: "Explicitly selected exact transformed map feature for separate human interpretation" }));
+      }
+      return { subjects, issues, mapSubjectId: subjectId, mapRevision: subject.revision, mapStampId: input.mapStampId };
+    });
+  }
+  async createCoordinateInterpretation(actor: WorkspaceActor, itemId: string, raw: unknown): Promise<ReviewSubject> {
+    const input = CoordinateInterpretationSchema.parse(raw);
+    return evidenceOperation(this.pool, actor, `coordinate.interpretation:${itemId}`, input, async (client) => {
+      const item = evidenceRow((await client.query("SELECT * FROM place_evidence_items WHERE id=$1 AND item_kind='coordinate'", [itemId])).rows);
+      const coordinate = rawRecord(item.payload_json);
+      const edition = evidenceRow((await client.query("SELECT id,source_work_id FROM source_edition_assertions WHERE source_document_id=$1 ORDER BY revision DESC LIMIT 1", [item.source_document_id])).rows,
+        "Confirm the coordinate observation's source edition before interpretation");
+      const uncertainty = typeof coordinate.uncertaintyMeters === "number" && Number.isFinite(coordinate.uncertaintyMeters) && coordinate.uncertaintyMeters >= 0 ? coordinate.uncertaintyMeters : null;
+      const created = await createSubject(client, { subjectKind: "geographic_feature", payload: {
+        schemaVersion: "rockingest-geographic-feature.v1", kind: input.kind, label: input.label, origin: "explicit_source_coordinates", crs: "EPSG:4326", axisOrder: "longitude_latitude",
+        geometry: { type: "Point", coordinates: coordinate.coordinates }, uncertaintyMeters: uncertainty, coordinateObservationId: itemId, verifiedExplicitCoordinates: false, disposition: "unresolved",
+        provenance: { sourceDocumentId: item.source_document_id, sourceWorkId: edition.source_work_id, editionAssertionId: edition.id,
+          ...(item.source_page_id ? { sourcePageId: item.source_page_id } : {}), ...(item.source_asset_id ? { assetId: item.source_asset_id } : {}),
+          ...(item.extraction_artifact_id ? { extractionArtifactId: item.extraction_artifact_id } : {}), extractionVersion: "coordinate-interpretation.v1", origin: "human_corrected", citationIds: item.citation_ids } },
+      dependencies: [], sourceDocumentIds: [String(item.source_document_id)], citationIds: item.citation_ids as string[], reason: input.reason, actor });
+      await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'unresolved')", [created.subjectId, created.revision, itemId]);
+      return created;
     });
   }
 }

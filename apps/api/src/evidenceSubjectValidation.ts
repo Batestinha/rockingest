@@ -135,6 +135,10 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
       if (parsed.state === "georeference_accepted") {
         const failures = georeferenceAcceptanceIssues(parsed.georeferencing);
         if (failures.length) invalid("georeference_accuracy_gate", `Geographic acceptance failed: ${failures.join(", ")}`);
+        const computed = Array.isArray(artifact.geographicFeatures) ? artifact.geographicFeatures as Array<{ featureId?: string }> : [];
+        if (parsed.features.some((feature) => feature.disposition === "accepted" && !computed.some((item) => item.featureId === feature.id))) {
+          invalid("georeference_feature_missing", "Every accepted map feature must have bounded worker geometry; recompute after accepting additional features");
+        }
       } else issues.push("georeference_not_accepted");
       const assetRow = evidenceRow((await client.query("SELECT payload_json FROM review_subject_revisions WHERE subject_id=$1 ORDER BY revision DESC LIMIT 1", [parsed.assetSubjectId])).rows);
       const assetPayload = SourceAssetReviewPayloadSchema.parse(assetRow.payload_json);
@@ -194,7 +198,7 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
       if (parsed.verifiedExplicitCoordinates && parsed.explicitVerification && parsed.geometry.type === "Point") {
         const requiredUncertainty = explicitCoordinateErrorMeters(parsed.geometry.coordinates, parsed.explicitVerification.coordinates) +
           parsed.explicitVerification.sourcePrecisionMeters + parsed.explicitVerification.uncertaintyMeters;
-        if (requiredUncertainty > parsed.uncertaintyMeters || requiredUncertainty > 10) invalid("explicit_coordinate_accuracy_gate", "Independent point error and conservative uncertainty exceed the declared 10-metre bound");
+        if (parsed.uncertaintyMeters === null || requiredUncertainty > parsed.uncertaintyMeters || requiredUncertainty > 10) invalid("explicit_coordinate_accuracy_gate", "Independent point error and conservative uncertainty exceed the declared 10-metre bound");
       }
     } else {
       requireDependency(input.dependencies, parsed.mapSubjectId!, parsed.mapStampId!, parsed.mapRevision!);
@@ -205,7 +209,7 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
       const computed = (artifact.geographicFeatures as Array<Record<string, unknown>> | undefined)?.find((item) => item.featureId === parsed.mapFeatureId);
       const mapFeature = map.features.find((item) => item.id === parsed.mapFeatureId && item.disposition === "accepted");
       if (!computed || !mapFeature || canonicalEvidenceJson(computed.geometry) !== canonicalEvidenceJson(parsed.geometry) ||
-          Number(computed.uncertaintyMeters) > parsed.uncertaintyMeters) invalid("geographic_geometry_mismatch", "Geographic geometry must match the exact worker transformation of the reviewed map feature");
+          parsed.uncertaintyMeters === null || Number(computed.uncertaintyMeters) > parsed.uncertaintyMeters) invalid("geographic_geometry_mismatch", "Geographic geometry must match the exact worker transformation of the reviewed map feature");
       if (parsed.kind === "boundary" && (mapFeature.kind !== "depicted_boundary" || !mapFeature.meaningConfirmed)) invalid("boundary_meaning_unconfirmed", "A depicted grouping is not a geographic boundary without explicit interpretation");
     }
   } else invalid("legacy_subject_read_only", "Legacy candidate stamps remain in their original review workflow");

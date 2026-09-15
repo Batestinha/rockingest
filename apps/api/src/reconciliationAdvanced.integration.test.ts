@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import pg from "pg";
 import { canonicalEvidenceJson, type ReviewSubject } from "@topomare/rockingest-core";
-import { ReconciliationService } from "./reconciliationService.js";
+import { ReconciliationService, reconciliationInternals } from "./reconciliationService.js";
 import { ReviewSubjectService, assertCurrentSubjectStamp } from "./reviewSubjectService.js";
 import { evidenceHash, registerEvidenceCitation } from "./evidenceReviewStore.js";
 import { advanceReconciliationOnce, sourceReviewReadiness } from "./reconciliationCoordinator.js";
@@ -62,6 +62,21 @@ databaseTest("repeated source runs replace observations without adding a source 
   } finally { await pool.end(); }
 });
 
+databaseTest("identity review exposes revision zero without mutating reads and binds immutable source citations on edit", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const service = new ReconciliationService(pool);
+  try {
+    const entry = await source(pool, randomUUID(), "Source route");
+    const candidate = (await reconciliationInternals.candidates(pool, [entry.candidateId]))[0]!;
+    assert.equal(candidate.identityRevision, 0); assert.equal(candidate.citations.length, 1);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM evidence_citations WHERE source_document_id=$1", [entry.documentId])).rows[0].n, 0);
+    const input = { requestId: randomUUID(), expectedRevision: 0, identity: { ...candidate.identity, sourceLabel: "9", citationIds: candidate.citationIds }, reason: "Read explicit source-local route number" };
+    const changed = await service.identity(actor, entry.candidateId, input);
+    assert.equal(changed.revision, 1);
+    assert.equal((await reconciliationInternals.candidates(pool, [entry.candidateId]))[0]!.identityRevision, 1);
+    await assert.rejects(service.identity(actor, entry.candidateId, { ...input, requestId: randomUUID() }), /reviewed revision has changed/);
+  } finally { await pool.end(); }
+});
+
 databaseTest("ambiguous matches invalidate existing approval and require an exact human decision", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const service = new ReconciliationService(pool); const subjects = new ReviewSubjectService(pool);
   try {
@@ -91,8 +106,15 @@ databaseTest("a sealed snapshot protects identity changes and submitted splits r
     const scope = randomUUID(); const a = await source(pool, scope, "Protected route"); const b = await source(pool, scope, "Protected route");
     const cluster = await service.create(actor, { requestId: randomUUID(), candidateIds: [a.candidateId, b.candidateId], reason: "Reviewed source identity" });
     const stamped = await approve(subjects, cluster); const snapshotId = await sealFixture(pool, stamped);
+    const pending = (await sourceReviewReadiness(pool, [a.documentId]))[0]!;
+    assert.equal(pending.currentApprovedPublishable, 1); assert.equal(pending.pendingPublication, 1); assert.equal(pending.submitted, 0);
     const priorBytes = (await pool.query("SELECT envelope_canonical_json,evidence_canonical_json FROM catalog_subject_publication_snapshots WHERE id=$1", [snapshotId])).rows[0];
+    await pool.query(`INSERT INTO catalog_subject_publication_receipts(snapshot_id,central_proposal_id,central_state,central_payload_sha256,central_created)
+      SELECT id,$2,'SUBMITTED',envelope_sha256,true FROM catalog_subject_publication_snapshots WHERE id=$1`, [snapshotId, randomUUID()]);
+    const submitted = (await sourceReviewReadiness(pool, [a.documentId]))[0]!;
+    assert.equal(submitted.submitted, 1); assert.equal(submitted.pendingPublication, 0); assert.equal(submitted.publicationComplete, true);
     const replacement = await source(pool, scope, "Protected route", a.documentId);
+    assert.equal((await sourceReviewReadiness(pool, [a.documentId]))[0]!.submitted, 0);
     const machine = await service.match(actor, { requestId: randomUUID(), sourceDocumentIds: [a.documentId, b.documentId], applyUniqueMatches: true });
     assert.equal((machine.clusters as unknown[]).length, 0);
     assert.equal((machine.reviewNeeded as Array<{ reason: string }>)[0]!.reason, "sealed_or_submitted_identity_requires_review");
@@ -149,6 +171,31 @@ databaseTest("the coordinator indexes a 1200-route guidebook by context, stays i
     const clusters = (applied.result as Record<string, unknown>).clusters as ReviewSubject[];
     assert.equal(clusters.length, 1); assert.equal(clusters[0]!.payload.sourceCount, 21); assert.equal(clusters[0]!.stamp, null);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM review_subject_revisions WHERE subject_id=$1 AND actor_topomare_user_id IS NOT NULL", [clusters[0]!.subjectId])).rows[0].n, 0);
+  } finally {
+    await pool.query("UPDATE runtime_settings SET value_json='false'::jsonb WHERE key='reconciliation.automaticMatchingEnabled'");
+    await pool.end();
+  }
+});
+
+databaseTest("an oversized single context produces a visible blocker without silently dropping competing candidates", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  try {
+    const scope = randomUUID(); const entry = await source(pool, scope, "Route0");
+    await pool.query(`INSERT INTO candidate_entities(ingestion_run_id,source_document_id,entity_type,display_name,raw_payload,source_citations)
+      SELECT $1,$2,'boulder_problem','Route'||n,jsonb_build_object('name',jsonb_build_object('value','Route'||n),'sourceIdentity',
+        jsonb_build_object('hierarchy',jsonb_build_array(jsonb_build_object('kind','crag','name',$3::text)), 'hierarchyCertain',true,'citationIds','[]'::jsonb)),'[]'::jsonb
+      FROM generate_series(1,1000) n`, [entry.runId, entry.documentId, scope]);
+    await pool.query("INSERT INTO runtime_settings(key,value_json) VALUES('reconciliation.automaticMatchingEnabled','true'::jsonb) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json");
+    for (let i = 0; i < 200; i += 1) {
+      const result = await advanceReconciliationOnce(pool);
+      if (result.ingestionRunId === entry.runId && result.indexingComplete === true) break;
+    }
+    const predecessor = (await pool.query("SELECT max(ingestion_run_id::text)::uuid AS id FROM current_reconciliation_source_inputs WHERE ingestion_run_id<$1", [entry.runId])).rows[0].id;
+    await pool.query("UPDATE reconciliation_coordinator_state SET last_run_id=$1 WHERE singleton", [predecessor]);
+    const result = await advanceReconciliationOnce(pool);
+    assert.equal(result.status, "blocked"); assert.equal((result.result as Record<string, unknown>).code, "matching_context_limit");
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM current_reconciliation_memberships m JOIN candidate_entities c ON c.id=m.candidate_id WHERE c.source_document_id=$1", [entry.documentId])).rows[0].n, 0);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM reconciliation_run_receipts WHERE ingestion_run_id=$1 AND result_json->>'code'='matching_context_limit'", [entry.runId])).rows[0].n, 1);
   } finally {
     await pool.query("UPDATE runtime_settings SET value_json='false'::jsonb WHERE key='reconciliation.automaticMatchingEnabled'");
     await pool.end();
