@@ -49,7 +49,7 @@ case $1 in
     /app/.venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures /protected/fixtures /protected/generated
     ;;
   trigger-eval)
-    /app/.venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures /triggers --output /results/trigger-report.json
+    /app/.venv/bin/python -m climbing_ingest_worker.eval_parser --require-component-work-context --fixtures /triggers --output /results/trigger-report.json
     ;;
   *) exit 64 ;;
 esac
