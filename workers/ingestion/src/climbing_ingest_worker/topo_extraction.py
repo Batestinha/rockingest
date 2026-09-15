@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v7"
+DETECTOR_VERSION = "topo-strokes-v8"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -276,7 +276,8 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]], *, strict: boo
         yield label,mask
 
 
-def uniform_paint_components(image: Any, crop: Any, *, x: int, y: int, min_length: float) -> Iterator[tuple[int,int,int,int,int,Any]]:
+def uniform_paint_components(image: Any, crop: Any, *, x: int, y: int, min_length: float,
+                             component_budget: int = MAX_FEATURES) -> Iterator[tuple[int,int,int,int,int,Any]]:
     """Separate narrow saturation modes inside one rejected hue component.
 
     Printed paint can share a hue with adjacent rock yet have a distinct,
@@ -287,6 +288,8 @@ def uniform_paint_components(image: Any, crop: Any, *, x: int, y: int, min_lengt
     import cv2
     import numpy as np
 
+    if not 0 <= component_budget <= MAX_FEATURES:
+        raise ValueError("Topo paint separation has an invalid page feature budget")
     height,width=crop.shape
     saturation=cv2.cvtColor(np.asarray(image.crop((x,y,x+width,y+height)).convert("RGB")),cv2.COLOR_RGB2HSV)[:,:,1]
     histogram=np.bincount(saturation[crop>0],minlength=256).astype(float)
@@ -315,8 +318,8 @@ def uniform_paint_components(image: Any, crop: Any, *, x: int, y: int, min_lengt
             if max(sw,sh)<min_length or area<min_length:
                 continue
             retained+=1
-            if retained>MAX_FEATURES:
-                raise ValueError("Paint colour separation exceeds 250 subcomponents; trace this region explicitly")
+            if retained>component_budget:
+                raise ValueError("Topo paint separation exceeds its page feature budget")
             selected=((labels[sy:sy+sh,sx:sx+sw]==index)*255).astype(np.uint8)
             yield x+sx,y+sy,sw,sh,area,selected
 
@@ -350,6 +353,7 @@ def detect_topo(
     # separated from overlays by a hue threshold. Keep only long photo strokes;
     # short marks remain available in the source for native/manual extraction.
     min_length = max(24, max(image.size) * .15) if photograph else max(12, min(image.size) * .03)
+    refined_count=0
     for colour, mask in _line_masks(image, exclusions):
         for line in broken:
             for x1,y1,x2,y2 in line["componentBoxes"]:
@@ -358,9 +362,20 @@ def detect_topo(
         if count > 100_000:
             raise ValueError("Topo connected components exceed bound")
         pending=deque((index,None) for index in range(1,count))
-        refined_count=0
         while pending:
-            index,refined=pending.popleft()
+            index,refinements=pending.popleft()
+            refined=None
+            if refinements is not None:
+                try:
+                    refined=next(refinements)
+                except StopIteration:
+                    continue
+                refined_count+=1
+                if refined_count>MAX_FEATURES:
+                    raise ValueError("Topo paint separation exceeds its page feature budget")
+                # Queue the lazy iterator, never a page worth of dense crops.
+                # Its next bitmap is materialized only after this one is used.
+                pending.appendleft((index,refinements))
             if refined is None:
                 x,y,width,height,area=(int(v) for v in stats[index])
             else:
@@ -381,14 +396,10 @@ def detect_topo(
             if refined is None:
                 crop = ((component[y:y + height, x:x + width] == index) * 255).astype(np.uint8)
             def separate_rejected_paint():
-                nonlocal refined_count
                 if not photograph or refined is not None or colour=="monochrome":
                     return
-                for selected in uniform_paint_components(image,crop,x=x,y=y,min_length=min_length):
-                    refined_count+=1
-                    if refined_count>MAX_FEATURES:
-                        raise ValueError("Topo paint separation exceeds its page feature budget")
-                    pending.append((index,selected))
+                pending.appendleft((index,uniform_paint_components(image,crop,x=x,y=y,min_length=min_length,
+                    component_budget=MAX_FEATURES-refined_count)))
             # Solid blocks/photos/letters do not look like thin overlaid strokes.
             if min(width, height) > 12 and max(width,height)/min(width,height)<6 and area / (width * height) > 0.65:
                 separate_rejected_paint()
