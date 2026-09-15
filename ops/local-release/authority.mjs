@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { atomicJson, atomicBytes, readBoundedJson, runPromotion } from "../../scripts/lib/release-journal.mjs";
 import { validateVerification } from "../../scripts/lib/local-verification.mjs";
 import { stageRecovery } from "./recovery.mjs";
+import { promoteRetainedAssets } from "./retained-assets.mjs";
 import { applicationRuntimeForInventory, assertActivationOwner, assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
 import { checkedProcess, integrationCheck, scanImage } from "./checks.mjs";
 import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
@@ -673,11 +674,28 @@ async function consume(context) {
   if (["deployed", "rejected", "rolled_back"].includes(result.phase)) await rm(activeFile);
   return { status: result.phase, runId: result.runId, sourceCommit: result.revertCommit ?? result.request.candidateCommit };
 }
+export function parseAuthorityArguments(args) {
+  const usage = "usage: launcher consume | build EXACT_COMMIT | release EXACT_COMMIT | stage-recovery | promote-retained-assets RUN_UUID PAGE_UUID";
+  requireValue(Array.isArray(args) && args.every(value => typeof value === "string"), usage);
+  const [action, first, second] = args;
+  if (["consume", "stage-recovery"].includes(action) && args.length === 1) return { action };
+  if (["build", "release"].includes(action) && args.length === 2 && COMMIT.test(first)) return { action, commit: first };
+  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
+  if (action === "promote-retained-assets" && args.length === 3 && uuid.test(first) && uuid.test(second)) {
+    return { action, runId: first, pageId: second };
+  }
+  requireValue(false, usage);
+}
 async function main() {
-  const [action, commit, ...extra] = process.argv.slice(2);
-  requireValue(!extra.length && ["consume", "build", "release", "stage-recovery"].includes(action) && (["release", "build"].includes(action) ? COMMIT.test(commit) : !commit),
-    "usage: launcher consume | build EXACT_COMMIT | release EXACT_COMMIT | stage-recovery");
+  // Reject user inputs before reading configuration, invoking host admission,
+  // or entering any release or maintenance path.
+  const { action, commit, runId, pageId } = parseAuthorityArguments(process.argv.slice(2));
   const context = await configuration();
+  if (action === "promote-retained-assets") {
+    admission(context.profile, 1024);
+    return promoteRetainedAssets({ config: context.config, profile: context.profile, signer: context.signer,
+      runId, pageId, execute, signBlob });
+  }
   if (action === "consume") return consume(context);
   if (action === "stage-recovery") {
     execute("/usr/local/libexec/topomare-host-portability/cli.mjs", ["verify-service", "--profile", profileFile, "--service", "rockingest"]);

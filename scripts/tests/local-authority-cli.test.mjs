@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { parseAuthorityArguments } from "../../ops/local-release/authority.mjs";
+
+const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const pageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const commit = "c".repeat(40);
+const authority = fileURLToPath(new URL("../../ops/local-release/authority.mjs", import.meta.url));
+
+test("authority accepts only the exact retained-page operation and canonical positional UUIDs", () => {
+  assert.deepEqual(parseAuthorityArguments(["promote-retained-assets", runId, pageId]), {
+    action: "promote-retained-assets", runId, pageId,
+  });
+  for (const args of [[], ["promote-retained-assets"], ["promote-retained-assets", runId],
+    ["promote-retained-assets", runId, pageId, "--image", "attacker:latest"],
+    ["promote-retained-assets", runId, pageId, ""], ["promote-retained-assets", runId, pageId, "--timeout=999"],
+    ["promote-retained-assets", runId.toUpperCase(), pageId], ["promote-retained-assets", runId, pageId.toUpperCase()],
+    ["promote-retained-assets", runId.replaceAll("-", ""), pageId], ["promote-retained-assets", ` ${runId}`, pageId],
+    ["promote-retained-assets", runId, `${pageId}\n`], ["promote-retained-assets", "$(id)", pageId],
+    ["promote-retained-assets", "--help", pageId], ["promote-retained-assets", runId, null],
+    ["promote-retained-assets", "--ingestion-run-id", runId, "--source-page-id", pageId],
+    ["promote-retained-assets-other", runId, pageId]]) {
+    assert.throws(() => parseAuthorityArguments(args), /usage: launcher/u, JSON.stringify(args));
+  }
+  for (const value of [null, undefined, {}, "promote-retained-assets"]) {
+    assert.throws(() => parseAuthorityArguments(value), /usage: launcher/u);
+  }
+});
+
+test("existing authority actions keep their exact commit and argument boundaries", () => {
+  for (const action of ["consume", "stage-recovery"]) {
+    assert.deepEqual(parseAuthorityArguments([action]), { action });
+    for (const extra of ["", commit, runId]) assert.throws(() => parseAuthorityArguments([action, extra]), /usage: launcher/u);
+  }
+  for (const action of ["build", "release"]) {
+    assert.deepEqual(parseAuthorityArguments([action, commit]), { action, commit });
+    for (const args of [[action], [action, "main"], [action, commit.toUpperCase()], [action, commit, ""], [action, runId]]) {
+      assert.throws(() => parseAuthorityArguments(args), /usage: launcher/u);
+    }
+  }
+});
+
+test("actual CLI rejects malformed input before configuration or host admission", () => {
+  for (const args of [[], ["unknown"], ["promote-retained-assets"], ["promote-retained-assets", runId],
+    ["promote-retained-assets", runId, pageId, "--image=attacker:latest"],
+    ["promote-retained-assets", runId.toUpperCase(), pageId], ["promote-retained-assets", runId, `${pageId}\n`],
+    ["consume", ""], ["release", "main"]]) {
+    const result = spawnSync(process.execPath, [authority, ...args], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 });
+    assert.equal(result.error, undefined, JSON.stringify(args));
+    assert.equal(result.status, 1, JSON.stringify(args));
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /^usage: launcher /u);
+    assert.doesNotMatch(result.stderr, /requires Linux root|local-release\.json|systemctl|Docker|docker/u);
+  }
+});
