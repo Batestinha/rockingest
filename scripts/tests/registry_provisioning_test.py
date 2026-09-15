@@ -106,6 +106,10 @@ class RegistryProvisioningTest(unittest.TestCase):
                     'docker() { python3 "$REGISTRY_FIXTURE/bin/docker" "$@"; }\n'
                     'openssl() { python3 "$REGISTRY_FIXTURE/bin/openssl" "$@"; }\n'
                     'curl() { bash "$REGISTRY_FIXTURE/bin/curl" "$@"; }\n', 1)
+                content = content.replace(
+                    'scratch=$(mktemp -d /run/rockingest-registry-pki.XXXXXXXX)',
+                    'scratch=$(mktemp -d /tmp/rockingest-registry-pki.XXXXXXXX)',
+                )
                 content = content.replace('"$directory/registry-loopback.sh" check', 'bash "$directory/registry-loopback.sh" check')
             self.write(operations / name, content, 0o700)
         self.write(operations / "registry-loopback.sh", '#!/bin/bash\n[[ $# == 1 && $1 == check ]]\n', 0o700)
