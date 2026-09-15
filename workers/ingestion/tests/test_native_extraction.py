@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from climbing_ingest_worker.georeference import fit_affine, gdal_manifest, gdal_project, geographic_geometry
 from climbing_ingest_worker.ocr_regions import admit_region, run_recipe
-from climbing_ingest_worker.rendered_tables import bounded_table_structure
+from climbing_ingest_worker.rendered_tables import bounded_table_structure, recover_region_table
 
 
 @unittest.skipUnless(os.environ.get("ROCKINGEST_NATIVE_TESTS") == "1", "explicit native extraction qualification")
@@ -62,6 +62,12 @@ class NativeExtractionTest(unittest.TestCase):
         self.assertEqual(len(structures),1)
         self.assertEqual(len(structures[0]["rows"]),4)
         self.assertTrue(all(len(row)==3 for row in structures[0]["rows"]))
+        hypotheses=[run_recipe(image,recipe) for recipe in ("table_rules_gray_psm6","table_rules_contrast_psm6","table_rules_adaptive_psm6")]
+        recovered=recover_region_table(image,{"role":"table","sourcePixelBox":[0,0,900,440],"hypotheses":hypotheses},page_width=900,page_height=440)
+        rows=[[cell["text"] for cell in row["cells"]] for row in recovered["rows"]]
+        self.assertEqual(rows[1],["1","Pedra Bonita","6a"],json.dumps({"rows":rows,"hypotheses":[h["text"] for h in hypotheses]},ensure_ascii=False))
+        self.assertEqual(rows[2],["2","Mecósdino","6b"])
+        self.assertTrue(all(cell["admissionBasis"]=="ocr_variant_agreement" for row in recovered["rows"][1:3] for cell in row["cells"]))
         self.assertEqual(bounded_table_structure(Image.new("RGB",(200,200),"white")),[])
 
     def test_native_qr_multiple_rotated_payloads_and_negative_image(self):

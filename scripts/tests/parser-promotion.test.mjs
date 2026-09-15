@@ -7,7 +7,7 @@ import { PARSER_PATHS, git, candidateChanges, assertCurrentBase, promoteVerified
 import { RELEASE_CHECKS } from "../lib/local-verification.mjs";
 
 test("OCR and topo patch paths are narrow and exclude controllers, identities and geographic approval", () => {
-  for (const module of ["ocr_regions", "topo_extraction", "map_extraction", "guidebook_observations"]) {
+  for (const module of ["ocr_regions", "topo_extraction", "map_extraction", "pdf_objects", "guidebook_observations"]) {
     assert.equal(PARSER_PATHS.has(`workers/ingestion/src/climbing_ingest_worker/${module}.py`), true);
     assert.equal(PARSER_PATHS.has(`workers/ingestion/tests/test_${module}.py`), true);
   }

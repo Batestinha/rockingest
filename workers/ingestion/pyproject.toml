@@ -13,7 +13,8 @@ dependencies = [
   "pydantic-settings==2.15.0",
   "psycopg[binary]==3.3.5",
   "Pillow==12.3.0",
-  "pytesseract==0.3.13"
+  "pytesseract==0.3.13",
+  "pypdfium2==5.13.0"
 ]
 
 [project.optional-dependencies]

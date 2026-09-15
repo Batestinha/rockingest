@@ -805,7 +805,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             write_parser_version(root, "worker-heuristic-v1")
-            for module in ("parsers", "rendered_tables", "ocr_regions", "topo_extraction", "map_extraction", "guidebook_observations"):
+            for module in ("parsers", "rendered_tables", "ocr_regions", "topo_extraction", "map_extraction", "pdf_objects", "guidebook_observations"):
                 with self.subTest(module=module), self.assertRaisesRegex(RuntimeError, "without bumping"):
                     enforce_parser_version_bump(make_patch_run("worker-heuristic-v1"), root,
                         [f"workers/ingestion/src/climbing_ingest_worker/{module}.py"])

@@ -30,6 +30,9 @@ RECIPES: dict[str, dict[str, Any]] = {
     "label_psm7": {"preprocessing": "contrast", "psm": 7, "rotation": 0},
     "rotate90_psm6": {"preprocessing": "contrast", "psm": 6, "rotation": 90},
     "rotate270_psm6": {"preprocessing": "contrast", "psm": 6, "rotation": 270},
+    "table_rules_gray_psm6": {"preprocessing": "rules_gray", "psm": 6, "rotation": 0, "ruleRemovalVersion": "table-rules-v1", "maxScale": 2},
+    "table_rules_contrast_psm6": {"preprocessing": "rules_contrast", "psm": 6, "rotation": 0, "ruleRemovalVersion": "table-rules-v1", "maxScale": 2},
+    "table_rules_adaptive_psm6": {"preprocessing": "rules_adaptive", "psm": 6, "rotation": 0, "ruleRemovalVersion": "table-rules-v1", "maxScale": 2},
 }
 ACTIONS = frozenset({"retain", "suppress", "retry_with_recipe", "select_hypothesis", "ai_transcription", "uncertain"})
 TEXT_ROLES = frozenset({"text", "table"})
@@ -66,7 +69,7 @@ def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
             raise RuntimeError(f"Cannot attest Tesseract {language} trained-data bytes")
         hashes[language] = file_sha256(path)
     versions = {}
-    for package in ("docling", "img2table", "pytesseract", "opencv-python", "opencv-contrib-python", "numpy", "Pillow"):
+    for package in ("docling", "img2table", "pytesseract", "opencv-python", "opencv-contrib-python", "numpy", "Pillow", "pypdfium2"):
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError as error:
@@ -303,7 +306,21 @@ def _prepare_image(image: Any, recipe: Mapping[str, Any]) -> tuple[Any, float]:
         image = image.rotate(int(recipe["rotation"]), expand=True)
     pixels = np.asarray(image)
     angle = 0.0
-    if recipe["preprocessing"] == "deskew_gray":
+    preprocessing=recipe["preprocessing"]
+    if preprocessing.startswith("rules_"):
+        _,ink=cv2.threshold(pixels,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+        horizontal=cv2.morphologyEx(ink,cv2.MORPH_OPEN,np.ones((1,max(40,image.width//4)),np.uint8))
+        vertical=cv2.morphologyEx(ink,cv2.MORPH_OPEN,np.ones((max(40,image.height//4),1),np.uint8))
+        horizontal_count=cv2.connectedComponents(horizontal)[0]-1
+        vertical_count=cv2.connectedComponents(vertical)[0]-1
+        rules=cv2.dilate(horizontal|vertical,np.ones((3,3),np.uint8))
+        # A table grid needs both axes. Decorative underlines, letter stems,
+        # and large solid chart bars do not qualify as removable cell rules.
+        if 2<=horizontal_count<=64 and 2<=vertical_count<=64 and np.count_nonzero(rules)<=pixels.size*.15:
+            pixels=pixels.copy()
+            pixels[rules>0]=255
+        preprocessing=preprocessing.removeprefix("rules_")
+    if preprocessing == "deskew_gray":
         _, binary = cv2.threshold(pixels, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
         lines = cv2.HoughLinesP(binary, 1, np.pi / 1800, threshold=40, minLineLength=max(30, image.width // 4), maxLineGap=12)
         angles = []
@@ -316,10 +333,13 @@ def _prepare_image(image: Any, recipe: Mapping[str, Any]) -> tuple[Any, float]:
             angle = float(np.median(angles))
             matrix = cv2.getRotationMatrix2D((image.width / 2, image.height / 2), angle, 1)
             pixels = cv2.warpAffine(pixels, matrix, image.size, flags=cv2.INTER_LINEAR, borderValue=255)
-    elif recipe["preprocessing"] == "contrast":
+    elif preprocessing == "contrast":
         pixels = cv2.createCLAHE(clipLimit=2, tileGridSize=(8, 8)).apply(pixels)
-    elif recipe["preprocessing"] == "adaptive":
+    elif preprocessing == "adaptive":
         pixels = cv2.adaptiveThreshold(pixels, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11)
+    scale=min(recipe.get("maxScale",1),(MAX_REGION_PIXELS/pixels.size)**.5)
+    if scale>1:
+        pixels=cv2.resize(pixels,(int(pixels.shape[1]*scale),int(pixels.shape[0]*scale)),interpolation=cv2.INTER_CUBIC)
     return Image.fromarray(pixels), angle
 
 
@@ -332,10 +352,19 @@ def run_recipe(image: Any, recipe_id: str) -> dict[str, Any]:
         raise ValueError("OCR region exceeds pixel bound")
     recipe = RECIPES[recipe_id]
     prepared, angle = _prepare_image(image, recipe)
-    raw = pytesseract.image_to_data(
-        prepared, lang="eng+por", config=f"--oem 1 --psm {recipe['psm']}",
-        output_type=pytesseract.Output.DICT, timeout=OCR_TIMEOUT_SECONDS,
-    )
+    rejection_reason = None
+    try:
+        raw = pytesseract.image_to_data(
+            prepared, lang="eng+por", config=f"--oem 1 --psm {recipe['psm']}",
+            output_type=pytesseract.Output.DICT, timeout=OCR_TIMEOUT_SECONDS,
+        )
+    except RuntimeError as error:
+        if str(error) != "Tesseract process timeout":
+            raise
+        # A bounded attempt that emitted no result is itself evidence. Keep it
+        # available to adjudication and continue other allowlisted hypotheses.
+        raw = {"text": []}
+        rejection_reason = "ocr_timeout"
     words: list[dict[str, Any]] = []
     lines: dict[tuple[int, int, int], list[str]] = {}
     for index, value in enumerate(raw.get("text", [])):
@@ -361,10 +390,12 @@ def run_recipe(image: Any, recipe_id: str) -> dict[str, Any]:
         raise ValueError("OCR text output exceeds region bound")
     confidence = sum(word["confidence"] * len(word["text"]) for word in words) / max(1, sum(len(word["text"]) for word in words)) if words else None
     result = {
-        "recipe": recipe_id, "preprocessing": {**recipe, "deskewDegrees": angle},
+        "recipe": recipe_id, "preprocessing": {**recipe, "deskewDegrees": angle,
+            "scaleX":prepared.width/(image.height if recipe["rotation"] in {90,270} else image.width),
+            "scaleY":prepared.height/(image.width if recipe["rotation"] in {90,270} else image.height)},
         "imageWidth": prepared.width, "imageHeight": prepared.height,
         "text": text, "words": words, "confidence": confidence,
-        "rejectionReason": "empty_ocr" if not text else ("low_ocr_confidence" if confidence is not None and confidence < 35 else None),
+        "rejectionReason": rejection_reason or ("empty_ocr" if not text else ("low_ocr_confidence" if confidence is not None and confidence < 35 else None)),
     }
     result["hypothesisId"] = content_id("ocr", result)
     return result
@@ -400,6 +431,8 @@ def extract_region_set(
         region["hypotheses"] = []
         if region["role"] in TEXT_ROLES | TYPED_TEXT_ROLES:
             recipe_ids = ["deskew_gray_psm6", "contrast_psm6", "adaptive_psm6"]
+            if region["role"] == "table":
+                recipe_ids = ["table_rules_gray_psm6", "table_rules_contrast_psm6", "table_rules_adaptive_psm6"]
             if region["role"] in {"topo_label", "map_label"}:
                 recipe_ids = ["label_psm7", "sparse_psm11", "adaptive_psm6"]
             region["hypotheses"] = [recipe_runner(crop, recipe) for recipe in recipe_ids]

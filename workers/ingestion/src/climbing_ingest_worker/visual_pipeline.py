@@ -83,11 +83,15 @@ def extract_visual_artifacts(db: Any, *, job: Any, source_page_id: str, storage_
                 payloads.append(("qr_observations_v1", {"schemaVersion": "qr_observations_v1", "items": qr_codes}))
             map_labels = labels_from_regions(local_set, role="map_label")
             is_map = bool(map_labels) or any(r["role"] == "coordinate_text" for r in local_regions)
+            excluded = [r["boundingBox"] for r in local_regions if r["role"] in {"text", "table", "legend", "chart", "qr_code", "pictogram", "topo_label", "map_label"}]
+            native_paths=[]
+            if artifact.get("nativePdfObjects") and asset["source_locator"].get("pixelSource")!="captured_asset":
+                from .pdf_objects import visible_native_paths
+                native_paths=visible_native_paths(image,artifact["nativePdfObjects"],source_to_crop=asset["source_to_crop"],excluded_boxes=excluded)
             if is_map and flags.get("extraction.automaticMapDetectionEnabled", False):
-                payloads.append(("access_map_hypothesis_v1", detect_map_features(image, asset_sha256=asset["sha256"], labels=map_labels)))
+                payloads.append(("access_map_hypothesis_v1", detect_map_features(image, asset_sha256=asset["sha256"], labels=map_labels,excluded_boxes=excluded,native_paths=native_paths)))
             elif not is_map and flags.get("extraction.automaticTopoDetectionEnabled", False):
-                excluded = [r["boundingBox"] for r in local_regions if r["role"] in {"text", "table", "legend", "chart", "qr_code", "pictogram"}]
-                payloads.append(("topo_hypothesis_v1", detect_topo(image, asset_sha256=asset["sha256"], labels=labels_from_regions(local_set), excluded_boxes=excluded)))
+                payloads.append(("topo_hypothesis_v1", detect_topo(image, asset_sha256=asset["sha256"], labels=labels_from_regions(local_set), excluded_boxes=excluded,native_paths=native_paths)))
         for kind, payload in payloads:
             artifact_id=db.write_extraction_artifact(job=job, source_page_id=source_page_id, artifact_type=kind,
                 extractor_name="source-visual-workflow", extractor_version=DETERMINISTIC_PARSER_VERSION,

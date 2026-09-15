@@ -1,8 +1,47 @@
 import unittest
+from PIL import Image,ImageDraw
 from climbing_ingest_worker.map_extraction import parse_map_payload, parse_printed_coordinates, associate_location, validate_manual_map_feature
 
 
 class MapExtractionTest(unittest.TestCase):
+    def test_real_map_dashes_dots_and_solid_arrow_remain_unresolved(self):
+        from climbing_ingest_worker.map_extraction import detect_map_features
+        image=Image.new("RGB",(600,400),"white")
+        draw=ImageDraw.Draw(image)
+        for x in range(45,480,30):
+            draw.line([(x,75),(x+16,75)],fill="red",width=3)
+        for x in range(45,480,15):
+            draw.ellipse((x-2,148,x+2,152),fill="blue")
+        draw.line([(50,270),(480,270)],fill="black",width=3)
+        draw.line([(455,248),(480,270),(455,292)],fill="black",width=3)
+        result=detect_map_features(image,asset_sha256="a"*64,labels=[])
+        self.assertTrue({"solid","dashed","dotted"}.issubset({f["style"] for f in result["features"]}))
+        self.assertTrue(any(feature["arrows"] for feature in result["features"]))
+        self.assertTrue(all(feature["disposition"]=="unresolved" and not feature["meaningConfirmed"] for feature in result["features"]))
+        self.assertTrue(all("geographicGeometry" not in feature for feature in result["features"]))
+
+    def test_map_crossings_keep_separate_source_geometry_and_excluded_text_is_not_a_path(self):
+        from climbing_ingest_worker.map_extraction import detect_map_features
+        image=Image.new("RGB",(400,400),"white")
+        draw=ImageDraw.Draw(image)
+        draw.line([(30,200),(370,200)],fill="red",width=3)
+        draw.line([(200,30),(200,370)],fill="blue",width=3)
+        result=detect_map_features(image,asset_sha256="a"*64,labels=[])
+        self.assertGreaterEqual(len(result["features"]),2)
+        self.assertTrue(all(feature["connections"]==[] for feature in result["features"]))
+        blank=detect_map_features(image,asset_sha256="a"*64,labels=[],excluded_boxes=[{"x":0,"y":0,"width":1,"height":1}])
+        self.assertEqual(blank["features"],[])
+
+    def test_only_depicted_endpoint_contacts_form_connections(self):
+        from climbing_ingest_worker.map_extraction import annotate_map_connections
+        def feature(identity,path):
+            return {"id":identity,"imageGeometry":{"type":"LineString","coordinates":path},"arrows":[],"connections":[]}
+        result=annotate_map_connections([feature("a",[[.1,.2],[.5,.2]]),feature("b",[[.5,.2],[.5,.8]]),
+            feature("c",[[.7,.1],[.7,.9]])],width=500,height=500)
+        self.assertEqual(result[0]["connections"],["b"])
+        self.assertEqual(result[1]["connections"],["a"])
+        self.assertEqual(result[2]["connections"],[])
+
     def test_decimal_and_dms_longitude_latitude(self):
         for text in ('38° 30\' 0" N, 9° 15\' 0" W', "38.5 N, 9.25 W"):
             with self.subTest(text=text):

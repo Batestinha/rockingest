@@ -1,7 +1,7 @@
 import unittest
 from climbing_ingest_worker.guidebook_observations import (
     legend_for_symbol, interpret_pictogram, rating_observation, chart_observation,
-    estimate_bar_value, extract_text_attributes, comparable_observations,
+    estimate_bar_value, extract_text_attributes, comparable_observations, physical_unit_value,
 )
 
 
@@ -47,6 +47,22 @@ class GuidebookObservationTest(unittest.TestCase):
     def test_different_rating_meanings_and_units_not_comparable(self):
         self.assertFalse(comparable_observations({"kind": "rating", "subjectName": "crag", "criterion": "beauty", "denominator": 3}, {"kind": "rating", "subjectName": "crag", "criterion": "equipment", "denominator": 3}))
         self.assertFalse(comparable_observations({"kind": "attribute", "subjectName": "crag", "attribute": "elevation", "unit": "ft"}, {"kind": "attribute", "subjectName": "crag", "attribute": "elevation", "unit": "m"}))
+
+    def test_unit_conversion_is_derived_and_duration_still_needs_the_same_start(self):
+        left={"kind":"attribute","subjectName":"crag","attribute":"walking_duration","value":1.5,"unit":"h","startingPoint":"North parking"}
+        right={**left,"value":90,"unit":"min"}
+        original=dict(left)
+        self.assertEqual(physical_unit_value(left)["value"],90.)
+        self.assertEqual(physical_unit_value(left)["unit"],"min")
+        self.assertEqual(left,original)
+        self.assertTrue(comparable_observations(left,right))
+        self.assertFalse(comparable_observations(left,{**right,"startingPoint":"South parking"}))
+        self.assertFalse(comparable_observations({**left,"startingPoint":None},{**right,"startingPoint":None}))
+        feet={"kind":"attribute","subjectName":"crag","attribute":"elevation","value":1000,"unit":"ft"}
+        self.assertAlmostEqual(physical_unit_value(feet)["value"],304.8)
+        self.assertTrue(comparable_observations(feet,{**feet,"value":304.8,"unit":"m"}))
+        for unit,value in (("unknown",2),("ft",float("nan")),("ft",True),("ft",-1)):
+            self.assertIsNone(physical_unit_value({**feet,"unit":unit,"value":value}))
 
 
 if __name__ == "__main__":

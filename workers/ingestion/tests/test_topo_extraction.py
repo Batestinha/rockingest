@@ -60,6 +60,19 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertTrue(result["features"])
         self.assertTrue(all(f["disposition"] == "unresolved" for f in result["features"]))
 
+    def test_dashed_topo_keeps_one_source_line_without_route_identity(self):
+        image=Image.new("RGB",(500,400),"white")
+        draw=ImageDraw.Draw(image)
+        for y in range(40,340,24):
+            draw.line([(200,y),(200,y+12)],fill="red",width=3)
+        result=detect_topo(image,asset_sha256="a"*64)
+        self.assertEqual(len(result["features"]),1,result)
+        feature=result["features"][0]
+        self.assertEqual(result["strokeStyles"][feature["id"]]["style"],"dashed")
+        self.assertEqual(feature["displayLabel"],"")
+        self.assertEqual(feature["disposition"],"unresolved")
+        self.assertEqual(len(feature["polylines"]),1)
+
 
 if __name__ == "__main__":
     unittest.main()

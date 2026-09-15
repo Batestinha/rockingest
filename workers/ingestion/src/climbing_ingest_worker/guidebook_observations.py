@@ -9,6 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 from .evidence import MAX_FEATURES, bounded_text, canonical_json, finite_number, validate_bbox
 
 SCHEMA_VERSION = "guidebook_observations_v1"
+PHYSICAL_UNITS_VERSION = "physical-units-v1"
 
 
 def legend_for_symbol(
@@ -165,11 +166,35 @@ def extract_text_attributes(
     return observations
 
 
+def physical_unit_value(observation: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Derive a comparison value while preserving the original observation."""
+    attribute=observation.get("attribute")
+    units={"walking_duration":{"min":1.,"minuto":1.,"minutos":1.,"minute":1.,"minutes":1.,"h":60.,"hora":60.,"horas":60.,"hour":60.,"hours":60.},
+        "elevation":{"m":1.,"metro":1.,"metros":1.,"metre":1.,"metres":1.,"meter":1.,"meters":1.,"ft":.3048,"foot":.3048,"feet":.3048}}
+    unit=str(observation.get("unit") or "").strip().casefold()
+    value=observation.get("value")
+    if attribute not in units or unit not in units[attribute] or isinstance(value,bool) or not isinstance(value,(float,int)) or not math.isfinite(value) or value<0:
+        return None
+    factor=units[attribute][unit]
+    converted=float(value)*factor
+    if not math.isfinite(converted):
+        return None
+    return {"version":PHYSICAL_UNITS_VERSION,"value":converted,"unit":"min" if attribute=="walking_duration" else "m",
+        "sourceValue":value,"sourceUnit":observation["unit"],"conversionFactor":factor}
+
+
 def comparable_observations(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
     if left.get("kind") != right.get("kind") or left.get("subjectName") != right.get("subjectName"):
         return False
     if left.get("kind") == "rating":
-        return all(left.get(k) == right.get(k) for k in ("criterion", "denominator", "direction", "declaredScale"))
+        return all(left.get(k) is not None and left.get(k) == right.get(k) for k in ("criterion", "denominator", "direction", "declaredScale"))
     if left.get("kind") == "chart":
         return all(left.get(k) == right.get(k) for k in ("scope", "unit", "gradeSystem", "horizontalAxis", "verticalAxis"))
-    return all(left.get(k) == right.get(k) for k in ("attribute", "criterion", "unit", "startingPoint", "approachId"))
+    if not all(left.get(k)==right.get(k) for k in ("attribute","criterion","startingPoint","approachId")):
+        return False
+    if left.get("attribute") in {"walking_duration","elevation"}:
+        if left.get("attribute")=="walking_duration" and not (left.get("startingPoint") or left.get("approachId")):
+            return False
+        converted_left,converted_right=physical_unit_value(left),physical_unit_value(right)
+        return converted_left is not None and converted_right is not None and converted_left["unit"]==converted_right["unit"]
+    return left.get("unit")==right.get("unit")

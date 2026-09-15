@@ -1622,8 +1622,12 @@ class DoclingParser:
                 regions = extract_region_set(image, layout_artifact, manifest=manifest, native_blocks=native)
                 width, height = image.size
             regions.update({"sourceDocumentId": source_document_id, "pageNumber": page_number})
+            from .pdf_objects import native_pdf_vectors
+            vectors = native_pdf_vectors(path, page_number, width, height) if is_pdf else None
             artifact = {**page.artifact, "mode": "region_grounded_v2", "ocrRegionSet": regions,
                         "nativeTextBlocks": native, "engineManifest": manifest}
+            if vectors is not None:
+                artifact["nativePdfObjects"] = vectors
             artifact["textBlocks"] = [
                 {"kind": "admitted_region_text", "text": r["admittedText"], "boundingBox": r["boundingBox"],
                  "regionId": r["regionId"], "admissionBasis": r["admissionBasis"]}
@@ -1668,6 +1672,8 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
     if page is None:
         raise ValueError("Native PDF text has no page bounds")
     width, height = float(page.attrib["width"]), float(page.attrib["height"])
+    if not all(math.isfinite(value) and value > 0 for value in (width, height)):
+        raise ValueError("Native PDF text page dimensions are invalid")
     blocks = []
     for block in page.findall(".//x:block", namespace):
         lines = [" ".join(word.text or "" for word in line.findall("x:word", namespace)) for line in block.findall("x:line", namespace)]
@@ -1675,7 +1681,10 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
         if not text:
             continue
         left, top, right, bottom = [float(block.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax")]
-        blocks.append({"text": text, "boundingBox": normalize_bbox(left, top, right - left, bottom - top, width, height), "origin": "source_native"})
+        blocks.append({"text": text, "boundingBox": normalize_bbox(left, top, right - left, bottom - top, width, height), "origin": "source_native",
+            "pdfObject":{"kind":"positioned_text_block","pageNumber":page_number,"coordinateSystem":"PDF_TOP_LEFT_POINTS",
+                         "boundingBox":[left,top,right,bottom],"pageDimensions":[width,height],
+                         "pdfToNormalized":[1/width,0,0,0,1/height,0]}})
     return blocks
 
 

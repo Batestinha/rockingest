@@ -13,6 +13,7 @@ export const PARSER_PATHS = new Set([
   "workers/ingestion/src/climbing_ingest_worker/ocr_regions.py",
   "workers/ingestion/src/climbing_ingest_worker/topo_extraction.py",
   "workers/ingestion/src/climbing_ingest_worker/map_extraction.py",
+  "workers/ingestion/src/climbing_ingest_worker/pdf_objects.py",
   "workers/ingestion/src/climbing_ingest_worker/guidebook_observations.py",
   "workers/ingestion/tests/test_candidates.py",
   "workers/ingestion/tests/test_parsers.py",
@@ -20,6 +21,7 @@ export const PARSER_PATHS = new Set([
   "workers/ingestion/tests/test_ocr_regions.py",
   "workers/ingestion/tests/test_topo_extraction.py",
   "workers/ingestion/tests/test_map_extraction.py",
+  "workers/ingestion/tests/test_pdf_objects.py",
   "workers/ingestion/tests/test_guidebook_observations.py",
 ]);
 export function git(repository, args, options = {}) {

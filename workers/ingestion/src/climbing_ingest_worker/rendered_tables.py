@@ -348,8 +348,14 @@ def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int,
             alternatives = []
             for hypothesis in hypotheses:
                 words = []
+                scale_x=hypothesis.get("preprocessing",{}).get("scaleX",1)
+                scale_y=hypothesis.get("preprocessing",{}).get("scaleY",1)
+                if not isinstance(scale_x,(float,int)) or not isinstance(scale_y,(float,int)) or not 1<=scale_x<=2 or not 1<=scale_y<=2:
+                    raise ValueError("Table OCR word transform is outside the qualified scale bound")
                 for word in hypothesis.get("words", []):
                     x, y, width, height = word["pixelBox"]
+                    x,width=x/scale_x,width/scale_x
+                    y,height=y/scale_y,height/scale_y
                     if left <= x + width / 2 < right and top <= y + height / 2 < bottom and word["confidence"] >= 35:
                         words.append(word)
                 text = " ".join(word["text"] for word in words)

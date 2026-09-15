@@ -1,12 +1,43 @@
 import unittest
-from PIL import Image
+from unittest.mock import patch
+from PIL import Image, ImageDraw
 from climbing_ingest_worker.ocr_regions import (
     admit_region, apply_action, classify_regions, extract_region_set,
-    parser_gap_for_action, validate_action, native_aligned_text_rows,
+    parser_gap_for_action, validate_action, native_aligned_text_rows, run_recipe,
 )
 
 
 class OcrRegionsTest(unittest.TestCase):
+    def test_table_rule_removal_requires_both_axes_and_preserves_source_bytes(self):
+        from climbing_ingest_worker.ocr_regions import _prepare_image, RECIPES
+        image=Image.new("L",(400,300),"white")
+        draw=ImageDraw.Draw(image)
+        draw.line((20,50,380,50),fill=0,width=2)
+        draw.line((20,250,380,250),fill=0,width=2)
+        before=image.tobytes()
+        prepared,_=_prepare_image(image,{**RECIPES["table_rules_gray_psm6"],"maxScale":1})
+        self.assertEqual(prepared.tobytes(),before)
+        draw.line((20,50,20,250),fill=0,width=2)
+        draw.line((380,50,380,250),fill=0,width=2)
+        draw.rectangle((100,100,112,114),fill=0)
+        original=image.tobytes()
+        prepared,_=_prepare_image(image,{**RECIPES["table_rules_gray_psm6"],"maxScale":1})
+        self.assertEqual(prepared.getpixel((200,50)),255)
+        self.assertEqual(prepared.getpixel((105,105)),0)
+        self.assertEqual(image.tobytes(),original)
+
+    def test_timed_out_recipe_retains_rejected_attempt_without_hiding_engine_failure(self):
+        image=Image.new("RGB",(40,40),"white")
+        with patch("pytesseract.image_to_data",side_effect=RuntimeError("Tesseract process timeout")):
+            result=run_recipe(image,"contrast_psm6")
+        self.assertEqual(result["rejectionReason"],"ocr_timeout")
+        self.assertEqual(result["words"],[])
+        self.assertEqual(result["text"],"")
+        self.assertIsNone(result["confidence"])
+        self.assertTrue(result["hypothesisId"])
+        with patch("pytesseract.image_to_data",side_effect=RuntimeError("missing trained data")), self.assertRaisesRegex(RuntimeError,"missing trained data"):
+            run_recipe(image,"contrast_psm6")
+
     def test_native_aligned_columns_propose_rows_but_never_admit_uncorroborated_text(self):
         blocks=[]
         for index,name in enumerate(("Pedra Bonita","Via da Rocha","Outra Via")):

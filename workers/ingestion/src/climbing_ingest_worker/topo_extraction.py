@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v1"
+DETECTOR_VERSION = "topo-strokes-v2"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -145,6 +145,8 @@ def detect_topo(
     image: Any, *, asset_sha256: str, labels: list[dict[str, Any]] | None = None,
     excluded_boxes: list[dict[str, Any]] | None = None,
     source_role: str = "topo", citation_ids: list[str] | None = None,
+    native_paths: list[dict[str, Any]] | None = None,
+    include_broken: bool = True,
 ) -> dict[str, Any]:
     import cv2
     import numpy as np
@@ -154,6 +156,10 @@ def detect_topo(
     if source_role != "topo":
         return {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "features": [], "issues": ["source_role_is_not_topo"]}
     exclusions = list(excluded_boxes or []) + [label["boundingBox"] for label in labels or [] if isinstance(label.get("boundingBox"), dict)]
+    broken=[]
+    if include_broken:
+        from .map_extraction import broken_map_lines
+        broken=broken_map_lines(image,excluded_boxes=exclusions)
     features = []
     issues = []
     min_length = max(12, min(image.size) * 0.03)
@@ -163,13 +169,18 @@ def detect_topo(
             raise ValueError("Topo connected components exceed bound")
         for index in range(1, count):
             x, y, width, height, area = (int(v) for v in stats[index])
+            if any(any(box[0]-1<=x and box[1]-1<=y and x+width<=box[2]+1 and y+height<=box[3]+1
+                           for box in line["componentBoxes"]) for line in broken):
+                continue
             if max(width, height) < min_length or area < min_length:
                 continue
             # Solid blocks/photos/letters do not look like thin overlaid strokes.
             if min(width, height) > 12 and area / (width * height) > 0.65:
                 continue
             crop = ((component[y:y + height, x:x + width] == index) * 255).astype(np.uint8)
-            thickness = float(cv2.distanceTransform(crop, cv2.DIST_L2, 3).max()) * 2
+            # Tight horizontal/vertical component crops can be entirely ink;
+            # distanceTransform needs an explicit background border then.
+            thickness = float(cv2.distanceTransform(np.pad(crop, 1), cv2.DIST_L2, 3).max()) * 2
             if thickness > max(12, min(image.size) * 0.018):
                 continue
             padded = np.pad(crop, 1)
@@ -194,8 +205,21 @@ def detect_topo(
             })
             if len(features) > MAX_FEATURES:
                 raise ValueError("Topo exceeds 250 features; split into independent source panels")
+    styles={}
+    for line in broken:
+        feature_id=str(uuid5(NAMESPACE_URL,canonical_json({"asset":asset_sha256,"brokenStroke":line}).decode()))
+        features.append({"id":feature_id,"polylines":[line["path"]],"displayLabel":"","sourceAlternatives":[],
+            "citationIds":citation_ids or [],"componentConfidences":{},"disposition":"unresolved"})
+        styles[feature_id]={"style":line["style"],"origin":"deterministic"}
+    if len(features)>MAX_FEATURES:
+        raise ValueError("Topo exceeds 250 features; split into independent source panels")
     features = associate_labels(features, labels or [])
     result = {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "width": image.width, "height": image.height, "features": features, "issues": issues}
+    if styles:
+        result["strokeStyles"]=styles
+    if native_paths:
+        from .pdf_objects import prefer_native_strokes
+        result = prefer_native_strokes(result, native_paths, width=image.width, height=image.height, asset_sha256=asset_sha256, labels=labels or [])
     validate_artifact_size(result)
     return result
 

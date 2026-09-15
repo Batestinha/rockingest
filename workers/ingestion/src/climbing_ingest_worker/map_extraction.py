@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 from .evidence import MAX_FEATURES, MAX_IMAGE_PIXELS, canonical_json, validate_bbox, validate_point
-from .topo_extraction import detect_topo
+from .topo_extraction import detect_topo, _line_masks, simplify_path
 
 MAX_QR_PAYLOAD_BYTES = 8192
 MAX_QR_CODES = 64
@@ -270,11 +270,157 @@ def validate_manual_map_feature(feature: Mapping[str, Any]) -> dict[str, Any]:
     return dict(feature)
 
 
-def detect_map_features(image: Any, *, asset_sha256: str, labels: list[dict[str, Any]], excluded_boxes: list[dict[str, Any]] | None = None, citation_ids: list[str] | None = None) -> dict[str, Any]:
-    strokes = detect_topo(image, asset_sha256=asset_sha256, labels=labels, excluded_boxes=excluded_boxes, citation_ids=citation_ids)
+def broken_map_lines(image: Any, *, excluded_boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Trace repeated separated marks without silently joining intersections.
+
+    Components must have comparable sizes and regular spacing. Mutual nearest
+    neighbors form degree-two chains; branches remain separate review evidence.
+    This preserves a depicted pattern, without assigning access meaning.
+    """
+    import cv2
+    import numpy as np
+    from statistics import median, pstdev
+
+    output=[]
+    for colour,mask in _line_masks(image,excluded_boxes):
+        count,components,stats,centers=cv2.connectedComponentsWithStats(mask,connectivity=8)
+        if count>100000:
+            raise ValueError("Map component count exceeds bounded detection")
+        marks=[]
+        for index,(x,y,width,height,area) in enumerate(stats[1:],start=1):
+            x,y,width,height,area=map(int,(x,y,width,height,area))
+            if not (3<=max(width,height)<=min(64,max(12,min(image.size)*.06)) and area>=4 and area/(width*height)>=.22):
+                continue
+            ys,xs=np.where(components[y:y+height,x:x+width]==index)
+            if len(xs)<3:
+                continue
+            points=np.column_stack((xs,ys)).astype(float)
+            covariance=np.cov(points,rowvar=False)
+            eigenvalues,eigenvectors=np.linalg.eigh(covariance)
+            elongation=float(eigenvalues[-1]/max(eigenvalues[0],.25))
+            axis=eigenvectors[:,-1].tolist()
+            marks.append({"center":centers[index].tolist(),"box":[x,y,x+width,y+height],"size":max(width,height),
+                          "area":area,"axis":axis,"elongated":elongation>=4})
+        if len(marks)>4096:
+            raise ValueError("Map dash candidates exceed bounded graph input")
+        if len(marks)<4:
+            continue
+        radius=min(100,max(12,median(mark["size"] for mark in marks)*4))
+        buckets={}
+        for index,mark in enumerate(marks):
+            x,y=mark["center"]
+            buckets.setdefault((int(x//radius),int(y//radius)),[]).append(index)
+        selected={}
+        for index,mark in enumerate(marks):
+            x,y=mark["center"]; gx,gy=int(x//radius),int(y//radius)
+            nearby=[other for dx in (-1,0,1) for dy in (-1,0,1) for other in buckets.get((gx+dx,gy+dy),[]) if other!=index]
+            if len(nearby)>256:
+                selected[index]=[]
+                continue
+            choices=[]
+            for other in nearby:
+                target=marks[other]
+                distance=math.dist(mark["center"],target["center"])
+                if not max(mark["size"],target["size"])*.8<distance<=min(radius,max(mark["size"],target["size"])*4):
+                    continue
+                if not .45<=mark["area"]/target["area"]<=2.2:
+                    continue
+                direction=[(target["center"][axis]-mark["center"][axis])/distance for axis in (0,1)]
+                if any(item["elongated"] and abs(sum(a*b for a,b in zip(item["axis"],direction)))<.72 for item in (mark,target)):
+                    continue
+                choices.append((distance,other,direction))
+            choices.sort()
+            accepted=choices[:1]
+            if accepted:
+                opposite=next((choice for choice in choices[1:] if sum(a*b for a,b in zip(choice[2],accepted[0][2]))<-.1),None)
+                if opposite:
+                    accepted.append(opposite)
+            selected[index]=[choice[1] for choice in accepted]
+        graph={index:[other for other in neighbors if index in selected.get(other,[])] for index,neighbors in selected.items()}
+        visited=set()
+        for start in sorted(graph,key=lambda index:(len(graph[index])==2,index)):
+            if start in visited or not graph[start]:
+                continue
+            chain=[]; previous=None; current=start
+            while current not in visited:
+                visited.add(current); chain.append(current)
+                following=next((other for other in graph[current] if other!=previous and other not in visited),None)
+                if following is None:
+                    break
+                previous,current=current,following
+            if len(chain)<4:
+                continue
+            points=[marks[index]["center"] for index in chain]
+            distances=[math.dist(left,right) for left,right in zip(points,points[1:])]
+            areas=[marks[index]["area"] for index in chain]
+            if sum(distances)<max(30,min(image.size)*.1) or pstdev(distances)/median(distances)>.4 or pstdev(areas)/median(areas)>.6:
+                continue
+            if start in graph[chain[-1]] and len(chain)>4:
+                points.append(points[0])
+            points=simplify_path(points)
+            path=[[round(point[0]/image.width,9),round(point[1]/image.height,9)] for point in points]
+            output.append({"path":path,"style":"dashed" if sum(marks[index]["elongated"] for index in chain)>len(chain)/2 else "dotted",
+                           "colour":colour,"componentBoxes":[marks[index]["box"] for index in chain]})
+            if len(output)>MAX_FEATURES:
+                raise ValueError("Broken map lines exceed bounded feature count")
+    return output
+
+
+def annotate_map_connections(features: list[dict[str, Any]], *, width: int, height: int) -> list[dict[str, Any]]:
+    """Keep explicit endpoint contacts and recognizable drawn arrow heads."""
+    def pixels(point):
+        return [point[0]*width,point[1]*height]
+    lines=[feature for feature in features if feature["imageGeometry"]["type"]=="LineString"]
+    removed=set()
+    for feature in lines:
+        path=feature["imageGeometry"]["coordinates"]
+        length=sum(math.dist(pixels(a),pixels(b)) for a,b in zip(path,path[1:]))
+        for endpoint,inside in ((path[0],path[1]),(path[-1],path[-2])):
+            joint=pixels(endpoint); stem=[pixels(inside)[i]-joint[i] for i in (0,1)]
+            norm=math.hypot(*stem)
+            if norm==0:
+                continue
+            wings=[]
+            for other in lines:
+                if other["id"]==feature["id"]:
+                    continue
+                branch=other["imageGeometry"]["coordinates"]
+                if len(branch)>8:
+                    continue
+                near,far=(branch[0],branch[-1]) if math.dist(joint,pixels(branch[0]))<math.dist(joint,pixels(branch[-1])) else (branch[-1],branch[0])
+                branch_length=sum(math.dist(pixels(a),pixels(b)) for a,b in zip(branch,branch[1:]))
+                vector=[pixels(far)[i]-joint[i] for i in (0,1)]; span=math.hypot(*vector)
+                if math.dist(joint,pixels(near))<=3 and 5<span<=length*.35 and branch_length<=span*1.2:
+                    cosine=sum(a*b for a,b in zip(stem,vector))/(norm*span)
+                    if .45<cosine<.98:
+                        wings.append((other,stem[0]*vector[1]-stem[1]*vector[0]))
+            if len(wings)==2 and wings[0][1]*wings[1][1]<0:
+                feature["arrows"].append(endpoint)
+                removed.update(wing[0]["id"] for wing in wings)
+    result=[feature for feature in features if feature["id"] not in removed]
+    lines=[feature for feature in result if feature["imageGeometry"]["type"]=="LineString"]
+    for index,left in enumerate(lines):
+        a=left["imageGeometry"]["coordinates"]
+        for right in lines[index+1:]:
+            b=right["imageGeometry"]["coordinates"]
+            if min(math.dist(pixels(p),pixels(q)) for p in (a[0],a[-1]) for q in (b[0],b[-1]))<=2:
+                left["connections"].append(right["id"]); right["connections"].append(left["id"])
+    return result
+
+
+def detect_map_features(image: Any, *, asset_sha256: str, labels: list[dict[str, Any]], excluded_boxes: list[dict[str, Any]] | None = None, citation_ids: list[str] | None = None, native_paths: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    strokes = detect_topo(image, asset_sha256=asset_sha256, labels=labels, excluded_boxes=excluded_boxes, citation_ids=citation_ids, native_paths=native_paths,include_broken=False)
+    broken=broken_map_lines(image,excluded_boxes=list(excluded_boxes or [])+[label["boundingBox"] for label in labels if label.get("boundingBox")])
+    if native_paths:
+        from .pdf_objects import native_path_mask, native_path_covered
+        mask=native_path_mask(native_paths,image.width,image.height)
+        broken=[line for line in broken if not native_path_covered(line["path"],mask,image.width,image.height)]
     items = []
     for stroke in strokes["features"]:
         for index, path in enumerate(stroke["polylines"]):
+            if any(any(all(box[0]-2<=point[0]*image.width<=box[2]+2 and box[1]-2<=point[1]*image.height<=box[3]+2
+                               for point in path) for box in line["componentBoxes"]) for line in broken):
+                continue
             closed = len(path) >= 4 and math.dist(path[0], path[-1]) < 0.003
             if closed:
                 path = [*path[:-1], path[0]]
@@ -283,9 +429,19 @@ def detect_map_features(image: Any, *, asset_sha256: str, labels: list[dict[str,
                 "kind": "depicted_boundary" if closed else "approach",
                 "imageGeometry": {"type": "Polygon" if closed else "LineString", "coordinates": [path] if closed else path},
                 "label": stroke["displayLabel"], "alternatives": ["Source depicts a line; meaning requires legend or human confirmation"],
-                "style": "unknown", "arrows": [], "connections": [], "meaningConfirmed": False,
+                "style": strokes.get("nativeObjectBindings",{}).get(stroke["id"],{}).get("style","solid"), "arrows": [], "connections": [], "meaningConfirmed": False,
                 "disposition": "unresolved", "citationIds": citation_ids or [],
             })
+    for line in broken:
+        path=line["path"]
+        closed=len(path)>=4 and path[0]==path[-1]
+        items.append({"id":str(uuid5(NAMESPACE_URL,canonical_json({"asset":asset_sha256,"line":line}).decode())),
+            "kind":"depicted_boundary" if closed else "approach","imageGeometry":{"type":"Polygon" if closed else "LineString","coordinates":[path] if closed else path},
+            "label":"","alternatives":["Repeated source marks; meaning and connectivity require review"],"style":line["style"],
+            "arrows":[],"connections":[],"meaningConfirmed":False,"disposition":"unresolved","citationIds":citation_ids or []})
+    if len(items)>MAX_FEATURES:
+        raise ValueError("Access map exceeds 250 bounded features")
+    items=annotate_map_connections(items,width=image.width,height=image.height)
     for label in labels:
         text = str(label.get("text") or "").strip()
         normalized = text.casefold()
@@ -296,4 +452,5 @@ def detect_map_features(image: Any, *, asset_sha256: str, labels: list[dict[str,
         items.append({"id": str(uuid5(NAMESPACE_URL, canonical_json({"asset": asset_sha256, "label": text, "box": box}).decode())), "kind": "trailhead" if "trail" in normalized or "trilho" in normalized else "parking", "imageGeometry": {"type": "Point", "coordinates": point}, "label": text, "alternatives": [], "style": "unknown", "arrows": [], "connections": [], "meaningConfirmed": False, "disposition": "unresolved", "citationIds": citation_ids or []})
     if len(items) > MAX_FEATURES:
         raise ValueError("Access map exceeds 250 bounded features")
-    return {"schemaVersion": "access_map_hypothesis_v1", "assetSha256": asset_sha256, "state": "image_only", "features": items, "qrCodes": decode_qr_codes(image), "issues": strokes["issues"]}
+    return {"schemaVersion": "access_map_hypothesis_v1", "detectorVersion":"map-paths-v2", "assetSha256": asset_sha256, "state": "image_only", "features": items, "qrCodes": decode_qr_codes(image), "issues": strokes["issues"],
+        "nativeObjectBindings":{str(uuid5(NAMESPACE_URL,key+":map:0")):value for key,value in strokes.get("nativeObjectBindings",{}).items()}}

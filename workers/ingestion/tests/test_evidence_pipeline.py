@@ -31,6 +31,7 @@ class EvidencePipelineTest(unittest.TestCase):
                  patch.object(DoclingParser, "_layout_pages", side_effect=layout), \
                  patch("climbing_ingest_worker.parsers.native_pdf_page_count", return_value=3), \
                  patch("climbing_ingest_worker.parsers.native_pdf_text", return_value=[]), \
+                 patch("climbing_ingest_worker.pdf_objects.native_pdf_vectors", return_value={"objects": []}), \
                  patch("climbing_ingest_worker.ocr_regions.engine_manifest", return_value={"qualified": "fixture"}):
                 pages = DoclingParser().iter_parse("application/pdf", root / "large.pdf", root, "document", "run")
                 self.assertEqual(calls, [])
