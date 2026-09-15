@@ -240,6 +240,9 @@ class Fixture:
                 status, reply = 409, dict(error="comparison_generation_changed", message="Source review evidence changed; restart the comparison")
             else:
                 reply = self.comparison_page(query)
+                if getattr(self, "wrong_comparison_revision_once", False):
+                    self.wrong_comparison_revision_once = False
+                    reply["reference"]["revision"] += 1
         elif path.endswith("/georeference-jobs"):
             reply = dict(jobs=[], limit=limit, offset=offset)
         elif path.endswith("/evidence/catalog-capabilities"):
@@ -516,6 +519,10 @@ def run(dist, output):
             fixture.stale_comparison_once = True
             compare_button.click()
             expect(drawer.get_by_text("Source review evidence changed; restart the comparison", exact=True)).to_be_visible()
+            expect(table).to_have_count(0)
+            fixture.wrong_comparison_revision_once = True
+            compare_button.click()
+            expect(drawer.get_by_text("Comparison belongs to a different source revision; reload the current evidence.", exact=True)).to_be_visible()
             expect(table).to_have_count(0)
             assert fixture.subjects[OBS_COMPARE] == original_comparison and len(fixture.mutations) == before_comparison
             close_drawer(page)
