@@ -166,7 +166,9 @@ function requireEnvironment(environment, key) {
 export function validateImageReference(value, key, allowExample = false) {
   invariant(typeof value === "string", `image_missing:${key}`);
   const match = /^([^\s@]+)@sha256:([a-f0-9]{64})$/u.exec(value);
-  invariant(match !== null && !match[1].includes(":"), `image_not_digest_pinned:${key}`);
+  const localRepository = /^(?:127\.0\.0\.1|169\.254\.74\.1):5055\/topomare\/rockingest-(?:database|api|web|gateway|ingestion|web-capture|automation)$/u;
+  invariant(match !== null && (!match[1].includes(":") || localRepository.test(match[1])),
+    `image_not_digest_pinned:${key}`);
   invariant(allowExample || !match[1].includes(".invalid"), `image_documentation_only:${key}`);
   return value;
 }

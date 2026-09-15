@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { pendingHeavyWork } from "./pending-heavy-work.mjs";
 import {
@@ -225,6 +227,32 @@ test("secret files and the four remaining database roles have exact boundaries",
       `postgresql://${role}:${value}@database:5432/climbing_guide_ingest\n`);
   }
   assert.doesNotThrow(() => validateDatabaseSecretValues(values));
+});
+
+test("commissioned local registry images pass the complete deployment contract without accepting mutable or foreign references", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "rockingest-local-deployment-"));
+  try {
+    for (const host of ["127.0.0.1", "169.254.74.1"]) {
+      const selected = new Map(environment);
+      for (const [key, value] of selected) {
+        if (!key.endsWith("_IMAGE")) continue;
+        const role = value.match(/rockingest-([^/@]+)@sha256:/u)?.[1];
+        assert.ok(role, `missing image role for ${key}`);
+        selected.set(key, `${host}:5055/topomare/rockingest-${role}@sha256:${"12".repeat(32)}`);
+      }
+      const selectedPath = join(temporary, `${host}.env`);
+      await writeFile(selectedPath, [...selected].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
+      const model = renderCompose(selectedPath);
+      assert.doesNotThrow(() => validateRenderedCompose(model, selected, { allowExample: true }));
+    }
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+  for (const repository of [
+    "169.254.74.1:5055/topomare/rockingest-api:latest", "169.254.74.1:5056/topomare/rockingest-api",
+    "169.254.74.2:5055/topomare/rockingest-api", "169.254.74.1:5055/other/rockingest-api",
+    "169.254.74.1:5055/topomare/rockdb-api", "ghcr.io/batestinha/rockingest-api:latest",
+    "169.254.74.1:5055/topomare/rockingest-api/../automation",
+  ]) assert.throws(() => validateImageReference(`${repository}@sha256:${"12".repeat(32)}`, "api"), /image_not_digest_pinned/u);
+  assert.throws(() => validateImageReference("169.254.74.1:5055/topomare/rockingest-api:latest", "api"), /image_not_digest_pinned/u);
 });
 
 test("images, source binds, resources, and host limits remain release locked", () => {
