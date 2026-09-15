@@ -184,7 +184,7 @@ const ObservationBase = z.object({
   id: Text,
   subjectName: Text.nullable(),
   target: ReviewedClusterTargetSchema.optional(),
-  sourceWording: Text,
+  sourceWording: z.string().trim().min(1).max(16000),
   disposition: z.enum(["accepted", "rejected", "unresolved"]),
   provenance: EvidenceProvenanceSchema,
   legend: LegendBindingSchema.optional(),

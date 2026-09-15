@@ -15,6 +15,11 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
     const { limit, offset, subjectKind, sourceDocumentId } = EvidencePaginationSchema.extend({ subjectKind: ReviewSubjectKindSchema.optional(), sourceDocumentId: z.string().uuid().optional() }).parse(request.query);
     const rows = (await pool.query(`SELECT s.id AS "subjectId",s.subject_kind AS "subjectKind",r.revision,
       jsonb_build_object('schemaVersion',r.payload_json->'schemaVersion','state',r.payload_json->'state','assetSubjectId',r.payload_json->'assetSubjectId',
+        'label',left(CASE s.subject_kind WHEN 'geographic_feature' THEN r.payload_json->>'label'
+          WHEN 'topo_asset' THEN coalesce(nullif(r.payload_json#>>'{usageDeclaration,description}',''),r.payload_json->>'assetId')
+          WHEN 'legend' THEN concat_ws(' · ',nullif(r.payload_json->>'section',''),r.payload_json->>'sourceWorkId')
+          WHEN 'place_observation' THEN concat_ws(' · ',nullif(r.payload_json#>>'{observations,0,subjectName}',''),r.payload_json#>>'{observations,0,sourceWording}')
+          ELSE coalesce(r.payload_json#>>'{selectedValues,name}',r.payload_json->>'assetSubjectId',s.subject_kind) END,240),
         'selectedValues',r.payload_json->'selectedValues','featureCount',jsonb_array_length(COALESCE(r.payload_json->'features','[]'::jsonb)),
         'observationCount',jsonb_array_length(COALESCE(r.payload_json->'observations','[]'::jsonb))) AS summary,
       r.source_document_ids AS "sourceDocumentIds",r.citation_ids AS "citationIds",r.dependency_sha256 AS "dependencySha256",r.created_at AS "createdAt"

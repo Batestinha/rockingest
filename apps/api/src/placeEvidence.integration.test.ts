@@ -80,7 +80,8 @@ databaseTest("visual legends and unnamed walking observations import with exact 
       VALUES($1,$2,'ocr_region_set_v2','fixture','1',$3::jsonb)`, [source.runId, source.pageId, JSON.stringify({ regions: [{ regionId, cropSha256: crop, boundingBox: { x: 0, y: 0, width: 1, height: 1 } }] })]);
     const provenance = { sourceDocumentId: source.documentId, sourcePageId: source.pageId, cropSha256: crop, boundingBox: { x: 0.1, y: 0.1, width: 0.3, height: 0.2 },
       runtimeReviewId: reviewId, regionId, extractionVersion: "fixture", origin: "codex_proposed", citationIds: [] };
-    const items = [{ id: "walk", kind: "attribute", subjectName: "", sourceWording: "15 minutos", attribute: "walking_duration", value: 15, unit: "minutes", disposition: "unresolved", provenance }];
+    const sourceWording = `15 minutos ${"source observation ".repeat(700)}`.trim();
+    const items = [{ id: "walk", kind: "attribute", subjectName: "", sourceWording, attribute: "walking_duration", value: 15, unit: "minutes", disposition: "unresolved", provenance }];
     const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'guidebook_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ sourceDocumentId: source.documentId, sourcePageId: source.pageId, items })])).rows[0].id;
     const input = { requestId: randomUUID() };
@@ -91,6 +92,7 @@ databaseTest("visual legends and unnamed walking observations import with exact 
     const observation = (imported.subjects as ReviewSubject[])[0]!;
     const item = (observation.payload.observations as Record<string, unknown>[])[0]!;
     assert.equal(item.subjectName, null); assert.equal(item.disposition, "unresolved");
+    assert.equal(item.sourceWording, sourceWording);
     assert.deepEqual((item.provenance as Record<string, unknown>).boundingBox, [0.1, 0.1, 0.3, 0.2]);
     assert.equal((item.provenance as Record<string, unknown>).editionAssertionId, source.editionId);
     assert.equal((await pool.query("SELECT origin FROM place_evidence_items WHERE id=$1", [(imported.itemIds as string[])[0]])).rows[0].origin, "codex_proposed");
