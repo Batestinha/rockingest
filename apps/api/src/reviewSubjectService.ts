@@ -95,13 +95,20 @@ export async function appendSubjectRevision(client: EvidenceClient, subjectId: s
   expectedRevision: number; payload: Record<string, unknown>; dependencies: ReviewDependency[];
   sourceDocumentIds: string[]; citationIds: string[]; reason: string; actor?: WorkspaceActor
 }): Promise<ReviewSubject> {
-  const subject = evidenceRow((await client.query("SELECT subject_kind FROM review_subjects WHERE id=$1 FOR UPDATE", [subjectId])).rows);
-  const current = (await client.query("SELECT revision FROM review_subject_revisions WHERE subject_id=$1 ORDER BY revision DESC LIMIT 1", [subjectId])).rows[0];
+  const subject = evidenceRow((await client.query("SELECT subject_kind FROM review_subjects WHERE id=$1", [subjectId])).rows);
+  const current = (await client.query("SELECT revision,payload_json FROM review_subject_revisions WHERE subject_id=$1 ORDER BY revision DESC LIMIT 1", [subjectId])).rows[0];
   requireRevision(current ? Number(current.revision) : 0, input.expectedRevision);
   await assertEvidenceCitations(client, input.citationIds, input.sourceDocumentIds);
   const staleDependencies = await checkDependencies(client, subjectId, input.dependencies, new Set());
   if (staleDependencies.length) throw new EvidenceReviewError(409, "stale_revision", `Referenced evidence changed: ${staleDependencies.join(", ")}`);
   const validation = await validateSubjectPayload(client, { ...input, subjectId, subjectKind: subject.subject_kind as ReviewSubjectKind });
+  if (current && ["topo_mapping", "access_map", "legend", "place_observation"].includes(String(subject.subject_kind))) {
+    const key = subject.subject_kind === "legend" ? "symbols" : subject.subject_kind === "place_observation" ? "observations" : "features";
+    const originalItems = ((current.payload_json as Record<string, unknown>)[key] ?? []) as Array<{ id: string }>;
+    const revisedItems = (validation.payload[key] ?? []) as Array<{ id: string }>;
+    const ids = new Set(revisedItems.map((item) => item.id));
+    if (originalItems.some((item) => !ids.has(item.id))) throw new EvidenceReviewError(400, "item_disposition_required", "Detected items must remain in review history with an explicit rejected, accepted or unresolved disposition");
+  }
   const context = await currentEvidenceContext(client, input.sourceDocumentIds, subject.subject_kind as ReviewSubjectKind);
   await client.query(`INSERT INTO review_subject_revisions(subject_id,revision,payload_json,dependencies_json,source_document_ids,citation_ids,
     evidence_context_json,dependency_sha256,origin,actor_topomare_user_id,reason) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb,$8,$9,$10,$11)`,

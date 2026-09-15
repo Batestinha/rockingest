@@ -3,6 +3,13 @@ import type { GeoreferencePayload } from "./placeEvidence.js";
 import type { PlaceObservationItemSchema } from "./placeEvidence.js";
 
 type Point = readonly [number, number];
+/** A conservative upper bound for short WGS84 distances, using a radius above both ellipsoid principal radii. */
+export function explicitCoordinateErrorMeters(source: Point, independent: Point): number {
+  const radians = Math.PI / 180;
+  const a = source[1] * radians; const b = independent[1] * radians;
+  const h = Math.sin((b - a) / 2) ** 2 + Math.cos(a) * Math.cos(b) * Math.sin((independent[0] - source[0]) * radians / 2) ** 2;
+  return 2 * 6_400_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, h))));
+}
 function cross(a: Point, b: Point, c: Point): number { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
 export function convexHull(points: readonly Point[]): Point[] {
   const ordered = [...new Map(points.map((point) => [JSON.stringify(point), point])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);

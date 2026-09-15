@@ -1,7 +1,7 @@
 import {
   AccessMapPayloadSchema, ClusterPayloadSchema, GeographicFeaturePayloadSchema, LegendPayloadSchema,
   PlaceObservationPayloadSchema, SourceAssetReviewPayloadSchema, TopoMappingPayloadSchema,
-  canonicalEvidenceJson, georeferenceAcceptanceIssues, insideConvexHull, placeObservationIssues,
+  canonicalEvidenceJson, explicitCoordinateErrorMeters, georeferenceAcceptanceIssues, insideConvexHull, placeObservationIssues,
   type GeoreferencePayload, type ReviewDependency, type ReviewSubjectKind
 } from "@topomare/rockingest-core";
 import { EvidenceReviewError, evidenceRow, type EvidenceClient } from "./evidenceReviewStore.js";
@@ -107,6 +107,13 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     if (parsed.georeferencing) {
       const artifact = await georeferenceArtifact(client, parsed.georeferencing);
       if (artifact.subjectId !== input.subjectId) invalid("georeference_subject_mismatch", "Alignment computation belongs to another map");
+      const basisRow = evidenceRow((await client.query("SELECT payload_json FROM review_subject_revisions WHERE subject_id=$1 AND revision=$2", [input.subjectId, Number(artifact.expectedRevision)])).rows);
+      const basis = AccessMapPayloadSchema.parse(basisRow.payload_json);
+      if (basis.assetSubjectId !== parsed.assetSubjectId || basis.assetStampId !== parsed.assetStampId || parsed.features.some((feature) => {
+        if (feature.disposition !== "accepted") return false;
+        const original = basis.features.find((item) => item.id === feature.id);
+        return !original || canonicalEvidenceJson(original.imageGeometry) !== canonicalEvidenceJson(feature.imageGeometry);
+      })) invalid("georeference_geometry_changed", "Map raster or accepted image geometry changed since computation; recompute alignment evidence");
       if (parsed.state === "georeference_accepted") {
         const failures = georeferenceAcceptanceIssues(parsed.georeferencing);
         if (failures.length) invalid("georeference_accuracy_gate", `Geographic acceptance failed: ${failures.join(", ")}`);
@@ -133,7 +140,7 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     for (const item of parsed.observations) {
       await validateProvenance(client, item.provenance, input.sourceDocumentIds);
       issues.push(...placeObservationIssues(item));
-      if (item.kind === "attribute" && ["access", "hazard"].includes(item.attribute)) safetySensitive = true;
+      if (item.kind === "attribute" && ["access", "hazard", "landing"].includes(item.attribute)) safetySensitive = true;
       if (item.target) {
         requireDependency(input.dependencies, item.target.clusterId, item.target.clusterStampId, item.target.clusterRevision);
         await assertDependencyKind(client, item.target.clusterId, "reconciliation");
@@ -158,11 +165,18 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     if (parsed.origin === "explicit_source_coordinates") {
       const observation = evidenceRow((await client.query("SELECT payload_json, source_document_id FROM place_evidence_items WHERE id=$1 AND item_kind='coordinate'", [parsed.coordinateObservationId])).rows);
       const coordinate = observation.payload_json as Record<string, unknown>;
-      if (observation.source_document_id !== parsed.provenance.sourceDocumentId || coordinate.crs !== "EPSG:4326" ||
-          coordinate.semantics !== "destination" || canonicalEvidenceJson(coordinate.coordinates) !== canonicalEvidenceJson(parsed.geometry.coordinates)) {
+      if (observation.source_document_id !== parsed.provenance.sourceDocumentId || !["EPSG:4326", "WGS84"].includes(String(coordinate.crs ?? coordinate.datum)) ||
+          !["destination", "explicit_pin", "explicit_point", "route_destination", "printed_coordinate"].includes(String(coordinate.semantics ?? "printed_coordinate")) ||
+          !["coordinate_candidate", "resolved"].includes(String(coordinate.status)) || (Array.isArray(coordinate.issues) && coordinate.issues.length > 0) ||
+          canonicalEvidenceJson(coordinate.coordinates) !== canonicalEvidenceJson(parsed.geometry.coordinates)) {
         invalid("coordinate_evidence_mismatch", "A source point requires explicit destination coordinates with known datum and unambiguous axes");
       }
       if (!parsed.verifiedExplicitCoordinates) issues.push("explicit_coordinate_verification_required");
+      if (parsed.verifiedExplicitCoordinates && parsed.explicitVerification && parsed.geometry.type === "Point") {
+        const requiredUncertainty = explicitCoordinateErrorMeters(parsed.geometry.coordinates, parsed.explicitVerification.coordinates) +
+          parsed.explicitVerification.sourcePrecisionMeters + parsed.explicitVerification.uncertaintyMeters;
+        if (requiredUncertainty > parsed.uncertaintyMeters || requiredUncertainty > 10) invalid("explicit_coordinate_accuracy_gate", "Independent point error and conservative uncertainty exceed the declared 10-metre bound");
+      }
     } else {
       requireDependency(input.dependencies, parsed.mapSubjectId!, parsed.mapStampId!, parsed.mapRevision!);
       await assertDependencyKind(client, parsed.mapSubjectId!, "access_map");

@@ -78,7 +78,7 @@ async function activePolicies(client: EvidenceClient): Promise<ActivePriorityPol
 }
 async function observeFields(client: EvidenceClient, candidate: CandidateRecord): Promise<FieldObservation[]> {
   const observations: FieldObservation[] = [];
-  const skip = new Set(["entityType", "sourceIdentity", "identityContext", "sourceLabel", "sourceContext"]);
+    const skip = new Set(["entityType", "sourceIdentity", "identityContext", "sourceLabel", "sourceContext", "textProvenance"]);
   for (const [field, raw] of Object.entries(candidate.payload)) {
     if (skip.has(field) || raw === undefined || raw === null) continue;
     const value = fieldValue(raw);
@@ -92,10 +92,10 @@ async function observeFields(client: EvidenceClient, candidate: CandidateRecord)
     const base = { candidateId: candidate.id, sourceDocumentId: candidate.sourceDocumentId, sourceWorkId: candidate.sourceWorkId,
       editionAssertionId: candidate.editionAssertionId, confirmedDate: candidate.confirmedDate, field, value,
       ...(record.normalizedValue !== undefined ? { normalizedValue: record.normalizedValue } : {}),
-      mode: Array.isArray(value) ? "set" as const : "scalar" as const, citationIds: [...new Set(fieldCitations)].sort(),
-      origin: typeof record.origin === "string" ? record.origin : "deterministic",
+      mode: Array.isArray(value) && ["aliases", "facilities"].includes(field) ? "set" as const : "scalar" as const, citationIds: [...new Set(fieldCitations)].sort(),
+      origin: asRecord(record.evidenceOrigin).origin === "codex_visual_transcription" ? "codex_visual_transcription" : typeof record.origin === "string" ? record.origin : "deterministic",
       sourceContext: { ingestionRunId: candidate.ingestionRunId, sourcePageId: candidate.sourcePageId,
-        ...(record.origin === "codex_visual_transcription" ? { observedInOcr: false, ...asRecord(record.provenance) } : {}) } };
+        ...(asRecord(record.evidenceOrigin).origin === "codex_visual_transcription" ? { ...asRecord(record.evidenceOrigin) } : {}) } };
     const hash = evidenceHash(base);
     const prior = (await client.query("SELECT id FROM reconciliation_field_observations WHERE candidate_id=$1 AND field_name=$2 AND observation_sha256=$3", [candidate.id, field, hash])).rows[0];
     const id = prior ? String(prior.id) : randomUUID();
@@ -199,7 +199,7 @@ export class ReconciliationService {
     return evidenceOperation(this.pool, actor, "cluster.merge", input, async (client) => {
       const ids = input.clusters.map((cluster) => cluster.clusterId);
       if (new Set(ids).size !== ids.length) throw new EvidenceReviewError(400, "duplicate_cluster", "Merge requires distinct clusters");
-      const order = (await client.query("SELECT id,entity_type FROM reconciliation_clusters WHERE id=ANY($1::uuid[]) ORDER BY created_at,id FOR UPDATE", [ids])).rows;
+      const order = (await client.query("SELECT id,entity_type FROM reconciliation_clusters WHERE id=ANY($1::uuid[]) ORDER BY created_at,id", [ids])).rows;
       if (order.length !== ids.length) throw new EvidenceReviewError(404, "cluster_not_found", "A merge cluster does not exist");
       if (new Set(order.map((row) => row.entity_type)).size !== 1) throw new EvidenceReviewError(400, "incompatible_entity_types", "Merge clusters must have the same entity type");
       const snapshots = new Map<string, ReviewSubject>();

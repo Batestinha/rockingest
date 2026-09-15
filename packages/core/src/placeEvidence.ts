@@ -227,10 +227,17 @@ export const GeographicFeaturePayloadSchema = z.object({
   mapFeatureId: Text.optional(),
   coordinateObservationId: Id.optional(),
   verifiedExplicitCoordinates: z.boolean().default(false),
+  explicitVerification: z.object({
+    sourcePrecisionMeters: z.number().finite().nonnegative(),
+    coordinates: Coordinate,
+    reference: Text,
+    uncertaintyMeters: z.number().finite().nonnegative()
+  }).strict().optional(),
   disposition: z.enum(["accepted", "rejected", "unresolved"]),
   provenance: EvidenceProvenanceSchema
 }).strict().superRefine((value, ctx) => {
   if (value.origin === "explicit_source_coordinates" && (value.geometry.type !== "Point" || !value.coordinateObservationId)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Explicit coordinates require a point and immutable coordinate observation" });
+  if (value.verifiedExplicitCoordinates && !value.explicitVerification) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Verified coordinates require independent reference evidence and source precision" });
   if (value.origin === "accepted_map_transform" && (!value.mapSubjectId || !value.mapRevision || !value.mapStampId || !value.mapFeatureId)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Derived geography requires an exact reviewed map feature" });
   if (value.geometry.type === "Polygon" && value.geometry.coordinates.some((ring) => JSON.stringify(ring[0]) !== JSON.stringify(ring[ring.length - 1]))) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Geographic polygon rings must be closed" });
 });

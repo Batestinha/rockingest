@@ -27,6 +27,13 @@ export const ExtractedFieldSchema = <T extends z.ZodTypeAny>(valueSchema: T) =>
     raw: z.unknown().optional(),
     value: valueSchema,
     normalizedValue: z.unknown().optional(),
+    evidenceOrigin: z.object({
+      origin: z.literal("codex_visual_transcription"),
+      cropSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      boundingBox: BoundingBoxSchema,
+      runtimeReviewId: z.string().uuid(),
+      observedInOcr: z.literal(false)
+    }).strict().optional(),
     citation: SourceCitationSchema.optional(),
     confidence: z.number().min(0).max(1).optional()
   });

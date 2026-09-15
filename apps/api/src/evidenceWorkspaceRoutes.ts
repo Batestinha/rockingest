@@ -16,6 +16,7 @@ export const EVIDENCE_WORKSPACE_ROUTES: ReadonlyArray<{
   { method: "POST", path: "/reconciliation/backfill", internalPath: "/api/internal/reconciliation/backfill", permission: "operate", resourceType: "reconciliation", auditAction: "reconciliation.backfill" },
   { method: "GET", path: "/source-works", internalPath: "/api/internal/source-works", permission: "review", resourceType: "source_work" },
   { method: "POST", path: "/source-works", internalPath: "/api/internal/source-works", permission: "review", resourceType: "source_work", auditAction: "source_work.create", responseIdPath: ["id"] },
+  { method: "GET", path: "/source-works/documents", internalPath: "/api/internal/source-works/documents", permission: "review", resourceType: "source_document" },
   { method: "GET", path: "/source-works/documents/:id", internalPath: "/api/internal/source-works/documents/:id", permission: "review", resourceType: "source_document" },
   { method: "POST", path: "/source-works/documents/:id/editions", internalPath: "/api/internal/source-works/documents/:id/editions", permission: "review", resourceType: "source_document", auditAction: "source_edition.confirm" },
   { method: "POST", path: "/source-works/documents/:id/citations", internalPath: "/api/internal/source-works/documents/:id/citations", permission: "review", resourceType: "source_document", auditAction: "source_citation.record" },

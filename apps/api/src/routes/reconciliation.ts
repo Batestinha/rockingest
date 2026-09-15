@@ -62,6 +62,11 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
     return { sourceWorks: (await pool.query("SELECT id,title,publisher,authors_json AS authors,created_at AS \"createdAt\" FROM source_works ORDER BY created_at DESC,id LIMIT $1 OFFSET $2", [limit, offset])).rows, limit, offset };
   }));
   app.post("/api/internal/source-works", evidenceHandler(async (request) => service.sourceWork(evidenceActor(request), request.body)));
+  app.get("/api/internal/source-works/documents", evidenceHandler(async (request) => {
+    const { limit, offset } = EvidencePaginationSchema.parse(request.query);
+    return { documents: (await pool.query(`SELECT id,original_filename AS "originalFilename",sha256,source_kind AS "sourceKind"
+      FROM source_documents ORDER BY created_at DESC,id LIMIT $1 OFFSET $2`, [limit, offset])).rows, limit, offset };
+  }));
   app.get("/api/internal/source-works/documents/:id", evidenceHandler(async (request) => {
     const id = evidenceId(request);
     const document = evidenceRow((await pool.query("SELECT id,original_filename AS \"originalFilename\",sha256,source_kind AS \"sourceKind\" FROM source_documents WHERE id=$1", [id])).rows);
