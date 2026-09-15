@@ -34,7 +34,7 @@ BEGIN
     END IF;
   END LOOP;
 
-  IF current_setting('rockingest.cutover_phase') IN ('api_control_retirement', 'local_parser_releases')
+  IF current_setting('rockingest.cutover_phase') IN ('api_control_retirement', 'local_parser_releases', 'evidence_review')
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'climbing_model_proxy') THEN
     RAISE EXCEPTION 'retired climbing_model_proxy role still exists';
   END IF;
@@ -142,6 +142,7 @@ BEGIN;
 DO $$
 DECLARE
   application_object record;
+  application_columns text;
 BEGIN
   FOR application_object IN
     SELECT namespace.nspname AS schema_name, relation.relname AS object_name, relation.relkind
@@ -158,20 +159,29 @@ BEGIN
        )
      ORDER BY relation.relkind, relation.relname
   LOOP
+    IF application_object.relkind <> 'S' THEN
+      SELECT string_agg(format('%I', attname), ', ' ORDER BY attnum) INTO application_columns
+        FROM pg_attribute WHERE attrelid = format('%I.%I', application_object.schema_name, application_object.object_name)::regclass
+          AND attnum > 0 AND NOT attisdropped;
+      IF application_columns IS NOT NULL THEN
+        EXECUTE format('REVOKE ALL (%s) ON TABLE %I.%I FROM PUBLIC, climbing_runtime, climbing_api, climbing_backup',
+          application_columns, application_object.schema_name, application_object.object_name);
+      END IF;
+    END IF;
     IF application_object.relkind = 'S' THEN
-      EXECUTE format('REVOKE ALL ON SEQUENCE %I.%I FROM climbing_runtime, climbing_api, climbing_backup',
+      EXECUTE format('REVOKE ALL ON SEQUENCE %I.%I FROM PUBLIC, climbing_runtime, climbing_api, climbing_backup',
         application_object.schema_name, application_object.object_name);
       EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %I.%I TO climbing_runtime, climbing_api',
         application_object.schema_name, application_object.object_name);
       EXECUTE format('GRANT SELECT ON SEQUENCE %I.%I TO climbing_backup',
         application_object.schema_name, application_object.object_name);
     ELSIF application_object.relkind IN ('v', 'm') THEN
-      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM climbing_runtime, climbing_api, climbing_backup',
+      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC, climbing_runtime, climbing_api, climbing_backup',
         application_object.schema_name, application_object.object_name);
       EXECUTE format('GRANT SELECT ON TABLE %I.%I TO climbing_runtime, climbing_api, climbing_backup',
         application_object.schema_name, application_object.object_name);
     ELSE
-      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM climbing_runtime, climbing_api, climbing_backup',
+      EXECUTE format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC, climbing_runtime, climbing_api, climbing_backup',
         application_object.schema_name, application_object.object_name);
       EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO climbing_runtime, climbing_api',
         application_object.schema_name, application_object.object_name);
@@ -214,6 +224,87 @@ BEGIN
   IF to_regclass('public.workspace_audit_events') IS NOT NULL THEN
     REVOKE ALL ON TABLE public.workspace_audit_events FROM climbing_runtime, climbing_api;
     GRANT SELECT, INSERT ON TABLE public.workspace_audit_events TO climbing_api;
+  END IF;
+
+  -- Human source assertions, stamps, identity lineage, and sealed publication
+  -- receipts are append-only and can be written only through the browser API.
+  FOREACH protected_relation IN ARRAY ARRAY[
+    'public.source_works', 'public.evidence_citations', 'public.source_bibliography_observations',
+    'public.source_edition_assertions', 'public.source_priority_policy_versions',
+    'public.candidate_identity_contexts', 'public.review_subjects', 'public.review_subject_revisions',
+    'public.review_subject_stamps', 'public.evidence_review_operations', 'public.reconciliation_clusters',
+    'public.reconciliation_membership_events', 'public.reconciliation_field_observations',
+    'public.reconciliation_match_decisions', 'public.reconciliation_lineage_events',
+    'public.place_evidence_items', 'public.place_interpretation_revision_items',
+    'public.source_asset_pixel_attestations', 'public.source_asset_crop_requests',
+    'public.catalog_subject_publication_snapshots', 'public.catalog_subject_publication_receipts',
+    'public.reconciliation_run_receipts', 'public.reconciliation_candidate_match_inputs'
+  ]
+  LOOP
+    IF to_regclass(protected_relation) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON TABLE %s FROM climbing_runtime, climbing_api', protected_relation);
+      EXECUTE format('GRANT SELECT ON TABLE %s TO climbing_runtime', protected_relation);
+      EXECUTE format('GRANT SELECT, INSERT ON TABLE %s TO climbing_api', protected_relation);
+    END IF;
+  END LOOP;
+
+  FOREACH protected_relation IN ARRAY ARRAY['public.source_assets', 'public.source_asset_evidence']
+  LOOP
+    IF to_regclass(protected_relation) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON TABLE %s FROM climbing_runtime, climbing_api', protected_relation);
+      EXECUTE format('GRANT SELECT, INSERT ON TABLE %s TO climbing_runtime, climbing_api', protected_relation);
+    END IF;
+  END LOOP;
+  IF to_regclass('public.ocr_adjudications') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ocr_adjudications FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT ON TABLE public.ocr_adjudications TO climbing_runtime;
+    GRANT SELECT ON TABLE public.ocr_adjudications TO climbing_api;
+  END IF;
+  IF to_regclass('public.ocr_retry_jobs') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.ocr_retry_jobs FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT ON TABLE public.ocr_retry_jobs TO climbing_runtime;
+    GRANT UPDATE (state, attempt_count, artifact_id, error_code, started_at, completed_at)
+      ON TABLE public.ocr_retry_jobs TO climbing_runtime;
+    GRANT SELECT ON TABLE public.ocr_retry_jobs TO climbing_api;
+  END IF;
+  IF to_regclass('public.evidence_computation_jobs') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.evidence_computation_jobs FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT ON TABLE public.evidence_computation_jobs TO climbing_api;
+    GRANT SELECT ON TABLE public.evidence_computation_jobs TO climbing_runtime;
+    GRANT UPDATE (state, error_code, artifact_id, attempt_count, started_at, completed_at)
+      ON TABLE public.evidence_computation_jobs TO climbing_runtime;
+  END IF;
+  IF to_regclass('public.qr_capture_requests') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.qr_capture_requests FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT ON TABLE public.qr_capture_requests TO climbing_runtime;
+    GRANT UPDATE (state, attempt_count, available_at, claim_token, lease_expires_at, result_artifact_id, error_code, updated_at)
+      ON TABLE public.qr_capture_requests TO climbing_runtime;
+    GRANT SELECT ON TABLE public.qr_capture_requests TO climbing_api;
+  END IF;
+  IF to_regclass('public.qr_capture_attempts') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.qr_capture_attempts FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT ON TABLE public.qr_capture_attempts TO climbing_runtime;
+    GRANT SELECT ON TABLE public.qr_capture_attempts TO climbing_api;
+  END IF;
+  IF to_regclass('public.source_upload_sessions') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.source_upload_sessions FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT, UPDATE ON TABLE public.source_upload_sessions TO climbing_api;
+  END IF;
+  FOREACH protected_relation IN ARRAY ARRAY['public.reconciliation_coordinator_state', 'public.reconciliation_source_index_state']
+  LOOP
+    IF to_regclass(protected_relation) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON TABLE %s FROM climbing_runtime, climbing_api', protected_relation);
+      EXECUTE format('GRANT SELECT ON TABLE %s TO climbing_runtime', protected_relation);
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE %s TO climbing_api', protected_relation);
+    END IF;
+  END LOOP;
+
+  IF to_regclass('public.current_reconciliation_source_inputs') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.current_reconciliation_source_inputs FROM climbing_runtime, climbing_api;
+    GRANT SELECT ON TABLE public.current_reconciliation_source_inputs TO climbing_runtime, climbing_api;
+  END IF;
+  IF to_regclass('public.reconciliation_coordinator_state') IS NOT NULL THEN
+    REVOKE INSERT ON TABLE public.reconciliation_coordinator_state FROM climbing_api;
   END IF;
 
   IF to_regclass('public.codex_runtime_events') IS NOT NULL THEN
@@ -331,13 +422,20 @@ END;
 $$;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
-  REVOKE ALL ON TABLES FROM climbing_runtime, climbing_backup, climbing_api;
+  REVOKE ALL ON TABLES FROM PUBLIC, climbing_runtime, climbing_backup, climbing_api;
 ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
-  REVOKE ALL ON SEQUENCES FROM climbing_runtime, climbing_backup, climbing_api;
+  REVOKE ALL ON SEQUENCES FROM PUBLIC, climbing_runtime, climbing_backup, climbing_api;
 ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
   REVOKE ALL ON FUNCTIONS FROM climbing_runtime, climbing_backup, climbing_api;
+
+-- This read-only predicate is shared by every page review/candidate claimer.
+DO $$ BEGIN
+  IF to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.rockingest_page_adjudications_complete(uuid) TO climbing_runtime, climbing_api;
+  END IF;
+END; $$;
 
 COMMIT;
 
@@ -345,6 +443,7 @@ DO $$
 DECLARE
   role_name text;
   retired_control_relation text;
+  evidence_relation text;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['climbing_runtime', 'climbing_backup', 'climbing_api']
   LOOP
@@ -362,6 +461,52 @@ BEGIN
      OR NOT has_table_privilege('climbing_backup', 'public.schema_migrations', 'SELECT') THEN
     RAISE EXCEPTION 'migration-ledger privileges are invalid';
   END IF;
+
+  FOREACH evidence_relation IN ARRAY ARRAY[
+    'public.source_works', 'public.evidence_citations', 'public.source_bibliography_observations',
+    'public.source_edition_assertions', 'public.source_priority_policy_versions', 'public.candidate_identity_contexts',
+    'public.review_subjects', 'public.review_subject_revisions', 'public.review_subject_stamps',
+    'public.evidence_review_operations', 'public.reconciliation_clusters', 'public.reconciliation_membership_events',
+    'public.reconciliation_field_observations', 'public.reconciliation_match_decisions', 'public.reconciliation_lineage_events',
+    'public.place_evidence_items', 'public.place_interpretation_revision_items', 'public.source_asset_pixel_attestations',
+    'public.source_asset_crop_requests', 'public.catalog_subject_publication_snapshots', 'public.catalog_subject_publication_receipts',
+    'public.reconciliation_run_receipts', 'public.reconciliation_candidate_match_inputs'
+  ] LOOP
+    IF to_regclass(evidence_relation) IS NOT NULL AND (
+      NOT has_table_privilege('climbing_api', evidence_relation, 'SELECT')
+      OR NOT has_table_privilege('climbing_api', evidence_relation, 'INSERT')
+      OR has_any_column_privilege('climbing_api', evidence_relation, 'UPDATE')
+      OR has_table_privilege('climbing_api', evidence_relation, 'DELETE')
+      OR has_table_privilege('climbing_api', evidence_relation, 'TRUNCATE')
+      OR has_any_column_privilege('climbing_runtime', evidence_relation, 'INSERT')
+      OR has_any_column_privilege('climbing_runtime', evidence_relation, 'UPDATE')
+      OR has_table_privilege('climbing_runtime', evidence_relation, 'DELETE')
+      OR has_table_privilege('climbing_runtime', evidence_relation, 'TRUNCATE')
+    ) THEN RAISE EXCEPTION 'Evidence authority is invalid for %', evidence_relation; END IF;
+  END LOOP;
+  FOREACH evidence_relation IN ARRAY ARRAY['public.qr_capture_requests', 'public.qr_capture_attempts'] LOOP
+    IF to_regclass(evidence_relation) IS NOT NULL AND (
+      NOT has_table_privilege('climbing_runtime', evidence_relation, 'SELECT')
+      OR NOT has_table_privilege('climbing_runtime', evidence_relation, 'INSERT')
+      OR has_table_privilege('climbing_runtime', evidence_relation, 'DELETE')
+      OR has_table_privilege('climbing_runtime', evidence_relation, 'TRUNCATE')
+      OR NOT has_table_privilege('climbing_api', evidence_relation, 'SELECT')
+      OR has_any_column_privilege('climbing_api', evidence_relation, 'INSERT')
+      OR has_any_column_privilege('climbing_api', evidence_relation, 'UPDATE')
+      OR has_table_privilege('climbing_api', evidence_relation, 'DELETE')
+      OR has_table_privilege('climbing_api', evidence_relation, 'TRUNCATE')
+      OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(evidence_relation) AND a.attnum>0 AND NOT a.attisdropped
+        AND has_column_privilege('climbing_runtime', evidence_relation, a.attname, 'UPDATE') IS DISTINCT FROM
+          (evidence_relation='public.qr_capture_requests' AND a.attname=ANY(ARRAY['state','attempt_count','available_at','claim_token','lease_expires_at','result_artifact_id','error_code','updated_at'])))
+    ) THEN RAISE EXCEPTION 'QR capture authority is invalid for %', evidence_relation; END IF;
+  END LOOP;
+  IF to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') IS NOT NULL AND (
+    NOT has_function_privilege('climbing_runtime', 'public.rockingest_page_adjudications_complete(uuid)', 'EXECUTE')
+    OR NOT has_function_privilege('climbing_api', 'public.rockingest_page_adjudications_complete(uuid)', 'EXECUTE')
+    OR has_function_privilege('climbing_backup', 'public.rockingest_page_adjudications_complete(uuid)', 'EXECUTE')
+    OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
+      WHERE p.oid=to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  ) THEN RAISE EXCEPTION 'Shared OCR readiness predicate privileges are invalid'; END IF;
 
   IF to_regclass('public.workspace_audit_events') IS NOT NULL
      AND (
@@ -425,6 +570,7 @@ BEGIN
      WHERE namespace.nspname = 'public'
        AND procedure.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
        AND procedure.prokind IN ('f', 'p')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')
        AND (
          has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
          OR has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')

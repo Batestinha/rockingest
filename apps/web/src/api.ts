@@ -69,6 +69,13 @@ export const SourceWorkflowSchema = z.object({
   displayName: z.string(),
   sourceUrl: z.string().nullable(),
   documentId: UuidSchema.nullable(),
+  evidenceReview: z.object({
+    sourceDocumentId: UuidSchema, status: z.enum(["current", "truncated", "unavailable"]), totalSubjects: z.number().int().nonnegative(), checkedSubjects: z.number().int().nonnegative(),
+    currentApproved: z.number().int().nonnegative(), pending: z.number().int().nonnegative(), stale: z.number().int().nonnegative(), blocked: z.number().int().nonnegative(),
+    unclusteredCandidates: z.number().int().nonnegative(), truncated: z.boolean(), complete: z.boolean(), currentApprovedPublishable: z.number().int().nonnegative(),
+    pendingPublication: z.number().int().nonnegative(), submitted: z.number().int().nonnegative(), publicationComplete: z.boolean(),
+    pendingEvidenceImports: z.number().int().nonnegative(), uninterpretedEvidenceItems: z.number().int().nonnegative()
+  }).strict().optional(),
   phases: z.object({
     capture: WorkflowPhaseSchema,
     parse: WorkflowPhaseSchema,

@@ -7,6 +7,9 @@ import {
   type RuntimeSettings
 } from "../runtimeSettings.js";
 import { buildSourceWorkflowStatus, type WorkflowStatusRow } from "../workflowStatus.js";
+import { createSourceReviewReadinessCache } from "../sourceReviewReadinessCache.js";
+
+export const workspaceReadinessCache = createSourceReviewReadinessCache(pool);
 
 const PaginationSchema = z.object({
   limit: z.coerce.number().int().positive().max(200).default(50),
@@ -213,7 +216,8 @@ export async function registerWorkspaceDataRoutes(app: FastifyInstance): Promise
         (SELECT COUNT(*) FROM web_source_checks WHERE status IN ('queued', 'processing'))::int AS "activeWebChecks",
         (SELECT COUNT(*) FROM codex_jobs WHERE state IN ('queued', 'running', 'rate_limited'))::int AS "activeCodexJobs",
         (SELECT COUNT(*) FROM codex_candidate_decision_proposals WHERE status = 'proposed')::int AS "awaitingFinalStamp",
-        (SELECT COUNT(*) FROM catalog_proposal_submission_receipts)::int AS submissions,
+        ((SELECT COUNT(*) FROM catalog_proposal_submission_receipts)
+          + (SELECT COUNT(DISTINCT snapshot_id) FROM catalog_subject_publication_receipts))::int AS submissions,
         (
           (SELECT COUNT(*) FROM ingestion_runs WHERE status = 'failed')
           + (SELECT COUNT(*) FROM web_source_checks WHERE status = 'failed')
@@ -238,7 +242,14 @@ export async function registerWorkspaceDataRoutes(app: FastifyInstance): Promise
         )::int AS total
       `)
     ]);
-    const statuses = rows.rows.map((row) => buildSourceWorkflowStatus(row as WorkflowStatusRow));
+    const sourceIds = [...new Set(rows.rows.flatMap((row) => row.documentId ? [String(row.documentId)] : []))];
+    const readiness = [];
+    for (let offset = 0; offset < sourceIds.length; offset += 100) {
+      const result = await workspaceReadinessCache.get(sourceIds.slice(offset, offset + 100));
+      readiness.push(...result.sources.map((source) => ({ ...source, status: result.status })));
+    }
+    const bySource = new Map(readiness.map((source) => [source.sourceDocumentId, source]));
+    const statuses = rows.rows.map((row) => buildSourceWorkflowStatus(row as WorkflowStatusRow, bySource.get(String(row.documentId))));
     return {
       sources: statuses,
       active: statuses.some((status) => status.active),

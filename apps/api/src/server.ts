@@ -29,7 +29,7 @@ import { registerRuntimeSettingsRoutes } from "./routes/runtimeSettings.js";
 import { registerTopomareBrowserRoutes } from "./routes/topomareBrowser.js";
 import { advanceAutonomousCampaignsOnce, registerTrainingCampaignRoutes } from "./routes/trainingCampaigns.js";
 import { registerWebSourceRoutes } from "./routes/webSources.js";
-import { registerWorkspaceDataRoutes } from "./routes/workspaceData.js";
+import { registerWorkspaceDataRoutes, workspaceReadinessCache } from "./routes/workspaceData.js";
 import { TopomareBrowserUpstream } from "./topomareBrowser.js";
 import {
   registerWorkspaceFacadeHooks,
@@ -77,7 +77,8 @@ const internalMutationToken = config.INTERNAL_MUTATION_TOKEN_FILE
   : undefined;
 await registerWorkspaceFacadeHooks(app, {
   platform: platformBrowser,
-  database: pool
+  database: pool,
+  invalidateEvidenceReadiness: () => workspaceReadinessCache.invalidate()
 });
 await registerInternalMutationAuthorization(app, internalMutationToken);
 
@@ -144,6 +145,7 @@ async function runReconciliation(): Promise<void> {
   reconciliationRunning = true;
   try {
     const result = await advanceReconciliationOnce(pool);
+    if (result.status !== "idle" && result.status !== "disabled") workspaceReadinessCache.invalidate();
     if (result.status === "blocked") app.log.warn({ ingestionRunId: result.ingestionRunId, code: result.code }, "source reconciliation requires attention");
   } catch (error) {
     app.log.error({ err: error }, "source reconciliation step failed");

@@ -353,7 +353,7 @@ async function releaseUploadLease(request: FastifyRequest): Promise<void> {
 
 export async function registerWorkspaceFacadeHooks(
   app: FastifyInstance,
-  dependencies: { platform: WorkspacePlatformAuthorization; database: WorkspaceFacadeDatabase }
+  dependencies: { platform: WorkspacePlatformAuthorization; database: WorkspaceFacadeDatabase; invalidateEvidenceReadiness?: () => void }
 ): Promise<void> {
   app.addHook("onRequest", async (request, reply) => {
     const match = requestMatches.get(request.raw);
@@ -414,6 +414,7 @@ export async function registerWorkspaceFacadeHooks(
       && reply.statusCode >= 200
       && reply.statusCode < 300
     ) {
+      dependencies.invalidateEvidenceReadiness?.();
       const responseBody = parsedPayload(payload);
       const responseId = match.rule.responseIdPath
         ? valueAtPath(responseBody, match.rule.responseIdPath)

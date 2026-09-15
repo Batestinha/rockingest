@@ -1,3 +1,6 @@
+import type { SourceReviewReadiness } from "./reconciliationCoordinator.js";
+
+export type EvidenceWorkflowReadiness = SourceReviewReadiness & { status: "current" | "truncated" | "unavailable" };
 export type WorkflowPhaseState =
   | "not_started"
   | "queued"
@@ -40,6 +43,7 @@ export interface SourceWorkflowStatus {
   displayName: string;
   sourceUrl: string | null;
   documentId: string | null;
+  evidenceReview?: EvidenceWorkflowReadiness;
   phases: {
     capture: WorkflowPhaseState;
     parse: WorkflowPhaseState;
@@ -106,7 +110,7 @@ function codexPhase(row: WorkflowStatusRow, parse: WorkflowPhaseState): Workflow
   return "not_started";
 }
 
-export function buildSourceWorkflowStatus(row: WorkflowStatusRow): SourceWorkflowStatus {
+export function buildSourceWorkflowStatus(row: WorkflowStatusRow, evidenceReview?: EvidenceWorkflowReadiness): SourceWorkflowStatus {
   const normalized: WorkflowStatusRow = {
     ...row,
     codexQueuedCount: nonnegative(row.codexQueuedCount),
@@ -123,15 +127,16 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow): SourceWorkflo
   const capture = capturePhase(normalized);
   const parse = parsePhase(normalized);
   const codex = codexPhase(normalized, parse);
-  const humanReview: WorkflowPhaseState = normalized.awaitingFinalStampCount > 0
+  const evidencePending = evidenceReview && (!evidenceReview.complete || evidenceReview.status !== "current");
+  const humanReview: WorkflowPhaseState = normalized.awaitingFinalStampCount > 0 || evidencePending
     ? "awaiting_action"
-    : normalized.finalStampedCount > 0
+    : normalized.finalStampedCount > 0 || (evidenceReview?.totalSubjects ?? 0) > 0
     ? "complete"
     : "not_started";
-  const submission: WorkflowPhaseState = normalized.submissionCount > 0
-    ? "complete"
-    : normalized.finalStampedCount > 0
+  const submission: WorkflowPhaseState = normalized.submissionCount < normalized.finalStampedCount || (evidenceReview?.pendingPublication ?? 0) > 0
     ? "awaiting_action"
+    : humanReview === "complete" && normalized.submissionCount + (evidenceReview?.submitted ?? 0) > 0 && (!evidenceReview || evidenceReview.publicationComplete)
+    ? "complete"
     : "not_started";
 
   let currentActivity = "waiting";
@@ -167,6 +172,15 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow): SourceWorkflo
   } else if (humanReview === "awaiting_action") {
     currentActivity = "awaiting_final_stamp";
     nextAction = "final_stamp";
+    if (evidenceReview?.status === "unavailable" || evidenceReview?.status === "truncated") {
+      currentActivity = "evidence_readiness_incomplete"; nextAction = "inspect_evidence_queue";
+    } else if ((evidenceReview?.pendingEvidenceImports ?? 0) > 0 || (evidenceReview?.uninterpretedEvidenceItems ?? 0) > 0) {
+      currentActivity = "awaiting_source_interpretation"; nextAction = "review_source_evidence";
+    } else if ((evidenceReview?.unclusteredCandidates ?? 0) > 0) {
+      currentActivity = "awaiting_source_reconciliation"; nextAction = "reconcile_source_candidates";
+    } else if ((evidenceReview?.stale ?? 0) > 0 || (evidenceReview?.blocked ?? 0) > 0) {
+      currentActivity = "evidence_needs_review"; nextAction = "resolve_stale_or_blocked_evidence";
+    }
   } else if (submission === "awaiting_action") {
     currentActivity = "ready_to_submit";
     nextAction = "map_and_submit";
@@ -184,15 +198,16 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow): SourceWorkflo
     displayName: normalized.displayName,
     sourceUrl: normalized.sourceUrl,
     documentId: normalized.documentId,
+    ...(evidenceReview ? { evidenceReview } : {}),
     phases: { capture, parse, codex, humanReview, submission },
     counts: {
       pages: normalized.pageCount,
       candidates: normalized.candidateCount,
       codexQueued: normalized.codexQueuedCount + normalized.codexRateLimitedCount,
       codexRunning: normalized.codexRunningCount,
-      awaitingFinalStamp: normalized.awaitingFinalStampCount,
-      finalStamped: normalized.finalStampedCount,
-      submissions: normalized.submissionCount
+      awaitingFinalStamp: normalized.awaitingFinalStampCount + (evidenceReview?.pending ?? 0) + (evidenceReview?.stale ?? 0) + (evidenceReview?.blocked ?? 0),
+      finalStamped: normalized.finalStampedCount + (evidenceReview?.currentApproved ?? 0),
+      submissions: normalized.submissionCount + (evidenceReview?.submitted ?? 0)
     },
     currentActivity,
     errorCode,

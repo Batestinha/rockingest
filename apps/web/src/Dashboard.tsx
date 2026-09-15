@@ -106,6 +106,16 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: "sources" | "revi
                       </div>
                     ))}
                   </div>
+                  {source.evidenceReview ? <Space wrap size="small">
+                    <Tag>{source.evidenceReview.checkedSubjects}/{source.evidenceReview.totalSubjects} evidence subjects checked</Tag>
+                    {source.evidenceReview.pendingEvidenceImports > 0 ? <Tag color="orange">{source.evidenceReview.pendingEvidenceImports} extractions awaiting import</Tag> : null}
+                    {source.evidenceReview.uninterpretedEvidenceItems > 0 ? <Tag color="orange">{source.evidenceReview.uninterpretedEvidenceItems} raw observations need interpretation</Tag> : null}
+                    {source.evidenceReview.unclusteredCandidates > 0 ? <Tag color="orange">{source.evidenceReview.unclusteredCandidates} candidates need reconciliation</Tag> : null}
+                    {source.evidenceReview.stale > 0 ? <Tag color="orange">{source.evidenceReview.stale} stale reviews</Tag> : null}
+                    {source.evidenceReview.blocked > 0 ? <Tag color="orange">{source.evidenceReview.blocked} blocked reviews</Tag> : null}
+                    {source.evidenceReview.pendingPublication > 0 ? <Tag>{source.evidenceReview.pendingPublication} reviewed subjects await submission</Tag> : null}
+                    {source.evidenceReview.status !== "current" ? <Tag color="orange">Readiness {source.evidenceReview.status}; inspect evidence queues</Tag> : null}
+                  </Space> : null}
                 </div>
                 <Space direction="vertical" size={2} className="workflow-action">
                   <Text>{readable(source.currentActivity)}</Text>
