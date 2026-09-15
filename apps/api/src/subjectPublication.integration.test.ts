@@ -12,6 +12,7 @@ import { ReconciliationService } from "./reconciliationService.js";
 import { ReviewSubjectService } from "./reviewSubjectService.js";
 import { evidenceHash, registerEvidenceCitation } from "./evidenceReviewStore.js";
 import { SubjectPublicationService } from "./subjectPublicationService.js";
+import { captureSubjectPublicationEvidence } from "./subjectPublicationEvidence.js";
 import type { SubjectCatalogTransport } from "./subjectCatalogClient.js";
 import { SubjectPublicationRequestSchema, type SubjectPublicationEnvelope } from "./subjectPublicationProjection.js";
 import { SourceAssetAttestationService, loadAttestationSourceAsset, readSourceAssetBytes } from "./sourceAssetAttestation.js";
@@ -48,15 +49,18 @@ function transport() {
   return { catalog, controls, received };
 }
 async function source(pool: pg.Pool, name: string, scope: string) {
-  const documentId = randomUUID(), runId = randomUUID(), candidateId = randomUUID();
+  const documentId = randomUUID(), runId = randomUUID(), candidateId = randomUUID(), artifactId = randomUUID();
   await pool.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
     VALUES($1,'isolated-guide.pdf','application/pdf',$2,'/isolated/source.pdf')`, [documentId, evidenceHash(documentId)]);
   await pool.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')", [runId, documentId]);
+  const artifact = { sourceName: name, alternatives: [{ text: "6A", confidence: 0.8 }, { text: "6A+", confidence: 0.2 }], sourceCropSha256: evidenceHash(documentId) };
+  await pool.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,artifact_type,extractor_name,extractor_version,payload)
+    VALUES($1,$2,'candidate_hypotheses','isolated-fixture','1',$3::jsonb)`, [artifactId, runId, JSON.stringify(artifact)]);
   const raw = { entityType: "boulder_problem", name: { value: name }, grade: { value: "6A" },
     sourceIdentity: { hierarchy: [{ kind: "crag", name: scope }], hierarchyCertain: true, citationIds: [] } };
   await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,entity_type,display_name,raw_payload,source_citations)
     VALUES($1,$2,$3,'boulder_problem',$4,$5::jsonb,'[]'::jsonb)`, [candidateId, runId, documentId, name, JSON.stringify(raw)]);
-  return { documentId, runId, candidateId };
+  return { documentId, runId, candidateId, artifactId, artifact, raw };
 }
 async function approve(subjects: ReviewSubjectService, subject: ReviewSubject) {
   return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision,
@@ -81,6 +85,11 @@ databaseTest("actual multi-source seal preserves V1 bytes after response loss an
     const sealed = (await pool.query("SELECT * FROM catalog_subject_publication_snapshots WHERE id=$1", [request.requestId])).rows[0];
     assert.equal(sealed.envelope_sha256, preview.envelopeSha256); assert.equal(sealed.evidence_sha256, preview.evidenceSha256);
     assert.equal(sealed.evidence.memberSources.length, 2); assert.equal(sealed.evidence.sourceDocuments.length, 2);
+    assert.equal(sealed.evidence.candidates.length, 2);
+    assert.deepEqual(sealed.evidence.candidates.find((item: { id: string }) => item.id === a.candidateId).raw_payload, a.raw);
+    assert.deepEqual(sealed.evidence.extractionArtifacts.find((item: { id: string }) => item.id === a.artifactId).payload, a.artifact);
+    assert.deepEqual(sealed.evidence.memberSourceBindings[0].candidateIds.sort(), [a.candidateId, b.candidateId].sort());
+    assert.equal(sealed.evidence.ingestionRuns.length, 2);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_subject_publication_receipts WHERE snapshot_id=$1", [request.requestId])).rows[0].n, 0);
     await reconciliation.refresh(actor, cluster.subjectId, { requestId: randomUUID(), expectedRevision: stamped.revision, reason: "Later source review revision" });
     controls.failResponse = false;
@@ -95,6 +104,32 @@ databaseTest("actual multi-source seal preserves V1 bytes after response loss an
     await assert.rejects(pool.query("DELETE FROM catalog_subject_publication_snapshots WHERE id=$1", [request.requestId]), /immutable/);
     await assert.rejects(pool.query(`INSERT INTO catalog_subject_publication_receipts(snapshot_id,central_proposal_id,central_state,central_payload_sha256,central_created)
       VALUES($1,$2,'SUBMITTED',$3,false)`, [request.requestId, randomUUID(), "0".repeat(64)]), /exactly one immutable envelope/);
+  } finally { await pool.end(); }
+});
+
+databaseTest("topo dependency seals retain contributing cluster candidates and reject an oversized artifact without truncation", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }), subjects = new ReviewSubjectService(pool), reconciliation = new ReconciliationService(pool);
+  try {
+    const entry = await source(pool, "Contributing route", randomUUID());
+    const cluster = await approve(subjects, await reconciliation.create(actor, { requestId: randomUUID(), candidateIds: [entry.candidateId], reason: "Source identity reviewed" }));
+    const fixture: ReviewSubject = { ...cluster, subjectId: randomUUID(), subjectKind: "topo_mapping", payload: {},
+      dependencies: [{ subjectId: cluster.subjectId, revision: cluster.revision, stampId: cluster.stamp!.id }] };
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('rockingest-evidence-review'))");
+      const captured = await captureSubjectPublicationEvidence(client, fixture, [cluster], publicationRequest(fixture, 2), actor.topomareUserId);
+      assert.deepEqual(captured.memberSources.map(item => item.candidateId), [entry.candidateId]);
+      assert.deepEqual((captured.evidence.candidates as { raw_payload: unknown }[])[0]!.raw_payload, entry.raw);
+      assert.deepEqual((captured.evidence.extractionArtifacts as { payload: unknown }[])[0]!.payload, entry.artifact);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    // A second immutable artifact can be large, but its full body must stay in PostgreSQL when it cannot fit in a complete seal.
+    await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,artifact_type,extractor_name,payload)
+      VALUES($1,'large-source-proof','isolated-fixture',jsonb_build_object('completeEvidence',repeat('x',17*1024*1024)))`, [entry.runId]);
+    const publication = new SubjectPublicationService(pool, transport().catalog);
+    await assert.rejects(publication.preview(cluster.subjectId, publicationRequest(cluster, 1), context, actor.topomareUserId), /complete seal must fit within 16 MiB/);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM catalog_subject_publication_snapshots WHERE subject_id=$1", [cluster.subjectId])).rows[0].n, 0);
   } finally { await pool.end(); }
 });
 

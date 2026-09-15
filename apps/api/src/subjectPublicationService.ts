@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { SourceAssetReviewPayloadSchema, type ReviewSubject } from "@topomare/rockingest-core";
+import { type ReviewSubject } from "@topomare/rockingest-core";
 import { canonicalJson } from "./rockdb-contract/canonical-json.js";
 import { CatalogClimbingIngestIntakeV1Schema } from "./rockdb-contract/catalog.js";
 import { CatalogProposalEnvelopeV2Schema } from "./rockdb-contract/catalog-v2.js";
 import { EvidenceReviewError, evidenceDate, evidenceHash, evidenceRow, requireRevision, type EvidenceClient, type EvidencePool } from "./evidenceReviewStore.js";
 import { assertCurrentSubjectStamp } from "./reviewSubjectService.js";
-import { loadStampedReconciliation } from "./reconciliationService.js";
+import { captureSubjectPublicationEvidence, requirePublicationEvidenceBytes } from "./subjectPublicationEvidence.js";
 import { projectSubjectPublication, SubjectPublicationRequestSchema, type SubjectPublicationEnvelope, type SubjectPublicationRequest } from "./subjectPublicationProjection.js";
 import { requireBrowserMutationCsrf, type TopomareBrowserRequestContext } from "./topomareBrowser.js";
 import type { SubjectCatalogTransport } from "./subjectCatalogClient.js";
@@ -31,6 +31,8 @@ export function parseSubjectPublicationSnapshot(row: Record<string, unknown>): S
 }
 export async function loadSubjectPublicationDependencies(client: EvidenceClient, subject: ReviewSubject): Promise<ReviewSubject[]> {
   const result = new Map<string, ReviewSubject>();
+  let bytes = Buffer.byteLength(canonicalJson(subject));
+  requirePublicationEvidenceBytes(bytes);
   const visit = async (current: ReviewSubject, depth: number): Promise<void> => {
     if (depth > 20 || result.size > 1_000) throw new EvidenceReviewError(409, "publication_evidence_bound", "Narrow the review dependency graph before publication");
     for (const bound of current.dependencies) {
@@ -42,6 +44,7 @@ export async function loadSubjectPublicationDependencies(client: EvidenceClient,
       }
       const dependency = await assertCurrentSubjectStamp(client, bound.subjectId, bound.stampId);
       requireRevision(dependency.revision, bound.revision);
+      bytes += Buffer.byteLength(canonicalJson(dependency)); requirePublicationEvidenceBytes(bytes);
       result.set(bound.subjectId, dependency);
       await visit(dependency, depth + 1);
     }
@@ -53,26 +56,10 @@ async function buildSnapshot(client: EvidenceClient, subjectId: string, request:
   const subject = await assertCurrentSubjectStamp(client, subjectId, request.finalStampId);
   requireRevision(subject.revision, request.expectedRevision);
   if (subject.stamp.reviewerId !== actorId) throw new EvidenceReviewError(403, "final_reviewer_required", "The browser user must be the exact Final Stamp reviewer");
-  const reconciliation = subject.subjectKind === "reconciliation" ? await loadStampedReconciliation(client, subjectId, request.finalStampId) : null;
   const dependencies = await loadSubjectPublicationDependencies(client, subject);
-  const sourceIds = [...new Set([subject, ...dependencies].flatMap(item => item.sourceDocumentIds))].sort();
-  const citationIds = [...new Set([subject, ...dependencies].flatMap(item => item.citationIds))].sort();
-  if (sourceIds.length > 100 || citationIds.length > 10_000) throw new EvidenceReviewError(409, "publication_evidence_bound", "This publication exceeds the source or citation bound");
-  const sourceDocuments = (await client.query("SELECT to_jsonb(d) AS value FROM source_documents d WHERE id=ANY($1::uuid[]) ORDER BY id", [sourceIds])).rows.map(row => row.value);
-  const citations = (await client.query("SELECT to_jsonb(c) AS value FROM evidence_citations c WHERE id=ANY($1::text[]) ORDER BY id", [citationIds])).rows.map(row => row.value);
-  if (sourceDocuments.length !== sourceIds.length || citations.length !== citationIds.length) return conflict("A required source or citation disappeared before sealing");
-  const editions = (await client.query("SELECT to_jsonb(e) AS value FROM source_edition_assertions e WHERE source_document_id=ANY($1::uuid[]) ORDER BY source_document_id,revision", [sourceIds])).rows.map(row => row.value);
-  const works = (await client.query("SELECT to_jsonb(w) AS value FROM source_works w WHERE id IN(SELECT source_work_id FROM source_edition_assertions WHERE source_document_id=ANY($1::uuid[])) ORDER BY id", [sourceIds])).rows.map(row => row.value);
-  const policyIds = [...new Set([subject, ...dependencies].flatMap(item => item.subjectKind === "reconciliation"
-    ? (item.payload.resolutions as { policyVersionIds: string[] }[]).flatMap(resolution => resolution.policyVersionIds) : []))];
-  const policies = (await client.query("SELECT to_jsonb(p) AS value FROM source_priority_policy_versions p WHERE id=ANY($1::uuid[]) ORDER BY id", [policyIds])).rows.map(row => row.value);
-  const assets = [subject, ...dependencies].filter(item => item.subjectKind === "topo_asset").map(item => SourceAssetReviewPayloadSchema.parse(item.payload));
-  const assetEvidence = assets.length ? (await client.query(`SELECT to_jsonb(e) AS value FROM source_asset_evidence e WHERE source_asset_id=ANY($1::uuid[]) ORDER BY source_asset_id`, [assets.map(item => item.assetId)])).rows.map(row => row.value) : [];
-  const evidence = { schemaVersion: "rockingest-subject-publication-evidence.v1", subject, dependencies, memberSources: reconciliation?.memberSources ?? [],
-    sourceDocuments, citations, editions, works, policies, assetEvidence, request, actorId };
-  if (Buffer.byteLength(canonicalJson(evidence)) > 16 * 1024 * 1024) throw new EvidenceReviewError(409, "publication_evidence_bound", "Sealed evidence exceeds the bounded snapshot size");
+  const { evidence, memberSources } = await captureSubjectPublicationEvidence(client, subject, dependencies, request, actorId);
   const evidenceSha256 = evidenceHash(evidence);
-  const envelope = projectSubjectPublication({ subject, dependencies, memberSources: reconciliation?.memberSources ?? [], request, actorId, evidenceSha256 });
+  const envelope = projectSubjectPublication({ subject, dependencies, memberSources, request, actorId, evidenceSha256 });
   return { id: request.requestId, subjectId, subjectKind: subject.subjectKind, subjectRevision: subject.revision, finalStampId: request.finalStampId,
     submittedByUserId: actorId, schemaVersion: request.schemaVersion, envelope, envelopeSha256: evidenceHash(envelope), evidence, evidenceSha256,
     selection: request.selection, createdAt: new Date().toISOString() };

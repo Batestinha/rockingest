@@ -43,6 +43,17 @@ test("V2 route and unnamed pitch projections preserve reviewed values and reject
   const pitchChange = projectSubjectPublication(pitch).changes[0]!;
   assert.equal(pitchChange.entityKind, "PITCH"); assert.equal("name" in pitchChange, false);
 });
+test("strict provenance boundary rejects excess sources without dropping one", () => {
+  const reviewed = cluster(); reviewed.sourceDocumentIds = Array.from({ length: 99 }, () => randomUUID());
+  reviewed.payload.sourceDocumentIds = reviewed.sourceDocumentIds; reviewed.payload.sourceCount = 99;
+  for (const version of [1, 2] as const) {
+    const setup = input(reviewed, version), envelope = projectSubjectPublication(setup);
+    assert.equal(envelope.provenance.length, 100);
+    assert.equal(envelope.provenance.filter(item => item.kind === "SOURCE_DOCUMENT").length, 99);
+    const tooMany = { ...reviewed, sourceDocumentIds: [...reviewed.sourceDocumentIds, randomUUID()] };
+    assert.throws(() => projectSubjectPublication({ ...setup, subject: tooMany }), /provenance|at most 100/i);
+  }
+});
 function asset() {
   return subject("topo_asset", { schemaVersion: "rockingest-source-asset.v1", assetId: randomUUID(), evidenceId: randomUUID(), sha256: hash,
     canonicalPixelSha256: hash, pixelDecoderSha256: hash, mimeType: "image/png", width: 1000, height: 800, byteSize: 200,
