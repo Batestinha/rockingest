@@ -9,6 +9,7 @@ import resource
 import tempfile
 import time
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
@@ -45,7 +46,12 @@ class IndependentCorpusTest(unittest.TestCase):
             "parserVersion":DETERMINISTIC_PARSER_VERSION,"sourceSha256":manifest["source"]["sha256"],
             "humanFactApproval":False,"pages":[],"components":[]}
         failures=[]
-        with tempfile.TemporaryDirectory(prefix="independent-evidence-",dir="/qualification") as directory:
+        # Keep exact worker rasters/regions for post-freeze review, including
+        # failed attempts. Do not require a later rerender to explain a result.
+        from contextlib import nullcontext
+        directory=tempfile.mkdtemp(prefix="independent-evidence-",dir="/qualification")
+        report["evidenceDirectory"]=directory
+        with nullcontext(directory):
             root=Path(directory)
             parser=DoclingParser()
             converter=parser._converter()
@@ -81,9 +87,46 @@ class IndependentCorpusTest(unittest.TestCase):
                     page=page_after_adjudication(page,regions)
                 if visual_actions:
                     candidates=extract_candidates(job,page)
+                retained_actions=[]
+                if expectation.get("retainAllRegions"):
+                    from climbing_ingest_worker.ocr_regions import apply_action
+                    from climbing_ingest_worker.ocr_adjudication import page_after_adjudication
+                    for index,region in enumerate(regions):
+                        if region.get("adjudication"):
+                            continue
+                        action={"action":"retain","regionId":region["regionId"],"cropSha256":region["cropSha256"],
+                            "reason":"Qualification retains existing admission rules; uncorroborated words remain unresolved"}
+                        try:
+                            regions[index]=apply_action(region,action,runtime_review_id="independent-retain-adjudication")
+                            retained_actions.append(action)
+                        except ValueError as error:
+                            failures.append({"pageNumber":number,"regionId":region["regionId"],"retentionBlocked":str(error)})
+                    page=page_after_adjudication(page,regions)
+                    candidates=extract_candidates(job,page)
                 names=[candidate["display_name"] for candidate in candidates]
                 missing=[name for name in expectation["expectedCandidateNames"] if name not in names]
+                grade_expectation=expectation.get("expectedSourceGradeEvidence")
+                grade_check=None
+                if grade_expectation:
+                    selected=[candidate for candidate in candidates if candidate["display_name"]==grade_expectation["name"]]
+                    grade_check={"expectedRawValue":grade_expectation["rawValue"],"candidateCount":len(selected),"ok":False}
+                    if len(selected)==1:
+                        raw=selected[0]["raw_payload"];normalized=selected[0]["normalized_payload"]
+                        raw_grade=raw.get("grade",{}).get("value")
+                        normalized_grade=normalized.get("grade",{}).get("value")
+                        variants=raw.get("tableContext",{}).get("gradeVariants",[])
+                        grade_check.update({"rawGrade":raw_grade,"normalizedGrade":normalized_grade,"gradeVariants":variants,
+                            "ok":(raw_grade==grade_expectation["rawValue"] or any(v.get("rawValue")==grade_expectation["rawValue"] for v in variants))
+                                and normalized_grade in (None,grade_expectation["rawValue"])})
+                    if not grade_check["ok"]:
+                        failures.append({"pageNumber":number,"sourceGradeEvidence":grade_check})
+                artifact_path=root/f"page-{number}-worker-artifact.json"
+                artifact_path.write_text(json.dumps(asdict(page),ensure_ascii=False,indent=2)+"\n")
+                candidate_path=root/f"page-{number}-worker-candidates.json"
+                candidate_path.write_text(json.dumps(candidates,ensure_ascii=False,indent=2)+"\n")
                 report["pages"].append({"pageNumber":number,"imageSha256":file_sha256(Path(page.image_storage_path)),
+                    "artifactPath":str(artifact_path),"candidatesPath":str(candidate_path),
+                    "sourceGradeEvidence":grade_check,
                     "dimensions":[page.width,page.height],"regions":[{"role":region["role"],"boundingBox":region["boundingBox"],
                         "cropSha256":region["cropSha256"],"admittedText":region["admittedText"],"admissionBasis":region["admissionBasis"],
                         "ordinaryProse":region["ordinaryProse"],"tableCoverageIssues":region.get("tableCoverageIssues",[]),
@@ -92,7 +135,7 @@ class IndependentCorpusTest(unittest.TestCase):
                     "initialCandidateNames":initial_names,"initialCandidateStatus":"pre_adjudication_preview",
                     "candidateNames":names,"candidateTypes":[candidate["entity_type"] for candidate in candidates],
                     "workerAdjudicationComplete":all(region.get("adjudication",{}).get("action") in {"retain","select_hypothesis","ai_transcription","suppress","uncertain"} for region in regions),
-                    "visualAdjudications":visual_actions,"missingExpectedNames":missing,"engineManifest":page.artifact["engineManifest"],
+                    "visualAdjudications":visual_actions,"retainedActions":retained_actions,"missingExpectedNames":missing,"engineManifest":page.artifact["engineManifest"],
                     "seconds":round(time.monotonic()-start,3),"maxRssKiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss})
                 if missing:
                     failures.append({"pageNumber":number,"missingExpectedNames":missing})
@@ -127,7 +170,8 @@ class IndependentCorpusTest(unittest.TestCase):
                         failures.append(report["components"][-1])
         report["failures"]=failures
         output=Path("/qualification")/f"independent-result-{manifest['implementationCommit']}.json"
-        output.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
+        with output.open("x") as handle:
+            handle.write(json.dumps(report,ensure_ascii=False,indent=2)+"\n")
         print(json.dumps({"report":str(output),"pages":len(report["pages"]),"components":len(report["components"]),"failures":failures},ensure_ascii=False),flush=True)
         self.assertEqual(failures,[])
 
