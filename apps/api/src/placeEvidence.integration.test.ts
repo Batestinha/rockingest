@@ -12,6 +12,7 @@ import { sourceReviewReadiness, sourceReviewReadinessPage } from "./reconciliati
 import { prepareQrCaptureImport } from "./qrCaptureEvidence.js";
 import { createSourceReviewReadinessCache } from "./sourceReviewReadinessCache.js";
 import { sourceReviewGeneration } from "./sourceReviewGeneration.js";
+import { compareSubjectPlaceObservations, type PlaceComparisonPage } from "./placeObservationComparisons.js";
 
 const databaseUrl = process.env.RECONCILIATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
@@ -45,6 +46,77 @@ async function assetFixture(pool: pg.Pool, source: Awaited<ReturnType<typeof fix
 async function approve(subjects: ReviewSubjectService, subject: ReviewSubject) {
   return subjects.stamp(actor, subject.subjectId, { requestId: randomUUID(), expectedRevision: subject.revision, expectedDependencySha256: subject.dependencySha256, decision: "approve" });
 }
+
+databaseTest("cross-source comparisons retain complete evidence, comparable conflicts and exact generation-bound pagination without writes", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const reconciliation = new ReconciliationService(pool);
+  try {
+    const targetSource = await fixture(pool); const candidateId = randomUUID();
+    await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,source_page_id,entity_type,raw_payload,source_citations)
+      VALUES($1,$2,$3,$4,'crag','{"name":{"value":"Compared crag"},"sourceIdentity":{"hierarchy":[{"kind":"area","name":"Compared area"}],"hierarchyCertain":true,"citationIds":[]}}','[]')`,
+    [candidateId, targetSource.runId, targetSource.documentId, targetSource.pageId]);
+    const cluster = await approve(subjects, await reconciliation.create(actor, { requestId: randomUUID(), candidateIds: [candidateId], reason: "Reviewed comparison target identity" }));
+    const target = { clusterId: cluster.subjectId, clusterRevision: cluster.revision, clusterStampId: cluster.stamp!.id };
+    const dependency = { subjectId: cluster.subjectId, revision: cluster.revision, stampId: cluster.stamp!.id };
+    const create = async (source: Awaited<ReturnType<typeof fixture>>, fields: Record<string, unknown> = {}, withTarget = true) => subjects.create(actor, {
+      requestId: randomUUID(), subjectKind: "place_observation", payload: { schemaVersion: "rockingest-place-observations.v1", observations: [{
+        id: randomUUID(), kind: "attribute", attribute: "walking_duration", subjectName: "Compared crag", sourceWording: "90 minutes from the north parking",
+        value: 90, unit: "min", startingPoint: "North parking", disposition: "accepted", ...(withTarget ? { target } : {}),
+        provenance: { sourceDocumentId: source.documentId, sourcePageId: source.pageId, sourceWorkId: source.workId, editionAssertionId: source.editionId,
+          extractionVersion: "comparison-fixture", origin: "human_corrected", citationIds: [source.citationId] }, ...fields
+      }] }, dependencies: withTarget ? [dependency] : [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Record explicitly cited source observation" });
+    const source = await fixture(pool); const baseline = await approve(subjects, await create(source));
+    const longWording = `Source says 1.5 hours. ${"The exact original source wording is retained. ".repeat(250)}`.trim();
+    const equivalent = await approve(subjects, await create(await fixture(pool), { value: 1.5, unit: "horas", sourceWording: longWording, alternatives: ["90 min", "one and a half hours"], uncertainty: "Source estimate" }));
+    const conflicting = await create(await fixture(pool), { value: 120, unit: "min" });
+    const otherStart = await create(await fixture(pool), { startingPoint: "South parking" });
+    const unknownUnit = await create(await fixture(pool), { unit: "seconds" });
+    const otherCopySource = await fixture(pool);
+    const duplicateEdition = await reconciliation.edition(actor, otherCopySource.documentId, { requestId: randomUUID(), expectedRevision: 1,
+      sourceWorkId: source.workId, editionLabel: "2022", date: { precision: "month", value: "2022-04" }, reason: "Another scan of the same printed edition", citationIds: [otherCopySource.citationId] });
+    const duplicate = await create({ ...otherCopySource, workId: source.workId, editionId: String(duplicateEdition.id) });
+    const noTarget = await create(await fixture(pool), {}, false);
+    const before = (await pool.query(`SELECT (SELECT count(*) FROM review_subject_revisions)::int AS revisions,
+      (SELECT count(*) FROM review_subject_stamps)::int AS stamps,(SELECT count(*) FROM candidate_entities)::int AS candidates`)).rows[0];
+    const first = await compareSubjectPlaceObservations(pool, baseline.subjectId, { expectedRevision: baseline.revision, limit: 2 });
+    assert.equal(first.reference.approvalState, "current_approved"); assert.ok(first.nextCursor);
+    const rows = [...first.rows]; let cursor: PlaceComparisonPage["nextCursor"] = first.nextCursor;
+    for (let pages = 0; cursor && pages < 10; pages++) {
+      const next: PlaceComparisonPage = await compareSubjectPlaceObservations(pool, baseline.subjectId, { expectedRevision: baseline.revision, limit: 2, ...cursor });
+      assert.equal(next.generationSha256, first.generationSha256); rows.push(...next.rows); cursor = next.nextCursor;
+    }
+    assert.equal(cursor, null); assert.equal(rows.length, 5); assert.equal(new Set(rows.map((row) => row.evidence.subjectId)).size, 5);
+    const byId = new Map(rows.map((row) => [row.evidence.subjectId, row]));
+    const match = byId.get(equivalent.subjectId)!; const conflict = byId.get(conflicting.subjectId)!;
+    assert.equal(match.comparison.status, "equivalent"); assert.equal(match.evidence.approvalState, "current_approved");
+    assert.equal(match.evidence.observation.sourceWording, longWording);
+    assert.deepEqual(match.evidence.observation.alternatives, ["90 min", "one and a half hours"]);
+    assert.deepEqual(match.evidence.observation.provenance.citationIds, equivalent.citationIds);
+    assert.equal(match.comparison.normalization?.right.sourceValue, 1.5); assert.equal(match.comparison.normalization?.right.unit, "min");
+    assert.equal(conflict.comparison.status, "conflict"); assert.equal(conflict.evidence.approvalState, "draft");
+    assert.equal(match.comparison.groupKey, conflict.comparison.groupKey);
+    assert.ok(byId.get(otherStart.subjectId)!.comparison.reasons.includes("different_duration_start_or_approach"));
+    assert.ok(byId.get(unknownUnit.subjectId)!.comparison.reasons.includes("unsupported_physical_units_or_value"));
+    assert.ok(byId.get(duplicate.subjectId)!.comparison.reasons.includes("same_source_work_and_edition"));
+    assert.equal(byId.get(duplicate.subjectId)!.comparison.independentSource, false);
+    assert.equal(byId.get(duplicate.subjectId)!.evidence.source.date?.precision, "month");
+    assert.ok(rows.filter((row) => row.comparison.status === "not_comparable").every((row) => row.comparison.groupKey === null));
+    const noTargetPage = await compareSubjectPlaceObservations(pool, noTarget.subjectId, { expectedRevision: 1 });
+    assert.deepEqual(noTargetPage.rows, []); assert.deepEqual(noTargetPage.issues, ["reviewed_target_required"]);
+    await assert.rejects(compareSubjectPlaceObservations(pool, baseline.subjectId, { expectedRevision: 2 }), /changed|revision/i);
+    await assert.rejects(compareSubjectPlaceObservations(pool, baseline.subjectId, { expectedRevision: 1, afterSubjectId: equivalent.subjectId }), /continuation requires/i);
+    assert.deepEqual((await pool.query(`SELECT (SELECT count(*) FROM review_subject_revisions)::int AS revisions,
+      (SELECT count(*) FROM review_subject_stamps)::int AS stamps,(SELECT count(*) FROM candidate_entities)::int AS candidates`)).rows[0], before);
+    await subjects.revise(actor, conflicting.subjectId, { requestId: randomUUID(), expectedRevision: 1,
+      payload: { ...conflicting.payload, observations: (conflicting.payload.observations as Record<string, unknown>[]).map((item) => ({ ...item, value: 110 })) },
+      dependencies: conflicting.dependencies, sourceDocumentIds: conflicting.sourceDocumentIds, citationIds: conflicting.citationIds, reason: "Correct the cited duration" });
+    await assert.rejects(compareSubjectPlaceObservations(pool, baseline.subjectId, { expectedRevision: 1, ...first.nextCursor }), /restart the comparison/);
+    await subjects.stamp(actor, cluster.subjectId, { requestId: randomUUID(), expectedRevision: cluster.revision,
+      expectedDependencySha256: cluster.dependencySha256, decision: "return", reason: "Recheck the common target identity" });
+    const stale = await compareSubjectPlaceObservations(pool, baseline.subjectId, { expectedRevision: 1, limit: 25 });
+    assert.equal(stale.reference.approvalState, "stale");
+    assert.ok(stale.rows.every((row) => row.comparison.status === "not_comparable" && row.comparison.reasons.includes("stale_review_dependencies")));
+  } finally { await pool.end(); }
+});
 
 async function qrCaptureFixture(pool: pg.Pool, source: Awaited<ReturnType<typeof fixture>>, cameraOnly = false) {
   const originalArtifactId = randomUUID(); const requestId = randomUUID(); const attemptId = randomUUID(); const artifactId = randomUUID();

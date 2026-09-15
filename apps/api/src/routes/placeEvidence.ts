@@ -6,6 +6,7 @@ import { evidenceRow } from "../evidenceReviewStore.js";
 import { PlaceEvidenceService } from "../placeEvidenceService.js";
 import { listPlaceEvidenceItems } from "../placeEvidenceReads.js";
 import { ReviewSubjectService } from "../reviewSubjectService.js";
+import { compareSubjectPlaceObservations } from "../placeObservationComparisons.js";
 import { EvidencePaginationSchema, evidenceActor, evidenceHandler, evidenceId } from "./reconciliation.js";
 
 export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise<void> {
@@ -36,6 +37,10 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
   }));
   app.get(`${prefix}/subjects/:id/history`, evidenceHandler(async (request) => {
     const { limit, offset } = EvidencePaginationSchema.parse(request.query); return subjects.history(evidenceId(request), limit, offset);
+  }));
+  app.get(`${prefix}/subjects/:id/comparisons`, evidenceHandler(async (request) => {
+    const client = await pool.connect();
+    try { return await compareSubjectPlaceObservations(client, evidenceId(request), request.query); } finally { client.release(); }
   }));
   app.get(`${prefix}/subjects/:id/revisions/:revision`, evidenceHandler(async (request) => {
     const { id, revision } = z.object({ id: z.string().uuid(), revision: z.coerce.number().int().positive() }).parse(request.params);

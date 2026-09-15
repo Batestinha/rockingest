@@ -33,6 +33,7 @@ export const EVIDENCE_WORKSPACE_ROUTES: ReadonlyArray<{
   { method: "POST", path: "/evidence/subjects", internalPath: "/api/internal/evidence/subjects", permission: "review", resourceType: "review_subject", auditAction: "evidence.subject.create", responseIdPath: ["subjectId"] },
   { method: "GET", path: "/evidence/subjects/:id", internalPath: "/api/internal/evidence/subjects/:id", permission: "review", resourceType: "review_subject" },
   { method: "GET", path: "/evidence/subjects/:id/history", internalPath: "/api/internal/evidence/subjects/:id/history", permission: "review", resourceType: "review_subject" },
+  { method: "GET", path: "/evidence/subjects/:id/comparisons", internalPath: "/api/internal/evidence/subjects/:id/comparisons", permission: "review", resourceType: "review_subject" },
   { method: "GET", path: "/evidence/subjects/:id/revisions/:revision", internalPath: "/api/internal/evidence/subjects/:id/revisions/:revision", permission: "review", resourceType: "review_subject" },
   { method: "POST", path: "/evidence/subjects/:id/revisions", internalPath: "/api/internal/evidence/subjects/:id/revisions", permission: "review", resourceType: "review_subject", auditAction: "evidence.subject.revise" },
   { method: "POST", path: "/evidence/subjects/:id/stamps", internalPath: "/api/internal/evidence/subjects/:id/stamps", permission: "review", resourceType: "review_subject", auditAction: "evidence.subject.stamp" },

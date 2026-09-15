@@ -6,3 +6,4 @@ export * from "./uploads.js";
 export * from "./reconciliationLogic.js";
 export * from "./placeEvidence.js";
 export * from "./placeEvidenceLogic.js";
+export * from "./placeObservationComparison.js";
