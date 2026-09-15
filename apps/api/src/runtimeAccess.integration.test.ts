@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import pg from "pg";
+import { runMigrationLedger } from "./migrationLedger.js";
+import { ReviewSubjectService } from "./reviewSubjectService.js";
+
+const bootstrapUrl = process.env.ROCKINGEST_ROLE_TEST_BOOTSTRAP_URL;
+const roleTest = bootstrapUrl ? test : test.skip;
+const humanTables = ["source_works", "evidence_citations", "source_bibliography_observations", "source_edition_assertions", "source_priority_policy_versions",
+  "candidate_identity_contexts", "review_subjects", "review_subject_revisions", "review_subject_stamps", "evidence_review_operations", "reconciliation_clusters",
+  "reconciliation_membership_events", "reconciliation_field_observations", "reconciliation_match_decisions", "reconciliation_lineage_events", "place_evidence_items",
+  "place_interpretation_revision_items", "source_asset_pixel_attestations", "catalog_subject_publication_snapshots", "catalog_subject_publication_receipts",
+  "reconciliation_run_receipts", "reconciliation_candidate_match_inputs"];
+const denied = async (client: pg.Client | pg.Pool, sql: string, values: unknown[] = []) => {
+  await assert.rejects(client.query(sql, values), (error: unknown) => (error as { code?: string }).code === "42501", `Expected permission denied: ${sql}`);
+};
+
+roleTest("isolated PostgreSQL role policy survives staged migrations, column drift and real human/worker writes", { timeout: 180_000 }, async (t) => {
+  const url = new URL(bootstrapUrl!);
+  assert.ok(["rockingest-74h-postgres", "localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "Role qualification is restricted to an explicitly isolated database host");
+  assert.equal(url.pathname, "/climbing_guide_ingest"); assert.equal(url.username, "climbing");
+  const sqlPath = process.env.ROCKINGEST_ROLE_TEST_SQL ?? path.resolve("ops/database/provision-runtime-access.sql");
+  const migrationDirectory = process.env.ROCKINGEST_ROLE_TEST_MIGRATIONS ?? path.resolve("db/migrations");
+  const policy = await readFile(sqlPath, "utf8");
+  const files = (await readdir(migrationDirectory)).filter((filename) => /^\d{3}_.*\.sql$/.test(filename)).sort();
+  const clients: pg.Client[] = []; const pools: pg.Pool[] = [];
+  const connect = async (role: string) => { const roleUrl = new URL(url); roleUrl.username = role; const client = new pg.Client({ connectionString: roleUrl.toString() }); await client.connect(); clients.push(client); return client; };
+  const report: Record<string, unknown> = { schemaVersion: "rockingest-isolated-role-qualification.v1", policySha256: createHash("sha256").update(policy).digest("hex"), phases: [], status: "running" };
+  let checkFailed = false;
+  const check = async (name: string, action: () => Promise<void>) => t.test(name, async () => {
+    try { await action(); } catch (error) { checkFailed = true; throw error; }
+  });
+  try {
+    const admin = await connect("climbing");
+    const count = (await admin.query(`SELECT count(*)::int AS count FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
+      AND c.relkind IN ('r','p','v','m','S','f') AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.deptype='e')`)).rows[0].count;
+    if (count) {
+      const marker = (await admin.query("SELECT to_regclass('role_qualification.marker') AS relation")).rows[0].relation;
+      assert.equal(process.env.ROCKINGEST_ROLE_TEST_RESET, "reset_isolated_fixtures", "Refusing to reset a nonempty database without the explicit isolated-fixture reset flag");
+      assert.ok(marker, "Refusing to reset a database without this qualification's private marker");
+      assert.equal((await admin.query("SELECT purpose FROM role_qualification.marker")).rows[0]?.purpose, "disposable-runtime-role-qualification");
+      await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION climbing");
+    }
+    await admin.query("CREATE SCHEMA IF NOT EXISTS role_qualification AUTHORIZATION climbing; CREATE TABLE IF NOT EXISTS role_qualification.marker(purpose text PRIMARY KEY)");
+    await admin.query("INSERT INTO role_qualification.marker VALUES('disposable-runtime-role-qualification') ON CONFLICT DO NOTHING");
+    await admin.query('CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE EXTENSION IF NOT EXISTS pgcrypto');
+    for (const role of ["climbing_migrator", "climbing_runtime", "climbing_backup", "climbing_api"]) {
+      if (!(await admin.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [role])).rowCount) await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`);
+      const attributes = (await admin.query("SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1", [role])).rows[0];
+      assert.ok(Object.values(attributes).every((value) => value === false));
+    }
+    await admin.query(`REVOKE ALL ON DATABASE climbing_guide_ingest FROM PUBLIC;
+      GRANT CONNECT ON DATABASE climbing_guide_ingest TO climbing_migrator,climbing_runtime,climbing_backup,climbing_api;
+      REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE,CREATE ON SCHEMA public TO climbing_migrator;
+      GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
+    const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
+    const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"]] as const) {
+      const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
+      await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
+      await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
+      await migrator.query(policy);
+      await check(`migration ${version}: direct roles and application routine execution stay restricted`, async () => {
+        await denied(api, "SELECT * FROM schema_migrations LIMIT 1"); await denied(runtime, "SELECT * FROM schema_migrations LIMIT 1");
+        assert.equal((await backup.query("SELECT count(*)::int AS count FROM schema_migrations")).rows[0].count, version);
+        for (const actor of [api, runtime, backup]) {
+          await denied(actor, "CREATE TABLE public.unauthorized_role_fixture(id integer)");
+          await denied(actor, "CREATE TEMPORARY TABLE unauthorized_role_fixture(id integer)");
+          await denied(actor, "SELECT require_final_reviewer_catalog_submitter()");
+        }
+        await api.query("INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json) SELECT 'runtime_review','source_page',$1,'{}'::jsonb WHERE false", [randomUUID()]);
+        await denied(api, "UPDATE codex_jobs SET input_json='{}' WHERE false");
+        await runtime.query("UPDATE codex_jobs SET input_json=input_json WHERE false");
+        const allowed = (await migrator.query(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname='public' AND p.proowner=(SELECT oid FROM pg_roles WHERE rolname='climbing_migrator')
+          AND has_function_privilege('climbing_runtime',p.oid,'EXECUTE') ORDER BY p.proname`)).rows.map((row) => row.proname);
+        assert.deepEqual(allowed, version >= 32 ? ["rockingest_page_adjudications_complete"] : []);
+        if (version >= 30) {
+          await api.query("INSERT INTO parser_release_rollbacks(patch_run_id) SELECT id FROM auto_patch_runs WHERE false");
+          await denied(api, "INSERT INTO parser_release_rollbacks(patch_run_id,status) SELECT id,'succeeded' FROM auto_patch_runs WHERE false");
+          await denied(runtime, "INSERT INTO parser_release_rollbacks DEFAULT VALUES");
+        }
+      });
+      (report.phases as unknown[]).push({ migration: version, phase, status: "passed" });
+    }
+    await check("permission reconciliation removes stale column grants and keeps human records append-only", async () => {
+      await migrator.query("GRANT UPDATE(reason) ON review_subject_stamps TO climbing_runtime,climbing_api; GRANT UPDATE(request_json) ON evidence_computation_jobs TO climbing_runtime; GRANT INSERT(status) ON parser_release_rollbacks TO climbing_api");
+      await migrator.query(policy);
+      for (const table of humanTables) {
+        await runtime.query(`SELECT * FROM ${table} LIMIT 0`); await api.query(`SELECT * FROM ${table} LIMIT 0`); await backup.query(`SELECT * FROM ${table} LIMIT 0`);
+        await denied(runtime, `INSERT INTO ${table} DEFAULT VALUES`);
+        await denied(runtime, `DELETE FROM ${table} WHERE false`); await denied(api, `DELETE FROM ${table} WHERE false`);
+        const permissions = (await migrator.query("SELECT has_any_column_privilege('climbing_runtime',$1,'INSERT') AS ri,has_any_column_privilege('climbing_runtime',$1,'UPDATE') AS ru,has_any_column_privilege('climbing_api',$1,'UPDATE') AS au,has_table_privilege('climbing_api',$1,'INSERT') AS ai", [table])).rows[0];
+        assert.deepEqual(permissions, { ri: false, ru: false, au: false, ai: true }, table);
+      }
+      await denied(runtime, "UPDATE evidence_computation_jobs SET request_json='{}' WHERE false");
+      await denied(api, "UPDATE review_subject_stamps SET reason='forged' WHERE false");
+      await denied(runtime, "UPDATE review_subject_stamps SET reason='forged' WHERE false");
+      await denied(api, "INSERT INTO parser_release_rollbacks(patch_run_id,status) SELECT id,'succeeded' FROM auto_patch_runs WHERE false");
+    });
+    await check("only the API can stamp a raster and submit an upload while workers can append OCR and update allowed job state", async () => {
+      const documentId = randomUUID(); const runId = randomUUID(); const pageId = randomUUID(); const assetId = randomUUID(); const evidenceId = randomUUID();
+      const hash = createHash("sha256").update(documentId).digest("hex"); const reviewer = { topomareUserId: randomUUID(), displayName: "Isolated role reviewer" };
+      await runtime.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'roles.pdf','application/pdf',$2,'/isolated/roles.pdf')", [documentId, hash]);
+      await runtime.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')", [runId, documentId]);
+      await runtime.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,width,height,text_content) VALUES($1,$2,$3,1,1000,1000,'Role qualification')", [pageId, documentId, runId]);
+      await runtime.query("INSERT INTO source_assets(id,source_document_id,source_page_id,asset_type,media_type,storage_path) VALUES($1,$2,$3,'source_crop','image/png','/isolated/roles.png')", [assetId, documentId, pageId]);
+      await runtime.query(`INSERT INTO source_asset_evidence(id,source_asset_id,ingestion_run_id,source_document_id,source_page_id,sha256,original_sha256,byte_size,width,height,orientation_degrees,source_to_crop,source_locator)
+        VALUES($1,$2,$3,$4,$5,$6,$6,100,1000,1000,0,'[1,0,0,1,0,0]','{"pageNumber":1}')`, [evidenceId, assetId, runId, documentId, pageId, hash]);
+      await api.query(`INSERT INTO source_asset_pixel_attestations(source_asset_id,sha256,canonical_pixel_sha256,pixel_decoder_sha256,mime_type,byte_size,width,height)
+        VALUES($1,$2,$2,$2,'image/png',100,1000,1000)`, [assetId, hash]);
+      const citationId = `role-citation:${randomUUID()}`;
+      await api.query("INSERT INTO evidence_citations(id,source_document_id,source_page_id,citation_json) VALUES($1,$2,$3,'{}')", [citationId, documentId, pageId]);
+      const apiUrl = new URL(url); apiUrl.username = "climbing_api"; const apiPool = new pg.Pool({ connectionString: apiUrl.toString() }); pools.push(apiPool);
+      const subjects = new ReviewSubjectService(apiPool);
+      const asset = await subjects.create(reviewer, { requestId: randomUUID(), subjectKind: "topo_asset", payload: { schemaVersion: "rockingest-source-asset.v1",
+        assetId, evidenceId, sha256: hash, canonicalPixelSha256: hash, pixelDecoderSha256: hash, mimeType: "image/png", byteSize: 100, width: 1000, height: 1000,
+        orientationDegrees: 0, sourceToCrop: [1, 0, 0, 1, 0, 0], sourceLocator: { pageNumber: 1 }, usageDeclaration: { visibility: "MEMBERS", allowed: true, description: "Isolated role fixture" } },
+      dependencies: [], sourceDocumentIds: [documentId], citationIds: [citationId], reason: "Review fixture raster" });
+      const stamped = await subjects.stamp(reviewer, asset.subjectId, { requestId: randomUUID(), expectedRevision: 1, expectedDependencySha256: asset.dependencySha256, decision: "approve" });
+      assert.equal(stamped.stamp?.reviewerId, reviewer.topomareUserId);
+      await denied(runtime, "INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision) VALUES($1,1,$2,$3,'approve')", [asset.subjectId, asset.dependencySha256, reviewer.topomareUserId]);
+      const job = (await api.query("INSERT INTO evidence_computation_jobs(kind,subject_id,expected_revision,request_json,requested_by_user_id) VALUES('affine_georeference',$1,1,'{}',$2) RETURNING id", [asset.subjectId, reviewer.topomareUserId])).rows[0].id;
+      await runtime.query("UPDATE evidence_computation_jobs SET state='running',attempt_count=1,started_at=clock_timestamp() WHERE id=$1", [job]);
+      await denied(runtime, "UPDATE evidence_computation_jobs SET requested_by_user_id=$2 WHERE id=$1", [job, randomUUID()]);
+      await denied(api, "UPDATE evidence_computation_jobs SET state='succeeded' WHERE id=$1", [job]);
+      const reviewId = randomUUID();
+      await runtime.query("INSERT INTO llm_runtime_reviews(id,ingestion_run_id,source_document_id,source_page_id,provider,prompt_version,status) VALUES($1,$2,$3,$4,'codex','role-test','reviewed')", [reviewId, runId, documentId, pageId]);
+      await runtime.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+        VALUES($1,$2,'ocr_region_set_v2','role-test','1','{"regions":[{"regionId":"region"}]}')`, [runId, pageId]);
+      const adjudication = (await runtime.query(`INSERT INTO ocr_adjudications(ingestion_run_id,source_document_id,source_page_id,region_id,runtime_review_id,sequence,action,crop_sha256,payload)
+        VALUES($1,$2,$3,'region',$4,1,'retry_with_recipe',$5,'{}') RETURNING id`, [runId, documentId, pageId, reviewId, hash])).rows[0].id;
+      const retry = (await runtime.query("INSERT INTO ocr_retry_jobs(adjudication_id) VALUES($1) RETURNING id", [adjudication])).rows[0].id;
+      await runtime.query("UPDATE ocr_retry_jobs SET state='running',attempt_count=1 WHERE id=$1", [retry]);
+      await denied(runtime, "UPDATE ocr_retry_jobs SET adjudication_id=$2 WHERE id=$1", [retry, adjudication]);
+      await denied(api, "INSERT INTO ocr_adjudications DEFAULT VALUES"); await denied(api, "UPDATE ocr_retry_jobs SET state='running' WHERE id=$1", [retry]);
+      for (const actor of [api, runtime]) assert.equal((await actor.query("SELECT rockingest_page_adjudications_complete($1) AS ready", [runId])).rows[0].ready, false);
+      await denied(backup, "SELECT rockingest_page_adjudications_complete($1)", [runId]);
+      const uploadId = randomUUID();
+      await api.query(`INSERT INTO source_upload_sessions(id,owner_user_id,request_id,manifest,manifest_sha256,size_bytes,chunk_size_bytes)
+        VALUES($1,$2,$3,$4::jsonb,$5,1,8388608)`, [uploadId, reviewer.topomareUserId, randomUUID(), JSON.stringify({ sizeBytes: 1, chunkSizeBytes: 8388608, chunkSha256s: [hash] }), hash]);
+      await api.query("UPDATE source_upload_sessions SET status='cancelled' WHERE id=$1", [uploadId]);
+      await denied(runtime, "SELECT * FROM source_upload_sessions LIMIT 1"); await denied(runtime, "INSERT INTO source_upload_sessions DEFAULT VALUES");
+      await denied(runtime, "UPDATE source_upload_sessions SET status='cancelled' WHERE id=$1", [uploadId]);
+      await denied(api, "DELETE FROM source_upload_sessions WHERE id=$1", [uploadId]);
+      await assert.rejects(api.query("UPDATE source_upload_sessions SET manifest='{}' WHERE id=$1", [uploadId]), /immutable upload/);
+    });
+    await check("permission reconciliation also removes inherited PUBLIC column grants", async () => {
+      await migrator.query("GRANT UPDATE(reason) ON review_subject_stamps TO PUBLIC");
+      try {
+        await migrator.query(policy);
+        await denied(runtime, "UPDATE review_subject_stamps SET reason='forged' WHERE false");
+      } finally {
+        await migrator.query("REVOKE UPDATE(reason) ON review_subject_stamps FROM PUBLIC");
+        await migrator.query(policy);
+      }
+    });
+    report.status = checkFailed ? "failed" : "passed";
+    report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through036 used separate actual database principals`);
+  } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
+  finally {
+    await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));
+    if (process.env.ROCKINGEST_ROLE_TEST_REPORT) await writeFile(process.env.ROCKINGEST_ROLE_TEST_REPORT, `${JSON.stringify(report, null, 2)}\n`);
+  }
+});
