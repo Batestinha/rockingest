@@ -278,6 +278,47 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertTrue(photographic_texture(image))
         self.assertEqual(detect_topo(image,asset_sha256="f"*64)["features"],[])
 
+    def test_distinct_nearby_paint_hue_keeps_continuous_stroke_with_changing_saturation(self):
+        import cv2
+        import numpy as np
+        rng=np.random.default_rng(764832)
+        for paint_hue,rock_hue in ((0,16),(45,61),(95,111),(176,12)):
+            with self.subTest(paint_hue=paint_hue):
+                hsv=np.zeros((480,640,3),np.uint8)
+                hsv[:,:,0]=np.rint(rng.normal(rock_hue,3,(480,640))).astype(np.int16)%180
+                hsv[:,:,1]=rng.integers(115,190,(480,640),dtype=np.uint8)
+                hsv[:,:,2]=rng.integers(70,220,(480,640),dtype=np.uint8)
+                background=Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB))
+                self.assertEqual(detect_topo(background,asset_sha256="a"*64)["features"],[])
+                for y in range(30,451):
+                    x=220+round(25*math.sin(y/75))
+                    hsv[y,x-2:x+3]=[paint_hue,130+(y%100),230]
+                result=detect_topo(Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB)),asset_sha256="b"*64)
+                self.assertEqual(len(result["features"]),1,result)
+                self.assertEqual(len(result["features"][0]["polylines"]),1,result)
+                points=result["features"][0]["polylines"][0]
+                self.assertLessEqual(min(p[1]*480 for p in points),33)
+                self.assertGreaterEqual(max(p[1]*480 for p in points),447)
+
+    def test_narrow_paint_mode_excludes_adjacent_hue_halo_without_relaxing_thickness(self):
+        import cv2
+        import numpy as np
+        rng=np.random.default_rng(58931)
+        hsv=np.zeros((480,640,3),np.uint8)
+        hsv[:,:,0]=16;hsv[:,:,1]=150
+        hsv[:,:,2]=rng.integers(70,220,(480,640),dtype=np.uint8)
+        cv2.line(hsv,(220,440),(250,50),(0,170,230),5)
+        cv2.circle(hsv,(250,50),7,(8,170,230),-1)
+        cv2.circle(hsv,(250,50),5,(0,170,230),-1)
+        # Keep source-colour ink connected through the neighbouring-colour
+        # halo; the detector must never invent a connection across a gap.
+        cv2.line(hsv,(220,440),(250,50),(0,170,230),5)
+        result=detect_topo(Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB)),asset_sha256="d"*64)
+        self.assertEqual(len(result["features"]),1,result)
+        points=result["features"][0]["polylines"][0]
+        self.assertLessEqual(min(p[1]*480 for p in points),54)
+        self.assertGreaterEqual(max(p[1]*480 for p in points),437)
+
 
 if __name__ == "__main__":
     unittest.main()

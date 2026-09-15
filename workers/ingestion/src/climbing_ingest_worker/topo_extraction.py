@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v8"
+DETECTOR_VERSION = "topo-strokes-v9"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -230,18 +230,28 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]], *, strict: boo
         strong[max(0,y1-2):min(image.height,y2+2),max(0,x1-2):min(image.width,x2+2)]=False
     histogram=np.bincount(hsv[:,:,0][strong],minlength=180).astype(float)
     smooth=sum(np.roll(histogram,offset) for offset in range(-2,3))/5
+    narrow=sum(np.roll(histogram,offset) for offset in range(-1,2))/3
     peaks=[]
+    peak_widths=[]
     for hue in sorted(range(180),key=lambda h:(-smooth[h],h)):
         if smooth[hue]<3.2 or len(peaks)>=6:
             break
-        if all(min(abs(hue-other),180-abs(hue-other))>=24 for other in peaks):
+        distances=[min(abs(hue-other),180-abs(hue-other)) for other in peaks]
+        # A narrow second mode can be real paint beside similarly coloured
+        # rock. Admit it only at an observed local peak with lower shoulders;
+        # slicing a smooth hue gradient would invent photographic contours.
+        narrow_mode=(narrow[hue]>=max(narrow[(hue+offset)%180] for offset in range(-2,3))
+            and all(narrow[hue]>=1.5*min(narrow[(hue+direction*offset)%180] for offset in range(2,7))
+                for direction in (-1,1)))
+        if all(distance>=24 for distance in distances) or (narrow_mode and all(distance>=8 for distance in distances)):
             peaks.append(hue)
+            peak_widths.append(4 if any(distance<24 for distance in distances) else 24)
     assigned=np.full(180,255,dtype=np.uint8)
     if peaks:
         distances=np.abs(np.arange(180)[:,None]-np.asarray(peaks)[None,:])
         distances=np.minimum(distances,180-distances)
         nearest=np.argmin(distances,axis=1)
-        eligible=distances[np.arange(180),nearest]<=24
+        eligible=distances[np.arange(180),nearest]<=np.asarray(peak_widths)[nearest]
         assigned[eligible]=nearest[eligible]
     classes=assigned[hsv[:,:,0]]
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -346,6 +356,7 @@ def detect_topo(
         from .map_extraction import broken_map_lines
         broken=broken_map_lines(image,excluded_boxes=exclusions)
     features = []
+    marker_centers = {}
     issues = ([{"code":"monochrome_photo_texture_requires_explicit_trace",
                 "reason":"Dark photographic contours are ambiguous; native objects or manual tracing retain these paths"}]
               if photograph else [])
@@ -458,6 +469,16 @@ def detect_topo(
                 "displayLabel": "", "sourceAlternatives": [], "citationIds": citation_ids or [],
                 "componentConfidences": {}, "disposition": "unresolved",
             })
+            if len(labels or [])>=2 and len(polylines)==1:
+                distance=cv2.distanceTransform(padded,cv2.DIST_L2,3)
+                radius=float(distance.max())
+                stroke_radius=float(np.median(distance[skeleton>0]))
+                if radius>=4 and radius>=2.5*stroke_radius:
+                    marker_count,_,_,centers=cv2.connectedComponentsWithStats(
+                        (distance>=radius*.8).astype(np.uint8),connectivity=8)
+                    if marker_count==2:
+                        mx,my=centers[1]
+                        marker_centers[features[-1]["id"]]=([float(mx+x-1)/image.width,float(my+y-1)/image.height],radius)
             if refined is not None:
                 issues.append({"code":"separated_paint_requires_visual_review","featureId":features[-1]["id"],
                     "reason":"Source saturation separated this path from a rejected connected hue component"})
@@ -471,6 +492,8 @@ def detect_topo(
         styles[feature_id]={"style":line["style"],"origin":"deterministic"}
     if len(features)>MAX_FEATURES:
         raise ValueError("Topo exceeds 250 features; split into independent source panels")
+    features,marker_issues=split_labelled_marker_paths(features,marker_centers,labels or [],width=image.width,height=image.height)
+    issues.extend(marker_issues)
     features = associate_labels(features, labels or [])
     result = {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "width": image.width, "height": image.height, "features": features, "issues": issues}
     if styles:
@@ -494,8 +517,7 @@ def labels_from_regions(region_set: Mapping[str, Any], role: str = "topo_label")
     return labels
 
 
-def associate_labels(features: list[dict[str, Any]], labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    results = [dict(feature) for feature in features]
+def _source_label_proposals(features: list[dict[str, Any]], labels: list[dict[str, Any]]) -> dict[int,list[tuple[dict[str,Any],list[float]]]]:
     proposals: dict[int, list[tuple[dict[str, Any], list[float]]]] = {}
     for label in labels:
         box = validate_bbox(label["boundingBox"])
@@ -506,6 +528,58 @@ def associate_labels(features: list[dict[str, Any]], labels: list[dict[str, Any]
         if len(distances) > 1 and distances[1][0] - distances[0][0] < max(box["width"], box["height"], 0.01):
             continue
         proposals.setdefault(distances[0][1], []).append((label, center))
+    return proposals
+
+
+def split_labelled_marker_paths(features: list[dict[str,Any]], markers: dict[str,Any], labels: list[dict[str,Any]],
+                               *, width: int, height: int) -> tuple[list[dict[str,Any]],list[dict[str,Any]]]:
+    """Propose two source-labelled routes sharing one visible interior marker.
+
+    A connected U-shaped stroke alone does not identify two routes. Two unique
+    endpoint labels and one localized thick source marker are required. Split
+    only at an existing source-path vertex; never infer or bridge a branch.
+    """
+    proposals=_source_label_proposals(features,labels)
+    output=[];issues=[]
+    for index,feature in enumerate(features):
+        candidates=proposals.get(index,[])
+        if feature["id"] not in markers or len(candidates)!=2 or len(feature["polylines"])!=1:
+            output.append(feature);continue
+        if len({str(label.get("text") or "").strip() for label,_ in candidates})!=2 or any(not label.get("text") for label,_ in candidates):
+            output.append(feature);continue
+        if len({label.get("regionId") for label,_ in candidates})!=2 or any(not label.get("regionId") for label,_ in candidates):
+            output.append(feature);continue
+        path=feature["polylines"][0]
+        endpoints=[min(range(2),key=lambda end:math.dist(center,path[0 if end==0 else -1])) for _,center in candidates]
+        if set(endpoints)!={0,1}:
+            output.append(feature);continue
+        marker,radius=markers[feature["id"]]
+        pixels=lambda point:[point[0]*width,point[1]*height]
+        split=min(range(len(path)),key=lambda point:math.dist(pixels(path[point]),pixels(marker)))
+        if (split in {0,len(path)-1} or math.dist(pixels(path[split]),pixels(marker))>max(2,min(8,radius))
+                or min(_path_length([pixels(p) for p in part]) for part in (path[:split+1],path[split:]))<max(12,2*radius)):
+            output.append(feature);continue
+        shared=[]
+        for end,(label,center) in zip(endpoints,candidates):
+            selected=path[:split+1] if end==0 else path[split:]
+            identity=canonical_json({"component":feature["id"],"sourceLabelRegion":label["regionId"],"path":selected}).decode()
+            feature_id=str(uuid5(NAMESPACE_URL,identity))
+            output.append({**feature,"id":feature_id,"polylines":[selected],"displayLabel":str(label["text"]),
+                "observedLabelBox":label["boundingBox"],"labelAnchor":center,"sourceAlternatives":label.get("alternatives",[])})
+            shared.append(feature_id)
+        issues.append({"code":"shared_source_marker_requires_visual_review","sourceComponentId":feature["id"],
+            "featureIds":shared,"sourceLabelRegionIds":[label["regionId"] for label,_ in candidates],
+            "sourceMarkerAnchor":path[split],"reason":"Distinct endpoint labels share a printed marker; source route identity remains unresolved"})
+        if len(output)>MAX_FEATURES:
+            raise ValueError("Shared source markers exceed 250 features; split source panels")
+    if len(output)>MAX_FEATURES:
+        raise ValueError("Shared source markers exceed 250 features; split source panels")
+    return output,issues
+
+
+def associate_labels(features: list[dict[str, Any]], labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    results = [dict(feature) for feature in features]
+    proposals=_source_label_proposals(features,labels)
     for index, candidates in proposals.items():
         if len(candidates) != 1:
             continue
