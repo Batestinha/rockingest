@@ -1689,14 +1689,15 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
     if not all(math.isfinite(value) and value > 0 for value in (width, height)):
         raise ValueError("Native PDF text page dimensions are invalid")
     blocks = []
-    for block in page.findall(".//x:block", namespace):
-        lines = [" ".join(word.text or "" for word in line.findall("x:word", namespace)) for line in block.findall("x:line", namespace)]
-        text = "\n".join(lines).strip()
+    for line in page.findall(".//x:line", namespace):
+        text = " ".join(word.text or "" for word in line.findall("x:word", namespace)).strip()
         if not text:
             continue
-        left, top, right, bottom = [float(block.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax")]
+        if len(blocks) >= 4096:
+            raise ValueError("Native PDF page exceeds bounded positioned lines")
+        left, top, right, bottom = [float(line.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax")]
         blocks.append({"text": text, "boundingBox": normalize_bbox(left, top, right - left, bottom - top, width, height), "origin": "source_native",
-            "pdfObject":{"kind":"positioned_text_block","pageNumber":page_number,"coordinateSystem":"PDF_TOP_LEFT_POINTS",
+            "pdfObject":{"kind":"positioned_text_line","pageNumber":page_number,"coordinateSystem":"PDF_TOP_LEFT_POINTS",
                          "nativeInputMethod":"lossless_selected_page_objects_v1",
                          "boundingBox":[left,top,right,bottom],"pageDimensions":[width,height],
                          "pdfToNormalized":[1/width,0,0,0,1/height,0]}})

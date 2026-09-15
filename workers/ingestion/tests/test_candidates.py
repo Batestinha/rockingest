@@ -75,6 +75,25 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["raw_payload"]["gradeSystem"],"hueco_boulder")
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"],"V4")
 
+    def test_source_grade_delimiters_and_font_ligatures_keep_literal_citations(self):
+        for source,name,grade in (("1. Artiﬁcial, 6a+","Artificial","6a+"),
+                ("2. Wide Crack, V8.","Wide Crack","V8"),
+                ("3. É tão bom, não foi? 6b","É tão bom, não foi?","6b"),
+                ("4. 7 Samurai, 6c","7 Samurai","6c"),
+                ("5. Open Arete, 6a+/6b","Open Arete","6a+/6b")):
+            with self.subTest(source=source):
+                candidates=extract_candidates(self.job,self.page(source))
+                self.assertEqual(len(candidates),1,candidates)
+                self.assertEqual(candidates[0]["display_name"],name)
+                self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"],grade)
+                self.assertEqual(candidates[0]["source_citations"][0]["sourceText"],source)
+                if "ﬁ" in source:self.assertIn("ﬁ",candidates[0]["raw_payload"]["name"]["raw"])
+        # A table cell has no grade delimiter: its punctuation remains source
+        # name evidence, including a trailing comma and a question mark.
+        table={"rows":[{"rowIndex":0,"cells":[{"text":"1"},{"text":"Hello, World,"},{"text":"V7"}],"text":"1 Hello, World, V7"}]}
+        candidate=extract_candidates(self.job,self.page("",artifact={"tables":[table]}))[0]
+        self.assertEqual(candidate["display_name"],"Hello, World,")
+
     def test_qualified_parallel_table_rows_never_become_flattened_route_names(self):
         rows=[]
         for index,values in enumerate((("1","Morning Light","6a","11","River Edge","6b"),

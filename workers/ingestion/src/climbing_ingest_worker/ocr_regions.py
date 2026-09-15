@@ -86,6 +86,7 @@ def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
         "doclingModels": qualified_model_manifest(),
         "doclingPdfBackend": "docling.backend.pypdfium2_backend.PyPdfiumDocumentBackend",
         "nativePdfTextInput": "lossless_selected_page_objects_v1",
+        "nativePdfTextGranularity": "positioned_text_line",
     }
 
 
@@ -206,7 +207,7 @@ def native_aligned_text_rows(blocks: list[dict[str, Any]], regions: list[dict[st
 
     if len(blocks) > 4096:
         raise ValueError("Native source text exceeds bounded layout input")
-    grade = re.compile(r"^(?:[1-9][abcABC][+]?|V(?:[0-9]{1,2}|B)|IV|VI{0,3}|proj[.]?)$",re.IGNORECASE)
+    grade = re.compile(r"^(?:[1-9][abcABC][+]?|V(?:[0-9]{1,2}|B)[+-]?|IV|VI{0,3}|proj[.]?)$",re.IGNORECASE)
     anchors = [block for block in blocks if grade.fullmatch(str(block.get("text") or "").strip())]
     columns: list[list[dict[str, Any]]] = []
     for block in sorted(anchors,key=lambda value:value["boundingBox"]["x"]):
@@ -220,26 +221,38 @@ def native_aligned_text_rows(blocks: list[dict[str, Any]], regions: list[dict[st
     for column in columns:
         if len(column)<3:
             continue
+        column_x=median(item["boundingBox"]["x"] for item in column)
+        column_right=max(item["boundingBox"]["x"]+item["boundingBox"]["width"] for item in column)
+        row_height=median(item["boundingBox"]["height"] for item in column)
+        top_center=min(item["boundingBox"]["y"]+item["boundingBox"]["height"]/2 for item in column)
+        bottom_center=max(item["boundingBox"]["y"]+item["boundingBox"]["height"]/2 for item in column)
+        # An unreadable grade must still have a complete source crop available
+        # for adjudication. Repeated known column positions define that crop;
+        # they do not supply a missing value or extend beyond the observed list.
+        starts=[block for block in blocks if re.match(r"^\s*\d{1,3}(?:[.:]|\s+\D|$)",str(block.get("text") or ""))
+            and .04<column_x-block["boundingBox"]["x"]<.5
+            and top_center-row_height*.5 <= block["boundingBox"]["y"]+block["boundingBox"]["height"]/2 <= bottom_center+row_height*.5]
         recovered=[]
-        for anchor in column:
-            a=anchor["boundingBox"]
+        seen_rows=set()
+        for start in sorted(starts,key=lambda item:(item["boundingBox"]["y"],-item["boundingBox"]["x"])):
+            a=start["boundingBox"]
             cy=a["y"]+a["height"]/2
-            same_row=[block for block in blocks if block["boundingBox"]["x"]<=a["x"]+.002 and
-                abs(block["boundingBox"]["y"]+block["boundingBox"]["height"]/2-cy)<=max(a["height"],block["boundingBox"]["height"])*.35]
-            starts=[block for block in same_row if re.match(r"^\s*\d{1,3}(?:[.:]|\s+\D)",str(block.get("text") or "")) and
-                    .04<a["x"]-block["boundingBox"]["x"]<.5]
-            if not starts:
+            if any(abs(cy-seen)<=row_height*.35 for seen in seen_rows):
                 continue
-            start=max(starts,key=lambda block:block["boundingBox"]["x"])
-            selected=sorted([block for block in same_row if block["boundingBox"]["x"]>=start["boundingBox"]["x"]-.002],
+            same_row=[block for block in blocks if block["boundingBox"]["x"]<=column_x+.015 and
+                abs(block["boundingBox"]["y"]+block["boundingBox"]["height"]/2-cy)<=max(a["height"],block["boundingBox"]["height"])*.35]
+            selected=sorted([block for block in same_row if block["boundingBox"]["x"]>=a["x"]-.002],
                             key=lambda block:block["boundingBox"]["x"])
             text=" ".join(str(block["text"]).strip() for block in selected)
-            if not re.search(r"\d+[.:]?\s+[^\d\W][\w\s.'’+-]{2,}\s+\S+$",text,re.UNICODE):
+            name_parts=[str(block["text"]) for block in selected if block["boundingBox"]["x"]<column_x-.01]
+            name_text=re.sub(r"^\s*\d{1,3}[.:]?\s*",""," ".join(name_parts))
+            if len(re.findall(r"[^\W\d_]",name_text,re.UNICODE))<3 and not re.search(r"[?*∗]",name_text):
                 continue
+            seen_rows.add(cy)
             padding=min(.003,a["height"]*.12)
             left=max(0,min(block["boundingBox"]["x"] for block in selected)-padding)
             top=max(0,min(block["boundingBox"]["y"] for block in selected)-padding)
-            right=min(1,max(block["boundingBox"]["x"]+block["boundingBox"]["width"] for block in selected)+padding)
+            right=min(1,max(column_right,max(block["boundingBox"]["x"]+block["boundingBox"]["width"] for block in selected))+padding)
             bottom=min(1,max(block["boundingBox"]["y"]+block["boundingBox"]["height"] for block in selected)+padding)
             box={"x":left,"y":top,"width":right-left,"height":bottom-top}
             picture=False

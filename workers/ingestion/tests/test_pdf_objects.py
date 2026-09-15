@@ -139,6 +139,18 @@ class NativePdfObjectsTest(unittest.TestCase):
             point=transform(obj["pdfToNormalized"],obj["boundingBox"][:2])
             self.assertEqual(point,[blocks[0]["boundingBox"]["x"],blocks[0]["boundingBox"]["y"]])
 
+    def test_native_column_paragraphs_keep_each_positioned_line_for_row_recovery(self):
+        from climbing_ingest_worker.ocr_regions import native_aligned_text_rows
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"columns.pdf"
+            source_pdf(path,b"BT /F1 10 Tf 20 175 Td 15 TL (1. North Arete) Tj T* (2. Middle Wall) Tj T* (3. South Arete) Tj ET\n"
+                b"BT /F1 10 Tf 105 175 Td 15 TL (V3) Tj T* (V4) Tj T* (V2) Tj ET")
+            lines=native_pdf_text(path,1)
+            self.assertEqual(len(lines),6)
+            self.assertTrue(all("\n" not in line["text"] and line["pdfObject"]["kind"]=="positioned_text_line" for line in lines))
+            rows=native_aligned_text_rows(lines,[])
+            self.assertEqual([row["nativeRowText"] for row in rows],["1. North Arete V3","2. Middle Wall V4","3. South Arete V2"])
+
 
 if __name__=="__main__":
     unittest.main()

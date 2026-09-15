@@ -263,6 +263,9 @@ def is_unknown_route_name_marker(value: str) -> bool:
 
 
 def normalize_route_name_text(value: str) -> str:
+    # PDF font ligatures are presentation glyphs. Expand only these explicit
+    # Latin ligatures; retain accents, punctuation and other source symbols.
+    value = value.translate(str.maketrans({"ﬀ":"ff", "ﬁ":"fi", "ﬂ":"fl", "ﬃ":"ffi", "ﬄ":"ffl", "ﬅ":"st", "ﬆ":"st"}))
     return re.sub(r"(?<=[^\W\d_])(?=\d+(?:º)?L\.?$)", " ", value, flags=re.IGNORECASE)
 
 
@@ -1417,10 +1420,10 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         return None
 
     hueco=re.fullmatch(rf"\s*(?:(?P<label>\d{{1,3}})(?:\s*[).:\-–—]\s*|\s+))?"
-        rf"(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?:\((?P<parenthesized>{HUECO_GRADE_RE})\)|(?P<bare>{HUECO_GRADE_RE}))\s*[*∗]*\s*",
+        rf"(?P<name>.+?)\s+(?:(?P<sit>CS)\s+)?(?:\((?P<parenthesized>{HUECO_GRADE_RE})\)|(?P<bare>{HUECO_GRADE_RE}))[.]?\s*[*∗]*\s*",
         cleaned,re.IGNORECASE)
     if hueco and (hueco["label"] or boulder_context):
-        return make_route_candidate(job,page,entity_type="boulder_problem",name=hueco["name"],
+        return make_route_candidate(job,page,entity_type="boulder_problem",name=hueco["name"].rstrip(" ,"),
             grade=hueco["parenthesized"] or hueco["bare"],source_text=cleaned,confidence=.76,
             source_label=hueco["label"],sit_start=True if hueco["sit"] else None)
 
@@ -1451,7 +1454,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     )
     if table_match and not re.search(r"\b(?:class|descri|cotação|cotacao|grau|prote)\b", cleaned, re.IGNORECASE):
         route_number = table_match.groupdict().get("label")
-        name = table_match.group("name").strip(" -:;")
+        name = table_match.group("name").strip(" -:;,")
         grade = table_match.group("grade")
         if is_project_grade(name) and re.fullmatch(r"[1-9]", grade):
             return None
@@ -1502,7 +1505,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
     )
 
     if font_match and (boulder_context or re.search(r"\b(?:bloco|bloc|boulder|sit start|assis|traverse|travessia|cs)\b", cleaned, re.IGNORECASE)):
-        name = font_match.group("name").strip(" -:;")
+        name = font_match.group("name").strip(" -:;,")
         length = normalize_length(font_match.groupdict().get("length"))
         return make_route_candidate(
             job,
@@ -1517,7 +1520,7 @@ def extract_route_candidate(job: IngestionJob, page: PageArtifact, line: str, *,
         )
 
     if sport_match:
-        name = sport_match.group("name").strip(" -:;")
+        name = sport_match.group("name").strip(" -:;,")
         length = normalize_length(sport_match.groupdict().get("length"))
         protection = sport_match.groupdict().get("protection")
         if not has_leading_label and re.fullmatch(r"[1-9]\+?", sport_match.group("grade")):

@@ -60,6 +60,21 @@ class OcrRegionsTest(unittest.TestCase):
                 blocks.append({"text":text,"boundingBox":{"x":x,"y":.1+index*.05,"width":width,"height":.025}})
         self.assertEqual(native_aligned_text_rows(blocks,[]),[])
 
+    def test_repeated_native_columns_cover_unreadable_interior_values_without_inventing_them(self):
+        blocks=[]
+        for index,(name,value) in enumerate((("North Arete","V3"),("Middle Wall","V4"),("Rock Face","bad OCR"),("South Arete","V2"))):
+            for x,width,text in ((.05,.04,str(index+1)),(.13,.2,name),(.4,.05,value)):
+                blocks.append({"text":text,"boundingBox":{"x":x,"y":.1+index*.05,"width":width,"height":.025}})
+        blocks.append({"text":"5. Outside known list","boundingBox":{"x":.05,"y":.36,"width":.3,"height":.025}})
+        rows=native_aligned_text_rows(blocks,[])
+        self.assertEqual(len(rows),4)
+        self.assertEqual(rows[2]["nativeRowText"],"3 Rock Face bad OCR")
+        box=rows[2]["boundingBox"]
+        self.assertLessEqual(box["x"],.05)
+        self.assertGreaterEqual(box["x"]+box["width"],.45)
+        self.assertTrue(all("Outside" not in row["nativeRowText"] for row in rows))
+        self.assertTrue(all("admittedText" not in row for row in rows))
+
     def region(self, role="text", texts=("Mecósdino V7", "Mecósdino V7")):
         return {"regionId": "region:one", "cropSha256": "a" * 64, "role": role,
                 "boundingBox": {"x": .1, "y": .1, "width": .8, "height": .3},
