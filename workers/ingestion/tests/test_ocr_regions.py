@@ -1,0 +1,89 @@
+import unittest
+from PIL import Image
+from climbing_ingest_worker.ocr_regions import (
+    admit_region, apply_action, classify_regions, extract_region_set,
+    parser_gap_for_action, validate_action,
+)
+
+
+class OcrRegionsTest(unittest.TestCase):
+    def region(self, role="text", texts=("Mecósdino V7", "Mecósdino V7")):
+        return {"regionId": "region:one", "cropSha256": "a" * 64, "role": role,
+                "boundingBox": {"x": .1, "y": .1, "width": .8, "height": .3},
+                "hypotheses": [{"hypothesisId": f"ocr:{i}", "recipe": recipe, "text": text, "confidence": 78, "rejectionReason": None}
+                               for i, (recipe, text) in enumerate(zip(("deskew_gray_psm6", "contrast_psm6"), texts))]}
+
+    def action(self, action, **kwargs):
+        return {"action": action, "regionId": "region:one", "cropSha256": "a" * 64, "reason": "Viewed exact source crop", **kwargs}
+
+    def test_variant_agreement_preserves_diacritics_and_real_confidence(self):
+        result = admit_region(self.region())
+        self.assertEqual(result["admittedText"], "Mecósdino V7")
+        self.assertEqual(result["admissionBasis"], "ocr_variant_agreement")
+        self.assertEqual(result["hypotheses"][0]["confidence"], 78)
+
+    def test_disagreement_or_repeat_same_recipe_does_not_admit(self):
+        region = self.region(texts=("Mecósdino V7", "Mecosdino V8"))
+        self.assertFalse(admit_region(region)["ordinaryProse"])
+        region = self.region()
+        region["hypotheses"][1]["recipe"] = region["hypotheses"][0]["recipe"]
+        self.assertFalse(admit_region(region)["ordinaryProse"])
+
+    def test_negative_photo_crack_contour_logo_border_noise_roles_never_prose(self):
+        for role in ("picture", "unknown", "qr_code", "pictogram"):
+            for text in ("rock 6a", "1 Crack V7", "CONTOUR 6b", "Logo V8", "IIII 7a", "m0re 6a"):
+                with self.subTest(role=role, text=text):
+                    result = admit_region(self.region(role, (text, text)))
+                    self.assertEqual(result["admittedText"], "")
+                    self.assertFalse(result["ordinaryProse"])
+
+    def test_typed_map_and_legend_text_is_not_ordinary_prose(self):
+        for role in ("topo_label", "map_label", "coordinate_text", "legend", "chart"):
+            result = admit_region(self.region(role))
+            self.assertTrue(result["admittedText"])
+            self.assertFalse(result["ordinaryProse"])
+
+    def test_two_retries_and_closed_recipe(self):
+        region = self.region()
+        action = self.action("retry_with_recipe", recipe="rotate90_psm6")
+        self.assertEqual(apply_action(region, action, runtime_review_id="review", previous_retry_count=1)["retryCount"], 2)
+        with self.assertRaisesRegex(ValueError, "two-attempt"):
+            apply_action(region, action, runtime_review_id="review", previous_retry_count=2)
+        with self.assertRaisesRegex(ValueError, "allowlisted"):
+            validate_action(self.action("retry_with_recipe", recipe="shell -c arbitrary"))
+
+    def test_visual_transcription_provenance_and_gap(self):
+        region = self.region("picture", ("???", "???"))
+        result = apply_action(region, self.action("ai_transcription", text="Bruce Lee", role="text", boundingBox=region["boundingBox"]), runtime_review_id="review-id")
+        self.assertEqual(result["textProvenance"], {"origin": "codex_visual_transcription", "cropSha256": "a" * 64, "boundingBox": region["boundingBox"], "runtimeReviewId": "review-id", "observedInOcr": False})
+        self.assertEqual(parser_gap_for_action(region, result)["findingType"], "ocr_missed_text")
+
+    def test_suppressed_dirty_text_creates_negative_gap(self):
+        region = self.region()
+        result = apply_action(region, self.action("suppress"), runtime_review_id="review-id")
+        self.assertEqual(result["admittedText"], "")
+        self.assertEqual(parser_gap_for_action(region, result)["findingType"], "ocr_image_gibberish")
+
+    def test_stale_crop_and_outside_transcription_rejected(self):
+        region = self.region()
+        with self.assertRaisesRegex(ValueError, "different immutable"):
+            apply_action(region, {**self.action("retain"), "cropSha256": "b" * 64}, runtime_review_id="review")
+        with self.assertRaisesRegex(ValueError, "outside"):
+            apply_action(region, self.action("ai_transcription", text="new text", role="text", boundingBox={"x": 0, "y": 0, "width": 1, "height": 1}), runtime_review_id="review")
+
+    def test_picture_only_page_never_invokes_text_ocr(self):
+        image = Image.new("RGB", (200, 300), "gray")
+        def fail(*args):
+            self.fail("Unclassified picture pixels reached ordinary OCR")
+        result = extract_region_set(image, {"imageRegions": [{"boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1}}]}, manifest={"test": "synthetic"}, recipe_runner=fail)
+        self.assertEqual(result["regions"][0]["hypotheses"], [])
+
+    def test_region_overflow_and_invalid_bounds_fail(self):
+        with self.assertRaisesRegex(ValueError, "256"):
+            classify_regions({"regions": [{"role": "text", "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1}}] * 257})
+        with self.assertRaises(ValueError):
+            classify_regions({"regions": [{"role": "text", "boundingBox": {"x": .9, "y": 0, "width": .5, "height": 1}}]})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,351 @@
+"""Region OCR, admission and Codex adjudication with immutable raw hypotheses."""
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import io
+import re
+import subprocess
+import unicodedata
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from .evidence import (
+    MAX_IMAGE_PIXELS, MAX_REGION_PIXELS, MAX_REGIONS, REGION_ROLES, bounded_text,
+    content_id, file_sha256, finite_number, pixel_box, valid_sha256,
+    validate_artifact_size, validate_bbox,
+)
+
+SCHEMA_VERSION = "ocr_region_set_v2"
+CLASSIFIER_VERSION = "region-roles-v1"
+MAX_WORDS = 4000
+MAX_TEXT_CHARS = 24000
+MAX_RETRIES = 2
+OCR_TIMEOUT_SECONDS = 30
+RECIPES: dict[str, dict[str, Any]] = {
+    "deskew_gray_psm6": {"preprocessing": "deskew_gray", "psm": 6, "rotation": 0},
+    "contrast_psm6": {"preprocessing": "contrast", "psm": 6, "rotation": 0},
+    "adaptive_psm6": {"preprocessing": "adaptive", "psm": 6, "rotation": 0},
+    "sparse_psm11": {"preprocessing": "contrast", "psm": 11, "rotation": 0},
+    "label_psm7": {"preprocessing": "contrast", "psm": 7, "rotation": 0},
+    "rotate90_psm6": {"preprocessing": "contrast", "psm": 6, "rotation": 90},
+    "rotate270_psm6": {"preprocessing": "contrast", "psm": 6, "rotation": 270},
+}
+ACTIONS = frozenset({"retain", "suppress", "retry_with_recipe", "select_hypothesis", "ai_transcription", "uncertain"})
+TEXT_ROLES = frozenset({"text", "table"})
+TYPED_TEXT_ROLES = frozenset({"topo_label", "map_label", "legend", "coordinate_text", "chart"})
+
+
+def normalize_ocr_text(text: str) -> str:
+    # Keep accents and punctuation for admission: agreement must preserve what
+    # was printed. Identity normalization is a separate reconciliation concern.
+    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def _has_visible_text(text: str) -> bool:
+    visible = [c for c in text if not c.isspace()]
+    return bool(visible) and sum(c.isalnum() for c in visible) / len(visible) >= 0.5
+
+
+def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
+    """Fail explicitly; never substitute OCR languages, engines or defaults."""
+    import pytesseract
+
+    languages = set(pytesseract.get_languages(config=""))
+    missing = {"eng", "por"} - languages
+    if missing:
+        raise RuntimeError("Required Tesseract language data unavailable: " + ", ".join(sorted(missing)))
+    roots = [traineddata_dir] if traineddata_dir else [
+        Path("/usr/share/tesseract-ocr/5/tessdata"), Path("/usr/share/tessdata"),
+    ]
+    hashes: dict[str, str] = {}
+    for language in ("eng", "por"):
+        path = next((root / f"{language}.traineddata" for root in roots if root and (root / f"{language}.traineddata").is_file()), None)
+        if path is None:
+            raise RuntimeError(f"Cannot attest Tesseract {language} trained-data bytes")
+        hashes[language] = file_sha256(path)
+    versions = {}
+    for package in ("docling", "img2table", "pytesseract", "opencv-python-headless", "Pillow"):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError as error:
+            raise RuntimeError(f"Required extraction engine unavailable: {package}") from error
+    native = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True, timeout=10, check=False)
+    if native.returncode != 0:
+        raise RuntimeError("Native PDF text extraction engine is unavailable")
+    return {
+        "tesseract": str(pytesseract.get_tesseract_version()), "packages": versions,
+        "nativePdfText": (native.stderr or native.stdout).splitlines()[0],
+        "languageDataSha256": hashes, "languages": ["eng", "por"],
+        "settings": {"timeoutSeconds": OCR_TIMEOUT_SECONDS, "recipes": RECIPES, "threads": 1},
+        "regionClassifierVersion": CLASSIFIER_VERSION,
+    }
+
+
+def classify_regions(artifact: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Honor typed layout roles. Pictures and unknown pixels never imply prose."""
+    regions: list[dict[str, Any]] = []
+    explicit = artifact.get("regions")
+    if isinstance(explicit, list) and explicit:
+        for raw in explicit:
+            if not isinstance(raw, dict):
+                raise ValueError("layout regions must be objects")
+            role = raw.get("role", "unknown")
+            if role not in REGION_ROLES:
+                raise ValueError("unknown region role")
+            regions.append({**raw, "role": role, "boundingBox": validate_bbox(raw.get("boundingBox"))})
+    else:
+        for key, role in (("textBlocks", "text"), ("tables", "table"), ("imageRegions", "picture")):
+            for raw in artifact.get(key, []) if isinstance(artifact.get(key), list) else []:
+                if not isinstance(raw, dict) or not isinstance(raw.get("boundingBox"), dict):
+                    continue
+                regions.append({
+                    "role": raw.get("role") if raw.get("role") in REGION_ROLES else role,
+                    "boundingBox": validate_bbox(raw["boundingBox"]),
+                    "layoutText": str(raw.get("text") or ""),
+                    "rows": raw.get("rows") if role == "table" else None,
+                })
+    if not regions:
+        regions = [{"role": "unknown", "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1}}]
+    if len(regions) > MAX_REGIONS:
+        raise ValueError(f"Page exceeds {MAX_REGIONS} classified regions; subdivide the page")
+    seen = set()
+    for region in regions:
+        region.setdefault("regionId", content_id("region", {"role": region["role"], "boundingBox": region["boundingBox"]}))
+        bounded_text(region["regionId"], "regionId", 200)
+        if region["regionId"] in seen:
+            raise ValueError("Duplicate region identity")
+        seen.add(region["regionId"])
+        region["classifierVersion"] = CLASSIFIER_VERSION
+    return regions
+
+
+def _valid_table(region: Mapping[str, Any]) -> bool:
+    rows = region.get("rows")
+    if not isinstance(rows, list) or len(rows) < 2:
+        return False
+    widths = [len(row.get("cells", [])) for row in rows if isinstance(row, dict)]
+    return len(widths) == len(rows) and min(widths) >= 2 and len(set(widths)) == 1
+
+
+def admit_region(region: Mapping[str, Any]) -> dict[str, Any]:
+    result = dict(region)
+    hypotheses = region.get("hypotheses", [])
+    if not isinstance(hypotheses, list):
+        raise ValueError("OCR hypotheses must be an array")
+    native = str(region.get("nativeText") or "")
+    admitted_text = ""
+    basis: str | None = None
+    if region.get("role") in TEXT_ROLES | TYPED_TEXT_ROLES:
+        usable = [h for h in hypotheses if isinstance(h, dict) and not h.get("rejectionReason") and _has_visible_text(str(h.get("text") or ""))]
+        if native.strip():
+            # Positioned text is original native evidence; OCR agreement is
+            # recorded separately. Never replace it using a model confidence.
+            admitted_text, basis = native, "native_text"
+            if any(normalize_ocr_text(str(h["text"])) == normalize_ocr_text(native) for h in usable):
+                basis = "native_text_agreement"
+        else:
+            for hypothesis in usable:
+                matching = [h for h in usable if normalize_ocr_text(str(h["text"])) == normalize_ocr_text(str(hypothesis["text"]))]
+                # A retry of the same recipe is not independent corroboration.
+                if len({h.get("recipe") for h in matching}) >= 2:
+                    admitted_text, basis = str(hypothesis["text"]), "ocr_variant_agreement"
+                    break
+            if not basis and region.get("role") == "table" and _valid_table(region):
+                layout = str(region.get("layoutText") or "")
+                if _has_visible_text(layout):
+                    admitted_text, basis = layout, "valid_table_structure"
+    result["admittedText"] = admitted_text
+    result["admissionBasis"] = basis
+    result["ordinaryProse"] = bool(admitted_text) and region.get("role") in TEXT_ROLES
+    result["rejectionReason"] = None if admitted_text else (
+        "non_text_role" if region.get("role") in {"picture", "unknown", "qr_code", "pictogram"} else "uncorroborated_text"
+    )
+    return result
+
+
+def _prepare_image(image: Any, recipe: Mapping[str, Any]) -> tuple[Any, float]:
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    image = ImageOps.grayscale(image)
+    if recipe["rotation"]:
+        image = image.rotate(int(recipe["rotation"]), expand=True)
+    pixels = np.asarray(image)
+    angle = 0.0
+    if recipe["preprocessing"] == "deskew_gray":
+        _, binary = cv2.threshold(pixels, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        lines = cv2.HoughLinesP(binary, 1, np.pi / 1800, threshold=40, minLineLength=max(30, image.width // 4), maxLineGap=12)
+        angles = []
+        if lines is not None:
+            for x1, y1, x2, y2 in lines[:, 0][:2000]:
+                value = float(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
+                if abs(value) <= 12:
+                    angles.append(value)
+        if angles:
+            angle = float(np.median(angles))
+            matrix = cv2.getRotationMatrix2D((image.width / 2, image.height / 2), angle, 1)
+            pixels = cv2.warpAffine(pixels, matrix, image.size, flags=cv2.INTER_LINEAR, borderValue=255)
+    elif recipe["preprocessing"] == "contrast":
+        pixels = cv2.createCLAHE(clipLimit=2, tileGridSize=(8, 8)).apply(pixels)
+    elif recipe["preprocessing"] == "adaptive":
+        pixels = cv2.adaptiveThreshold(pixels, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11)
+    return Image.fromarray(pixels), angle
+
+
+def run_recipe(image: Any, recipe_id: str) -> dict[str, Any]:
+    import pytesseract
+
+    if recipe_id not in RECIPES:
+        raise ValueError("OCR recipe is not allowlisted")
+    if image.width * image.height > MAX_REGION_PIXELS:
+        raise ValueError("OCR region exceeds pixel bound")
+    recipe = RECIPES[recipe_id]
+    prepared, angle = _prepare_image(image, recipe)
+    raw = pytesseract.image_to_data(
+        prepared, lang="eng+por", config=f"--oem 1 --psm {recipe['psm']}",
+        output_type=pytesseract.Output.DICT, timeout=OCR_TIMEOUT_SECONDS,
+    )
+    words: list[dict[str, Any]] = []
+    lines: dict[tuple[int, int, int], list[str]] = {}
+    for index, value in enumerate(raw.get("text", [])):
+        text = str(value).strip()
+        if not text:
+            continue
+        confidence = float(raw["conf"][index])
+        if confidence < 0:
+            continue
+        if not 0 <= confidence <= 100:
+            raise ValueError("Tesseract returned invalid confidence")
+        if len(words) >= MAX_WORDS:
+            raise ValueError("OCR word output exceeds region bound")
+        words.append({
+            "text": text, "confidence": confidence,
+            "pixelBox": [int(raw[key][index]) for key in ("left", "top", "width", "height")],
+            "coordinateSpace": "recipe_image_pixels",
+        })
+        key = tuple(int(raw.get(key, [0] * len(raw["text"]))[index]) for key in ("block_num", "par_num", "line_num"))
+        lines.setdefault(key, []).append(text)
+    text = "\n".join(" ".join(line) for line in lines.values())
+    if len(text) > MAX_TEXT_CHARS:
+        raise ValueError("OCR text output exceeds region bound")
+    confidence = sum(word["confidence"] * len(word["text"]) for word in words) / max(1, sum(len(word["text"]) for word in words)) if words else None
+    result = {
+        "recipe": recipe_id, "preprocessing": {**recipe, "deskewDegrees": angle},
+        "imageWidth": prepared.width, "imageHeight": prepared.height,
+        "text": text, "words": words, "confidence": confidence,
+        "rejectionReason": "empty_ocr" if not text else ("low_ocr_confidence" if confidence is not None and confidence < 35 else None),
+    }
+    result["hypothesisId"] = content_id("ocr", result)
+    return result
+
+
+def extract_region_set(
+    image: Any, artifact: Mapping[str, Any], *, manifest: Mapping[str, Any],
+    native_blocks: list[dict[str, Any]] | None = None,
+    recipe_runner: Callable[[Any, str], dict[str, Any]] = run_recipe,
+) -> dict[str, Any]:
+    if image.width * image.height > MAX_IMAGE_PIXELS:
+        raise ValueError("Rendered page exceeds pixel bound")
+    regions = classify_regions(artifact)
+    outputs = []
+    for region in regions:
+        box = pixel_box(region["boundingBox"], image.width, image.height)
+        crop = image.crop(box)
+        if crop.width * crop.height > MAX_REGION_PIXELS and region["role"] not in {"picture", "unknown"}:
+            raise ValueError("Text region exceeds pixel bound; subdivide the region")
+        buffer = io.BytesIO()
+        crop.save(buffer, format="PNG")
+        region["cropSha256"] = hashlib.sha256(buffer.getvalue()).hexdigest()
+        region["sourcePixelBox"] = list(box)
+        region["sourceToCrop"] = [1, 0, -box[0], 0, 1, -box[1]]
+        native = []
+        for block in native_blocks or []:
+            b = validate_bbox(block["boundingBox"])
+            center = (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+            r = region["boundingBox"]
+            if r["x"] <= center[0] <= r["x"] + r["width"] and r["y"] <= center[1] <= r["y"] + r["height"]:
+                native.append(str(block.get("text") or ""))
+        region["nativeText"] = "\n".join(native)
+        region["hypotheses"] = []
+        if region["role"] in TEXT_ROLES | TYPED_TEXT_ROLES:
+            recipe_ids = ["deskew_gray_psm6", "contrast_psm6", "adaptive_psm6"]
+            if region["role"] in {"topo_label", "map_label"}:
+                recipe_ids = ["label_psm7", "sparse_psm11", "adaptive_psm6"]
+            region["hypotheses"] = [recipe_runner(crop, recipe) for recipe in recipe_ids]
+        outputs.append(admit_region(region))
+    result = {"schemaVersion": SCHEMA_VERSION, "engine": dict(manifest), "width": image.width, "height": image.height, "regions": outputs}
+    validate_artifact_size(result)
+    return result
+
+
+def validate_action(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError("OCR action must be an object")
+    action = value.get("action")
+    if action not in ACTIONS:
+        raise ValueError("Unsupported OCR action")
+    allowed = {"action", "regionId", "reason", "cropSha256", "hypothesisId", "recipe", "text", "boundingBox", "role"}
+    if set(value) - allowed:
+        raise ValueError("Unknown OCR action fields")
+    result = dict(value)
+    bounded_text(result.get("regionId"), "regionId", 200)
+    bounded_text(result.get("reason"), "reason", 2000)
+    valid_sha256(result.get("cropSha256"))
+    if action == "retry_with_recipe" and result.get("recipe") not in RECIPES:
+        raise ValueError("Retry recipe is not allowlisted")
+    if action == "select_hypothesis":
+        bounded_text(result.get("hypothesisId"), "hypothesisId", 200)
+    if action == "ai_transcription":
+        bounded_text(result.get("text"), "transcription text", MAX_TEXT_CHARS)
+        validate_bbox(result.get("boundingBox"))
+        if result.get("role") not in TEXT_ROLES | TYPED_TEXT_ROLES:
+            raise ValueError("Visual transcription needs a typed text role")
+    return result
+
+
+def apply_action(region: Mapping[str, Any], action: Mapping[str, Any], *, runtime_review_id: str, previous_retry_count: int = 0) -> dict[str, Any]:
+    action = validate_action(dict(action))
+    if action["regionId"] != region.get("regionId") or action["cropSha256"] != region.get("cropSha256"):
+        raise ValueError("OCR action is bound to different immutable evidence")
+    if not 0 <= previous_retry_count <= MAX_RETRIES:
+        raise ValueError("Invalid OCR retry count")
+    result = {**region, "adjudication": {**action, "runtimeReviewId": runtime_review_id}, "retryCount": previous_retry_count}
+    kind = action["action"]
+    if kind == "retry_with_recipe":
+        if previous_retry_count >= MAX_RETRIES:
+            raise ValueError("Targeted re-OCR exhausted its two-attempt limit")
+        result.update({"retryCount": previous_retry_count + 1, "admittedText": "", "ordinaryProse": False, "admissionBasis": None, "rejectionReason": "retry_pending"})
+    elif kind in {"suppress", "uncertain"}:
+        result.update({"admittedText": "", "ordinaryProse": False, "admissionBasis": None, "rejectionReason": kind})
+    elif kind == "select_hypothesis":
+        selected = next((h for h in region.get("hypotheses", []) if h.get("hypothesisId") == action["hypothesisId"]), None)
+        if selected is None:
+            raise ValueError("Selected OCR hypothesis does not belong to the source region")
+        if region.get("role") not in TEXT_ROLES | TYPED_TEXT_ROLES:
+            raise ValueError("Use typed visual transcription to reclassify picture or unknown evidence")
+        result.update({"admittedText": selected["text"], "ordinaryProse": region.get("role") in TEXT_ROLES, "admissionBasis": "codex_visual_corroboration", "rejectionReason": None})
+    elif kind == "ai_transcription":
+        bbox = validate_bbox(action["boundingBox"])
+        original = validate_bbox(region["boundingBox"])
+        if bbox["x"] < original["x"] or bbox["y"] < original["y"] or bbox["x"] + bbox["width"] > original["x"] + original["width"] + 1e-9 or bbox["y"] + bbox["height"] > original["y"] + original["height"] + 1e-9:
+            raise ValueError("Visual transcription box is outside its evidence crop")
+        observed = any(normalize_ocr_text(str(h.get("text", ""))) == normalize_ocr_text(action["text"]) for h in region.get("hypotheses", []))
+        result.update({"role": action["role"], "admittedText": action["text"], "ordinaryProse": action["role"] in TEXT_ROLES, "admissionBasis": "codex_visual_corroboration", "rejectionReason": None, "textProvenance": {
+            "origin": "codex_visual_transcription", "cropSha256": action["cropSha256"],
+            "boundingBox": bbox, "runtimeReviewId": runtime_review_id, "observedInOcr": observed,
+        }})
+    elif kind == "retain" and not region.get("admittedText"):
+        # Retain means preserve a hypothesis, not override admission rules.
+        result["rejectionReason"] = region.get("rejectionReason") or "uncorroborated_text"
+    return result
+
+
+def parser_gap_for_action(region: Mapping[str, Any], adjudicated: Mapping[str, Any]) -> dict[str, Any] | None:
+    action = adjudicated.get("adjudication", {})
+    if action.get("action") == "ai_transcription" and not adjudicated.get("textProvenance", {}).get("observedInOcr"):
+        return {"component": "ocr_text", "findingType": "ocr_missed_text", "severity": "high", "evidenceText": adjudicated["admittedText"], "problem": "OCR missed visually confirmed source text", "suggestedRule": "Recover the recorded crop text while passing positive and negative held-out evidence", "sourceCropSha256": region["cropSha256"], "polarity": "positive"}
+    if action.get("action") == "suppress" and any(h.get("text") for h in region.get("hypotheses", [])):
+        return {"component": "ocr_region_classification", "findingType": "ocr_image_gibberish", "severity": "high", "evidenceText": "\n".join(str(h.get("text") or "") for h in region.get("hypotheses", [])), "problem": "Non-text image evidence produced dirty OCR", "suggestedRule": "Reject the recorded image gibberish while preserving positive text evidence", "sourceCropSha256": region["cropSha256"], "polarity": "negative"}
+    return None

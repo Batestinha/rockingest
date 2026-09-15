@@ -1,0 +1,277 @@
+"""Bounded source-local topo hypotheses; no route identities are invented."""
+from __future__ import annotations
+
+import math
+import unicodedata
+from difflib import SequenceMatcher
+from typing import Any, Mapping, Sequence
+from uuid import NAMESPACE_URL, uuid5
+
+from .evidence import (
+    MAX_FEATURES, MAX_IMAGE_PIXELS, MAX_PATHS, MAX_POINTS, canonical_json,
+    pixel_box, validate_artifact_size, validate_bbox, validate_paths,
+)
+
+DETECTOR_VERSION = "topo-strokes-v1"
+MAX_SKELETON_PIXELS = 200_000
+
+
+def _normalize(value: Any) -> str:
+    value = unicodedata.normalize("NFKD", str(value or "")).casefold()
+    return " ".join("".join(c for c in value if not unicodedata.combining(c) and (c.isalnum() or c.isspace())).split())
+
+
+def skeletonize(mask: Any) -> Any:
+    """Zhang-Suen thinning, bounded independently of input pixel content."""
+    import numpy as np
+
+    pixels = (mask > 0).astype(np.uint8)
+    pixels[[0, -1], :] = 0
+    pixels[:, [0, -1]] = 0
+    for _ in range(256):
+        removed = 0
+        for phase in (0, 1):
+            p2, p3, p4 = pixels[:-2, 1:-1], pixels[:-2, 2:], pixels[1:-1, 2:]
+            p5, p6, p7 = pixels[2:, 2:], pixels[2:, 1:-1], pixels[2:, :-2]
+            p8, p9 = pixels[1:-1, :-2], pixels[:-2, :-2]
+            neighbors = [p2, p3, p4, p5, p6, p7, p8, p9, p2]
+            count = sum(neighbors[:-1])
+            transitions = sum(((a == 0) & (b == 1)).astype(np.uint8) for a, b in zip(neighbors, neighbors[1:]))
+            if phase == 0:
+                structure = (p2 * p4 * p6 == 0) & (p4 * p6 * p8 == 0)
+            else:
+                structure = (p2 * p4 * p8 == 0) & (p2 * p6 * p8 == 0)
+            remove = (pixels[1:-1, 1:-1] == 1) & (count >= 2) & (count <= 6) & (transitions == 1) & structure
+            removed += int(remove.sum())
+            pixels[1:-1, 1:-1][remove] = 0
+        if not removed:
+            return pixels
+    raise ValueError("Stroke thinning did not converge within its iteration bound")
+
+
+def trace_skeleton(skeleton: Any) -> list[list[list[float]]]:
+    import numpy as np
+
+    ys, xs = np.where(skeleton > 0)
+    if len(xs) > MAX_SKELETON_PIXELS:
+        raise ValueError("Stroke skeleton exceeds bounded graph size")
+    vertices = set(zip(xs.tolist(), ys.tolist()))
+    adjacency: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    for x, y in vertices:
+        neighbors = []
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+            p = (x + dx, y + dy)
+            if p not in vertices:
+                continue
+            # Do not add a diagonal shortcut to an existing orthogonal bend.
+            if dx and dy and ((x + dx, y) in vertices or (x, y + dy) in vertices):
+                continue
+            neighbors.append(p)
+        adjacency[(x, y)] = sorted(neighbors)
+    seen: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+    paths = []
+    starts = sorted(vertices, key=lambda p: (len(adjacency[p]) == 2, p))
+    for start in starts:
+        for neighbor in adjacency[start]:
+            edge = tuple(sorted((start, neighbor)))
+            if edge in seen:
+                continue
+            seen.add(edge)
+            path = [start, neighbor]
+            previous, current = start, neighbor
+            while len(adjacency[current]) == 2:
+                following = next(p for p in adjacency[current] if p != previous)
+                edge = tuple(sorted((current, following)))
+                if edge in seen:
+                    break
+                seen.add(edge)
+                path.append(following)
+                previous, current = current, following
+                if current == start:
+                    break
+            if len(path) >= 2:
+                paths.append([[float(x), float(y)] for x, y in path])
+    return paths
+
+
+def simplify_path(points: list[list[float]], *, epsilon_pixels: float = 1.0) -> list[list[float]]:
+    import cv2
+    import numpy as np
+
+    if not 0 < epsilon_pixels <= 2:
+        raise ValueError("Simplification must remain within two source pixels")
+    simplified = cv2.approxPolyDP(np.asarray(points, dtype=np.float32).reshape(-1, 1, 2), epsilon_pixels, False)
+    result = [[float(p[0]), float(p[1])] for p in simplified[:, 0]]
+    if len(result) > MAX_POINTS:
+        raise ValueError("Topo path exceeds 512 points at the required source-pixel accuracy")
+    return result
+
+
+def _path_length(path: Sequence[Sequence[float]]) -> float:
+    return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+
+
+def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]]) -> list[tuple[str, Any]]:
+    import cv2
+    import numpy as np
+
+    rgb = np.asarray(image.convert("RGB"))
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    masks = []
+    for label, low, high in (("red", 0, 12), ("orange", 13, 27), ("yellow", 28, 38), ("green", 39, 85), ("blue", 86, 130), ("purple", 131, 179)):
+        mask = cv2.inRange(hsv, np.array([low, 110, 55]), np.array([high, 255, 255]))
+        if label == "red":
+            mask |= cv2.inRange(hsv, np.array([170, 110, 55]), np.array([179, 255, 255]))
+        if label == "purple":
+            mask[hsv[:, :, 0] >= 170] = 0
+        masks.append((label, mask))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    # Monochrome hypotheses need review; texture is filtered by component width
+    # and graph complexity below, never promoted directly to route candidates.
+    monochrome = cv2.inRange(gray, 0, 65)
+    monochrome[hsv[:, :, 1] > 80] = 0
+    masks.append(("monochrome", monochrome))
+    for _, mask in masks:
+        margin = max(2, round(min(image.size) * 0.008))
+        mask[:margin, :] = mask[-margin:, :] = 0
+        mask[:, :margin] = mask[:, -margin:] = 0
+        for box in excluded_boxes:
+            x1, y1, x2, y2 = pixel_box(box, image.width, image.height)
+            mask[max(0, y1 - 2):min(image.height, y2 + 2), max(0, x1 - 2):min(image.width, x2 + 2)] = 0
+    return masks
+
+
+def detect_topo(
+    image: Any, *, asset_sha256: str, labels: list[dict[str, Any]] | None = None,
+    excluded_boxes: list[dict[str, Any]] | None = None,
+    source_role: str = "topo", citation_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    import cv2
+    import numpy as np
+
+    if image.width * image.height > MAX_IMAGE_PIXELS:
+        raise ValueError("Topo source exceeds bounded pixel size")
+    if source_role != "topo":
+        return {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "features": [], "issues": ["source_role_is_not_topo"]}
+    exclusions = list(excluded_boxes or []) + [label["boundingBox"] for label in labels or [] if isinstance(label.get("boundingBox"), dict)]
+    features = []
+    issues = []
+    min_length = max(12, min(image.size) * 0.03)
+    for colour, mask in _line_masks(image, exclusions):
+        count, component, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if count > 100_000:
+            raise ValueError("Topo connected components exceed bound")
+        for index in range(1, count):
+            x, y, width, height, area = (int(v) for v in stats[index])
+            if max(width, height) < min_length or area < min_length:
+                continue
+            # Solid blocks/photos/letters do not look like thin overlaid strokes.
+            if min(width, height) > 12 and area / (width * height) > 0.65:
+                continue
+            crop = ((component[y:y + height, x:x + width] == index) * 255).astype(np.uint8)
+            thickness = float(cv2.distanceTransform(crop, cv2.DIST_L2, 3).max()) * 2
+            if thickness > max(12, min(image.size) * 0.018):
+                continue
+            padded = np.pad(crop, 1)
+            raw_paths = trace_skeleton(skeletonize(padded))
+            raw_paths = [path for path in raw_paths if _path_length(path) >= min_length / 2]
+            if not raw_paths:
+                continue
+            if len(raw_paths) > MAX_PATHS:
+                issues.append({"code": "complex_stroke_requires_manual_trace", "colour": colour, "boundingBox": {"x": x / image.width, "y": y / image.height, "width": width / image.width, "height": height / image.height}})
+                continue
+            polylines = []
+            for path in raw_paths:
+                source = [[p[0] + x - 1, p[1] + y - 1] for p in path]
+                source = simplify_path(source)
+                polylines.append([[round(p[0] / image.width, 9), round(p[1] / image.height, 9)] for p in source])
+            validate_paths(polylines)
+            identity = canonical_json({"asset": asset_sha256, "colour": colour, "polylines": polylines}).decode()
+            features.append({
+                "id": str(uuid5(NAMESPACE_URL, identity)), "polylines": polylines,
+                "displayLabel": "", "sourceAlternatives": [], "citationIds": citation_ids or [],
+                "componentConfidences": {}, "disposition": "unresolved",
+            })
+            if len(features) > MAX_FEATURES:
+                raise ValueError("Topo exceeds 250 features; split into independent source panels")
+    features = associate_labels(features, labels or [])
+    result = {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "width": image.width, "height": image.height, "features": features, "issues": issues}
+    validate_artifact_size(result)
+    return result
+
+
+def labels_from_regions(region_set: Mapping[str, Any], role: str = "topo_label") -> list[dict[str, Any]]:
+    labels = []
+    for region in region_set.get("regions", []):
+        if region.get("role") != role:
+            continue
+        alternatives = list(dict.fromkeys(str(h["text"]) for h in region.get("hypotheses", []) if h.get("text")))
+        text = region.get("admittedText") or ""
+        confidences = [h["confidence"] / 100 for h in region.get("hypotheses", []) if isinstance(h.get("confidence"), (int, float))]
+        labels.append({"regionId": region["regionId"], "text": text, "alternatives": alternatives, "boundingBox": validate_bbox(region["boundingBox"]), "confidence": min(confidences) if confidences else None})
+    return labels
+
+
+def associate_labels(features: list[dict[str, Any]], labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    results = [dict(feature) for feature in features]
+    proposals: dict[int, list[tuple[dict[str, Any], list[float]]]] = {}
+    for label in labels:
+        box = validate_bbox(label["boundingBox"])
+        center = [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2]
+        distances = sorted((min(math.dist(center, endpoint) for path in f["polylines"] for endpoint in (path[0], path[-1])), i) for i, f in enumerate(features))
+        if not distances or distances[0][0] > 0.08:
+            continue
+        if len(distances) > 1 and distances[1][0] - distances[0][0] < max(box["width"], box["height"], 0.01):
+            continue
+        proposals.setdefault(distances[0][1], []).append((label, center))
+    for index, candidates in proposals.items():
+        if len(candidates) != 1:
+            continue
+        label, center = candidates[0]
+        results[index].update({"displayLabel": str(label.get("text") or ""), "observedLabelBox": label["boundingBox"], "labelAnchor": center, "sourceAlternatives": label.get("alternatives", [])})
+        if isinstance(label.get("confidence"), (float, int)):
+            results[index]["componentConfidences"] = {"labelOcr": label["confidence"]}
+    return results
+
+
+def match_topo_labels(
+    features: list[dict[str, Any]], candidates: list[dict[str, Any]], *,
+    source_document_id: str, hierarchy: list[str],
+    memberships: Mapping[str, Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Unique source-local identity first, then its current reconciled identity.
+
+    Grades are intentionally absent from both filtering and scoring. Matches are
+    suggestions, and never change a feature's unresolved review disposition.
+    """
+    matches = []
+    for feature in features:
+        label = _normalize(feature.get("displayLabel"))
+        possible = []
+        for candidate in candidates:
+            if candidate.get("sourceDocumentId") != source_document_id or candidate.get("entityType") not in {"sport_route", "boulder_problem", "multipitch_route", "pitch"}:
+                continue
+            context = candidate.get("sourceLocalIdentity", {})
+            if [_normalize(v) for v in context.get("hierarchy", [])] != [_normalize(v) for v in hierarchy] or not hierarchy:
+                continue
+            candidate_label = _normalize(context.get("sourceLabel"))
+            name = _normalize(candidate.get("name") or candidate.get("displayName"))
+            if label and (label == candidate_label or label == name):
+                possible.append(candidate)
+            elif label and SequenceMatcher(None, label, name).ratio() >= 0.92 and len(context.get("orderingAnchors", [])) >= 2:
+                possible.append(candidate)
+        proposal = {"featureId": feature["id"], "status": "needs_match_review", "candidateIds": [c["id"] for c in possible]}
+        if len(possible) == 1:
+            candidate = possible[0]
+            proposal.update({"status": "proposed", "sourceCandidateId": candidate["id"], "basis": "unique_source_label_or_name"})
+            membership = (memberships or {}).get(candidate["id"])
+            if membership:
+                proposal["reconciliationTarget"] = dict(membership)
+        matches.append(proposal)
+    # Two labels claiming the same route is a competing alignment, not two
+    # successful one-to-one matches.
+    for proposal in matches:
+        if proposal.get("sourceCandidateId") and sum(p.get("sourceCandidateId") == proposal["sourceCandidateId"] for p in matches) > 1:
+            proposal["status"] = "needs_match_review"
+            proposal.pop("reconciliationTarget", None)
+    return matches
