@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v5"
+DETECTOR_VERSION = "topo-strokes-v6"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -303,7 +303,7 @@ def detect_topo(
     # Small colored flecks in stone, vegetation and JPEG fringes cannot be
     # separated from overlays by a hue threshold. Keep only long photo strokes;
     # short marks remain available in the source for native/manual extraction.
-    min_length = max(24, min(image.size) * .15) if photograph else max(12, min(image.size) * .03)
+    min_length = max(24, max(image.size) * .15) if photograph else max(12, min(image.size) * .03)
     for colour, mask in _line_masks(image, exclusions):
         for line in broken:
             for x1,y1,x2,y2 in line["componentBoxes"]:
@@ -318,6 +318,14 @@ def detect_topo(
                 continue
             if max(width, height) < min_length or area < min_length:
                 continue
+            if photograph:
+                edge_band = max(6, min(image.size)*.03)
+                parallel_edge = ((height <= edge_band and (y <= edge_band or image.height-y-height <= edge_band))
+                    or (width <= edge_band and (x <= edge_band or image.width-x-width <= edge_band)))
+                if parallel_edge:
+                    issues.append({"code":"edge_parallel_photo_stroke_requires_explicit_trace","colour":colour,
+                        "boundingBox":{"x":x/image.width,"y":y/image.height,"width":width/image.width,"height":height/image.height}})
+                    continue
             # Solid blocks/photos/letters do not look like thin overlaid strokes.
             if min(width, height) > 12 and max(width,height)/min(width,height)<6 and area / (width * height) > 0.65:
                 continue
@@ -359,6 +367,14 @@ def detect_topo(
                 source = [[p[0] + x - 1, p[1] + y - 1] for p in path]
                 source = simplify_path(source)
                 polylines.append([[round(p[0] / image.width, 9), round(p[1] / image.height, 9)] for p in source])
+            if photograph:
+                points = [point for path in polylines for point in path]
+                if any(all(point[axis]*size <= edge_band+1e-6 for point in points)
+                       or all(point[axis]*size >= size-edge_band-1e-6 for point in points)
+                       for axis,size in enumerate(image.size)):
+                    issues.append({"code":"edge_parallel_photo_stroke_requires_explicit_trace","colour":colour,
+                        "boundingBox":{"x":x/image.width,"y":y/image.height,"width":width/image.width,"height":height/image.height}})
+                    continue
             validate_paths(polylines)
             identity = canonical_json({"asset": asset_sha256, "colour": colour, "polylines": polylines}).decode()
             features.append({

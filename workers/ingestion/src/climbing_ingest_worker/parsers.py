@@ -199,6 +199,8 @@ def _table_rows_from_cells(item: Any, *, page_width: int | None, page_height: in
             "columnIndex": column_index,
             "text": text,
         }
+        if _obj_value(cell, "column_header") is True:
+            normalized_cell["columnHeader"] = True
         bbox = _table_cell_bbox(cell, page_width=page_width, page_height=page_height)
         if bbox is not None:
             normalized_cell["boundingBox"] = bbox
@@ -1529,7 +1531,8 @@ class DoclingParser:
                     if role == "table":
                         matching = next((table for table in tables if table.get("boundingBox") == box), None)
                         if matching:
-                            region.update({"layoutText": matching["text"], "rows": matching["rows"]})
+                            region.update({"layoutText": matching["text"], "rows": matching["rows"],
+                                           "headers": matching.get("headers")})
                     layout_regions.append(region)
             if layout_regions:
                 # Preserve source-native orphan text objects, without turning

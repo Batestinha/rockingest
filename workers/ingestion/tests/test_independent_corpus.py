@@ -86,9 +86,12 @@ class IndependentCorpusTest(unittest.TestCase):
                 report["pages"].append({"pageNumber":number,"imageSha256":file_sha256(Path(page.image_storage_path)),
                     "dimensions":[page.width,page.height],"regions":[{"role":region["role"],"boundingBox":region["boundingBox"],
                         "cropSha256":region["cropSha256"],"admittedText":region["admittedText"],"admissionBasis":region["admissionBasis"],
-                        "ordinaryProse":region["ordinaryProse"]} for region in regions],
+                        "ordinaryProse":region["ordinaryProse"],"tableCoverageIssues":region.get("tableCoverageIssues",[]),
+                        "adjudicationAction":region.get("adjudication",{}).get("action")} for region in regions],
                     "nativeVectorObjectCount":len(page.artifact.get("nativePdfObjects",{}).get("objects",[])),
-                    "initialCandidateNames":initial_names,"candidateNames":names,"candidateTypes":[candidate["entity_type"] for candidate in candidates],
+                    "initialCandidateNames":initial_names,"initialCandidateStatus":"pre_adjudication_preview",
+                    "candidateNames":names,"candidateTypes":[candidate["entity_type"] for candidate in candidates],
+                    "workerAdjudicationComplete":all(region.get("adjudication",{}).get("action") in {"retain","select_hypothesis","ai_transcription","suppress","uncertain"} for region in regions),
                     "visualAdjudications":visual_actions,"missingExpectedNames":missing,"engineManifest":page.artifact["engineManifest"],
                     "seconds":round(time.monotonic()-start,3),"maxRssKiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss})
                 if missing:

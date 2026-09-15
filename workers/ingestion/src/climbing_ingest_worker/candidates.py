@@ -327,7 +327,7 @@ def _is_table_header(values: list[str]) -> bool:
     return bool(re.search(r"\b(?:n[.ºo]*|nome|name|grau|grade|cotação|cotacao|class)\b", text)) and not GRADE_TOKEN_IN_TEXT_RE.search(text)
 
 
-GRADE_TOKEN_IN_TEXT_RE = re.compile(FONT_GRADE_RE, re.IGNORECASE)
+GRADE_TOKEN_IN_TEXT_RE = re.compile(rf"(?<!\w)(?:{FONT_GRADE_RE}|{HUECO_GRADE_RE})(?!\w)", re.IGNORECASE)
 
 
 def _normalize_table_label(value: str) -> str | None:
@@ -667,6 +667,76 @@ def _semantic_header_index(headers: list[str], aliases: set[str]) -> int | None:
     return None
 
 
+TABLE_NAME_HEADERS = {"route name", "route", "name", "nome", "nome da via", "nome via", "via",
+                      "ref and name", "reference and name", "reference name", "ref nome"}
+TABLE_COMBINED_NAME_HEADERS = {"ref and name", "reference and name", "reference name", "ref nome"}
+TABLE_GRADE_HEADERS = {"grade", "grau", "difficulty", "dificuldade", "cotacao", "cotation", "grado"}
+
+
+def _candidate_table_headers(table: dict[str, Any]) -> list[str]:
+    # Cell adjudication can correct a header. Prefer its current source cells
+    # over an earlier copied string; HTML headers have no such cell row.
+    rows = table.get("rows", [])
+    header_rows = []
+    for row in rows[:8]:
+        cells = row.get("cells", [])
+        if any(cell.get("columnHeader") for cell in cells):
+            header_rows.append(row)
+        elif header_rows:
+            break
+        elif _is_table_header(_table_row_values(row)):
+            header_rows.append(row)
+            break
+        else:
+            break
+    if header_rows:
+        width = max((cell.get("columnIndex", index) for row in header_rows for index,cell in enumerate(row.get("cells", []))), default=-1)+1
+        if not 1 <= width <= 256:
+            return []
+        return ["\n".join(_table_cell_text(cell) for row in header_rows for index,cell in enumerate(row.get("cells", []))
+                          if cell.get("columnIndex", index) == column and _table_cell_text(cell)) for column in range(width)]
+    headers = table.get("headers")
+    if not isinstance(headers, list) or len(headers) > 256:
+        return []
+    return [str(header.get("text") or "") if isinstance(header, dict) else str(header or "") for header in headers]
+
+
+def _semantic_table_values(row: dict[str, Any], width: int) -> list[str]:
+    # A missing cell retains its column; it must never shift the next grade or
+    # protection count into the missing value's place.
+    values = [""]*width
+    for fallback,cell in enumerate(row.get("cells", [])):
+        index = cell.get("columnIndex", fallback)
+        if isinstance(index,int) and not isinstance(index,bool) and 0 <= index < width:
+            values[index] = _table_cell_text(cell)
+    return values
+
+
+def _table_grade_columns(table: dict[str, Any], headers: list[str]) -> list[int]:
+    if sum(_normalized_table_header(header) in TABLE_NAME_HEADERS for header in headers) != 1:
+        return []
+    columns = []
+    for index, header in enumerate(headers):
+        normalized = _normalized_table_header(header)
+        if not normalized or len(header) > 500:
+            continue
+        if any(word in TABLE_GRADE_HEADERS for word in normalized.split()):
+            columns.append(index)
+            continue
+        # A named condition can be a grade column without the word "grade".
+        # Require multiple explicit grade tokens down that column. Bare counts,
+        # stars, prose, blanks and '=' alone cannot establish a grade column.
+        if normalized in TABLE_NAME_HEADERS or re.search(r"\b(?:quality|qualidade|length|height|meters|metres|bolts|protection|rating|stars|count|number|numero)\b", normalized):
+            continue
+        values = [values[index].strip() for row in table.get("rows", [])
+                  if not _is_table_header(values := _semantic_table_values(row,len(headers))) and values[index].strip()]
+        explicit = sum(bool(re.fullmatch(rf"(?:[1-9][a-c](?:\+)?(?:/[1-9]?[a-c]?(?:\+)?)?\??|{HUECO_GRADE_RE})", value, re.IGNORECASE)) for value in values)
+        compatible = sum(value in {"=", "?", "-", "–", "—"} or bool(re.fullmatch(rf"(?:{FONT_GRADE_RE}|{HUECO_GRADE_RE})", value, re.IGNORECASE)) for value in values)
+        if explicit >= 2 and compatible >= len(values)*.7:
+            columns.append(index)
+    return columns if len(columns) <= 16 else []
+
+
 SEMANTIC_ROMAN_GRADE_RE = re.compile(
     r"^\s*(?P<grade>(?:XII|XI|X|IX|VIII|VII|VI|IV|V|III|II|I)[+-]?)(?=$|[\s(/])",
     re.IGNORECASE,
@@ -718,32 +788,48 @@ def _semantic_route_entity_type(style: str, route_type: str) -> str | None:
     return "sport_route"
 
 
-def _semantic_table_row_group(row: dict[str, Any], headers: Any) -> dict[str, Any] | None:
+def _semantic_table_row_group(row: dict[str, Any], headers: Any, grade_columns: list[int] | None = None) -> dict[str, Any] | None:
     if not isinstance(headers, list):
         return None
     header_texts = [str(header.get("text") or "") if isinstance(header, dict) else str(header or "") for header in headers]
+    if sum(_normalized_table_header(header) in TABLE_NAME_HEADERS for header in header_texts) != 1:
+        return None
     name_index = _semantic_header_index(
         header_texts,
-        {"route name", "route", "name", "nome da via", "nome via", "via"},
+        TABLE_NAME_HEADERS,
     )
     grade_index = _semantic_header_index(
         header_texts,
-        {"grade", "grau", "difficulty", "dificuldade"},
+        TABLE_GRADE_HEADERS,
     )
-    if name_index is None or grade_index is None:
+    if grade_columns is None:
+        grade_columns = [grade_index] if grade_index is not None else []
+    if name_index is None or not grade_columns:
         return None
 
-    values = _table_row_values(row)
-    if name_index >= len(values) or grade_index >= len(values):
+    values = _semantic_table_values(row, len(header_texts))
+    if name_index >= len(values) or max(grade_columns) >= len(values):
         return None
-    name = _clean_semantic_route_name(values[name_index])
+    raw_name = values[name_index]
+    inline_label = None
+    if _normalized_table_header(header_texts[name_index]) in TABLE_COMBINED_NAME_HEADERS:
+        match = re.fullmatch(r"\s*(\d{1,3}|[A-Z])\s*[).:\-–—]\s*(\S.*?)\s*", raw_name)
+        if match:
+            inline_label, raw_name = match.groups()
+    name = _clean_semantic_route_name(raw_name)
+    conditional = len(grade_columns) > 1 or _normalized_table_header(header_texts[grade_columns[0]]) not in TABLE_GRADE_HEADERS
+    grade_index = grade_columns[0]
     raw_grade = values[grade_index].strip()
     grade, sit_start = _semantic_grade_from_table_cell(raw_grade)
-    if not name or (grade is None and not is_project_grade(raw_grade)):
-        return None
-
     label_index = _semantic_header_index(header_texts, {"#", "no", "number", "numero", "n"})
-    label = _normalize_table_label(values[label_index]) if label_index is not None and label_index < len(values) else None
+    label = _normalize_table_label(values[label_index]) if label_index is not None and label_index < len(values) else inline_label
+    if not name or (_is_placeholder_table_name(name) and not (label and grade and is_unknown_route_name_marker(name))):
+        return None
+    if not conditional and grade is None and not is_project_grade(raw_grade) and not label:
+        return None
+    protection_index = _semantic_header_index(header_texts, {"protection", "protecao", "proteccao", "proteccoes", "protecoes", "bolts", "chapas", "seguros"})
+    raw_protection = values[protection_index] if protection_index is not None else ""
+    protection, protection_count, raw_protection = _protection_from_table_cell(raw_protection)
     style_index = _semantic_header_index(header_texts, {"style", "estilo", "climbing style"})
     type_index = _semantic_header_index(header_texts, {"type", "tipo", "route type"})
     subsector_index = _semantic_header_index(
@@ -757,31 +843,41 @@ def _semantic_table_row_group(row: dict[str, Any], headers: Any) -> dict[str, An
     return {
         "label": label,
         "name": name,
-        "grade": grade or raw_grade,
-        "sitStart": sit_start,
+        "grade": None if conditional else grade or raw_grade,
+        "sitStart": False if conditional else sit_start,
         "sourceText": _table_row_full_text(row),
         "routeEntityType": route_entity_type,
         "isBoulder": route_entity_type == "boulder_problem",
+        "protection": protection,
+        "protectionCount": protection_count,
+        "rawProtectionText": raw_protection,
         "tableContext": {
             key: value
             for key, value in {
-                "subsector": subsector or None,
-                "style": style or None,
-                "type": route_type or None,
+                "subsector": subsector if 0 < len(subsector) <= 500 else None,
+                "style": style if 0 < len(style) <= 500 else None,
+                "type": route_type if 0 < len(route_type) <= 500 else None,
+                "gradeVariants": [{"columnIndex": index, "header": header_texts[index], "rawValue": values[index],
+                    **({"grade": values[index].strip()} if re.fullmatch(rf"(?:{FONT_GRADE_RE}|{HUECO_GRADE_RE})", values[index].strip(), re.IGNORECASE) else {})}
+                    for index in grade_columns] if conditional and all(len(values[index]) <= 2000 for index in grade_columns) else None,
             }.items()
             if value is not None
         },
     }
 
 
-def _table_row_groups(row: dict[str, Any], *, headers: Any = None) -> list[dict[str, Any]]:
+def _table_row_groups(row: dict[str, Any], *, headers: Any = None, grade_columns: list[int] | None = None) -> list[dict[str, Any]]:
     values = _table_row_values(row)
     if _is_table_header(values):
         return []
 
-    semantic_group = _semantic_table_row_group(row, headers)
+    semantic_group = _semantic_table_row_group(row, headers, grade_columns)
     if semantic_group is not None:
         return [semantic_group]
+    if isinstance(headers, list) and sum(_normalized_table_header(header) in TABLE_NAME_HEADERS for header in headers) == 1:
+        # A known name column with missing/unsupported grade evidence cannot be
+        # reinterpreted as a different positional panel, length or star rating.
+        return []
 
     chunk_groups = _table_chunk_groups(row)
     if chunk_groups:
@@ -1461,11 +1557,13 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
         if not isinstance(table, dict):
             continue
         rows = table.get("rows") if isinstance(table.get("rows"), list) else []
+        headers = _candidate_table_headers(table)
+        grade_columns = _table_grade_columns(table, headers)
         for row_index, row in enumerate(rows):
             if not isinstance(row, dict):
                 continue
             provenance = _table_provenance(table, row, row_index)
-            for group_index, group in enumerate(_table_row_groups(row, headers=table.get("headers"))):
+            for group_index, group in enumerate(_table_row_groups(row, headers=headers, grade_columns=grade_columns)):
                 source_text = str(group.get("sourceText") or _table_row_text(row))
                 if isinstance(group.get("line"), str):
                     candidate = extract_route_candidate(
@@ -1510,6 +1608,10 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                         candidate["dedupe_key"] += ":table:" + str(identity["tableKey"]) + ":" + str(identity["rowIndex"]) + ":" + str(group_index)
                     if isinstance(group.get("tableContext"), dict) and group["tableContext"]:
                         candidate.setdefault("normalized_payload", {})["tableContext"] = group["tableContext"]
+                        candidate["raw_payload"]["tableContext"] = group["tableContext"]
+                        if group["tableContext"].get("gradeVariants"):
+                            candidate["raw_payload"].pop("gradeSystem", None)
+                            candidate["normalized_payload"].pop("gradeSystem", None)
                     candidates.append(_with_table_provenance(candidate, provenance))
 
     return candidates
@@ -1871,7 +1973,7 @@ def _route_table_row_source_texts(candidate: dict[str, Any], page: PageArtifact)
 def _apply_boulder_table_grade_from_provenance(job: IngestionJob, page: PageArtifact, candidate: dict[str, Any]) -> None:
     if candidate.get("entity_type") != "boulder_problem":
         return
-    if candidate.get("normalized_payload", {}).get("tableCellIdentity"):
+    if candidate.get("normalized_payload", {}).get("tableCellIdentity") or candidate.get("normalized_payload", {}).get("tableContext", {}).get("gradeVariants"):
         # The qualified group already read its own grade cell. A blank or
         # unsupported value must not borrow a neighboring panel's grade.
         return

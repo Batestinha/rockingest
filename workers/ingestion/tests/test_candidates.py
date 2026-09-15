@@ -1235,6 +1235,58 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(grade_citation["sourceLocator"]["tableKey"], "routes-page-1")
         self.assertEqual(grade_citation["sourceLocator"]["rowIndex"], 0)
 
+    def condition_table(self, headers, rows, *, inline_headers=False):
+        values = [headers, *rows] if inline_headers else rows
+        table = {"kind":"qualified_region_table", "renderedTableKey":"condition-grid",
+                 "rows":[{"rowIndex":index, "text":" ".join(values),
+                     "cells":[{"columnIndex":column,"text":value} for column,value in enumerate(values)]}
+                     for index,values in enumerate(values)]}
+        if not inline_headers:
+            table["headers"] = headers
+        return self.page("", artifact={"tables":[table],"ocrRegionSet":{"regions":[]}})
+
+    def test_named_condition_grades_preserve_each_source_column_without_selecting_grade(self):
+        headers=["Ref. and Name","Grade wet","Grade dry","Other Info"]
+        for inline in (False,True):
+            candidates=extract_candidates(self.job,self.condition_table(headers,
+                [["2- North Face","6b+","7a","Sharp holds"],["3– South Face","6a","=","A shaded start"]],inline_headers=inline))
+            self.assertEqual([item["display_name"] for item in candidates],["North Face","South Face"])
+            for candidate in candidates:
+                self.assertNotIn("grade",candidate["raw_payload"])
+                self.assertNotIn("gradeSystem",candidate["raw_payload"])
+                self.assertEqual(candidate["raw_payload"]["tableContext"],candidate["normalized_payload"]["tableContext"])
+            self.assertEqual(candidates[0]["raw_payload"]["sourceLabel"]["value"],"2")
+            self.assertEqual(candidates[0]["raw_payload"]["tableContext"]["gradeVariants"],
+                [{"columnIndex":1,"header":"Grade wet","rawValue":"6b+","grade":"6b+"},
+                 {"columnIndex":2,"header":"Grade dry","rawValue":"7a","grade":"7a"}])
+            self.assertEqual(candidates[1]["raw_payload"]["tableContext"]["gradeVariants"][1],
+                {"columnIndex":2,"header":"Grade dry","rawValue":"="})
+
+    def test_unnamed_grade_conditions_require_multiple_literal_grade_cells_and_keep_headers(self):
+        page=self.condition_table(["Ref. and Name","Low water","Low water + Traverse","Quality"],
+            [["1- Cedar","6a","6b","3"],["2- Birch","6b+","6c","4"],["3- Pine","6c","=","5"]],inline_headers=True)
+        candidates=extract_candidates(self.job,page)
+        self.assertEqual(len(candidates),3)
+        variants=candidates[-1]["raw_payload"]["tableContext"]["gradeVariants"]
+        self.assertEqual([variant["header"] for variant in variants],["Low water","Low water + Traverse"])
+        self.assertNotIn("equivalentToColumnIndex",variants[1])
+        self.assertNotIn("grade",candidates[-1]["raw_payload"])
+
+    def test_named_counts_and_ratings_do_not_become_grades_or_override_numeric_route_names(self):
+        for headers,rows in ((["Name","Length","Quality"],[["7 Samurai","5","4"],["9 Lives","6","3"]]),
+                             (["Name","Low water","Description"],[["Rocky","?","5 moves"],["Mossy","=","6 meters"]])):
+            self.assertEqual(extract_candidates(self.job,self.condition_table(headers,rows)),[])
+        route=extract_candidates(self.job,self.condition_table(["Name","Grade"],[["7 Samurai","6a"]]))[0]
+        self.assertEqual(route["display_name"],"7 Samurai")
+        self.assertNotIn("sourceLabel",route["raw_payload"])
+
+    def test_repeated_name_headers_keep_separate_panels_and_no_conditional_grade_invention(self):
+        candidates=extract_candidates(self.job,self.condition_table(["No","Nome","Grau","No","Nome","Grau"],
+            [["1","Cedar","6a","2","Birch","6b"]],inline_headers=True))
+        self.assertEqual([candidate["display_name"] for candidate in candidates],["Cedar","Birch"])
+        self.assertEqual([candidate["raw_payload"]["grade"]["value"] for candidate in candidates],["6a","6b"])
+        self.assertTrue(all(not candidate["raw_payload"].get("tableContext",{}).get("gradeVariants") for candidate in candidates))
+
     def test_html_table_explicit_route_metadata_overrides_page_boulder_prose(self) -> None:
         headers = ["#", "Sub Sector", "Route Name", "Grade", "Quality", "Style", "Type"]
 

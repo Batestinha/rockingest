@@ -109,6 +109,7 @@ def classify_regions(artifact: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "boundingBox": validate_bbox(raw["boundingBox"]),
                     "layoutText": str(raw.get("text") or ""),
                     "rows": raw.get("rows") if role == "table" else None,
+                    "headers": raw.get("headers") if role == "table" else None,
                 })
     if not regions:
         regions = [{"role": "unknown", "boundingBox": {"x": 0, "y": 0, "width": 1, "height": 1}}]
@@ -429,6 +430,14 @@ def extract_region_set(
     outputs = []
     for region in regions:
         box = pixel_box(region["boundingBox"], image.width, image.height)
+        if region["role"] == "table":
+            # Layout boxes describe floating-point ink extents. Keep a two
+            # source-pixel margin so an antialiased outside rule is not clipped
+            # before cell geometry is measured. The original locator survives.
+            region["layoutBoundingBox"] = region["boundingBox"]
+            box = (max(0, box[0]-2), max(0, box[1]-2), min(image.width, box[2]+2), min(image.height, box[3]+2))
+            region["boundingBox"] = {"x":box[0]/image.width,"y":box[1]/image.height,
+                "width":(box[2]-box[0])/image.width,"height":(box[3]-box[1])/image.height}
         crop = image.crop(box)
         if crop.width * crop.height > MAX_REGION_PIXELS and region["role"] not in {"picture", "unknown"}:
             raise ValueError("Text region exceeds pixel bound; subdivide the region")
@@ -466,6 +475,7 @@ def admitted_region_tables(regions: list[dict[str, Any]]) -> list[dict[str, Any]
     """Keep cell text only when the admitted region corroborates those cells."""
     return [{"kind": "qualified_region_table", "renderedTableKey": region["regionId"], "boundingBox": region["boundingBox"],
              "rows": [row for row in region["rows"] if not any(cell.get("visualDisposition") == "uncertain" for cell in row.get("cells", []))],
+             "headers": region.get("headers"),
              "text": region["admittedText"], "admissionBasis": region["admissionBasis"]}
         for region in regions if region.get("role") == "table" and region.get("ordinaryProse") and _valid_table(region)
         and normalize_ocr_text(str(region.get("layoutText") or "")) == normalize_ocr_text(region["admittedText"])]

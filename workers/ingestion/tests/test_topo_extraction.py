@@ -105,6 +105,31 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertFalse(photographic_texture(image))
         self.assertTrue(detect_topo(image,asset_sha256="a"*64)["features"])
 
+    def test_narrow_photograph_rejects_short_texture_and_edge_strips_keeps_full_anchored_path(self):
+        import numpy as np
+        from climbing_ingest_worker.topo_extraction import photographic_texture
+        rng=np.random.default_rng(91820)
+        texture=np.clip(rng.normal(130,40,(60,12)),0,255).astype(np.uint8)
+        image=Image.fromarray(texture).resize((120,600),Image.Resampling.BICUBIC).convert("RGB")
+        draw=ImageDraw.Draw(image)
+        for y in (120,230,350):
+            draw.line([(75,y),(90,y+12),(80,y+25)],fill="#1673aa",width=2)
+        draw.line([(5,594),(115,594)],fill="#1673aa",width=2)
+        self.assertTrue(photographic_texture(image))
+        negative=detect_topo(image,asset_sha256="5"*64)
+        self.assertEqual(negative["features"],[])
+        self.assertTrue(any(issue["code"]=="edge_parallel_photo_stroke_requires_explicit_trace" for issue in negative["issues"]))
+        draw.ellipse((41,17,55,31),outline="yellow",width=2)
+        draw.line([(48,31),(45,180),(60,300),(53,580)],fill="yellow",width=2)
+        positive=detect_topo(image,asset_sha256="4"*64)
+        self.assertEqual(len(positive["features"]),1,positive)
+        self.assertEqual(positive["features"][0]["disposition"],"unresolved")
+        points=[point for path in positive["features"][0]["polylines"] for point in path]
+        self.assertLess(min(point[1] for point in points)*600,25)
+        self.assertGreater(max(point[1] for point in points)*600,575)
+        self.assertGreaterEqual(len(positive["features"][0]["polylines"]),2)
+        self.assertTrue(any(issue["code"]=="branched_stroke_requires_explicit_review" for issue in positive["issues"]))
+
     def test_low_frequency_gray_photo_texture_requires_explicit_dark_trace(self):
         import numpy as np
         from climbing_ingest_worker.topo_extraction import photographic_texture

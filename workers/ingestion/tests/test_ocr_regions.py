@@ -160,6 +160,32 @@ class OcrRegionsTest(unittest.TestCase):
         self.assertEqual(result["rows"][0]["cells"][1]["textProvenance"]["origin"],"codex_visual_transcription")
         self.assertEqual(len(admitted_region_tables([result])[0]["rows"]),2)
 
+    def test_explicit_table_headers_survive_region_admission(self):
+        from climbing_ingest_worker.ocr_regions import admitted_region_tables
+        region=self.incomplete_table()
+        artifact={"tables":[{"boundingBox":region["boundingBox"],"text":region["layoutText"],"rows":region["rows"],"headers":["No","Name","Grade"]}]}
+        classified=classify_regions(artifact)[0]
+        self.assertEqual(classified["headers"],["No","Name","Grade"])
+        admitted=admit_region({**classified,"hypotheses":[]})
+        self.assertEqual(admitted_region_tables([admitted])[0]["headers"],["No","Name","Grade"])
+
+    def test_table_crop_keeps_clipped_outside_rules_and_original_layout_locator(self):
+        image=Image.new("RGB",(1000,700),"white")
+        draw=ImageDraw.Draw(image)
+        for x in (50,270,500,750,890,950):
+            draw.line((x,50,x,650),fill="black")
+        for y in range(50,651,40):
+            draw.line((50,y,950,y),fill="black")
+        box={"x":.05,"y":50/700,"width":.9,"height":600/700}
+        def empty(image,recipe):
+            return {"recipe":recipe,"text":"","confidence":None,"words":[],"rejectionReason":"empty_ocr"}
+        result=extract_region_set(image,{"regions":[{"role":"table","boundingBox":box}]},manifest={},recipe_runner=empty)["regions"][0]
+        self.assertEqual(result["layoutBoundingBox"],box)
+        self.assertLess(result["sourcePixelBox"][0],50)
+        self.assertGreater(result["sourcePixelBox"][2],950)
+        self.assertEqual(result["tableStructureHypotheses"][0]["method"],"complete_source_rule_grid_v1")
+        self.assertTrue(all(len(row["cells"])==5 for row in result["rows"]))
+
     def test_table_cell_transcription_rejects_forged_box_missing_coverage_and_new_cells(self):
         import copy
         region=self.incomplete_table()

@@ -96,6 +96,14 @@ def cell(row: int, column: int, text: str) -> object:
 
 
 class DoclingParserTest(unittest.TestCase):
+    def test_native_column_header_role_survives_cell_normalization(self):
+        from climbing_ingest_worker.parsers import _table_rows_from_cells
+        header=cell(0,0,"Route Name")
+        header.column_header=True
+        rows=_table_rows_from_cells(TableItem([header,cell(1,0,"North Face")]),page_width=200,page_height=300)
+        self.assertTrue(rows[0]["cells"][0]["columnHeader"])
+        self.assertNotIn("columnHeader",rows[1]["cells"][0])
+
     def test_rendered_page_retry_never_overwrites_immutable_bytes(self) -> None:
         document = FakeDocument([TextItem("1 Midnight Arete 6b+")])
         with tempfile.TemporaryDirectory() as tmp:

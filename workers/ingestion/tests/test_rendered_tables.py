@@ -16,6 +16,28 @@ from climbing_ingest_worker.rendered_tables import (
 
 
 class RenderedTableExtractionTest(unittest.TestCase):
+    def test_complete_rule_grid_retains_narrow_outside_columns_and_rejects_incomplete_rules(self):
+        from PIL import Image, ImageDraw
+        from climbing_ingest_worker.rendered_tables import ruled_region_table_structure
+        image=Image.new("RGB",(901,601),"white")
+        draw=ImageDraw.Draw(image)
+        for x in (0,220,450,700,840,900):
+            draw.line((x,0,x,600),fill="black",width=1)
+        for y in range(0,601,40):
+            draw.line((0,y,900,y),fill="black",width=1)
+        result=ruled_region_table_structure(image)
+        self.assertEqual(len(result),1)
+        self.assertEqual(len(result[0]["rows"]),15)
+        self.assertTrue(all(len(row)==5 for row in result[0]["rows"]))
+        self.assertEqual(result[0]["rows"][0][-1],[840,0,900,40])
+        draw.rectangle((890,0,900,600),fill="white")
+        self.assertEqual(ruled_region_table_structure(image),[])
+        image=Image.new("RGB",(900,600),"white")
+        draw=ImageDraw.Draw(image)
+        for y in range(0,601,40):
+            draw.line((0,y,899,y),fill="black")
+        self.assertEqual(ruled_region_table_structure(image),[])
+
     def page(self, text: str, *, image_storage_path: str | None = "/tmp/page.png") -> PageArtifact:
         return PageArtifact(
             page_number=1,

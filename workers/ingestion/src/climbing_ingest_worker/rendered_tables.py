@@ -322,6 +322,43 @@ def bounded_table_structure(image: Any) -> list[dict[str, Any]]:
         return payload
 
 
+def ruled_region_table_structure(image: Any) -> list[dict[str, Any]]:
+    """Recover a complete rectangular grid, including narrow outside columns.
+
+    Full-span source rules on both axes and their intersections are required;
+    broken or borderless tables continue through the bounded layout engine.
+    """
+    import cv2
+    import numpy as np
+
+    if image.width * image.height > 16_000_000:
+        raise ValueError("Table structure crop exceeds 16 million pixels")
+    gray = np.asarray(image.convert("L"))
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    horizontal = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(20, image.width//3)), np.uint8))
+    vertical = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(20, image.height//3), 1), np.uint8))
+
+    def axes(mask: Any, axis: int, span: int) -> list[int]:
+        indices = np.flatnonzero(np.count_nonzero(mask, axis=axis) >= span*.85)
+        groups = np.split(indices, np.flatnonzero(np.diff(indices) > 1)+1)
+        return [int(round(float(np.mean(group)))) for group in groups if group.size and group.size <= 5]
+
+    xs, ys = axes(vertical, 0, image.height), axes(horizontal, 1, image.width)
+    if not 3 <= len(xs) <= 257 or not 3 <= len(ys) <= 257 or (len(xs)-1)*(len(ys)-1) > 4096:
+        return []
+    if any(right-left < 8 for values in (xs, ys) for left, right in zip(values, values[1:])):
+        return []
+    if (xs[0] > max(5, image.width*.02) or ys[0] > max(5, image.height*.02)
+            or image.width-1-xs[-1] > max(5, image.width*.02)
+            or image.height-1-ys[-1] > max(5, image.height*.02)):
+        return []
+    if any(not np.any(ink[max(0,y-2):y+3, max(0,x-2):x+3]) for x in xs for y in ys):
+        return []
+    return [{"method": "complete_source_rule_grid_v1", "rows": [
+        [[left, top, right, bottom] for left, right in zip(xs, xs[1:])]
+        for top, bottom in zip(ys, ys[1:])]}]
+
+
 def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int, page_height: int, refresh: bool = False) -> dict[str, Any]:
     """Combine actual OCR word evidence with independent cell geometry."""
     from .ocr_regions import normalize_ocr_text
@@ -330,7 +367,7 @@ def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int,
         return region
     structures = region.get("tableStructureHypotheses") if refresh else None
     if not isinstance(structures, list) or len(structures) != 1:
-        structures = bounded_table_structure(image)
+        structures = ruled_region_table_structure(image) or bounded_table_structure(image)
     result = {**region, "tableStructureHypotheses": structures}
     if len(structures) != 1:
         result["tableStructureIssue"] = "missing_or_competing_cell_geometry"
