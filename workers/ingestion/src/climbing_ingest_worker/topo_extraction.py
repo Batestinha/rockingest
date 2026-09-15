@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v9"
+DETECTOR_VERSION = "topo-strokes-v10"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -274,7 +274,27 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]], *, strict: boo
                 yield label,((selected&strong)*255).astype(np.uint8)
         else:
             for index,peak in enumerate(peaks):
-                yield f"source_hue_{peak}",(((classes==index)&strong)*255).astype(np.uint8)
+                selected=(classes==index)&strong
+                # A single antialiased source pixel may drift outside the
+                # palette core. Retain it only between opposing original core
+                # pixels and only when that pixel itself has matching paint.
+                # This cannot fill a blank gap or propagate along a new path.
+                supported=np.zeros(selected.shape,dtype=bool)
+                center=supported[1:-1,1:-1]
+                for dy,dx in ((1,0),(0,1),(1,1),(1,-1)):
+                    center |= (selected[1+dy:image.height-1+dy,1+dx:image.width-1+dx]
+                        & selected[1-dy:image.height-1-dy,1-dx:image.width-1-dx])
+                hue_distance=np.abs(hsv[:,:,0].astype(np.int16)-peak)
+                hue_distance=np.minimum(hue_distance,180-hue_distance)
+                eligible=((hue_distance<=max(8,peak_widths[index]))&(hsv[:,:,1]>=80)&(hsv[:,:,2]>=55)
+                    & ((classes==index)|(classes==255)))
+                # Restrict recovery to at most four-pixel-wide local paint.
+                # Reclassifying holes inside a broad marker changes its measured
+                # thickness, so leave those source components untouched.
+                local_paint=cv2.boxFilter(selected.astype(np.uint8),cv2.CV_16U,(9,9),normalize=False)
+                eligible &= local_paint<=36
+                selected |= supported&eligible
+                yield f"source_hue_{peak}",(selected*255).astype(np.uint8)
         yield "monochrome",monochrome
     for label,mask in chromatic_masks():
         margin = max(2, round(min(image.size) * 0.008))
