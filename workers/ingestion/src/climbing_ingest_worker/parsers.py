@@ -15,6 +15,8 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Protocol
 
+MAX_SOURCE_PDF_BYTES = 10_000_000_000
+
 
 @dataclass(frozen=True)
 class PageArtifact:
@@ -1307,6 +1309,7 @@ class DoclingParser:
             if hasattr(pipeline_options, "table_structure_options"):
                 pipeline_options.table_structure_options.mode = TableFormerMode.ACCURATE
             from docling.datamodel.pipeline_options import TesseractCliOcrOptions
+            from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
             pipeline_options.ocr_options = TesseractCliOcrOptions(lang=["eng", "por"])
 
             format_options: dict[Any, Any] = {}
@@ -1315,7 +1318,10 @@ class DoclingParser:
             image_format = getattr(InputFormat, "IMAGE", None)
             if pdf_format is not None:
                 allowed_formats.append(pdf_format)
-                format_options[pdf_format] = PdfFormatOption(pipeline_options=pipeline_options)
+                # The threaded docling-parse backend loads the complete source
+                # into native memory even for a one-page range. PDFium keeps
+                # the immutable original file open and reads selected pages.
+                format_options[pdf_format] = PdfFormatOption(pipeline_options=pipeline_options, backend=PyPdfiumDocumentBackend)
             if image_format is not None:
                 allowed_formats.append(image_format)
                 format_options[image_format] = ImageFormatOption(pipeline_options=pipeline_options)
@@ -1565,6 +1571,7 @@ class DoclingParser:
                         "confidence": None,
                         "docling": {
                             "version": self._docling_version(),
+                            "pdfBackend": "docling.backend.pypdfium2_backend.PyPdfiumDocumentBackend",
                             "status": str(status) if status is not None else None,
                             "pageCount": len(page_numbers),
                             "exportKeys": sorted(exported.keys()),
@@ -1583,9 +1590,11 @@ class DoclingParser:
         from PIL import Image
         from .ocr_regions import engine_manifest, extract_region_set, admitted_region_tables, classify_regions, uncovered_text_regions, native_aligned_text_rows
 
+        is_pdf = media_type == "application/pdf" or path.suffix.casefold() == ".pdf"
+        if is_pdf and path.stat().st_size > MAX_SOURCE_PDF_BYTES:
+            raise ValueError("Source PDF exceeds the 10 GB upload bound")
         manifest = engine_manifest()
         converter = self._converter()
-        is_pdf = media_type == "application/pdf" or path.suffix.casefold() == ".pdf"
         count = native_pdf_page_count(path) if is_pdf else 1
         first, last = page_range or (1, count)
         if (any(isinstance(value, bool) or not isinstance(value, int) for value in (first, last))
@@ -1659,11 +1668,13 @@ def native_pdf_page_count(path: Path) -> int:
 
 
 def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
-    # Poppler writes bounded page text to scratch, never reads a document into
-    # Python memory. XML is parsed only after its explicit size check.
-    with tempfile.TemporaryDirectory(prefix="native-pdf-text-") as directory:
+    from .pdf_page_input import isolated_pdf_page
+    # Poppler may scan unrelated bytes in a large source even with -f/-l.
+    # Feed it one lossless page-object copy; retain original page coordinates
+    # and identity in every returned citation. No original is rewritten.
+    with isolated_pdf_page(path,page_number) as selected, tempfile.TemporaryDirectory(prefix="native-pdf-text-") as directory:
         output = Path(directory) / "page.xml"
-        process = subprocess.run(["pdftotext", "-f", str(page_number), "-l", str(page_number), "-bbox-layout", str(path), str(output)],
+        process = subprocess.run(["pdftotext", "-f", "1", "-l", "1", "-bbox-layout", str(selected), str(output)],
                                  capture_output=True, timeout=60)
         if process.returncode or not output.is_file():
             raise RuntimeError("Positioned native PDF text extraction failed")
@@ -1686,6 +1697,7 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
         left, top, right, bottom = [float(block.attrib[k]) for k in ("xMin", "yMin", "xMax", "yMax")]
         blocks.append({"text": text, "boundingBox": normalize_bbox(left, top, right - left, bottom - top, width, height), "origin": "source_native",
             "pdfObject":{"kind":"positioned_text_block","pageNumber":page_number,"coordinateSystem":"PDF_TOP_LEFT_POINTS",
+                         "nativeInputMethod":"lossless_selected_page_objects_v1",
                          "boundingBox":[left,top,right,bottom],"pageDimensions":[width,height],
                          "pdfToNormalized":[1/width,0,0,0,1/height,0]}})
     return blocks

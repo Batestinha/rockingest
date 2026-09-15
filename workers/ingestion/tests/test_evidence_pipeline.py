@@ -19,6 +19,7 @@ class EvidencePipelineTest(unittest.TestCase):
     def test_page_streaming_converts_one_page_only_when_consumed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "large.pdf").write_bytes(b"%PDF-1.7\n")
             image_path = root / "page.png"
             Image.new("RGB", (100, 200), "white").save(image_path)
             calls = []

@@ -84,6 +84,8 @@ def engine_manifest(*, traineddata_dir: Path | None = None) -> dict[str, Any]:
         "settings": {"timeoutSeconds": OCR_TIMEOUT_SECONDS, "recipes": RECIPES, "threads": 1},
         "regionClassifierVersion": CLASSIFIER_VERSION,
         "doclingModels": qualified_model_manifest(),
+        "doclingPdfBackend": "docling.backend.pypdfium2_backend.PyPdfiumDocumentBackend",
+        "nativePdfTextInput": "lossless_selected_page_objects_v1",
     }
 
 

@@ -96,6 +96,19 @@ def cell(row: int, column: int, text: str) -> object:
 
 
 class DoclingParserTest(unittest.TestCase):
+    def test_oversized_original_is_rejected_before_model_or_document_loading(self):
+        from climbing_ingest_worker.parsers import MAX_SOURCE_PDF_BYTES
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"oversized.pdf"
+            with path.open("wb") as handle:
+                handle.truncate(MAX_SOURCE_PDF_BYTES+1)
+            with patch.object(DoclingParser,"_converter") as converter, \
+                 patch("climbing_ingest_worker.ocr_regions.engine_manifest") as manifest:
+                with self.assertRaisesRegex(ValueError,"10 GB"):
+                    next(DoclingParser().iter_parse("application/pdf",path,Path(directory),"source"))
+                converter.assert_not_called()
+                manifest.assert_not_called()
+
     def test_native_column_header_role_survives_cell_normalization(self):
         from climbing_ingest_worker.parsers import _table_rows_from_cells
         header=cell(0,0,"Route Name")

@@ -103,6 +103,27 @@ class NativeExtractionTest(unittest.TestCase):
             self.assertIn("Pedra",page.text_content or "",json.dumps([{"role":region["role"],"box":region["boundingBox"],
                 "admitted":region["admittedText"],"hypotheses":[{"text":h["text"],"confidence":h["confidence"]} for h in region["hypotheses"]]} for region in regions]))
 
+    def test_native_pdf_backend_keeps_original_page_numbers_and_excludes_other_pages(self):
+        import hashlib
+        from climbing_ingest_worker.parsers import DoclingParser
+        from docling.datamodel.base_models import InputFormat
+        from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
+        images=[self.text_image(text) for text in ("First Source Page","Second Source Page")]
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"two-pages.pdf"
+            images[0].save(source,format="PDF",save_all=True,append_images=images[1:])
+            digest=hashlib.sha256(source.read_bytes()).hexdigest()
+            parser=DoclingParser();converter=parser._converter()
+            self.assertIs(converter.format_to_options[InputFormat.PDF].backend,PyPdfiumDocumentBackend)
+            parser._converter=lambda:converter
+            pages=list(parser.iter_parse("application/pdf",source,root,"source","run",page_range=(2,2)))
+            self.assertEqual([page.page_number for page in pages],[2])
+            self.assertEqual(Path(pages[0].image_storage_path).name,"page-0002.png")
+            self.assertIn("Second Source Page",pages[0].text_content or "")
+            self.assertNotIn("First Source Page",pages[0].text_content or "")
+            self.assertEqual(pages[0].artifact["engineManifest"]["doclingPdfBackend"],"docling.backend.pypdfium2_backend.PyPdfiumDocumentBackend")
+            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),digest)
+
     def anchors(self, check_error=0):
         pixels = [[0, 0], [1000, 0], [1000, 1000], [0, 1000], [500, 450]]
         projected = [[485000 + p[0] * .2, 4286000 - p[1] * .2] for p in pixels]
