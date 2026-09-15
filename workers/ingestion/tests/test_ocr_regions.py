@@ -131,6 +131,72 @@ class OcrRegionsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             apply_action(region, self.action("ai_transcription", text="new text", role="text", boundingBox={"x": 0, "y": 0, "width": 1, "height": 1}), runtime_review_id="review")
 
+    def incomplete_table(self):
+        rows=[]
+        for index,values in enumerate((("1","","6a"),("2","Clear Sky","6b"))):
+            cells=[{"columnIndex":column,"text":text,"boundingBox":{"x":.1+column*.2,"y":.1+index*.1,"width":.2,"height":.08}}
+                   for column,text in enumerate(values)]
+            rows.append({"rowIndex":index,"cells":cells,"text":" ".join(value for value in values if value)})
+        rows[0]["cells"][1].update({"sourceInkPresent":True,"ocrAlternatives":[{"recipe":"a","text":"Nort Face"},{"recipe":"b","text":"North Face"}]})
+        return admit_region({**self.region("table",("disagree","other")),"rows":rows,"layoutText":"1 6a\n2 Clear Sky 6b"})
+
+    def table_action(self,region,*,text="North Face",disposition="transcribed"):
+        cell=region["rows"][0]["cells"][1]
+        return self.action("ai_transcription",role="table",boundingBox=region["boundingBox"],
+                           text=(f"1 {text} 6a" if text else "1 6a")+"\n2 Clear Sky 6b",
+                           tableCells=[{"rowIndex":0,"columnIndex":1,"boundingBox":cell["boundingBox"],"text":text,"disposition":disposition}])
+
+    def test_visible_missing_table_cell_requires_adjudication_before_completion(self):
+        from climbing_ingest_worker.ocr_regions import admitted_region_tables
+        region=self.incomplete_table()
+        self.assertEqual(region["tableCoverageIssues"][0]["reason"],"visible_cell_without_admitted_text")
+        for action in (self.action("retain"),self.action("select_hypothesis",hypothesisId="ocr:0"),
+                       self.action("ai_transcription",role="text",text="1 North Face 6a",boundingBox=region["boundingBox"])):
+            with self.assertRaisesRegex(ValueError,"Incomplete table cell coverage"):
+                apply_action(region,action,runtime_review_id="review")
+        result=apply_action(region,self.table_action(region),runtime_review_id="review")
+        self.assertEqual(result["rows"][0]["cells"][1]["text"],"North Face")
+        self.assertEqual(result["tableCoverageIssues"],[])
+        self.assertEqual(result["rows"][0]["cells"][1]["textProvenance"]["origin"],"codex_visual_transcription")
+        self.assertEqual(len(admitted_region_tables([result])[0]["rows"]),2)
+
+    def test_table_cell_transcription_rejects_forged_box_missing_coverage_and_new_cells(self):
+        import copy
+        region=self.incomplete_table()
+        for mutate in (lambda action:action.pop("tableCells"),
+                       lambda action:action["tableCells"][0].update({"columnIndex":4}),
+                       lambda action:action["tableCells"][0]["boundingBox"].update({"width":.19}),
+                       lambda action:action.update({"text":"Invented unrelated transcript"}),
+                       lambda action:action["tableCells"].append(copy.deepcopy(action["tableCells"][0]))):
+            action=copy.deepcopy(self.table_action(region));mutate(action)
+            with self.assertRaises(ValueError): apply_action(region,action,runtime_review_id="review")
+
+    def test_explicit_uncertain_cell_preserves_evidence_and_excludes_only_its_row(self):
+        from climbing_ingest_worker.ocr_regions import admitted_region_tables
+        region=self.incomplete_table()
+        result=apply_action(region,self.table_action(region,text="",disposition="uncertain"),runtime_review_id="review")
+        self.assertEqual(len(result["tableUnresolvedCells"]),1)
+        self.assertEqual([row["rowIndex"] for row in admitted_region_tables([result])[0]["rows"]],[1])
+        self.assertEqual(result["rows"][0]["cells"][1]["ocrAlternatives"],region["rows"][0]["cells"][1]["ocrAlternatives"])
+
+    def test_actual_ink_in_an_empty_ocr_cell_survives_as_explicit_coverage_issue(self):
+        from climbing_ingest_worker.rendered_tables import recover_region_table
+        image=Image.new("RGB",(300,120),"white")
+        draw=ImageDraw.Draw(image)
+        draw.text((110,10),"Visible source",fill="black")
+        geometry={"rows":[[[0,0,100,60],[100,0,200,60],[200,0,300,60]],[[0,60,100,120],[100,60,200,120],[200,60,300,120]]]}
+        region={"role":"table","sourcePixelBox":[0,0,300,120],"hypotheses":[{"recipe":"a","words":[]},{"recipe":"b","words":[]}]}
+        with patch("climbing_ingest_worker.rendered_tables.bounded_table_structure",return_value=[geometry]):
+            recovered=recover_region_table(image,region,page_width=300,page_height=120)
+        from climbing_ingest_worker.ocr_regions import table_coverage_issues
+        self.assertEqual([(issue["rowIndex"],issue["columnIndex"]) for issue in table_coverage_issues(recovered)],[(0,1)])
+        retries=[{"recipe":recipe,"words":[{"text":"Visible source","pixelBox":[110,10,72,12],"confidence":90}]} for recipe in ("retry-a","retry-b")]
+        with patch("climbing_ingest_worker.rendered_tables.bounded_table_structure",side_effect=AssertionError("Retry must retain existing immutable geometry")):
+            refreshed=recover_region_table(image,{**recovered,"layoutText":"old partial layout","hypotheses":retries},page_width=300,page_height=120,refresh=True)
+        self.assertEqual(refreshed["rows"][0]["cells"][1]["text"],"Visible source")
+        self.assertEqual(table_coverage_issues(refreshed),[])
+        self.assertEqual(refreshed["rows"][0]["cells"][1]["boundingBox"],recovered["rows"][0]["cells"][1]["boundingBox"])
+
     def test_picture_only_page_never_invokes_text_ocr(self):
         image = Image.new("RGB", (200, 300), "gray")
         def fail(*args):

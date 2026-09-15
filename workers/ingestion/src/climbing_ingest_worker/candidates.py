@@ -1465,7 +1465,7 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
             if not isinstance(row, dict):
                 continue
             provenance = _table_provenance(table, row, row_index)
-            for group in _table_row_groups(row, headers=table.get("headers")):
+            for group_index, group in enumerate(_table_row_groups(row, headers=table.get("headers"))):
                 source_text = str(group.get("sourceText") or _table_row_text(row))
                 if isinstance(group.get("line"), str):
                     candidate = extract_route_candidate(
@@ -1504,6 +1504,10 @@ def extract_rendered_table_candidates(job: IngestionJob, page: PageArtifact, *, 
                         sit_start=True if sit_start else None,
                     )
                 if candidate:
+                    if table.get("kind") == "qualified_region_table":
+                        identity = {"tableKey": table.get("renderedTableKey"), "rowIndex": row.get("rowIndex", row_index), "groupIndex": group_index}
+                        candidate["normalized_payload"]["tableCellIdentity"] = identity
+                        candidate["dedupe_key"] += ":table:" + str(identity["tableKey"]) + ":" + str(identity["rowIndex"]) + ":" + str(group_index)
                     if isinstance(group.get("tableContext"), dict) and group["tableContext"]:
                         candidate.setdefault("normalized_payload", {})["tableContext"] = group["tableContext"]
                     candidates.append(_with_table_provenance(candidate, provenance))
@@ -1595,8 +1599,15 @@ def _has_hazard_signal(value: str) -> bool:
 
 
 def _candidate_text_lines(page: PageArtifact, text: str) -> list[str]:
-    raw_lines = [line.strip() for line in text.splitlines() if line.strip()]
     artifact = page.artifact if isinstance(page.artifact, dict) else {}
+    region_set = artifact.get("ocrRegionSet")
+    if isinstance(region_set, dict):
+        # A row spanning two independent table panels is not a prose route
+        # heading. Qualified cells have their own column-aware extraction path.
+        text = "\n".join(str(region.get("admittedText") or "")
+                         for region in region_set.get("regions", [])
+                         if region.get("ordinaryProse") and region.get("role") == "text")
+    raw_lines = [line.strip() for line in text.splitlines() if line.strip()]
     source = artifact.get("source") if isinstance(artifact.get("source"), dict) else {}
     if source.get("kind") != "web_snapshot":
         return raw_lines
@@ -1800,9 +1811,14 @@ def _matching_route_table_rows(candidate: dict[str, Any], page: PageArtifact) ->
     for table in tables:
         if not isinstance(table, dict):
             continue
+        identity = candidate.get("normalized_payload", {}).get("tableCellIdentity")
+        if identity and table.get("renderedTableKey") != identity["tableKey"]:
+            continue
         table_rows = table.get("rows") if isinstance(table.get("rows"), list) else []
         for row in table_rows:
             if not isinstance(row, dict):
+                continue
+            if identity and row.get("rowIndex") != identity["rowIndex"]:
                 continue
             row_text = _table_row_full_text(row)
             if row_text and _row_text_matches_route_candidate(row_text, candidate):
@@ -1854,6 +1870,10 @@ def _route_table_row_source_texts(candidate: dict[str, Any], page: PageArtifact)
 
 def _apply_boulder_table_grade_from_provenance(job: IngestionJob, page: PageArtifact, candidate: dict[str, Any]) -> None:
     if candidate.get("entity_type") != "boulder_problem":
+        return
+    if candidate.get("normalized_payload", {}).get("tableCellIdentity"):
+        # The qualified group already read its own grade cell. A blank or
+        # unsupported value must not borrow a neighboring panel's grade.
         return
     raw_payload = candidate.get("raw_payload")
     if not isinstance(raw_payload, dict) or _candidate_field_texts(candidate, "grade"):

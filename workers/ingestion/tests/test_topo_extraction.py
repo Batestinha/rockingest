@@ -72,6 +72,9 @@ class TopoExtractionTest(unittest.TestCase):
         self.assertEqual(feature["displayLabel"],"")
         self.assertEqual(feature["disposition"],"unresolved")
         self.assertEqual(len(feature["polylines"]),1)
+        endpoints=[point[1]*400 for point in (feature["polylines"][0][0],feature["polylines"][0][-1])]
+        self.assertAlmostEqual(min(endpoints),40,delta=2)
+        self.assertAlmostEqual(max(endpoints),340,delta=2)
 
     def test_photo_texture_does_not_become_dark_topo_paths_and_colour_overlay_survives(self):
         import numpy as np
@@ -101,6 +104,35 @@ class TopoExtractionTest(unittest.TestCase):
         ImageDraw.Draw(image).line([(120,360),(180,40)],fill="black",width=4)
         self.assertFalse(photographic_texture(image))
         self.assertTrue(detect_topo(image,asset_sha256="a"*64)["features"])
+
+    def test_curved_dashes_group_on_colour_texture_and_small_flecks_stay_out(self):
+        import numpy as np
+        rng=np.random.default_rng(4321)
+        background=np.clip(rng.normal((125,135,145),35,(440,500,3)),0,255).astype(np.uint8)
+        image=Image.fromarray(background)
+        draw=ImageDraw.Draw(image)
+        for x in range(30,450,45):
+            for y in range(40,400,43):
+                draw.line([(x,y),(x+8,y+5),(x+4,y+10)],fill="#9aaa15",width=2)
+        for y in range(30,390,25):
+            x=220+int(35*math.sin(y/180))
+            draw.line([(x,y),(x+1,y+13)],fill="#ffc000",width=4)
+        result=detect_topo(image,asset_sha256="d"*64)
+        self.assertEqual(len(result["features"]),1,result)
+        feature=result["features"][0]
+        self.assertEqual(result["strokeStyles"][feature["id"]]["style"],"dashed")
+        self.assertGreater(sum(math.dist(a,b) for a,b in zip(feature["polylines"][0],feature["polylines"][0][1:])),.6)
+
+    def test_coloured_source_text_and_symbols_are_excluded_using_layout_evidence(self):
+        from PIL import ImageFont
+        image=self.image("red")
+        draw=ImageDraw.Draw(image)
+        draw.text((220,40),"P 11",fill="blue",font=ImageFont.truetype("DejaVuSans.ttf",48))
+        draw.polygon([(250,170),(320,170),(285,220)],fill="orange")
+        exclusions=[{"x":.53,"y":.07,"width":.43,"height":.19},{"x":.60,"y":.40,"width":.25,"height":.20}]
+        result=detect_topo(image,asset_sha256="e"*64,excluded_boxes=exclusions)
+        self.assertEqual(len(result["features"]),1,result)
+        self.assertEqual(result["features"][0]["displayLabel"],"")
 
 
 if __name__ == "__main__":

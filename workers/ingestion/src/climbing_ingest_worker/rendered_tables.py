@@ -322,13 +322,15 @@ def bounded_table_structure(image: Any) -> list[dict[str, Any]]:
         return payload
 
 
-def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int, page_height: int) -> dict[str, Any]:
+def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int, page_height: int, refresh: bool = False) -> dict[str, Any]:
     """Combine actual OCR word evidence with independent cell geometry."""
     from .ocr_regions import normalize_ocr_text
 
-    if region.get("role") != "table" or str(region.get("layoutText") or "").strip():
+    if region.get("role") != "table" or not refresh and str(region.get("layoutText") or "").strip():
         return region
-    structures = bounded_table_structure(image)
+    structures = region.get("tableStructureHypotheses") if refresh else None
+    if not isinstance(structures, list) or len(structures) != 1:
+        structures = bounded_table_structure(image)
     result = {**region, "tableStructureHypotheses": structures}
     if len(structures) != 1:
         result["tableStructureIssue"] = "missing_or_competing_cell_geometry"
@@ -365,8 +367,17 @@ def recover_region_table(image: Any, region: dict[str, Any], *, page_width: int,
                 item["recipe"] for item in alternatives if normalize_ocr_text(item["text"]) == normalize_ocr_text(alternative["text"])
             }) >= 2), None)
             box = normalize_bbox(source_left + left, source_top + top, right - left, bottom - top, page_width, page_height)
+            # Retain visible-but-unread cells as explicit review work. Empty
+            # OCR is not evidence that a printed table cell was blank.
+            import numpy as np
+            margin = min(3, max(1, int(min(right-left, bottom-top) * .12)))
+            inner = image.crop((left+margin, top+margin, right-margin, bottom-margin)).convert("L")
+            pixels_array = np.asarray(inner)
+            background = float(np.percentile(pixels_array, 75)) if pixels_array.size else 0
+            visible_ink = bool(pixels_array.size and np.count_nonzero(pixels_array < min(150, background-35)) >= max(6, pixels_array.size*.003))
             cells.append({"columnIndex": column_index, "text": accepted["text"] if accepted else "",
                 "boundingBox": box, "ocrAlternatives": alternatives,
+                "sourceInkPresent": visible_ink,
                 "admissionBasis": "ocr_variant_agreement" if accepted else None,
                 "confidence": accepted["confidence"] / 100 if accepted and accepted["confidence"] is not None else None})
         rows.append({"rowIndex": row_index, "cells": cells, "text": " ".join(cell["text"] for cell in cells if cell["text"]), "boundingBox": _row_bbox(cells)})

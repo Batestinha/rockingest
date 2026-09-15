@@ -264,6 +264,21 @@ def _valid_table(region: Mapping[str, Any]) -> bool:
     return len(widths) == len(rows) and min(widths) >= 2 and len(set(widths)) == 1
 
 
+def table_coverage_issues(region: Mapping[str, Any]) -> list[dict[str, Any]]:
+    issues = []
+    for row in region.get("rows", []) or []:
+        for cell in row.get("cells", []):
+            alternatives = {normalize_ocr_text(str(item.get("text") or ""))
+                            for item in cell.get("ocrAlternatives", [])}
+            visible = cell.get("sourceInkPresent") is True or any(alternatives)
+            reason = ("visible_cell_without_admitted_text" if visible and not str(cell.get("text") or "").strip()
+                      else "conflicting_cell_hypotheses" if len(alternatives) > 1 else None)
+            if reason and isinstance(cell.get("boundingBox"), dict):
+                issues.append({"rowIndex": row["rowIndex"], "columnIndex": cell["columnIndex"],
+                               "boundingBox": cell["boundingBox"], "reason": reason})
+    return issues
+
+
 def admit_region(region: Mapping[str, Any]) -> dict[str, Any]:
     result = dict(region)
     hypotheses = region.get("hypotheses", [])
@@ -293,6 +308,8 @@ def admit_region(region: Mapping[str, Any]) -> dict[str, Any]:
     result["rejectionReason"] = None if admitted_text else (
         "non_text_role" if region.get("role") in {"picture", "unknown", "qr_code", "pictogram"} else "uncorroborated_text"
     )
+    if region.get("role") == "table":
+        result["tableCoverageIssues"] = table_coverage_issues(region)
     return result
 
 
@@ -448,7 +465,8 @@ def extract_region_set(
 def admitted_region_tables(regions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep cell text only when the admitted region corroborates those cells."""
     return [{"kind": "qualified_region_table", "renderedTableKey": region["regionId"], "boundingBox": region["boundingBox"],
-             "rows": region["rows"], "text": region["admittedText"], "admissionBasis": region["admissionBasis"]}
+             "rows": [row for row in region["rows"] if not any(cell.get("visualDisposition") == "uncertain" for cell in row.get("cells", []))],
+             "text": region["admittedText"], "admissionBasis": region["admissionBasis"]}
         for region in regions if region.get("role") == "table" and region.get("ordinaryProse") and _valid_table(region)
         and normalize_ocr_text(str(region.get("layoutText") or "")) == normalize_ocr_text(region["admittedText"])]
 
@@ -459,7 +477,7 @@ def validate_action(value: Any) -> dict[str, Any]:
     action = value.get("action")
     if action not in ACTIONS:
         raise ValueError("Unsupported OCR action")
-    allowed = {"action", "regionId", "reason", "cropSha256", "hypothesisId", "recipe", "text", "boundingBox", "role"}
+    allowed = {"action", "regionId", "reason", "cropSha256", "hypothesisId", "recipe", "text", "boundingBox", "role", "tableCells"}
     if set(value) - allowed:
         raise ValueError("Unknown OCR action fields")
     result = dict(value)
@@ -475,6 +493,27 @@ def validate_action(value: Any) -> dict[str, Any]:
         validate_bbox(result.get("boundingBox"))
         if result.get("role") not in TEXT_ROLES | TYPED_TEXT_ROLES:
             raise ValueError("Visual transcription needs a typed text role")
+    if "tableCells" in result:
+        cells = result["tableCells"]
+        if action != "ai_transcription" or result.get("role") != "table" or not isinstance(cells, list) or not 1 <= len(cells) <= 4096:
+            raise ValueError("Table cell transcription requires 1..4096 bounded visual table cells")
+        seen = set()
+        for cell in cells:
+            if not isinstance(cell, dict) or set(cell) != {"rowIndex", "columnIndex", "boundingBox", "text", "disposition"}:
+                raise ValueError("Table cell transcription has unknown or missing fields")
+            for key in ("rowIndex", "columnIndex"):
+                if isinstance(cell[key], bool) or not isinstance(cell[key], int) or not 0 <= cell[key] <= 4095:
+                    raise ValueError("Table cell index exceeds bound")
+            key = (cell["rowIndex"], cell["columnIndex"])
+            if key in seen:
+                raise ValueError("Duplicate table cell transcription")
+            seen.add(key)
+            validate_bbox(cell["boundingBox"])
+            if cell["disposition"] not in {"transcribed", "blank", "uncertain"}:
+                raise ValueError("Table cell disposition is invalid")
+            bounded_text(cell["text"], "table cell text", 2000, empty=cell["disposition"] != "transcribed")
+            if cell["disposition"] != "transcribed" and cell["text"]:
+                raise ValueError("Blank or uncertain cell cannot invent text")
     return result
 
 
@@ -486,6 +525,9 @@ def apply_action(region: Mapping[str, Any], action: Mapping[str, Any], *, runtim
         raise ValueError("Invalid OCR retry count")
     result = {**region, "adjudication": {**action, "runtimeReviewId": runtime_review_id}, "retryCount": previous_retry_count}
     kind = action["action"]
+    coverage = region.get("tableCoverageIssues", [])
+    if coverage and (kind in {"retain", "select_hypothesis"} or kind == "ai_transcription" and action.get("role") != "table"):
+        raise ValueError("Incomplete table cell coverage requires bounded visual table transcription, retry or explicit uncertainty")
     if kind == "retry_with_recipe":
         if previous_retry_count >= MAX_RETRIES:
             raise ValueError("Targeted re-OCR exhausted its two-attempt limit")
@@ -509,6 +551,37 @@ def apply_action(region: Mapping[str, Any], action: Mapping[str, Any], *, runtim
             "origin": "codex_visual_transcription", "cropSha256": action["cropSha256"],
             "boundingBox": bbox, "runtimeReviewId": runtime_review_id, "observedInOcr": observed,
         }})
+        if action["role"] == "table" and region.get("rows"):
+            corrections = {(cell["rowIndex"], cell["columnIndex"]): cell for cell in action.get("tableCells", [])}
+            required = {(cell["rowIndex"], cell["columnIndex"]) for cell in coverage}
+            if not corrections or not required.issubset(corrections):
+                raise ValueError("Visual table transcription must address every incomplete cell")
+            rows = []
+            known = set()
+            for row in region["rows"]:
+                cells = []
+                for original_cell in row["cells"]:
+                    cell = dict(original_cell)
+                    key = (row["rowIndex"], cell["columnIndex"])
+                    known.add(key)
+                    if key in corrections:
+                        correction = corrections[key]
+                        original_box = validate_bbox(cell.get("boundingBox"))
+                        if any(abs(original_box[key]-correction["boundingBox"][key]) > 1e-9 for key in original_box):
+                            raise ValueError("Visual table cell must bind its exact immutable source box")
+                        if original_box["x"] < bbox["x"] or original_box["y"] < bbox["y"] or original_box["x"]+original_box["width"] > bbox["x"]+bbox["width"]+1e-9 or original_box["y"]+original_box["height"] > bbox["y"]+bbox["height"]+1e-9:
+                            raise ValueError("Visual table cell is outside the transcribed source box")
+                        cell.update({"text": correction["text"], "visualDisposition": correction["disposition"],
+                                     "admissionBasis": "codex_visual_corroboration", "textProvenance": {**result["textProvenance"], "boundingBox": original_box}})
+                    cells.append(cell)
+                rows.append({**row, "cells": cells, "text": " ".join(cell["text"] for cell in cells if cell["text"])})
+            if set(corrections)-known:
+                raise ValueError("Visual table transcription cannot add source cells")
+            layout = "\n".join(row["text"] for row in rows)
+            if normalize_ocr_text(layout) != normalize_ocr_text(action["text"]):
+                raise ValueError("Visual table transcript must match its bound cell text")
+            result.update({"rows": rows, "layoutText": layout, "admittedText": layout, "tableCoverageIssues": [],
+                           "tableUnresolvedCells": [cell for cell in action["tableCells"] if cell["disposition"] == "uncertain"]})
     elif kind == "retain" and not region.get("admittedText"):
         # Retain means preserve a hypothesis, not override admission rules.
         result["rejectionReason"] = region.get("rejectionReason") or "uncorroborated_text"

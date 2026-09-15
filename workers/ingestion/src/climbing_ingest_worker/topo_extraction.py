@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v3"
+DETECTOR_VERSION = "topo-strokes-v4"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -186,6 +186,7 @@ def detect_topo(
     if source_role != "topo":
         return {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "features": [], "issues": ["source_role_is_not_topo"]}
     exclusions = list(excluded_boxes or []) + [label["boundingBox"] for label in labels or [] if isinstance(label.get("boundingBox"), dict)]
+    photograph = photographic_texture(image)
     broken=[]
     if include_broken:
         from .map_extraction import broken_map_lines
@@ -193,8 +194,11 @@ def detect_topo(
     features = []
     issues = ([{"code":"monochrome_photo_texture_requires_explicit_trace",
                 "reason":"Dark photographic contours are ambiguous; native objects or manual tracing retain these paths"}]
-              if photographic_texture(image) else [])
-    min_length = max(12, min(image.size) * 0.03)
+              if photograph else [])
+    # Small colored flecks in stone, vegetation and JPEG fringes cannot be
+    # separated from overlays by a hue threshold. Keep only long photo strokes;
+    # short marks remain available in the source for native/manual extraction.
+    min_length = max(24, min(image.size) * .15) if photograph else max(12, min(image.size) * .03)
     for colour, mask in _line_masks(image, exclusions):
         count, component, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         if count > 100_000:
@@ -217,7 +221,7 @@ def detect_topo(
                 continue
             padded = np.pad(crop, 1)
             raw_paths = trace_skeleton(skeletonize(padded))
-            raw_paths = [path for path in raw_paths if _path_length(path) >= min_length / 2]
+            raw_paths = [path for path in raw_paths if _path_length(path) >= min_length / (1 if photograph else 2)]
             if not raw_paths:
                 continue
             if len(raw_paths) > MAX_PATHS:

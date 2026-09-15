@@ -280,8 +280,10 @@ def broken_map_lines(image: Any, *, excluded_boxes: list[dict[str, Any]]) -> lis
     import cv2
     import numpy as np
     from statistics import median, pstdev
+    from .topo_extraction import photographic_texture
 
     output=[]
+    photograph = photographic_texture(image)
     for colour,mask in _line_masks(image,excluded_boxes):
         count,components,stats,centers=cv2.connectedComponentsWithStats(mask,connectivity=8)
         if count>100000:
@@ -299,8 +301,11 @@ def broken_map_lines(image: Any, *, excluded_boxes: list[dict[str, Any]]) -> lis
             eigenvalues,eigenvectors=np.linalg.eigh(covariance)
             elongation=float(eigenvalues[-1]/max(eigenvalues[0],.25))
             axis=eigenvectors[:,-1].tolist()
+            projection=(points-points.mean(axis=0)) @ np.asarray(axis)
+            ends=[[float(centers[index][dimension]+axis[dimension]*distance) for dimension in (0,1)]
+                  for distance in (float(projection.min()),float(projection.max()))]
             marks.append({"center":centers[index].tolist(),"box":[x,y,x+width,y+height],"size":max(width,height),
-                          "area":area,"axis":axis,"elongated":elongation>=4})
+                          "area":area,"axis":axis,"ends":ends,"elongated":elongation>=4})
         if len(marks)>4096:
             raise ValueError("Map dash candidates exceed bounded graph input")
         if len(marks)<4:
@@ -348,18 +353,29 @@ def broken_map_lines(image: Any, *, excluded_boxes: list[dict[str, Any]]) -> lis
                 if following is None:
                     break
                 previous,current=current,following
-            if len(chain)<4:
+            if len(chain) < (6 if photograph else 4):
                 continue
             points=[marks[index]["center"] for index in chain]
             distances=[math.dist(left,right) for left,right in zip(points,points[1:])]
             areas=[marks[index]["area"] for index in chain]
-            if sum(distances)<max(30,min(image.size)*.1) or pstdev(distances)/median(distances)>.4 or pstdev(areas)/median(areas)>.6:
+            if sum(distances)<max(30,min(image.size)*(.25 if photograph else .1)) or pstdev(distances)/median(distances)>.4 or pstdev(areas)/median(areas)>.6:
+                continue
+            dashed = sum(marks[index]["elongated"] for index in chain)>len(chain)/2
+            if photograph and not dashed:
+                # Repeated colored flecks can be indistinguishable from dots
+                # over a photograph. Keep photo dots for native/manual tracing;
+                # ordinary line-art maps still support automatic dotted paths.
                 continue
             if start in graph[chain[-1]] and len(chain)>4:
                 points.append(points[0])
+            elif dashed:
+                # Terminal dash centres omit half a printed mark. Retain the
+                # actual foreground extent along each terminal principal axis.
+                points.insert(0,max(marks[chain[0]]["ends"],key=lambda point:math.dist(point,marks[chain[1]]["center"])))
+                points.append(max(marks[chain[-1]]["ends"],key=lambda point:math.dist(point,marks[chain[-2]]["center"])))
             points=simplify_path(points)
             path=[[round(point[0]/image.width,9),round(point[1]/image.height,9)] for point in points]
-            output.append({"path":path,"style":"dashed" if sum(marks[index]["elongated"] for index in chain)>len(chain)/2 else "dotted",
+            output.append({"path":path,"style":"dashed" if dashed else "dotted",
                            "colour":colour,"componentBoxes":[marks[index]["box"] for index in chain]})
             if len(output)>MAX_FEATURES:
                 raise ValueError("Broken map lines exceed bounded feature count")

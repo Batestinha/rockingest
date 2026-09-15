@@ -75,6 +75,32 @@ class CandidateExtractionTest(unittest.TestCase):
         self.assertEqual(candidates[0]["raw_payload"]["gradeSystem"],"hueco_boulder")
         self.assertEqual(candidates[0]["raw_payload"]["grade"]["value"],"V4")
 
+    def test_qualified_parallel_table_rows_never_become_flattened_route_names(self):
+        rows=[]
+        for index,values in enumerate((("1","Morning Light","6a","11","River Edge","6b"),
+                                      ("2","Moon Rise","6c","12","Quiet Wall","7a"))):
+            rows.append({"rowIndex":index,"cells":[{"columnIndex":column,"text":text} for column,text in enumerate(values)],
+                         "text":" ".join(values)})
+        text="\n".join(row["text"] for row in rows)
+        artifact={"tables":[{"rows":rows}],"ocrRegionSet":{"regions":[{"role":"table","ordinaryProse":True,"admittedText":text}]}}
+        candidates=extract_candidates(self.job,self.page(text,artifact=artifact))
+        self.assertEqual(sorted(c["display_name"] for c in candidates),["Moon Rise","Morning Light","Quiet Wall","River Edge"])
+        self.assertTrue(all(" 11 " not in c["display_name"] and " 12 " not in c["display_name"] for c in candidates))
+
+    def test_qualified_table_keeps_distinct_source_rows_and_never_borrows_neighbor_grade(self):
+        rows=[]
+        for index,values in enumerate((("1","Repeated Name","","8","Other Name","6b"),
+                                      ("2","Repeated Name","","9","Other Name","6c"))):
+            rows.append({"rowIndex":index,"cells":[{"columnIndex":column,"text":text} for column,text in enumerate(values)],"text":" ".join(values)})
+        table={"kind":"qualified_region_table","renderedTableKey":"region:table","rows":rows}
+        artifact={"tables":[table],"ocrRegionSet":{"regions":[{"role":"table","ordinaryProse":True,"admittedText":"\n".join(row["text"] for row in rows)}]}}
+        candidates=extract_candidates(self.job,self.page("Blocos\n"+table["rows"][0]["text"],artifact=artifact))
+        self.assertEqual(len(candidates),4,candidates)
+        repeated=[candidate for candidate in candidates if candidate["display_name"]=="Repeated Name"]
+        self.assertEqual({candidate["raw_payload"]["sourceLabel"]["value"] for candidate in repeated},{"1","2"})
+        self.assertTrue(all("grade" not in candidate["raw_payload"] for candidate in repeated))
+        self.assertNotEqual(repeated[0]["normalized_payload"]["tableCellIdentity"],repeated[1]["normalized_payload"]["tableCellIdentity"])
+
     def test_extracts_boulder_problem(self) -> None:
         candidates = extract_candidates(self.job, self.page("The Wave 7A+ bloc sit start"))
 

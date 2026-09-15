@@ -82,7 +82,10 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
         if hashlib.sha256(buffer.getvalue()).hexdigest() != row["crop_sha256"]:
             raise ValueError("OCR retry source crop digest changed")
         hypothesis = run_recipe(crop, region["adjudication"]["recipe"])
-    region["hypotheses"] = [*region["hypotheses"], hypothesis]
+        region["hypotheses"] = [*region["hypotheses"], hypothesis]
+        if region.get("role") == "table":
+            from .rendered_tables import recover_region_table
+            region = recover_region_table(crop, region, page_width=image.width, page_height=image.height, refresh=True)
     region = admit_region(region)
     payload = {"schemaVersion": "ocr_region_retry_v1", "sourceDocumentId": str(row["source_document_id"]),
                "sourcePageId": str(row["source_page_id"]), "adjudicationId": str(row["id"]), "region": region}
