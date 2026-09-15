@@ -180,6 +180,9 @@ function clusterChange(input: SubjectProjectionInput): CatalogProposalChangeV2 {
   const description = optionalText(fields.description);
   const gradeValue = optionalText(fields.grade);
   const gradeSystem = optionalText(fields.gradeSystem) ?? (payload.entityType === "boulder_problem" ? "font_boulder" : "french_sport");
+  if (gradeValue && /^V(?:B|\d{1,2})[+-]?$/iu.test(gradeValue) && gradeSystem !== "hueco_boulder") {
+    return invalid("A V grade requires the explicitly reviewed hueco_boulder grade system");
+  }
   const graded = { ...(gradeValue ? { gradeSystem, gradeValue } : {}), ...(description ? { description } : {}) };
   const lengthMetres = typeof fields.lengthMeters === "number" ? fields.lengthMeters : undefined;
   if (["area", "crag", "sector", "wall", "boulder"].includes(payload.entityType)) return {

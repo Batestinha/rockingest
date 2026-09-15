@@ -43,6 +43,20 @@ test("V2 route and unnamed pitch projections preserve reviewed values and reject
   const pitchChange = projectSubjectPublication(pitch).changes[0]!;
   assert.equal(pitchChange.entityKind, "PITCH"); assert.equal("name" in pitchChange, false);
 });
+test("V grades retain their reviewed Hueco system in both proposal versions", () => {
+  for (const version of [1, 2] as const) {
+    const setup = input(cluster("boulder_problem", { name: "Source V problem", grade: "V7+", gradeSystem: "hueco_boulder" }), version);
+    setup.request.selection.boulder = setup.request.selection.place;
+    const change = projectSubjectPublication(setup).changes[0]!;
+    assert.equal(change.entityKind, "PROBLEM"); if (change.entityKind !== "PROBLEM") assert.fail();
+    assert.equal(change.gradeValue, "V7+"); assert.equal(change.gradeSystem, "hueco_boulder");
+    const fields = setup.subject.payload.selectedValues as Record<string, unknown>;
+    delete fields.gradeSystem;
+    assert.throws(() => projectSubjectPublication(setup), /explicitly reviewed hueco_boulder/);
+    fields.gradeSystem = "font_boulder";
+    assert.throws(() => projectSubjectPublication(setup), /explicitly reviewed hueco_boulder/);
+  }
+});
 test("strict provenance boundary rejects excess sources without dropping one", () => {
   const reviewed = cluster(); reviewed.sourceDocumentIds = Array.from({ length: 99 }, () => randomUUID());
   reviewed.payload.sourceDocumentIds = reviewed.sourceDocumentIds; reviewed.payload.sourceCount = 99;
