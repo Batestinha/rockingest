@@ -77,6 +77,19 @@ databaseTest("identity review exposes revision zero without mutating reads and b
   } finally { await pool.end(); }
 });
 
+databaseTest("manual reconciliation review cannot stamp source candidates before final OCR adjudication", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const service = new ReconciliationService(pool); const subjects = new ReviewSubjectService(pool);
+  try {
+    const entry = await source(pool, randomUUID(), "OCR-gated route"); const pageId = randomUUID();
+    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,'Pending source interpretation')", [pageId, entry.documentId, entry.runId]);
+    await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'ocr_region_set_v2','fixture','1',$3::jsonb)`, [entry.runId, pageId, JSON.stringify({ regions: [{ regionId: "needs-review", cropSha256: evidenceHash("pending crop") }] })]);
+    const cluster = await service.create(actor, { requestId: randomUUID(), candidateIds: [entry.candidateId], reason: "Source identity reviewed while OCR is pending" });
+    assert.ok(cluster.publicationIssues.includes("ocr_adjudications_pending"));
+    await assert.rejects(approve(subjects, cluster), /Final Stamp blocked: ocr_adjudications_pending/);
+  } finally { await pool.end(); }
+});
+
 databaseTest("ambiguous matches invalidate existing approval and require an exact human decision", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const service = new ReconciliationService(pool); const subjects = new ReviewSubjectService(pool);
   try {

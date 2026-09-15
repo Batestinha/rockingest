@@ -53,6 +53,7 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
       FROM place_evidence_items WHERE source_document_id=$1 ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, [sourceDocumentId, limit, offset])).rows, limit, offset };
   }));
   app.post(`${prefix}/items/:id/coordinate-interpretation`, evidenceHandler(async (request) => evidence.createCoordinateInterpretation(evidenceActor(request), evidenceId(request), request.body)));
+  app.post(`${prefix}/items/:id/dismiss`, evidenceHandler(async (request) => evidence.dismissItem(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/subjects/:id/geographic-features`, evidenceHandler(async (request) => evidence.createGeographicFeatures(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/subjects/:id/georeference-jobs`, evidenceHandler(async (request) => evidence.createGeoreferenceJob(evidenceActor(request), evidenceId(request), request.body)));
   app.get(`${prefix}/subjects/:id/georeference-jobs`, evidenceHandler(async (request) => {

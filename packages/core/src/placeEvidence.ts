@@ -224,6 +224,7 @@ export const GeographicFeaturePayloadSchema = z.object({
     z.object({ type: z.literal("Polygon"), coordinates: z.array(z.array(Coordinate).min(4).max(512)).min(1).max(8) }).strict()
   ]),
   uncertaintyMeters: z.number().finite().nonnegative().nullable(),
+  // This is the reviewed parent place; the geographic feature has its own subject identity.
   target: ReviewedClusterTargetSchema.optional(),
   mapSubjectId: Id.optional(),
   mapRevision: z.number().int().positive().optional(),

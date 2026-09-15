@@ -79,6 +79,9 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     [parsed.memberCandidateIds])).rows;
     if (pending.length && !issues.includes("identity_review_required")) issues.push("identity_review_required");
     if (!parsed.memberCandidateIds.length) issues.push("empty_cluster");
+    const incompleteOcr = (await client.query(`SELECT 1 FROM candidate_entities c WHERE c.id=ANY($1::uuid[])
+      AND NOT rockingest_page_adjudications_complete(c.ingestion_run_id) LIMIT 1`, [parsed.memberCandidateIds])).rows;
+    if (incompleteOcr.length) issues.push("ocr_adjudications_pending");
     if (parsed.resolutions.some((resolution) => resolution.status === "unresolved")) issues.push("unresolved_field_conflict");
     safetySensitive = parsed.safetySensitive;
     stampIssues.push(...issues);
@@ -184,7 +187,11 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     await validateProvenance(client, parsed.provenance, input.sourceDocumentIds);
     if (parsed.disposition === "unresolved") issues.push("unresolved_geographic_feature");
     safetySensitive = ["access", "hazard"].includes(parsed.kind);
-    if (parsed.target) requireDependency(input.dependencies, parsed.target.clusterId, parsed.target.clusterStampId, parsed.target.clusterRevision);
+    if (parsed.target) {
+      requireDependency(input.dependencies, parsed.target.clusterId, parsed.target.clusterStampId, parsed.target.clusterRevision);
+      const target = evidenceRow((await client.query("SELECT entity_type FROM reconciliation_clusters WHERE id=$1", [parsed.target.clusterId])).rows);
+      if (!["area", "crag", "sector", "wall", "boulder"].includes(String(target.entity_type))) invalid("geographic_target_not_place", "A geographic feature target identifies its reviewed parent place");
+    }
     if (parsed.origin === "explicit_source_coordinates") {
       const observation = evidenceRow((await client.query("SELECT payload_json, source_document_id FROM place_evidence_items WHERE id=$1 AND item_kind='coordinate'", [parsed.coordinateObservationId])).rows);
       const coordinate = observation.payload_json as Record<string, unknown>;

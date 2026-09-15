@@ -175,13 +175,19 @@ export class PlaceEvidenceService {
         if (!kinds[feature.kind]) { issues.push({ featureId: id, code: "unsupported_geographic_meaning", message: "Road depictions and sector markers need a separately reviewed geographic meaning" }); continue; }
         if (feature.kind === "depicted_boundary" && !feature.meaningConfirmed) { issues.push({ featureId: id, code: "boundary_meaning_unconfirmed", message: "Confirm what the depicted boundary means before interpreting geographic extent" }); continue; }
         if (!feature.label.trim()) { issues.push({ featureId: id, code: "map_feature_label_required", message: "Review a descriptive feature label before creating its geographic interpretation" }); continue; }
+        if (feature.target) {
+          const target = evidenceRow((await client.query("SELECT entity_type FROM reconciliation_clusters WHERE id=$1", [feature.target.clusterId])).rows);
+          if (!["area", "crag", "sector", "wall", "boulder"].includes(String(target.entity_type))) {
+            issues.push({ featureId: id, code: "geographic_target_not_place", message: "Select a reviewed parent place for this geographic feature" }); continue;
+          }
+        }
         subjects.push(await createSubject(client, { subjectKind: "geographic_feature", payload: {
           schemaVersion: "rockingest-geographic-feature.v1", kind: kinds[feature.kind], label: feature.label, origin: "accepted_map_transform", crs: "EPSG:4326", axisOrder: "longitude_latitude",
           geometry: geographic.geometry, uncertaintyMeters: geographic.uncertaintyMeters, mapSubjectId: subjectId, mapRevision: subject.revision, mapStampId: input.mapStampId,
           mapFeatureId: id, verifiedExplicitCoordinates: false, disposition: "unresolved", ...(feature.target ? { target: feature.target } : {}),
           provenance: { sourceDocumentId: source.source_document_id, sourceWorkId: edition.source_work_id, editionAssertionId: edition.id,
             ...(source.source_page_id ? { sourcePageId: source.source_page_id } : {}), assetId: raster.assetId, extractionArtifactId: map.georeferencing.computationArtifactId,
-            extractionVersion: String(artifact.extractor_version ?? "unknown"), origin: "deterministic", citationIds: subject.citationIds } },
+            extractionVersion: String(artifact.extractor_version ?? "unknown"), origin: "deterministic", citationIds: feature.citationIds } },
         dependencies: [{ subjectId, revision: subject.revision, stampId: input.mapStampId }, ...(feature.target ? [{ subjectId: feature.target.clusterId, revision: feature.target.clusterRevision, stampId: feature.target.clusterStampId }] : [])],
         sourceDocumentIds: subject.sourceDocumentIds, citationIds: subject.citationIds, reason: "Explicitly selected exact transformed map feature for separate human interpretation" }));
       }
@@ -205,6 +211,28 @@ export class PlaceEvidenceService {
       dependencies: [], sourceDocumentIds: [String(item.source_document_id)], citationIds: item.citation_ids as string[], reason: input.reason, actor });
       await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'unresolved')", [created.subjectId, created.revision, itemId]);
       return created;
+    });
+  }
+  async dismissItem(actor: WorkspaceActor, itemId: string, raw: unknown): Promise<ReviewSubject> {
+    const input = z.object({ requestId: z.string().uuid(), reason: z.string().trim().min(1).max(4000) }).strict().parse(raw);
+    return evidenceOperation(this.pool, actor, `evidence_item.dismiss:${itemId}`, input, async (client) => {
+      const item = evidenceRow((await client.query("SELECT * FROM place_evidence_items WHERE id=$1", [itemId])).rows);
+      if ((await client.query("SELECT 1 FROM place_interpretation_revision_items WHERE item_id=$1 LIMIT 1", [itemId])).rows.length) {
+        throw new EvidenceReviewError(409, "evidence_already_interpreted", "Review the existing linked interpretation instead of adding a conflicting rejection");
+      }
+      const edition = evidenceRow((await client.query("SELECT id,source_work_id FROM source_edition_assertions WHERE source_document_id=$1 ORDER BY revision DESC LIMIT 1", [item.source_document_id])).rows,
+        "Confirm the observation's source edition before recording its interpretation");
+      const value = rawRecord(item.payload_json);
+      const wording = String(value.sourceWording ?? value.rawPayload ?? value.text ?? JSON.stringify(value)).slice(0, 4000);
+      const subject = await createSubject(client, { subjectKind: "place_observation", payload: { schemaVersion: "rockingest-place-observations.v1", observations: [{
+        id: typeof value.id === "string" && value.id.trim() ? value.id : `evidence:${itemId}`, kind: "attribute", attribute: "other", value: null,
+        subjectName: null, sourceWording: wording || "Empty source observation", disposition: "rejected", uncertainty: input.reason,
+        provenance: { sourceDocumentId: item.source_document_id, sourceWorkId: edition.source_work_id, editionAssertionId: edition.id,
+          ...(item.source_page_id ? { sourcePageId: item.source_page_id } : {}), ...(item.extraction_artifact_id ? { extractionArtifactId: item.extraction_artifact_id } : {}),
+          extractionVersion: "evidence-disposition.v1", origin: "human_corrected", citationIds: item.citation_ids } }] },
+      dependencies: [], sourceDocumentIds: [String(item.source_document_id)], citationIds: item.citation_ids as string[], reason: input.reason, actor });
+      await client.query("INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,'rejected')", [subject.subjectId, subject.revision, itemId]);
+      return subject;
     });
   }
 }

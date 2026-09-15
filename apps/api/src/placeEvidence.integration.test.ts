@@ -178,6 +178,14 @@ databaseTest("geographic acceptance binds the completed worker artifact and refu
         sourceWorkId: source.workId, editionAssertionId: source.editionId, extractionArtifactId: artifact, extractionVersion: "fixture", origin: "deterministic", citationIds: [source.citationId] } },
     dependencies: [{ subjectId: map.subjectId, revision: accepted.revision, stampId: accepted.stamp!.id }], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Reviewed exact transformed parking feature" });
     const stamped = await approve(subjects, point); await assertCurrentSubjectStamp(pool, point.subjectId, stamped.stamp!.id);
+    const routeId = randomUUID();
+    await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,entity_type,raw_payload,source_citations)
+      VALUES($1,$2,$3,'boulder_problem','{"name":{"value":"A route, not the parent place"}}','[]')`, [routeId, source.runId, source.documentId]);
+    const route = await approve(subjects, await new ReconciliationService(pool).create(actor, { requestId: randomUUID(), candidateIds: [routeId], reason: "Independent route target fixture" }));
+    await assert.rejects(subjects.create(actor, { requestId: randomUUID(), subjectKind: "geographic_feature", payload: { ...point.payload,
+      target: { clusterId: route.subjectId, clusterRevision: route.revision, clusterStampId: route.stamp!.id } }, dependencies: [...point.dependencies,
+      { subjectId: route.subjectId, revision: route.revision, stampId: route.stamp!.id }], sourceDocumentIds: point.sourceDocumentIds, citationIds: point.citationIds,
+    reason: "Attempt to bind geography to a route" }), /reviewed parent place/);
     await assert.rejects(pool.query("UPDATE evidence_computation_jobs SET request_json='{}' WHERE id=$1", [job.id]), /immutable/);
   } finally { await pool.end(); }
 });
@@ -189,7 +197,10 @@ databaseTest("coordinate interpretation preserves unknown precision and requires
     const observation = { status: "coordinate_candidate", crs: "EPSG:4326", semantics: "destination", coordinates: [-9, 38.8], issues: [] };
     const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ items: [observation] })])).rows[0].id;
+    const awaitingImport = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
+    assert.equal(awaitingImport.pendingEvidenceImports, 1); assert.equal(awaitingImport.complete, false);
     const imported = await place.importArtifact(actor, artifact, { requestId: randomUUID() });
+    assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.uninterpretedEvidenceItems, 1);
     const draft = await place.createCoordinateInterpretation(actor, (imported.itemIds as string[])[0]!, { requestId: randomUUID(), kind: "parking", label: "Printed parking point", reason: "Explicit source destination selected" });
     assert.equal(draft.payload.uncertaintyMeters, null); assert.equal(draft.payload.disposition, "unresolved"); assert.equal(draft.stamp, null);
     assert.ok(draft.publicationIssues.includes("explicit_coordinate_verification_required"));
@@ -199,6 +210,24 @@ databaseTest("coordinate interpretation preserves unknown precision and requires
     const accepted = await subjects.revise(actor, draft.subjectId, { ...revision, payload: { ...draft.payload, disposition: "accepted", uncertaintyMeters: 2,
       verifiedExplicitCoordinates: true, explicitVerification: { sourcePrecisionMeters: 1, coordinates: [-9, 38.8], reference: "Independent survey fixture", uncertaintyMeters: 1 } } });
     const stamped = await approve(subjects, accepted); await assertCurrentSubjectStamp(pool, draft.subjectId, stamped.stamp!.id);
+    assert.equal((await pool.query("SELECT disposition FROM place_interpretation_revision_items WHERE subject_id=$1 AND revision=2", [draft.subjectId])).rows[0].disposition, "accepted");
+  } finally { await pool.end(); }
+});
+
+databaseTest("undecodable raw evidence can be explicitly rejected without inventing geography or publication", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const raw = { status: "undecodable", detectorVersion: "fixture", cropSha256: evidenceHash("unreadable QR") };
+    const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'qr_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ items: [raw] })])).rows[0].id;
+    const imported = await place.importArtifact(actor, artifact, { requestId: randomUUID() }); const itemId = (imported.itemIds as string[])[0]!;
+    const rejected = await place.dismissItem(actor, itemId, { requestId: randomUUID(), reason: "No recoverable coordinates; reviewed as unreadable source evidence" });
+    assert.equal(rejected.stamp, null); assert.equal((rejected.payload.observations as Array<{ disposition: string }>)[0]!.disposition, "rejected");
+    await approve(subjects, rejected);
+    const readiness = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
+    assert.equal(readiness.complete, true); assert.equal(readiness.publicationComplete, true); assert.equal(readiness.currentApprovedPublishable, 0);
+    assert.deepEqual((await pool.query("SELECT payload_json FROM place_evidence_items WHERE id=$1", [itemId])).rows[0].payload_json, raw);
+    await assert.rejects(place.dismissItem(actor, itemId, { requestId: randomUUID(), reason: "Duplicate conflicting interpretation" }), /existing linked interpretation/);
   } finally { await pool.end(); }
 });
 

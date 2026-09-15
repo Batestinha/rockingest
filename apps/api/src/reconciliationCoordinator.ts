@@ -110,6 +110,7 @@ export interface SourceReviewReadiness {
   sourceDocumentId: string; totalSubjects: number; checkedSubjects: number; currentApproved: number;
   pending: number; stale: number; blocked: number; unclusteredCandidates: number; truncated: boolean; complete: boolean;
   currentApprovedPublishable: number; pendingPublication: number; submitted: number; publicationComplete: boolean;
+  pendingEvidenceImports: number; uninterpretedEvidenceItems: number;
 }
 /** Bounded, conservative summaries: an unchecked subject never counts as ready. */
 export async function sourceReviewReadiness(client: EvidenceClient, sourceDocumentIds: string[]): Promise<SourceReviewReadiness[]> {
@@ -121,11 +122,21 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
       AND c.ingestion_run_id=(SELECT r.id FROM ingestion_runs r WHERE r.source_document_id=d.id AND r.status='completed' ORDER BY r.created_at DESC,r.id DESC LIMIT 1)
       AND NOT EXISTS(SELECT 1 FROM current_reconciliation_memberships m WHERE m.candidate_id=c.id)
       AND NOT EXISTS(SELECT 1 FROM catalog_proposal_snapshots s WHERE s.candidate_entity_id=c.id)
-      AND NOT EXISTS(SELECT 1 FROM codex_candidate_decision_proposals p WHERE p.candidate_entity_id=c.id AND p.status='applied')) AS unclustered
+      AND NOT EXISTS(SELECT 1 FROM codex_candidate_decision_proposals p WHERE p.candidate_entity_id=c.id AND p.status='applied')) AS unclustered,
+    (SELECT count(*)::int FROM extraction_artifacts a WHERE a.ingestion_run_id=(SELECT r.id FROM ingestion_runs r WHERE r.source_document_id=d.id AND r.status='completed' ORDER BY r.created_at DESC,r.id DESC LIMIT 1)
+      AND a.artifact_type IN('topo_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1')
+      AND (coalesce(jsonb_array_length(a.payload->'features'),0)>0 OR coalesce(jsonb_array_length(a.payload->'items'),0)>0
+        OR coalesce(jsonb_array_length(a.payload->'observations'),0)>0 OR coalesce(jsonb_array_length(a.payload->'qrCodes'),0)>0 OR a.payload ? 'coordinates')
+      AND NOT EXISTS(SELECT 1 FROM place_evidence_items i WHERE i.extraction_artifact_id=a.id)
+      AND NOT EXISTS(SELECT 1 FROM evidence_citations c JOIN review_subject_revisions r ON c.id=ANY(r.citation_ids) WHERE c.extraction_artifact_id=a.id)) AS pending_imports,
+    (SELECT count(*)::int FROM place_evidence_items i LEFT JOIN extraction_artifacts a ON a.id=i.extraction_artifact_id WHERE i.source_document_id=d.id
+      AND (a.id IS NULL OR a.ingestion_run_id=(SELECT r.id FROM ingestion_runs r WHERE r.source_document_id=d.id AND r.status='completed' ORDER BY r.created_at DESC,r.id DESC LIMIT 1))
+      AND NOT EXISTS(SELECT 1 FROM place_interpretation_revision_items b WHERE b.item_id=i.id)) AS uninterpreted_items
     FROM source_documents d LEFT JOIN latest l ON d.id=ANY(l.source_document_ids) WHERE d.id=ANY($1::uuid[]) GROUP BY d.id`, [sourceDocumentIds])).rows;
   const summaries = new Map(totals.map((row) => [String(row.id), { sourceDocumentId: String(row.id), totalSubjects: Number(row.total), checkedSubjects: 0,
     currentApproved: 0, pending: 0, stale: 0, blocked: 0, unclusteredCandidates: Number(row.unclustered), truncated: false, complete: false,
-    currentApprovedPublishable: 0, pendingPublication: 0, submitted: 0, publicationComplete: false }]));
+    currentApprovedPublishable: 0, pendingPublication: 0, submitted: 0, publicationComplete: false,
+    pendingEvidenceImports: Number(row.pending_imports), uninterpretedEvidenceItems: Number(row.uninterpreted_items) }]));
   const ids = (await client.query(`SELECT subject_id FROM(SELECT DISTINCT ON(subject_id) subject_id,source_document_ids,payload_json FROM review_subject_revisions ORDER BY subject_id,revision DESC) r
     JOIN review_subjects s ON s.id=r.subject_id WHERE source_document_ids && $1::uuid[] AND(s.subject_kind<>'reconciliation' OR r.payload_json->>'state'='active')
     ORDER BY subject_id LIMIT 500`, [sourceDocumentIds])).rows;
@@ -155,7 +166,7 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
   }
   for (const summary of summaries.values()) {
     summary.truncated = summary.checkedSubjects < summary.totalSubjects;
-    summary.complete = !summary.truncated && summary.pending === 0 && summary.stale === 0 && summary.blocked === 0 && summary.unclusteredCandidates === 0;
+    summary.complete = !summary.truncated && summary.pending === 0 && summary.stale === 0 && summary.blocked === 0 && summary.unclusteredCandidates === 0 && summary.pendingEvidenceImports === 0 && summary.uninterpretedEvidenceItems === 0;
     summary.publicationComplete = summary.complete && summary.pendingPublication === 0;
   }
   return [...summaries.values()];
