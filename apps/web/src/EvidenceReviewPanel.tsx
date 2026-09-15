@@ -7,6 +7,7 @@ import { GuidebookEvidenceEditor } from "./GuidebookEvidenceEditor.js";
 import { TopoMapEditor } from "./TopoMapEditor.js";
 import { SubjectStampPanel } from "./SubjectStampPanel.js";
 import { SubjectPublicationPanel } from "./SubjectPublicationPanel.js";
+import { VisualAssetStampBindings } from "./VisualAssetStampBindings.js";
 
 export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, onDirtyChange, canSubmit }: {
   subject: Awaited<ReturnType<typeof evidenceApi.subject>>; onReload: () => Promise<void>; onOpenSubject: (id: string) => Promise<void>; onDirtyChange: (dirty: boolean) => void; canSubmit: boolean;
@@ -25,7 +26,7 @@ export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, onDirtyC
   const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not update evidence."); } finally { setBusy(false); } };
   const save = () => run(async () => {
     await evidenceApi.revise(subject.subjectId, { requestId: crypto.randomUUID(), expectedRevision: subject.revision, payload: draft,
-      dependencies: evidenceDraftDependencies(draft, dependencies), sourceDocumentIds: subject.sourceDocumentIds, citationIds: subject.citationIds, reason });
+      dependencies: evidenceDraftDependencies(draft, dependencies, subject.payload), sourceDocumentIds: subject.sourceDocumentIds, citationIds: subject.citationIds, reason });
     await onReload(); void message.success("Evidence revision saved. Review the current revision before applying a Final Stamp.");
   });
   return <Space direction="vertical" className="full-width" size="large">
@@ -33,6 +34,7 @@ export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, onDirtyC
     {subject.stale ? <Alert type="warning" showIcon message="This evidence needs a fresh review" description={subject.staleReasons.join(" · ")} /> : null}
     <Tabs items={[
       { key: "interpretation", label: "Interpretation", children: <Space direction="vertical" className="full-width" size="large">
+        {["legend", "place_observation"].includes(subject.subjectKind) ? <VisualAssetStampBindings subject={subject} value={draft} dependencies={dependencies} onChange={setDependencies} onOpenSubject={onOpenSubject} /> : null}
         {["topo_mapping", "access_map"].includes(subject.subjectKind) ? <TopoMapEditor subject={subject} value={draft} onChange={update} onReload={onReload} onOpenSubject={onOpenSubject} /> : <GuidebookEvidenceEditor subject={subject} value={draft} onChange={update} />}
         {errors.length ? <Alert type="warning" showIcon message="Complete these fields before saving" description={<List size="small" dataSource={errors} renderItem={(error) => <List.Item>{error}</List.Item>} />} /> : null}
         <Input.TextArea aria-label="Evidence revision reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Explain the corrections or source review supporting this revision" rows={2} maxLength={4000} />

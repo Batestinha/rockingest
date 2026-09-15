@@ -33,7 +33,7 @@ export function SubjectStampPanel({ subject, onChanged }: { subject: ReviewSubje
     <Checkbox checked={checked} onChange={(event) => setChecked(event.target.checked)}>I checked this revision against its source evidence.</Checkbox>
     <Checkbox checked={safety} onChange={(event) => setSafety(event.target.checked)}>I explicitly reviewed any access, hazard, or other safety-sensitive interpretation.</Checkbox>
     <Space wrap>
-      <Button type="primary" icon={<CheckCircle2 size={16} />} disabled={!checked || subject.stale} loading={saving} onClick={() => modal.confirm({
+      <Button type="primary" icon={<CheckCircle2 size={16} />} disabled={!checked || subject.stale || subject.publicationIssues.includes("visual_asset_stamp_required")} loading={saving} onClick={() => modal.confirm({
         title: "Record your Final Stamp?", content: "This records your review of the displayed revision and its current dependencies.",
         okText: "Record Final Stamp", onOk: () => stamp("approve")
       })}>Final Stamp</Button>

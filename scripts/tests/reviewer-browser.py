@@ -29,6 +29,7 @@ USER, DOC, DOC2, PAGE, WORK, EDITION = map(ident, range(1, 7))
 ASSET, ASSET_SUBJECT, ASSET_STAMP, TOPO, TOPO2, ACCESS, OBS, LEGEND = map(ident, range(20, 28))
 C1, C2, C3 = map(ident, range(40, 43))
 OBS_COMPARE = ident(70)
+OBS_VISUAL = ident(71)
 CATALOG_ACCEPTED, CATALOG_EXACT, CATALOG_OTHER, CATALOG_BOULDER = map(ident, range(700, 704))
 CITATION = "synthetic-page-citation"
 
@@ -57,7 +58,7 @@ def subject(sid, kind, payload, stamped=False):
 
 def summary(value):
     keys = ("subjectId", "subjectKind", "revision", "sourceDocumentIds", "citationIds", "dependencySha256", "createdAt")
-    return {**{key: value[key] for key in keys}, "summary": {"label": value.get("label", value["subjectKind"])}}
+    return {**{key: value[key] for key in keys}, "summary": {"label": value.get("label", value["subjectKind"]), **({"assetId": value["payload"]["assetId"]} if value["subjectKind"] == "topo_asset" else {})}}
 
 
 class Fixture:
@@ -68,8 +69,9 @@ class Fixture:
         self.image = png()
         asset = dict(schemaVersion="rockingest-source-asset.v1", assetId=ASSET, evidenceId=ident(28), sha256=hashlib.sha256(self.image).hexdigest(), canonicalPixelSha256=DIGEST,
                      pixelDecoderSha256=DIGEST, mimeType="image/png", byteSize=len(self.image), width=800, height=600, orientationDegrees=0,
-                     sourceToCrop=[1, 0, 0, 0, 1, 0], sourceLocator={"page": 1}, usageDeclaration=dict(visibility="MEMBERS", allowed=True, description="Synthetic browser fixture"))
+                     sourceToCrop=[1, 0, 0, 0, 1, 0], sourceLocator={"page": 1, "sourcePageId": PAGE}, usageDeclaration=dict(visibility="MEMBERS", allowed=True, description="Synthetic browser fixture"))
         self.subjects = {ASSET_SUBJECT: subject(ASSET_SUBJECT, "topo_asset", asset, True)}
+        self.subjects[ASSET_SUBJECT]["label"] = "Synthetic verified OCR crop"
         for index, sid in enumerate((C1, C2, C3)):
             members = [ident(100 + index * 2), ident(101 + index * 2)]
             payload = dict(schemaVersion="rockingest-reconciliation.v1", entityType="boulder_problem", state="active", memberCandidateIds=members, sourceDocumentIds=[DOC, DOC2],
@@ -90,6 +92,10 @@ class Fixture:
         provenance = dict(sourceDocumentId=DOC, sourceWorkId=WORK, editionAssertionId=EDITION, sourcePageId=PAGE, extractionVersion="fixture.v1", origin="source_native", citationIds=[CITATION])
         self.subjects[OBS] = subject(OBS, "place_observation", dict(schemaVersion="rockingest-place-observations.v1", observations=[dict(id="attribute", kind="attribute", subjectName=None, attribute="facilities", value=None, sourceWording="The source does not establish this facility.", disposition="unresolved", provenance=provenance, alternatives=[], uncertainty="")]))
         self.subjects[OBS]["label"] = "Synthetic unknown attribute"
+        self.subjects[OBS_VISUAL] = subject(OBS_VISUAL, "place_observation", dict(schemaVersion="rockingest-place-observations.v1", observations=[dict(id="visual-rock", kind="attribute", subjectName="Source crag", attribute="rock", value="granite", sourceWording="Granite", disposition="accepted",
+            provenance={**provenance, "assetId": ASSET, "cropSha256": asset["sha256"], "origin": "human_corrected"}, alternatives=[], uncertainty="")]))
+        self.subjects[OBS_VISUAL]["label"] = "Synthetic visual rock observation"
+        self.subjects[OBS_VISUAL]["publicationIssues"] = ["visual_asset_stamp_required"]
         walking = dict(id="walking-duration", kind="attribute", subjectName="Route 1", attribute="walking_duration", value=90, unit="min", startingPoint="North parking",
                        sourceWording="90 minutes from the explicitly identified north parking.", disposition="accepted", provenance={**provenance, "origin": "human_corrected"}, alternatives=[], uncertainty="Source walking estimate",
                        target=dict(clusterId=C1, clusterRevision=1, clusterStampId=self.subjects[C1]["stamp"]["id"]))
@@ -271,6 +277,10 @@ class Fixture:
                 current = self.subjects[sid]
                 assert body["expectedRevision"] == current["revision"]
                 current.update(payload=body["payload"], dependencies=body["dependencies"], revision=current["revision"] + 1, stamp=None)
+                if sid == OBS_VISUAL:
+                    assert body["dependencies"] == [dict(subjectId=ASSET_SUBJECT, revision=1, stampId=ASSET_STAMP)]
+                    assert body["payload"]["observations"][0]["provenance"]["assetId"] == ASSET
+                    current["publicationIssues"] = []
                 reply = self.dto(sid)
             elif path.endswith("/stamps"):
                 sid = path.split("/")[-2]
@@ -541,6 +551,45 @@ def run(dist, output):
             assert fixture.subjects[ACCESS]["payload"]["state"] == "image_only"
             close_drawer(page)
             results.append("access road and arrow edits retain image-only geography")
+
+            choose(page, "Evidence review kind", "Place observations")
+            page.get_by_role("button", name="Synthetic visual rock observation", exact=True).click()
+            drawer = page.locator(".ant-drawer:visible")
+            before_visual = len(fixture.mutations)
+            original_visual_payload = copy.deepcopy(fixture.subjects[OBS_VISUAL]["payload"])
+            expect(drawer.get_by_text("Current Asset Stamp required", exact=True)).to_be_visible()
+            drawer.get_by_role("tab", name="Final Stamp", exact=True).click()
+            drawer.get_by_role("checkbox", name="I checked this revision against its source evidence.", exact=True).check()
+            expect(drawer.get_by_role("button", name="Final Stamp", exact=True)).to_be_disabled()
+            assert len(fixture.mutations) == before_visual
+            drawer.get_by_role("tab", name="Interpretation", exact=True).click()
+            drawer.get_by_role("button", name="Choose Asset Stamp for image 1", exact=True).click()
+            choose(page, "Asset Stamp for visual image 1", "Synthetic verified OCR crop · revision 1 · 00000000")
+            expect(drawer.get_by_text("Asset Stamp · revision 1", exact=True)).to_be_visible()
+            assert len(fixture.mutations) == before_visual
+            drawer.get_by_role("textbox", name="Evidence revision reason").fill("Bind exact synthetic source raster approval")
+            drawer.get_by_role("button", name="Save evidence revision", exact=True).click()
+            expect(drawer.get_by_text("Revision 2", exact=True)).to_be_visible()
+            assert fixture.subjects[OBS_VISUAL]["payload"] == original_visual_payload
+            assert fixture.subjects[OBS_VISUAL]["dependencies"] == [dict(subjectId=ASSET_SUBJECT, revision=1, stampId=ASSET_STAMP)]
+            assert len(fixture.mutations) == before_visual + 1
+            results.append("visual evidence blocks approval until the reviewer explicitly binds and saves the exact Asset Stamp without changing source facts")
+            close_drawer(page)
+            original_asset = copy.deepcopy(fixture.subjects[ASSET_SUBJECT])
+            fixture.subjects[ASSET_SUBJECT]["stamp"].update(id=ident(972), decision="return")
+            fixture.subjects[OBS_VISUAL].update(stale=True, staleReasons=["dependency_stamp:" + ASSET_SUBJECT])
+            page.get_by_role("button", name="Synthetic visual rock observation", exact=True).click()
+            drawer = page.locator(".ant-drawer:visible")
+            expect(drawer.get_by_text("Current Asset Stamp required", exact=True)).to_be_visible()
+            expect(drawer.get_by_text("This evidence needs a fresh review", exact=True)).to_be_visible()
+            drawer.get_by_role("tab", name="Final Stamp", exact=True).click()
+            drawer.get_by_role("checkbox", name="I checked this revision against its source evidence.", exact=True).check()
+            expect(drawer.get_by_role("button", name="Final Stamp", exact=True)).to_be_disabled()
+            assert fixture.subjects[OBS_VISUAL]["dependencies"] == [dict(subjectId=ASSET_SUBJECT, revision=1, stampId=ASSET_STAMP)]
+            assert len(fixture.mutations) == before_visual + 1
+            close_drawer(page)
+            fixture.subjects[ASSET_SUBJECT] = original_asset
+            results.append("returned source Asset Stamps remain stale without silently replacing the interpretation dependency")
 
             choose(page, "Filter evidence by source document", "Synthetic guidebook 1.pdf")
             page.get_by_role("tab", name="Source images and extraction", exact=True).click()

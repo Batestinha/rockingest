@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AccessMapPayloadSchema, GeographicFeaturePayloadSchema, LegendPayloadSchema, PlaceObservationPayloadSchema, SourceAssetReviewPayloadSchema, TopoMappingPayloadSchema } from "@topomare/rockingest-core";
 import type { ReviewSubjectDto } from "./evidenceApi.js";
+import { typedEvidenceDependencyIds, visualAssetRequirements } from "./visualAssetBindings.js";
 
 const schemas: Partial<Record<ReviewSubjectDto["subjectKind"], z.ZodTypeAny>> = {
   topo_asset: SourceAssetReviewPayloadSchema, topo_mapping: TopoMappingPayloadSchema,
@@ -14,7 +15,7 @@ export function validateEvidenceDraft(kind: ReviewSubjectDto["subjectKind"], pay
   return result.success ? [] : result.error.issues.map((issue) => `${issue.path.join(" › ") || "Evidence"}: ${issue.message}`);
 }
 /** Rebuild typed bindings from the visible payload; never silently advance a stamp. */
-export function evidenceDraftDependencies(payload: Record<string, unknown>, supplied: ReviewSubjectDto["dependencies"]): ReviewSubjectDto["dependencies"] {
+export function evidenceDraftDependencies(payload: Record<string, unknown>, supplied: ReviewSubjectDto["dependencies"], previousPayload = payload): ReviewSubjectDto["dependencies"] {
   const dependencies = new Map<string, ReviewSubjectDto["dependencies"][number]>();
   const bind = (dependency: ReviewSubjectDto["dependencies"][number]) => {
     const current = dependencies.get(dependency.subjectId);
@@ -38,5 +39,9 @@ export function evidenceDraftDependencies(payload: Record<string, unknown>, supp
     if (typeof legend.subjectId === "string" && typeof legend.revision === "number" && typeof legend.stampId === "string") bind({ subjectId: legend.subjectId, revision: legend.revision, stampId: legend.stampId });
   }
   if (typeof payload.mapSubjectId === "string" && typeof payload.mapRevision === "number" && typeof payload.mapStampId === "string") bind({ subjectId: payload.mapSubjectId, revision: payload.mapRevision, stampId: payload.mapStampId });
+  if (visualAssetRequirements(payload).length) {
+    const typed = new Set([...typedEvidenceDependencyIds(payload), ...typedEvidenceDependencyIds(previousPayload)]);
+    for (const dependency of supplied) if (!typed.has(dependency.subjectId)) bind(dependency);
+  }
   return [...dependencies.values()];
 }

@@ -63,7 +63,7 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
   const openMapping = () => run(async () => { await loadImages(); setChosenAsset(undefined); setMappingOpen(true); });
   const openImport = (id: string, needsAsset: boolean) => run(async () => {
     setChosenAsset(undefined); setImportId(id);
-    if (needsAsset) await loadImages(); else { setImageSubjects([]); setMoreImages(false); }
+    if (needsAsset || ["guidebook_observations_v1", "legend_hypotheses_v1"].includes(artifacts.find((artifact) => artifact.id === id)?.artifactType ?? "")) await loadImages(); else { setImageSubjects([]); setMoreImages(false); }
   });
   const importArtifact = () => run(async () => {
     if (!importId) return;
@@ -74,6 +74,7 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
   });
   const selectedArtifact = artifacts.find((artifact) => artifact.id === importId);
   const importNeedsAsset = selectedArtifact && ["topo_hypothesis_v1", "topo_match_hypothesis_v1", "access_map_hypothesis_v1"].includes(selectedArtifact.artifactType);
+  const importUsesVisualAssets = selectedArtifact && ["guidebook_observations_v1", "legend_hypotheses_v1"].includes(selectedArtifact.artifactType);
   return <Space direction="vertical" className="full-width" size="large">
     <div><Typography.Title level={2}>Source maps and guidebook evidence</Typography.Title><Typography.Paragraph>Review source pixels, route traces, access features, legends, and place observations before Catalog submission.</Typography.Paragraph></div>
     <Select allowClear showSearch optionFilterProp="label" className="full-width" aria-label="Filter evidence by source document" value={sourceDocumentId} onChange={(id) => { setSourceDocumentId(id); setOffset(0); }} options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} placeholder="All source documents" />
@@ -106,7 +107,7 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
     <Modal open={manualOpen} width={1000} footer={null} onCancel={() => setManualOpen(false)} title="Record a source interpretation">{sourceDocumentId ? <ManualInterpretationCreate sourceDocumentId={sourceDocumentId} onCreated={created} /> : null}</Modal>
     <Modal open={Boolean(artifactDetail)} width={1000} footer={null} title="Immutable extraction evidence" onCancel={() => setArtifactDetail(undefined)}><pre className="json-evidence">{JSON.stringify(artifactDetail, null, 2)}</pre></Modal>
     <Modal open={Boolean(importId)} title="Prepare extracted source evidence for review" confirmLoading={busy} onCancel={() => setImportId(undefined)} okText="Prepare review" okButtonProps={{ disabled: Boolean(importNeedsAsset && !chosenAsset) }} onOk={() => void importArtifact()}>
-      <Space direction="vertical" className="full-width"><Alert type="info" message="Extraction remains candidate evidence" description="Review every item and its source before applying a human stamp." />{importNeedsAsset ? imagePicker : null}</Space>
+      <Space direction="vertical" className="full-width"><Alert type="info" message="Extraction remains candidate evidence" description="Review every item and its source before applying a human stamp." />{importNeedsAsset || importUsesVisualAssets ? imagePicker : null}{importUsesVisualAssets ? <Typography.Text type="secondary">An optional Asset Stamp is retained only for items from that exact crop. Other visual items stay unresolved until their own source image is approved and bound in review.</Typography.Text> : null}</Space>
     </Modal>
     <Modal open={mappingOpen} title="Create a mapping on a reviewed source image" confirmLoading={busy} onCancel={() => setMappingOpen(false)} okText="Create mapping draft" okButtonProps={{ disabled: !chosenAsset || !mappingReason.trim() }} onOk={() => void run(async () => {
       if (!chosenAsset) return;
