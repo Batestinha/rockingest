@@ -29,7 +29,7 @@ readonly launcher=/usr/local/libexec/topomare-rockingest-recovery-executor-launc
 }
 
 original=${SSH_ORIGINAL_COMMAND:-}
-if [[ $original =~ ^(boundary-status|stage-local-image|restore-rehearsal)[[:space:]]((ghcr\.io/batestinha|127\.0\.0\.1:[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64})$ ]]; then
+if [[ $original =~ ^(boundary-status|stage-local-image|restore-rehearsal)[[:space:]]((ghcr\.io/batestinha|(127\.0\.0\.1|169\.254\.74\.1):[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64})$ ]]; then
   readonly operation=${BASH_REMATCH[1]}
   readonly image=${BASH_REMATCH[2]}
 else

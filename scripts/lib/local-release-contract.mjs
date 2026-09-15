@@ -30,7 +30,7 @@ export function validSource(source) {
 }
 export function localReleaseTargets(registry) {
   requireValue(typeof registry === "string" &&
-    /^(?:127\.0\.0\.1|localhost):[1-9][0-9]{0,4}\/[a-z0-9][a-z0-9/_-]*$/u.test(registry) &&
+    /^(?:127\.0\.0\.1|169\.254\.74\.1|localhost):[1-9][0-9]{0,4}\/[a-z0-9][a-z0-9/_-]*$/u.test(registry) &&
     !registry.includes("//") && Number(registry.split(":")[1].split("/")[0]) <= 65535,
   "local registry must be an explicit loopback host:port/namespace");
   return releaseTargets.map(target => ({ ...target, repository: `${registry}/rockingest-${target.role}` }));

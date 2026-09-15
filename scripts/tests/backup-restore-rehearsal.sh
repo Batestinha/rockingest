@@ -107,7 +107,7 @@ trap cleanup EXIT
   exit 78
 }
 
-[[ ${database_image} == "${canonical_database_image}" || ${database_image} =~ ^127\.0\.0\.1:[0-9]+/topomare/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
+[[ ${database_image} == "${canonical_database_image}" || ${database_image} =~ ^(127\.0\.0\.1|169\.254\.74\.1):[0-9]+/topomare/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
   printf 'CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE must be the compatibility base or a digest-pinned local release database\n' >&2
   exit 78
 }

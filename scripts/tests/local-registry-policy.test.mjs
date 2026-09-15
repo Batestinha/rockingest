@@ -18,6 +18,20 @@ function fixture() {
 test("the pinned registry has only bounded runtime and read-only TLS mounts", () => {
   assert.equal(validateRegistry(fixture(), configuration), true);
 });
+test("host-scope loopback registry pins its own TLS identity and exact endpoint", () => {
+  const next = { ...configuration, registry: "169.254.74.1:5055/topomare" }, value = fixture();
+  value.HostConfig.PortBindings["5000/tcp"][0].HostIp = "169.254.74.1";
+  for (const mount of value.Mounts) if (["/etc/distribution/config.yml", "/certs/server.crt", "/certs/server.key"].includes(mount.Destination)) {
+    mount.Source = mount.Source.replace(/\.(yml|crt|key)$/u, ".host-loopback.$1");
+  }
+  assert.equal(validateRegistry(value, next), true);
+  for (const mutate of [entry => entry.HostConfig.PortBindings["5000/tcp"][0].HostIp = "169.254.74.2",
+    entry => entry.Mounts[2].Source = entry.Mounts[2].Source.replace(".host-loopback", ""),
+    entry => entry.HostConfig.PortBindings["5000/tcp"].push({ HostIp: "0.0.0.0", HostPort: "5055" })]) {
+    const changed = structuredClone(value); mutate(changed); assert.throws(() => validateRegistry(changed, next));
+  }
+  assert.throws(() => validateRegistry(value, { ...next, registry: "169.254.74.2:5055/topomare" }));
+});
 test("registry drift cannot expose storage, keys, public ports or host privileges", () => {
   for (const mutate of [
     value => { value.HostConfig.PortBindings["5000/tcp"][0].HostIp = "0.0.0.0"; },

@@ -4,8 +4,8 @@ import { requireValue } from "../../scripts/lib/local-release-contract.mjs";
 
 export function validateRegistry(container, configuration) {
   const { registry, registryImage: image, registryStorage: storage } = configuration;
-  const match = /^127\.0\.0\.1:([1-9][0-9]{0,4})\/topomare$/u.exec(registry);
-  requireValue(match && Number(match[1]) <= 65535 && storage === "/srv/topomare-data/release-authority/registry",
+  const match = /^(127\.0\.0\.1|169\.254\.74\.1):([1-9][0-9]{0,4})\/topomare$/u.exec(registry);
+  requireValue(match && Number(match[2]) <= 65535 && storage === "/srv/topomare-data/release-authority/registry",
     "invalid registry configuration");
   const host = container.HostConfig;
   requireValue(container.Config.Image === image && container.Config.Labels?.["topomare.local-release-registry"] === "true",
@@ -18,13 +18,14 @@ export function validateRegistry(container, configuration) {
   "registry isolation or resource limits changed");
   const ports = host.PortBindings;
   requireValue(Object.keys(ports).length === 1 && ports["5000/tcp"]?.length === 1 &&
-    ports["5000/tcp"][0].HostIp === "127.0.0.1" && ports["5000/tcp"][0].HostPort === match[1],
+    ports["5000/tcp"][0].HostIp === match[1] && ports["5000/tcp"][0].HostPort === match[2],
   "registry must publish only its configured loopback port");
   const certificates = "/etc/topomare/rockingest/secrets/local-registry";
+  const qualifiedName = name => match[1] === "169.254.74.1" && name !== "ca.crt" ? name.replace(".", ".host-loopback.") : name;
   const expected = new Map([
     ["/var/lib/registry", [storage, true]],
-    ["/etc/distribution/config.yml", [`${certificates}/config.yml`, false]],
-    ...["server.crt", "server.key", "ca.crt"].map(name => [`/certs/${name}`, [`${certificates}/${name}`, false]]),
+    ["/etc/distribution/config.yml", [`${certificates}/${qualifiedName("config.yml")}`, false]],
+    ...["server.crt", "server.key", "ca.crt"].map(name => [`/certs/${name}`, [`${certificates}/${qualifiedName(name)}`, false]]),
   ]);
   requireValue(container.Mounts.length === expected.size, "registry has unexpected mounts");
   for (const mount of container.Mounts) {

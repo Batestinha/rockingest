@@ -254,7 +254,7 @@ run_recovery_executor() {
      && $port -ge 1 && $port -le 65535 \
      && ( $mode == local || $port -ge 1024 ) \
      && $user == topomare-recovery-executor \
-     && $image =~ ^(ghcr\.io/batestinha|127\.0\.0\.1:[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64}$ \
+     && $image =~ ^(ghcr\.io/batestinha|(127\.0\.0\.1|169\.254\.74\.1):[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64}$ \
      && $release_commit =~ ^[a-f0-9]{40}$ ]] || {
     printf 'recovery executor configuration is outside the reviewed interface\n' >&2
     return 65

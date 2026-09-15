@@ -57,7 +57,7 @@ def policy() -> dict:
     value = json.loads(POLICY.read_bytes())
     require(set(value) == {"schemaVersion", "registry", "principal", "namespace", "allowedSignersSha256"}
             and value["schemaVersion"] == "rockingest.recovery-image-trust.v1"
-            and re.fullmatch(r"127\.0\.0\.1:[1-9][0-9]{0,4}/topomare", value["registry"])
+            and re.fullmatch(r"(?:127\.0\.0\.1|169\.254\.74\.1):[1-9][0-9]{0,4}/topomare", value["registry"])
             and re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,79}", value["principal"])
             and value["namespace"] == "topomare-local-release-v1"
             and hashlib.sha256(TRUST.read_bytes()).hexdigest() == value["allowedSignersSha256"],
@@ -71,7 +71,17 @@ def validate_manifest(value: dict, reference: str, trust: dict) -> dict:
     require(value["schemaVersion"] == "rockingest.recovery-image.v1" and value["reference"] == reference
             and isinstance(reference, str) and "@" in reference, "recovery image reference differs")
     repository, digest = reference.split("@", 1)
-    require(repository in {trust["registry"] + "/rockingest-database", "ghcr.io/batestinha/rockingest-database"}
+    # The commissioned 5055 endpoint changed only its host-local address. Both
+    # exact immutable names remain valid under this same signer, including
+    # old cached receipts checked while staging a new image. Other ports and
+    # namespaces retain their original exact policy with no alias expansion.
+    registries = {trust["registry"]}
+    aliases = {"127.0.0.1:5055/topomare", "169.254.74.1:5055/topomare"}
+    if trust["registry"] in aliases:
+        registries.update(aliases)
+    repositories = {registry + "/rockingest-database" for registry in registries}
+    repositories.add("ghcr.io/batestinha/rockingest-database")
+    require(repository in repositories
             and DIGEST.fullmatch(digest) and DIGEST.fullmatch(value["imageId"])
             and HASH.fullmatch(value["archiveSha256"]), "untrusted recovery image identity")
     source = value["source"]

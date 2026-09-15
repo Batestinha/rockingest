@@ -15,6 +15,7 @@ import { checkedProcess, integrationCheck, scanImage } from "./checks.mjs";
 import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
 import { randomUUID } from "node:crypto";
 import { stageComponentEvidence } from "./component-evidence.mjs";
+import { validateRegistry } from "./validate-registry.mjs";
 import { canonicalJson, sha256, COMMIT, DIGEST, requireValue, validateLocalInventory } from "../../scripts/lib/local-release-contract.mjs";
 import { assertCurrentBase, importCandidate, git, promoteVerifiedCandidate, validatePromotionRequest } from "../../scripts/lib/parser-promotion.mjs";
 
@@ -48,7 +49,17 @@ async function configuration() {
     requireValue(typeof config[key] === "string" && config[key].startsWith("/srv/topomare-data/release-authority/") &&
       path.resolve(config[key]) === config[key], `invalid authority storage: ${key}`);
   }
-  requireValue(/^127\.0\.0\.1:[1-9][0-9]{0,4}\/topomare$/u.test(config.registry), "invalid authority registry");
+  requireValue(/^(?:127\.0\.0\.1|169\.254\.74\.1):[1-9][0-9]{0,4}\/topomare$/u.test(config.registry), "invalid authority registry");
+  if (config.registry.startsWith("169.254.74.1:")) {
+    execute("systemctl", ["is-active", "--quiet", "topomare-rockingest-registry-loopback.service"]);
+    const unit = "/etc/systemd/system/topomare-rockingest-registry-loopback.service";
+    await privateFile(unit);
+    requireValue(sha256(await readFile(unit)) === sha256(await readFile(path.join(installedRoot, "ops/local-release/topomare-rockingest-registry-loopback.service"))), "registry loopback startup unit differs from reviewed source");
+    execute("bash", [path.join(installedRoot, "ops/local-release/registry-loopback.sh"), "check"]);
+    const registry = JSON.parse(execute("docker", ["container", "inspect", "topomare-local-registry"]));
+    requireValue(registry.length === 1, "expected one local registry");
+    validateRegistry(registry[0], config);
+  }
   requireValue(/^rockingest-[a-z0-9-]+$/u.test(config.builder), "invalid dedicated builder");
   requireValue(Number.isInteger(config.buildMemoryMiB) && config.buildMemoryMiB >= 1024 && config.buildMemoryMiB <= 4096 &&
     Number.isInteger(config.verificationMemoryMiB) && config.verificationMemoryMiB >= 1024 && config.verificationMemoryMiB <= 4096,
@@ -196,7 +207,8 @@ export async function protectedCorpus(base, directory) {
   await mkdir(path.join(directory, "tests"), { mode: 0o700, recursive: true });
   for (const file of ["test_candidates.py", "test_parsers.py", "test_rendered_tables.py", "test_eval_parser.py",
     "test_ocr_regions.py", "test_topo_extraction.py", "test_map_extraction.py", "test_guidebook_observations.py",
-    "test_visual_observations.py", "test_component_evaluation.py", "test_georeference.py"]) {
+    "test_visual_observations.py", "test_component_evaluation.py", "test_georeference.py", "test_pdf_objects.py",
+    "test_evidence_pipeline.py", "test_topo_matching.py", "test_model_provenance.py", "test_release_component_staging.py"]) {
     // Older bases do not contain the extraction component test suites.
     if (!(await lstat(path.join(base, "workers/ingestion/tests", file)).catch(() => null))) continue;
     await copyFile(path.join(base, "workers/ingestion/tests", file), path.join(directory, "tests", file));

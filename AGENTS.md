@@ -60,7 +60,12 @@
   either file or place the private key in argv or an environment variable.
 - `compose.development.yaml` is development-only and may build/mount source.
 - The authoritative release path is local Git, bounded container builds, the
-  loopback mutual-TLS registry, and the host-profile SSH signer. Inventory V4
+  host-only mutual-TLS registry, and the host-profile SSH signer. Its current
+  endpoint is `169.254.74.1:5055`, assigned with host scope only to `lo`; the
+  exact pre-DNAT rule rejects new non-loopback requests and admits only tracked
+  replies to host-originated requests. This avoids
+  Docker's implicit insecure classification of `127/8`, which omits client
+  certificates. Historical `127.0.0.1` inventories remain readable. Inventory V4
   binds all seven roles and independent verification. Parser-only candidates
   at every risk level may merge and deploy after the required machine checks;
   there is no human code-review queue. Human Final Stamp for facts is unchanged.

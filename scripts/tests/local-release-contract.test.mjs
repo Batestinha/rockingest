@@ -41,6 +41,13 @@ test("local inventory binds seven roles, source, evidence and immutable local im
     x => x.artifacts[0].attestations.sbom.reference = `ghcr.io/foreign@${x.artifacts[0].digest}`,
   ]) { const changed = structuredClone(v); mutate(changed); assert.throws(() => validateLocalInventory(changed)); }
 });
+test("new host-only registry references preserve all seven digests and reject adjacent addresses", () => {
+  const next = JSON.parse(JSON.stringify(fixture()).replaceAll("127.0.0.1:5443", "169.254.74.1:5055"));
+  assert.equal(validateLocalInventory(next), next);
+  for (const host of ["169.254.74.2", "192.168.8.163", "0.0.0.0", "169.254.74.1.foreign.test"]) {
+    assert.throws(() => localReleaseTargets(`${host}:5055/topomare`));
+  }
+});
 test("all seven locally built roles require exact build receipts and signer", () => {
   const inventory = fixture();
   for (const target of localReleaseTargets(inventory.registry)) {

@@ -20,7 +20,7 @@ readonly executor_label=topomare.rockingest.recovery-executor=restore-rehearsal
   printf 'recovery executor launcher requires fixed service-account execution\n' >&2
   exit 77
 }
-[[ $image =~ ^(ghcr\.io/batestinha|127\.0\.0\.1:[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
+[[ $image =~ ^(ghcr\.io/batestinha|(127\.0\.0\.1|169\.254\.74\.1):[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
   printf 'recovery image is not the exact database repository and a digest\n' >&2
   exit 64
 }

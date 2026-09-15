@@ -49,7 +49,7 @@ cat > "$staging" <<'JSON'
   "buildInputs":"/srv/topomare-data/release-authority/inputs",
   "registryStorage":"/srv/topomare-data/release-authority/registry",
   "scannerCache":"/srv/topomare-data/release-authority/scanner-cache",
-  "registry":"127.0.0.1:5055/topomare",
+  "registry":"169.254.74.1:5055/topomare",
   "builder":"rockingest-local",
   "buildMemoryMiB":1536,
   "verificationMemoryMiB":1536,
@@ -62,7 +62,20 @@ cat > "$staging" <<'JSON'
 JSON
 if [[ -e $configuration || -L $configuration ]]; then
   [[ -f $configuration && ! -L $configuration && $(stat -c '%u:%g:%h:%a' "$configuration") == 0:0:1:600 ]]
-  cmp "$staging" "$configuration"
+  # Preserve commissioned resource limits, retained inputs and optional fixture
+  # controller settings. The only automatic configuration migration is the
+  # exact host-only registry endpoint, with the original bytes retained.
+  jq -e '.schemaVersion == "rockingest.local-release-authority.v1" and
+    (.registry == "127.0.0.1:5055/topomare" or .registry == "169.254.74.1:5055/topomare")' "$configuration" >/dev/null
+  if [[ $(jq -r .registry "$configuration") == 127.0.0.1:5055/topomare ]]; then
+    previous_configuration=/etc/topomare/rockingest/local-release.before-host-loopback.json
+    if [[ -e $previous_configuration || -L $previous_configuration ]]; then
+      [[ -f $previous_configuration && ! -L $previous_configuration && $(stat -c '%u:%g:%h:%a' "$previous_configuration") == 0:0:1:600 ]]
+      cmp "$previous_configuration" "$configuration"
+    else install -o 0 -g 0 -m 0600 "$configuration" "$previous_configuration"; fi
+    jq '.registry="169.254.74.1:5055/topomare"' "$configuration" > "$staging"
+    install -o 0 -g 0 -m 0600 "$staging" "$configuration"
+  fi
 else install -o 0 -g 0 -m 0600 "$staging" "$configuration"; fi
 rm "$staging"
 
@@ -85,7 +98,9 @@ if [[ -e $installed || -L $installed ]]; then
 else ln -s "$version" "$installed"; fi
 install -o 0 -g 0 -m 0644 "$version/ops/local-release/topomare-rockingest-local-release.service" /etc/systemd/system/
 install -o 0 -g 0 -m 0644 "$version/ops/local-release/topomare-rockingest-local-release.timer" /etc/systemd/system/
+install -o 0 -g 0 -m 0644 "$version/ops/local-release/topomare-rockingest-registry-loopback.service" /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now topomare-rockingest-registry-loopback.service
 # Enable the consumer only after signed recovery, all release gates and the
 # initial deployment have been commissioned successfully.
 printf 'local authority source and configuration provisioned; timer remains disabled\n'
