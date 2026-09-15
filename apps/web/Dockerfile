@@ -11,8 +11,10 @@ COPY apps/development-mobile/package.json apps/development-mobile/package.json
 
 RUN npm ci --workspace @topomare/rockingest-web --include-workspace-root
 
+COPY packages/core packages/core
 COPY apps/web apps/web
-RUN npm --workspace @topomare/rockingest-web run build
+RUN npm --workspace @topomare/rockingest-core run build \
+  && npm --workspace @topomare/rockingest-web run build
 
 # Rebuild the exact stable Caddy source with the current Go toolchain and
 # explicit module floors. The upstream runtime image currently carries a
