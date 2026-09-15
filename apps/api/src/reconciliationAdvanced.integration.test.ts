@@ -214,3 +214,44 @@ databaseTest("an oversized single context produces a visible blocker without sil
     await pool.end();
   }
 });
+
+databaseTest("historical backfill is bounded, source-selected, replayable and excludes existing approval and older OCR generations", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const service = new ReconciliationService(pool); const subjects = new ReviewSubjectService(pool);
+  try {
+    const scope = randomUUID(); const eligible = [];
+    for (let index = 0; index < 3; index += 1) eligible.push(await source(pool, scope, `Unreviewed route ${index}`));
+    const outside = await source(pool, randomUUID(), "Outside selected source set");
+    const historical = await source(pool, scope, "Old extraction"); const current = await source(pool, scope, "Current extraction", historical.documentId);
+    eligible.push(current);
+    const legacy = await source(pool, scope, "Existing legacy Final Stamp");
+    await pool.query("INSERT INTO reviewers(id,display_name) VALUES($1,'Isolated backfill reviewer') ON CONFLICT DO NOTHING", [actor.topomareUserId]);
+    const decision = (await pool.query("INSERT INTO review_decisions(candidate_entity_id,reviewer_id,decision,notes) VALUES($1,$2,'approved','Existing fixture approval') RETURNING id", [legacy.candidateId, actor.topomareUserId])).rows[0].id;
+    const proposal = (await pool.query(`INSERT INTO codex_candidate_decision_proposals(candidate_entity_id,status,requested_decision,applied_decision,proposed_decision_json,
+      rationale,final_reviewer_id,final_decision_id,finalized_at) VALUES($1,'applied','approved','approved','{}','Existing fixture Final Stamp',$2,$3,now()) RETURNING id`, [legacy.candidateId, actor.topomareUserId, decision])).rows[0].id;
+    const sealed = await source(pool, scope, "Sealed cluster");
+    const cluster = await approve(subjects, await service.create(actor, { requestId: randomUUID(), candidateIds: [sealed.candidateId], reason: "Previously reviewed source" }));
+    const snapshotId = await sealFixture(pool, cluster);
+    const pending = await source(pool, scope, "Unfinished OCR page"); const pageId = randomUUID();
+    await pool.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content) VALUES($1,$2,$3,1,'Pending OCR')", [pageId, pending.documentId, pending.runId]);
+    await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'ocr_region_set_v2','fixture','1','{"regions":[{"regionId":"unfinished"}]}')`, [pending.runId, pageId]);
+    const sourceDocumentIds = [...eligible.map((entry) => entry.documentId), legacy.documentId, sealed.documentId, pending.documentId];
+    const before = (await pool.query("SELECT envelope_canonical_json,evidence_canonical_json FROM catalog_subject_publication_snapshots WHERE id=$1", [snapshotId])).rows[0];
+    await assert.rejects(service.backfill(actor, { requestId: randomUUID(), sourceDocumentIds, limit: 101 }), /less than or equal to 100/);
+    const request = { requestId: randomUUID(), sourceDocumentIds, limit: 2 };
+    const first = await service.backfill(actor, request); assert.deepEqual(await service.backfill(actor, request), first);
+    assert.equal((first.clusters as ReviewSubject[]).length, 2);
+    const second = await service.backfill(actor, { ...request, requestId: randomUUID(), afterCandidateId: first.nextAfterCandidateId });
+    assert.equal((second.clusters as ReviewSubject[]).length, 2);
+    const final = await service.backfill(actor, { ...request, requestId: randomUUID(), afterCandidateId: second.nextAfterCandidateId });
+    assert.deepEqual(final.clusters, []); assert.equal(final.nextAfterCandidateId, null);
+    const created = [...first.clusters as ReviewSubject[], ...second.clusters as ReviewSubject[]];
+    assert.ok(created.every((subject) => subject.stamp === null));
+    assert.deepEqual(new Set(created.flatMap((subject) => subject.payload.memberCandidateIds as string[])), new Set(eligible.map((entry) => entry.candidateId)));
+    for (const entry of [outside, historical, legacy, pending]) assert.equal((await pool.query("SELECT 1 FROM current_reconciliation_memberships WHERE candidate_id=$1", [entry.candidateId])).rowCount, 0);
+    assert.equal((await subjects.get(cluster.subjectId)).stamp!.id, cluster.stamp!.id);
+    assert.deepEqual((await pool.query("SELECT envelope_canonical_json,evidence_canonical_json FROM catalog_subject_publication_snapshots WHERE id=$1", [snapshotId])).rows[0], before);
+    assert.equal((await pool.query("SELECT final_decision_id FROM codex_candidate_decision_proposals WHERE id=$1", [proposal])).rows[0].final_decision_id, decision);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM review_subject_stamps WHERE subject_id=ANY($1::uuid[])", [created.map((subject) => subject.subjectId)])).rows[0].n, 0);
+  } finally { await pool.end(); }
+});

@@ -22,7 +22,8 @@ interface CandidateRecord extends IdentityCandidate {
   confirmedDate: FieldObservation["confirmedDate"]; sourceSha256: string; sourceKind: string; capturedAt: string;
 }
 const RefreshSchema = ClusterMutationSchema;
-const BackfillSchema = z.object({ requestId: z.string().uuid(), limit: z.number().int().min(1).max(100).default(50), afterCandidateId: z.string().uuid().optional() }).strict();
+const BackfillSchema = z.object({ requestId: z.string().uuid(), limit: z.number().int().min(1).max(100).default(50), afterCandidateId: z.string().uuid().optional(),
+  sourceDocumentIds: z.array(z.string().uuid()).min(1).max(100).optional() }).strict();
 function asRecord(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 function fieldValue(value: unknown): unknown { return value && typeof value === "object" && !Array.isArray(value) && "value" in value ? (value as { value: unknown }).value : value; }
 function textField(payload: Record<string, unknown>, field: string): string | undefined {
@@ -477,7 +478,8 @@ export class ReconciliationService {
         AND NOT EXISTS(SELECT 1 FROM codex_candidate_decision_proposals p WHERE p.candidate_entity_id=c.id AND p.status='applied')
         AND r.id=(SELECT id FROM ingestion_runs WHERE source_document_id=c.source_document_id AND status='completed' ORDER BY created_at DESC,id DESC LIMIT 1)
         AND rockingest_page_adjudications_complete(r.id)
-        ORDER BY c.id LIMIT $2`, [input.afterCandidateId ?? null, input.limit])).rows;
+        AND($3::uuid[] IS NULL OR c.source_document_id=ANY($3::uuid[]))
+        ORDER BY c.id LIMIT $2`, [input.afterCandidateId ?? null, input.limit, input.sourceDocumentIds ?? null])).rows;
       const clusters: ReviewSubject[] = [];
       for (const row of rows) clusters.push(await createCluster(client, { candidateIds: [String(row.id)], requestId: input.requestId,
         reason: "Bounded backfill of unsealed and unsubmitted historical evidence", confirmAmbiguousIdentity: false }));

@@ -8,7 +8,7 @@ import { ReviewSubjectService, assertCurrentSubjectStamp } from "./reviewSubject
 import { PlaceEvidenceService } from "./placeEvidenceService.js";
 import { listPlaceEvidenceItems } from "./placeEvidenceReads.js";
 import { evidenceHash, registerEvidenceCitation } from "./evidenceReviewStore.js";
-import { sourceReviewReadiness } from "./reconciliationCoordinator.js";
+import { sourceReviewReadiness, sourceReviewReadinessPage } from "./reconciliationCoordinator.js";
 import { prepareQrCaptureImport } from "./qrCaptureEvidence.js";
 import { createSourceReviewReadinessCache } from "./sourceReviewReadinessCache.js";
 import { sourceReviewGeneration } from "./sourceReviewGeneration.js";
@@ -518,5 +518,30 @@ databaseTest("identical coordinate wording on different source pages retains bot
     assert.ok(rows.every((row) => JSON.stringify(row.payload_json) === JSON.stringify(rows[0].payload_json)));
     assert.deepEqual((await place.importArtifact(actor, artifacts[1]!, { requestId: randomUUID() })).itemIds, second.itemIds);
     assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.pendingEvidenceImports, 0);
+  } finally { await pool.end(); }
+});
+
+databaseTest("readiness generation sees same-timestamp source edits and rejects changes during a page", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  try {
+    const source = await fixture(pool); const candidateId = randomUUID();
+    await pool.query(`INSERT INTO candidate_entities(id,ingestion_run_id,source_document_id,source_page_id,entity_type,raw_payload,source_citations)
+      VALUES($1,$2,$3,$4,'boulder_problem','{"name":{"value":"Original"}}','[]')`, [candidateId, source.runId, source.documentId, source.pageId]);
+    const before = await sourceReviewGeneration(pool);
+    const timestamp = (await pool.query("SELECT updated_at FROM candidate_entities WHERE id=$1", [candidateId])).rows[0].updated_at;
+    await pool.query("UPDATE candidate_entities SET raw_payload='{\"name\":{\"value\":\"Corrected\"}}' WHERE id=$1", [candidateId]);
+    assert.equal(String((await pool.query("SELECT updated_at FROM candidate_entities WHERE id=$1", [candidateId])).rows[0].updated_at), String(timestamp));
+    assert.notEqual(await sourceReviewGeneration(pool), before);
+    let changed = false;
+    const interleaved = { query: async (statement: string, values?: unknown[]) => {
+      const result = await pool.query(statement, values);
+      if (!changed && statement.startsWith("WITH counts AS")) {
+        changed = true;
+        await pool.query("UPDATE candidate_entities SET raw_payload='{\"name\":{\"value\":\"Changed during inspection\"}}' WHERE id=$1", [candidateId]);
+      }
+      return result;
+    } };
+    await assert.rejects(sourceReviewReadinessPage(interleaved, [source.documentId]), /changed while readiness was being inspected/);
+    assert.equal(changed, true);
   } finally { await pool.end(); }
 });

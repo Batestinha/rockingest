@@ -6,6 +6,7 @@ import test from "node:test";
 import pg from "pg";
 import { runMigrationLedger } from "./migrationLedger.js";
 import { ReviewSubjectService } from "./reviewSubjectService.js";
+import { sourceReviewReadiness } from "./reconciliationCoordinator.js";
 
 const bootstrapUrl = process.env.ROCKINGEST_ROLE_TEST_BOOTSTRAP_URL;
 const roleTest = bootstrapUrl ? test : test.skip;
@@ -122,6 +123,8 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       dependencies: [], sourceDocumentIds: [documentId], citationIds: [citationId], reason: "Review fixture raster" });
       const stamped = await subjects.stamp(reviewer, asset.subjectId, { requestId: randomUUID(), expectedRevision: 1, expectedDependencySha256: asset.dependencySha256, decision: "approve" });
       assert.equal(stamped.stamp?.reviewerId, reviewer.topomareUserId);
+      const readiness = (await sourceReviewReadiness(apiPool, [documentId]))[0]!;
+      assert.equal(readiness.currentApproved, 1); assert.equal(readiness.complete, true);
       await denied(runtime, "INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision) VALUES($1,1,$2,$3,'approve')", [asset.subjectId, asset.dependencySha256, reviewer.topomareUserId]);
       const job = (await api.query("INSERT INTO evidence_computation_jobs(kind,subject_id,expected_revision,request_json,requested_by_user_id) VALUES('affine_georeference',$1,1,'{}',$2) RETURNING id", [asset.subjectId, reviewer.topomareUserId])).rows[0].id;
       await runtime.query("UPDATE evidence_computation_jobs SET state='running',attempt_count=1,started_at=clock_timestamp() WHERE id=$1", [job]);
