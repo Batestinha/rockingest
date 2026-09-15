@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   CandidateIdentityUpdateSchema, ClusterCreateSchema, ClusterMergeSchema, ClusterMutationSchema, ClusterPayloadSchema,
-  ClusterSplitSchema, EditionAssertionSchema, FieldOverrideSchema, IdentityContextSchema, MatchBatchSchema, PriorityPolicySchema,
+  ClusterSplitSchema, EditionAssertionSchema, FieldOverrideSchema, IdentityContextSchema, MatchBatchSchema, MatchDecisionReviewSchema, PriorityPolicySchema,
   SourceWorkCreateSchema, compatibleHierarchy, isSafetySensitive, matchCandidates, resolveField, splitMembership,
   type ActivePriorityPolicy, type ClusterPayload, type FieldObservation, type IdentityCandidate, type IdentityContext,
-  type ReviewSubject
+  type ReviewSubject, type IdentityMatch
 } from "@topomare/rockingest-core";
 import {
   EvidenceReviewError, assertEvidenceCitations, evidenceDate, evidenceHash, evidenceOperation, evidenceRow, registerEvidenceCitation,
@@ -155,7 +155,7 @@ async function membership(client: EvidenceClient, clusterId: string, candidateId
 }
 async function createCluster(client: EvidenceClient, input: {
   candidateIds: string[]; requestId: string; reason: string; confirmAmbiguousIdentity: boolean; actor?: WorkspaceActor;
-  lineage?: ClusterPayload["lineage"]
+  lineage?: ClusterPayload["lineage"]; identityReviewRequired?: boolean
 }): Promise<ReviewSubject> {
   if (new Set(input.candidateIds).size !== input.candidateIds.length) throw new EvidenceReviewError(400, "duplicate_candidate", "Candidate membership must be unique");
   const records = await candidates(client, input.candidateIds, true);
@@ -167,7 +167,7 @@ async function createCluster(client: EvidenceClient, input: {
   await client.query("INSERT INTO review_subjects(id,subject_kind) VALUES($1,'reconciliation')", [clusterId]);
   await client.query("INSERT INTO reconciliation_clusters(id,entity_type) VALUES($1,$2)", [clusterId, records[0]!.entityType]);
   for (const candidate of records) await membership(client, clusterId, candidate.id, "joined", input.requestId, input.reason, input.actor);
-  const built = await clusterPayload(client, clusterId, { identityReviewRequired: ambiguous && !input.confirmAmbiguousIdentity, ...(input.lineage ? { lineage: input.lineage } : {}) });
+  const built = await clusterPayload(client, clusterId, { identityReviewRequired: input.identityReviewRequired ?? (ambiguous && !input.confirmAmbiguousIdentity), ...(input.lineage ? { lineage: input.lineage } : {}) });
   return appendSubjectRevision(client, clusterId, { expectedRevision: 0, payload: built.payload, dependencies: [], sourceDocumentIds: built.payload.sourceDocumentIds,
     citationIds: built.citationIds, reason: input.reason, ...(input.actor ? { actor: input.actor } : {}) });
 }
@@ -182,6 +182,98 @@ export async function loadStampedReconciliation(client: EvidenceClient, clusterI
     sourceWorkId: member.sourceWorkId, editionAssertionId: member.editionAssertionId, confirmedDate: member.confirmedDate,
     identity: member.identity, citationIds: member.citationIds, payload: member.payload }));
   return { ...subject, memberSources };
+}
+
+function identityFingerprint(left: CandidateRecord, right: CandidateRecord): string {
+  return evidenceHash([left, right].sort((a, b) => a.id.localeCompare(b.id)).map((candidate) => ({ id: candidate.id, entityType: candidate.entityType, name: candidate.name, identity: candidate.identity })));
+}
+
+async function recordPartitionDecisions(client: EvidenceClient, groups: string[][], input: { requestId: string; reason: string; citationIds: string[] }, actor: WorkspaceActor): Promise<void> {
+  const ids = groups.flat();
+  const pairs = (await client.query(`SELECT DISTINCT ON(least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id)) *
+    FROM reconciliation_match_decisions WHERE left_candidate_id=ANY($1::uuid[]) AND right_candidate_id=ANY($1::uuid[])
+    ORDER BY least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id),sequence DESC LIMIT 5001`, [ids])).rows;
+  if (pairs.length > 5000) throw new EvidenceReviewError(400, "identity_review_limit", "A single merge or split is bounded to 5000 prior identity decisions");
+  if (!pairs.length) return;
+  const records = new Map((await candidates(client, ids)).map((candidate) => [candidate.id, candidate]));
+  for (const pair of pairs) {
+    const left = records.get(String(pair.left_candidate_id))!; const right = records.get(String(pair.right_candidate_id))!;
+    const same = groups.findIndex((group) => group.includes(left.id)) === groups.findIndex((group) => group.includes(right.id));
+    await client.query(`INSERT INTO reconciliation_match_decisions(operation_id,left_candidate_id,right_candidate_id,status,basis,detail_json,actor_topomare_user_id)
+      VALUES($1,$2,$3,$4,'human_membership_review',$5::jsonb,$6)`, [input.requestId, left.id, right.id, same ? "human_match" : "human_distinct",
+      JSON.stringify({ identitySha256: identityFingerprint(left, right), reason: input.reason, citationIds: input.citationIds, reviewedMatchId: pair.id }), actor.topomareUserId]);
+  }
+}
+
+async function applyMatchingGroups(client: EvidenceClient, records: CandidateRecord[], matches: IdentityMatch[], operationId: string, previousCandidateIds?: string[]): Promise<{ clusters: ReviewSubject[]; reviewNeeded: Record<string, unknown>[] }> {
+  const rows = (await client.query(`SELECT m.candidate_id::text,m.cluster_id::text FROM current_reconciliation_memberships m JOIN candidate_entities c ON c.id=m.candidate_id
+    WHERE c.source_document_id=ANY($1::uuid[]) AND ($2::uuid[] IS NULL OR c.id=ANY($2::uuid[])) ORDER BY c.id LIMIT 1001`,
+  [[...new Set(records.map((record) => record.sourceDocumentId))], previousCandidateIds ? [...previousCandidateIds, ...records.map((record) => record.id)] : null])).rows;
+  if (rows.length > 1000) throw new EvidenceReviewError(400, "matching_context_limit", "This identity context has more than 1000 prior memberships and requires narrower review");
+  const membershipByCandidate = new Map(rows.map((row) => [String(row.candidate_id), String(row.cluster_id)]));
+  const latestIds = new Set(records.map((record) => record.id));
+  const previous = await candidates(client, rows.filter((row) => !latestIds.has(String(row.candidate_id))).map((row) => String(row.candidate_id)));
+  const replacements = new Map<string, string>();
+  for (const documentId of new Set(records.map((record) => record.sourceDocumentId))) {
+    const earlier = previous.filter((record) => record.sourceDocumentId === documentId);
+    const current = records.filter((record) => record.sourceDocumentId === documentId);
+    if (earlier.length + current.length > 1000) throw new EvidenceReviewError(400, "matching_context_limit", "This source identity context exceeds the 1000-candidate alignment bound");
+    // The two contexts identify extraction generations, not independent source documents.
+    const alignment = matchCandidates([...earlier.map((record) => ({ ...record, sourceDocumentId: `previous:${documentId}` })), ...current]);
+    for (const pair of alignment.filter((match) => match.status === "unique_match")) {
+      const old = earlier.find((record) => record.id === pair.leftCandidateId || record.id === pair.rightCandidateId);
+      const next = current.find((record) => record.id === pair.leftCandidateId || record.id === pair.rightCandidateId);
+      if (old && next && !membershipByCandidate.has(next.id)) replacements.set(next.id, old.id);
+    }
+  }
+  const occupied = (id: string) => membershipByCandidate.get(id) ?? membershipByCandidate.get(replacements.get(id) ?? "");
+  const legacyProtected = new Set((await client.query("SELECT candidate_entity_id::text FROM catalog_proposal_snapshots WHERE candidate_entity_id=ANY($1::uuid[])", [records.map((record) => record.id)])).rows.map((row) => String(row.candidate_entity_id)));
+  const visited = new Set<string>(); const clusters: ReviewSubject[] = []; const reviewNeeded: Record<string, unknown>[] = [];
+  const edges = matches.filter((match) => match.status === "unique_match");
+  for (const record of records) {
+    if (visited.has(record.id)) continue;
+    const group = new Set([record.id]); const stack = [record.id];
+    while (stack.length) {
+      const id = stack.pop()!;
+      for (const edge of edges) {
+        const neighbour = edge.leftCandidateId === id ? edge.rightCandidateId : edge.rightCandidateId === id ? edge.leftCandidateId : null;
+        if (neighbour && !group.has(neighbour)) { group.add(neighbour); stack.push(neighbour); }
+      }
+    }
+    group.forEach((id) => visited.add(id));
+    const groupRecords = records.filter((candidate) => group.has(candidate.id));
+    const clusterIds = [...new Set([...group].map(occupied).filter((id): id is string => Boolean(id)))];
+    const review = (reason: string) => reviewNeeded.push({ candidateIds: [...group], clusterIds, reason });
+    if (group.size > 500) { review("cluster_member_limit"); continue; }
+    if (new Set(groupRecords.map((candidate) => candidate.sourceDocumentId)).size !== group.size) { review("competing_transitive_alignment"); continue; }
+    if (clusterIds.length > 1) { review("existing_clusters_require_explicit_merge"); continue; }
+    if ([...group].some((id) => legacyProtected.has(id))) { review("sealed_legacy_identity_requires_review"); continue; }
+    const ambiguous = groupRecords.some((candidate) => !candidate.identity.hierarchyCertain || (!candidate.identity.hierarchy.length && candidate.entityType !== "area")) ||
+      matches.some((match) => match.status === "needs_match_review" && (group.has(match.leftCandidateId) || group.has(match.rightCandidateId)));
+    if (!clusterIds.length) {
+      const created = await createCluster(client, { candidateIds: [...group], requestId: operationId, reason: "Deterministic source identity reconciliation",
+        confirmAmbiguousIdentity: false, identityReviewRequired: ambiguous });
+      clusters.push(created); group.forEach((id) => membershipByCandidate.set(id, created.subjectId)); continue;
+    }
+    const clusterId = clusterIds[0]!;
+    const additions = groupRecords.filter((candidate) => !membershipByCandidate.has(candidate.id));
+    if (!additions.length) continue;
+    if (ambiguous) { review("ambiguous_membership_requires_review"); continue; }
+    if (await protectedCluster(client, clusterId)) { review("sealed_or_submitted_identity_requires_review"); continue; }
+    const currentIds = await currentMembers(client, clusterId);
+    const currentRecords = await candidates(client, currentIds);
+    if (currentIds.length + additions.length - additions.filter((candidate) => replacements.has(candidate.id)).length > 500) { review("cluster_member_limit"); continue; }
+    if (additions.some((candidate) => currentRecords.some((member) => member.sourceDocumentId === candidate.sourceDocumentId && member.id !== replacements.get(candidate.id)))) { review("same_source_competing_extraction"); continue; }
+    const before = await loadSubject(client, clusterId);
+    for (const addition of additions) {
+      const old = replacements.get(addition.id);
+      if (old) await membership(client, clusterId, old, "left", operationId, "Superseded extraction from the same source document");
+      await membership(client, clusterId, addition.id, "joined", operationId, old ? "Revised extraction; source identity unchanged" : "Unique cross-source identity alignment");
+      membershipByCandidate.set(addition.id, clusterId);
+    }
+    clusters.push(await refreshCluster(client, clusterId, { expectedRevision: before.revision, reason: "Reconciled current source observations", identityReviewRequired: false }));
+  }
+  return { clusters, reviewNeeded };
 }
 
 export class ReconciliationService {
@@ -216,6 +308,7 @@ export class ReconciliationService {
       const predecessors = ids.filter((id) => id !== survivorId);
       const totalMembers = [...snapshots.values()].reduce((count, subject) => count + (subject.payload.memberCandidateIds as unknown[]).length, 0);
       if (totalMembers > 500) throw new EvidenceReviewError(400, "cluster_member_limit", "A reconciliation cluster is limited to 500 source candidates");
+      await recordPartitionDecisions(client, [[...snapshots.values()].flatMap((subject) => subject.payload.memberCandidateIds as string[])], input, actor);
       for (const predecessor of predecessors) {
         const old = snapshots.get(predecessor)!;
         for (const candidateId of await currentMembers(client, predecessor)) {
@@ -244,6 +337,7 @@ export class ReconciliationService {
         { previouslySubmitted: protectedHistory, ...(input.survivorGroupIndex !== undefined ? { survivorGroupIndex: input.survivorGroupIndex } : {}) }); }
       catch (error) { throw new EvidenceReviewError(400, "invalid_split", error instanceof Error ? error.message : "Invalid membership partition"); }
       await assertEvidenceCitations(client, input.citationIds, original.sourceDocumentIds);
+      await recordPartitionDecisions(client, partition.groups, input, actor);
       const results: ReviewSubject[] = [];
       for (const [index, group] of partition.groups.entries()) {
         if (index === partition.survivorGroupIndex) continue;
@@ -294,7 +388,9 @@ export class ReconciliationService {
   }
   async match(actor: WorkspaceActor, raw: unknown): Promise<Record<string, unknown>> {
     const input = MatchBatchSchema.parse(raw);
-    return evidenceOperation(this.pool, actor, "reconciliation.match", input, async (client) => {
+    return evidenceOperation(this.pool, actor, "reconciliation.match", input, (client) => this.matchWithinTransaction(client, input));
+  }
+  async matchWithinTransaction(client: EvidenceClient, input: z.infer<typeof MatchBatchSchema>): Promise<Record<string, unknown>> {
       const rows = (await client.query(`SELECT c.id::text FROM candidate_entities c JOIN ingestion_runs r ON r.id=c.ingestion_run_id
         WHERE c.source_document_id=ANY($1::uuid[]) AND r.status='completed'
         AND r.id=(SELECT id FROM ingestion_runs WHERE source_document_id=c.source_document_id AND status='completed' ORDER BY created_at DESC,id DESC LIMIT 1)
@@ -303,34 +399,69 @@ export class ReconciliationService {
       const ready = (await client.query(`SELECT r.id FROM ingestion_runs r WHERE r.id=ANY(SELECT DISTINCT ingestion_run_id FROM candidate_entities WHERE id=ANY($1::uuid[]))
         AND NOT rockingest_page_adjudications_complete(r.id)`, [rows.map((row) => row.id)])).rows;
       if (ready.length) throw new EvidenceReviewError(409, "ocr_adjudications_pending", "Reconciliation waits for every source page OCR adjudication");
-      const records = await candidates(client, rows.map((row) => String(row.id)), true);
-      const matches = matchCandidates(records);
-      for (const match of matches) await client.query(`INSERT INTO reconciliation_match_decisions(operation_id,left_candidate_id,right_candidate_id,status,basis,detail_json)
-        VALUES($1,$2,$3,$4,$5,$6::jsonb)`, [input.requestId, match.leftCandidateId, match.rightCandidateId, match.status, match.basis, JSON.stringify(match)]);
-      const created: ReviewSubject[] = [];
-      if (input.applyUniqueMatches) {
-        const memberships = (await client.query("SELECT candidate_id::text FROM current_reconciliation_memberships WHERE candidate_id=ANY($1::uuid[])", [records.map((candidate) => candidate.id)])).rows;
-        const occupied = new Set(memberships.map((row) => String(row.candidate_id)));
-        const edges = matches.filter((match) => match.status === "unique_match");
-        for (const record of records) {
-          if (occupied.has(record.id)) continue;
-          const group = new Set([record.id]); const stack = [record.id];
-          while (stack.length) {
-            const id = stack.pop()!;
-            for (const edge of edges) {
-              const neighbour = edge.leftCandidateId === id ? edge.rightCandidateId : edge.rightCandidateId === id ? edge.leftCandidateId : null;
-              if (neighbour && !group.has(neighbour) && !occupied.has(neighbour)) { group.add(neighbour); stack.push(neighbour); }
-            }
-          }
-          const groupRecords = records.filter((candidate) => group.has(candidate.id));
-          // Cross-edition transitivity cannot smuggle two distinct candidates from one source into an automatic cluster.
-          if (new Set(groupRecords.map((candidate) => candidate.sourceDocumentId)).size !== group.size) continue;
-          const subject = await createCluster(client, { candidateIds: [...group], requestId: input.requestId, reason: "Deterministic source identity reconciliation",
-            confirmAmbiguousIdentity: false });
-          created.push(subject); group.forEach((id) => occupied.add(id));
+      return this.matchCandidateContext(client, { ...input, candidateIds: rows.map((row) => String(row.id)) });
+  }
+  /** The coordinator supplies a complete indexed context, including every competing candidate. */
+  async matchCandidateContext(client: EvidenceClient, input: {
+    requestId: string; sourceDocumentIds: string[]; candidateIds: string[]; previousCandidateIds?: string[]; applyUniqueMatches: boolean
+  }): Promise<Record<string, unknown>> {
+      if (input.candidateIds.length + (input.previousCandidateIds?.length ?? 0) > 1000) throw new EvidenceReviewError(400, "matching_context_limit", "One complete identity context is bounded to 1000 candidates");
+      const records = await candidates(client, input.candidateIds, true);
+      const invalid = (await client.query(`SELECT c.id FROM candidate_entities c JOIN ingestion_runs r ON r.id=c.ingestion_run_id WHERE c.id=ANY($1::uuid[]) AND
+        (r.id<>(SELECT id FROM ingestion_runs WHERE source_document_id=c.source_document_id AND status='completed' ORDER BY created_at DESC,id DESC LIMIT 1)
+         OR NOT rockingest_page_adjudications_complete(r.id)) LIMIT 1`, [input.candidateIds])).rows;
+      if (invalid.length) throw new EvidenceReviewError(409, "source_generation_changed", "The complete source generation must be current and OCR-adjudicated");
+      const matches: Array<IdentityMatch & { matchId: string; identitySha256: string }> = [];
+      for (const match of matchCandidates(records)) {
+        const left = records.find((candidate) => candidate.id === match.leftCandidateId)!;
+        const right = records.find((candidate) => candidate.id === match.rightCandidateId)!;
+        const identitySha256 = identityFingerprint(left, right);
+        const human = (await client.query(`SELECT status,detail_json FROM reconciliation_match_decisions WHERE actor_topomare_user_id IS NOT NULL
+          AND ((left_candidate_id=$1 AND right_candidate_id=$2) OR (left_candidate_id=$2 AND right_candidate_id=$1)) ORDER BY sequence DESC LIMIT 1`, [left.id, right.id])).rows[0];
+        if (human && (human.detail_json as Record<string, unknown>).identitySha256 === identitySha256) {
+          match.status = human.status === "human_match" ? "unique_match" : "no_match"; match.basis = String(human.status);
         }
+        const row = evidenceRow((await client.query(`INSERT INTO reconciliation_match_decisions(operation_id,left_candidate_id,right_candidate_id,status,basis,detail_json)
+          VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`, [input.requestId, left.id, right.id, match.status, match.basis, JSON.stringify({ ...match, identitySha256 })])).rows);
+        matches.push({ ...match, matchId: String(row.id), identitySha256 });
       }
-      return { matches, clusters: created, sourceDocumentIds: input.sourceDocumentIds };
+      const applied = input.applyUniqueMatches ? await applyMatchingGroups(client, records, matches, input.requestId, input.previousCandidateIds) : { clusters: [], reviewNeeded: [] };
+      return { matches, ...applied, sourceDocumentIds: input.sourceDocumentIds };
+  }
+  async reviewMatch(actor: WorkspaceActor, matchId: string, raw: unknown): Promise<Record<string, unknown>> {
+    const input = MatchDecisionReviewSchema.parse(raw);
+    return evidenceOperation(this.pool, actor, `reconciliation.match_review:${matchId}`, input, async (client) => {
+      const prior = evidenceRow((await client.query("SELECT * FROM reconciliation_match_decisions WHERE id=$1", [matchId])).rows);
+      const pair = await candidates(client, [String(prior.left_candidate_id), String(prior.right_candidate_id)]);
+      const superseded = (await client.query(`SELECT c.id FROM candidate_entities c WHERE c.id=ANY($1::uuid[]) AND c.ingestion_run_id<>
+        (SELECT id FROM ingestion_runs WHERE source_document_id=c.source_document_id AND status='completed' ORDER BY created_at DESC,id DESC LIMIT 1) LIMIT 1`,
+      [pair.map((candidate) => candidate.id)])).rows;
+      if (superseded.length) throw new EvidenceReviewError(409, "stale_revision", "This match refers to a superseded source extraction");
+      const left = pair.find((candidate) => candidate.id === prior.left_candidate_id)!; const right = pair.find((candidate) => candidate.id === prior.right_candidate_id)!;
+      if (identityFingerprint(left, right) !== input.expectedIdentitySha256) throw new EvidenceReviewError(409, "stale_revision", "Candidate identity evidence changed since this match was reviewed");
+      await assertEvidenceCitations(client, input.citationIds, [left.sourceDocumentId, right.sourceDocumentId]);
+      const actual = (await client.query("SELECT candidate_id,cluster_id::text FROM current_reconciliation_memberships WHERE candidate_id=ANY($1::uuid[])", [[left.id, right.id]])).rows;
+      const clusterIds = [...new Set(actual.map((row) => String(row.cluster_id)))];
+      if (input.clusters.length !== clusterIds.length || input.clusters.some((cluster) => !clusterIds.includes(cluster.clusterId))) throw new EvidenceReviewError(409, "stale_revision", "Match review must bind every current cluster revision");
+      const subjects: ReviewSubject[] = [];
+      for (const cluster of input.clusters) {
+        const subject = await loadSubject(client, cluster.clusterId); requireRevision(subject.revision, cluster.expectedRevision); subjects.push(subject);
+      }
+      const id = randomUUID();
+      await client.query(`INSERT INTO reconciliation_match_decisions(id,operation_id,left_candidate_id,right_candidate_id,status,basis,detail_json,actor_topomare_user_id)
+        VALUES($1,$2,$3,$4,$5,'human_review',$6::jsonb,$7)`, [id, input.requestId, left.id, right.id, input.decision === "same" ? "human_match" : "human_distinct",
+        JSON.stringify({ identitySha256: input.expectedIdentitySha256, reason: input.reason, citationIds: input.citationIds, reviewedMatchId: matchId }), actor.topomareUserId]);
+      const sameCluster = actual.length === 2 && clusterIds.length === 1;
+      const requiredAction = input.decision === "same" ? sameCluster ? null : clusterIds.length ? "merge" : "create_cluster" : sameCluster ? "split" : null;
+      const revised: ReviewSubject[] = [];
+      if (!requiredAction) for (const subject of subjects) {
+        const memberIds = await currentMembers(client, subject.subjectId);
+        const pending = (await client.query(`SELECT 1 FROM (SELECT DISTINCT ON(least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id)) status
+          FROM reconciliation_match_decisions WHERE left_candidate_id=ANY($1::uuid[]) OR right_candidate_id=ANY($1::uuid[])
+          ORDER BY least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id),sequence DESC) d WHERE status='needs_match_review' LIMIT 1`, [memberIds])).rows.length > 0;
+        revised.push(await refreshCluster(client, subject.subjectId, { expectedRevision: subject.revision, reason: input.reason, actor, identityReviewRequired: pending }));
+      }
+      return { matchId: id, decision: input.decision, requiredAction, clusters: revised };
     });
   }
   async backfill(actor: WorkspaceActor, raw: unknown): Promise<Record<string, unknown>> {

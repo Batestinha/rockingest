@@ -4,6 +4,7 @@ import { pool } from "../db.js";
 import { EvidenceReviewError, assertEvidenceCitations, evidenceOperation, evidenceRow, registerEvidenceCitation } from "../evidenceReviewStore.js";
 import { ReconciliationService, reconciliationInternals } from "../reconciliationService.js";
 import { ReviewSubjectService } from "../reviewSubjectService.js";
+import { collectBibliographyEvidence } from "../sourceBibliography.js";
 import { workspaceActorForRequest } from "../workspaceFacade.js";
 import type { WorkspaceActor } from "../workspaceAuthorization.js";
 
@@ -31,10 +32,10 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
   app.get(`${prefix}/clusters`, evidenceHandler(async (request) => {
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid().optional() }).parse(request.query);
     const rows = (await pool.query(`SELECT c.id AS "subjectId",'reconciliation'::text AS "subjectKind",c.entity_type AS "entityType",r.revision,
-      r.payload_json->>'state' AS state,r.payload_json->'selectedValues' AS "selectedValues",r.payload_json->>'identityReviewRequired' AS "identityReviewRequired",
-      r.source_document_ids AS "sourceDocumentIds",r.created_at AS "createdAt",s.id AS "stampId"
+      r.payload_json->>'state' AS state,r.payload_json->'selectedValues' AS "selectedValues",(r.payload_json->>'identityReviewRequired')::boolean AS "identityReviewRequired",
+      r.source_document_ids AS "sourceDocumentIds",r.created_at AS "createdAt",CASE WHEN s.decision='approve' THEN s.id END AS "stampId"
       FROM reconciliation_clusters c JOIN LATERAL(SELECT * FROM review_subject_revisions WHERE subject_id=c.id ORDER BY revision DESC LIMIT 1) r ON true
-      LEFT JOIN LATERAL(SELECT id FROM review_subject_stamps WHERE subject_id=c.id AND revision=r.revision AND decision='approve' ORDER BY sequence DESC LIMIT 1) s ON true
+      LEFT JOIN LATERAL(SELECT id,decision FROM review_subject_stamps WHERE subject_id=c.id AND revision=r.revision ORDER BY sequence DESC LIMIT 1) s ON true
       WHERE ($1::uuid IS NULL OR $1=ANY(r.source_document_ids)) ORDER BY c.created_at DESC,c.id LIMIT $2 OFFSET $3`, [sourceDocumentId ?? null, limit, offset])).rows;
     return { clusters: rows, limit, offset };
   }));
@@ -56,6 +57,27 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
   app.post(`${prefix}/clusters/:id/override`, evidenceHandler(async (request) => service.override(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/candidates/:id/identity`, evidenceHandler(async (request) => service.identity(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/match`, evidenceHandler(async (request) => service.match(evidenceActor(request), request.body)));
+  app.get(`${prefix}/matches`, evidenceHandler(async (request) => {
+    const { limit, offset } = EvidencePaginationSchema.parse(request.query);
+    return { matches: (await pool.query(`SELECT * FROM (SELECT DISTINCT ON(least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id))
+      id AS "matchId",left_candidate_id AS "leftCandidateId",right_candidate_id AS "rightCandidateId",status,basis,detail_json AS detail,created_at AS "createdAt",sequence
+      FROM reconciliation_match_decisions ORDER BY least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id),sequence DESC) d
+      ORDER BY sequence DESC LIMIT $1 OFFSET $2`, [limit, offset])).rows, limit, offset };
+  }));
+  app.get(`${prefix}/runs`, evidenceHandler(async (request) => {
+    const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid().optional() }).parse(request.query);
+    const runs = (await pool.query(`SELECT q.id,q.ingestion_run_id AS "ingestionRunId",r.source_document_id AS "sourceDocumentId",q.context_json AS context,
+      q.shadow_mode AS "shadowMode",q.input_sha256 AS "inputSha256",q.created_at AS "createdAt",coalesce((q.result_json->>'blocked')::boolean,false) AS blocked,
+      q.result_json->>'code' AS code,q.result_json->>'message' AS message,coalesce(jsonb_array_length(q.result_json->'clusters'),0) AS "clusterCount",
+      coalesce(jsonb_array_length(q.result_json->'matches'),0) AS "matchCount",q.result_json->'reviewNeeded' AS "reviewNeeded"
+      FROM reconciliation_run_receipts q JOIN ingestion_runs r ON r.id=q.ingestion_run_id WHERE($1::uuid IS NULL OR r.source_document_id=$1)
+      ORDER BY q.created_at DESC,q.id LIMIT $2 OFFSET $3`, [sourceDocumentId ?? null, limit, offset])).rows;
+    const indexing = (await pool.query(`SELECT count(*)::int AS "currentSources",count(*) FILTER(WHERE i.indexing_complete AND i.source_input_sha256=s.input_sha256)::int AS "readySources"
+      FROM current_reconciliation_source_inputs s LEFT JOIN reconciliation_source_index_state i USING(source_document_id)
+      WHERE($1::uuid IS NULL OR s.source_document_id=$1)`, [sourceDocumentId ?? null])).rows[0];
+    return { runs, indexing, limit, offset };
+  }));
+  app.post(`${prefix}/matches/:id/review`, evidenceHandler(async (request) => service.reviewMatch(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/backfill`, evidenceHandler(async (request) => service.backfill(evidenceActor(request), request.body)));
   app.get("/api/internal/source-works", evidenceHandler(async (request) => {
     const { limit, offset } = EvidencePaginationSchema.parse(request.query);
@@ -76,6 +98,14 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
     return { document, assertions, observations, citations };
   }));
   app.post("/api/internal/source-works/documents/:id/editions", evidenceHandler(async (request) => service.edition(evidenceActor(request), evidenceId(request), request.body)));
+  app.post("/api/internal/source-works/documents/:id/extract-bibliography", evidenceHandler(async (request) => {
+    const actor = evidenceActor(request); const documentId = evidenceId(request);
+    const input = z.object({ requestId: z.string().uuid() }).strict().parse(request.body);
+    return evidenceOperation(pool, actor, `source.bibliography.extract:${documentId}`, input, async (client) => {
+      const run = evidenceRow((await client.query("SELECT id FROM ingestion_runs WHERE source_document_id=$1 AND status='completed' ORDER BY created_at DESC,id DESC LIMIT 1", [documentId])).rows);
+      return { observations: await collectBibliographyEvidence(client, String(run.id)) };
+    });
+  }));
   app.post("/api/internal/source-works/documents/:id/citations", evidenceHandler(async (request) => {
     const actor = evidenceActor(request); const documentId = evidenceId(request);
     const input = z.object({ requestId: z.string().uuid(), sourcePageId: z.string().uuid().optional(), extractionArtifactId: z.string().uuid().optional(),

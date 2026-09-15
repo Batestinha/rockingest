@@ -164,3 +164,12 @@ export const CandidateIdentityUpdateSchema = z.object({
   identity: IdentityContextSchema,
   reason: Text
 }).strict();
+
+export const MatchDecisionReviewSchema = z.object({
+  requestId: Id,
+  expectedIdentitySha256: z.string().regex(/^[a-f0-9]{64}$/),
+  decision: z.enum(["same", "distinct"]),
+  reason: Text,
+  citationIds: z.array(Text).min(1).max(100),
+  clusters: z.array(z.object({ clusterId: Id, expectedRevision: z.number().int().positive() }).strict()).max(2).default([])
+}).strict();

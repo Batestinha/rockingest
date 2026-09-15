@@ -149,6 +149,9 @@ export const EvidenceProvenanceSchema = z.object({
   cropSha256: Digest.optional(),
   boundingBox: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1)]).optional(),
   extractionArtifactId: Id.optional(),
+  runtimeReviewId: Id.optional(),
+  regionId: z.string().min(1).max(200).optional(),
+  section: Text.optional(),
   extractionVersion: Text,
   origin: z.enum(["source_native", "deterministic", "codex_proposed", "human_corrected"]),
   citationIds: CitationIds
@@ -179,7 +182,7 @@ export const LegendPayloadSchema = z.object({
 const ScalarValue = z.union([z.string().max(16000), z.number().finite(), z.boolean(), z.null()]);
 const ObservationBase = z.object({
   id: Text,
-  subjectName: Text,
+  subjectName: Text.nullable(),
   target: ReviewedClusterTargetSchema.optional(),
   sourceWording: Text,
   disposition: z.enum(["accepted", "rejected", "unresolved"]),
@@ -200,6 +203,7 @@ export const PlaceObservationPayloadSchema = z.object({
 }).strict().superRefine((payload, ctx) => {
   if (new Set(payload.observations.map((item) => item.id)).size !== payload.observations.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Observation IDs must be unique" });
   for (const [index, item] of payload.observations.entries()) {
+    if (item.disposition === "accepted" && !item.subjectName) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["observations", index, "subjectName"], message: "Accepted observations require an explicitly identified source subject" });
     if (item.kind === "attribute" && item.attribute === "walking_duration" && item.disposition === "accepted" && !item.startingPoint && !item.approachId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["observations", index], message: "Walking duration needs a starting point or approach" });
     if (item.kind === "rating" && (item.numerator < 0 || item.numerator > item.denominator)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["observations", index], message: "Rating numerator is outside its declared scale" });
     if (item.kind === "pictogram" && item.disposition === "accepted" && !item.legend) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["observations", index], message: "Accepted pictograms require a reviewed legend" });

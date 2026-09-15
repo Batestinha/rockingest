@@ -32,6 +32,19 @@ async function validateProvenance(client: EvidenceClient, value: Record<string, 
     const page = (await client.query("SELECT id FROM source_pages WHERE id=$1 AND source_document_id=$2", [value.sourcePageId, value.sourceDocumentId])).rows;
     if (!page.length) invalid("provenance_page_mismatch", "The source page belongs to a different source document");
   }
+  if (value.runtimeReviewId) {
+    const review = (await client.query("SELECT id FROM llm_runtime_reviews WHERE id=$1 AND source_document_id=$2 AND ($3::uuid IS NULL OR source_page_id=$3)",
+      [value.runtimeReviewId, value.sourceDocumentId, value.sourcePageId ?? null])).rows;
+    if (!review.length) invalid("runtime_review_source_mismatch", "Visual interpretation review must belong to its cited source page");
+    if (!value.regionId || !value.cropSha256 || !value.boundingBox || !value.sourcePageId) invalid("visual_region_required", "Visual interpretation must bind its exact source region and crop digest");
+    const region = (await client.query(`SELECT region FROM extraction_artifacts a CROSS JOIN LATERAL jsonb_array_elements(a.payload->'regions') region
+      WHERE a.source_page_id=$1 AND a.artifact_type='ocr_region_set_v2' AND region->>'regionId'=$2 AND region->>'cropSha256'=$3 LIMIT 1`,
+    [value.sourcePageId, value.regionId, value.cropSha256])).rows[0]?.region as { boundingBox?: { x: number; y: number; width: number; height: number } } | undefined;
+    const parent = region?.boundingBox; const child = value.boundingBox as number[];
+    if (!parent || child[0]! < parent.x || child[1]! < parent.y || child[0]! + child[2]! > parent.x + parent.width + 1e-9 || child[1]! + child[3]! > parent.y + parent.height + 1e-9) {
+      invalid("visual_region_mismatch", "Visual interpretation must stay inside its immutable cited crop region");
+    }
+  }
   if (value.assetId) {
     const asset = evidenceRow((await client.query(`SELECT e.sha256 FROM source_asset_evidence e WHERE e.source_asset_id=$1 AND e.source_document_id=$2`,
       [value.assetId, value.sourceDocumentId])).rows);
@@ -60,6 +73,11 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
     const parsed = ClusterPayloadSchema.parse(input.payload); payload = parsed;
     if (parsed.state !== "active") issues.push("cluster_merged");
     if (parsed.identityReviewRequired) issues.push("identity_review_required");
+    const pending = (await client.query(`SELECT 1 FROM(SELECT DISTINCT ON(least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id)) status
+      FROM reconciliation_match_decisions WHERE left_candidate_id=ANY($1::uuid[]) OR right_candidate_id=ANY($1::uuid[])
+      ORDER BY least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id),sequence DESC) m WHERE status='needs_match_review' LIMIT 1`,
+    [parsed.memberCandidateIds])).rows;
+    if (pending.length && !issues.includes("identity_review_required")) issues.push("identity_review_required");
     if (!parsed.memberCandidateIds.length) issues.push("empty_cluster");
     if (parsed.resolutions.some((resolution) => resolution.status === "unresolved")) issues.push("unresolved_field_conflict");
     safetySensitive = parsed.safetySensitive;
@@ -76,8 +94,8 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
       invalid("asset_evidence_mismatch", "Asset review must bind the exact immutable source bytes, crop and locator");
     }
     const attestation = (await client.query(`SELECT id FROM source_asset_pixel_attestations WHERE source_asset_id=$1 AND sha256=$2
-      AND canonical_pixel_sha256=$3 AND pixel_decoder_sha256=$4 AND width=$5 AND height=$6`,
-    [parsed.assetId, parsed.sha256, parsed.canonicalPixelSha256, parsed.pixelDecoderSha256, parsed.width, parsed.height])).rows;
+      AND canonical_pixel_sha256=$3 AND pixel_decoder_sha256=$4 AND width=$5 AND height=$6 AND mime_type=$7 AND byte_size=$8`,
+    [parsed.assetId, parsed.sha256, parsed.canonicalPixelSha256, parsed.pixelDecoderSha256, parsed.width, parsed.height, parsed.mimeType, parsed.byteSize])).rows;
     if (!attestation.length) invalid("pixel_attestation_required", "Asset Stamp requires a verified canonical pixel attestation");
   } else if (input.subjectKind === "topo_mapping") {
     const parsed = TopoMappingPayloadSchema.parse(input.payload); payload = parsed;
@@ -149,7 +167,8 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
         requireDependency(input.dependencies, item.legend.subjectId, item.legend.stampId, item.legend.revision);
         await assertDependencyKind(client, item.legend.subjectId, "legend");
         const legend = LegendPayloadSchema.parse(evidenceRow((await client.query("SELECT payload_json FROM review_subject_revisions WHERE subject_id=$1 AND revision=$2", [item.legend.subjectId, item.legend.revision])).rows).payload_json);
-        if (legend.sourceWorkId !== item.provenance.sourceWorkId || legend.editionAssertionId !== item.provenance.editionAssertionId) invalid("legend_edition_mismatch", "Legend meaning cannot be reused across undeclared editions");
+        if (legend.sourceWorkId !== item.provenance.sourceWorkId || legend.editionAssertionId !== item.provenance.editionAssertionId ||
+            (legend.section && legend.section !== item.provenance.section)) invalid("legend_edition_mismatch", "Legend meaning cannot be reused outside its declared edition and section");
         const symbol = legend.symbols.find((entry) => entry.id === item.legend!.symbolId && entry.disposition === "accepted");
         if (!symbol) invalid("unconfirmed_legend_symbol", "Observation requires an accepted symbol in its reviewed legend");
         if (item.kind === "pictogram" && (symbol.truthValue ?? "unknown") !== item.value) invalid("pictogram_meaning_mismatch", "Pictogram truth must follow the source legend; absence is unknown");

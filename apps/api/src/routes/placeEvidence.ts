@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { ReviewSubjectKindSchema } from "@topomare/rockingest-core";
 import { pool } from "../db.js";
+import { evidenceRow } from "../evidenceReviewStore.js";
 import { PlaceEvidenceService } from "../placeEvidenceService.js";
 import { ReviewSubjectService } from "../reviewSubjectService.js";
 import { EvidencePaginationSchema, evidenceActor, evidenceHandler, evidenceId } from "./reconciliation.js";
@@ -11,7 +12,10 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
   const prefix = "/api/internal/evidence";
   app.get(`${prefix}/subjects`, evidenceHandler(async (request) => {
     const { limit, offset, subjectKind, sourceDocumentId } = EvidencePaginationSchema.extend({ subjectKind: ReviewSubjectKindSchema.optional(), sourceDocumentId: z.string().uuid().optional() }).parse(request.query);
-    const rows = (await pool.query(`SELECT s.id AS "subjectId",s.subject_kind AS "subjectKind",r.revision,r.payload_json AS payload,
+    const rows = (await pool.query(`SELECT s.id AS "subjectId",s.subject_kind AS "subjectKind",r.revision,
+      jsonb_build_object('schemaVersion',r.payload_json->'schemaVersion','state',r.payload_json->'state','assetSubjectId',r.payload_json->'assetSubjectId',
+        'selectedValues',r.payload_json->'selectedValues','featureCount',jsonb_array_length(COALESCE(r.payload_json->'features','[]'::jsonb)),
+        'observationCount',jsonb_array_length(COALESCE(r.payload_json->'observations','[]'::jsonb))) AS summary,
       r.source_document_ids AS "sourceDocumentIds",r.citation_ids AS "citationIds",r.dependency_sha256 AS "dependencySha256",r.created_at AS "createdAt"
       FROM review_subjects s JOIN LATERAL(SELECT * FROM review_subject_revisions WHERE subject_id=s.id ORDER BY revision DESC LIMIT 1) r ON true
       WHERE ($1::text IS NULL OR s.subject_kind=$1) AND ($2::uuid IS NULL OR $2=ANY(r.source_document_ids))
@@ -27,16 +31,22 @@ export async function registerPlaceEvidenceRoutes(app: FastifyInstance): Promise
   app.get(`${prefix}/subjects/:id/history`, evidenceHandler(async (request) => {
     const { limit, offset } = EvidencePaginationSchema.parse(request.query); return subjects.history(evidenceId(request), limit, offset);
   }));
+  app.get(`${prefix}/subjects/:id/revisions/:revision`, evidenceHandler(async (request) => {
+    const { id, revision } = z.object({ id: z.string().uuid(), revision: z.coerce.number().int().positive() }).parse(request.params);
+    return subjects.revision(id, revision);
+  }));
   app.post(`${prefix}/subjects/:id/revisions`, { bodyLimit: 64 * 1024 * 1024 }, evidenceHandler(async (request) => subjects.revise(evidenceActor(request), evidenceId(request), request.body)));
   app.post(`${prefix}/subjects/:id/stamps`, evidenceHandler(async (request) => subjects.stamp(evidenceActor(request), evidenceId(request), request.body)));
   app.get(`${prefix}/artifacts`, evidenceHandler(async (request) => {
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid() }).parse(request.query);
-    return { artifacts: (await pool.query(`SELECT a.id,a.artifact_type AS "artifactType",a.source_page_id AS "sourcePageId",a.extractor_name AS "extractorName",a.extractor_version AS "extractorVersion",a.payload,a.created_at AS "createdAt"
+    return { artifacts: (await pool.query(`SELECT a.id,a.artifact_type AS "artifactType",a.source_page_id AS "sourcePageId",a.extractor_name AS "extractorName",a.extractor_version AS "extractorVersion",a.created_at AS "createdAt"
       FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id WHERE r.source_document_id=$1
-      AND a.artifact_type IN ('topo_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1','affine_georeference_v1')
+      AND a.artifact_type IN ('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1','affine_georeference_v1')
       ORDER BY a.created_at DESC,a.id LIMIT $2 OFFSET $3`, [sourceDocumentId, limit, offset])).rows, limit, offset };
   }));
   app.post(`${prefix}/artifacts/:id/import`, evidenceHandler(async (request) => evidence.importArtifact(evidenceActor(request), evidenceId(request), request.body)));
+  app.get(`${prefix}/artifacts/:id`, evidenceHandler(async (request) => evidenceRow((await pool.query(`SELECT id,artifact_type AS "artifactType",source_page_id AS "sourcePageId",payload
+    FROM extraction_artifacts WHERE id=$1 AND artifact_type IN('topo_hypothesis_v1','topo_match_hypothesis_v1','access_map_hypothesis_v1','guidebook_observations_v1','legend_hypotheses_v1','visual_readings_v1','coordinate_observations_v1','qr_observations_v1','printed_coordinates_v1','affine_georeference_v1')`, [evidenceId(request)])).rows)));
   app.get(`${prefix}/items`, evidenceHandler(async (request) => {
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid() }).parse(request.query);
     return { items: (await pool.query(`SELECT id,item_kind AS kind,payload_json AS payload,source_page_id AS "sourcePageId",extraction_artifact_id AS "extractionArtifactId",citation_ids AS "citationIds"

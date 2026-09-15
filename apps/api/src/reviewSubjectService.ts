@@ -11,7 +11,8 @@ import {
 import { validateSubjectPayload } from "./evidenceSubjectValidation.js";
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
-interface EvidenceContext { sources: Record<string, unknown>[]; policyVersions: string[] }
+interface EvidenceContext { sources: Record<string, unknown>[]; policyVersions: string[]; pendingIdentityReviews?: Record<string, unknown>[] }
+interface ReviewTraversal { remaining: number; cache: Map<string, ReviewSubject> }
 async function currentEvidenceContext(client: EvidenceClient, sourceIds: readonly string[], kind: ReviewSubjectKind): Promise<EvidenceContext> {
   const sources = (await client.query(`SELECT d.id::text AS id,
     (SELECT a.id::text FROM source_edition_assertions a WHERE a.source_document_id=d.id ORDER BY a.revision DESC LIMIT 1) AS "editionAssertionId",
@@ -27,7 +28,14 @@ async function currentEvidenceContext(client: EvidenceClient, sourceIds: readonl
   const policyVersions = kind === "reconciliation" ? (await client.query(`SELECT id::text FROM (SELECT DISTINCT ON(policy_id) id,policy_id,active
     FROM source_priority_policy_versions ORDER BY policy_id,version DESC) p WHERE active ORDER BY policy_id`)).rows.map((row) => String(row.id))
     : [];
-  return { sources: relevantSources, policyVersions };
+  const pendingIdentityReviews = kind === "reconciliation" ? (await client.query(`SELECT left_candidate_id::text AS "leftCandidateId",right_candidate_id::text AS "rightCandidateId",
+    detail_json->>'identitySha256' AS "identitySha256" FROM(SELECT DISTINCT ON(least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id)) *
+    FROM reconciliation_match_decisions WHERE left_candidate_id=ANY(SELECT id FROM candidate_entities WHERE source_document_id=ANY($1::uuid[]))
+      OR right_candidate_id=ANY(SELECT id FROM candidate_entities WHERE source_document_id=ANY($1::uuid[]))
+    ORDER BY least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id),sequence DESC) m
+    WHERE status='needs_match_review' ORDER BY left_candidate_id,right_candidate_id LIMIT 5001`, [[...sourceIds]])).rows : undefined;
+  if (pendingIdentityReviews && pendingIdentityReviews.length > 5000) throw new EvidenceReviewError(400, "identity_review_limit", "Source identity review exceeds the bounded 5000-pair context");
+  return { sources: relevantSources, policyVersions, ...(pendingIdentityReviews ? { pendingIdentityReviews } : {}) };
 }
 function dependencyHash(context: EvidenceContext, dependencies: readonly ReviewDependency[]): string {
   return evidenceHash({ context, dependencies: [...dependencies].sort((a, b) => a.subjectId.localeCompare(b.subjectId)) });
@@ -38,7 +46,7 @@ function stampFromRow(row: Record<string, unknown> | undefined): ReviewSubjectSt
     dependencySha256: String(row.dependencies_sha256), decision: row.decision as "approve" | "return",
     safetyAcknowledged: Boolean(row.safety_acknowledged), reason: String(row.reason), citationIds: row.citation_ids as string[], createdAt: evidenceDate(row.created_at) };
 }
-async function checkDependencies(client: EvidenceClient, subjectId: string, dependencies: readonly ReviewDependency[], seen: Set<string>): Promise<string[]> {
+async function checkDependencies(client: EvidenceClient, subjectId: string, dependencies: readonly ReviewDependency[], seen: Set<string>, traversal: ReviewTraversal = { remaining: 1000, cache: new Map() }): Promise<string[]> {
   const issues: string[] = [];
   if (dependencies.length > 500 || new Set(dependencies.map((dependency) => dependency.subjectId)).size !== dependencies.length) {
     throw new EvidenceReviewError(400, "invalid_dependencies", "Review dependencies must be unique and bounded");
@@ -46,7 +54,7 @@ async function checkDependencies(client: EvidenceClient, subjectId: string, depe
   for (const dependency of dependencies) {
     if (dependency.subjectId === subjectId || seen.has(dependency.subjectId)) throw new EvidenceReviewError(400, "dependency_cycle", "Review dependencies must not form a cycle");
     if (seen.size >= 20) throw new EvidenceReviewError(400, "dependency_depth", "Review dependency depth exceeds 20");
-    const nested = await loadSubject(client, dependency.subjectId, new Set([...seen, subjectId]));
+    const nested = await loadSubject(client, dependency.subjectId, new Set([...seen, subjectId]), traversal);
     if (nested.revision !== dependency.revision || nested.stale) issues.push(`dependency_revision:${dependency.subjectId}`);
     if (dependency.stampId && (!nested.stamp || nested.stamp.id !== dependency.stampId || nested.stamp.decision !== "approve" ||
         nested.stamp.revision !== dependency.revision || nested.stamp.dependencySha256 !== nested.dependencySha256)) issues.push(`dependency_stamp:${dependency.subjectId}`);
@@ -54,7 +62,10 @@ async function checkDependencies(client: EvidenceClient, subjectId: string, depe
   return issues;
 }
 
-export async function loadSubject(client: EvidenceClient, subjectId: string, seen = new Set<string>()): Promise<ReviewSubject> {
+export async function loadSubject(client: EvidenceClient, subjectId: string, seen = new Set<string>(), traversal: ReviewTraversal = { remaining: 1000, cache: new Map() }): Promise<ReviewSubject> {
+  const cached = traversal.cache.get(subjectId); if (cached) return cached;
+  if (traversal.remaining <= 0) throw new EvidenceReviewError(400, "dependency_graph_limit", "Review dependency traversal exceeds 1000 unique subjects");
+  traversal.remaining -= 1;
   const row = evidenceRow((await client.query(`SELECT s.subject_kind,r.* FROM review_subjects s JOIN review_subject_revisions r ON r.subject_id=s.id
     WHERE s.id=$1 ORDER BY r.revision DESC LIMIT 1`, [subjectId])).rows);
   const sourceDocumentIds = row.source_document_ids as string[];
@@ -62,13 +73,15 @@ export async function loadSubject(client: EvidenceClient, subjectId: string, see
   const context = await currentEvidenceContext(client, sourceDocumentIds, row.subject_kind as ReviewSubjectKind);
   const currentHash = dependencyHash(context, dependencies);
   const staleReasons = currentHash !== row.dependency_sha256 ? ["source_edition_policy_or_evidence_changed"] : [];
-  staleReasons.push(...await checkDependencies(client, subjectId, dependencies, seen));
+  staleReasons.push(...await checkDependencies(client, subjectId, dependencies, seen, traversal));
   const validation = await validateSubjectPayload(client, { subjectId, subjectKind: row.subject_kind as ReviewSubjectKind,
     payload: row.payload_json as Record<string, unknown>, dependencies, sourceDocumentIds, citationIds: row.citation_ids as string[] });
   const stamp = stampFromRow((await client.query("SELECT * FROM review_subject_stamps WHERE subject_id=$1 ORDER BY sequence DESC LIMIT 1", [subjectId])).rows[0]);
-  return { subjectId, subjectKind: row.subject_kind as ReviewSubjectKind, revision: Number(row.revision), payload: validation.payload,
+  const result: ReviewSubject = { subjectId, subjectKind: row.subject_kind as ReviewSubjectKind, revision: Number(row.revision), payload: validation.payload,
     dependencies, sourceDocumentIds, citationIds: row.citation_ids as string[], dependencySha256: String(row.dependency_sha256),
     stale: staleReasons.length > 0, staleReasons, publicationIssues: validation.publicationIssues, stamp, createdAt: evidenceDate(row.created_at) };
+  traversal.cache.set(subjectId, result);
+  return result;
 }
 
 /** Used by publication and any dependent Final Stamp. Never substitutes a different approval on retry. */
@@ -158,12 +171,19 @@ export class ReviewSubjectService {
   async history(subjectId: string, limit = 50, offset = 0): Promise<Record<string, unknown>> {
     const client = await this.pool.connect();
     try {
-      const revisions = (await client.query(`SELECT subject_id AS "subjectId",revision,payload_json AS payload,dependencies_json AS dependencies,
+      const revisions = (await client.query(`SELECT subject_id AS "subjectId",revision,dependencies_json AS dependencies,
         source_document_ids AS "sourceDocumentIds",citation_ids AS "citationIds",dependency_sha256 AS "dependencySha256",origin,reason,created_at AS "createdAt"
         FROM review_subject_revisions WHERE subject_id=$1 ORDER BY revision DESC LIMIT $2 OFFSET $3`, [subjectId, limit, offset])).rows;
       const stamps = (await client.query("SELECT * FROM review_subject_stamps WHERE subject_id=$1 ORDER BY sequence DESC LIMIT $2 OFFSET $3", [subjectId, limit, offset])).rows.map(stampFromRow);
       return { revisions, stamps, limit, offset };
     } finally { client.release(); }
+  }
+  async revision(subjectId: string, revision: number): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try { return evidenceRow((await client.query(`SELECT subject_id AS "subjectId",revision,payload_json AS payload,dependencies_json AS dependencies,
+      source_document_ids AS "sourceDocumentIds",citation_ids AS "citationIds",dependency_sha256 AS "dependencySha256",origin,reason,created_at AS "createdAt"
+      FROM review_subject_revisions WHERE subject_id=$1 AND revision=$2`, [subjectId, revision])).rows); }
+    finally { client.release(); }
   }
 }
 
