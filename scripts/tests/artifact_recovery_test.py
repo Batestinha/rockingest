@@ -303,5 +303,107 @@ class RegistryRecoveryTest(unittest.TestCase):
             other = self.base / 'unapproved'; other.symlink_to(unit)
             with self.assertRaises(AssertionError): recovery.compact_paths([other])
 
+@unittest.skipUnless(os.getuid() == 0, 'isolated root source and metadata fixtures required')
+class HostToolRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='host-tool-recovery-', dir='/run')
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / 'host'
+        self.root.mkdir(mode=0o700)
+        self.tools = recovery.host_tools
+        self.source = self.root / self.tools.SOURCE_ROOT.relative_to('/')
+        self.source.mkdir(parents=True, mode=0o700)
+        self.tool_root = self.root / self.tools.TOOL_ROOT.relative_to('/')
+        self.tool_root.mkdir(parents=True, mode=0o700)
+        self.inventory = {'schemaVersion': 'rockingest.oci-release-inventory.v4', 'cutoverPhase': 'evidence_review',
+                          'migrationCeiling': '037_qr_capture_requests.sql'}
+        self.tools.git(self.source, ['init', '--quiet'])
+        self.tools.git(self.source, ['config', 'user.name', 'Synthetic host tools'])
+        self.tools.git(self.source, ['config', 'user.email', 'fixture@invalid'])
+        self.tools.git(self.source, ['remote', 'add', 'origin', self.tools.REPOSITORY])
+        bindings = []
+        for filename in self.tools.FILES:
+            body = ('// immutable synthetic host tool: ' + filename + '\n').encode()
+            source_path = self.tools.source_path(filename)
+            file = self.source / source_path
+            file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            file.write_bytes(body)
+            target = self.tool_root / filename
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target.write_bytes(body)
+            mode = self.tools.UPDATED_MODES.get(filename, '0644')
+            target.chmod(int(mode, 8))
+            bindings.append({'path': filename, 'sourcePath': source_path, 'sha256': recovery.sha(target),
+                             'bytes': len(body), 'mode': mode, 'uid': 0, 'gid': 0})
+        self.tools.git(self.source, ['add', '.'])
+        self.tools.git(self.source, ['commit', '--quiet', '-m', 'Synthetic exact host-tool source'])
+        self.provenance = {'schemaVersion': 'topomare.installed-host-tools.v1', 'sourceRepository': self.tools.REPOSITORY,
+            'source': {'commit': self.tools.git(self.source, ['rev-parse', 'HEAD']).decode().strip(),
+                       'tree': self.tools.git(self.source, ['rev-parse', 'HEAD^{tree}']).decode().strip()},
+            'installedRoot': str(self.tools.TOOL_ROOT), 'files': bindings}
+        self.write_provenance()
+        alias = self.root / self.tools.ALIAS.relative_to('/')
+        alias.symlink_to(self.tools.TOOL_ROOT / 'release-manager.mjs')
+
+    def write_provenance(self):
+        file = self.root / self.tools.PROVENANCE.relative_to('/')
+        if file.exists(): file.unlink()
+        file.write_bytes(recovery.escrow.encoded(self.provenance))
+        file.chmod(0o444)
+
+    def test_exact_installed_tools_and_independent_source_restore_together(self):
+        receipt = self.tools.capture(self.inventory, self.root)
+        self.assertEqual(receipt['provenance'], self.provenance)
+        self.assertEqual(len(receipt['files']), len(self.tools.FILES) + 1)
+        restored = Path(self.temporary.name) / 'restored'
+        shutil.copytree(self.root, restored, symlinks=True)
+        self.tools.verify_restored(receipt, restored)
+        self.assertEqual(self.tools.capture(self.inventory, restored), receipt)
+        file = restored / self.tools.TOOL_ROOT.relative_to('/') / 'release-manager.mjs'
+        file.chmod(0o600)
+        file.write_text('// substituted manager\n')
+        file.chmod(0o555)
+        with self.assertRaises(AssertionError): self.tools.verify_restored(receipt, restored)
+
+    def test_historical_closures_require_no_new_tool_record(self):
+        for phase in ['local_parser_releases', 'api_control_retirement']:
+            self.assertIsNone(self.tools.capture({'cutoverPhase': phase}, Path('/missing-historical-host')))
+        with self.assertRaises(AssertionError): self.tools.capture(self.inventory | {'migrationCeiling': '030_local_parser_releases.sql'}, self.root)
+
+    def test_source_identity_and_exact_source_paths_cannot_be_relabelled(self):
+        original = json.loads(json.dumps(self.provenance))
+        for mutate in [lambda value: value['source'].update(commit='a' * 40),
+                       lambda value: value['source'].update(tree='b' * 40),
+                       lambda value: value['files'][0].update(sourcePath='another/repository/file'),
+                       lambda value: value['files'].pop(),
+                       lambda value: value.update(sourceRepository='https://github.com/another/owner')]:
+            self.provenance = json.loads(json.dumps(original))
+            mutate(self.provenance); self.write_provenance()
+            with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+
+    def test_installed_modes_file_set_and_alias_are_part_of_the_closure(self):
+        file = self.tool_root / 'lib/contract.mjs'
+        file.chmod(0o666)
+        with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+        file.chmod(0o444)
+        extra = self.tool_root / 'unknown.mjs'; extra.write_text('unreviewed code\n')
+        with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+        extra.unlink()
+        alias = self.root / self.tools.ALIAS.relative_to('/')
+        alias.unlink(); alias.symlink_to('/tmp/another-manager')
+        with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+
+    def test_changed_source_checkout_or_missing_git_objects_cannot_pass_restore(self):
+        receipt = self.tools.capture(self.inventory, self.root)
+        changed = self.source / self.provenance['files'][0]['sourcePath']
+        changed.write_text('uncommitted source substitution\n')
+        with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+        changed.write_bytes((self.tool_root / self.provenance['files'][0]['path']).read_bytes())
+        self.tools.git(self.source, ['remote', 'set-url', 'origin', 'https://github.com/another/owner'])
+        with self.assertRaises(AssertionError): self.tools.verify_restored(receipt, self.root)
+        self.tools.git(self.source, ['remote', 'set-url', 'origin', self.tools.REPOSITORY])
+        shutil.rmtree(self.source / '.git/objects')
+        with self.assertRaises(AssertionError): self.tools.verify_restored(receipt, self.root)
+
 if __name__ == '__main__':
     unittest.main()

@@ -24,6 +24,9 @@ SOURCE_SPEC.loader.exec_module(source_evidence)
 REGISTRY_SPEC = importlib.util.spec_from_file_location('registry_recovery', Path(__file__).with_name('registry-recovery.py'))
 registry_recovery = importlib.util.module_from_spec(REGISTRY_SPEC)
 REGISTRY_SPEC.loader.exec_module(registry_recovery)
+HOST_TOOL_SPEC = importlib.util.spec_from_file_location('host_tools', Path(__file__).with_name('host-tool-recovery.py'))
+host_tools = importlib.util.module_from_spec(HOST_TOOL_SPEC)
+HOST_TOOL_SPEC.loader.exec_module(host_tools)
 ROOT = Path('/srv/topomare-data/release-authority')
 CONFIG = Path('/etc/topomare/automated-recovery.json')
 ROLES = {'database', 'api', 'web', 'gateway', 'ingestion', 'web-capture', 'automation'}
@@ -85,8 +88,9 @@ def compact_paths(paths):
     for path in unique:
         assert path.is_absolute()
         if path == registry_recovery.DEPENDENCY: registry_recovery.dependency()
+        elif path == host_tools.ALIAS: host_tools.alias()
         else: assert path.resolve() == path and path.exists()
-        assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository') or path in {source_evidence.UNIT, source_evidence.DROPIN, *registry_recovery.backup_paths()}
+        assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository') or path in {source_evidence.UNIT, source_evidence.DROPIN, *registry_recovery.backup_paths(), *host_tools.backup_paths()}
         assert path != ROOT and not path.is_relative_to(ROOT / 'artifacts/recovery-restores')
         if not any(path == parent or path.is_relative_to(parent) for parent in result): result.append(path)
     return sorted(result)
@@ -154,8 +158,11 @@ def backup_receipts(directory):
     inventory, signer = candidate(directory, profile)
     source_evidence.capture(inventory)
     registry_configuration = registry_recovery.capture(inventory)
+    host_configuration = host_tools.capture(inventory)
     if registry_configuration:
         assert json.loads(escrow.private_file(directory / 'recovery-closure.json', 2 * 1024 * 1024))['registryAuthority'] == registry_configuration
+    if host_configuration:
+        assert json.loads(escrow.private_file(directory / 'recovery-closure.json', 2 * 1024 * 1024))['hostTools'] == host_configuration
     contents = signed_deployment_receipt(directory, inventory, signer)
     result_file = directory / 'receipt-backup.json'
     if result_file.exists():
@@ -170,7 +177,8 @@ def backup_receipts(directory):
     files = [directory / name for name in ['deployment-receipt.json', 'deployment-receipt.sig',
         'artifact-backup.json', 'artifact-backup.sig', 'cold-recovery.json', 'release-set.json', 'activation.json']]
     expected = {str(file): escrow.private_file(file, 2 * 1024 * 1024) for file in files}
-    snapshot = backup_paths(files + [Path('/etc/topomare/rockingest'), active_file.parent] + (registry_recovery.backup_paths() if registry_configuration else []),
+    snapshot = backup_paths(files + [Path('/etc/topomare/rockingest'), active_file.parent] + (registry_recovery.backup_paths() if registry_configuration else [])
+        + (host_tools.backup_paths() if host_configuration else []),
         inventory['source']['commit'], 'rockingest-local-deployment-receipts')
     for filename, data in expected.items():
         assert restic(['dump', snapshot, filename]) == data, 'deployment evidence backup differs from signed local bytes'
@@ -187,6 +195,7 @@ def backup(directory):
     inventory, signer = candidate(directory, profile)
     provider_configuration = source_evidence.capture(inventory)
     registry_configuration = registry_recovery.capture(inventory)
+    host_configuration = host_tools.capture(inventory)
     assert run(['lsblk', '-ndo', 'TYPE', run(['findmnt', '-T', str(ROOT), '-no', 'SOURCE']).decode().strip()]).strip() == b'crypt'
     assert shutil.disk_usage(ROOT).free > 100 * 1024**3
     closure = directory / 'recovery-closure.json'
@@ -220,6 +229,7 @@ def backup(directory):
         if provider_configuration:
             roots.extend([source_evidence.UNIT, source_evidence.DROPIN])
         if registry_configuration: roots.extend(registry_recovery.backup_paths())
+        if host_configuration: roots.extend(host_tools.backup_paths())
         value = {'schemaVersion': 'rockingest.local-recovery-closure.v1', 'source': inventory['source'],
             'previousReleaseSha256': sha(active_file), 'inventorySha256': sha(directory / 'images/inventory.json'),
             'services': sorted(SERVICES), 'images': images, 'backupPaths': [str(path) for path in compact_paths(roots)],
@@ -227,6 +237,7 @@ def backup(directory):
             'createdAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
         if provider_configuration: value['sourceEvidence'] = provider_configuration
         if registry_configuration: value['registryAuthority'] = registry_configuration
+        if host_configuration: value['hostTools'] = host_configuration
         escrow.immutable(closure, escrow.encoded(value))
         escrow.immutable(closure.with_suffix('.sig'), run(['ssh-keygen', '-Y', 'sign', '-f', signer['privateKeyFile'],
             '-n', signer['namespace']], data=escrow.encoded(value)))
@@ -234,6 +245,7 @@ def backup(directory):
     assert value['source'] == inventory['source'] and value['inventorySha256'] == sha(directory / 'images/inventory.json')
     if provider_configuration: assert value.get('sourceEvidence') == provider_configuration
     if registry_configuration: assert value.get('registryAuthority') == registry_configuration
+    if host_configuration: assert value.get('hostTools') == host_configuration
     run(['ssh-keygen', '-Y', 'verify', '-f', signer['allowedSignersFile'], '-I', signer['principal'], '-n', signer['namespace'],
         '-s', str(closure.with_suffix('.sig'))], data=escrow.encoded(value))
     receipt_file = directory / 'artifact-backup.json'
@@ -252,6 +264,7 @@ def backup(directory):
         assert sha(copy) == sha(closure)
         if provider_configuration: source_evidence.verify_restored(value['sourceEvidence'], restored)
         if registry_configuration: registry_recovery.verify_restored(value['registryAuthority'], restored)
+        if host_configuration: host_tools.verify_restored(value['hostTools'], restored)
         for image in value['images']:
             file = restored / Path(image['archive']).relative_to('/')
             assert file.stat().st_size == image['archiveBytes'] and sha(file) == image['archiveSha256']
