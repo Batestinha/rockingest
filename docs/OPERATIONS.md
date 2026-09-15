@@ -208,6 +208,17 @@ mirrored byte-for-byte to RockDB's `rockingest-provider-ca` file. The CA signing
 key `catalog-provider-ca-key` is `root:root` mode `0400` and enters no container.
 The recovery closure binds all four producer TLS files and the public CA mirror.
 
+Inventories selecting `169.254.74.1:5055/topomare` also bind the registry startup
+boundary in `registryAuthority`. Recovery includes the exact reviewed
+`topomare-rockingest-registry-loopback.service` unit, its Docker `requires`
+symlink, and `/etc/docker/certs.d/169.254.74.1:5055` with mode `0700`. The client
+CA, certificate and private key retain modes `0444`, `0600` and `0400` respectively.
+The closure also binds `local-release.json`, the registry server configuration,
+server certificate and key, and the CA certificate and signing key. Restore
+checks their exact bytes, owners, modes, complete file set and CA mirror before
+cold recovery succeeds. Historical `127.0.0.1` inventories retain their existing
+closure and original registry files.
+
 An `evidence_review` recovery closure also binds both mirrored credential pairs,
 their exact owner/group/mode and hashes, and the installed RockDB source overlay,
 security inputs and unit drop-in. The encrypted restore must reproduce those

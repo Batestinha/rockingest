@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -207,6 +208,100 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
         dropin.write_bytes(previous)
         secret.unlink()
         with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
+
+@unittest.skipUnless(os.getuid() == 0, 'isolated root metadata fixtures required')
+class RegistryRecoveryTest(unittest.TestCase):
+    def setUp(self):
+        os.umask(0o077)
+        self.temporary = tempfile.TemporaryDirectory(prefix='rockingest-registry-recovery-', dir='/run')
+        self.base = Path(self.temporary.name)
+        self.root = self.base / 'original'; self.root.mkdir()
+        self.registry = recovery.registry_recovery
+        self.inventory = {'artifacts': [{'reference': self.registry.REGISTRY + '/rockingest-api@sha256:' + 'a' * 64}]}
+        for logical, mode in self.registry.required_files().items():
+            self.write(logical, 'isolated-' + logical.name, mode)
+        self.write(self.registry.CONFIGURATION, json.dumps({'registry': self.registry.REGISTRY}), 0o600)
+        self.write(self.registry.UNIT, (Path(recovery.__file__).parent / self.registry.UNIT.name).read_bytes(), 0o644)
+        for logical, mode in [(self.registry.CLIENT_DIRECTORY / 'ca.crt', 0o444), (self.registry.CERTIFICATES / 'ca.crt', 0o600)]:
+            self.write(logical, 'isolated-identical-public-ca', mode)
+        self.link = self.root / self.registry.DEPENDENCY.relative_to('/')
+        self.link.parent.mkdir(parents=True, exist_ok=True)
+        self.link.symlink_to(self.registry.UNIT)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def write(self, logical, value, mode):
+        file = self.root / logical.relative_to('/')
+        file.parent.mkdir(parents=True, exist_ok=True)
+        if file.exists() or file.is_symlink(): file.unlink()
+        file.write_bytes(value if isinstance(value, bytes) else value.encode())
+        file.chmod(mode)
+        return file
+
+    def test_exact_registry_bootstrap_survives_a_separate_restore(self):
+        receipt = self.registry.capture(self.inventory, self.root)
+        self.assertEqual(len(receipt['files']), 10)
+        restored = self.base / 'restored'
+        shutil.copytree(self.root, restored, symlinks=True)
+        self.registry.verify_restored(receipt, restored)
+        certificate = restored / (self.registry.CLIENT_DIRECTORY / 'client.cert').relative_to('/')
+        certificate.write_bytes(b'another-client-certificate')
+        with self.assertRaises(AssertionError): self.registry.verify_restored(receipt, restored)
+        self.assertIsNone(self.registry.capture({'artifacts': [{'reference': '127.0.0.1:5055/topomare/old@sha256:' + 'a' * 64}]}, self.root))
+
+    def test_registry_unit_and_startup_dependency_are_exact(self):
+        receipt = self.registry.capture(self.inventory, self.root)
+        unit = self.root / self.registry.UNIT.relative_to('/')
+        original = unit.read_bytes()
+        unit.write_bytes(original + b'ExecStart=/bin/true\n')
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+        with self.assertRaises(AssertionError): self.registry.verify_restored(receipt, self.root)
+        unit.write_bytes(original)
+        self.link.unlink(); self.link.symlink_to('/etc/systemd/system/unreviewed.service')
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+        with self.assertRaises(AssertionError): self.registry.verify_restored(receipt, self.root)
+        self.link.unlink()
+        with self.assertRaises(FileNotFoundError): self.registry.capture(self.inventory, self.root)
+        self.link.write_text(str(self.registry.UNIT))
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+
+    def test_registry_credentials_require_complete_exact_files_and_metadata(self):
+        receipt = self.registry.capture(self.inventory, self.root)
+        for item in receipt['files']:
+            path = self.root / Path(item['path']).relative_to('/')
+            previous = path.stat().st_mode
+            path.chmod(0o666)
+            with self.subTest(path=item['path']), self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+            path.chmod(previous)
+        key = self.root / (self.registry.CLIENT_DIRECTORY / 'client.key').relative_to('/')
+        key.unlink()
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+        with self.assertRaises(AssertionError): self.registry.verify_restored(receipt, self.root)
+
+    def test_registry_ca_mirror_and_complete_signed_closure_cannot_be_omitted(self):
+        receipt = self.registry.capture(self.inventory, self.root)
+        incomplete = dict(receipt, files=receipt['files'][:-1])
+        with self.assertRaises(AssertionError): self.registry.verify_restored(incomplete, self.root)
+        self.write(self.registry.CLIENT_DIRECTORY / 'ca.crt', 'another-ca', 0o444)
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+        with self.assertRaises(AssertionError): self.registry.verify_restored(receipt, self.root)
+
+    def test_registry_endpoint_directory_and_backup_link_allowlist_fail_closed(self):
+        bad = {'artifacts': [{'reference': '169.254.74.1:5056/topomare/api@sha256:' + 'a' * 64}]}
+        with self.assertRaises(AssertionError): self.registry.capture(bad, self.root)
+        directory = self.root / self.registry.CLIENT_DIRECTORY.relative_to('/')
+        directory.chmod(0o755)
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+        directory.chmod(0o700)
+        (directory / 'unexpected.key').write_text('unreviewed')
+        with self.assertRaises(AssertionError): self.registry.capture(self.inventory, self.root)
+        unit = self.base / 'unit'; unit.write_text('fixture')
+        link = self.base / 'allowed'; link.symlink_to(unit)
+        with patch.object(recovery, 'ROOT', self.base), patch.object(self.registry, 'UNIT', unit), patch.object(self.registry, 'DEPENDENCY', link):
+            self.assertEqual(recovery.compact_paths([link]), [link])
+            other = self.base / 'unapproved'; other.symlink_to(unit)
+            with self.assertRaises(AssertionError): recovery.compact_paths([other])
 
 if __name__ == '__main__':
     unittest.main()
