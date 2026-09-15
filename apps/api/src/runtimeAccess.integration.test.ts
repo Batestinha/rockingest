@@ -58,7 +58,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
@@ -158,9 +158,64 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
         await migrator.query(policy);
       }
     });
+    await check("QR capture workers can finish source-bound attempts while the API remains read-only", async () => {
+      await migrator.query("GRANT UPDATE(request_json) ON qr_capture_requests TO climbing_runtime; GRANT INSERT(request_id),UPDATE(capture_json) ON qr_capture_attempts TO climbing_api");
+      await migrator.query(policy);
+      const columns = (await migrator.query(`SELECT a.attname FROM pg_attribute a WHERE a.attrelid='qr_capture_requests'::regclass AND a.attnum>0 AND NOT a.attisdropped
+        AND has_column_privilege('climbing_runtime','qr_capture_requests',a.attname,'UPDATE') ORDER BY a.attname`)).rows.map((row) => row.attname);
+      assert.deepEqual(columns, ["attempt_count", "available_at", "claim_token", "error_code", "lease_expires_at", "result_artifact_id", "state", "updated_at"]);
+      for (const table of ["qr_capture_requests", "qr_capture_attempts"]) {
+        for (const reader of [api, runtime, backup]) await reader.query(`SELECT * FROM ${table} LIMIT 0`);
+        await denied(api, `INSERT INTO ${table} DEFAULT VALUES`); await denied(api, `DELETE FROM ${table} WHERE false`); await denied(runtime, `DELETE FROM ${table} WHERE false`);
+      }
+      await denied(api, "UPDATE qr_capture_requests SET state='running' WHERE false");
+      await denied(runtime, "UPDATE qr_capture_requests SET request_json='{}' WHERE false");
+      for (const writer of [api, runtime]) await denied(writer, "UPDATE qr_capture_attempts SET capture_json='{}' WHERE false");
+      const documentId = randomUUID(); const runId = randomUUID(); const pageId = randomUUID(); const rawArtifactId = randomUUID();
+      const requestId = randomUUID(); const attemptId = randomUUID(); const resultArtifactId = randomUUID();
+      const rawUrl = `https://maps.app.goo.gl/${randomUUID()}`; const hash = createHash("sha256").update(rawUrl).digest("hex");
+      await runtime.query("INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path) VALUES($1,'roles-qr.pdf','application/pdf',$2,'/isolated/roles-qr.pdf')", [documentId, hash]);
+      await runtime.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')", [runId, documentId]);
+      await runtime.query("INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,width,height,text_content) VALUES($1,$2,$3,1,1000,1000,'QR capture role fixture')", [pageId, documentId, runId]);
+      const item = { decoded: true, rawPayloadBase64: Buffer.from(rawUrl).toString("base64"), payloadSha256: hash,
+        location: { status: "capture_required", semantics: "shortened_map_link", captureUrl: rawUrl } };
+      await runtime.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+        VALUES($1,$2,$3,'qr_observations_v1','role-test','1',$4::jsonb)`, [rawArtifactId, runId, pageId, JSON.stringify({ items: [item] })]);
+      const request = { schemaVersion: "rockingest-qr-capture-request.v1", sourceArtifactId: rawArtifactId, itemIndex: 0, sourceDocumentId: documentId,
+        sourcePageId: pageId, ingestionRunId: runId, requestedUrl: rawUrl, payloadSha256: hash };
+      await assert.rejects(runtime.query(`INSERT INTO qr_capture_requests(qr_artifact_id,qr_item_index,source_document_id,source_page_id,ingestion_run_id,request_json)
+        VALUES($1,0,$2,$3,$4,$5::jsonb)`, [rawArtifactId, documentId, pageId, runId, JSON.stringify({ ...request, requestedUrl: "https://example.invalid/forged" })]), /payload or initial state/);
+      await runtime.query(`INSERT INTO qr_capture_requests(id,qr_artifact_id,qr_item_index,source_document_id,source_page_id,ingestion_run_id,request_json)
+        VALUES($1,$2,0,$3,$4,$5,$6::jsonb)`, [requestId, rawArtifactId, documentId, pageId, runId, JSON.stringify(request)]);
+      await runtime.query("UPDATE qr_capture_requests SET state='running',attempt_count=1,claim_token=$2,lease_expires_at=now()+interval '5 minutes',updated_at=now() WHERE id=$1", [requestId, randomUUID()]);
+      const output = { captureRequestId: requestId, captureAttemptId: attemptId };
+      await runtime.query(`INSERT INTO extraction_artifacts(id,ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+        VALUES($1,$2,$3,'qr_capture_observation_v1','role-test','1',$4::jsonb)`, [resultArtifactId, runId, pageId, JSON.stringify(output)]);
+      await assert.rejects(runtime.query(`INSERT INTO qr_capture_attempts(request_id,attempt_number,state,artifact_id,capture_manifest_sha256,capture_manifest_storage_path,capture_json)
+        VALUES($1,1,'succeeded',$2,$3,'/isolated/manifest.json','{}')`, [requestId, resultArtifactId, hash]), /exact derived source artifact/);
+      await runtime.query(`INSERT INTO qr_capture_attempts(id,request_id,attempt_number,state,artifact_id,capture_manifest_sha256,capture_manifest_storage_path,capture_json)
+        VALUES($1,$2,1,'succeeded',$3,$4,'/isolated/manifest.json',$5::jsonb)`, [attemptId, requestId, resultArtifactId, hash, JSON.stringify({ request, failure: null })]);
+      await runtime.query("UPDATE qr_capture_requests SET state='succeeded',result_artifact_id=$2,claim_token=NULL,lease_expires_at=NULL,updated_at=now() WHERE id=$1", [requestId, resultArtifactId]);
+      assert.equal((await api.query("SELECT state FROM qr_capture_requests WHERE id=$1", [requestId])).rows[0].state, "succeeded");
+      await assert.rejects(runtime.query("UPDATE qr_capture_requests SET error_code='rewrite_terminal' WHERE id=$1", [requestId]), /terminal evidence are immutable/);
+      await denied(runtime, "UPDATE qr_capture_attempts SET capture_json='{}' WHERE id=$1", [attemptId]);
+      await assert.rejects(migrator.query("UPDATE qr_capture_attempts SET capture_json='{}' WHERE id=$1", [attemptId]), /immutable/);
+    });
+    await check("permission reconciliation removes PUBLIC default grants for future application tables and sequences", async () => {
+      await migrator.query("ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC; ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO PUBLIC");
+      await migrator.query(policy);
+      await migrator.query("CREATE TABLE role_policy_default_probe(id bigserial PRIMARY KEY)");
+      try {
+        for (const reader of [api, runtime, backup]) {
+          await denied(reader, "SELECT * FROM role_policy_default_probe");
+          await denied(reader, "SELECT last_value FROM role_policy_default_probe_id_seq");
+          await denied(reader, "SELECT nextval('role_policy_default_probe_id_seq')");
+        }
+      } finally { await migrator.query("DROP TABLE role_policy_default_probe"); }
+    });
     report.status = checkFailed ? "failed" : "passed";
     report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
-    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through036 used separate actual database principals`);
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through037 used separate actual database principals`);
   } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
   finally {
     await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));
