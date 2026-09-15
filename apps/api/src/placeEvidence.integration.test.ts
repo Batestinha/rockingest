@@ -10,6 +10,8 @@ import { listPlaceEvidenceItems } from "./placeEvidenceReads.js";
 import { evidenceHash, registerEvidenceCitation } from "./evidenceReviewStore.js";
 import { sourceReviewReadiness } from "./reconciliationCoordinator.js";
 import { prepareQrCaptureImport } from "./qrCaptureEvidence.js";
+import { createSourceReviewReadinessCache } from "./sourceReviewReadinessCache.js";
+import { sourceReviewGeneration } from "./sourceReviewGeneration.js";
 
 const databaseUrl = process.env.RECONCILIATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
@@ -268,21 +270,45 @@ databaseTest("undecodable raw evidence can be explicitly rejected without invent
   } finally { await pool.end(); }
 });
 
-databaseTest("readiness caps dependency inspection at500 subjects and reports conservative truncation", async (t) => {
+databaseTest("readiness continuation completes 1200 current subjects and restarts on a human dependency change", async (t) => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool);
   try {
     const source = await fixture(pool); const raster = await assetFixture(pool, source); await raster.attest();
-    const asset = await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: raster.payload, dependencies: [],
-      sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Readiness performance fixture" });
-    const ids = Array.from({ length: 501 }, () => randomUUID());
+    const asset = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: raster.payload, dependencies: [],
+      sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Readiness performance fixture" }));
+    const ids = Array.from({ length: 1199 }, () => randomUUID());
     await pool.query("INSERT INTO review_subjects(id,subject_kind) SELECT unnest($1::uuid[]),'topo_asset'", [ids]);
     await pool.query(`INSERT INTO review_subject_revisions(subject_id,revision,payload_json,dependencies_json,source_document_ids,citation_ids,evidence_context_json,
       dependency_sha256,origin,actor_topomare_user_id,reason) SELECT id,1,r.payload_json,r.dependencies_json,r.source_document_ids,r.citation_ids,r.evidence_context_json,
       r.dependency_sha256,'machine',NULL,'Readiness cardinality fixture' FROM unnest($1::uuid[]) id CROSS JOIN review_subject_revisions r WHERE r.subject_id=$2 AND r.revision=1`, [ids, asset.subjectId]);
-    const started = performance.now(); const readiness = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
-    t.diagnostic(`500 current asset subjects inspected in ${Math.round(performance.now() - started)}ms in the isolated bounded lane`);
-    assert.equal(readiness.totalSubjects, 502); assert.equal(readiness.checkedSubjects, 500); assert.equal(readiness.truncated, true);
-    assert.equal(readiness.complete, false); assert.equal(readiness.publicationComplete, false);
+    await pool.query(`INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision)
+      SELECT id,1,$2,$3,'approve' FROM unnest($1::uuid[]) id`, [ids, asset.dependencySha256, actor.topomareUserId]);
+    const started = performance.now(); const cache = createSourceReviewReadinessCache(pool, { ttlMs: 0 });
+    let current = await cache.get([source.documentId]);
+    assert.equal(current.sources[0]!.totalSubjects, 1200); assert.ok(current.sources[0]!.checkedSubjects <= 500);
+    assert.equal(current.status, "truncated"); assert.equal(current.sources[0]!.complete, false);
+    let pages = 1; let prior = current.sources[0]!.checkedSubjects;
+    const generation = await sourceReviewGeneration(pool);
+    await pool.query("UPDATE reconciliation_coordinator_state SET updated_at=clock_timestamp() WHERE singleton");
+    assert.equal(await sourceReviewGeneration(pool), generation, "Operational cursor writes must not prevent continuation");
+    while (current.status === "truncated" && pages < 10) {
+      current = await cache.get([source.documentId]); pages += 1;
+      assert.ok(current.sources[0]!.checkedSubjects > prior && current.sources[0]!.checkedSubjects - prior <= 500);
+      prior = current.sources[0]!.checkedSubjects;
+    }
+    assert.equal(current.status, "current"); assert.equal(current.sources[0]!.currentApproved, 1200);
+    assert.equal(current.sources[0]!.complete, true); assert.equal(current.sources[0]!.publicationComplete, true);
+    t.diagnostic(`1200 stamped asset subjects inspected in ${pages} bounded pages and ${Math.round(performance.now() - started)}ms`);
+    cache.invalidate(); await cache.get([source.documentId]);
+    const firstSubjectId = [...ids, asset.subjectId].sort()[0]!;
+    const firstSubject = await subjects.get(firstSubjectId);
+    await subjects.stamp(actor, firstSubjectId, { requestId: randomUUID(), expectedRevision: firstSubject.revision,
+      expectedDependencySha256: firstSubject.dependencySha256, decision: "return", reason: "Recheck one source raster while a readiness pass is in progress" });
+    current = await cache.get([source.documentId]); assert.ok(current.sources[0]!.checkedSubjects <= 500);
+    assert.equal(current.sources[0]!.pending, 1); assert.equal(current.sources[0]!.complete, false);
+    for (let page = 0; current.status === "truncated" && page < 10; page += 1) current = await cache.get([source.documentId]);
+    assert.equal(current.status, "current"); assert.equal(current.sources[0]!.checkedSubjects, 1200);
+    assert.equal(current.sources[0]!.currentApproved, 1199); assert.equal(current.sources[0]!.pending, 1); assert.equal(current.sources[0]!.complete, false);
   } finally { await pool.end(); }
 });
 

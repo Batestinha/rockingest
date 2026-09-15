@@ -4,6 +4,8 @@ import { EvidenceReviewError, evidenceHash, type EvidenceClient, type EvidencePo
 import { ReconciliationService, reconciliationInternals } from "./reconciliationService.js";
 import { loadSubject } from "./reviewSubjectService.js";
 import { collectBibliographyEvidence } from "./sourceBibliography.js";
+import { sourceReviewGeneration } from "./sourceReviewGeneration.js";
+import { z } from "zod";
 
 export function candidateMatchingContext(candidate: IdentityCandidate): Record<string, unknown> {
   return { entityType: candidate.entityType, hierarchy: candidate.identity.hierarchy.map((part) => ({
@@ -112,9 +114,25 @@ export interface SourceReviewReadiness {
   currentApprovedPublishable: number; pendingPublication: number; submitted: number; publicationComplete: boolean;
   pendingEvidenceImports: number; uninterpretedEvidenceItems: number;
 }
-/** Bounded, conservative summaries: an unchecked subject never counts as ready. */
-export async function sourceReviewReadiness(client: EvidenceClient, sourceDocumentIds: string[]): Promise<SourceReviewReadiness[]> {
-  if (sourceDocumentIds.length > 100) throw new EvidenceReviewError(400, "readiness_source_limit", "Readiness is bounded to 100 sources per request");
+export interface SourceReviewReadinessCursor { generationSha256: string; afterSubjectId: string }
+export interface SourceReviewReadinessPage {
+  sources: SourceReviewReadiness[]; generationSha256: string; nextAfterSubjectId: string | null; restarted: boolean;
+}
+export function finishSourceReviewReadiness(summary: SourceReviewReadiness): SourceReviewReadiness {
+  summary.truncated = summary.checkedSubjects !== summary.totalSubjects;
+  summary.complete = !summary.truncated && summary.pending === 0 && summary.stale === 0 && summary.blocked === 0 && summary.unclusteredCandidates === 0 && summary.pendingEvidenceImports === 0 && summary.uninterpretedEvidenceItems === 0;
+  summary.publicationComplete = summary.complete && summary.pendingPublication === 0;
+  return summary;
+}
+
+/** A stable cursor visits at most 500 subject heads and yields between subjects
+ * after four seconds. Before/after generations prevent combining different states. */
+export async function sourceReviewReadinessPage(client: EvidenceClient, sourceDocumentIds: string[], cursor?: SourceReviewReadinessCursor): Promise<SourceReviewReadinessPage> {
+  z.array(z.string().uuid()).max(100).parse(sourceDocumentIds);
+  if (cursor) z.object({ generationSha256: z.string().regex(/^[a-f0-9]{64}$/), afterSubjectId: z.string().uuid() }).strict().parse(cursor);
+  const started = Date.now(); const generationSha256 = await sourceReviewGeneration(client);
+  const restarted = Boolean(cursor && cursor.generationSha256 !== generationSha256);
+  const afterSubjectId = restarted ? null : cursor?.afterSubjectId ?? null;
   const totals = (await client.query(`WITH heads AS(SELECT DISTINCT ON(subject_id) subject_id,source_document_ids,payload_json FROM review_subject_revisions ORDER BY subject_id,revision DESC),
     latest AS(SELECT h.* FROM heads h JOIN review_subjects s ON s.id=h.subject_id WHERE s.subject_kind<>'reconciliation' OR h.payload_json->>'state'='active')
     SELECT d.id,count(DISTINCT l.subject_id)::int AS total,
@@ -139,12 +157,13 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
     pendingEvidenceImports: Number(row.pending_imports), uninterpretedEvidenceItems: Number(row.uninterpreted_items) }]));
   const ids = (await client.query(`SELECT subject_id FROM(SELECT DISTINCT ON(subject_id) subject_id,source_document_ids,payload_json FROM review_subject_revisions ORDER BY subject_id,revision DESC) r
     JOIN review_subjects s ON s.id=r.subject_id WHERE source_document_ids && $1::uuid[] AND(s.subject_kind<>'reconciliation' OR r.payload_json->>'state'='active')
-    ORDER BY subject_id LIMIT 500`, [sourceDocumentIds])).rows;
+      AND($2::uuid IS NULL OR subject_id>$2) ORDER BY subject_id LIMIT 501`, [sourceDocumentIds, afterSubjectId])).rows;
   const receipts = (await client.query(`SELECT p.subject_id,p.final_stamp_id,r.central_state FROM catalog_subject_publication_snapshots p
     JOIN LATERAL(SELECT central_state FROM catalog_subject_publication_receipts WHERE snapshot_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON true
     WHERE p.subject_id=ANY($1::uuid[])`, [ids.map((row) => row.subject_id)])).rows;
   const publicationKinds = new Set(["reconciliation", "topo_mapping", "access_map", "geographic_feature", "place_observation"]);
-  for (const row of ids) {
+  let checked = 0;
+  for (const row of ids.slice(0, 500)) {
     const subject = await loadSubject(client, String(row.subject_id));
     const currentStamp = subject.stamp?.decision === "approve" && subject.stamp.revision === subject.revision && subject.stamp.dependencySha256 === subject.dependencySha256;
     for (const sourceId of subject.sourceDocumentIds) {
@@ -163,11 +182,18 @@ export async function sourceReviewReadiness(client: EvidenceClient, sourceDocume
         else summary.pendingPublication += 1;
       }
     }
+    checked += 1;
+    if (Date.now() - started >= 4000) break;
   }
-  for (const summary of summaries.values()) {
-    summary.truncated = summary.checkedSubjects < summary.totalSubjects;
-    summary.complete = !summary.truncated && summary.pending === 0 && summary.stale === 0 && summary.blocked === 0 && summary.unclusteredCandidates === 0 && summary.pendingEvidenceImports === 0 && summary.uninterpretedEvidenceItems === 0;
-    summary.publicationComplete = summary.complete && summary.pendingPublication === 0;
+  if (generationSha256 !== await sourceReviewGeneration(client)) {
+    throw new EvidenceReviewError(409, "readiness_generation_changed", "Source review evidence changed while readiness was being inspected");
   }
-  return [...summaries.values()];
+  return { sources: [...summaries.values()].map(finishSourceReviewReadiness), generationSha256, restarted,
+    nextAfterSubjectId: checked < ids.length ? String(ids[checked - 1]!.subject_id) : null };
+}
+
+/** One conservative page for synchronous consumers; dashboards use the coalesced
+ * continuation cache to finish sources larger than a single bounded page. */
+export async function sourceReviewReadiness(client: EvidenceClient, sourceDocumentIds: string[]): Promise<SourceReviewReadiness[]> {
+  return (await sourceReviewReadinessPage(client, sourceDocumentIds)).sources;
 }
