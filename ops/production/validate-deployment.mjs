@@ -69,11 +69,13 @@ const secretPathKeys = [
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE",
   "ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE",
 ];
-const serviceReadableSecretPathKeys = new Set([
+const serviceOwnedSecretPathKeys = new Set([
   "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
   "ROCKINGEST_RUNTIME_DATABASE_URL_FILE",
   "ROCKINGEST_API_DATABASE_URL_FILE",
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
+]);
+const catalogServiceReadableSecretPathKeys = new Set([
   "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
   "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
   "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE",
@@ -612,11 +614,13 @@ export function renderCompose(environmentPath) {
 export function validateSecretFileMetadata(key, metadata) {
   invariant(secretPathKeys.includes(key), `secret_key_invalid:${key}`);
   invariant(metadata.isFile() && !metadata.isSymbolicLink(), `secret_file_invalid:${key}`);
-  invariant(metadata.uid === 0, `secret_owner_invalid:${key}`);
-  const serviceReadable = serviceReadableSecretPathKeys.has(key);
-  invariant(metadata.gid === (serviceReadable ? 62005 : 0), `secret_group_invalid:${key}`);
-  invariant((metadata.mode & 0o777) === (serviceReadable ? 0o440 : 0o400),
+  const serviceOwned = serviceOwnedSecretPathKeys.has(key);
+  const catalogServiceReadable = catalogServiceReadableSecretPathKeys.has(key);
+  invariant(metadata.uid === (serviceOwned ? 62005 : 0), `secret_owner_invalid:${key}`);
+  invariant(metadata.gid === ((serviceOwned || catalogServiceReadable) ? 62005 : 0), `secret_group_invalid:${key}`);
+  invariant((metadata.mode & 0o777) === (catalogServiceReadable ? 0o440 : 0o400),
     `secret_mode_invalid:${key}`);
+  invariant(metadata.nlink === 1, `secret_link_count_invalid:${key}`);
   invariant(metadata.size > 0 && metadata.size <= 16384, `secret_size_invalid:${key}`);
 }
 

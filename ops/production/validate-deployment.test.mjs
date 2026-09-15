@@ -97,7 +97,7 @@ test("the two Catalog machine credentials are exact API-only mounts with distinc
   }
   for (const key of ["ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE", "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE", "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE", "ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE"]) {
     assert.doesNotThrow(() => validateSecretFileMetadata(key, metadata({ gid: 62005, mode: 0o100440 })));
-    for (const bad of [{ gid: 0 }, { mode: 0o100444 }, { uid: 62005 }, { symlink: true }]) {
+    for (const bad of [{ gid: 0 }, { mode: 0o100444 }, { uid: 62005 }, { nlink: 2 }, { symlink: true }]) {
       assert.throws(() => validateSecretFileMetadata(key, metadata({ gid: 62005, mode: 0o100440, ...bad })));
     }
     const missing = new Map(environment); missing.delete(key);
@@ -201,10 +201,23 @@ test("Codex auth metadata and document validation fail closed", () => {
     /codex_auth_account_identity_invalid/u);
 });
 
-test("secret files and the four remaining database roles have exact boundaries", () => {
-  assert.doesNotThrow(() => validateSecretFileMetadata(
-    "ROCKINGEST_RUNTIME_DATABASE_URL_FILE", metadata({ gid: 62005, mode: 0o100440 })
-  ));
+test("service-owned and catalog secret metadata have exact independent ownership boundaries", () => {
+  const serviceOwned = [
+    "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE",
+    "ROCKINGEST_RUNTIME_DATABASE_URL_FILE",
+    "ROCKINGEST_API_DATABASE_URL_FILE",
+    "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
+  ];
+  for (const key of serviceOwned) {
+    assert.doesNotThrow(() => validateSecretFileMetadata(
+      key, metadata({ uid: 62005, gid: 62005, mode: 0o100400 })
+    ));
+    for (const invalid of [{ uid: 0 }, { gid: 0 }, { mode: 0o100440 }, { mode: 0o100600 },
+      { nlink: 2 }, { symlink: true }]) {
+      assert.throws(() => validateSecretFileMetadata(key,
+        metadata({ uid: 62005, gid: 62005, mode: 0o100400, ...invalid })));
+    }
+  }
   assert.doesNotThrow(() => validateSecretFileMetadata(
     "ROCKINGEST_BACKUP_DATABASE_URL_FILE", metadata()
   ));
