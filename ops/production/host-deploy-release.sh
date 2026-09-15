@@ -463,11 +463,13 @@ if [[ $cutover_phase == evidence_review ]]; then
   secret_path_keys+=(ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE
     ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE)
 fi
-declare -A service_readable_secret_keys=(
+declare -A service_owned_secret_keys=(
   [ROCKINGEST_MIGRATOR_DATABASE_URL_FILE]=1
   [ROCKINGEST_RUNTIME_DATABASE_URL_FILE]=1
   [ROCKINGEST_API_DATABASE_URL_FILE]=1
   [ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE]=1
+)
+declare -A catalog_service_readable_secret_keys=(
   [ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE]=1
   [ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE]=1
   [ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE]=1
@@ -494,20 +496,25 @@ for secret_key in "${secret_path_keys[@]}"; do
   }
   observed_secret_paths[$secret_path]=$secret_key
   host_secret_paths[$secret_key]=$secret_path
+  expected_secret_uid=0
   expected_secret_gid=0
   expected_secret_mode=400
-  if [[ -n ${service_readable_secret_keys[$secret_key]+present} ]]; then
+  if [[ -n ${service_owned_secret_keys[$secret_key]+present} ]]; then
+    expected_secret_uid=62005
+    expected_secret_gid=62005
+  elif [[ -n ${catalog_service_readable_secret_keys[$secret_key]+present} ]]; then
     expected_secret_gid=62005
     expected_secret_mode=440
   fi
   [[ -f $secret_path && ! -L $secret_path \
-     && $(stat -c %u -- "$secret_path") == 0 \
+     && $(stat -c %u -- "$secret_path") == "$expected_secret_uid" \
      && $(stat -c %g -- "$secret_path") == "$expected_secret_gid" \
      && $(stat -c %a -- "$secret_path") == "$expected_secret_mode" \
+     && $(stat -c %h -- "$secret_path") == 1 \
      && $(stat -c %s -- "$secret_path") -gt 0 \
      && $(stat -c %s -- "$secret_path") -le 16384 ]] || {
-    printf 'release secret file must be root:%s mode 0%s: %s\n' \
-      "$expected_secret_gid" "$expected_secret_mode" "$secret_key" >&2
+    printf 'release secret file must be %s:%s mode 0%s with one link: %s\n' \
+      "$expected_secret_uid" "$expected_secret_gid" "$expected_secret_mode" "$secret_key" >&2
     exit 65
   }
 done
