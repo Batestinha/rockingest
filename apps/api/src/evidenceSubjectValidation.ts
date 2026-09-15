@@ -5,6 +5,7 @@ import {
   type GeoreferencePayload, type ReviewDependency, type ReviewSubjectKind
 } from "@topomare/rockingest-core";
 import { EvidenceReviewError, evidenceRow, type EvidenceClient } from "./evidenceReviewStore.js";
+import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
 
 export interface SubjectValidation { payload: Record<string, unknown>; publicationIssues: string[]; stampIssues: string[]; safetySensitive: boolean }
 function invalid(code: string, message: string): never { throw new EvidenceReviewError(400, code, message); }
@@ -193,12 +194,9 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
       if (!["area", "crag", "sector", "wall", "boulder"].includes(String(target.entity_type))) invalid("geographic_target_not_place", "A geographic feature target identifies its reviewed parent place");
     }
     if (parsed.origin === "explicit_source_coordinates") {
-      const observation = evidenceRow((await client.query("SELECT payload_json, source_document_id FROM place_evidence_items WHERE id=$1 AND item_kind='coordinate'", [parsed.coordinateObservationId])).rows);
-      const coordinate = observation.payload_json as Record<string, unknown>;
-      if (observation.source_document_id !== parsed.provenance.sourceDocumentId || !["EPSG:4326", "WGS84"].includes(String(coordinate.crs ?? coordinate.datum)) ||
-          !["destination", "explicit_pin", "explicit_point", "route_destination", "printed_coordinate"].includes(String(coordinate.semantics ?? "printed_coordinate")) ||
-          !["coordinate_candidate", "resolved"].includes(String(coordinate.status)) || (Array.isArray(coordinate.issues) && coordinate.issues.length > 0) ||
-          canonicalEvidenceJson(coordinate.coordinates) !== canonicalEvidenceJson(parsed.geometry.coordinates)) {
+      const observation = evidenceRow((await client.query("SELECT payload_json,source_document_id,item_kind FROM place_evidence_items WHERE id=$1 AND item_kind IN ('coordinate','qr')", [parsed.coordinateObservationId])).rows);
+      const coordinate = inspectSourceCoordinate(String(observation.item_kind), observation.payload_json as Record<string, unknown>);
+      if (observation.source_document_id !== parsed.provenance.sourceDocumentId || !coordinate.eligible || canonicalEvidenceJson(coordinate.coordinates) !== canonicalEvidenceJson(parsed.geometry.coordinates)) {
         invalid("coordinate_evidence_mismatch", "A source point requires explicit destination coordinates with known datum and unambiguous axes");
       }
       if (!parsed.verifiedExplicitCoordinates) issues.push("explicit_coordinate_verification_required");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import pg from "pg";
 import type { ReviewSubject } from "@topomare/rockingest-core";
@@ -195,7 +195,7 @@ databaseTest("coordinate interpretation preserves unknown precision and requires
   const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
   try {
     const source = await fixture(pool);
-    const observation = { status: "coordinate_candidate", crs: "EPSG:4326", semantics: "destination", coordinates: [-9, 38.8], issues: [] };
+    const observation = { status: "coordinate_candidate", crs: "EPSG:4326", axisOrder: "longitude_latitude", semantics: "destination", coordinates: [-9, 38.8], issues: [] };
     const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ items: [observation] })])).rows[0].id;
     const awaitingImport = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
@@ -256,7 +256,7 @@ databaseTest("evidence items link only current interpretation revisions with vis
     const source = await fixture(pool);
     const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
       VALUES($1,$2,'coordinate_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId,
-      JSON.stringify({ items: [{ status: "coordinate_candidate", datum: "WGS84", coordinates: [-9, 38.8], issues: [] }] })])).rows[0].id;
+      JSON.stringify({ items: [{ status: "coordinate_candidate", datum: "WGS84", axisOrder: "longitude_latitude", coordinates: [-9, 38.8], issues: [] }] })])).rows[0].id;
     const itemId = ((await place.importArtifact(actor, artifact, { requestId: randomUUID() })).itemIds as string[])[0]!;
     const empty = (await listPlaceEvidenceItems(pool, source.documentId)).items[0]!;
     assert.deepEqual(empty.interpretations, []); assert.equal(empty.interpretationsTruncated, false);
@@ -275,5 +275,61 @@ databaseTest("evidence items link only current interpretation revisions with vis
     const bounded = (await listPlaceEvidenceItems(pool, source.documentId)).items[0]!;
     assert.equal(bounded.interpretations.length, 10); assert.equal(bounded.interpretationsTruncated, true);
     assert.equal(new Set(bounded.interpretations.map((link) => link.subjectId)).size, 10);
+  } finally { await pool.end(); }
+});
+
+databaseTest("decoded QR artifacts open exact coordinate drafts while ambiguous payloads remain raw evidence", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const rawPayload = "https://maps.google.com/?q=38.8,-9";
+    const location = { schemaVersion: "source-coordinate-v1", rawPayload, status: "coordinate_candidate", semantics: "explicit_pin",
+      datum: "WGS84", axisOrder: "longitude_latitude", coordinates: [-9, 38.8], issues: [] };
+    const qr = { decoded: true, recipe: "rotation_0", boundingBox: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, polygon: [[0.1, 0.1], [0.3, 0.1], [0.3, 0.3], [0.1, 0.3]],
+      rawPayloadBase64: Buffer.from(rawPayload).toString("base64"), payloadSha256: createHash("sha256").update(rawPayload).digest("hex"), location };
+    const bad = [ { ...qr, decoded: false }, { ...qr, payloadSha256: "0".repeat(64) }, { ...qr, location: { ...location, semantics: "camera_center" } },
+      { ...qr, location: { ...location, semantics: "search_text" } }, { ...qr, location: { ...location, status: "capture_required", semantics: "shortened_map_link" } },
+      { ...qr, location: { ...location, datum: "unknown" } }, { ...qr, location: { ...location, axisOrder: "latitude_longitude" } } ];
+    const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'qr_observations_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId, JSON.stringify({ items: [qr, ...bad] })])).rows[0].id;
+    const imported = await place.importArtifact(actor, artifact, { requestId: randomUUID() }); const ids = imported.itemIds as string[];
+    const request = { requestId: randomUUID(), kind: "parking", label: "Source parking pin", reason: "Source legend identifies this QR destination" };
+    const draft = await place.createCoordinateInterpretation(actor, ids[0]!, request);
+    assert.equal(draft.payload.coordinateObservationId, ids[0]); assert.equal(draft.payload.uncertaintyMeters, null); assert.equal(draft.stamp, null);
+    assert.deepEqual(draft.payload.geometry, { type: "Point", coordinates: [-9, 38.8] });
+    assert.deepEqual(await place.createCoordinateInterpretation(actor, ids[0]!, request), draft);
+    await assert.rejects(place.createCoordinateInterpretation(actor, ids[0]!, { ...request, requestId: randomUUID() }), /existing linked interpretation/);
+    for (const id of ids.slice(1)) await assert.rejects(place.createCoordinateInterpretation(actor, id, { ...request, requestId: randomUUID() }), /decoded explicit destination coordinates/);
+    const listed = (await listPlaceEvidenceItems(pool, source.documentId)).items;
+    assert.equal(listed.filter((item) => item.coordinateInterpretation.eligible).length, 1);
+    const accepted = await subjects.revise(actor, draft.subjectId, { requestId: randomUUID(), expectedRevision: 1,
+      payload: { ...draft.payload, disposition: "accepted", uncertaintyMeters: 2, verifiedExplicitCoordinates: true,
+        explicitVerification: { sourcePrecisionMeters: 1, coordinates: [-9, 38.8], reference: "Independent surveyed parking fixture", uncertaintyMeters: 1 } },
+      dependencies: draft.dependencies, sourceDocumentIds: draft.sourceDocumentIds, citationIds: draft.citationIds, reason: "Independently checked the exact decoded destination" });
+    const stamped = await approve(subjects, accepted); await assertCurrentSubjectStamp(pool, stamped.subjectId, stamped.stamp!.id);
+    assert.equal((await listPlaceEvidenceItems(pool, source.documentId)).items.find((item) => item.id === ids[0])!.interpretations[0]!.disposition, "accepted");
+    assert.deepEqual((await pool.query("SELECT payload_json FROM place_evidence_items WHERE id=$1", [ids[0]])).rows[0].payload_json, qr);
+    assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.uninterpretedEvidenceItems, bad.length);
+  } finally { await pool.end(); }
+});
+
+databaseTest("map import leaves decoded QR evidence in its separate location review", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
+  try {
+    const source = await fixture(pool); const raster = await assetFixture(pool, source); await raster.attest();
+    const asset = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "topo_asset", payload: raster.payload,
+      dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Reviewed map raster" }));
+    const rawPayload = "geo:38.8,-9";
+    const qr = { decoded: true, recipe: "original", rawPayloadBase64: Buffer.from(rawPayload).toString("base64"), payloadSha256: createHash("sha256").update(rawPayload).digest("hex"),
+      location: { rawPayload, status: "coordinate_candidate", semantics: "explicit_point", datum: "WGS84", axisOrder: "longitude_latitude", coordinates: [-9, 38.8], issues: [] } };
+    const artifact = (await pool.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,extractor_version,payload)
+      VALUES($1,$2,'access_map_hypothesis_v1','fixture','1',$3::jsonb) RETURNING id`, [source.runId, source.pageId,
+      JSON.stringify({ sourceDocumentId: source.documentId, assetId: raster.assetId, features: [], qrCodes: [qr] })])).rows[0].id;
+    const imported = await place.importArtifact(actor, artifact, { requestId: randomUUID(), assetSubjectId: asset.subjectId, assetStampId: asset.stamp!.id });
+    await approve(subjects, imported.subject as ReviewSubject);
+    const items = (await listPlaceEvidenceItems(pool, source.documentId)).items;
+    assert.equal(items.length, 1); assert.equal(items[0]!.kind, "qr"); assert.deepEqual(items[0]!.interpretations, []);
+    assert.equal((await sourceReviewReadiness(pool, [source.documentId]))[0]!.uninterpretedEvidenceItems, 1);
+    const point = await place.createCoordinateInterpretation(actor, items[0]!.id, { requestId: randomUUID(), kind: "trailhead", label: "QR trailhead", reason: "Reviewed map panel label" });
+    assert.equal(point.subjectKind, "geographic_feature"); assert.equal(point.payload.coordinateObservationId, items[0]!.id);
   } finally { await pool.end(); }
 });

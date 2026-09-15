@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { EvidenceClient } from "./evidenceReviewStore.js";
+import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
 
 export interface PlaceEvidenceInterpretationSummary {
   subjectId: string;
@@ -16,6 +17,7 @@ export interface PlaceEvidenceItemSummary {
   citationIds: string[];
   interpretations: PlaceEvidenceInterpretationSummary[];
   interpretationsTruncated: boolean;
+  coordinateInterpretation: { eligible: boolean; issueCode: string | null };
 }
 
 /** Navigation summaries describe the latest revision; open the subject for exact stamp/staleness checks. */
@@ -33,7 +35,9 @@ export async function listPlaceEvidenceItems(client: EvidenceClient, sourceDocum
     ORDER BY i.created_at DESC,i.id`, [input.sourceDocumentId, input.limit, input.offset])).rows;
   const items: PlaceEvidenceItemSummary[] = rows.map((row) => {
     const interpretations = row.interpretations as PlaceEvidenceInterpretationSummary[];
-    return { ...row, interpretations: interpretations.slice(0, 10), interpretationsTruncated: interpretations.length > 10 } as PlaceEvidenceItemSummary;
+    const coordinate = inspectSourceCoordinate(String(row.kind), row.payload as Record<string, unknown>);
+    return { ...row, interpretations: interpretations.slice(0, 10), interpretationsTruncated: interpretations.length > 10,
+      coordinateInterpretation: { eligible: coordinate.eligible, issueCode: coordinate.issueCode } } as PlaceEvidenceItemSummary;
   });
   return { items, limit: input.limit, offset: input.offset };
 }

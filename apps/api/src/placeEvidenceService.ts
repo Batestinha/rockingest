@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AccessMapPayloadSchema, GeoreferenceJobCreateSchema, SourceAssetReviewPayloadSchema, type ReviewDependency, type ReviewSubject } from "@topomare/rockingest-core";
 import { EvidenceReviewError, evidenceHash, evidenceOperation, evidenceRow, registerEvidenceCitation, requireRevision, type EvidenceClient, type EvidencePool } from "./evidenceReviewStore.js";
 import { appendSubjectRevision, assertCurrentSubjectStamp, createSubject, loadSubject } from "./reviewSubjectService.js";
+import { inspectSourceCoordinate } from "./sourceCoordinateEvidence.js";
 import type { WorkspaceActor } from "./workspaceAuthorization.js";
 
 const ArtifactImportSchema = z.object({ requestId: z.string().uuid(), assetSubjectId: z.string().uuid().optional(), assetStampId: z.string().uuid().optional() }).strict();
@@ -48,6 +49,7 @@ export class PlaceEvidenceService {
       }
       const assetId = asset ? String(asset.payload.assetId) : value.assetId ? String(value.assetId) : value.sourceAssetId ? String(value.sourceAssetId) : null;
       const bindings: Array<{ id: string; disposition: "accepted" | "rejected" | "unresolved" }> = [];
+      const separatelyReviewedItems = new Set<string>();
       let subject: ReviewSubject | null = null;
       const observationSubjects: ReviewSubject[] = [];
       const dependencies: ReviewDependency[] = asset ? [{ subjectId: asset.subjectId, revision: asset.revision, stampId: input.assetStampId! }] : [];
@@ -57,9 +59,8 @@ export class PlaceEvidenceService {
         if (kind === "access_map_hypothesis_v1") {
           for (const feature of features) bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId, kind: "map_feature", value: feature, citationIds }), disposition: "unresolved" });
           for (const qr of z.array(z.record(z.unknown())).max(250).parse(value.qrCodes ?? [])) {
-            bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId, kind: "qr", value: qr, citationIds }), disposition: "unresolved" });
-            const location = rawRecord(qr.location ?? qr.coordinate ?? qr.parsedPayload);
-            if (Object.keys(location).length) bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId, kind: "coordinate", value: location, citationIds }), disposition: "unresolved" });
+            const id = await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId, kind: "qr", value: qr, citationIds });
+            bindings.push({ id, disposition: "unresolved" }); separatelyReviewedItems.add(id);
           }
         }
         if (asset) subject = await createSubject(client, { subjectKind: kind === "topo_hypothesis_v1" ? "topo_mapping" : "access_map",
@@ -112,7 +113,7 @@ export class PlaceEvidenceService {
         for (const item of observations) bindings.push({ id: await persistItem(client, { sourceDocumentId, sourcePageId, assetId, artifactId,
           kind: kind === "qr_observations_v1" ? "qr" : "coordinate", value: item, citationIds }), disposition: "unresolved" });
       } else throw new EvidenceReviewError(400, "unsupported_artifact_import", "This artifact remains in its specialized extraction workflow");
-      if (subject) for (const binding of bindings) await client.query(`INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,$4)`, [subject.subjectId, subject.revision, binding.id, binding.disposition]);
+      if (subject) for (const binding of bindings) if (!separatelyReviewedItems.has(binding.id)) await client.query(`INSERT INTO place_interpretation_revision_items(subject_id,revision,item_id,disposition) VALUES($1,$2,$3,$4)`, [subject.subjectId, subject.revision, binding.id, binding.disposition]);
       return { subject, subjects: observationSubjects, itemIds: bindings.map((binding) => binding.id), citationIds, issues: subject || observationSubjects.length ? [] : [["guidebook_observations_v1", "legend_hypotheses_v1"].includes(kind) ? "edition_confirmation_required" : "asset_stamp_or_typed_review_required"] };
     });
   }
@@ -197,14 +198,15 @@ export class PlaceEvidenceService {
   async createCoordinateInterpretation(actor: WorkspaceActor, itemId: string, raw: unknown): Promise<ReviewSubject> {
     const input = CoordinateInterpretationSchema.parse(raw);
     return evidenceOperation(this.pool, actor, `coordinate.interpretation:${itemId}`, input, async (client) => {
-      const item = evidenceRow((await client.query("SELECT * FROM place_evidence_items WHERE id=$1 AND item_kind='coordinate'", [itemId])).rows);
-      const coordinate = rawRecord(item.payload_json);
+      const item = evidenceRow((await client.query("SELECT * FROM place_evidence_items WHERE id=$1 AND item_kind IN ('coordinate','qr')", [itemId])).rows);
+      if ((await client.query("SELECT 1 FROM place_interpretation_revision_items WHERE item_id=$1 LIMIT 1", [itemId])).rows.length) throw new EvidenceReviewError(409, "evidence_already_interpreted", "Review the existing linked interpretation instead of adding a competing coordinate draft");
+      const coordinate = inspectSourceCoordinate(String(item.item_kind), rawRecord(item.payload_json));
+      if (!coordinate.eligible) throw new EvidenceReviewError(400, coordinate.issueCode!, "A source point requires decoded explicit destination coordinates with known datum and unambiguous axes");
       const edition = evidenceRow((await client.query("SELECT id,source_work_id FROM source_edition_assertions WHERE source_document_id=$1 ORDER BY revision DESC LIMIT 1", [item.source_document_id])).rows,
         "Confirm the coordinate observation's source edition before interpretation");
-      const uncertainty = typeof coordinate.uncertaintyMeters === "number" && Number.isFinite(coordinate.uncertaintyMeters) && coordinate.uncertaintyMeters >= 0 ? coordinate.uncertaintyMeters : null;
       const created = await createSubject(client, { subjectKind: "geographic_feature", payload: {
         schemaVersion: "rockingest-geographic-feature.v1", kind: input.kind, label: input.label, origin: "explicit_source_coordinates", crs: "EPSG:4326", axisOrder: "longitude_latitude",
-        geometry: { type: "Point", coordinates: coordinate.coordinates }, uncertaintyMeters: uncertainty, coordinateObservationId: itemId, verifiedExplicitCoordinates: false, disposition: "unresolved",
+        geometry: { type: "Point", coordinates: coordinate.coordinates }, uncertaintyMeters: coordinate.uncertaintyMeters, coordinateObservationId: itemId, verifiedExplicitCoordinates: false, disposition: "unresolved",
         provenance: { sourceDocumentId: item.source_document_id, sourceWorkId: edition.source_work_id, editionAssertionId: edition.id,
           ...(item.source_page_id ? { sourcePageId: item.source_page_id } : {}), ...(item.source_asset_id ? { assetId: item.source_asset_id } : {}),
           ...(item.extraction_artifact_id ? { extractionArtifactId: item.extraction_artifact_id } : {}), extractionVersion: "coordinate-interpretation.v1", origin: "human_corrected", citationIds: item.citation_ids } },
