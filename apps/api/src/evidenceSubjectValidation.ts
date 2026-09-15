@@ -190,7 +190,8 @@ export async function validateSubjectPayload(client: EvidenceClient, input: {
             (legend.section && legend.section !== item.provenance.section)) invalid("legend_edition_mismatch", "Legend meaning cannot be reused outside its declared edition and section");
         const symbol = legend.symbols.find((entry) => entry.id === item.legend!.symbolId && entry.disposition === "accepted");
         if (!symbol) invalid("unconfirmed_legend_symbol", "Observation requires an accepted symbol in its reviewed legend");
-        if (item.kind === "pictogram" && (symbol.truthValue ?? "unknown") !== item.value) invalid("pictogram_meaning_mismatch", "Pictogram truth must follow the source legend; absence is unknown");
+        if ((item.kind === "pictogram" || (item.kind === "attribute" && typeof item.value === "boolean")) &&
+          (symbol.truthValue ?? "unknown") !== String(item.value)) invalid("pictogram_meaning_mismatch", "Boolean interpretation must follow the source legend; absence is unknown");
         if (item.kind === "rating" && symbol.scale && (symbol.scale.max !== item.denominator || symbol.scale.direction !== item.direction)) invalid("rating_scale_mismatch", "Rating must preserve the source legend scale and direction");
       }
     }

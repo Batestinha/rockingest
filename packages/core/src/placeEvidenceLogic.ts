@@ -64,6 +64,16 @@ export function placeObservationIssues(item: z.infer<typeof PlaceObservationItem
   if (item.disposition === "unresolved") issues.push("unresolved_observation");
   if (item.disposition !== "accepted") return issues;
   if (item.kind === "pictogram" && item.value === "unknown") issues.push("unknown_pictogram");
+  if (item.kind === "attribute") {
+    if (item.value === null || (typeof item.value === "string" && !item.value.trim())) issues.push("unknown_attribute");
+    if (typeof item.value === "string" && item.value.trim().length > 4000) issues.push("attribute_value_exceeds_publication_bound");
+    if (typeof item.value === "boolean" && !item.legend) issues.push("boolean_attribute_legend_required");
+    if (item.attribute === "walking_duration" && (typeof item.value !== "number" || item.value < 0 || !item.unit)) issues.push("invalid_walking_duration");
+  }
+  if (item.kind === "chart") {
+    if (new Set(item.values.map((value) => value.category)).size !== item.values.length) issues.push("duplicate_chart_category");
+    if (item.values.some((value) => value.basis === "explicit" && value.uncertainty !== 0)) issues.push("explicit_chart_count_has_estimation_uncertainty");
+  }
   if (item.kind === "chart" && item.statedTotal !== undefined) {
     const sum = item.values.reduce((total, value) => total + value.value, 0);
     const error = item.values.reduce((total, value) => total + value.uncertainty, 0);

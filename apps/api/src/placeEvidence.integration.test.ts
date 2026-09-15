@@ -288,6 +288,40 @@ databaseTest("visual interpretation approval requires exact current asset approv
   } finally { await pool.end(); }
 });
 
+databaseTest("unknown observations remain visible and never count as publishable; boolean meaning follows its stamped legend", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool);
+  try {
+    const source = await fixture(pool);
+    const provenance = { sourceDocumentId: source.documentId, sourceWorkId: source.workId, editionAssertionId: source.editionId,
+      extractionVersion: "human-source-reading-fixture", origin: "human_corrected", citationIds: [source.citationId] };
+    const payload = { schemaVersion: "rockingest-place-observations.v1", observations: [{ id: "rock", kind: "attribute", attribute: "rock", subjectName: "Source crag",
+      sourceWording: "The source does not establish the rock type", value: null, disposition: "accepted", provenance }] };
+    const unknown = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "place_observation", payload,
+      dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Record the source's explicit lack of a known value" }));
+    assert.equal((unknown.payload.observations as Record<string, unknown>[])[0]!.value, null);
+    assert.ok(unknown.publicationIssues.includes("unknown_attribute"));
+    await assert.rejects(assertCurrentSubjectStamp(pool, unknown.subjectId, unknown.stamp!.id), /unknown_attribute/);
+    const blocked = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
+    assert.equal(blocked.blocked, 1); assert.equal(blocked.complete, false); assert.equal(blocked.currentApprovedPublishable, 0); assert.equal(blocked.pendingPublication, 0);
+    const corrected = await approve(subjects, await subjects.revise(actor, unknown.subjectId, { requestId: randomUUID(), expectedRevision: 1,
+      payload: { ...payload, observations: [{ ...payload.observations[0], value: "granite", sourceWording: "The cited correction explicitly identifies granite" }] },
+      dependencies: [], sourceDocumentIds: unknown.sourceDocumentIds, citationIds: unknown.citationIds, reason: "Correct only from the explicit cited source reading" }));
+    assert.deepEqual(corrected.publicationIssues, []);
+    const ready = (await sourceReviewReadiness(pool, [source.documentId]))[0]!;
+    assert.equal(ready.currentApprovedPublishable, 1); assert.equal(ready.pendingPublication, 1); assert.equal(ready.publicationComplete, false);
+    const legend = await approve(subjects, await subjects.create(actor, { requestId: randomUUID(), subjectKind: "legend",
+      payload: { schemaVersion: "rockingest-legend.v1", sourceWorkId: source.workId, editionAssertionId: source.editionId, provenance,
+        symbols: [{ id: "parking", shape: "P", colours: [], label: "Parking", meaning: "Parking is explicitly present", category: "facility", state: "active", truthValue: "true", disposition: "accepted", citationIds: [source.citationId] }] },
+      dependencies: [], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Confirm the cited legend definition" }));
+    const legendBinding = { subjectId: legend.subjectId, revision: legend.revision, stampId: legend.stamp!.id, symbolId: "parking" };
+    const createBoolean = (value: boolean) => subjects.create(actor, { requestId: randomUUID(), subjectKind: "place_observation",
+      payload: { ...payload, observations: [{ ...payload.observations[0], attribute: "facilities", value, sourceWording: "P", legend: legendBinding }] },
+      dependencies: [{ subjectId: legend.subjectId, revision: legend.revision, stampId: legend.stamp!.id }], sourceDocumentIds: [source.documentId], citationIds: [source.citationId], reason: "Interpret the exact source legend symbol" });
+    await assert.rejects(createBoolean(false), /Boolean interpretation must follow the source legend/);
+    assert.deepEqual((await createBoolean(true)).publicationIssues, []);
+  } finally { await pool.end(); }
+});
+
 databaseTest("geographic acceptance binds the completed worker artifact and refuses changed metrics or image geometry", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const subjects = new ReviewSubjectService(pool); const place = new PlaceEvidenceService(pool);
   try {

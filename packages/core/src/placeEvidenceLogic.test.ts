@@ -69,3 +69,31 @@ test("chart totals preserve edition counts and estimates cannot claim zero uncer
   assert.ok(placeObservationIssues(parsed.observations[0]!).includes("chart_total_mismatch"));
   assert.equal(PlaceObservationPayloadSchema.safeParse({ schemaVersion: "rockingest-place-observations.v1", observations: [{ ...observation, values: [{ category: "V7", value: 5, basis: "estimated", uncertainty: 0 }] }] }).success, false);
 });
+test("accepted unknown attributes and unqualified walking values remain reviewable but not publishable", () => {
+  const observation = { id: "attribute", kind: "attribute", attribute: "rock", value: null, subjectName: "Source crag", sourceWording: "The source does not identify the rock",
+    disposition: "accepted", provenance: { sourceDocumentId: randomUUID(), sourceWorkId: randomUUID(), editionAssertionId: randomUUID(), extractionVersion: "fixture", origin: "human_corrected", citationIds: ["citation:a"] } };
+  const parse = (changes: Record<string, unknown>) => PlaceObservationPayloadSchema.parse({ schemaVersion: "rockingest-place-observations.v1", observations: [{ ...observation, ...changes }] }).observations[0]!;
+  for (const value of [null, "", "   "]) assert.ok(placeObservationIssues(parse({ value })).includes("unknown_attribute"));
+  assert.deepEqual(placeObservationIssues(parse({ value: "granite" })), []);
+  assert.ok(placeObservationIssues(parse({ value: "x".repeat(4001) })).includes("attribute_value_exceeds_publication_bound"));
+  assert.deepEqual(placeObservationIssues(parse({ value: "x".repeat(4000) })), []);
+  assert.ok(placeObservationIssues(parse({ value: false })).includes("boolean_attribute_legend_required"));
+  assert.deepEqual(placeObservationIssues(parse({ value: false, legend: { subjectId: randomUUID(), revision: 1, stampId: randomUUID(), symbolId: "facility" } })), []);
+  assert.deepEqual(placeObservationIssues(parse({ disposition: "rejected" })), []);
+  assert.deepEqual(placeObservationIssues(parse({ disposition: "unresolved" })), ["unresolved_observation"]);
+  for (const value of [null, "15", -1]) assert.ok(placeObservationIssues(parse({ attribute: "walking_duration", value, unit: "minutes", startingPoint: "Parking" })).includes("invalid_walking_duration"));
+  assert.ok(placeObservationIssues(parse({ attribute: "walking_duration", value: 15, startingPoint: "Parking" })).includes("invalid_walking_duration"));
+  assert.deepEqual(placeObservationIssues(parse({ attribute: "walking_duration", value: 15, unit: "minutes", startingPoint: "Parking" })), []);
+});
+test("source charts preserve ambiguous categories and uncertain explicit readings behind publication issues", () => {
+  const chart = { id: "chart", kind: "chart", title: "Problems", scope: "Edition", horizontalAxis: "Grade", verticalAxis: "Count", unit: "problems",
+    values: [{ category: "V7", value: 5, basis: "explicit", uncertainty: 1 }, { category: "V7", value: 3, basis: "explicit", uncertainty: 0 }],
+    subjectName: "Source crag", sourceWording: "Source chart with two V7 readings", disposition: "accepted",
+    provenance: { sourceDocumentId: randomUUID(), sourceWorkId: randomUUID(), editionAssertionId: randomUUID(), extractionVersion: "fixture", origin: "human_corrected", citationIds: ["citation:a"] } };
+  const parsed = PlaceObservationPayloadSchema.parse({ schemaVersion: "rockingest-place-observations.v1", observations: [chart] });
+  assert.deepEqual(parsed.observations[0]!.kind === "chart" && parsed.observations[0]!.values, chart.values);
+  assert.deepEqual(placeObservationIssues(parsed.observations[0]!), ["duplicate_chart_category", "explicit_chart_count_has_estimation_uncertainty"]);
+  const resolved = PlaceObservationPayloadSchema.parse({ schemaVersion: "rockingest-place-observations.v1", observations: [{ ...chart,
+    values: [{ category: "V7", value: 5, basis: "estimated", uncertainty: 1 }, { category: "V8", value: 3, basis: "explicit", uncertainty: 0 }] }] });
+  assert.deepEqual(placeObservationIssues(resolved.observations[0]!), []);
+});
