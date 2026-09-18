@@ -18,19 +18,23 @@ ALIAS = Path('/usr/local/libexec/topomare-release-manager')
 SOURCE_ROOT = Path('/srv/topomare-data/release-authority/providers/platform-host-tools')
 REPOSITORY = 'https://github.com/Batestinha/topomare-platform'
 FILES = sorted(['build-release-set.mjs', 'cli.mjs', 'cutover-manager.mjs', 'gateway-manager.mjs', 'hardware-gates.mjs',
-    'heavy-work-dispatch.mjs', 'heavy-work-runner.mjs', 'host-inspect.mjs', 'platform-restore-contract.mjs',
+    'heavy-work-dispatch.mjs', 'heavy-work-runner.mjs', 'work-executor.mjs', 'work-scheduler.mjs',
+    'host-inspect.mjs', 'platform-restore-contract.mjs',
     'platform-restore.mjs', 'pressure-guard.mjs', 'readiness-manager.mjs', 'recovery-manager.mjs', 'recovery-snapshot.mjs', 'security-gates.mjs',
     'rehearsal-manager.mjs', 'release-manager.mjs', 'soak-manager.mjs', 'storage-guard.mjs', 'storage-monitor.mjs',
     'volume-manager.mjs', 'lib/container-policy.mjs', 'lib/contract.mjs', 'lib/gateway.mjs', 'lib/render.mjs',
     'lib/runtime-environment.mjs', 'schemas/host-profile.v1.schema.json', 'schemas/release-set.v1.schema.json',
     'schemas/release-input.v1.schema.json'])
 UPDATED_MODES = {'release-manager.mjs': '0555', 'build-release-set.mjs': '0555', 'cli.mjs': '0555',
-    'lib/contract.mjs': '0444', 'lib/container-policy.mjs': '0444', 'schemas/release-set.v1.schema.json': '0444',
+    'heavy-work-dispatch.mjs': '0444', 'heavy-work-runner.mjs': '0555', 'work-executor.mjs': '0555',
+    'work-scheduler.mjs': '0555', 'pressure-guard.mjs': '0555', 'storage-monitor.mjs': '0555',
+    'lib/contract.mjs': '0444', 'lib/container-policy.mjs': '0444', 'lib/render.mjs': '0444',
+    'schemas/host-profile.v1.schema.json': '0444', 'schemas/release-set.v1.schema.json': '0444',
     'schemas/release-input.v1.schema.json': '0444'}
 
 def source_path(filename):
     prefix = 'ops/host-portability/installed-baselines/strongsidecar-20260915/' if filename in {
-        'recovery-manager.mjs', 'schemas/host-profile.v1.schema.json'} else 'ops/host-portability/'
+        'recovery-manager.mjs'} else 'ops/host-portability/'
     return prefix + filename
 
 def directory(logical, root):
