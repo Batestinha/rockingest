@@ -3,9 +3,44 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.main import process_job, source_file_sha256
+from climbing_ingest_worker.parsers import PageArtifact
+
+
+class _CheckpointDatabase:
+    def __init__(self) -> None:
+        self.checkpoints: list[tuple[int, int]] = []
+        self.yielded = False
+        self.completed = False
+
+    def read_worker_runtime_settings(self) -> object:
+        return SimpleNamespace(
+            rendered_table_extraction_enabled=False,
+            codex_review_min_candidate_confidence=0.5,
+            codex_review_include_images=True,
+        )
+
+    def write_campaign_event(self, **_values: object) -> None:
+        pass
+
+    def write_page_artifact(self, **values: object) -> str:
+        return f"page-{values['page_number']}"
+
+    def checkpoint_job(self, _job: IngestionJob, *, next_page_number: int, page_count: int) -> None:
+        self.checkpoints.append((next_page_number, page_count))
+
+    def yield_job(self, _job: IngestionJob) -> None:
+        self.yielded = True
+
+    def enqueue_codex_job(self, **_values: object) -> str:
+        return "review-job"
+
+    def complete_job(self, _job: IngestionJob) -> None:
+        self.completed = True
 
 
 class SourceEvidenceTest(unittest.TestCase):
@@ -26,6 +61,53 @@ class SourceEvidenceTest(unittest.TestCase):
                 process_job(object(), job)  # type: ignore[arg-type]
 
             self.assertNotEqual(source_file_sha256(source), job.source_sha256)
+
+    def test_process_job_checkpoints_pages_and_resumes_at_the_next_page(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "guide.pdf"
+            source.write_bytes(b"immutable guide")
+            artifacts = [
+                PageArtifact(page_number=number, width=None, height=None,
+                             image_storage_path=None, text_content="", artifact={})
+                for number in (1, 2)
+            ]
+            base_job = IngestionJob(
+                run_id="11111111-1111-1111-1111-111111111111",
+                source_document_id="22222222-2222-2222-2222-222222222222",
+                storage_path=str(source),
+                media_type="application/pdf",
+                original_filename=source.name,
+            )
+            config = SimpleNamespace(
+                storage_dir=Path(tmp), work_quantum_seconds=780, poll_interval_seconds=5.0,
+            )
+
+            first_database = _CheckpointDatabase()
+            with (
+                patch("climbing_ingest_worker.main.get_config", return_value=config),
+                patch("climbing_ingest_worker.main.parse_document", return_value=artifacts),
+                patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
+                patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
+                patch("climbing_ingest_worker.main.time.monotonic", side_effect=[0.0, 751.0]),
+            ):
+                self.assertFalse(process_job(first_database, base_job))
+            self.assertEqual(first_database.checkpoints, [(2, 2)])
+            self.assertTrue(first_database.yielded)
+            self.assertFalse(first_database.completed)
+
+            resumed_database = _CheckpointDatabase()
+            resumed_job = IngestionJob(**{**base_job.__dict__, "next_page_number": 2})
+            with (
+                patch("climbing_ingest_worker.main.get_config", return_value=config),
+                patch("climbing_ingest_worker.main.parse_document", return_value=artifacts),
+                patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
+                patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
+                patch("climbing_ingest_worker.main.time.monotonic", return_value=0.0),
+            ):
+                self.assertTrue(process_job(resumed_database, resumed_job))
+            self.assertEqual(resumed_database.checkpoints, [(3, 2)])
+            self.assertFalse(resumed_database.yielded)
+            self.assertTrue(resumed_database.completed)
 
 
 if __name__ == "__main__":

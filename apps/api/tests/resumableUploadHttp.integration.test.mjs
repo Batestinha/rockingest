@@ -39,7 +39,7 @@ test("actual upload socket preserves checkpoints, owner/CSRF gates, immutable by
     const locker = await database.connect(); const migrator = await database.connect(); let migrations;
     try { migrations = await runMigrationLedger(locker, migrator, await findMigrationDirectory()); }
     finally { locker.release(); migrator.release(); }
-    assert.equal(migrations.applied.length, 37); assert.equal(migrations.applied.at(-1), "037_qr_capture_requests.sql");
+    assert.equal(migrations.applied.length, 38); assert.equal(migrations.applied.at(-1), "038_priority_ingestion_checkpoints.sql");
     const { SOURCE_UPLOAD_CHUNK_BYTES } = await module("packages/core/dist/index.js");
     const { ResumableUploadService } = await module("apps/api/dist/resumableUploadService.js");
     const { resumableUploadPath } = await module("apps/api/dist/resumableUploadFiles.js");

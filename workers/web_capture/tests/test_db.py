@@ -83,14 +83,14 @@ class _RecordingConnection:
         return _Cursor(rowcount=1)
 
 
-def _job() -> CheckJob:
+def _job(trigger_kind: str = "scheduled") -> CheckJob:
     return CheckJob(
         check_id="check-1",
         source_id="source-1",
         display_name="Example guide",
         start_url="https://example.test/guide",
         normalized_url="https://example.test/guide",
-        trigger_kind="scheduled",
+        trigger_kind=trigger_kind,
         crawl_config={},
         source_rights="personal_use",
         check_interval_minutes=1440,
@@ -189,6 +189,25 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
         assert snapshot_params is not None
         self.assertEqual(snapshot_params[3:5], ["manifest-sha", "storage/manifest.json"])
         self.assertEqual(snapshot_params[5:7], [None, None])
+
+    def test_changed_capture_propagates_member_priority_to_ingestion(self) -> None:
+        for trigger_kind, expected_class in (("manual", "foreground"), ("initial", "foreground"),
+                                             ("scheduled", "background")):
+            with self.subTest(trigger_kind=trigger_kind):
+                connection = _RecordingConnection()
+                with (
+                    patch.object(self.database, "connect", return_value=connection),
+                    patch("climbing_web_capture.db._jsonb", side_effect=lambda value: value),
+                ):
+                    self.database.finalize_changed(_job(trigger_kind), _result(changed=True, archive=True), None)
+
+                ingestion_params = next(
+                    params
+                    for statement, params in connection.statements
+                    if "INSERT INTO ingestion_runs" in statement
+                )
+                assert ingestion_params is not None
+                self.assertEqual(ingestion_params[-1], expected_class)
 
     def test_archived_source_race_cancels_unchanged_check_before_any_observation_insert(self) -> None:
         connection = _RecordingConnection(monitoring_status="archived")

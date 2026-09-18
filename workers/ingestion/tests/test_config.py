@@ -16,6 +16,8 @@ class WorkerConfigTest(unittest.TestCase):
         )
         self.assertEqual(config.database_url, "postgres://climbing:climbing@localhost/climbing")
         self.assertEqual(str(config.storage_dir), "/tmp/evidence")
+        self.assertEqual(config.work_class, "background")
+        self.assertEqual(config.work_quantum_seconds, 780)
         self.assertFalse(hasattr(config, "api_base_url"))
         self.assertFalse(hasattr(config, "openai_api_key"))
 

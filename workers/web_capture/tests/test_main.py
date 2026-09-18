@@ -28,6 +28,7 @@ class MainLoopTests(unittest.TestCase):
         engine.capture.return_value = result
 
         self.assertTrue(process_one(database=database, engine=engine))
+        database.claim_next_check.assert_called_once_with("background")
         database.complete_unchanged.assert_called_once_with(job, result)
         database.finalize_changed.assert_not_called()
         database.fail_check.assert_not_called()
@@ -51,7 +52,8 @@ class MainLoopTests(unittest.TestCase):
         engine = Mock()
         engine.capture.return_value = result
 
-        self.assertTrue(process_one(database=database, engine=engine))
+        self.assertTrue(process_one(database=database, engine=engine, work_class="foreground"))
+        database.claim_next_check.assert_called_once_with("foreground")
         database.finalize_changed.assert_called_once_with(job, result, "previous")
         database.complete_unchanged.assert_not_called()
 

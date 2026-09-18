@@ -912,8 +912,8 @@ export function shouldAwaitAcceptanceCriteriaReview(input: DocumentAcceptanceInp
 async function queueIngestionRun(client: QueryClient, documentId: string): Promise<IngestionRunRow> {
   const run = await client.query(
     `
-      INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
-      VALUES ($1, 'queued', $2)
+      INSERT INTO ingestion_runs (source_document_id, status, parser_plan, service_class)
+      VALUES ($1, 'queued', $2, 'background')
       RETURNING id::text, status, created_at AS "createdAt"
     `,
     [

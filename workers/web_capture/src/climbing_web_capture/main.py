@@ -76,9 +76,10 @@ def process_one(
     database: WebCaptureDatabase,
     engine: WebCaptureEngine,
     heartbeat_interval_seconds: float = 60.0,
+    work_class: str = "background",
 ) -> bool:
     database.enqueue_due_checks()
-    job = database.claim_next_check()
+    job = database.claim_next_check(work_class)
     if job is None:
         return False
 
@@ -142,8 +143,8 @@ def main() -> None:
 
     while not shutdown.requested:
         database.enqueue_due_checks()
-        next_check_id = database.next_runnable_check_id()
-        next_qr_id = qr_capture.next_runnable()
+        next_check_id = database.next_runnable_check_id(config.work_class)
+        next_qr_id = qr_capture.next_runnable() if config.work_class == "background" else None
         processed = False
         if next_qr_id is not None:
             with heavy_job_lease(config.database_url,run_id=next_qr_id) as acquired:
@@ -159,6 +160,7 @@ def main() -> None:
                         database=database,
                         engine=engine,
                         heartbeat_interval_seconds=config.heartbeat_interval_seconds,
+                        work_class=config.work_class,
                     )
         if config.run_once:
             return

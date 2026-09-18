@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -128,6 +129,7 @@ class WebCaptureEngine:
         resolver: Callable[[str, int], Iterable[str]] | None = None,
         now: Callable[[], datetime] = utc_now,
         sleeper: Callable[[float], None] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.config = config
         self.store = store
@@ -135,8 +137,10 @@ class WebCaptureEngine:
         self.resolver = resolver
         self.now = now
         self.sleeper = sleeper
+        self.monotonic = monotonic
 
     def capture(self, job: CheckJob, previous_pages: list[PreviousPage]) -> CaptureResult:
+        deadline = self.monotonic() + self.config.work_quantum_seconds
         limits = CaptureLimits.from_job(self.config, job.crawl_config)
         start_url = canonicalize_url(job.start_url)
         page_extra_hosts = self._configured_hosts(job.crawl_config.get("allowedHosts"))
@@ -164,6 +168,7 @@ class WebCaptureEngine:
                 page_fetcher,
                 asset_fetcher,
                 previous_pages,
+                deadline=deadline,
                 page_hosts=page_hosts,
                 asset_hosts=asset_hosts,
             )
@@ -199,6 +204,7 @@ class WebCaptureEngine:
         asset_fetcher: SafeHttpFetcher,
         previous_pages: list[PreviousPage],
         *,
+        deadline: float,
         page_hosts: frozenset[str],
         asset_hosts: frozenset[str],
     ) -> CaptureResult:
@@ -358,12 +364,17 @@ class WebCaptureEngine:
                 warnings.append(f"Could not capture {normalized_url}: {error}")
                 scope_complete = False
 
+            if queue and self.monotonic() >= deadline - 30:
+                warnings.append("Capture time slice reached; remaining pages will be checked on a later run.")
+                scope_complete = False
+                break
+
             if total_bytes > limits.max_total_bytes:
                 warnings.append(f"Total capture byte limit ({limits.max_total_bytes}) reached.")
                 scope_complete = False
                 break
 
-        if queue:
+        if queue and not any("Capture time slice reached" in warning for warning in warnings):
             warnings.append(f"Page count limit ({limits.max_pages}) reached while following pagination.")
             scope_complete = False
         if not pages:

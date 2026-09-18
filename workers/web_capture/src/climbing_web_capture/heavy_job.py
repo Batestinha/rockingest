@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-GLOBAL_HEAVY_JOB_ADVISORY_LOCK = 731058197222968115
+WEB_CAPTURE_WORK_ADVISORY_LOCK = 731058197222968116
 
 
 def _pressure() -> tuple[float, int, str | None]:
@@ -49,14 +49,14 @@ def heavy_job_lease(database_url: str, *, run_id: str) -> Iterator[bool]:
             return
         acquired = bool(connection.execute(
             "SELECT pg_try_advisory_lock(%s)",
-            (GLOBAL_HEAVY_JOB_ADVISORY_LOCK,),
+            (WEB_CAPTURE_WORK_ADVISORY_LOCK,),
         ).fetchone()[0])
         if not acquired:
             connection.execute(
                 """
                 INSERT INTO heavy_job_attempts
                   (workload, run_id, state, reason_code, load_one, memory_available_mb)
-                VALUES ('web_capture', %s, 'lease_busy', 'global_heavy_job_active', %s, %s)
+                VALUES ('web_capture', %s, 'lease_busy', 'web_capture_work_active', %s, %s)
                 """,
                 (run_id, load_one, memory_available_mb),
             )
@@ -90,4 +90,4 @@ def heavy_job_lease(database_url: str, *, run_id: str) -> Iterator[bool]:
                 (run_id,),
             )
         finally:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (GLOBAL_HEAVY_JOB_ADVISORY_LOCK,))
+            connection.execute("SELECT pg_advisory_unlock(%s)", (WEB_CAPTURE_WORK_ADVISORY_LOCK,))

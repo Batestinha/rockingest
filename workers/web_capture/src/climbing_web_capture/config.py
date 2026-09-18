@@ -38,6 +38,8 @@ class WebCaptureConfig:
     storage_dir: Path
     poll_interval_seconds: float = 5.0
     run_once: bool = False
+    work_class: str = "background"
+    work_quantum_seconds: int = 780
     user_agent: str = "RockingestWebCapture/0.1 (+local-private-review-app)"
     connect_timeout_seconds: float = 10.0
     read_timeout_seconds: float = 30.0
@@ -69,6 +71,8 @@ class WebCaptureConfig:
             storage_dir=Path(os.getenv("STORAGE_DIR", "./storage")),
             poll_interval_seconds=_number("WEB_CAPTURE_POLL_INTERVAL_SECONDS", 5.0, 0.1, 300.0),
             run_once=_boolean("WEB_CAPTURE_RUN_ONCE", False),
+            work_class=_work_class(),
+            work_quantum_seconds=_integer("TOPOMARE_WORK_QUANTUM_SECONDS", 780, 60, 3600),
             user_agent=os.getenv(
                 "WEB_CAPTURE_USER_AGENT",
                 "RockingestWebCapture/0.1 (+local-private-review-app)",
@@ -103,3 +107,10 @@ class WebCaptureConfig:
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             max_check_attempts=_integer("WEB_CAPTURE_MAX_CHECK_ATTEMPTS", 3, 1, 20),
         )
+
+
+def _work_class() -> str:
+    value = os.getenv("TOPOMARE_WORK_CLASS", "background").strip()
+    if value not in {"foreground", "background"}:
+        raise ValueError("TOPOMARE_WORK_CLASS must be foreground or background.")
+    return value

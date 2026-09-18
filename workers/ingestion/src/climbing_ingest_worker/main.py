@@ -61,7 +61,7 @@ def wait_for_rendered_table_capacity(runtime_settings: object, poll_interval_sec
     return reason
 
 
-def process_job(db: Database, job: IngestionJob) -> None:
+def process_job(db: Database, job: IngestionJob) -> bool:
     source_path = Path(job.storage_path)
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
@@ -71,6 +71,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         )
 
     config = get_config()
+    quantum_deadline = time.monotonic() + config.work_quantum_seconds
     runtime_settings = db.read_worker_runtime_settings()
     db.write_campaign_event(
         job=job,
@@ -99,8 +100,13 @@ def process_job(db: Database, job: IngestionJob) -> None:
     rendered_table_pages = 0
     queued_runtime_reviews = 0
     candidate_count = 0
-    db.clear_pending_candidates(job)
-    for artifact in page_artifacts:
+    if job.next_page_number == 1:
+        db.clear_pending_candidates(job)
+    page_count = job.next_page_number - 1
+    remaining_artifacts = [
+        artifact for artifact in page_artifacts if artifact.page_number >= job.next_page_number
+    ]
+    for artifact_index, artifact in enumerate(remaining_artifacts):
         page_count += 1
         db.write_campaign_event(
             job=job,
@@ -243,6 +249,28 @@ def process_job(db: Database, job: IngestionJob) -> None:
             ):
                 queued_runtime_reviews += 1
 
+        db.checkpoint_job(
+            job,
+            next_page_number=artifact.page_number + 1,
+            page_count=len(page_artifacts),
+        )
+        if artifact_index + 1 < len(remaining_artifacts) and time.monotonic() >= quantum_deadline - 30:
+            db.yield_job(job)
+            db.write_campaign_event(
+                job=job,
+                event_type="ingestion_run_checkpointed",
+                phase="parser",
+                status="queued",
+                message=f"Checkpointed ingestion after page {artifact.page_number}.",
+                payload={
+                    "nextPageNumber": artifact.page_number + 1,
+                    "pageCount": len(page_artifacts),
+                    "reason": "work_quantum_complete",
+                },
+            )
+            logger.info("Checkpointed ingestion run %s after page %s", job.run_id, artifact.page_number)
+            return False
+
     db.enqueue_codex_job(
         workload="candidate_review",
         resource_type="ingestion_run",
@@ -269,6 +297,7 @@ def process_job(db: Database, job: IngestionJob) -> None:
         },
     )
     logger.info("Completed deterministic ingestion run %s for %s", job.run_id, job.original_filename)
+    return True
 
 
 def wait_for_schema(db: Database, poll_interval_seconds: float, run_once: bool) -> None:
@@ -323,18 +352,19 @@ def run_loop() -> None:
                 time.sleep(config.poll_interval_seconds)
                 continue
             last_pause_reason = None
-            computation = next_computation(db)
-            if computation is not None:
-                kind, computation_id = computation
-                with heavy_job_lease(config.database_url, workload="ingestion", run_id=computation_id) as acquired:
-                    if acquired:
-                        process_computation(db, kind, computation_id, storage_dir=config.storage_dir)
-                if config.run_once:
-                    return
-                if not acquired:
-                    time.sleep(config.poll_interval_seconds)
-                continue
-            next_run_id = db.next_queued_job_id()
+            if config.work_class == "background":
+                computation = next_computation(db)
+                if computation is not None:
+                    kind, computation_id = computation
+                    with heavy_job_lease(config.database_url, workload="ingestion", run_id=computation_id) as acquired:
+                        if acquired:
+                            process_computation(db, kind, computation_id, storage_dir=config.storage_dir)
+                    if config.run_once:
+                        return
+                    if not acquired:
+                        time.sleep(config.poll_interval_seconds)
+                    continue
+            next_run_id = db.next_queued_job_id(config.work_class)
             if next_run_id is None:
                 if config.run_once:
                     logger.info("No queued ingestion jobs.")
@@ -344,7 +374,7 @@ def run_loop() -> None:
             acquired = False
             with heavy_job_lease(config.database_url, workload="ingestion", run_id=next_run_id) as acquired:
                 if acquired:
-                    job = db.claim_next_job()
+                    job = db.claim_next_job(config.work_class, config.work_quantum_seconds + 180)
                     if job is not None:
                         logger.info("Claimed ingestion run %s for %s", job.run_id, job.original_filename)
                         process_job(db, job)

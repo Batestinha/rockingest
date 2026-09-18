@@ -65,14 +65,14 @@ test("all seven locally built roles require exact build receipts and signer", ()
     }
   }
 });
-test("evidence review binds Catalog V2 to migration 037 and preserves historical V4 V1 inventories", () => {
+test("evidence review binds Catalog V2 to migration 038 and preserves historical V4 V1 inventories", () => {
   const historical = fixture();
   assert.equal(validateInventoryShape(historical), historical);
   const next = structuredClone(historical);
   next.cutoverPhase = LOCAL_CUTOVER_PHASE; next.migrationCeiling = LOCAL_MIGRATION_CEILING;
   next.providerContracts.catalogProposalVersion = 2;
   assert.equal(next.cutoverPhase, "evidence_review");
-  assert.equal(next.migrationCeiling, "037_qr_capture_requests.sql");
+  assert.equal(next.migrationCeiling, "038_priority_ingestion_checkpoints.sql");
   assert.equal(validateInventoryShape(next), next);
   for (const mutate of [
     value => { value.providerContracts.catalogProposalVersion = 1; },
@@ -87,8 +87,8 @@ test("evidence review binds Catalog V2 to migration 037 and preserves historical
 test("coordinated runtime binds the exact verified application phase and migration ceiling", () => {
   const old = fixture();
   assert.deepEqual(applicationRuntimeForInventory(old), { cutoverPhase: "local_parser_releases", migrationCeiling: "030_local_parser_releases.sql" });
-  const next = { ...old, cutoverPhase: "evidence_review", migrationCeiling: "037_qr_capture_requests.sql", providerContracts: { ...old.providerContracts, catalogProposalVersion: 2 } };
-  assert.deepEqual(applicationRuntimeForInventory(next), { cutoverPhase: "evidence_review", migrationCeiling: "037_qr_capture_requests.sql" });
+  const next = { ...old, cutoverPhase: "evidence_review", migrationCeiling: "038_priority_ingestion_checkpoints.sql", providerContracts: { ...old.providerContracts, catalogProposalVersion: 2 } };
+  assert.deepEqual(applicationRuntimeForInventory(next), { cutoverPhase: "evidence_review", migrationCeiling: "038_priority_ingestion_checkpoints.sql" });
   for (const change of [value => value.migrationCeiling = "030_local_parser_releases.sql", value => value.cutoverPhase = "unknown", value => value.providerContracts.catalogProposalVersion = 1,
     value => value.artifacts[0].reference = "169.254.74.1:5055/topomare/rockingest-database:latest"]) {
     const invalid = structuredClone(next); change(invalid); assert.throws(() => applicationRuntimeForInventory(invalid));

@@ -12,9 +12,12 @@ export async function pendingHeavyWork(database) {
       AND (state = 'queued' OR (state = 'rate_limited' AND next_retry_at <= now()))))`, [workloads]);
   // Capture startup also retires no-longer-eligible checks. Hint their presence
   // without selecting a source or bypassing its monitoring/attempt policy.
-  const capture = await exists(`SELECT 1 FROM web_source_checks check_row
-    WHERE check_row.status = 'queued' OR (check_row.status = 'processing'
-      AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now()))`)
+  const captureClass = (foreground) => exists(`SELECT 1 FROM web_source_checks check_row
+    WHERE (check_row.status = 'queued' OR (check_row.status = 'processing'
+      AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now())))
+      AND check_row.trigger_kind ${foreground ? "IN ('initial','manual')" : "= 'scheduled'"}`);
+  const foregroundCapture = await captureClass(true);
+  const backgroundCapture = await captureClass(false)
     || await exists(`SELECT 1 FROM web_sources source WHERE source.monitoring_status = 'active'
       AND source.next_check_at <= now() AND NOT EXISTS (SELECT 1 FROM web_source_checks existing
         WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`)
@@ -22,7 +25,12 @@ export async function pendingHeavyWork(database) {
       OR (state='running' AND lease_expires_at<=now())`);
   // The host calls this only after its global live-job fence. Recovery stays
   // in worker startup; a stranded last item must still cause that startup.
-  const ingestion = await exists("SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing')")
+  const ingestionClass = (serviceClass) => exists(
+    "SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing') AND service_class = $1",
+    [serviceClass],
+  );
+  const foregroundIngestion = await ingestionClass("foreground");
+  const backgroundIngestion = await ingestionClass("background")
     || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
     || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
   const runtimeReview = await codex(["runtime_review"]);
@@ -70,9 +78,14 @@ export async function pendingHeavyWork(database) {
             AND d.status IN ('useful','implemented') AND tc.status = 'running' AND tc.auto_run_enabled IS TRUE)))
       AND NOT EXISTS (SELECT 1 FROM auto_patch_runs run WHERE run.cluster_id = cluster.id
         AND run.status IN ('queued','claimed','fixtures_generated','verifying','patch_required','patched','verified','pr_opened','auto_merge_queued','rollback_queued'))`);
-  return { "rockingest-capture": capture, "rockingest-ingestion": ingestion,
-    "rockingest-runtime-review": runtimeReview, "rockingest-candidate-review": candidateReview,
-    "rockingest-automation": automation };
+  const workClass = (queued) => ({ queued: queued ? 1 : 0, active: 0, oldestQueuedAt: null });
+  const job = (foreground, background) => ({ foreground: workClass(foreground),
+    background: workClass(background), lastCompletedAt: null });
+  return { "rockingest-capture": job(foregroundCapture, backgroundCapture),
+    "rockingest-ingestion": job(foregroundIngestion, backgroundIngestion),
+    "rockingest-runtime-review": job(false, runtimeReview),
+    "rockingest-candidate-review": job(false, candidateReview),
+    "rockingest-automation": job(false, automation) };
 }
 
 async function main() {
@@ -95,7 +108,7 @@ async function main() {
   try {
     await database.query("BEGIN READ ONLY");
     const jobs = await pendingHeavyWork(database);
-    console.log(JSON.stringify({ schemaVersion: "topomare.pending-heavy-work.v1", app: "rockingest", jobs }));
+    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v2", app: "rockingest", jobs }));
   } finally {
     await database.query("ROLLBACK").catch(() => {});
     await database.end();

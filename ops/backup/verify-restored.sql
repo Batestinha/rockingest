@@ -9,6 +9,7 @@ DECLARE
   immutability_applied boolean;
   evidence_review_applied boolean;
   qr_capture_applied boolean;
+  scheduling_applied boolean;
 BEGIN
   FOREACH relation_name IN ARRAY ARRAY[
     'areas', 'crags', 'sectors', 'walls', 'routes', 'pitches',
@@ -146,6 +147,25 @@ BEGIN
       OR NOT has_function_privilege('climbing_api','public.rockingest_page_adjudications_complete(uuid)','EXECUTE')
       OR NOT has_function_privilege('climbing_runtime','public.rockingest_page_adjudications_complete(uuid)','EXECUTE') THEN
       RAISE EXCEPTION 'restored OCR readiness helper permission is missing';
+    END IF;
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM schema_migrations
+    WHERE filename = '038_priority_ingestion_checkpoints.sql'
+  ) INTO scheduling_applied;
+
+  IF scheduling_applied THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'ingestion_runs'
+        AND column_name = 'service_class'
+    ) OR NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'ingestion_runs'
+        AND column_name = 'next_page_number'
+    ) THEN
+      RAISE EXCEPTION 'restored ingestion scheduling checkpoints are incomplete';
     END IF;
   END IF;
 
@@ -294,11 +314,12 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 37
-  AND count(*) IN (26,27,28,29,30,36,37)
+  AND count(*) <= 38
+  AND count(*) IN (26,27,28,29,30,36,37,38)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
+  AND (count(*) < 38 OR bool_or(filename='038_priority_ingestion_checkpoints.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

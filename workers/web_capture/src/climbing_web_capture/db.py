@@ -100,7 +100,7 @@ class WebCaptureDatabase:
             )
             return int(result.rowcount or 0)
 
-    def next_runnable_check_id(self) -> str | None:
+    def next_runnable_check_id(self, service_class: str = "background") -> str | None:
         with self.connect() as connection:
             row = connection.execute(
                 """
@@ -117,12 +117,14 @@ class WebCaptureDatabase:
                    )
                    AND source.monitoring_status <> 'archived'
                    AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
+                   AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
+                     OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
                  ORDER BY CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
                           check_row.requested_at ASC,
                           check_row.created_at ASC
                  LIMIT 1
                 """,
-                [self.max_check_attempts],
+                [self.max_check_attempts, service_class, service_class],
             ).fetchone()
             return str(row["check_id"]) if row else None
 
@@ -193,7 +195,7 @@ class WebCaptureDatabase:
             [self.max_check_attempts],
         )
 
-    def claim_next_check(self) -> CheckJob | None:
+    def claim_next_check(self, service_class: str = "background") -> CheckJob | None:
         with self.connect() as connection:
             with connection.transaction():
                 self._retire_unrecoverable_checks(connection)
@@ -216,6 +218,8 @@ class WebCaptureDatabase:
                           source.monitoring_status = 'active'
                           OR check_row.trigger_kind = 'manual'
                         )
+                        AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
+                          OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
                       ORDER BY
                         CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
                         check_row.requested_at ASC,
@@ -250,7 +254,7 @@ class WebCaptureDatabase:
                       source.source_rights,
                       source.check_interval_minutes
                     """,
-                    [self.max_check_attempts, self.lease_duration_seconds],
+                    [self.max_check_attempts, service_class, service_class, self.lease_duration_seconds],
                 ).fetchone()
                 if row is None:
                     return None
@@ -668,8 +672,8 @@ class WebCaptureDatabase:
 
                     run_row = connection.execute(
                         """
-                        INSERT INTO ingestion_runs (source_document_id, status, parser_plan)
-                        VALUES (%s, 'queued', %s)
+                        INSERT INTO ingestion_runs (source_document_id, status, parser_plan, service_class)
+                        VALUES (%s, 'queued', %s, %s)
                         RETURNING id::text
                         """,
                         [
@@ -681,6 +685,7 @@ class WebCaptureDatabase:
                                 "webSourceId": job.source_id,
                                 "webSnapshotId": snapshot_id,
                             }),
+                            "foreground" if job.trigger_kind in {"initial", "manual"} else "background",
                         ],
                     ).fetchone()
                     if run_row is None:

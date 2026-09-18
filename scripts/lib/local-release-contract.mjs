@@ -3,7 +3,7 @@ import { releaseTargets, codexCliVersion } from "../release-build-contract.mjs";
 
 export const LOCAL_INVENTORY_SCHEMA = "rockingest.oci-release-inventory.v4";
 export const LOCAL_CUTOVER_PHASE = "evidence_review";
-export const LOCAL_MIGRATION_CEILING = "037_qr_capture_requests.sql";
+export const LOCAL_MIGRATION_CEILING = "038_priority_ingestion_checkpoints.sql";
 export const LOCAL_RELEASE_PHASES = Object.freeze({
   local_parser_releases: Object.freeze({ migrationCeiling: "030_local_parser_releases.sql", catalogProposalVersion: 1 }),
   evidence_review: Object.freeze({ migrationCeiling: LOCAL_MIGRATION_CEILING, catalogProposalVersion: 2 }),

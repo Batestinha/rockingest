@@ -47,7 +47,7 @@ def validate_source_unit(data):
 
 def capture(inventory, root=Path('/')):
     if inventory.get('cutoverPhase') != 'evidence_review': return None
-    assert inventory['migrationCeiling'] == '037_qr_capture_requests.sql'
+    assert inventory['migrationCeiling'] == '038_priority_ingestion_checkpoints.sql'
     assert inventory['providerContracts']['catalogProposalVersion'] == 2
     files = []
     def read(logical, **options):

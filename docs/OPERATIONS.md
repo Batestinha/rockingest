@@ -187,7 +187,7 @@ pinned known-hosts, and GHCR-only registry configuration are `root:root` mode
 duplicate passwords, or a non-GHCR registry entry.
 
 New signed Inventory V4 releases use `evidence_review` with
-`037_qr_capture_requests.sql` and Catalog proposal contract version 2.
+`038_priority_ingestion_checkpoints.sql` and Catalog proposal contract version 2.
 Historical `local_parser_releases` inventories retain ceiling 030 and contract
 version 1. Their signed identity and sealed V1 payloads remain readable.
 

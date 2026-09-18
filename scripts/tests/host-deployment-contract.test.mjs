@@ -86,7 +86,7 @@ test("deployment backs up, reconciles roles, migrates, and checks prior compatib
   assert.match(deploy, /--remove-orphans[\s\S]+database api web gateway/u);
 });
 test("evidence review keeps its new migration and provider credentials scoped to the signed phase", async () => {
-  assert.match(deploy, /evidence_review:037_qr_capture_requests\.sql\) \[\[ \$inventory_schema == rockingest\.oci-release-inventory\.v4 \]\]/u);
+  assert.match(deploy, /evidence_review:038_priority_ingestion_checkpoints\.sql\) \[\[ \$inventory_schema == rockingest\.oci-release-inventory\.v4 \]\]/u);
   assert.match(deploy, /if \[\[ \$cutover_phase == evidence_review \]\]; then expected_catalog_proposal_version=2/u);
   assert.match(deploy, /expected_catalog_proposal_version=1/u);
   assert.match(deploy, /secret_path_keys\+=\(ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE\s+ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE\)/u);

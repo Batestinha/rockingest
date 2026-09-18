@@ -15,6 +15,8 @@ class WorkerConfig(BaseSettings):
     storage_dir: Path = Field(default=Path("./storage"), alias="STORAGE_DIR")
     poll_interval_seconds: float = Field(default=3.0, alias="WORKER_POLL_INTERVAL_SECONDS")
     run_once: bool = Field(default=False, alias="WORKER_RUN_ONCE")
+    work_class: str = Field(default="background", alias="TOPOMARE_WORK_CLASS", pattern="^(foreground|background)$")
+    work_quantum_seconds: int = Field(default=780, alias="TOPOMARE_WORK_QUANTUM_SECONDS", ge=30, le=3600)
 
 
 @dataclass(frozen=True)

@@ -297,6 +297,26 @@ class CaptureTests(unittest.TestCase):
             )
         )
 
+    def test_capture_finishes_a_partial_snapshot_at_the_host_time_slice(self) -> None:
+        times = iter([0.0, 31.0])
+        engine = WebCaptureEngine(
+            config=WebCaptureConfig(
+                **{**self.config.__dict__, "work_quantum_seconds": 60},
+            ),
+            store=ContentAddressedStore(self.storage_dir),
+            client_factory=lambda _policy: self.client,
+            resolver=lambda _host, _port: ["93.184.216.34"],
+            now=lambda: FIXED_NOW,
+            sleeper=lambda _seconds: None,
+            monotonic=lambda: next(times),
+        )
+
+        result = engine.capture(self.job, [])
+
+        self.assertEqual(result.status, "partial")
+        self.assertEqual([page.normalized_url for page in result.pages], ["https://guide.example/"])
+        self.assertTrue(any("Capture time slice reached" in warning for warning in result.warnings))
+
     def test_page_asset_warnings_are_promoted_to_the_check_summary(self) -> None:
         self.site.deny_cdn_robots = True
         job = CheckJob(

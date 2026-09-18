@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-GLOBAL_HEAVY_JOB_ADVISORY_LOCK = 731058197222968115
+INGESTION_WORK_ADVISORY_LOCK = 731058197222968115
 MAX_LOAD_ONE = 6.0
 MIN_MEMORY_AVAILABLE_MB = 1536
 
@@ -49,7 +49,7 @@ def pressure_reason(pressure: HostPressure) -> str | None:
 
 @contextmanager
 def heavy_job_lease(database_url: str, *, workload: str, run_id: str) -> Iterator[bool]:
-    """Hold the one global session advisory lock for an entire heavy operation."""
+    """Hold the ingestion-work lock while the host owns its heavy lane."""
 
     import psycopg
 
@@ -69,14 +69,14 @@ def heavy_job_lease(database_url: str, *, workload: str, run_id: str) -> Iterato
             return
         acquired = bool(conn.execute(
             "SELECT pg_try_advisory_lock(%s)",
-            (GLOBAL_HEAVY_JOB_ADVISORY_LOCK,),
+            (INGESTION_WORK_ADVISORY_LOCK,),
         ).fetchone()[0])
         if not acquired:
             conn.execute(
                 """
                 INSERT INTO heavy_job_attempts
                   (workload, run_id, state, reason_code, load_one, memory_available_mb)
-                VALUES (%s, %s, 'lease_busy', 'global_heavy_job_active', %s, %s)
+                VALUES (%s, %s, 'lease_busy', 'ingestion_work_active', %s, %s)
                 """,
                 (workload, run_id, pressure.load_one, pressure.memory_available_mb),
             )
@@ -110,4 +110,4 @@ def heavy_job_lease(database_url: str, *, workload: str, run_id: str) -> Iterato
                 (workload, run_id),
             )
         finally:
-            conn.execute("SELECT pg_advisory_unlock(%s)", (GLOBAL_HEAVY_JOB_ADVISORY_LOCK,))
+            conn.execute("SELECT pg_advisory_unlock(%s)", (INGESTION_WORK_ADVISORY_LOCK,))

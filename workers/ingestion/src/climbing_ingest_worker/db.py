@@ -35,6 +35,8 @@ class IngestionJob:
     media_type: str
     original_filename: str
     source_sha256: str | None = None
+    service_class: str = "foreground"
+    next_page_number: int = 1
 
 
 def _safe_number(value: Any) -> float | None:
@@ -93,20 +95,22 @@ class Database:
 
         return psycopg.connect(self.database_url, row_factory=dict_row)
 
-    def next_queued_job_id(self) -> str | None:
+    def next_queued_job_id(self, service_class: str) -> str | None:
         with self.connect() as conn:
             row = conn.execute(
                 """
                 SELECT id::text AS run_id
                   FROM ingestion_runs
                  WHERE status = 'queued'
+                   AND service_class = %s
                  ORDER BY created_at ASC
                  LIMIT 1
-                """
+                """,
+                [service_class],
             ).fetchone()
             return str(row["run_id"]) if row else None
 
-    def claim_next_job(self) -> IngestionJob | None:
+    def claim_next_job(self, service_class: str, lease_seconds: int) -> IngestionJob | None:
         with self.connect() as conn:
             with conn.transaction():
                 row = conn.execute(
@@ -117,14 +121,18 @@ class Database:
                       d.storage_path,
                       d.media_type,
                       d.original_filename,
-                      d.sha256 AS source_sha256
+                      d.sha256 AS source_sha256,
+                      r.service_class,
+                      r.next_page_number
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
                     WHERE r.status = 'queued'
+                      AND r.service_class = %s
                     ORDER BY r.created_at ASC
                     FOR UPDATE SKIP LOCKED
                     LIMIT 1
-                    """
+                    """,
+                    [service_class],
                 ).fetchone()
 
                 if row is None:
@@ -133,10 +141,12 @@ class Database:
                 conn.execute(
                     """
                     UPDATE ingestion_runs
-                    SET status = 'processing', started_at = now()
+                    SET status = 'processing',
+                        started_at = COALESCE(started_at, now()),
+                        lease_expires_at = now() + make_interval(secs => %s)
                     WHERE id = %s
                     """,
-                    [row["run_id"]],
+                    [lease_seconds, row["run_id"]],
                 )
                 conn.execute(
                     """
@@ -154,6 +164,8 @@ class Database:
                     media_type=str(row["media_type"]),
                     original_filename=str(row["original_filename"]),
                     source_sha256=str(row["source_sha256"]),
+                    service_class=str(row["service_class"]),
+                    next_page_number=int(row["next_page_number"]),
                 )
 
     def requeue_interrupted_jobs(self) -> list[IngestionJob]:
@@ -167,10 +179,13 @@ class Database:
                       d.storage_path,
                       d.media_type,
                       d.original_filename,
-                      d.sha256 AS source_sha256
+                      d.sha256 AS source_sha256,
+                      r.service_class,
+                      r.next_page_number
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
                     WHERE r.status = 'processing'
+                      AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= now())
                     ORDER BY r.started_at ASC NULLS FIRST, r.created_at ASC
                     FOR UPDATE OF r
                     """
@@ -184,6 +199,8 @@ class Database:
                         media_type=str(row["media_type"]),
                         original_filename=str(row["original_filename"]),
                         source_sha256=str(row["source_sha256"]),
+                        service_class=str(row["service_class"]),
+                        next_page_number=int(row["next_page_number"]),
                     )
                     for row in rows
                 ]
@@ -192,9 +209,9 @@ class Database:
                         """
                         UPDATE ingestion_runs
                         SET status = 'queued',
-                            started_at = NULL,
                             completed_at = NULL,
-                            error_message = NULL
+                            error_message = NULL,
+                            lease_expires_at = NULL
                         WHERE id = %s
                         """,
                         [job.run_id],
@@ -216,6 +233,36 @@ class Database:
                         [job.run_id],
                     )
                 return jobs
+
+    def checkpoint_job(self, job: IngestionJob, *, next_page_number: int, page_count: int) -> None:
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    UPDATE ingestion_runs
+                    SET next_page_number = GREATEST(next_page_number, %s),
+                        page_count = %s,
+                        checkpoint_at = now()
+                    WHERE id = %s AND status = 'processing'
+                    """,
+                    [next_page_number, page_count, job.run_id],
+                )
+
+    def yield_job(self, job: IngestionJob) -> None:
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    UPDATE ingestion_runs
+                    SET status = 'queued', lease_expires_at = NULL, checkpoint_at = now()
+                    WHERE id = %s AND status = 'processing'
+                    """,
+                    [job.run_id],
+                )
+                conn.execute(
+                    """UPDATE source_documents SET status = 'queued', updated_at = now() WHERE id = %s""",
+                    [job.source_document_id],
+                )
 
     def clear_pending_candidates(self, job: IngestionJob) -> None:
         with self.connect() as conn:
@@ -829,7 +876,7 @@ class Database:
                 conn.execute(
                     """
                     UPDATE ingestion_runs
-                    SET status = 'completed', completed_at = now()
+                    SET status = 'completed', completed_at = now(), lease_expires_at = NULL
                     WHERE id = %s
                     """,
                     [job.run_id],
@@ -849,7 +896,8 @@ class Database:
                 conn.execute(
                     """
                     UPDATE ingestion_runs
-                    SET status = 'failed', completed_at = now(), error_message = %s
+                    SET status = 'failed', completed_at = now(), error_message = %s,
+                        lease_expires_at = NULL
                     WHERE id = %s
                     """,
                     [message, job.run_id],

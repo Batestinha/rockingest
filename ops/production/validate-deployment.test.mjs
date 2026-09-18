@@ -64,7 +64,7 @@ test("Codex auth bind safety is explicit in the production Compose source", () =
 });
 
 test("cutover phases reject a mismatched migration ceiling", () => {
-  for (const [phase, ceiling] of [["local_parser_releases", "030_local_parser_releases.sql"], ["evidence_review", "037_qr_capture_requests.sql"]]) {
+  for (const [phase, ceiling] of [["local_parser_releases", "030_local_parser_releases.sql"], ["evidence_review", "038_priority_ingestion_checkpoints.sql"]]) {
     const accepted = new Map(environment); accepted.set("ROCKINGEST_CUTOVER_PHASE", phase); accepted.set("ROCKINGEST_MIGRATION_CEILING", ceiling);
     assert.doesNotThrow(() => validateReleaseEnvironment(accepted, { allowExample: true }));
   }
@@ -302,6 +302,9 @@ test("images, source binds, resources, and host limits remain release locked", (
 });
 
 test("pending heavy work includes interrupted last items and retains due-time and read-only boundaries", async () => {
+  const workClass = (queued) => ({ queued: queued ? 1 : 0, active: 0, oldestQueuedAt: null });
+  const job = (foreground, background) => ({ foreground: workClass(foreground),
+    background: workClass(background), lastCompletedAt: null });
   const queries = [];
   const database = { query: async (sql, values) => {
     queries.push({ sql, values });
@@ -312,13 +315,16 @@ test("pending heavy work includes interrupted last items and retains due-time an
     return { rows: [{ pending: interruptedIngestion || interruptedCodex }] };
   } };
   const pending = await pendingHeavyWork(database);
-  assert.deepEqual(pending, { "rockingest-capture": false, "rockingest-ingestion": true,
-    "rockingest-runtime-review": true, "rockingest-candidate-review": true, "rockingest-automation": true });
+  assert.deepEqual(pending, { "rockingest-capture": job(false, false),
+    "rockingest-ingestion": job(true, true),
+    "rockingest-runtime-review": job(false, true),
+    "rockingest-candidate-review": job(false, true),
+    "rockingest-automation": job(false, true) });
   for (const { sql, values } of queries.filter(({ sql }) => sql.includes("FROM codex_jobs"))) {
     assert.match(sql, /available_at <= now\(\)/u);
     assert.match(sql, /state = 'rate_limited' AND next_retry_at <= now\(\)/u);
     assert.ok(values[0].every((workload) => ["runtime_review", "candidate_review", "targeted_repair", "parser_patch"].includes(workload)));
   }
   const empty = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: false }] }) });
-  assert.ok(Object.values(empty).every((hint) => hint === false));
+  assert.ok(Object.values(empty).every((hint) => hint.foreground.queued === 0 && hint.background.queued === 0));
 });
