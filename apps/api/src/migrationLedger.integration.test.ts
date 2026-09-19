@@ -130,11 +130,11 @@ function approvalForPlan(
   return parseMigrationAdoptionApproval(bytes, sha256Hex(bytes));
 }
 
-databaseTest("runs fresh database migrations 001-026 and verifies every raw-byte receipt", async () => {
+databaseTest("runs fresh database migrations 001-038 and verifies every raw-byte receipt", async () => {
   await withDisposableDatabase(async (pool) => {
     const directory = await findMigrationDirectory();
     const files = await loadMigrationFiles(directory);
-    assert.equal(files.length, 26);
+    assert.equal(files.length, 38);
     const lockClient = await pool.connect();
     const client = await pool.connect();
     try {
