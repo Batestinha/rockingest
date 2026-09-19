@@ -4,8 +4,10 @@ import { pendingHeavyWork } from "../../ops/production/pending-heavy-work.mjs";
 
 test("decoded QR jobs wake the capture service without monitored sources", async () => {
   const result = await pendingHeavyWork({query: async sql => ({rows:[{pending:sql.includes("FROM qr_capture_requests")} ]})});
-  assert.equal(result["rockingest-capture"],true);
-  assert.equal(result["rockingest-ingestion"],false);
+  assert.equal(result["rockingest-capture"].background.queued, 1);
+  assert.equal(result["rockingest-capture"].foreground.queued, 0);
+  assert.equal(result["rockingest-ingestion"].background.queued, 0);
+  assert.equal(result["rockingest-ingestion"].foreground.queued, 0);
 });
 
 for (const table of ["ocr_retry_jobs", "evidence_computation_jobs"]) {
@@ -17,8 +19,9 @@ for (const table of ["ocr_retry_jobs", "evidence_computation_jobs"]) {
       assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|FOR UPDATE)\b/u);
       return { rows: [{ pending: sql.includes(`FROM ${table} WHERE state IN ('queued','running')`) }] };
     } });
-    assert.equal(result["rockingest-ingestion"], true);
-    assert.equal(result["rockingest-runtime-review"], false);
+    assert.equal(result["rockingest-ingestion"].background.queued, 1);
+    assert.equal(result["rockingest-ingestion"].foreground.queued, 0);
+    assert.equal(result["rockingest-runtime-review"].background.queued, 0);
     assert.ok(seen.some(sql => sql.includes(`FROM ${table}`)));
   });
 }
@@ -29,7 +32,8 @@ test("terminal OCR and alignment computations do not wake ingestion", async () =
     seen.push(sql);
     return { rows: [{ pending: false }] };
   } });
-  assert.equal(result["rockingest-ingestion"], false);
+  assert.equal(result["rockingest-ingestion"].background.queued, 0);
+  assert.equal(result["rockingest-ingestion"].foreground.queued, 0);
   assert.equal(seen.filter(sql => /FROM (ocr_retry_jobs|evidence_computation_jobs)/u.test(sql)).length, 2);
   for (const sql of seen.filter(sql => /FROM (ocr_retry_jobs|evidence_computation_jobs)/u.test(sql))) {
     assert.match(sql, /state IN \('queued','running'\)/u);

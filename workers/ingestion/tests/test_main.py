@@ -16,6 +16,7 @@ class _CheckpointDatabase:
         self.checkpoints: list[tuple[int, int]] = []
         self.yielded = False
         self.completed = False
+        self.cleared = False
 
     def read_worker_runtime_settings(self) -> object:
         return SimpleNamespace(
@@ -29,6 +30,9 @@ class _CheckpointDatabase:
 
     def write_page_artifact(self, **values: object) -> str:
         return f"page-{values['page_number']}"
+
+    def clear_pending_candidates(self, _job: IngestionJob) -> None:
+        self.cleared = True
 
     def checkpoint_job(self, _job: IngestionJob, *, next_page_number: int, page_count: int) -> None:
         self.checkpoints.append((next_page_number, page_count))
@@ -85,13 +89,14 @@ class SourceEvidenceTest(unittest.TestCase):
             first_database = _CheckpointDatabase()
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
-                patch("climbing_ingest_worker.main.parse_document", return_value=artifacts),
+                patch("climbing_ingest_worker.main.iter_document_pages", return_value=artifacts),
                 patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
                 patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
                 patch("climbing_ingest_worker.main.time.monotonic", side_effect=[0.0, 751.0]),
             ):
                 self.assertFalse(process_job(first_database, base_job))
             self.assertEqual(first_database.checkpoints, [(2, 2)])
+            self.assertTrue(first_database.cleared)
             self.assertTrue(first_database.yielded)
             self.assertFalse(first_database.completed)
 
@@ -99,13 +104,14 @@ class SourceEvidenceTest(unittest.TestCase):
             resumed_job = IngestionJob(**{**base_job.__dict__, "next_page_number": 2})
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
-                patch("climbing_ingest_worker.main.parse_document", return_value=artifacts),
+                patch("climbing_ingest_worker.main.iter_document_pages", return_value=artifacts),
                 patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
                 patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
                 patch("climbing_ingest_worker.main.time.monotonic", return_value=0.0),
             ):
                 self.assertTrue(process_job(resumed_database, resumed_job))
             self.assertEqual(resumed_database.checkpoints, [(3, 2)])
+            self.assertFalse(resumed_database.cleared)
             self.assertFalse(resumed_database.yielded)
             self.assertTrue(resumed_database.completed)
 
