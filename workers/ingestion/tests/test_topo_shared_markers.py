@@ -55,11 +55,23 @@ class TopoSharedMarkerTest(unittest.TestCase):
         image=Image.new("RGB",(400,400),"white");draw=ImageDraw.Draw(image)
         draw.line([(185,340),(120,250),(200,100),(280,250),(215,340)],fill="red",width=3)
         draw.ellipse((195,95,205,105),fill="red")
-        labels=[{**label,"boundingBox":{"x":x/400,"y":360/400,"width":20/400,"height":20/400}}
+        labels=[{**label,"boundingBox":{"x":x/400,"y":340/400,"width":20/400,"height":20/400}}
             for label,x in zip(self.labels(),(175,205))]
         result=detect_topo(image,asset_sha256="a"*64,labels=labels)
         self.assertEqual(len(result["features"]),2,result)
         self.assertEqual({f["displayLabel"] for f in result["features"]},{"1","2"})
+
+    def test_shared_marker_does_not_bypass_endpoint_rival_margin(self):
+        image=Image.new("RGB",(400,400),"white");draw=ImageDraw.Draw(image)
+        draw.line([(185,340),(120,250),(200,100),(280,250),(215,340)],fill="red",width=3)
+        draw.ellipse((195,95,205,105),fill="red")
+        # Both labels are almost equally close to both starts. A shared marker
+        # must not manufacture a confident label binding from their ordering.
+        labels=[{**label,"boundingBox":{"x":x/400,"y":360/400,"width":20/400,"height":20/400}}
+            for label,x in zip(self.labels(),(175,205))]
+        result=detect_topo(image,asset_sha256="a"*64,labels=labels)
+        self.assertEqual(len(result['features']),1,result)
+        self.assertFalse(any(i['code']=='shared_source_marker_requires_visual_review' for i in result['issues']))
 
 
 if __name__=="__main__":

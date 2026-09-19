@@ -12,7 +12,7 @@ from .evidence import (
     pixel_box, validate_artifact_size, validate_bbox, validate_paths,
 )
 
-DETECTOR_VERSION = "topo-strokes-v10"
+DETECTOR_VERSION = "topo-strokes-v11"
 MAX_SKELETON_PIXELS = 200_000
 
 
@@ -158,6 +158,47 @@ def _path_length(path: Sequence[Sequence[float]]) -> float:
     return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
 
 
+def compact_terminal_marker(crop: Any, *, thickness_limit: float, min_length: float) -> dict[str,Any] | None:
+    """Separate one compact terminal source mark from a genuinely thin stroke.
+
+    No pixel or geometry is added. A single connected, unbranched stroke must
+    survive outside the bounded disk and pass the unchanged thickness limit.
+    Multiple marks, internal junctions, broad paint and isolated logos abstain.
+    """
+    import cv2
+    import numpy as np
+
+    distance=cv2.distanceTransform(np.pad(crop,1),cv2.DIST_L2,3)[1:-1,1:-1]
+    radius=float(distance.max())
+    if not thickness_limit/2<radius<=min(20,thickness_limit):
+        return None
+    count,_,_,centers=cv2.connectedComponentsWithStats((distance>=radius*.8).astype(np.uint8),8)
+    if count!=2:
+        return None
+    mx,my=map(float,centers[1]);extent=radius+1.5
+    ys,xs=np.ogrid[:crop.shape[0],:crop.shape[1]]
+    disk=(xs-mx)**2+(ys-my)**2<=extent**2
+    if np.count_nonzero((crop>0)&disk)<.7*np.count_nonzero(disk):
+        return None
+    exterior=((crop>0)&~disk).astype(np.uint8)
+    count,_,stats,_=cv2.connectedComponentsWithStats(exterior,8)
+    if count!=2 or max(stats[1,2:4])<min_length or stats[1,4]<min_length:
+        return None
+    stroke_thickness=float(cv2.distanceTransform(np.pad(exterior,1),cv2.DIST_L2,3).max())*2
+    if stroke_thickness>min(thickness_limit,radius/1.25):
+        return None
+    skeleton=prune_raster_spurs(skeletonize(exterior),max_length=min(12,stroke_thickness))
+    path=continuous_stroke_path(skeleton,thickness=stroke_thickness)
+    if path is None:
+        return None
+    endpoint_distances=[math.dist(point,[mx,my]) for point in (path[0],path[-1])]
+    if min(endpoint_distances)>extent+3 or max(endpoint_distances)<max(min_length,3*radius):
+        return None
+    return {"center":[mx,my],"markerDiameterPixels":radius*2,
+        "strokeThicknessPixels":stroke_thickness,"qualificationThicknessLimitPixels":thickness_limit,
+        "boundedExclusionRadiusPixels":extent,"disposition":"unresolved"}
+
+
 def prune_raster_spurs(skeleton: Any, *, max_length: float) -> Any:
     """Remove only terminal teeth shorter than the observed stroke width.
 
@@ -287,7 +328,7 @@ def _line_masks(image: Any, excluded_boxes: list[dict[str, Any]], *, strict: boo
                 hue_distance=np.abs(hsv[:,:,0].astype(np.int16)-peak)
                 hue_distance=np.minimum(hue_distance,180-hue_distance)
                 eligible=((hue_distance<=max(8,peak_widths[index]))&(hsv[:,:,1]>=80)&(hsv[:,:,2]>=55)
-                    & ((classes==index)|(classes==255)))
+                    & (nearest[hsv[:,:,0]]==index))
                 # Restrict recovery to at most four-pixel-wide local paint.
                 # Reclassifying holes inside a broad marker changes its measured
                 # thickness, so leave those source components untouched.
@@ -438,9 +479,13 @@ def detect_topo(
             # Tight horizontal/vertical component crops can be entirely ink;
             # distanceTransform needs an explicit background border then.
             thickness = float(cv2.distanceTransform(np.pad(crop, 1), cv2.DIST_L2, 3).max()) * 2
-            if thickness > max(12, min(image.size) * 0.025):
-                separate_rejected_paint()
-                continue
+            thickness_limit=max(12,min(image.size)*.025)
+            terminal_marker=None
+            if thickness > thickness_limit:
+                terminal_marker=compact_terminal_marker(crop,thickness_limit=thickness_limit,min_length=min_length)
+                if terminal_marker is None:
+                    separate_rejected_paint()
+                    continue
             padded = np.pad(crop, 1)
             # Fill only enclosed pinholes of at most 4x4 source pixels: every
             # added centre is at most two source pixels from actual ink. Unlike
@@ -454,8 +499,9 @@ def detect_topo(
                 if hx>0 and hy>0 and hx+hw<padded.shape[1] and hy+hh<padded.shape[0] and hw<=4 and hh<=4:
                     patch=padded[hy:hy+hh,hx:hx+hw]
                     patch[hole_labels[hy:hy+hh,hx:hx+hw]==hole]=255
-            skeleton=prune_raster_spurs(skeletonize(padded),max_length=min(12,thickness))
-            continuous=continuous_stroke_path(skeleton,thickness=thickness)
+            path_thickness=terminal_marker["strokeThicknessPixels"] if terminal_marker is not None else thickness
+            skeleton=prune_raster_spurs(skeletonize(padded),max_length=min(12,path_thickness))
+            continuous=continuous_stroke_path(skeleton,thickness=path_thickness)
             raw_paths = [continuous] if continuous is not None else trace_skeleton(skeleton)
             # The component already passed a global source-span bound. Cutting
             # short *internal* edges here would silently create holes in a long
@@ -467,6 +513,9 @@ def detect_topo(
                 separate_rejected_paint()
                 continue
             if len(raw_paths)>1:
+                if terminal_marker is not None:
+                    issues.append({"code":"marker_junction_requires_explicit_trace","colour":colour})
+                    continue
                 issues.append({"code":"branched_stroke_requires_explicit_review","colour":colour,
                     "boundingBox":{"x":x/image.width,"y":y/image.height,"width":width/image.width,"height":height/image.height}})
             polylines = []
@@ -489,6 +538,12 @@ def detect_topo(
                 "displayLabel": "", "sourceAlternatives": [], "citationIds": citation_ids or [],
                 "componentConfidences": {}, "disposition": "unresolved",
             })
+            if terminal_marker is not None:
+                mx,my=terminal_marker["center"]
+                features[-1]["sourceTerminalMarker"]={**terminal_marker,
+                    "center":[(mx+x)/image.width,(my+y)/image.height]}
+                issues.append({"code":"terminal_source_marker_requires_visual_review",
+                    "featureId":features[-1]["id"],"reason":"Compact source endpoint mark qualified separately from attached thin stroke"})
             if len(labels or [])>=2 and len(polylines)==1:
                 distance=cv2.distanceTransform(padded,cv2.DIST_L2,3)
                 radius=float(distance.max())
@@ -570,7 +625,17 @@ def split_labelled_marker_paths(features: list[dict[str,Any]], markers: dict[str
         if len({label.get("regionId") for label,_ in candidates})!=2 or any(not label.get("regionId") for label,_ in candidates):
             output.append(feature);continue
         path=feature["polylines"][0]
-        endpoints=[min(range(2),key=lambda end:math.dist(center,path[0 if end==0 else -1])) for _,center in candidates]
+        endpoints=[]
+        for label,center in candidates:
+            distances=sorted((math.dist(center,path[0 if end==0 else -1]),end) for end in range(2))
+            box=validate_bbox(label["boundingBox"])
+            if distances[1][0]-distances[0][0]<max(box["width"],box["height"],.01):
+                issues.append({"code":"shared_source_marker_label_ambiguity",
+                    "sourceComponentId":feature["id"],"sourceLabelRegionIds":[label["regionId"] for label,_ in candidates],
+                    "sourceLabelAlternatives":[str(label["text"]) for label,_ in candidates],
+                    "reason":"Endpoint rival distance does not clear the ordinary label ambiguity margin"})
+                break
+            endpoints.append(distances[0][1])
         if set(endpoints)!={0,1}:
             output.append(feature);continue
         marker,radius=markers[feature["id"]]

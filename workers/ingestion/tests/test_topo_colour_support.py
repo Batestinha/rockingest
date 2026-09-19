@@ -32,3 +32,12 @@ class SourceColourSupportTest(unittest.TestCase):
         hsv[90,99]=[120,200,180]
         image=Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB))
         self.assertFalse(dict(_line_masks(image,[]))['source_hue_125'][90,99])
+
+    def test_recovered_pixel_belongs_to_only_one_palette(self):
+        hsv=np.zeros((200,200,3),dtype=np.uint8);hsv[:]=[90,180,150]
+        hsv[20:180,99]=[104,210,180]
+        hsv[99,20:180]=[118,210,180]
+        hsv[99,99]=[110,210,180]
+        image=Image.fromarray(cv2.cvtColor(hsv,cv2.COLOR_HSV2RGB))
+        masks=[mask for name,mask in _line_masks(image,[]) if name!='monochrome']
+        self.assertLessEqual(int(sum((mask>0).astype(np.uint8) for mask in masks).max()),1)
