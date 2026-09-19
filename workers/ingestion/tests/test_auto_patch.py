@@ -1020,7 +1020,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
 
     @unittest.skipUnless(os.geteuid() == 0, "requires privilege to launch a distinct UID/GID")
     def test_verification_child_cannot_read_controller_environment(self) -> None:
-        with TemporaryDirectory(dir="/opt") as temp_dir:
+        with TemporaryDirectory(dir=os.environ.get("ROCKINGEST_TEST_PRIVATE_ROOT", "/opt")) as temp_dir:
             root = Path(temp_dir)
             root.chmod(0o755)
             subprocess.run(
@@ -1111,7 +1111,7 @@ printf '{"ok": true}\n' > "$1"
 
     @unittest.skipUnless(os.geteuid() == 0, "requires root-owned dependency fixtures")
     def test_dependency_validator_rejects_child_owned_input(self) -> None:
-        with TemporaryDirectory(dir="/opt") as temp_dir:
+        with TemporaryDirectory(dir=os.environ.get("ROCKINGEST_TEST_PRIVATE_ROOT", "/opt")) as temp_dir:
             root = Path(temp_dir)
             dependency = root / "dependency.js"
             dependency.write_text("module.exports = {};\n", encoding="utf-8")

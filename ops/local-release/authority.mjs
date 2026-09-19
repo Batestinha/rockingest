@@ -156,7 +156,7 @@ export async function checkContainer({ config, signer, image, workspace, protect
   if (name === "worker-tests") {
     // Unit fixtures create and clean child-owned private trees. The separate
     // runtime-boundary check exercises the production capability set.
-    args.push("--tmpfs", "/opt:rw,nosuid,nodev,size=64m,mode=0755",
+    args.push("--tmpfs", "/opt/rockingest-tests:rw,nosuid,nodev,size=64m,mode=0755",
       "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER");
   }
   if (["build", "js-tests"].includes(name)) {

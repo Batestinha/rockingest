@@ -27,7 +27,10 @@ case $1 in
   lint) npm run lint ;;
   build) npm run build ;;
   js-tests) npm test ;;
-  worker-tests) /app/.venv/bin/python -m unittest discover -s workers/ingestion/tests ;;
+  worker-tests)
+    export ROCKINGEST_TEST_PRIVATE_ROOT=/opt/rockingest-tests
+    /app/.venv/bin/python -m unittest discover -s workers/ingestion/tests
+    ;;
   capture-tests) PYTHONPATH=/workspace/workers/web_capture/src python -m unittest discover -s workers/web_capture/tests ;;
   provider-contracts)
     # Provider checkouts remain read-only on the host. Copy their contract
