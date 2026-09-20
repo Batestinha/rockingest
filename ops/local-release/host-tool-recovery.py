@@ -17,6 +17,10 @@ PROVENANCE = TOOL_ROOT / 'source-provenance.json'
 ALIAS = Path('/usr/local/libexec/topomare-release-manager')
 SOURCE_ROOT = Path('/srv/topomare-data/release-authority/providers/platform-host-tools')
 REPOSITORY = 'https://github.com/Batestinha/topomare-platform'
+# Restored source checkouts live on encrypted bulk storage and can be cold when
+# recovery verification reaches them. Keep this bounded while allowing cold
+# Git metadata traversal to finish under the recovery workload's disk queue.
+GIT_TIMEOUT_SECONDS = 300
 FILES = sorted(['build-release-set.mjs', 'cli.mjs', 'cutover-manager.mjs', 'gateway-manager.mjs', 'hardware-gates.mjs',
     'heavy-work-dispatch.mjs', 'heavy-work-runner.mjs', 'work-executor.mjs', 'work-scheduler.mjs',
     'host-inspect.mjs', 'platform-restore-contract.mjs',
@@ -67,7 +71,7 @@ def managed_launcher(root=Path('/')):
 
 def git(source, args):
     result = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'safe.directory=' + str(source),
-        '-C', str(source), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+        '-C', str(source), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=GIT_TIMEOUT_SECONDS,
         env={'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0'})
     assert result.returncode == 0, 'host-tool source object verification failed'
     assert len(result.stdout) <= 512 * 1024
