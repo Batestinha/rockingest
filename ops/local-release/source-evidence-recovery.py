@@ -109,7 +109,7 @@ def capture(inventory, root=Path('/')):
         values.append(token)
     mutation_path = Path(producer['ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE'])
     assert mutation_path.parent == Path('/etc/topomare/rockingest/secrets') and mutation_path not in paths
-    mutation = read(mutation_path, uid=0, gid=62005, mode=0o440, maximum=16384).removesuffix(b'\n')
+    mutation = read(mutation_path, uid=62005, gid=62005, mode=0o400, maximum=16384).removesuffix(b'\n')
     assert len(set([*values, mutation])) == 3
     for key in ['ROCKDB_ROCKINGEST_EVIDENCE_ORIGIN', 'ROCKDB_MEDIA_ROCKINGEST_SOURCE_ORIGIN']:
         assert catalog[key] == 'https://rockingest-provider:4103'
