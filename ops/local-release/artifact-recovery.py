@@ -90,7 +90,7 @@ def compact_paths(paths):
         if path == registry_recovery.DEPENDENCY: registry_recovery.dependency()
         elif path == host_tools.ALIAS: host_tools.alias()
         else: assert path.resolve() == path and path.exists()
-        assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository') or path in {source_evidence.UNIT, source_evidence.DROPIN, *registry_recovery.backup_paths(), *host_tools.backup_paths()}
+        assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository') or path in {*source_evidence.backup_paths(), *registry_recovery.backup_paths(), *host_tools.backup_paths()}
         assert path != ROOT and not path.is_relative_to(ROOT / 'artifacts/recovery-restores')
         if not any(path == parent or path.is_relative_to(parent) for parent in result): result.append(path)
     return sorted(result)
@@ -227,7 +227,7 @@ def backup(directory):
             roots.extend([Path('/etc/topomare') / name, (Path('/opt/topomare') / name / 'current').resolve()])
         roots.extend(Path(image['archive']) for image in images)
         if provider_configuration:
-            roots.extend([source_evidence.UNIT, source_evidence.DROPIN])
+            roots.extend(source_evidence.backup_paths(provider_configuration))
         if registry_configuration: roots.extend(registry_recovery.backup_paths())
         if host_configuration: roots.extend(host_tools.backup_paths())
         value = {'schemaVersion': 'rockingest.local-recovery-closure.v1', 'source': inventory['source'],

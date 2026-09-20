@@ -7,6 +7,9 @@ import stat
 
 UNIT = Path('/etc/systemd/system/topomare-rockdb.service')
 DROPIN = Path('/etc/systemd/system/topomare-rockdb.service.d/source-evidence.conf')
+HEALTH_DROPIN = Path('/etc/systemd/system/topomare-rockdb.service.d/zz-health-compat.conf')
+HEALTH_OVERLAY = Path('/etc/topomare/rockdb/compose.health-compat.yaml')
+RELEASE_ENVIRONMENT = Path('/etc/topomare/rockdb/release.env')
 
 def read_bound_file(logical, root, *, uid=0, gid=0, mode=None, maximum=65536):
     path = root / logical.relative_to('/')
@@ -35,15 +38,40 @@ def environment(data):
         result[key] = value
     return result
 
-def validate_source_unit(data):
-    text = data.decode()
+def read_release_environment(root):
+    link = root / RELEASE_ENVIRONMENT.relative_to('/')
+    assert link.parent.resolve() == link.parent
+    before = link.lstat()
+    assert stat.S_ISLNK(before.st_mode) and before.st_uid == before.st_gid == 0 and before.st_nlink == 1
+    target = os.readlink(link)
+    assert re.fullmatch(r'/etc/topomare/release-sets/[a-f0-9]{64}/environments/rockdb\.env', target)
+    # Resolve the literal target within the supplied restore root, never through
+    # an absolute restored symlink that could lead back into the live host.
+    data, receipt = read_bound_file(Path(target), root, mode=0o440)
+    after = link.lstat()
+    identity = lambda value: (value.st_dev, value.st_ino, value.st_uid, value.st_gid, value.st_mode,
+                              value.st_nlink, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    assert identity(before) == identity(after)
+    return data, receipt, {'path': str(RELEASE_ENVIRONMENT), 'target': target, 'uid': 0, 'gid': 0,
+                           'mode': format(stat.S_IMODE(before.st_mode), '04o')}
+
+def validate_source_unit(data, *, health_compat=False):
+    lines = [line.strip() for line in data.decode().splitlines()]
     arguments = ('/usr/bin/docker compose --project-name rockdb '
                  '--env-file /etc/topomare/rockdb/runtime.env --env-file /etc/topomare/rockdb/release.env '
                  '--file ops/production/compose.yaml --file ops/production/compose.heavy.yaml '
-                 '--file ops/production/compose.source-evidence.yaml --file /etc/topomare/rockdb/compose.security.yaml --profile core ')
-    for verb, suffix in [('ExecStart', 'up -d --no-build --pull never'), ('ExecStop', 'stop')]:
-        commands = [line for line in text.splitlines() if line.startswith(verb + '=')]
-        assert commands == [verb + '=', verb + '=' + arguments + suffix]
+                 '--file ops/production/compose.source-evidence.yaml --file /etc/topomare/rockdb/compose.security.yaml ')
+    if health_compat: arguments += '--file /etc/topomare/rockdb/compose.health-compat.yaml '
+    arguments += '--profile core '
+    up = arguments + 'up -d --no-build --pull never --wait --wait-timeout 900'
+    stop = arguments + 'stop --timeout 90'
+    verify = '/usr/local/libexec/topomare-host-portability/cli.mjs verify-containers --profile /etc/topomare/host-profile.json --service rockdb'
+    expected = {'ExecStart': ['', up], 'ExecReload': ['', up, verify], 'ExecStop': ['', stop],
+                'ExecStopPost': ['', '-' + stop], 'ExecStartPost': [verify] if health_compat else []}
+    for verb, values in expected.items():
+        commands = [line for line in lines if line.startswith(verb + '=')]
+        assert commands == [verb + '=' + value for value in values]
+    assert all(line.partition('=')[0] in expected for line in lines if line.startswith('Exec'))
 
 def capture(inventory, root=Path('/')):
     if inventory.get('cutoverPhase') != 'evidence_review': return None
@@ -56,7 +84,9 @@ def capture(inventory, root=Path('/')):
         return data
     producer = environment(read('/etc/topomare/rockingest/runtime.env', mode=0o600))
     catalog = environment(read('/etc/topomare/rockdb/runtime.env', mode=0o600))
-    catalog.update(environment(read('/etc/topomare/rockdb/release.env')))
+    release_environment, release_file, release_link = read_release_environment(root)
+    files.append(release_file)
+    catalog.update(environment(release_environment))
     assert catalog.get('ROCKDB_SOURCE_EVIDENCE_ENABLED') == 'true'
     for flag in ['ROCKDB_ENABLE_ROCKINGEST_TOPO', 'ROCKDB_ENABLE_ACCESS_FEATURE', 'ROCKDB_ENABLE_ACCESS_MAP', 'ROCKDB_ENABLE_PLACE_CONTEXT']:
         assert catalog.get(flag) == 'true'
@@ -94,6 +124,8 @@ def capture(inventory, root=Path('/')):
     assert ca == read(catalog['ROCKDB_ROCKINGEST_PROVIDER_CA_FILE'], mode=0o444, maximum=16384)
     assert b'WorkingDirectory=/opt/topomare/rockdb/current' in read(UNIT).splitlines()
     validate_source_unit(read(DROPIN))
+    validate_source_unit(read(HEALTH_DROPIN, mode=0o644), health_compat=True)
+    read(HEALTH_OVERLAY, mode=0o444)
     read('/etc/topomare/rockdb/compose.security.yaml')
     read('/etc/topomare/rockdb/compose.heavy.security.yaml')
     # Capture the resolved, immutable selected release rather than a mutable current symlink.
@@ -104,12 +136,27 @@ def capture(inventory, root=Path('/')):
         data = read(logical)
         if name == 'compose.source-evidence.yaml':
             assert b'ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE' in data and b'ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE' in data
-    return {'schemaVersion': 'rockingest.source-evidence-recovery.v1', 'files': files,
+    return {'schemaVersion': 'rockingest.source-evidence-recovery.v2', 'files': files, 'symlinks': [release_link],
             'credentialPairsVerified': True, 'sourceUnitVerified': True, 'providerTlsCaMirrorVerified': True}
 
+def backup_paths(receipt=None):
+    paths = [UNIT, DROPIN, HEALTH_DROPIN]
+    if receipt is not None:
+        assert receipt['schemaVersion'] == 'rockingest.source-evidence-recovery.v2'
+        assert len(receipt['symlinks']) == 1
+        link = receipt['symlinks'][0]
+        assert link['path'] == str(RELEASE_ENVIRONMENT)
+        assert re.fullmatch(r'/etc/topomare/release-sets/[a-f0-9]{64}/environments/rockdb\.env', link['target'])
+        paths.append(Path(link['target']))
+    return paths
+
 def verify_restored(receipt, restored):
-    assert receipt['schemaVersion'] == 'rockingest.source-evidence-recovery.v1'
+    assert receipt['schemaVersion'] in {'rockingest.source-evidence-recovery.v1', 'rockingest.source-evidence-recovery.v2'}
     assert receipt['credentialPairsVerified'] and receipt['sourceUnitVerified'] and receipt['providerTlsCaMirrorVerified']
+    if receipt['schemaVersion'] == 'rockingest.source-evidence-recovery.v2':
+        _, target, link = read_release_environment(restored)
+        assert receipt['symlinks'] == [link]
+        assert [item for item in receipt['files'] if item['path'] == target['path']] == [target]
     for item in receipt['files']:
         _, observed = read_bound_file(Path(item['path']), restored, uid=item['uid'], gid=item['gid'],
                                       mode=int(item['mode'], 8), maximum=item['bytes'])
