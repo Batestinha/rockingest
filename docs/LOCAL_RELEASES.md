@@ -76,6 +76,10 @@ the snapshot onto encrypted scratch storage and verifies its archive hashes
 and Git history. `cold-images.py` loads and executes those restored image bytes
 in an empty, bounded Docker engine in a network namespace with no routes.
 The database restore rehearsal separately checks the actual application data.
+Its temporary backup container needs `DAC_OVERRIDE` to remove restored scratch
+directories whose application ownership and private modes Restic preserves.
+The source evidence mount remains read-only; the grant does not change the
+recovery executor, image signatures, or the application's runtime permissions.
 After the health gate, the signed deployment receipts and activated configuration
 receive a second encrypted snapshot. The authority reads the receipt files back
 and compares their exact bytes before marking activation complete.
