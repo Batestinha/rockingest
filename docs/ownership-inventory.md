@@ -70,7 +70,8 @@ namespaces.
 
 Current production may create or manage only these state-host paths:
 
-- `/etc/topomare/rockingest/static.env`
+- `/etc/topomare/rockingest/runtime.env` and the signed-release `release.env` link
+- `/etc/topomare/rockingest/static.env` (retained historical delivery only)
 - `/etc/topomare/rockingest/environments/<40-char-commit>.env`
 - `/etc/topomare/rockingest/production.env` and `previous.env` symlinks
 - `/etc/topomare/rockingest/secrets/*`, including the sole

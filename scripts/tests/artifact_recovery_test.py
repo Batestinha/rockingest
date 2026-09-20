@@ -147,7 +147,7 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
             'ROCKDB_ROCKINGEST_PROVIDER_CA_FILE': '/etc/topomare/rockdb/secrets/rockingest-provider-ca'}
         for name in ['ROCKINGEST_TOPO', 'ACCESS_FEATURE', 'ACCESS_MAP', 'PLACE_CONTEXT']: catalog['ROCKDB_ENABLE_' + name] = 'true'
         encode = lambda values: ''.join(key + '=' + value + '\n' for key, value in values.items())
-        write('/etc/topomare/rockingest/static.env', encode(producer))
+        write('/etc/topomare/rockingest/runtime.env', encode(producer))
         write('/etc/topomare/rockdb/runtime.env', encode(catalog))
         write('/etc/topomare/rockdb/release.env', 'ROCKDB_RELEASE_ID=fixture\n')
         for name, token, uid in [('evidence', 'e' * 40, 62006), ('source', 's' * 40, 62011)]:
@@ -181,6 +181,18 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
         with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
         with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
         self.assertIsNone(recovery.source_evidence.capture(self.inventory, root))
+
+    def test_evidence_recovery_requires_current_runtime_environment_without_legacy_fallback(self):
+        root, write, inventory = self.evidence_configuration()
+        runtime = root / 'etc/topomare/rockingest/runtime.env'
+        captured = recovery.source_evidence.capture(inventory, root)
+        self.assertIn('/etc/topomare/rockingest/runtime.env', [item['path'] for item in captured['files']])
+        original = runtime.read_bytes()
+        runtime.write_bytes(original + b'# altered runtime configuration\n')
+        with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
+        runtime.unlink()
+        write('/etc/topomare/rockingest/static.env', original)
+        with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
 
     def test_evidence_recovery_requires_exact_tls_ca_mirror_and_retains_private_keys(self):
         root, write, inventory = self.evidence_configuration()

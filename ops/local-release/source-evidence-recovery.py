@@ -54,7 +54,7 @@ def capture(inventory, root=Path('/')):
         data, receipt = read_bound_file(Path(logical), root, **options)
         files.append(receipt)
         return data
-    producer = environment(read('/etc/topomare/rockingest/static.env', mode=0o600))
+    producer = environment(read('/etc/topomare/rockingest/runtime.env', mode=0o600))
     catalog = environment(read('/etc/topomare/rockdb/runtime.env', mode=0o600))
     catalog.update(environment(read('/etc/topomare/rockdb/release.env')))
     assert catalog.get('ROCKDB_SOURCE_EVIDENCE_ENABLED') == 'true'
