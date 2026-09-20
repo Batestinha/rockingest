@@ -17,6 +17,7 @@ import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacit
 import { randomUUID } from "node:crypto";
 import { stageComponentEvidence } from "./component-evidence.mjs";
 import { validateRegistry } from "./validate-registry.mjs";
+import { waitForAdmission } from "./admission-wait.mjs";
 import { canonicalJson, sha256, COMMIT, DIGEST, requireValue, validateLocalInventory } from "../../scripts/lib/local-release-contract.mjs";
 import { assertCurrentBase, importCandidate, git, promoteVerifiedCandidate, validatePromotionRequest } from "../../scripts/lib/parser-promotion.mjs";
 
@@ -290,18 +291,18 @@ async function buildRelease(context, commit, candidate) {
     verification.checks.push(after);
   }
   for (const name of ["typecheck", "lint", "build", "js-tests", "worker-tests", "capture-tests", "provider-contracts", "protected-tests"]) {
-    admission(profile, config.verificationMemoryMiB);
+    await waitForAdmission(() => admission(profile, config.verificationMemoryMiB));
     const selectedImage = name === "capture-tests" ? inventory.artifacts.find(a => a.role === "web-capture").reference : image;
     const result = await checkContainer({ ...common, image: selectedImage, name }); verification.checks.push(result);
     requireValue(result.ok, `local release check failed: ${name}; see ${path.join(logs, result.log)}`);
   }
   for (const name of ["database-roles", "database-secrets", "backup-restore", "browser-runtime", "codex-runtime-boundary", "upload-memory"]) {
-    admission(profile, config.verificationMemoryMiB);
+    await waitForAdmission(() => admission(profile, config.verificationMemoryMiB));
     const result = await integrationCheck(name, inventory, logs, config); verification.checks.push(result);
     requireValue(result.ok, `local integration check failed: ${name}`);
   }
   for (const artifact of inventory.artifacts) {
-    admission(profile, 1024);
+    await waitForAdmission(() => admission(profile, 1024));
     const result = await scanImage(config, artifact, output, logs); verification.checks.push(result);
     requireValue(result.ok, `image vulnerability gate failed: ${artifact.role}`);
   }
