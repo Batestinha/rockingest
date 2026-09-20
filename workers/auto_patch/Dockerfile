@@ -46,6 +46,7 @@ ADD --checksum=sha256:984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36
   https://huggingface.co/docling-project/docling-models/resolve/fc0f2d45e2218ea24bce5045f58a389aed16dc23/model_artifacts/tableformer/accurate/tm_config.json /opt/docling-models/docling-project--docling-models/model_artifacts/tableformer/accurate/tm_config.json
 ADD --checksum=sha256:2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9 \
   https://huggingface.co/docling-project/docling-models/resolve/fc0f2d45e2218ea24bce5045f58a389aed16dc23/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors /opt/docling-models/docling-project--docling-models/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors
+RUN find /opt/docling-models -type f -exec chmod 0644 {} +
 
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 
@@ -142,5 +143,9 @@ RUN groupadd --gid 62010 codex-child \
     --shell /usr/sbin/nologin codex-child \
   && install -d -o 62010 -g 62010 -m 0700 /var/lib/rockingest/codex-child/.codex \
   && ln -s python3 /usr/bin/python
+
+# Candidate parser verification runs as the unprivileged Codex child. Root-only
+# validation would miss the same model permission failure as ingestion.
+RUN /app/.venv/bin/python -c "import os; os.setgid(62010); os.setuid(62010); from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
 
 CMD ["npm", "run", "auto-patch:worker"]

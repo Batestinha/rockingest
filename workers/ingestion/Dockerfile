@@ -67,4 +67,5 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OPENBLAS_NUM_THREADS=1 \
     HOME=/tmp/rockingest
 USER 62005:62005
+RUN --network=none python -c "from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
 CMD ["rockingest-worker"]

@@ -403,6 +403,9 @@ def run_loop() -> None:
                 db.fail_job(job, str(error))
             except Exception:
                 logger.exception("Could not record failed ingestion run %s", job.run_id)
+            if config.run_once:
+                # The host scheduler must observe the failure recorded above.
+                raise
         if config.run_once:
             return
 

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from climbing_ingest_worker.db import IngestionJob
-from climbing_ingest_worker.main import process_job, source_file_sha256
+from climbing_ingest_worker.main import process_job, run_loop, source_file_sha256
 from climbing_ingest_worker.parsers import PageArtifact
 
 
@@ -48,6 +49,36 @@ class _CheckpointDatabase:
 
 
 class SourceEvidenceTest(unittest.TestCase):
+    def test_run_once_reports_failure_to_scheduler_after_recording_failed_extraction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "guide.pdf"
+            source.write_bytes(b"changed after capture")
+            job = IngestionJob(
+                run_id="11111111-1111-4111-8111-111111111111",
+                source_document_id="22222222-2222-4222-8222-222222222222",
+                storage_path=str(source), media_type="application/pdf",
+                original_filename=source.name, source_sha256="0" * 64,
+            )
+            db = MagicMock()
+            db.requeue_interrupted_jobs.return_value = []
+            db.next_queued_job_id.return_value = job.run_id
+            db.claim_next_job.return_value = job
+            config = SimpleNamespace(database_url="postgres://isolated/test", run_once=True,
+                                     work_class="foreground", work_quantum_seconds=780,
+                                     poll_interval_seconds=1)
+            with (
+                patch("climbing_ingest_worker.main.get_config", return_value=config),
+                patch("climbing_ingest_worker.main.Database", return_value=db),
+                patch("climbing_ingest_worker.main.automation_pause_reason", return_value=None),
+                patch("climbing_ingest_worker.main.heavy_job_lease", return_value=nullcontext(True)),
+                self.assertRaisesRegex(ValueError, "Immutable source evidence hash mismatch"),
+            ):
+                run_loop()
+            db.fail_job.assert_called_once_with(
+                job, f"Immutable source evidence hash mismatch for source document {job.source_document_id}."
+            )
+            db.complete_job.assert_not_called()
+
     def test_process_job_rejects_mutated_source_before_database_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "snapshot.web-snapshot.zip"
