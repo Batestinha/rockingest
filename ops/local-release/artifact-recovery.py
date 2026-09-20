@@ -36,6 +36,15 @@ def sha(file):
     with file.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
+def image_reference_matches(reference, repo_digests):
+    assert re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', reference)
+    accepted = {reference}
+    if reference.startswith('docker.io/'):
+        # Docker's local metadata omits the registry prefix for Docker Hub,
+        # while the coordinated release keeps the explicit registry identity.
+        accepted.add(reference.removeprefix('docker.io/'))
+    return bool(accepted.intersection(repo_digests))
+
 def run(args, *, data=None, env=None, pass_fds=(), timeout=7200):
     value = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         env=env or escrow.ENVIRONMENT, pass_fds=pass_fds, timeout=timeout)
@@ -67,7 +76,7 @@ def archive_image(reference, folder):
     observed = json.loads(run(['docker', 'image', 'inspect', reference]))
     assert len(observed) == 1
     image = observed[0]
-    assert reference in image['RepoDigests'] and image['Os'] == 'linux' and image['Architecture'] == 'amd64'
+    assert image_reference_matches(reference, image['RepoDigests']) and image['Os'] == 'linux' and image['Architecture'] == 'amd64'
     identity = image['Id']; assert re.fullmatch(r'sha256:[a-f0-9]{64}', identity)
     file = folder / (identity[7:] + '.docker.tar')
     receipt = file.with_suffix('.json')
