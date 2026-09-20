@@ -240,7 +240,7 @@ test("refresh synchronization is atomic, account-bound, and race-safe", async ()
       canonicalAuthPath: authPath, expectedAuthUid: uid, expectedAuthGid: gid
     });
     await writeFile(path.join(fourth.CODEX_HOME ?? "", "unexpected.json"), "{}");
-    await assert.rejects(synchronizeRefreshedCodexAuth(fourth, child), /unexpected entry/u);
+    assert.equal(await synchronizeRefreshedCodexAuth(fourth, child), false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -418,6 +418,8 @@ test("read-only Codex workspace excludes external symlink targets", async () => 
 
     assert.equal((await lstat(workspace)).mode & 0o222, 0);
     assert.equal((await lstat(evidence)).mode & 0o222, 0);
+    assert.notEqual((await lstat(workspace)).mode & 0o001, 0);
+    assert.equal((await lstat(evidence)).mode & 0o077, 0);
     assert.equal((await lstat(external)).mode & 0o777, 0o600);
     assert.equal(await readFile(external, "utf8"), "controller secret");
   } finally {

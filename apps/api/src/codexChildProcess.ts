@@ -282,10 +282,9 @@ export async function synchronizeRefreshedCodexAuth(
   const controllerGid = process.getegid?.() ?? process.getgid?.() ?? -1;
   await chown(codexHome, controllerUid, controllerGid);
   await chmod(codexHome, 0o700);
-  const entries = await readdir(codexHome, { withFileTypes: true });
-  if (entries.length !== 1 || entries[0]?.name !== "auth.json" || !entries[0].isFile()) {
-    throw new Error("Disposable CODEX_HOME contains an unexpected entry.");
-  }
+  // Current Codex releases create disposable SQLite state, skills, logs, and
+  // shell snapshot entries even with --ephemeral. reclaimCodexTree removes
+  // them after the child is reaped; only auth.json may cross this boundary.
   const refreshedPath = path.join(codexHome, "auth.json");
   const refreshedMetadata = await lstat(refreshedPath);
   if (
@@ -355,8 +354,10 @@ export async function createCodexHandoffFile(
   child: Pick<CodexChildProcessOptions, "uid" | "gid">
 ): Promise<void> {
   await writeFile(outputPath, "", { encoding: "utf-8", flag: "wx", mode: 0o600 });
-  await chown(outputPath, child.uid, child.gid);
+  // The controller has CAP_CHOWN but deliberately lacks CAP_FOWNER.
+  // Apply the final mode while it still owns the file.
   await chmod(outputPath, 0o600);
+  await chown(outputPath, child.uid, child.gid);
 }
 
 export async function readCodexHandoffFile(
@@ -701,8 +702,8 @@ export async function prepareCodexWorkspace(
   for (const { target, targetStat } of preparedPaths) {
     const mode = targetStat.isDirectory()
       ? input.writable
-        ? 0o700
-        : 0o500
+        ? 0o701
+        : 0o501
       : input.writable
         ? 0o600 | (targetStat.mode & 0o100)
         : 0o400 | (targetStat.mode & 0o100);

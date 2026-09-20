@@ -20,6 +20,7 @@ from climbing_ingest_worker.codex_environment import (
     codex_popen_kwargs,
     codex_review_exec_args,
     copy_storage_file_into_workspace,
+    create_child_handoff_file,
     prepare_codex_workspace,
     reap_child_uid_processes,
     require_child_uid_reaped,
@@ -293,8 +294,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             (Path(fourth["CODEX_HOME"]) / "unexpected.json").write_text(
                 "{}", encoding="utf-8"
             )
-            with self.assertRaisesRegex(RuntimeError, "unexpected entry"):
-                synchronize_refreshed_codex_auth(fourth, child)
+            self.assertFalse(synchronize_refreshed_codex_auth(fourth, child))
 
     def test_storage_evidence_copy_is_contained_and_rejects_all_symlink_paths(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -454,6 +454,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
 
             self.assertEqual(stat.S_IMODE(workspace.stat().st_mode) & 0o222, 0)
             self.assertEqual(stat.S_IMODE(evidence.stat().st_mode) & 0o222, 0)
+            self.assertNotEqual(stat.S_IMODE(workspace.stat().st_mode) & stat.S_IXOTH, 0)
+            self.assertEqual(stat.S_IMODE(evidence.stat().st_mode) & 0o077, 0)
             self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o600)
 
     def test_workspace_handoff_transfers_descendants_before_private_parents(self) -> None:
@@ -486,6 +488,22 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                     ("chown", workspace),
                 ],
             )
+
+    def test_output_handoff_sets_mode_before_transferring_ownership(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            events: list[str] = []
+            child = CodexChildProcessConfig(12002, 12003, {})
+            with patch(
+                "climbing_ingest_worker.codex_environment.os.fchmod",
+                side_effect=lambda *_args: events.append("chmod"),
+            ), patch(
+                "climbing_ingest_worker.codex_environment.os.fchown",
+                side_effect=lambda *_args: events.append("chown"),
+            ):
+                output = create_child_handoff_file(Path(temp_dir), child)
+
+            self.assertEqual(events, ["chmod", "chown"])
+            self.assertTrue(output.is_file())
 
     def test_workspace_handoff_rejects_non_controller_owned_nodes_before_mutation(self) -> None:
         with TemporaryDirectory() as temp_dir:

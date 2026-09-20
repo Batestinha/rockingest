@@ -33,9 +33,9 @@ const exactTmpfs = new Map([
   ["gateway", "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"],
   ["ingestion-worker", "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=62005,gid=62005,mode=0700"],
   ["web-capture", "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=62005,gid=62005,mode=0700"],
-  ["auto-patch", "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700"],
-  ["codex-runtime-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"],
-  ["codex-candidate-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"],
+  ["auto-patch", "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0711"],
+  ["codex-runtime-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"],
+  ["codex-candidate-review", "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"],
   ["backup", [
     "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700",
     "/work:rw,noexec,nosuid,nodev,size=3072m,mode=0700",
@@ -507,8 +507,8 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
 
   const exactCapabilities = new Map([
     ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],
-    ["codex-runtime-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
-    ["codex-candidate-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
+    ["codex-runtime-review", ["CHOWN", "DAC_READ_SEARCH", "KILL", "SETGID", "SETUID"]],
+    ["codex-candidate-review", ["CHOWN", "DAC_READ_SEARCH", "KILL", "SETGID", "SETUID"]],
     ["backup", ["CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER"]],
   ]);
   for (const [serviceName, expected] of exactCapabilities) {

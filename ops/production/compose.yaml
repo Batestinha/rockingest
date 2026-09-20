@@ -313,7 +313,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0711"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0
@@ -324,7 +324,7 @@ services:
     profiles: [heavy]
     restart: "no"
     user: "0:0"
-    cap_add: [CHOWN, KILL, SETGID, SETUID]
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -352,7 +352,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0
@@ -363,7 +363,7 @@ services:
     profiles: [heavy]
     restart: "no"
     user: "0:0"
-    cap_add: [CHOWN, KILL, SETGID, SETUID]
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -391,7 +391,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0700"
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0

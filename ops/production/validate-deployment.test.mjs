@@ -286,6 +286,17 @@ test("images, source binds, resources, and host limits remain release locked", (
 
   const model = renderCompose(environmentPath.pathname);
   assert.ok(model.services.backup.cap_add.includes("DAC_OVERRIDE"));
+  for (const serviceName of ["codex-runtime-review", "codex-candidate-review"]) {
+    assert.ok(model.services[serviceName].cap_add.includes("DAC_READ_SEARCH"));
+    assert.ok(!model.services[serviceName].cap_add.includes("DAC_OVERRIDE"));
+    const missingEvidenceRead = structuredClone(model);
+    missingEvidenceRead.services[serviceName].cap_add = missingEvidenceRead.services[serviceName].cap_add
+      .filter((capability) => capability !== "DAC_READ_SEARCH");
+    assert.throws(
+      () => validateRenderedCompose(missingEvidenceRead, environment, { allowExample: true }),
+      new RegExp(`compose_cap_add_invalid:${serviceName}`, "u")
+    );
+  }
   for (const capabilities of [
     ["CHOWN", "DAC_READ_SEARCH"],
     ["CHOWN", "DAC_READ_SEARCH", "FOWNER"],

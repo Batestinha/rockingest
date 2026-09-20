@@ -290,9 +290,10 @@ def synchronize_refreshed_codex_auth(
         raise RuntimeError("Disposable CODEX_HOME owner changed")
     os.chown(codex_home, os.geteuid(), os.getegid(), follow_symlinks=False)
     os.chmod(codex_home, 0o700, follow_symlinks=False)
-    entries = list(codex_home.iterdir())
-    if [entry.name for entry in entries] != ["auth.json"]:
-        raise RuntimeError("Disposable CODEX_HOME contains an unexpected entry")
+    # Current Codex releases create disposable SQLite state, skills, logs, and
+    # shell snapshot entries even with --ephemeral. They are reclaimed with the
+    # rest of the isolated tree after the child is reaped. Only auth.json is
+    # eligible for synchronization into the canonical credential store.
     refreshed_path = codex_home / "auth.json"
     refreshed_metadata = refreshed_path.lstat()
     if (
@@ -359,8 +360,11 @@ def create_child_handoff_file(
 ) -> Path:
     descriptor, raw_path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=parent)
     try:
-        os.fchown(descriptor, config.uid, config.gid)
+        # Apply the private mode while the controller still owns the file.
+        # The hardened controller has CAP_CHOWN but deliberately lacks
+        # CAP_FOWNER, so chmod cannot follow the ownership transfer.
         os.fchmod(descriptor, 0o600)
+        os.fchown(descriptor, config.uid, config.gid)
     finally:
         os.close(descriptor)
     return Path(raw_path)
@@ -653,7 +657,12 @@ def prepare_codex_workspace(
     if workspace.is_symlink() or not root.is_dir():
         raise RuntimeError(f"Codex workspace must be a real directory: {workspace}")
 
-    directory_owner_bits = stat.S_IRUSR | stat.S_IXUSR | (stat.S_IWUSR if writable else 0)
+    # subprocess applies cwd before dropping to the child UID. The hardened
+    # root controller lacks DAC override, so keep traversal-only access for
+    # that pre-drop chdir while leaving directory listing and file reads private.
+    directory_owner_bits = (
+        stat.S_IRUSR | stat.S_IXUSR | stat.S_IXOTH | (stat.S_IWUSR if writable else 0)
+    )
     file_owner_bits = stat.S_IRUSR | (stat.S_IWUSR if writable else 0)
 
     # Transfer descendants before their parents. The controller intentionally
