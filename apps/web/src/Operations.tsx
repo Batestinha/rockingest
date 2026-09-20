@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ingestApi,
   type Campaign,
+  type CodexAuthStatus,
   type CodexRuntime,
   type ParserGap,
   type PatchRun,
@@ -68,7 +69,51 @@ function JsonDetails({ value }: { value: unknown }) {
   return <pre className="json-evidence">{JSON.stringify(value, null, 2)}</pre>;
 }
 
-function RuntimeOverview({ runtime }: { runtime: CodexRuntime | undefined }) {
+function CodexAccountControl({ status, reload }: { status: CodexAuthStatus | undefined; reload: () => Promise<void> }) {
+  const { message, modal } = AntApp.useApp();
+  const session = status?.session;
+  const active = session && ["queued", "running", "awaiting_user"].includes(session.status);
+  const start = () => modal.confirm({
+    title: "Sign in with a different ChatGPT account?",
+    content: "Rockingest will start a device login. Completing it replaces the current Codex account and resumes authentication-degraded jobs.",
+    okText: "Start account login",
+    onOk: async () => {
+      try { await ingestApi.startCodexLogin(); await reload(); }
+      catch (reason) { void message.error(reason instanceof Error ? reason.message : "Could not start Codex login."); throw reason; }
+    }
+  });
+  const cancel = async () => {
+    if (!session) return;
+    try { await ingestApi.cancelCodexLogin(session.id); await reload(); }
+    catch (reason) { void message.error(reason instanceof Error ? reason.message : "Could not cancel Codex login."); }
+  };
+  return <Card size="small" title="ChatGPT account">
+    <Space direction="vertical" size="middle" className="full-width">
+      <Descriptions size="small" column={{ xs: 1, md: 2 }}>
+        <Descriptions.Item label="Installed account">{status?.installed?.accountFingerprint ? <Text code>{status.installed.accountFingerprint}</Text> : "Existing host credential"}</Descriptions.Item>
+        <Descriptions.Item label="Login state">{session?.status ?? "No UI login yet"}</Descriptions.Item>
+      </Descriptions>
+      {session?.status === "awaiting_user" && session.verificationUri && session.userCode ? <Alert
+        type="info"
+        showIcon
+        message="Finish signing in"
+        description={<Space direction="vertical">
+          <a href={session.verificationUri} target="_blank" rel="noreferrer">Open ChatGPT device login</a>
+          <Text>Enter code <Text code copyable>{session.userCode}</Text></Text>
+          <Text type="secondary">Expires {displayDate(session.expiresAt)}</Text>
+        </Space>}
+      /> : null}
+      {session && ["failed", "expired"].includes(session.status) ? <Alert type="error" showIcon message="Account login did not complete" description={session.errorCode ?? session.status} /> : null}
+      {session?.status === "succeeded" ? <Alert type="success" showIcon message="ChatGPT account changed" description={session.accountFingerprint ? `Account ${session.accountFingerprint}` : undefined} /> : null}
+      <Space>
+        <Button type="primary" icon={<Bot size={16} />} disabled={!status?.canStart} onClick={start}>Change ChatGPT account</Button>
+        {active ? <Button danger onClick={() => void cancel()}>Cancel login</Button> : null}
+      </Space>
+    </Space>
+  </Card>;
+}
+
+function RuntimeOverview({ runtime, account, canConfigure, reloadAccount }: { runtime: CodexRuntime | undefined; account: CodexAuthStatus | undefined; canConfigure: boolean; reloadAccount: () => Promise<void> }) {
   const authReady = runtime?.auth.status === "ready";
   return (
     <Space direction="vertical" size="large" className="full-width">
@@ -79,7 +124,7 @@ function RuntimeOverview({ runtime }: { runtime: CodexRuntime | undefined }) {
         message={authReady ? "Codex subscription authentication is ready" : "Codex is degraded; deterministic ingestion and human review remain available"}
         description={authReady
           ? runtime?.auth.errorCode ?? "The fixed ChatGPT subscription cache passed validation."
-          : `${runtime?.auth.errorCode ?? "No readiness result has been recorded yet."} Complete a fresh ChatGPT login on the host, then run the root-only, no-argument codex-auth-import launcher.`}
+          : `${runtime?.auth.errorCode ?? "No readiness result has been recorded yet."} Use Change ChatGPT account below to restore Codex.`}
       />
       <div className="metric-grid compact">
         <Card><Statistic title="Sequential backlog" value={runtime?.backlog ?? 0} prefix={<Bot size={18} />} /></Card>
@@ -94,6 +139,7 @@ function RuntimeOverview({ runtime }: { runtime: CodexRuntime | undefined }) {
         <Descriptions.Item label="Current job">{runtime?.currentWorkload?.jobId ?? "—"}</Descriptions.Item>
         <Descriptions.Item label="Execution model">One bounded heavy job globally</Descriptions.Item>
       </Descriptions>
+      {canConfigure ? <CodexAccountControl status={account} reload={reloadAccount} /> : null}
     </Space>
   );
 }
@@ -331,6 +377,7 @@ function SettingEditor({ setting, onSave }: { setting: { key: string; value: unk
 export function Operations({ canConfigure }: { canConfigure: boolean }) {
   const { message } = AntApp.useApp();
   const [runtime, setRuntime] = useState<CodexRuntime>();
+  const [codexAuth, setCodexAuth] = useState<CodexAuthStatus>();
   const [reviews, setReviews] = useState<RuntimeReview[]>([]);
   const [gaps, setGaps] = useState<ParserGap[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -363,6 +410,11 @@ export function Operations({ canConfigure }: { canConfigure: boolean }) {
     try { const next = await ingestApi.codexRuntime(); setRuntime(next); return next.backlog > 0 || next.currentWorkload ? 5000 : 30000; }
     catch { return 30000; }
   }, []);
+  const loadCodexAuth = useCallback(async () => {
+    if (!canConfigure) return;
+    try { setCodexAuth(await ingestApi.codexAuth()); }
+    catch { setError("Codex account status failed to refresh."); }
+  }, [canConfigure]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     let stopped = false;
@@ -371,6 +423,17 @@ export function Operations({ canConfigure }: { canConfigure: boolean }) {
     void poll();
     return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
   }, [loadRuntime]);
+  useEffect(() => {
+    if (!canConfigure) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const poll = async () => {
+      await loadCodexAuth();
+      if (!stopped) timer = window.setTimeout(() => void poll(), 2000);
+    };
+    void poll();
+    return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [canConfigure, loadCodexAuth]);
 
   const saveSetting = async (key: string, nextValue: unknown) => {
     try { await ingestApi.updateSetting(key, nextValue); await load(); void message.success(`${key} updated.`); }
@@ -378,14 +441,14 @@ export function Operations({ canConfigure }: { canConfigure: boolean }) {
   };
 
   const tabs = useMemo(() => [
-    { key: "overview", label: "Codex runtime", children: <RuntimeOverview runtime={runtime} /> },
+    { key: "overview", label: "Codex runtime", children: <RuntimeOverview runtime={runtime} account={codexAuth} canConfigure={canConfigure} reloadAccount={loadCodexAuth} /> },
     { key: "reviews", label: `Runtime reviews (${reviews.length})`, children: <RuntimeReviews reviews={reviews} reload={load} /> },
     { key: "gaps", label: `Parser gaps (${gaps.length})`, children: <ParserGaps gaps={gaps} reload={load} /> },
     { key: "campaigns", label: `Campaigns (${campaigns.length})`, children: <Campaigns campaigns={campaigns} documents={documents} reload={load} /> },
     { key: "patches", label: `Patch runs (${runs.length})`, children: <PatchRuns runs={runs} reload={load} /> },
     ...(canConfigure ? [{ key: "settings", label: "Settings", children: settings.length ? <List dataSource={settings} renderItem={(setting) => <SettingEditor key={setting.key} setting={setting} onSave={(next) => saveSetting(setting.key, next)} />} /> : <Empty description="No allowlisted settings" /> }] : []),
     { key: "audit", label: `Audit (${audit.length})`, children: audit.length ? <List dataSource={audit} renderItem={(event) => <List.Item><List.Item.Meta avatar={<History size={18} />} title={<Space wrap><Text strong>{event.action}</Text><Tag>{event.resourceType}</Tag></Space>} description={<Space direction="vertical" size={1}><Text>{event.resourceId}</Text><Text type="secondary">Platform user {event.topomareUserId} · {displayDate(event.occurredAt)}</Text></Space>} /></List.Item>} /> : <Empty description="No workspace audit events" /> }
-  ], [audit, campaigns, canConfigure, documents, gaps, load, reviews, runs, runtime, settings]);
+  ], [audit, campaigns, canConfigure, codexAuth, documents, gaps, load, loadCodexAuth, reviews, runs, runtime, settings]);
 
   return (
     <Space direction="vertical" size="large" className="full-width page-stack">

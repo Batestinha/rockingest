@@ -40,3 +40,16 @@ test("terminal OCR and alignment computations do not wake ingestion", async () =
     assert.doesNotMatch(sql, /succeeded|failed/u);
   }
 });
+
+test("a queued or lease-expired account login wakes the Codex runtime controller", async () => {
+  const seen = [];
+  const result = await pendingHeavyWork({ query: async sql => {
+    seen.push(sql);
+    return { rows: [{ pending: sql.includes("FROM codex_auth_sessions") }] };
+  } });
+  assert.equal(result["rockingest-runtime-review"].background.queued, 1);
+  const query = seen.find(sql => sql.includes("FROM codex_auth_sessions"));
+  assert.match(query, /status = 'queued'/u);
+  assert.match(query, /lease_expires_at <= now\(\)/u);
+  assert.doesNotMatch(query, /\b(INSERT|UPDATE|DELETE|FOR UPDATE)\b/u);
+});

@@ -111,7 +111,7 @@ const migrationCeilings = new Map([
   ["subscription_additive", "027_workspace_and_codex_subscription.sql"],
   ["api_control_retirement", "029_immutable_source_artifacts.sql"],
   ["local_parser_releases", "030_local_parser_releases.sql"],
-  ["evidence_review", "038_priority_ingestion_checkpoints.sql"],
+  ["evidence_review", "039_codex_account_login.sql"],
 ]);
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],

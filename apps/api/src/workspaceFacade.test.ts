@@ -82,6 +82,14 @@ test("rewrites only exact allowlisted workspace paths and exposes no source dele
   assert.equal(workspaceFacadeRewriteUrl(deletion), deletion.url);
   const raw = { method: "GET", url: "/api/documents" };
   assert.equal(workspaceFacadeRewriteUrl(raw), raw.url);
+  assert.equal(
+    workspaceFacadeRewriteUrl({ method: "GET", url: "/api/workspace/v1/operations/codex-auth" }),
+    "/api/internal/workspace/codex-auth"
+  );
+  assert.equal(
+    workspaceFacadeRewriteUrl({ method: "POST", url: "/api/workspace/v1/operations/codex-auth/sessions" }),
+    "/api/internal/workspace/codex-auth/sessions"
+  );
 });
 
 test("freshly authorizes and audits a successful mutation with the Platform UUID", async () => {

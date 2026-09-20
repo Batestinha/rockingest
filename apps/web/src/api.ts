@@ -317,6 +317,27 @@ export const CodexRuntimeSchema = z.object({
   hostPressurePaused: z.boolean(),
   backlog: z.number().int().nonnegative()
 }).strict();
+export const CodexAuthSessionSchema = z.object({
+  id: UuidSchema,
+  status: z.enum(["queued", "running", "awaiting_user", "succeeded", "failed", "expired", "cancelled"]),
+  verificationUri: z.string().url().nullable(),
+  userCode: z.string().nullable(),
+  accountFingerprint: z.string().nullable(),
+  errorCode: z.string().nullable(),
+  requestedAt: IsoDateSchema,
+  startedAt: NullableIsoDateSchema,
+  expiresAt: NullableIsoDateSchema,
+  completedAt: NullableIsoDateSchema,
+  updatedAt: IsoDateSchema
+}).strict();
+export const CodexAuthStatusSchema = z.object({
+  session: CodexAuthSessionSchema.nullable(),
+  installed: z.object({
+    accountFingerprint: z.string(),
+    installedAt: IsoDateSchema
+  }).strict().nullable(),
+  canStart: z.boolean()
+}).strict();
 export const RuntimeReviewSchema = z.object({
   id: UuidSchema,
   status: z.string(),
@@ -420,6 +441,7 @@ export type CatalogSubmission = z.infer<typeof CatalogSubmissionSchema>;
 export type FinalStampMutation = z.infer<typeof FinalStampMutationSchema>;
 export type Visibility = z.infer<typeof VisibilitySchema>;
 export type CodexRuntime = z.infer<typeof CodexRuntimeSchema>;
+export type CodexAuthStatus = z.infer<typeof CodexAuthStatusSchema>;
 export type RuntimeReview = z.infer<typeof RuntimeReviewSchema>;
 export type ParserGap = z.infer<typeof ParserGapSchema>;
 export type Campaign = z.infer<typeof CampaignSchema>;
@@ -571,6 +593,9 @@ export const ingestApi = {
   submit: (proposalId: string, selection: { visibility: Visibility; targetCatalogEntityId?: string; baseCatalogVersion?: number; parentCatalogEntityId?: string; boulderCatalogEntityId?: string }) => mutationJson("POST", `${WORKSPACE}/review/proposals/${encodeURIComponent(proposalId)}/submit`, CatalogSubmissionSchema, { selection }),
   catalogSearch: (input: { query: string; entityKind?: "PLACE" | "PROBLEM"; placeKind?: "REGION" | "AREA" | "CRAG" | "SECTOR" | "BOULDER" }) => requestJson(`${WORKSPACE}/catalog/search?${queryString({ q: input.query.trim(), sort: "RELEVANCE", direction: "DESC", limit: 20, offset: 0, entityKind: input.entityKind, placeKind: input.placeKind })}`, CatalogSearchPageSchema),
   codexRuntime: () => requestJson(`${WORKSPACE}/operations/codex-runtime`, CodexRuntimeSchema),
+  codexAuth: () => requestJson(`${WORKSPACE}/operations/codex-auth`, CodexAuthStatusSchema),
+  startCodexLogin: () => mutationJson("POST", `${WORKSPACE}/operations/codex-auth/sessions`, z.object({ session: CodexAuthSessionSchema }).strict(), {}),
+  cancelCodexLogin: (id: string) => mutationJson("POST", `${WORKSPACE}/operations/codex-auth/sessions/${encodeURIComponent(id)}/cancel`, z.object({ session: CodexAuthSessionSchema }).strict(), {}),
   runtimeReviews: () => requestJson(`${WORKSPACE}/operations/runtime-reviews?status=all&limit=100&offset=0`, RuntimeReviewListSchema),
   runtimeReview: (id: string) => requestJson(`${WORKSPACE}/operations/runtime-reviews/${encodeURIComponent(id)}`, RuntimeReviewDetailSchema),
   decideRuntimeFinding: (reviewId: string, findingId: string, decision: "accept" | "reject") => mutationJson("POST", `${WORKSPACE}/operations/runtime-reviews/${encodeURIComponent(reviewId)}/findings/${encodeURIComponent(findingId)}/${decision}`, OkSchema, {}),

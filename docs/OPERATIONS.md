@@ -187,7 +187,7 @@ pinned known-hosts, and GHCR-only registry configuration are `root:root` mode
 duplicate passwords, or a non-GHCR registry entry.
 
 New signed Inventory V4 releases use `evidence_review` with
-`038_priority_ingestion_checkpoints.sql` and Catalog proposal contract version 2.
+`039_codex_account_login.sql` and Catalog proposal contract version 2.
 Historical `local_parser_releases` inventories retain ceiling 030 and contract
 version 1. Their signed identity and sealed V1 payloads remain readable.
 
@@ -244,11 +244,15 @@ invoke the argument-free credential consumer through its systemd unit:
 sudo systemctl start topomare-rockingest-codex-auth-import.service
 ```
 
-The consumer validates the credential boundary and atomically installs only
+The bootstrap and recovery consumer validates the credential boundary and atomically installs only
 `/etc/topomare/rockingest/secrets/codex-subscription/auth.json` in a root-owned
 `0700` directory, with the file mode `0400`. A later import may refresh the
-same account but cannot switch account identity. Never print or relocate the
-cache, place it in argv/environment, or add an API key.
+same account. An administrator with the configure permission can use
+**Operations → Codex runtime → Change ChatGPT account** for an intentional
+account replacement. The UI exposes only the fixed verification URL, temporary
+device code, state, and an account fingerprint; the controller installs the
+new cache server side. Never print or relocate the cache, place it in
+argv/environment, or add an API key.
 
 Each of the three controllers stages its own private tmpfs copy, runs one
 unprivileged Codex child, and may synchronize a valid same-account refresh.
@@ -452,8 +456,8 @@ contain credentials, mutable user names, request bodies, model pricing, or token
 usage.
 
 On a Codex-only incident, leave deterministic capture and human review online;
-inspect the sanitized Operations view and refresh the same account through the
-reviewed auth consumer if needed. On pressure, lease, or rate-limit signals,
+inspect the sanitized Operations view and start a fresh account login there if
+needed. On pressure, lease, or rate-limit signals,
 allow the sequential queues to back off rather than starting parallel jobs. On
 evidence or database integrity failure, stop mutation, preserve the active
 release and recovery evidence, and follow the isolated restore procedure.

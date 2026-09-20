@@ -152,7 +152,7 @@ BEGIN
 
   SELECT EXISTS (
     SELECT 1 FROM schema_migrations
-    WHERE filename = '038_priority_ingestion_checkpoints.sql'
+    WHERE filename = '039_codex_account_login.sql'
   ) INTO scheduling_applied;
 
   IF scheduling_applied THEN
@@ -319,7 +319,7 @@ SELECT count(*) >= 26
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
-  AND (count(*) < 38 OR bool_or(filename='038_priority_ingestion_checkpoints.sql'))
+  AND (count(*) < 39 OR bool_or(filename='039_codex_account_login.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

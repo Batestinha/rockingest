@@ -95,6 +95,7 @@ test("treats missing runtime page image review as a hard review failure", () => 
   assert.match(runtimeReviewHardFailureWhereClause, /checkedPageImage/);
   assert.match(runtimeReviewHardFailureWhereClause, /imagePathReviewed/);
   assert.match(runtimeReviewHardFailureWhereClause, /status = 'failed'/);
+  assert.match(runtimeReviewHardFailureWhereClause, /importState/);
 });
 
 test("counts manual runtime pass recommendations as pass-gate failures", () => {

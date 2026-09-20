@@ -45,6 +45,7 @@ from .codex_jobs import (
     sanitized_error_code,
     succeed_job,
 )
+from .codex_auth import run_pending_auth_session
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
 from .heavy_job import heavy_job_lease
@@ -238,27 +239,39 @@ def import_reviews(database_url: str, payload: Any) -> list[str]:
                 result=result,
                 deterministic_candidate_count=deterministic_candidate_count,
                 deterministic_parser_version=str(record.get("deterministicParserVersion") or DETERMINISTIC_PARSER_VERSION),
+                staged=True,
             )
-            db.write_extraction_artifact(
-                job=job,
-                source_page_id=source_page_id,
-                artifact_type="llm_runtime_review",
-                extractor_name=f"manual:{CODEX_REVIEW_PROVIDER}",
-                extractor_version=str(result["promptVersion"]),
-                payload={
-                    "reviewId": review_id,
-                    "result": result,
-                    "source": "codex-runtime-review-import",
-                },
-                confidence=result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
-            )
-            from .ocr_adjudication import persist_page_adjudication
-            adjudication = persist_page_adjudication(db, job=job, source_page_id=source_page_id,
-                runtime_review_id=review_id, actions=result.get("ocrActions", []), visual_readings=result.get("visualReadings", []))
+            try:
+                db.write_extraction_artifact(
+                    job=job,
+                    source_page_id=source_page_id,
+                    artifact_type="llm_runtime_review",
+                    extractor_name=f"manual:{CODEX_REVIEW_PROVIDER}",
+                    extractor_version=str(result["promptVersion"]),
+                    payload={
+                        "reviewId": review_id,
+                        "result": result,
+                        "source": "codex-runtime-review-import",
+                    },
+                    confidence=result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
+                )
+                from .ocr_adjudication import persist_page_adjudication
+                adjudication = persist_page_adjudication(db, job=job, source_page_id=source_page_id,
+                    runtime_review_id=review_id, actions=result.get("ocrActions", []), visual_readings=result.get("visualReadings", []))
+                db.finalize_runtime_review(review_id, result)
+            except Exception:
+                db.fail_runtime_review(review_id)
+                raise
             if "ocrActions" in result and not adjudication["retryCount"]:
                 from .visual_pipeline import extract_visual_artifacts
-                extract_visual_artifacts(db, job=job, source_page_id=source_page_id,
-                    storage_dir=Path(os.environ["STORAGE_DIR"]))
+                try:
+                    extract_visual_artifacts(db, job=job, source_page_id=source_page_id,
+                        storage_dir=Path(os.environ["STORAGE_DIR"]))
+                except Exception as error:
+                    print(
+                        f"Runtime review {review_id} committed, but derived visual extraction failed: {type(error).__name__}",
+                        file=sys.stderr,
+                    )
             review_ids.append(review_id)
 
     return review_ids
@@ -323,6 +336,22 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(result.get("warnings"), list):
         warning_text = str(result.get("warnings") or "").strip()
         result["warnings"] = [warning_text] if warning_text else []
+    if isinstance(result.get("ocrActions"), list):
+        from .ocr_regions import validate_action
+        accepted_actions: list[dict[str, Any]] = []
+        rejected_actions = 0
+        for action in result["ocrActions"][:256]:
+            try:
+                accepted_actions.append(validate_action(action))
+            except (TypeError, ValueError):
+                rejected_actions += 1
+        rejected_actions += max(0, len(result["ocrActions"]) - 256)
+        result["ocrActions"] = accepted_actions
+        if rejected_actions:
+            result["warnings"].append(
+                f"Discarded {rejected_actions} unsafe or unsupported OCR action(s); manual review remains required."
+            )
+            result["passRecommendation"] = "pass_with_manual_review"
     result["findings"] = _normalize_findings(result["findings"])
     _downgrade_incidental_visual_caption_findings(result)
     result["deterministicFeedback"] = _normalize_feedback_items(result["deterministicFeedback"])
@@ -815,7 +844,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Each finding must include severity, findingType, evidenceText, and optional entityType.",
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule.",
             "For every pageArtifact.ocrRegionSet region, return exactly one result.ocrActions item with action, regionId, cropSha256 and reason. Actions: retain, suppress, retry_with_recipe, select_hypothesis, ai_transcription, uncertain.",
-            "retry_with_recipe requires one allowlisted recipe from the region engine settings; no region may be retried more than twice. select_hypothesis requires an existing hypothesisId.",
+            "retry_with_recipe requires exactly one of: deskew_gray_psm6, contrast_psm6, adaptive_psm6, sparse_psm11, label_psm7, rotate90_psm6, rotate270_psm6, table_rules_gray_psm6, table_rules_contrast_psm6, table_rules_adaptive_psm6. No region may be retried more than twice. select_hypothesis requires an existing hypothesisId.",
             "ai_transcription requires visually read text, its source-normalized boundingBox contained within the crop, and role text/table/topo_label/map_label/legend/coordinate_text/chart. Preserve every diacritic and never infer missing grades.",
             "For tableCoverageIssues, inspect every flagged immutable cell box. retain/select_hypothesis cannot finalize incomplete cell coverage. Use an allowlisted retry, explicit uncertain, or ai_transcription with role table and tableCells [{rowIndex,columnIndex,boundingBox,text,disposition:transcribed|blank|uncertain}]. Include every flagged cell and any visually corrected cell, preserve exact existing cell boxes, and set text to the complete table transcript obtained by joining corrected cells within rows and rows with newlines. Blank/uncertain cells have empty text; never merge adjacent table panels or turn the table into ordinary prose. Uncertain rows stay unresolved.",
             "Picture, unknown, map, legend, pictogram and chart pixels do not imply ordinary prose or new routes. Suppress dirty OCR and mark uncertain source readings explicitly.",
@@ -1083,6 +1112,7 @@ def _coerce_auto_review_records(
         records_by_page_id[source_page_id] = record
 
     synthesized_count = 0
+    synthesized_ocr_action_count = 0
     coerced: list[dict[str, Any]] = []
     for review_context in review_contexts:
         source_page_id = str(review_context.get("sourcePageId") or "")
@@ -1095,12 +1125,56 @@ def _coerce_auto_review_records(
                 reason_parts.insert(0, f"The Codex response contained {unexpected_count} review record(s) for unselected page(s).")
             record = _missing_runtime_review_record(review_context, reason=" ".join(reason_parts))
             synthesized_count += 1
+        page_artifact = review_context.get("pageArtifact")
+        region_set = page_artifact.get("ocrRegionSet") if isinstance(page_artifact, Mapping) else None
+        regions = region_set.get("regions") if isinstance(region_set, Mapping) else None
+        result = record.get("result")
+        if isinstance(regions, list) and isinstance(result, dict):
+            existing_actions = result.get("ocrActions") if isinstance(result.get("ocrActions"), list) else []
+            actions_by_region = {
+                str(action.get("regionId")): action
+                for action in existing_actions
+                if isinstance(action, dict) and isinstance(action.get("regionId"), str)
+            }
+            complete_actions: list[dict[str, Any]] = []
+            missing_actions = 0
+            for region in regions:
+                if not isinstance(region, Mapping):
+                    continue
+                region_id = region.get("regionId")
+                crop_sha256 = region.get("cropSha256")
+                if not isinstance(region_id, str) or not isinstance(crop_sha256, str):
+                    continue
+                action = actions_by_region.get(region_id)
+                if isinstance(action, dict) and action.get("cropSha256") == crop_sha256:
+                    complete_actions.append(action)
+                    continue
+                missing_actions += 1
+                complete_actions.append({
+                    "action": "uncertain",
+                    "regionId": region_id,
+                    "cropSha256": crop_sha256,
+                    "reason": "Codex returned no safe evidence-bound action for this region; manual review is required.",
+                })
+            if missing_actions:
+                result["ocrActions"] = complete_actions
+                result["passRecommendation"] = "pass_with_manual_review"
+                warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
+                warnings.append(
+                    f"Synthesized {missing_actions} explicit uncertain OCR action(s) for uncovered source regions."
+                )
+                result["warnings"] = warnings
+                checklist = result.get("checklist")
+                if isinstance(checklist, dict):
+                    checklist["checkedMalformedOcr"] = False
+                synthesized_ocr_action_count += missing_actions
         coerced.append(record)
 
     return coerced, {
         "synthesizedReviewCount": synthesized_count,
         "unexpectedReviewCount": unexpected_count,
         "duplicateReviewCount": duplicate_count,
+        "synthesizedOcrActionCount": synthesized_ocr_action_count,
     }
 
 
@@ -1280,6 +1354,13 @@ def auto_review_loop(
 ) -> None:
     requeue_interrupted_jobs(database_url, "runtime_review")
     while True:
+        auth_result = run_pending_auth_session(database_url)
+        if auth_result.get("action") != "idle":
+            print(json.dumps(_jsonable(auth_result), sort_keys=True), flush=True)
+            if run_once:
+                return
+            time.sleep(poll_interval_seconds)
+            continue
         try:
             validate_codex_auth_file(CANONICAL_CODEX_AUTH_FILE)
             record_readiness(database_url, ready=True)

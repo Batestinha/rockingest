@@ -23,6 +23,7 @@ import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
 import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.js";
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
+import { registerCodexAuthSessionRoutes } from "./routes/codexAuthSessions.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
@@ -118,6 +119,7 @@ await registerCatalogPublicationRoutes(
   platformBrowser
 );
 await registerCodexDecisionRoutes(app);
+await registerCodexAuthSessionRoutes(app);
 await registerRuntimeReviewRoutes(app);
 await registerParserGapRoutes(app);
 await registerAutoPatchRoutes(app);

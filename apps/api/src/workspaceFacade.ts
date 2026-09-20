@@ -267,6 +267,19 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
     })
   )),
   route("GET", "/operations/codex-runtime", "/api/internal/workspace/codex-runtime", { ...operationRead, resourceType: "codex_runtime" }),
+  route("GET", "/operations/codex-auth", "/api/internal/workspace/codex-auth", {
+    permission: "configure", resourceType: "codex_auth_session"
+  }),
+  route("POST", "/operations/codex-auth/sessions", "/api/internal/workspace/codex-auth/sessions", {
+    permission: "configure", mutation: true, auditAction: "codex.account_login.start",
+    resourceType: "codex_auth_session", responseIdPath: ["session", "id"]
+  }),
+  route("POST", `/operations/codex-auth/sessions/${UUID_PART}/cancel`, (match) => (
+    `/api/internal/workspace/codex-auth/sessions/${match[1]}/cancel`
+  ), {
+    permission: "configure", mutation: true, auditAction: "codex.account_login.cancel",
+    resourceType: "codex_auth_session", resourceId: (match) => match[1] ?? "unknown"
+  }),
   route("GET", "/operations/audit", "/api/internal/workspace/audit", { ...operationRead, resourceType: "workspace_audit" }),
   route("GET", "/operations/settings", "/api/internal/workspace/settings", { ...operationRead, resourceType: "runtime_setting" }),
   route("PUT", "/operations/settings/([A-Za-z][A-Za-z0-9.]*)", (match) => (

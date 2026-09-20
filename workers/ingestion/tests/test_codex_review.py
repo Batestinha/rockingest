@@ -5,9 +5,9 @@ import os
 import inspect
 from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from climbing_ingest_worker.db import _runtime_review_checked_every_candidate
+from climbing_ingest_worker.db import IngestionJob, _runtime_review_checked_every_candidate
 from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_MODEL,
     CODEX_REVIEW_PROMPT_VERSION,
@@ -28,6 +28,40 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         method = inspect.getsource(import_reviews)
         self.assertNotIn("DELETE FROM llm_runtime_reviews", method)
         self.assertNotIn("replace", inspect.signature(import_reviews).parameters)
+
+    def test_runtime_review_import_keeps_failed_adjudication_non_blocking(self) -> None:
+        database = MagicMock()
+        database.write_runtime_review.return_value = "review-1"
+        job = IngestionJob("run-1", "document-1", "/evidence/source.png", "image/png", "source.png")
+        payload = {
+            "ingestionRunId": job.run_id,
+            "sourceDocumentId": job.source_document_id,
+            "sourcePageId": "page-1",
+            "deterministicCandidateCount": 0,
+            "result": {
+                "summary": {},
+                "findings": [],
+                "deterministicFeedback": [],
+                "warnings": [],
+                "ocrActions": [],
+            },
+        }
+
+        with (
+            patch("psycopg.connect", return_value=nullcontext(MagicMock())),
+            patch("climbing_ingest_worker.codex_review.Database", return_value=database),
+            patch("climbing_ingest_worker.codex_review._load_job_for_review", return_value=job),
+            patch(
+                "climbing_ingest_worker.ocr_adjudication.persist_page_adjudication",
+                side_effect=ValueError("incomplete OCR adjudication"),
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "incomplete OCR adjudication"):
+                import_reviews("postgresql://fixture", payload)
+
+        self.assertTrue(database.write_runtime_review.call_args.kwargs["staged"])
+        database.fail_runtime_review.assert_called_once_with("review-1")
+        database.finalize_runtime_review.assert_not_called()
 
     def test_runtime_review_status_accepts_candidate_checklist_aliases(self) -> None:
         self.assertTrue(_runtime_review_checked_every_candidate({"checkedEveryCandidate": True}))
@@ -228,6 +262,52 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         })
 
         self.assertEqual(result["findings"][0]["findingType"], "context_gap")
+
+    def test_normalize_review_result_discards_unallowlisted_ocr_actions(self) -> None:
+        result = normalize_review_result({
+            "summary": {},
+            "findings": [],
+            "deterministicFeedback": [],
+            "warnings": [],
+            "passRecommendation": "pass",
+            "ocrActions": [{
+                "action": "retry_with_recipe",
+                "regionId": "region-1",
+                "cropSha256": "a" * 64,
+                "reason": "Try an invented recipe.",
+                "recipe": "invented_psm99",
+            }],
+        })
+
+        self.assertEqual(result["ocrActions"], [])
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("Discarded 1 unsafe", result["warnings"][-1])
+
+    def test_auto_review_coercion_marks_uncovered_ocr_regions_uncertain(self) -> None:
+        context = {
+            "ingestionRunId": "run-1",
+            "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1",
+            "pageArtifact": {"ocrRegionSet": {"regions": [{
+                "regionId": "region-1",
+                "cropSha256": "a" * 64,
+            }]}}
+        }
+        record = {
+            "ingestionRunId": "run-1",
+            "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1",
+            "result": normalize_review_result({
+                "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+                "passRecommendation": "pass", "ocrActions": []
+            })
+        }
+
+        records, stats = _coerce_auto_review_records([record], [context])
+
+        self.assertEqual(records[0]["result"]["ocrActions"][0]["action"], "uncertain")
+        self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
+        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
 
     def test_run_codex_exec_reports_timeouts(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {

@@ -53,7 +53,7 @@ export function validateRetainedAssetInputs(input) {
 
 export function validateRetainedAssetInventory(inventory, registry, verifiedService) {
   validateLocalInventory(inventory);
-  check(inventory.cutoverPhase === "evidence_review" && inventory.migrationCeiling === "038_priority_ingestion_checkpoints.sql" &&
+  check(inventory.cutoverPhase === "evidence_review" && inventory.migrationCeiling === "039_codex_account_login.sql" &&
     inventory.providerContracts.catalogProposalVersion === 2 && inventory.registry === registry, "active_phase");
   check(verifiedService?.ok === true && verifiedService.service === "rockingest" &&
     verifiedService.commit === inventory.source.commit && HASH.test(verifiedService.releaseSetSha256), "active_service");

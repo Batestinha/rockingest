@@ -319,6 +319,11 @@ BEGIN
     GRANT SELECT, INSERT ON TABLE public.codex_jobs TO climbing_api;
   END IF;
 
+  IF to_regclass('public.codex_auth_sessions') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.codex_auth_sessions FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT, UPDATE ON TABLE public.codex_auth_sessions TO climbing_runtime, climbing_api;
+  END IF;
+
   -- During the additive subscription phase these relations remain only so the
   -- preceding release can still be restored. Current runtime/API identities
   -- must not regain provider-control or metering authority from the generic

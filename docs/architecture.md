@@ -142,8 +142,12 @@ and stable account identity. It atomically installs one root-owned directory
 one private copy into an empty tmpfs home, launches under a distinct
 unprivileged UID/GID, and reaps every child process. A refreshed cache may
 synchronize back only if it remains valid and belongs to the same account.
+An administrator may explicitly replace the account from the Operations UI.
+That path runs a fresh device login in the same isolated child boundary and
+publishes only the fixed verification URL, one-time code, state, and account
+fingerprint to the browser and database.
 
-No API key, provider proxy, credential-rotation endpoint, price catalog,
+No API key, provider proxy, provider credential endpoint, price catalog,
 spending budget, token ledger, or usage cross-check exists in the current
 runtime. Release-locked models and bounds are code/image policy, not mutable
 settings. Review egress permits only the reviewed ChatGPT auth/product TLS

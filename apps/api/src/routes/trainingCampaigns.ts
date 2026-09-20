@@ -73,9 +73,12 @@ export const parserPatchRunEffectiveAtExpression = `
   )
 `;
 export const runtimeReviewHardFailureWhereClause = `
-  status = 'failed'
-  OR lower(COALESCE(summary_json #>> '{checklist,checkedPageImage}', 'false')) <> 'true'
-  OR lower(COALESCE(summary_json #>> '{checklist,imagePathReviewed}', 'false')) <> 'true'
+  COALESCE(summary_json->>'importState', '') <> 'incomplete'
+  AND (
+    status = 'failed'
+    OR lower(COALESCE(summary_json #>> '{checklist,checkedPageImage}', 'false')) <> 'true'
+    OR lower(COALESCE(summary_json #>> '{checklist,imagePathReviewed}', 'false')) <> 'true'
+  )
 `;
 export const runtimeReviewPassFailureWhereClause = `
   COALESCE(summary_json->>'passRecommendation', 'pass') <> 'pass'
@@ -1840,6 +1843,7 @@ async function syncCodexCandidateFeedbackForRun(
       JOIN llm_runtime_reviews r ON r.id = d.review_id
       WHERE r.ingestion_run_id = $1
         AND r.provider = $2
+        AND r.status IN ('pending', 'reviewed')
         AND d.status IN ('useful', 'implemented')
     `,
     [ingestionRunId, codexCandidateFeedbackProvider]
@@ -1875,7 +1879,8 @@ async function collectCompletedRunMetrics(
         )::int AS "reviewPassFailures",
         COALESCE(SUM(
           CASE
-            WHEN jsonb_typeof(summary_json->'mustReviewCandidateIds') = 'array'
+            WHEN status IN ('pending', 'reviewed')
+              AND jsonb_typeof(summary_json->'mustReviewCandidateIds') = 'array'
             THEN jsonb_array_length(summary_json->'mustReviewCandidateIds')
             ELSE 0
           END
@@ -1899,6 +1904,7 @@ async function collectCompletedRunMetrics(
       FROM llm_runtime_review_findings f
       JOIN llm_runtime_reviews r ON r.id = f.review_id
       WHERE r.ingestion_run_id = $1
+        AND r.status IN ('pending', 'reviewed')
     `,
     [ingestionRunId, criticalFindingTypes]
   );
@@ -2086,6 +2092,7 @@ async function collectCompletedRunMetrics(
       FROM llm_runtime_reviews
       WHERE ingestion_run_id = $1
         AND provider <> $2
+        AND status IN ('pending', 'reviewed')
       ORDER BY updated_at DESC
       LIMIT 1
     `,

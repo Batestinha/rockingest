@@ -85,6 +85,25 @@ def _runtime_review_summary_payload(result: dict[str, Any], pass_recommendation:
     return summary
 
 
+def _runtime_review_status(result: dict[str, Any]) -> str:
+    findings = [finding for finding in result.get("findings", []) if isinstance(finding, dict)]
+    feedback_items = [item for item in result.get("deterministicFeedback", []) if isinstance(item, dict)]
+    pass_recommendation = _safe_review_pass_recommendation(result.get("passRecommendation"))
+    candidate_audit = result.get("candidateAudit") if isinstance(result.get("candidateAudit"), dict) else {}
+    checklist = result.get("checklist") if isinstance(result.get("checklist"), dict) else {}
+    must_review_candidate_ids = result.get("mustReviewCandidateIds") if isinstance(result.get("mustReviewCandidateIds"), list) else []
+    review_requires_operator = (
+        pass_recommendation != "pass"
+        or bool(findings)
+        or bool(feedback_items)
+        or bool(must_review_candidate_ids)
+        or _nonnegative_int_from_mapping(candidate_audit, "suspectCandidateCount") > 0
+        or _nonnegative_int_from_mapping(candidate_audit, "rejectedCandidateCount") > 0
+        or not _runtime_review_checked_every_candidate(checklist)
+    )
+    return "pending" if review_requires_operator else "reviewed"
+
+
 class Database:
     def __init__(self, database_url: str):
         self.database_url = database_url
@@ -693,25 +712,17 @@ class Database:
         result: dict[str, Any],
         deterministic_candidate_count: int,
         deterministic_parser_version: str,
+        staged: bool = False,
     ) -> str:
         from psycopg.types.json import Jsonb
 
         findings = [finding for finding in result.get("findings", []) if isinstance(finding, dict)]
         feedback_items = [item for item in result.get("deterministicFeedback", []) if isinstance(item, dict)]
         pass_recommendation = _safe_review_pass_recommendation(result.get("passRecommendation"))
-        candidate_audit = result.get("candidateAudit") if isinstance(result.get("candidateAudit"), dict) else {}
-        checklist = result.get("checklist") if isinstance(result.get("checklist"), dict) else {}
-        must_review_candidate_ids = result.get("mustReviewCandidateIds") if isinstance(result.get("mustReviewCandidateIds"), list) else []
-        review_requires_operator = (
-            pass_recommendation != "pass"
-            or bool(findings)
-            or bool(feedback_items)
-            or bool(must_review_candidate_ids)
-            or _nonnegative_int_from_mapping(candidate_audit, "suspectCandidateCount") > 0
-            or _nonnegative_int_from_mapping(candidate_audit, "rejectedCandidateCount") > 0
-            or not _runtime_review_checked_every_candidate(checklist)
-        )
-        status = "pending" if review_requires_operator else "reviewed"
+        status = "failed" if staged else _runtime_review_status(result)
+        summary_payload = _runtime_review_summary_payload(result, pass_recommendation)
+        if staged:
+            summary_payload["importState"] = "incomplete"
 
         with self.connect() as conn:
             with conn.transaction():
@@ -743,7 +754,7 @@ class Database:
                         str(result.get("promptVersion", "unknown")),
                         deterministic_parser_version,
                         status,
-                        Jsonb(_runtime_review_summary_payload(result, pass_recommendation)),
+                        Jsonb(summary_payload),
                         deterministic_candidate_count,
                         result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
                         Jsonb(result.get("warnings") if isinstance(result.get("warnings"), list) else []),
@@ -807,6 +818,60 @@ class Database:
                     )
 
                 return review_id
+
+    def finalize_runtime_review(self, review_id: str, result: dict[str, Any]) -> None:
+        """Publish a staged review only after all source-bound evidence commits."""
+        with self.connect() as conn:
+            with conn.transaction():
+                updated = conn.execute(
+                    """
+                    UPDATE llm_runtime_reviews
+                    SET status = %s, summary_json = summary_json - 'importState', updated_at = now()
+                    WHERE id = %s AND status = 'failed'
+                    RETURNING id
+                    """,
+                    [_runtime_review_status(result), review_id],
+                ).fetchone()
+                if updated is None:
+                    raise RuntimeError("Runtime review could not be finalized from its staged state.")
+
+    def fail_runtime_review(self, review_id: str) -> None:
+        """Keep an interrupted import as a non-blocking audit record."""
+        with self.connect() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    UPDATE llm_runtime_reviews
+                    SET status = 'failed', summary_json = summary_json || '{"importState":"incomplete"}'::jsonb,
+                        updated_at = now()
+                    WHERE id = %s
+                    """,
+                    [review_id],
+                )
+                conn.execute(
+                    """
+                    UPDATE llm_runtime_review_findings
+                    SET status = 'rejected', rejected_at = COALESCE(rejected_at, now()), updated_at = now()
+                    WHERE review_id = %s AND status = 'pending'
+                    """,
+                    [review_id],
+                )
+                conn.execute(
+                    """
+                    UPDATE deterministic_feedback_items
+                    SET status = 'ignored', updated_at = now()
+                    WHERE review_id = %s AND status = 'pending'
+                    """,
+                    [review_id],
+                )
+                conn.execute(
+                    """
+                    UPDATE parser_gap_evidence
+                    SET human_status = 'rejected', updated_at = now()
+                    WHERE review_id = %s AND human_status = 'pending'
+                    """,
+                    [review_id],
+                )
 
     def write_candidate(
         self,

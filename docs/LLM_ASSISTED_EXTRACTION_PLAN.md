@@ -24,6 +24,9 @@ rate-limit failures back off and degrade Codex work only; deterministic
 extraction and human review stay available. There is no provider proxy, key
 rotation API, price catalog, spending budget, token ledger, usage meter, or
 fallback model.
+Configure-authorized account replacement uses a separate fresh device-login
+session and exposes only the fixed verification URL, one-time code, status,
+and account fingerprint to the browser.
 
 All imported output remains candidate evidence and still requires a human
 Final Stamp before a sealed RockDB V1 proposal. Production activation requires

@@ -25,7 +25,7 @@ const verificationBytes = Buffer.from(JSON.stringify(verification));
 function inventoryFixture() {
   return { schemaVersion: "rockingest.oci-release-inventory.v4", createdAt: "2026-09-15T00:00:00.000Z",
     source: { ...source }, composeSha256: "0".repeat(64), codexCliVersion: "0.153.4", registry,
-    cutoverPhase: "evidence_review", migrationCeiling: "038_priority_ingestion_checkpoints.sql", verificationSha256: sha256(verificationBytes),
+    cutoverPhase: "evidence_review", migrationCeiling: "039_codex_account_login.sql", verificationSha256: sha256(verificationBytes),
     providerContracts: { browserBoundaryVersion: 3, catalogProposalVersion: 2, platformCommit: "1".repeat(40), rockdbCommit: "2".repeat(40) },
     artifacts: localReleaseTargets(registry).map(target => ({ role: target.role, runtimeKey: target.runtimeKey,
       reference: `${target.repository}@${digest}`, digest, archive: `${target.role}.oci.tar`, archiveBytes: 100,
@@ -94,7 +94,7 @@ test("only two canonical UUID inputs enter the controller; no caller command/ima
   assert.throws(() => validateRetainedAssetInputs({ ...input, signer: { ...signer, principal: "other" } }), /signer_profile/u);
 });
 
-test("active service and signed inventory require the exact evidence V2/038 phase", () => {
+test("active service and signed inventory require the exact evidence V2/039 phase", () => {
   const { inventory } = fixture();
   const service = { ok: true, service: "rockingest", commit: source.commit, releaseSetSha256: "8".repeat(64) };
   assert.equal(validateRetainedAssetInventory(inventory, registry, service).role, "ingestion");

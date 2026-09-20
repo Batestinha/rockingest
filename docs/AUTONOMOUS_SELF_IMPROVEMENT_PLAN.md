@@ -59,6 +59,8 @@ root-owned ChatGPT cache, stages a private copy into an empty tmpfs home, and
 launches the Codex child as UID/GID 62010. The child receives neither an OpenAI
 API key nor the canonical host cache. A refreshed cache is synchronized back
 only after schema, ChatGPT mode, and same-account identity validation.
+Configure-authorized account replacement uses a separate fresh device-login
+session and never exposes credential bytes to the browser.
 
 Patch synthesis has a fixed `gpt-5.6-sol` assignment and bounded context,
 output, runtime, processes, memory, and CPU. It is one of exactly three

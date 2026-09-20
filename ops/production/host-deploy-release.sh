@@ -158,7 +158,7 @@ case "$cutover_phase:$migration_ceiling" in
   subscription_additive:027_workspace_and_codex_subscription.sql) ;;
   api_control_retirement:029_immutable_source_artifacts.sql) ;;
   local_parser_releases:030_local_parser_releases.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
-  evidence_review:038_priority_ingestion_checkpoints.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
+  evidence_review:039_codex_account_login.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   *) printf 'signed cutover phase and migration ceiling do not match\n' >&2; exit 65 ;;
 esac
 expected_catalog_proposal_version=1

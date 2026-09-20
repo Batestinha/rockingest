@@ -33,7 +33,9 @@ export async function pendingHeavyWork(database) {
   const backgroundIngestion = await ingestionClass("background")
     || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
     || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
-  const runtimeReview = await codex(["runtime_review"]);
+  const runtimeReview = await exists(`SELECT 1 FROM codex_auth_sessions
+      WHERE status = 'queued' OR (status IN ('running','awaiting_user') AND lease_expires_at <= now())`)
+    || await codex(["runtime_review"]);
   const candidateReview = await codex(["candidate_review", "targeted_repair"])
     || await exists(`SELECT 1 FROM candidate_entities candidate
       JOIN ingestion_runs run ON run.id = candidate.ingestion_run_id

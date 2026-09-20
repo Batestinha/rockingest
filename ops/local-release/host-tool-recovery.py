@@ -80,7 +80,7 @@ def git(source, args):
 def capture(inventory, root=Path('/'), *, legacy=False):
     if inventory.get('cutoverPhase') != 'evidence_review': return None
     assert inventory['schemaVersion'] == 'rockingest.oci-release-inventory.v4'
-    assert inventory['migrationCeiling'] == '038_priority_ingestion_checkpoints.sql'
+    assert inventory['migrationCeiling'] == '039_codex_account_login.sql'
     raw, provenance_file = bound_files.read_bound_file(PROVENANCE, root, mode=0o444, maximum=262144)
     provenance = json.loads(raw)
     assert set(provenance) == {'schemaVersion', 'sourceRepository', 'source', 'installedRoot', 'files'}
@@ -137,6 +137,6 @@ def backup_paths():
 def verify_restored(receipt, restored):
     assert receipt['schemaVersion'] in {'rockingest.host-tool-recovery.v1', 'rockingest.host-tool-recovery.v2'}
     assert receipt == capture({'schemaVersion': 'rockingest.oci-release-inventory.v4', 'cutoverPhase': 'evidence_review',
-        'migrationCeiling': '038_priority_ingestion_checkpoints.sql'}, restored,
+        'migrationCeiling': '039_codex_account_login.sql'}, restored,
         legacy=receipt['schemaVersion'] == 'rockingest.host-tool-recovery.v1')
     git(restored / SOURCE_ROOT.relative_to('/'), ['fsck', '--full'])

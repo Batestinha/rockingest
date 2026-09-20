@@ -58,12 +58,14 @@ are provisioned, or the two-phase cutover has been accepted.
 - Each controller validates and stages a private tmpfs copy, runs a distinct
   unprivileged child, bounds input/output/time/resources, reaps children, and
   synchronizes only a valid same-account refresh.
+- Configure-authorized operators can explicitly replace the ChatGPT account
+  through a bounded server-side device login without exposing auth cache bytes.
 - Subscription egress is allowlisted to reviewed ChatGPT auth/product hosts.
   Direct `api.openai.com`, telemetry, updates, and arbitrary Internet access
   are denied.
 - All three database queues are sequential and use bounded rate-limit backoff.
   Codex auth/rate-limit failure is visible and degrades only Codex work.
-- Provider API keys, credential rotation, the model proxy, mutable assignments,
+- Provider API keys, provider credential rotation, the model proxy, mutable assignments,
   price catalog, spending budget, reservation ledger, and token metering are
   retired from the current runtime.
 

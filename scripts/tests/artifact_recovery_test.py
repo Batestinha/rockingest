@@ -228,7 +228,7 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
         for name in ['compose.yaml', 'compose.heavy.yaml', 'compose.source-evidence.yaml']:
             write('/opt/topomare/rockdb/current/ops/production/' + name,
                 '# ROCKDB_ROCKINGEST_EVIDENCE_TOKEN_SECRET_FILE ROCKDB_ROCKINGEST_SOURCE_TOKEN_SECRET_FILE\nservices: {}\n')
-        inventory = self.inventory | {'cutoverPhase': 'evidence_review', 'migrationCeiling': '038_priority_ingestion_checkpoints.sql',
+        inventory = self.inventory | {'cutoverPhase': 'evidence_review', 'migrationCeiling': '039_codex_account_login.sql',
             'providerContracts': {'catalogProposalVersion': 2}}
         return root, write, inventory
 
@@ -438,7 +438,7 @@ class HostToolRecoveryTest(unittest.TestCase):
         self.tool_root = self.root / self.tools.TOOL_ROOT.relative_to('/')
         self.tool_root.mkdir(parents=True, mode=0o700)
         self.inventory = {'schemaVersion': 'rockingest.oci-release-inventory.v4', 'cutoverPhase': 'evidence_review',
-                          'migrationCeiling': '038_priority_ingestion_checkpoints.sql'}
+                          'migrationCeiling': '039_codex_account_login.sql'}
         self.tools.git(self.source, ['init', '--quiet'])
         self.tools.git(self.source, ['config', 'user.name', 'Synthetic host tools'])
         self.tools.git(self.source, ['config', 'user.email', 'fixture@invalid'])
