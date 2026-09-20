@@ -33,6 +33,7 @@ ADD --checksum=sha256:984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36
   https://huggingface.co/docling-project/docling-models/resolve/fc0f2d45e2218ea24bce5045f58a389aed16dc23/model_artifacts/tableformer/accurate/tm_config.json /opt/docling-models/docling-project--docling-models/model_artifacts/tableformer/accurate/tm_config.json
 ADD --checksum=sha256:2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9 \
   https://huggingface.co/docling-project/docling-models/resolve/fc0f2d45e2218ea24bce5045f58a389aed16dc23/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors /opt/docling-models/docling-project--docling-models/model_artifacts/tableformer/accurate/tableformer_accurate.safetensors
+RUN find /opt/docling-models -type f -exec chmod 0644 {} +
 
 RUN python -m pip install --no-cache-dir --upgrade \
     pip==26.2.1 \
