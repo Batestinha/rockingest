@@ -17,10 +17,12 @@ export interface WorkflowStatusRow extends Record<string, unknown> {
   displayName: string;
   sourceUrl: string | null;
   documentId: string | null;
+  latestDocumentId?: string | null;
   sourceStatus: string | null;
   monitoringStatus: string | null;
   checkStatus: string | null;
   runStatus: string | null;
+  runId?: string | null;
   codexQueuedCount: number;
   codexRunningCount: number;
   codexRateLimitedCount: number;
@@ -30,6 +32,7 @@ export interface WorkflowStatusRow extends Record<string, unknown> {
   candidateCount: number;
   awaitingFinalStampCount: number;
   finalStampedCount: number;
+  publishableFinalStampedCount?: number;
   submissionCount: number;
   createdAt: Date | string;
   updatedAt: Date | string;
@@ -43,6 +46,8 @@ export interface SourceWorkflowStatus {
   displayName: string;
   sourceUrl: string | null;
   documentId: string | null;
+  latestDocumentId: string | null;
+  runId: string | null;
   evidenceReview?: EvidenceWorkflowReadiness;
   phases: {
     capture: WorkflowPhaseState;
@@ -122,6 +127,7 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow, evidenceReview
     candidateCount: nonnegative(row.candidateCount),
     awaitingFinalStampCount: nonnegative(row.awaitingFinalStampCount),
     finalStampedCount: nonnegative(row.finalStampedCount),
+    publishableFinalStampedCount: nonnegative(row.publishableFinalStampedCount ?? row.finalStampedCount),
     submissionCount: nonnegative(row.submissionCount)
   };
   const capture = capturePhase(normalized);
@@ -133,9 +139,9 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow, evidenceReview
     : normalized.finalStampedCount > 0 || (evidenceReview?.totalSubjects ?? 0) > 0
     ? "complete"
     : "not_started";
-  const submission: WorkflowPhaseState = normalized.submissionCount < normalized.finalStampedCount || (evidenceReview?.pendingPublication ?? 0) > 0
+  const submission: WorkflowPhaseState = normalized.submissionCount < normalized.publishableFinalStampedCount! || (evidenceReview?.pendingPublication ?? 0) > 0
     ? "awaiting_action"
-    : humanReview === "complete" && normalized.submissionCount + (evidenceReview?.submitted ?? 0) > 0 && (!evidenceReview || evidenceReview.publicationComplete)
+    : humanReview === "complete" && (!evidenceReview || evidenceReview.publicationComplete)
     ? "complete"
     : "not_started";
 
@@ -186,7 +192,7 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow, evidenceReview
     nextAction = "map_and_submit";
   } else if (submission === "complete") {
     currentActivity = "complete";
-    nextAction = "inspect_receipt";
+    nextAction = normalized.submissionCount + (evidenceReview?.submitted ?? 0) > 0 ? "inspect_receipt" : "inspect_final_decisions";
   }
 
   const active = [capture, parse, codex].some((phase) => (
@@ -198,6 +204,8 @@ export function buildSourceWorkflowStatus(row: WorkflowStatusRow, evidenceReview
     displayName: normalized.displayName,
     sourceUrl: normalized.sourceUrl,
     documentId: normalized.documentId,
+    latestDocumentId: normalized.latestDocumentId ?? normalized.documentId,
+    runId: normalized.runId ?? null,
     ...(evidenceReview ? { evidenceReview } : {}),
     phases: { capture, parse, codex, humanReview, submission },
     counts: {

@@ -71,6 +71,7 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
     });
   }),
   route("GET", "/summary", "/api/internal/workspace/summary", operationRead),
+  route("GET", "/review/workflow-status", "/api/internal/workspace/workflow-status", reviewRead),
   route("GET", "/evidence/assets", "/api/internal/evidence/assets", { ...reviewRead, resourceType: "source_asset" }),
   route("GET", "/evidence/source-pages", "/api/internal/evidence/source-pages", { ...reviewRead, resourceType: "source_page" }),
   route("POST", `/evidence/source-pages/${UUID_PART}/crops`, (match) => `/api/internal/evidence/source-pages/${match[1]}/crops`, {

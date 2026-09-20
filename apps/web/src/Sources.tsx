@@ -106,7 +106,7 @@ function UploadQueue({ entries, pause, resume, cancel }: { entries: QueuedUpload
   );
 }
 
-function FileSources() {
+function FileSources({ onOpenSource }: { onOpenSource: (id: string) => void }) {
   const { message, modal } = AntApp.useApp();
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [uploads, setUploads] = useState<QueuedUpload[]>([]);
@@ -246,6 +246,7 @@ function FileSources() {
               const activeRun = document.ingestionRuns?.find((run) => run.status === "queued" || run.status === "processing");
               return (
               <List.Item actions={[
+                <Button key="workflow" type="primary" onClick={() => onOpenSource(document.id)}>Open workflow</Button>,
                 <Button key="evidence" icon={<Archive size={15} />} onClick={() => void inspect(document)}>Evidence</Button>,
                 <Button key="reingest" icon={<RotateCcw size={15} />} disabled={document.originalAvailable === false || Boolean(activeRun)} onClick={() => reingest(document)}>Re-ingest</Button>
               ]}>
@@ -348,7 +349,7 @@ function WebHistory({ source, onClose, onChanged }: { source: WebSource | undefi
   );
 }
 
-function WebSources() {
+function WebSources({ onOpenSource }: { onOpenSource: (id: string) => void }) {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm<{ displayName?: string; startUrl: string; sourceRights: string }>();
   const [sources, setSources] = useState<WebSource[]>([]);
@@ -418,6 +419,7 @@ function WebSources() {
       <Card title={`Monitored URLs (${sources.length})`} loading={loading} extra={<Button icon={<RefreshCw size={15} />} onClick={() => void load()}>Refresh</Button>}>
         {sources.length ? <List dataSource={sources} renderItem={(source) => (
           <List.Item actions={[
+            <Button key="workflow" type="primary" onClick={() => onOpenSource(source.id)}>Open workflow</Button>,
             <Button key="history" icon={<History size={15} />} onClick={() => setSelected(source)}>History</Button>,
             <Button key="check" icon={<RefreshCw size={15} />} disabled={source.latestCheckStatus === "queued" || source.latestCheckStatus === "processing"} onClick={() => void check(source)}>Check now</Button>,
             source.monitoringStatus === "active"
@@ -437,7 +439,7 @@ function WebSources() {
   );
 }
 
-export function Sources() {
+export function Sources({ onOpenSource }: { onOpenSource: (id: string) => void }) {
   return (
     <Space direction="vertical" size="large" className="full-width page-stack">
       <div className="page-heading">
@@ -445,8 +447,8 @@ export function Sources() {
         <CheckCircle2 size={28} />
       </div>
       <Tabs size="large" items={[
-        { key: "files", label: "Files", children: <FileSources /> },
-        { key: "web", label: "Monitored URLs", children: <WebSources /> }
+        { key: "files", label: "Files", children: <FileSources onOpenSource={onOpenSource} /> },
+        { key: "web", label: "Monitored URLs", children: <WebSources onOpenSource={onOpenSource} /> }
       ]} />
     </Space>
   );

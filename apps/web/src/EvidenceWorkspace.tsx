@@ -8,14 +8,14 @@ import { SourceAssetReviewCreate } from "./SourceAssetReviewCreate.js";
 import { ManualInterpretationCreate } from "./ManualInterpretationCreate.js";
 import { RawEvidenceReview } from "./RawEvidenceReview.js";
 
-const kinds = [{ value: "topo_asset", label: "Source images" }, { value: "topo_mapping", label: "Topo mappings" }, { value: "access_map", label: "Access maps" }, { value: "geographic_feature", label: "Geographic features" }, { value: "legend", label: "Source legends" }, { value: "place_observation", label: "Place observations" }];
-export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boolean; canSubmit: boolean }) {
+const kinds = [{ value: "topo_asset", label: "Source images" }, { value: "topo_mapping", label: "Extracted photo evidence" }, { value: "access_map", label: "Access maps" }, { value: "geographic_feature", label: "Geographic features" }, { value: "legend", label: "Source legends" }, { value: "place_observation", label: "Place observations" }];
+export function EvidenceWorkspace({ canOperate, canSubmit, sourceDocumentId: fixedSourceDocumentId, initialSubjectId }: { canOperate: boolean; canSubmit: boolean; sourceDocumentId?: string; initialSubjectId?: string }) {
   const { message, modal } = App.useApp();
   const [documents, setDocuments] = useState<Awaited<ReturnType<typeof evidenceApi.documents>>["documents"]>([]);
   const [documentOffset, setDocumentOffset] = useState(0);
   const [moreDocuments, setMoreDocuments] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
-  const [sourceDocumentId, setSourceDocumentId] = useState<string>();
+  const [sourceDocumentId, setSourceDocumentId] = useState<string | undefined>(fixedSourceDocumentId);
   const [kind, setKind] = useState("topo_asset");
   const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
   const [offset, setOffset] = useState(0);
@@ -36,7 +36,6 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
   const [imageOffset, setImageOffset] = useState(0);
   const [moreImages, setMoreImages] = useState(false);
   const [chosenAsset, setChosenAsset] = useState<ReviewSubjectDto>();
-  const [mappingKind, setMappingKind] = useState<"topo_mapping" | "access_map">("topo_mapping");
   const [mappingOpen, setMappingOpen] = useState(false);
   const [mappingReason, setMappingReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,6 +48,16 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
   const loadArtifacts = async (nextOffset = 0) => { if (sourceDocumentId) { const result = await evidenceApi.artifacts(sourceDocumentId, nextOffset); setArtifacts((current) => nextOffset ? [...current, ...result.artifacts] : result.artifacts); setArtifactsOffset(nextOffset); setMoreArtifacts(result.artifacts.length === 50); } };
   useEffect(() => { setAssets([]); setArtifacts([]); setItems(undefined); setChosenAsset(undefined); if (sourceDocumentId) void run(async () => { await Promise.all([loadAssets(), loadArtifacts()]); setItems(await evidenceApi.items(sourceDocumentId)); }); }, [sourceDocumentId]);
   const loadSubject = async (id: string) => { setSelected(await evidenceApi.subject(id)); setUnsaved(false); };
+  useEffect(() => {
+    if (!initialSubjectId) return;
+    let stopped = false;
+    void run(async () => {
+      const subject = await evidenceApi.subject(initialSubjectId);
+      if (fixedSourceDocumentId && !subject.sourceDocumentIds.includes(fixedSourceDocumentId)) throw new Error("This evidence does not belong to the selected source snapshot.");
+      if (!stopped) { setKind(subject.subjectKind); setSelected(subject); }
+    });
+    return () => { stopped = true; };
+  }, [initialSubjectId, fixedSourceDocumentId]);
   const leaveDraft = async () => !unsaved || await new Promise<boolean>((resolve) => modal.confirm({ title: "Discard unsaved evidence edits?", content: "Save the current revision to retain these edits, or discard them to leave this draft.", okText: "Discard edits", cancelText: "Keep editing", onOk: () => resolve(true), onCancel: () => resolve(false) }));
   const inspect = async (id: string) => { if (await leaveDraft()) await loadSubject(id); };
   const changed = async () => { if (selected) await loadSubject(selected.subjectId); await load(); };
@@ -76,11 +85,11 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
   const importNeedsAsset = selectedArtifact && ["topo_hypothesis_v1", "topo_match_hypothesis_v1", "access_map_hypothesis_v1"].includes(selectedArtifact.artifactType);
   const importUsesVisualAssets = selectedArtifact && ["guidebook_observations_v1", "legend_hypotheses_v1"].includes(selectedArtifact.artifactType);
   return <Space direction="vertical" className="full-width" size="large">
-    <div><Typography.Title level={2}>Source maps and guidebook evidence</Typography.Title><Typography.Paragraph>Review source pixels, route traces, access features, legends, and place observations before Catalog submission.</Typography.Paragraph></div>
-    <Select allowClear showSearch optionFilterProp="label" className="full-width" aria-label="Filter evidence by source document" value={sourceDocumentId} onChange={(id) => { setSourceDocumentId(id); setOffset(0); }} options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} placeholder="All source documents" />
-    {moreDocuments ? <Button loading={busy} onClick={() => void run(() => loadDocuments(documentOffset + 100))}>Load more source documents</Button> : null}
+    <div><Typography.Title level={2}>Source evidence</Typography.Title><Typography.Paragraph>Check extracted facts against the original pages and photos. Review access, legend, and geographic evidence when the source contains it.</Typography.Paragraph></div>
+    {!fixedSourceDocumentId ? <Select allowClear showSearch optionFilterProp="label" className="full-width" aria-label="Filter evidence by source document" value={sourceDocumentId} onChange={(id) => { setSourceDocumentId(id); setOffset(0); }} options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} placeholder="All source documents" /> : null}
+    {!fixedSourceDocumentId && moreDocuments ? <Button loading={busy} onClick={() => void run(() => loadDocuments(documentOffset + 100))}>Load more source documents</Button> : null}
     <Tabs items={[
-      { key: "review", label: "Evidence review", children: <Card extra={<Space wrap><Button icon={<Plus size={16} />} onClick={() => void openMapping()}>New image mapping</Button><Button disabled={!sourceDocumentId} icon={<Plus size={16} />} onClick={() => setManualOpen(true)}>Record source interpretation</Button><Button icon={<RefreshCw size={16} />} onClick={() => void run(load)}>Refresh</Button></Space>}>
+      { key: "review", label: "Evidence review", children: <Card extra={<Space wrap>{kind === "access_map" ? <Button disabled={!sourceDocumentId} icon={<Plus size={16} />} onClick={() => void openMapping()}>Interpret source access map</Button> : null}<Button disabled={!sourceDocumentId} icon={<Plus size={16} />} onClick={() => setManualOpen(true)}>Record source interpretation</Button><Button icon={<RefreshCw size={16} />} onClick={() => void run(load)}>Refresh</Button></Space>}>
         <Select aria-label="Evidence review kind" value={kind} onChange={(value) => { setKind(value); setOffset(0); }} options={kinds} />
         <Table<SubjectSummary> rowKey="subjectId" loading={busy} dataSource={subjects} pagination={false} columns={[
           { title: "Evidence", render: (_, subject) => <Button type="link" onClick={() => void run(() => inspect(subject.subjectId))}>{evidenceLabel(subject)}</Button> },
@@ -109,11 +118,11 @@ export function EvidenceWorkspace({ canOperate, canSubmit }: { canOperate: boole
     <Modal open={Boolean(importId)} title="Prepare extracted source evidence for review" confirmLoading={busy} onCancel={() => setImportId(undefined)} okText="Prepare review" okButtonProps={{ disabled: Boolean(importNeedsAsset && !chosenAsset) }} onOk={() => void importArtifact()}>
       <Space direction="vertical" className="full-width"><Alert type="info" message="Extraction remains candidate evidence" description="Review every item and its source before applying a human stamp." />{importNeedsAsset || importUsesVisualAssets ? imagePicker : null}{importUsesVisualAssets ? <Typography.Text type="secondary">An optional Asset Stamp is retained only for items from that exact crop. Other visual items stay unresolved until their own source image is approved and bound in review.</Typography.Text> : null}</Space>
     </Modal>
-    <Modal open={mappingOpen} title="Create a mapping on a reviewed source image" confirmLoading={busy} onCancel={() => setMappingOpen(false)} okText="Create mapping draft" okButtonProps={{ disabled: !chosenAsset || !mappingReason.trim() }} onOk={() => void run(async () => {
+    <Modal open={mappingOpen} title="Interpret an access map from the source" confirmLoading={busy} onCancel={() => setMappingOpen(false)} okText="Create access map draft" okButtonProps={{ disabled: !chosenAsset || !mappingReason.trim() }} onOk={() => void run(async () => {
       if (!chosenAsset) return;
-      const result = await evidenceApi.create({ requestId: crypto.randomUUID(), subjectKind: mappingKind,
-        payload: { schemaVersion: mappingKind === "topo_mapping" ? "rockingest-topo-mapping.v1" : "rockingest-access-map.v1", assetSubjectId: chosenAsset.subjectId, assetStampId: chosenAsset.stamp!.id, features: [], ...(mappingKind === "access_map" ? { state: "image_only" } : {}) },
+      const result = await evidenceApi.create({ requestId: crypto.randomUUID(), subjectKind: "access_map",
+        payload: { schemaVersion: "rockingest-access-map.v1", assetSubjectId: chosenAsset.subjectId, assetStampId: chosenAsset.stamp!.id, features: [], state: "image_only" },
         dependencies: [{ subjectId: chosenAsset.subjectId, revision: chosenAsset.revision, stampId: chosenAsset.stamp!.id }], sourceDocumentIds: chosenAsset.sourceDocumentIds, citationIds: chosenAsset.citationIds, reason: mappingReason }); await created(result.subjectId);
-    })}><Space direction="vertical" className="full-width"><Select aria-label="Image mapping type" value={mappingKind} onChange={setMappingKind} options={[{ value: "topo_mapping", label: "Topo route mapping" }, { value: "access_map", label: "Access map interpretation" }]} />{imagePicker}<Input.TextArea aria-label="Mapping creation reason" value={mappingReason} onChange={(event) => setMappingReason(event.target.value)} placeholder="Identify the source image and what it depicts" maxLength={4000} /></Space></Modal>
+    })}><Space direction="vertical" className="full-width">{imagePicker}<Input.TextArea aria-label="Mapping creation reason" value={mappingReason} onChange={(event) => setMappingReason(event.target.value)} placeholder="Identify the access map in the source and what it depicts" maxLength={4000} /></Space></Modal>
   </Space>;
 }

@@ -88,13 +88,13 @@ function SplitCluster({ cluster, onClose, onChanged }: { cluster: ClusterDetail;
   </Modal>;
 }
 
-export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate: boolean; canSubmit: boolean }) {
+export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentId, initialSubjectId }: { canOperate: boolean; canSubmit: boolean; sourceDocumentId?: string; initialSubjectId?: string }) {
   const { message } = App.useApp();
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [documents, setDocuments] = useState<Array<{ id: string; originalFilename: string }>>([]);
   const [documentOffset, setDocumentOffset] = useState(0);
   const [moreDocuments, setMoreDocuments] = useState(false);
-  const [sourceIds, setSourceIds] = useState<string[]>([]);
+  const [sourceIds, setSourceIds] = useState<string[]>(sourceDocumentId ? [sourceDocumentId] : []);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selected, setSelected] = useState<ClusterDetail>();
   const [loading, setLoading] = useState(false);
@@ -116,17 +116,26 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     setLoading(true);
-    try { setClusters((await evidenceApi.clusters({ offset: (page - 1) * 50 })).clusters); }
+    try { setClusters((await evidenceApi.clusters({ offset: (page - 1) * 50, ...(sourceDocumentId ? { sourceDocumentId } : {}) })).clusters); }
     catch (error) { void message.error(error instanceof Error ? error.message : "Could not load reconciliation."); }
     finally { setLoading(false); }
-  }, [message, page]);
+  }, [message, page, sourceDocumentId]);
   useEffect(() => { void load(); }, [load]);
   const loadDocuments = async (at = 0) => { const result = await evidenceApi.documents(at); setDocuments((current) => at ? [...current, ...result.documents] : result.documents); setDocumentOffset(at); setMoreDocuments(result.documents.length === 100); };
-  const loadCandidates = async (at = 0) => { const result = await evidenceApi.candidates(at); setCandidates((current) => at ? [...current, ...result.candidates] : result.candidates); setCandidateOffset(at); setMoreCandidates(at + result.candidates.length < result.pagination.total); };
+  const loadCandidates = async (at = 0) => { const result = await evidenceApi.candidates(at, sourceDocumentId); setCandidates((current) => at ? [...current, ...result.candidates] : result.candidates); setCandidateOffset(at); setMoreCandidates(at + result.candidates.length < result.pagination.total); };
   useEffect(() => { void loadDocuments().catch((error) => void message.error(error instanceof Error ? error.message : "Could not load source documents.")); }, []);
   const inspect = async (id: string) => {
     try { setSelected(await evidenceApi.cluster(id)); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not load cluster."); }
   };
+  useEffect(() => {
+    if (!initialSubjectId) return;
+    let stopped = false;
+    void evidenceApi.cluster(initialSubjectId).then((cluster) => {
+      if (sourceDocumentId && !cluster.sourceDocumentIds.includes(sourceDocumentId)) throw new Error("This cluster does not belong to the selected source snapshot.");
+      if (!stopped) setSelected(cluster);
+    }).catch((error) => { if (!stopped) void message.error(error instanceof Error ? error.message : "Could not load cluster."); });
+    return () => { stopped = true; };
+  }, [initialSubjectId, sourceDocumentId, message]);
   const refreshDetail = async () => { if (selected) await inspect(selected.subjectId); await load(); };
   const run = async (action: () => Promise<void>) => { setBusy(true); try { await action(); } catch (error) { void message.error(error instanceof Error ? error.message : "Reconciliation action failed."); } finally { setBusy(false); } };
   const merge = () => run(async () => {
@@ -151,7 +160,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit }: { canOperate:
         {matches.length ? <Collapse items={[{ key: "matches", label: `${matches.length} match decisions`, children: <List size="small" dataSource={matches} renderItem={(item) => <List.Item><Space wrap><Tag color={item.status === "unique_match" ? "green" : "orange"}>{String(item.status)}</Tag><Text>{String(item.basis)}</Text><Text type="secondary">{String(item.leftCandidateId)} ↔ {String(item.rightCandidateId)}</Text></Space></List.Item>} /> }]} /> : null}
       </Space>
     </Card>
-    <ReconciliationMatchReview onChanged={refreshDetail} onCluster={inspect} />
+    <ReconciliationMatchReview {...(sourceDocumentId ? { sourceDocumentId } : {})} onChanged={refreshDetail} onCluster={inspect} />
     <Card title="Reconciliation clusters" extra={<Space><Button icon={<Plus size={16} />} onClick={() => void run(async () => { await loadCandidates(); setCreateOpen(true); })}>Create cluster</Button><Button icon={<GitMerge size={16} />} disabled={selectedIds.length < 2 || selectedIds.length > 20} onClick={() => void run(async () => {
       const details = await Promise.all(selectedIds.map((id) => evidenceApi.cluster(id)));
       setMergeDetails(details); const citations = [...new Set(details.flatMap((item) => item.citationIds))];

@@ -62,11 +62,13 @@ export async function registerReconciliationRoutes(app: FastifyInstance): Promis
   }));
   app.post(`${prefix}/match`, evidenceHandler(async (request) => service.match(evidenceActor(request), request.body)));
   app.get(`${prefix}/matches`, evidenceHandler(async (request) => {
-    const { limit, offset } = EvidencePaginationSchema.parse(request.query);
+    const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid().optional() }).parse(request.query);
     return { matches: (await pool.query(`SELECT * FROM (SELECT DISTINCT ON(least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id))
       id AS "matchId",left_candidate_id AS "leftCandidateId",right_candidate_id AS "rightCandidateId",status,basis,detail_json AS detail,created_at AS "createdAt",sequence
       FROM reconciliation_match_decisions ORDER BY least(left_candidate_id,right_candidate_id),greatest(left_candidate_id,right_candidate_id),sequence DESC) d
-      ORDER BY sequence DESC LIMIT $1 OFFSET $2`, [limit, offset])).rows, limit, offset };
+      WHERE ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM candidate_entities c WHERE c.source_document_id=$3
+        AND c.id IN (d."leftCandidateId",d."rightCandidateId")))
+      ORDER BY sequence DESC LIMIT $1 OFFSET $2`, [limit, offset, sourceDocumentId ?? null])).rows, limit, offset };
   }));
   app.get(`${prefix}/runs`, evidenceHandler(async (request) => {
     const { limit, offset, sourceDocumentId } = EvidencePaginationSchema.extend({ sourceDocumentId: z.string().uuid().optional() }).parse(request.query);

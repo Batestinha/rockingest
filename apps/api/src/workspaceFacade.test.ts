@@ -56,6 +56,22 @@ const mutationHeaders = {
   "x-topomare-csrf": "csrf"
 };
 
+test("source workflow status uses the review grant without granting operational access", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  const authorization = platform();
+  await registerWorkspaceFacadeHooks(app, {
+    platform: authorization,
+    database: { async query() { return { rowCount: 0, rows: [] }; }, async connect() { throw new Error("No mutation expected"); } }
+  });
+  app.get("/api/internal/workspace/workflow-status", async (request) => ({ query: request.query }));
+  try {
+    const response = await app.inject({ method: "GET", url: `/api/workspace/v1/review/workflow-status?sourceId=${webSourceId}`, headers: mutationHeaders });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { query: { sourceId: webSourceId } });
+    assert.deepEqual(authorization.calls, ["session", "review"]);
+  } finally { await app.close(); }
+});
+
 test("rewrites only exact allowlisted workspace paths and exposes no source deletion", () => {
   const mapped = { method: "GET", url: `/api/workspace/v1/web-sources/${webSourceId}/snapshots?limit=5` };
   assert.equal(

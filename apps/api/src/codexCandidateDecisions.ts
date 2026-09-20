@@ -90,6 +90,8 @@ export interface CodexCandidateDecisionImportResult {
 export const CodexCandidateProposalQuerySchema = z.object({
   status: z.enum(["proposed", "applied", "refused", "blocked", "all"]).default("proposed"),
   q: z.string().trim().max(200).optional(),
+  sourceDocumentId: z.string().uuid().optional(),
+  sourceId: z.string().uuid().optional(),
   limit: z.coerce.number().int().positive().max(200).default(25),
   offset: z.coerce.number().int().nonnegative().default(0)
 });
@@ -930,11 +932,23 @@ export async function listCodexCandidateDecisionProposals(
     params.push(`%${query.q}%`);
     where.push(`(
       p.rationale ILIKE $${params.length}
+      OR p.id::text ILIKE $${params.length}
       OR p.candidate_entity_id::text ILIKE $${params.length}
       OR c.display_name ILIKE $${params.length}
       OR c.entity_type::text ILIKE $${params.length}
       OR d.original_filename ILIKE $${params.length}
     )`);
+  }
+  if (query.sourceDocumentId) {
+    params.push(query.sourceDocumentId);
+    where.push(`c.source_document_id = $${params.length}::uuid`);
+  }
+  if (query.sourceId) {
+    params.push(query.sourceId);
+    where.push(`((d.source_kind = 'file_upload' AND d.id = $${params.length}::uuid) OR EXISTS (
+      SELECT 1 FROM web_snapshots snapshot
+      WHERE snapshot.web_source_id = $${params.length}::uuid AND snapshot.source_document_id = d.id
+    ))`);
   }
   const countParams = [...params];
   const countResult = await client.query(

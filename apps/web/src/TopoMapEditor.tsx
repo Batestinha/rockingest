@@ -23,7 +23,6 @@ export function TopoMapEditor({ subject, value, onChange, onReload, onOpenSubjec
   const payload = (topo ?? accessMap)!;
   const [asset, setAsset] = useState<Raster>();
   const [selectedId, setSelectedId] = useState<string>(payload.features[0]?.id ?? "");
-  const [extendPath, setExtendPath] = useState(false);
   const [assetError, setAssetError] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [matchEvidence, setMatchEvidence] = useState<Record<string, unknown>>();
@@ -57,23 +56,17 @@ export function TopoMapEditor({ subject, value, onChange, onReload, onOpenSubjec
     point: feature.imageGeometry.type === "Point" ? feature.imageGeometry.coordinates : undefined, closed: feature.imageGeometry.type === "Polygon", rejected: feature.disposition === "rejected", dashed: feature.style === "dashed" || feature.style === "dotted", arrows: feature.arrows
   }));
   const geometry = (id: string, paths: ImagePoint[][], point?: ImagePoint) => {
-    if (topo) updateFeature(id, { polylines: paths });
-    else {
+    if (accessMap) {
       const original = accessMap!.features.find((feature) => feature.id === id)!;
       updateFeature(id, { imageGeometry: original.imageGeometry.type === "Point" ? { type: "Point", coordinates: point } : original.imageGeometry.type === "Polygon" ? { type: "Polygon", coordinates: paths } : { type: "LineString", coordinates: paths[0] } });
     }
   };
   const draw = (kind: "line" | "polygon" | "point", points: ImagePoint[]) => {
-    if (topo && extendPath && selectedId) {
-      const feature = topo.features.find((item) => item.id === selectedId);
-      if (feature && feature.polylines.length < 8) { updateFeature(selectedId, { polylines: [...feature.polylines, points] }); return; }
-      void message.warning("A route feature can contain at most eight separate lines."); return;
-    }
+    if (!accessMap) return;
     if (payload.features.length >= 250) { void message.warning("This source supports at most 250 reviewed features."); return; }
     if (subject.citationIds.length > 100) { void message.warning("Choose a smaller, explicit citation set before adding a manual feature."); return; }
     const id = crypto.randomUUID();
-    if (topo) update({ ...topo, features: [...topo.features, { id, polylines: [points], displayLabel: "", sourceAlternatives: [], citationIds: subject.citationIds, componentConfidences: {}, disposition: "unresolved" }] });
-    else update({ ...accessMap!, features: [...accessMap!.features, { id, kind: kind === "point" ? "parking" : kind === "polygon" ? "depicted_boundary" : "approach", imageGeometry: kind === "point" ? { type: "Point", coordinates: points[0]! } : kind === "polygon" ? { type: "Polygon", coordinates: [points] } : { type: "LineString", coordinates: points }, label: "", alternatives: [], style: "unknown", arrows: [], connections: [], meaningConfirmed: false, disposition: "unresolved", citationIds: subject.citationIds }] });
+    update({ ...accessMap, features: [...accessMap.features, { id, kind: kind === "point" ? "parking" : kind === "polygon" ? "depicted_boundary" : "approach", imageGeometry: kind === "point" ? { type: "Point", coordinates: points[0]! } : kind === "polygon" ? { type: "Polygon", coordinates: [points] } : { type: "LineString", coordinates: points }, label: "", alternatives: [], style: "unknown", arrows: [], connections: [], meaningConfirmed: false, disposition: "unresolved", citationIds: subject.citationIds }] });
     setSelectedId(id);
   };
   const rebindAsset = async () => {
@@ -91,18 +84,17 @@ export function TopoMapEditor({ subject, value, onChange, onReload, onOpenSubjec
     finally { setLoading(false); }
   };
   return <Space direction="vertical" className="full-width" size="large">
+    {isTopo ? <Alert type="info" showIcon message="Review extracted photo evidence" description="Inspect the original image and extracted features, check their labels, and link them to reviewed routes. Image geometry is retained with the extraction." /> : null}
     {assetError ? <Alert type="warning" showIcon message={assetError} action={<Button loading={loading} onClick={() => void rebindAsset()}>Use current Asset Stamp</Button>} /> : null}
     <div className="evidence-editor-layout">
-      <div>{asset ? <EvidenceImageEditor imageUrl={`${EVIDENCE_API}/evidence/assets/${asset.assetId}/image`} width={asset.width} height={asset.height} overlays={overlays} selectedId={selectedId} onSelect={setSelectedId} onGeometry={geometry} onDraw={draw}
-        onAnchor={topo ? (id, point) => updateFeature(id, { labelAnchor: point }) : undefined} onLabelBox={topo ? (id, box) => updateFeature(id, { observedLabelBox: box }) : undefined}
+      <div>{asset ? <EvidenceImageEditor imageUrl={`${EVIDENCE_API}/evidence/assets/${asset.assetId}/image`} width={asset.width} height={asset.height} overlays={overlays} selectedId={selectedId} onSelect={setSelectedId} onGeometry={accessMap ? geometry : undefined} onDraw={accessMap ? draw : undefined}
         onArrow={accessMap ? (id, point) => { const feature = accessMap.features.find((item) => item.id === id)!; if (feature.arrows.length < 100) updateFeature(id, { arrows: [...feature.arrows, point] }); else void message.warning("A map feature supports at most 100 source arrow positions."); } : undefined}
         allowPoint={!isTopo} allowPolygon={!isTopo} /> : <Typography.Text>Loading source raster…</Typography.Text>}</div>
       <Space direction="vertical" className="full-width" size="middle">
-        <Select<string> className="full-width" aria-label="Source feature" value={selectedId || null} onChange={setSelectedId} options={payload.features.map((feature, index) => ({ value: feature.id, label: `${index + 1}. ${"displayLabel" in feature ? feature.displayLabel : feature.label} · ${feature.disposition}` }))} placeholder="Draw or select a source feature" />
+        <Select<string> className="full-width" aria-label="Source feature" value={selectedId || null} onChange={setSelectedId} options={payload.features.map((feature, index) => ({ value: feature.id, label: `${index + 1}. ${"displayLabel" in feature ? feature.displayLabel : feature.label} · ${feature.disposition}` }))} placeholder="Select an extracted source feature" />
         {selected ? <>
           <Input aria-label="Observed feature label" value={"displayLabel" in selected ? selected.displayLabel : selected.label} onChange={(event) => updateFeature(selected.id, { [isTopo ? "displayLabel" : "label"]: event.target.value })} placeholder="Source-local label" maxLength={4000} />
           <Space wrap>{("sourceAlternatives" in selected ? selected.sourceAlternatives : selected.alternatives).map((alternative, index) => <Tag key={index}>{alternative}</Tag>)}</Space>
-          {topo ? <Checkbox checked={extendPath} onChange={(event) => setExtendPath(event.target.checked)}>Draw an additional line for this same logical route</Checkbox> : null}
           {!isTopo && "kind" in selected ? <><Select className="full-width" aria-label="Map feature kind" value={selected.kind} onChange={(kind) => updateFeature(selected.id, { kind })} options={["parking", "trailhead", "approach", "road", "sector", "depicted_boundary", "access", "hazard"].map((kind) => ({ value: kind, label: kind.replaceAll("_", " ") }))} />
             <Select className="full-width" aria-label="Map line style" value={selected.style} onChange={(style) => updateFeature(selected.id, { style })} options={["solid", "dashed", "dotted", "unknown"].map((style) => ({ value: style, label: style }))} />
             <Select mode="multiple" className="full-width" aria-label="Connected depicted features" value={selected.connections} onChange={(connections) => updateFeature(selected.id, { connections })} options={accessMap!.features.filter((feature) => feature.id !== selected.id).map((feature) => ({ value: feature.id, label: feature.label || feature.id }))} />

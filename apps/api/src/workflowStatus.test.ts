@@ -98,3 +98,11 @@ test("current reviewed evidence still waits for its own Catalog receipt", () => 
   assert.equal(status.phases.humanReview, "complete"); assert.equal(status.phases.submission, "awaiting_action"); assert.equal(status.nextAction, "map_and_submit");
   assert.equal(status.counts.finalStamped, 3);
 });
+
+test("non-publishable final decisions complete review without demanding a Catalog submission", () => {
+  const status = buildSourceWorkflowStatus({ ...base, awaitingFinalStampCount: 0, finalStampedCount: 2, publishableFinalStampedCount: 0 });
+  assert.equal(status.counts.finalStamped, 2);
+  assert.equal(status.phases.humanReview, "complete");
+  assert.equal(status.phases.submission, "complete");
+  assert.equal(status.nextAction, "inspect_final_decisions");
+});

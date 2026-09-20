@@ -41,6 +41,7 @@ const workflowSql = `
       document.original_filename AS display_name,
       NULL::text AS source_url,
       document.id AS document_id,
+      document.id AS latest_document_id,
       document.status::text AS source_status,
       NULL::text AS monitoring_status,
       NULL::text AS check_status,
@@ -58,6 +59,7 @@ const workflowSql = `
       web_source.display_name,
       web_source.start_url AS source_url,
       snapshot.source_document_id AS document_id,
+      latest_snapshot.source_document_id AS latest_document_id,
       document.status::text AS source_status,
       web_source.monitoring_status,
       check_record.status AS check_status,
@@ -68,10 +70,15 @@ const workflowSql = `
     LEFT JOIN LATERAL (
       SELECT source_document_id
       FROM web_snapshots
-      WHERE web_source_id = web_source.id
+      WHERE web_source_id = web_source.id AND source_document_id IS NOT NULL /* selected snapshot */
       ORDER BY captured_at DESC, id DESC
       LIMIT 1
     ) snapshot ON true
+    LEFT JOIN LATERAL (
+      SELECT source_document_id FROM web_snapshots
+      WHERE web_source_id = web_source.id AND source_document_id IS NOT NULL
+      ORDER BY captured_at DESC, id DESC LIMIT 1
+    ) latest_snapshot ON true
     LEFT JOIN source_documents document ON document.id = snapshot.source_document_id
     LEFT JOIN LATERAL (
       SELECT status
@@ -88,10 +95,12 @@ const workflowSql = `
     source.display_name AS "displayName",
     source.source_url AS "sourceUrl",
     source.document_id::text AS "documentId",
+    source.latest_document_id::text AS "latestDocumentId",
     source.source_status AS "sourceStatus",
     source.monitoring_status AS "monitoringStatus",
     source.check_status AS "checkStatus",
     run.status::text AS "runStatus",
+    run.id::text AS "runId",
     COALESCE(job_counts.queued_count, 0)::int AS "codexQueuedCount",
     COALESCE(job_counts.running_count, 0)::int AS "codexRunningCount",
     COALESCE(job_counts.rate_limited_count, 0)::int AS "codexRateLimitedCount",
@@ -101,6 +110,7 @@ const workflowSql = `
     COALESCE(document_counts.candidate_count, 0)::int AS "candidateCount",
     COALESCE(document_counts.awaiting_final_stamp_count, 0)::int AS "awaitingFinalStampCount",
     COALESCE(document_counts.final_stamped_count, 0)::int AS "finalStampedCount",
+    COALESCE(document_counts.publishable_final_stamped_count, 0)::int AS "publishableFinalStampedCount",
     COALESCE(document_counts.submission_count, 0)::int AS "submissionCount",
     source.created_at AS "createdAt",
     source.updated_at AS "updatedAt",
@@ -124,7 +134,7 @@ const workflowSql = `
       SELECT id, updated_at FROM candidate_entities
       WHERE source_document_id = source.document_id AND ingestion_run_id = run.id
     ), candidate_proposals AS MATERIALIZED (
-      SELECT proposal.id, proposal.status FROM codex_candidate_decision_proposals proposal
+      SELECT proposal.id, proposal.status, proposal.applied_decision FROM codex_candidate_decision_proposals proposal
       JOIN latest_candidates candidate ON candidate.id = proposal.candidate_entity_id
     ), submitted AS (
       SELECT receipt.snapshot_id, receipt.submitted_at
@@ -137,6 +147,7 @@ const workflowSql = `
       (SELECT COUNT(*)::int FROM latest_candidates) AS candidate_count,
       (SELECT COUNT(*)::int FROM candidate_proposals WHERE status = 'proposed') AS awaiting_final_stamp_count,
       (SELECT COUNT(*)::int FROM candidate_proposals WHERE status = 'applied') AS final_stamped_count,
+      (SELECT COUNT(*)::int FROM candidate_proposals WHERE status = 'applied' AND applied_decision IN ('approved', 'edited')) AS publishable_final_stamped_count,
       (SELECT COUNT(DISTINCT snapshot_id)::int FROM submitted) AS submission_count,
       (SELECT MAX(updated_at) FROM latest_candidates) AS last_candidate_at,
       (SELECT MAX(submitted_at) FROM submitted) AS last_submission_at
@@ -233,10 +244,16 @@ export async function registerWorkspaceDataRoutes(app: FastifyInstance): Promise
   });
 
   app.get("/api/internal/workspace/workflow-status", async (request) => {
-    const query = PaginationSchema.parse(request.query);
+    const query = PaginationSchema.extend({ sourceId: z.string().uuid().optional(), documentId: z.string().uuid().optional() }).strict()
+      .refine((value) => !value.documentId || Boolean(value.sourceId), "A selected snapshot requires a source ID").parse(request.query);
+    // Only these fixed parameter positions enter SQL. Snapshot IDs remain bound values.
+    const selectedSql = (parameter: "$2" | "$4") => query.documentId
+      ? workflowSql.replace("/* selected snapshot */", `AND source_document_id = ${parameter}::uuid`)
+      : workflowSql;
+    const filter = query.sourceId ? ` WHERE source.source_id = $3::uuid${query.documentId ? " AND source.document_id = $4::uuid" : ""}` : "";
     const [rows, count] = await Promise.all([
-      pool.query(`${workflowSql} ORDER BY "lastActivityAt" DESC, "sourceId" ASC LIMIT $1 OFFSET $2`, [query.limit, query.offset]),
-      pool.query(`
+      pool.query(`${selectedSql("$4")}${filter} ORDER BY "lastActivityAt" DESC, "sourceId" ASC LIMIT $1 OFFSET $2`, [query.limit, query.offset, ...(query.sourceId ? [query.sourceId] : []), ...(query.documentId ? [query.documentId] : [])]),
+      query.sourceId ? pool.query(`SELECT COUNT(*)::int AS total FROM (${selectedSql("$2")} WHERE source.source_id = $1::uuid${query.documentId ? " AND source.document_id = $2::uuid" : ""}) scoped`, [query.sourceId, ...(query.documentId ? [query.documentId] : [])]) : pool.query(`
         SELECT (
           (SELECT COUNT(*) FROM source_documents WHERE source_kind = 'file_upload')
           + (SELECT COUNT(*) FROM web_sources WHERE monitoring_status <> 'archived')

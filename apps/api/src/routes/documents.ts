@@ -555,7 +555,7 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
     }
     const runResult = await pool.query(
       `
-        SELECT id, status, created_at AS "createdAt", completed_at AS "completedAt"
+        SELECT id, status, created_at AS "createdAt", completed_at AS "completedAt", error_message AS "errorMessage"
         FROM ingestion_runs
         WHERE source_document_id = $1
           AND ($2::uuid IS NULL OR id = $2)

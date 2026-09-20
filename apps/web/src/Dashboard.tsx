@@ -1,4 +1,4 @@
-import { Alert, Badge, Card, Empty, List, Skeleton, Space, Statistic, Tag, Typography } from "antd";
+import { Alert, Badge, Button, Card, Empty, List, Skeleton, Space, Statistic, Tag, Typography } from "antd";
 import { AlertTriangle, Bot, CheckCircle2, FileUp, Globe2, Send, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ingestApi, type SourceWorkflow, type WorkspaceSummary } from "./api.js";
@@ -26,7 +26,7 @@ function phaseColor(state: SourceWorkflow["phases"][keyof SourceWorkflow["phases
   return "processing";
 }
 
-export function Dashboard({ onNavigate }: { onNavigate: (view: "sources" | "review" | "operations") => void }) {
+export function Dashboard({ onNavigate, onOpenSource }: { onNavigate: (view: "sources" | "review" | "operations") => void; onOpenSource: (source: SourceWorkflow) => void }) {
   const [summary, setSummary] = useState<WorkspaceSummary>();
   const [sources, setSources] = useState<SourceWorkflow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -120,6 +120,7 @@ export function Dashboard({ onNavigate }: { onNavigate: (view: "sources" | "revi
                 <Space direction="vertical" size={2} className="workflow-action">
                   <Text>{readable(source.currentActivity)}</Text>
                   <Text type="secondary">Next: {readable(source.nextAction)}</Text>
+                  <Button type="primary" onClick={() => onOpenSource(source)}>Continue workflow</Button>
                 </Space>
               </List.Item>
             )}

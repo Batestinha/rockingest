@@ -112,7 +112,7 @@ export function EvidenceImageEditor(props: Props) {
   return <Space direction="vertical" className="full-width">
     <Space wrap>
       <Segmented<Tool> aria-label="Image editing tool" value={tool} onChange={(value) => { setTool(value); setDraft([]); }} options={[
-        { value: "inspect", label: "Inspect / move points" },
+        { value: "inspect", label: props.onGeometry ? "Inspect / move points" : "Inspect" },
         ...(props.onDraw ? [{ value: "line" as const, label: "Draw line" }, ...(props.allowPolygon ? [{ value: "polygon" as const, label: "Draw boundary" }] : []), ...(props.allowPoint ? [{ value: "point" as const, label: "Add point" }] : [])] : []),
         ...(props.onAnchor ? [{ value: "label" as const, label: "Place label", disabled: !selected }] : []),
         ...(props.onLabelBox ? [{ value: "box" as const, label: "Label box", disabled: !selected }] : []),
@@ -125,7 +125,7 @@ export function EvidenceImageEditor(props: Props) {
       {draft.length ? <><Button icon={<Undo2 size={16} />} onClick={() => setDraft((value) => value.slice(0, -1))}>Undo point</Button><Button type="primary" disabled={draft.length < (tool === "polygon" ? 3 : 2)} onClick={finish}>Finish {tool}</Button><Button onClick={() => setDraft([])}>Discard drawing</Button></> : null}
     </Space>
     {failed ? <Alert type="error" message="Source image could not be loaded. Refresh your session and reload the evidence." /> : null}
-    <svg ref={svg} className="evidence-image-editor" aria-label="Source image and editable evidence geometry" role="img"
+    <svg ref={svg} className="evidence-image-editor" aria-label={props.onGeometry ? "Source image and editable evidence geometry" : "Source image and extracted evidence"} role="img"
       viewBox={`${origin[0] * width} ${origin[1] * height} ${width / zoom} ${height / zoom}`} style={{ aspectRatio: `${width}/${height}` }}
       onPointerDown={pointerDown} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}>
       <image href={props.imageUrl} x={0} y={0} width={width} height={height} onError={() => setFailed(true)} />
@@ -142,6 +142,6 @@ export function EvidenceImageEditor(props: Props) {
       {draft.length ? <><polyline points={points(draft)} fill="none" stroke="#21e2ff" strokeWidth={3} vectorEffect="non-scaling-stroke" />{draft.map(([x, y], index) => <circle key={index} cx={x * width} cy={y * height} r={radius * 0.65} fill="#21e2ff" />)}</> : null}
       {props.markers?.map((marker) => <g key={marker.id}><circle cx={marker.point[0] * width} cy={marker.point[1] * height} r={radius} fill="#2049df" stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" /><text x={marker.point[0] * width + radius * 1.3} y={marker.point[1] * height} fontSize={radius * 2} fill="#fff" stroke="#111" strokeWidth={radius * 0.3} paintOrder="stroke">{marker.label}</text></g>)}
     </svg>
-    <Typography.Text type="secondary">{tool === "box" ? "Click opposite corners around the printed label. " : tool === "arrow" ? "Click the arrow shown in the original source. The annotation marks its location; the original image retains its direction. " : tool === "line" || tool === "polygon" ? "Click each vertex, then finish the drawing. " : "Select a feature to inspect it; drag its visible points to correct the trace. "}Hold Shift and drag to pan. Zoom preserves the source coordinates.</Typography.Text>
+    <Typography.Text type="secondary">{tool === "box" ? "Click opposite corners around the printed label. " : tool === "arrow" ? "Click the arrow shown in the original source. The annotation marks its location; the original image retains its direction. " : tool === "line" || tool === "polygon" ? "Click each vertex, then finish the drawing. " : props.onGeometry ? "Select a feature to inspect it; drag its visible points to correct the trace. " : "Select an extracted feature to inspect it. "}Hold Shift and drag to pan. Zoom preserves the source coordinates.</Typography.Text>
   </Space>;
 }

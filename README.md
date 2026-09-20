@@ -19,12 +19,17 @@ four areas:
 - **Dashboard** shows every source across capture, parse, Codex, human Final
   Stamp, and submission, with an explicit next action. Active work polls every
   five seconds and idle work every thirty seconds.
-- **Sources** streams PDF, PNG, JPEG, WebP, TIFF, and BMP uploads up to 250 MiB
-  through one sequential browser queue. It also creates daily monitored URLs
+- **Sources** accepts PDF, PNG, JPEG, WebP, TIFF, and BMP uploads up to 10 GB
+  through a sequential, resumable browser queue with pause and retry. It also creates daily monitored URLs
   with an immediate first check and sitemap discovery capped at 100 pages.
-- **Review** presents immutable rendered evidence, extracted facts, citations,
-  explicit safety signals, Codex recommendations, the human Final Stamp,
-  canonical mapping, and the RockDB receipt.
+- **Review** opens a source journey: capture and extraction → Codex review →
+  evidence checks → human Final Stamp → Catalog submission and receipt. Source,
+  stage, and selected proposal stay in the URL for refresh and back/forward
+  navigation. Evidence, reconciliation, and edition tools keep the source
+  selected. Codex proposals are required before candidate Final Stamp.
+  Photos support inspection of extracted features and reviewed target links;
+  operators do not draw route lines on rock photos. Access-map interpretation
+  is available when the source contains geographic evidence.
 - **Operations** exposes Codex subscription readiness and backlog, runtime
   findings, deterministic feedback, parser gaps, training campaigns, patch
   runs, allowlisted safety settings, and opaque-UUID audit history.

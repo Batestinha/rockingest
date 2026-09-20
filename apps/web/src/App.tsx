@@ -55,6 +55,8 @@ import { Sources } from "./Sources.js";
 import { ReconciliationWorkspace } from "./ReconciliationWorkspace.js";
 import { SourceEditions } from "./SourceEditions.js";
 import { EvidenceWorkspace } from "./EvidenceWorkspace.js";
+import { SourceJourney, SourceQueue } from "./SourceJourney.js";
+import { nextSourceStage, useWorkspaceNavigation } from "./workflowNavigation.js";
 import {
   buildCatalogSelection,
   catalogMappingRule,
@@ -379,12 +381,14 @@ function MappingPanel({ proposal, onSubmitted }: {
   proposal: ReviewProposal;
   onSubmitted: (result: CatalogSubmission) => void;
 }) {
-  const { message, modal } = AntApp.useApp();
+  const { message } = AntApp.useApp();
   const [visibility, setVisibility] = useState<Visibility>("MEMBERS");
   const [target, setTarget] = useState<CatalogSearchResult>();
   const [parent, setParent] = useState<CatalogSearchResult>();
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<CatalogSubmission>();
+  const [pendingSelection, setPendingSelection] = useState<ReturnType<typeof buildCatalogSelection>>();
+  const [submissionError, setSubmissionError] = useState<string>();
   const entityType = proposal.candidate.entityType;
 
   if (!supportedEntityType(entityType)) {
@@ -412,26 +416,19 @@ function MappingPanel({ proposal, onSubmitted }: {
       void message.error(error instanceof Error ? error.message : "Catalog mapping is incomplete.");
       return;
     }
-    modal.confirm({
-      title: "Seal and submit this Catalog proposal?",
-      content: "The selected hierarchy, visibility, reviewed facts, citations, and exact source evidence become immutable for replay.",
-      okText: "Submit proposal",
-      icon: <Send size={20} />,
-      onOk: async () => {
-        setSubmitting(true);
-        try {
-          const result = await ingestApi.submit(proposal.id, selection);
-          setReceipt(result);
-          onSubmitted(result);
-          void message.success(result.replayed ? "Exact Catalog proposal replay confirmed." : "Catalog proposal submitted.");
-        } catch (error) {
-          void message.error(error instanceof Error ? error.message : "Catalog submission failed.");
-          throw error;
-        } finally {
-          setSubmitting(false);
-        }
-      }
-    });
+    setSubmissionError(undefined);
+    setPendingSelection(selection);
+  };
+  const confirmSubmission = async () => {
+    if (!pendingSelection || submitting) return;
+    setSubmitting(true); setSubmissionError(undefined);
+    try {
+      const result = await ingestApi.submit(proposal.id, pendingSelection);
+      setReceipt(result); setPendingSelection(undefined); onSubmitted(result);
+      void message.success(result.replayed ? "Exact Catalog proposal replay confirmed." : "Catalog proposal submitted.");
+    } catch (error) {
+      setSubmissionError(error instanceof Error ? error.message : "Catalog submission failed.");
+    } finally { setSubmitting(false); }
   };
 
   return (
@@ -494,6 +491,12 @@ function MappingPanel({ proposal, onSubmitted }: {
           />
         ) : null}
       </Space>
+      <Modal open={Boolean(pendingSelection)} title="Seal and submit this Catalog proposal?" okText="Submit proposal"
+        confirmLoading={submitting} okButtonProps={{ "aria-label": "Submit proposal" }} cancelButtonProps={{ disabled: submitting }} closable={!submitting} maskClosable={!submitting}
+        onCancel={() => { if (!submitting) setPendingSelection(undefined); }} onOk={() => void confirmSubmission()}>
+        <Paragraph>The selected hierarchy, visibility, reviewed facts, citations, and exact source evidence become immutable for replay.</Paragraph>
+        {submissionError ? <Alert type="error" showIcon message={submissionError} /> : null}
+      </Modal>
     </Card>
   );
 }
@@ -710,19 +713,37 @@ function ProposalDetail({
   );
 }
 
-function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubmit: boolean }) {
+function ReviewWorkspace({ canReview, canSubmit, sourceDocumentId, sourceId, mode, proposalId, onSelect, onFinalized }: {
+  canReview: boolean; canSubmit: boolean; sourceDocumentId?: string; sourceId?: string; mode?: "stamp" | "submit";
+  proposalId?: string; onSelect?: (id?: string) => void; onFinalized?: (result: FinalStampMutation) => void;
+}) {
   const { message } = AntApp.useApp();
-  const [status, setStatus] = useState<ProposalStatus>("proposed");
-  const [queryDraft, setQueryDraft] = useState("");
-  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<ProposalStatus>(proposalId ? "all" : mode === "submit" ? "applied" : "proposed");
+  const [queryDraft, setQueryDraft] = useState(proposalId ?? "");
+  const [query, setQuery] = useState(proposalId ?? "");
   const [page, setPage] = useState(1);
   const [proposals, setProposals] = useState<ReviewProposal[]>([]);
   const [total, setTotal] = useState(0);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState<string | undefined>(proposalId);
   const [loading, setLoading] = useState(true);
+  const generation = useRef(0);
+  const previousProposalId = useRef(proposalId);
   const pageSize = 20;
 
+  useEffect(() => {
+    if (proposalId) { setPage(1); setStatus("all"); setQuery(proposalId); setQueryDraft(proposalId); setSelectedId(proposalId); }
+    else if (previousProposalId.current) {
+      const previous = previousProposalId.current;
+      setPage(1); setSelectedId(undefined);
+      setStatus(mode === "submit" ? "applied" : "proposed");
+      setQuery((current) => current === previous ? "" : current);
+      setQueryDraft((current) => current === previous ? "" : current);
+    }
+    previousProposalId.current = proposalId;
+  }, [proposalId, mode]);
+
   const reload = useCallback(async () => {
+    const requestGeneration = ++generation.current;
     if (!canReview) {
       setLoading(false);
       return;
@@ -732,9 +753,12 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
       const result = await ingestApi.proposals({
         status,
         query,
+        ...(sourceId ? { sourceId } : {}),
+        ...(sourceDocumentId && !proposalId ? { sourceDocumentId } : {}),
         limit: pageSize,
         offset: (page - 1) * pageSize
       });
+      if (requestGeneration !== generation.current) return;
       setProposals(result.proposals);
       setTotal(result.pagination.total);
       setSelectedId((current) => (
@@ -743,16 +767,17 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
           : result.proposals[0]?.id
       ));
     } catch (error) {
+      if (requestGeneration !== generation.current) return;
       void message.error(error instanceof Error ? error.message : "Review queue failed to load.");
       setProposals([]);
       setTotal(0);
       setSelectedId(undefined);
     } finally {
-      setLoading(false);
+      if (requestGeneration === generation.current) setLoading(false);
     }
-  }, [canReview, message, page, query, status]);
+  }, [canReview, message, page, query, status, sourceDocumentId, sourceId, proposalId]);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void reload(); return () => { generation.current += 1; }; }, [reload]);
   const selected = useMemo(
     () => proposals.find((proposal) => proposal.id === selectedId),
     [proposals, selectedId]
@@ -766,12 +791,13 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
     setQueryDraft(result.proposalId);
     setQuery(result.proposalId);
     setSelectedId(result.proposalId);
-  }, []);
+    onFinalized?.(result);
+  }, [onFinalized]);
 
   return (
     <>
       <div className="page-heading">
-        <div><Text className="eyebrow">HUMAN DECISION</Text><Title level={2}>Review and Final Stamp</Title><Text type="secondary">Candidate output remains evidence until a human records the immutable final decision.</Text></div>
+        <div><Text className="eyebrow">{mode === "submit" ? "CATALOG SUBMISSION" : "HUMAN DECISION"}</Text><Title level={2}>{mode === "submit" ? "Submit reviewed facts and inspect receipts" : "Review and Final Stamp"}</Title><Text type="secondary">{mode === "submit" ? "Choose the Catalog destination for approved facts. Every successful submission retains its receipt here." : "Check the Codex proposal against its citations before recording the final decision."}</Text></div>
         <Eye size={28} />
       </div>
       {!canReview ? <Alert type="warning" showIcon message="A Platform review grant is required." /> : <>
@@ -784,7 +810,7 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
               placeholder="Search name, source, entity type, or ID"
               value={queryDraft}
               onChange={(event) => setQueryDraft(event.target.value)}
-              onSearch={(value) => { setPage(1); setQuery(value.trim()); }}
+              onSearch={(value) => { setPage(1); setQuery(value.trim()); onSelect?.(); }}
             />
             <Select
               aria-label="Proposal status filter"
@@ -792,7 +818,7 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
               onChange={(value: ProposalStatus) => { setPage(1); setStatus(value); }}
               options={[
                 { value: "proposed", label: "Awaiting final stamp" },
-                { value: "applied", label: "Ready for Catalog" },
+                { value: "applied", label: "Final-stamped decisions and receipts" },
                 { value: "blocked", label: "Blocked" },
                 { value: "refused", label: "Refused" },
                 { value: "all", label: "All proposals" }
@@ -802,8 +828,10 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
               Refresh
             </Button>
           </div>
+          {proposalId ? <Button type="link" onClick={() => { setQuery(""); setQueryDraft(""); setPage(1); onSelect?.(); }}>Show all proposals for this source</Button> : null}
         </Card>
 
+        {selected && sourceDocumentId && selected.candidate.sourceDocumentId !== sourceDocumentId ? <Alert type="info" showIcon message="This proposal belongs to an earlier source snapshot" description="Its original citations, Final Stamp, and submission receipt remain available here." /> : null}
         <div className="workbench">
           <Card className="proposal-queue" title={`Review queue (${total})`}>
             <Spin spinning={loading}>
@@ -816,7 +844,7 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
                         type="button"
                         className={`proposal-row${proposal.id === selectedId ? " selected" : ""}`}
                         aria-label={`Inspect ${candidateName(proposal)}`}
-                        onClick={() => setSelectedId(proposal.id)}
+                        onClick={() => { setSelectedId(proposal.id); onSelect?.(proposal.id); }}
                       >
                         <Space direction="vertical" size={4} className="full-width">
                           <Space wrap>
@@ -833,7 +861,7 @@ function ReviewWorkspace({ canReview, canSubmit }: { canReview: boolean; canSubm
                     </List.Item>
                   )}
                 />
-              ) : <Empty description={loading ? "Loading proposals" : "No proposals match this filter"} />}
+              ) : <Empty description={loading ? "Loading proposals" : mode === "submit" ? "No final-stamped decisions match this filter. Complete Codex and human review first." : "No Codex proposals match this filter. Check extraction and Codex progress for this source."} />}
             </Spin>
             {total > pageSize ? (
               <Pagination
@@ -861,7 +889,9 @@ type WorkspaceView = "dashboard" | "sources" | "review" | "operations";
 
 function Workspace({ session, access }: { session: Session; access: WorkspaceAccess }) {
   const { message } = AntApp.useApp();
-  const [view, setView] = useState<WorkspaceView>(access.operate ? "dashboard" : "review");
+  const [location, navigate] = useWorkspaceNavigation(access.operate ? "dashboard" : "review");
+  const view = location.view;
+  const setView = (next: WorkspaceView) => navigate({ view: next });
   const [codexWarning, setCodexWarning] = useState<string>();
 
   useEffect(() => {
@@ -909,20 +939,27 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
           banner
           type="warning"
           showIcon
-          message="Codex work is degraded"
-          description={`${codexWarning} An operator must complete a fresh ChatGPT login on the host and run the root-only, no-argument codex-auth-import launcher. Deterministic capture and human review remain available.`}
+          message="Codex review needs attention"
+          description={`${codexWarning} An operator must restore the subscription runtime. Capture can continue; candidates need a Codex proposal before Final Stamp and submission.`}
         />
       ) : null}
       <Content className="workspace-content">
-        {view === "dashboard" && access.operate ? <Dashboard onNavigate={setView} /> : null}
-        {view === "sources" && access.operate ? <Sources /> : null}
-        {view === "review" && access.review ? <Tabs items={[
+        {view === "dashboard" && access.operate ? <Dashboard onNavigate={setView} onOpenSource={(source) => navigate({ view: "source", sourceId: source.sourceId, stage: nextSourceStage(source.nextAction, source) })} /> : null}
+        {view === "sources" && access.operate ? <Sources onOpenSource={(sourceId) => navigate({ view: "source", sourceId, stage: "intake" })} /> : null}
+        {location.view === "source" && (access.operate || access.review) ? <SourceJourney key={location.sourceId} sourceId={location.sourceId} stage={location.stage} {...(location.documentId ? { documentId: location.documentId } : {})} {...(location.itemId ? { itemId: location.itemId } : {})} {...(location.subjectId ? { subjectId: location.subjectId } : {})} access={access} navigate={navigate}
+          renderReview={(documentId, stage) => <ReviewWorkspace key={`${documentId}:${stage}`} canReview={access.review} canSubmit={access.submit} sourceDocumentId={documentId} sourceId={location.sourceId} mode={stage}
+            {...(location.itemId ? { proposalId: location.itemId } : {})}
+            onSelect={(itemId) => navigate({ view: "source", sourceId: location.sourceId, documentId, stage, ...(itemId ? { itemId } : {}) })}
+            onFinalized={(result) => navigate({ view: "source", sourceId: location.sourceId, documentId,
+              stage: result.action === "approve" && result.result.status === "applied" && ["approved", "edited"].includes(result.result.appliedDecision ?? "") ? "submit" : "stamp", itemId: result.proposalId })} />} /> : null}
+        {view === "review" && access.review ? <Space direction="vertical" size="large" className="full-width"><SourceQueue canOperate={access.operate} onOpen={(source) => navigate({ view: "source", sourceId: source.sourceId, stage: nextSourceStage(source.nextAction, source) })} /><Collapse items={[{ key: "tools", label: "Review tools across sources", children: <Tabs items={[
           { key: "reconciliation", label: "Source reconciliation", children: <ReconciliationWorkspace canOperate={access.operate} canSubmit={access.submit} /> },
-          { key: "evidence", label: "Maps and guidebook evidence", children: <EvidenceWorkspace canOperate={access.operate} canSubmit={access.submit} /> },
+          { key: "evidence", label: "Source evidence", children: <EvidenceWorkspace canOperate={access.operate} canSubmit={access.submit} /> },
           { key: "editions", label: "Source editions and priorities", children: <SourceEditions canConfigure={access.configure} /> },
           { key: "candidates", label: "Candidate proposals", children: <ReviewWorkspace canReview={access.review} canSubmit={access.submit} /> }
-        ]} /> : null}
-        {view === "operations" && access.operate ? <Operations /> : null}
+        ]} /> }]} /></Space> : null}
+        {location.view === "operations" && access.operate ? <>{location.sourceId ? <Button type="link" onClick={() => navigate({ view: "source", sourceId: location.sourceId!, stage: "codex" })}>Return to source workflow</Button> : null}<Operations canConfigure={access.configure} /></> : null}
+        {((view === "review" && !access.review) || (["dashboard", "sources", "operations"].includes(view) && !access.operate)) ? <Alert type="warning" message="Your Platform grants do not include this workspace action." /> : null}
       </Content>
     </Layout>
   );

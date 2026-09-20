@@ -3,7 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import pg from "pg";
+import Fastify from "fastify";
 import { catalogPublicationInternals } from "./catalogPublication.js";
+import { listCodexCandidateDecisionProposals } from "./codexCandidateDecisions.js";
 
 const databaseUrl = process.env.RECONCILIATION_TEST_DATABASE_URL;
 const databaseTest = databaseUrl ? test : test.skip;
@@ -59,6 +61,71 @@ async function jobs(client: pg.PoolClient, resourceType: string, ids: string[], 
       CASE WHEN $3 IN('succeeded','failed','cancelled') THEN now() END,CASE WHEN $3='rate_limited' THEN now()+interval '1 minute' END
     FROM unnest($2::uuid[]) id`, [resourceType, ids, state]);
 }
+
+databaseTest("a stamped proposal can be reopened by ID without leaking proposals from another source", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const first = await document(client); const second = await document(client); const reviewerId = randomUUID();
+    await client.query("INSERT INTO reviewers(id,display_name) VALUES($1,'Workflow reviewer')", [reviewerId]);
+    const firstRun = await run(client, first, "2026-01-01T00:00:00Z", 1, 1);
+    const secondRun = await run(client, second, "2026-01-01T00:00:00Z", 1, 1);
+    const [proposalId] = await proposals(client, firstRun.candidates, reviewerId, "applied");
+    await proposals(client, secondRun.candidates, reviewerId, "applied");
+    const reopened = await listCodexCandidateDecisionProposals(client, { status: "applied", q: proposalId, sourceDocumentId: first });
+    assert.equal((reopened.proposals as Array<{ id: string }>)[0]?.id, proposalId);
+    const scoped = await listCodexCandidateDecisionProposals(client, { status: "all", sourceDocumentId: first });
+    assert.deepEqual((scoped.proposals as Array<{ id: string }>).map((proposal) => proposal.id), [proposalId]);
+    assert.equal((scoped.pagination as { total: number }).total, 1);
+    const wrongSource = await listCodexCandidateDecisionProposals(client, { status: "all", q: proposalId, sourceDocumentId: second });
+    assert.deepEqual(wrongSource.proposals, []);
+    await assert.rejects(listCodexCandidateDecisionProposals(client, { sourceDocumentId: "invalid" }));
+    await client.query("UPDATE codex_candidate_decision_proposals SET applied_decision='rejected' WHERE id=$1", [proposalId]);
+    const { sql } = await workflowSource();
+    const counts = (await client.query(`${sql} WHERE source.source_id=$1::uuid`, [first])).rows[0];
+    assert.equal(counts.finalStampedCount, 1);
+    assert.equal(counts.publishableFinalStampedCount, 0);
+  } finally { await client.query("ROLLBACK"); client.release(); await pool.end(); }
+});
+
+databaseTest("a source journey returns one exact source and accurate pagination even after other sources are added", async () => {
+  const { registerWorkspaceDataRoutes } = await import("./routes/workspaceData.js");
+  const { pool: workspacePool } = await import("./db.js");
+  const client = await workspacePool.connect(); const app = Fastify();
+  try {
+    // This database is disposable; committed fixtures are visible to the route's pool.
+    const first = await document(client); await document(client);
+    await registerWorkspaceDataRoutes(app);
+    const response = await app.inject(`/api/internal/workspace/workflow-status?sourceId=${first}&limit=20`);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().sources.map((source: { sourceId: string }) => source.sourceId), [first]);
+    assert.equal(response.json().pagination.total, 1);
+    const absent = await app.inject(`/api/internal/workspace/workflow-status?sourceId=${randomUUID()}`);
+    assert.deepEqual(absent.json().sources, []);
+    assert.equal(absent.json().pagination.total, 0);
+    const invalid = await app.inject("/api/internal/workspace/workflow-status?sourceId=invalid");
+    assert.ok(invalid.statusCode >= 400);
+    const unrelated = await app.inject(`/api/internal/workspace/workflow-status?sourceId=${first}&documentId=${randomUUID()}`);
+    assert.deepEqual(unrelated.json().sources, []);
+    const webSourceId = randomUUID();
+    await client.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Pinned snapshot fixture',$2,$2)", [webSourceId, `https://example.test/${webSourceId}`]);
+    const snapshots = [await document(client, "web_snapshot"), await document(client, "web_snapshot")];
+    for (const [index, doc] of snapshots.entries()) {
+      await run(client, doc, "2026-01-01T00:00:00Z", index + 1, index + 1);
+      const check = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status) VALUES($1,'manual','completed') RETURNING id", [webSourceId])).rows[0].id;
+      await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,source_document_id,status,manifest_sha256,manifest_storage_path,captured_at)
+        VALUES($1,$2,$3,'completed',$4,'/isolated/snapshot.json',$5)`, [webSourceId, check, doc, sha256(doc), `2026-01-0${index + 1}T00:00:00Z`]);
+    }
+    const pinned = await app.inject(`/api/internal/workspace/workflow-status?sourceId=${webSourceId}&documentId=${snapshots[0]}`);
+    assert.equal(pinned.statusCode, 200);
+    assert.equal(pinned.json().pagination.total, 1);
+    assert.equal(pinned.json().sources[0].documentId, snapshots[0]);
+    assert.equal(pinned.json().sources[0].latestDocumentId, snapshots[1]);
+    assert.equal(pinned.json().sources[0].counts.pages, 1);
+    const foreignSnapshot = await app.inject(`/api/internal/workspace/workflow-status?sourceId=${webSourceId}&documentId=${first}`);
+    assert.deepEqual(foreignSnapshot.json().sources, []);
+  } finally { client.release(); await app.close(); await workspacePool.end(); }
+});
 
 databaseTest("workflow SQL counts only the latest run and sealed receipts across 1200 candidates and 120 pages within a bounded query", async () => {
   const pool = new pg.Pool({ connectionString: databaseUrl }); const client = await pool.connect();
@@ -125,7 +192,41 @@ databaseTest("workflow SQL selects one latest web snapshot/check and excludes ar
     const result = await client.query(`${sql} WHERE source.source_id=$1::uuid`, [webSourceId]);
     assert.equal(result.rowCount, 1); assert.equal(result.rows[0].documentId, latestDocument); assert.equal(result.rows[0].checkStatus, "failed");
     assert.equal(result.rows[0].pageCount, 2); assert.equal(result.rows[0].candidateCount, 6);
+    const unchangedCheck = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status,requested_at) VALUES($1,'manual','completed','2026-01-04T00:00:00Z') RETURNING id", [webSourceId])).rows[0].id;
+    await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,status,manifest_sha256,manifest_storage_path,captured_at)
+      VALUES($1,$2,'completed',$3,'/isolated/unchanged.json','2026-01-04T00:00:00Z')`, [webSourceId, unchangedCheck, sha256(unchangedCheck)]);
+    const unchanged = (await client.query(`${sql} WHERE source.source_id=$1::uuid`, [webSourceId])).rows[0];
+    assert.equal(unchanged.documentId, latestDocument, "an unchanged observation retains the latest reviewable snapshot");
+    assert.equal(unchanged.pageCount, 2);
     await client.query("UPDATE web_sources SET monitoring_status='archived' WHERE id=$1", [webSourceId]);
     assert.equal((await client.query(`${sql} WHERE source.source_id=$1::uuid`, [webSourceId])).rowCount, 0);
+  } finally { await client.query("ROLLBACK"); client.release(); await pool.end(); }
+});
+
+databaseTest("a monitored source retains stamped proposal links across newer snapshots without exposing another source", async () => {
+  const pool = new pg.Pool({ connectionString: databaseUrl }); const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const sourceId = randomUUID(); const reviewerId = randomUUID();
+    await client.query("INSERT INTO reviewers(id,display_name) VALUES($1,'Snapshot reviewer')", [reviewerId]);
+    await client.query("INSERT INTO web_sources(id,display_name,start_url,normalized_url) VALUES($1,'Snapshot fixture',$2,$2)", [sourceId, `https://example.test/${sourceId}`]);
+    const oldDocument = await document(client, "web_snapshot"); const newDocument = await document(client, "web_snapshot");
+    const foreignDocument = await document(client);
+    const first = await run(client, oldDocument, "2026-01-01T00:00:00Z", 1, 1);
+    const other = await run(client, foreignDocument, "2026-01-01T00:00:00Z", 1, 1);
+    const [oldProposal] = await proposals(client, first.candidates, reviewerId, "applied");
+    await proposals(client, other.candidates, reviewerId, "applied");
+    for (const [index, doc] of [oldDocument, newDocument].entries()) {
+      const check = (await client.query("INSERT INTO web_source_checks(web_source_id,trigger_kind,status) VALUES($1,'manual','completed') RETURNING id", [sourceId])).rows[0].id;
+      await client.query(`INSERT INTO web_snapshots(web_source_id,web_source_check_id,source_document_id,status,manifest_sha256,manifest_storage_path,captured_at)
+        VALUES($1,$2,$3,'completed',$4,'/isolated/snapshot.json',$5)`, [sourceId, check, doc, sha256(doc), `2026-01-0${index + 1}T00:00:00Z`]);
+    }
+    const sourceQueue = await listCodexCandidateDecisionProposals(client, { status: "all", sourceId });
+    assert.deepEqual((sourceQueue.proposals as Array<{ id: string }>).map((item) => item.id), [oldProposal]);
+    const oldLink = await listCodexCandidateDecisionProposals(client, { status: "all", sourceId, q: oldProposal });
+    assert.equal((oldLink.pagination as { total: number }).total, 1);
+    const foreignLink = await listCodexCandidateDecisionProposals(client, { status: "all", sourceId: foreignDocument, q: oldProposal });
+    assert.deepEqual(foreignLink.proposals, []);
+    await assert.rejects(listCodexCandidateDecisionProposals(client, { sourceId: "invalid" }));
   } finally { await client.query("ROLLBACK"); client.release(); await pool.end(); }
 });

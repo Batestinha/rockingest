@@ -8,6 +8,7 @@ import { TopoMapEditor } from "./TopoMapEditor.js";
 import { SubjectStampPanel } from "./SubjectStampPanel.js";
 import { SubjectPublicationPanel } from "./SubjectPublicationPanel.js";
 import { VisualAssetStampBindings } from "./VisualAssetStampBindings.js";
+import { useUnsavedNavigationGuard } from "./workflowNavigation.js";
 
 export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, onDirtyChange, canSubmit }: {
   subject: Awaited<ReturnType<typeof evidenceApi.subject>>; onReload: () => Promise<void>; onOpenSubject: (id: string) => Promise<void>; onDirtyChange: (dirty: boolean) => void; canSubmit: boolean;
@@ -20,6 +21,7 @@ export function EvidenceReviewPanel({ subject, onReload, onOpenSubject, onDirtyC
   const [history, setHistory] = useState<Record<string, unknown>>();
   const errors = validateEvidenceDraft(subject.subjectKind, draft);
   const dirty = JSON.stringify(draft) !== JSON.stringify(subject.payload) || JSON.stringify(dependencies) !== JSON.stringify(subject.dependencies);
+  useUnsavedNavigationGuard(dirty || Boolean(reason.trim()));
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => { if (!dirty) return; const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; }; window.addEventListener("beforeunload", beforeUnload); return () => window.removeEventListener("beforeunload", beforeUnload); }, [dirty]);
   const update = (next: Record<string, unknown>, nextDependencies?: ReviewSubjectDto["dependencies"]) => { setDraft(next); if (nextDependencies) setDependencies(nextDependencies); };

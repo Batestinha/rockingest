@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { evidenceApi, EVIDENCE_API } from "./evidenceApi.js";
 import { CandidateIdentityEditor } from "./CandidateIdentityEditor.js";
 
-export function ReconciliationMatchReview({ onChanged, onCluster }: { onChanged: () => Promise<void>; onCluster: (id: string) => Promise<void> }) {
+export function ReconciliationMatchReview({ onChanged, onCluster, sourceDocumentId }: { onChanged: () => Promise<void>; onCluster: (id: string) => Promise<void>; sourceDocumentId?: string }) {
   const { message } = App.useApp();
   const [rows, setRows] = useState<Awaited<ReturnType<typeof evidenceApi.matches>>["matches"]>([]);
   const [offset, setOffset] = useState(0);
@@ -16,8 +16,8 @@ export function ReconciliationMatchReview({ onChanged, onCluster }: { onChanged:
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<string>();
   const run = async (operation: () => Promise<void>) => { setBusy(true); try { await operation(); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not review this source match."); } finally { setBusy(false); } };
-  const load = async () => setRows((await evidenceApi.matches(offset)).matches);
-  useEffect(() => { void run(load); }, [offset]);
+  const load = async () => setRows((await evidenceApi.matches(offset, sourceDocumentId)).matches);
+  useEffect(() => { void run(load); }, [offset, sourceDocumentId]);
   const inspect = async (id: string) => { setDetail(await evidenceApi.matchDetail(id)); setDecision(undefined); setCitations([]); setReason(""); setConfirmed(false); setAction(undefined); };
   return <Card title="Source identity decisions" extra={<Button icon={<RefreshCw size={15} />} onClick={() => void run(load)}>Refresh</Button>}>
     <List dataSource={rows} renderItem={(row) => <List.Item extra={<Button onClick={() => void run(() => inspect(row.matchId))}>Review identity</Button>}><List.Item.Meta title={<Space wrap><Tag color={row.status === "needs_match_review" ? "orange" : "default"}>{row.status.replaceAll("_", " ")}</Tag>{row.basis.replaceAll("_", " ")}</Space>} description={`${row.leftCandidateId} ↔ ${row.rightCandidateId}`} /></List.Item>} />

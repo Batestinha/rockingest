@@ -273,6 +273,9 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
     const interrupted = new CatalogPublicationService(
       pool,
       catalogClient(async (input, init) => {
+        if (String(input).endsWith("/v1/auth/session")) {
+          return Response.json({ authenticated: true, user: { id: submittedByUserId, displayName: "Integration reviewer" } });
+        }
         if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
           return submissionAuthorization(submittedByUserId);
         }
@@ -326,6 +329,9 @@ databaseTest("recovers the exact sealed snapshot after a post-Catalog transport 
     const recovered = new CatalogPublicationService(
       pool,
       catalogClient(async (input, init) => {
+        if (String(input).endsWith("/v1/auth/session")) {
+          return Response.json({ authenticated: true, user: { id: submittedByUserId, displayName: "Integration reviewer" } });
+        }
         if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
           return submissionAuthorization(submittedByUserId);
         }

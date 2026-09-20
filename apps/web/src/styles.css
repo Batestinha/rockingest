@@ -42,6 +42,8 @@ button, input, textarea, select { font: inherit; }
 .metric-danger { border-color: #dc6a60; }
 .metric-danger .ant-statistic-content { color: #a42b24; }
 .workflow-row { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(130px, auto); gap: 24px; align-items: center !important; }
+.source-next-action { display: flex; justify-content: space-between; width: 100%; gap: 16px; }
+.source-journey > .ant-space-item { min-width: 0; }
 .workflow-main { min-width: 0; width: 100%; }
 .phase-track { display: grid; grid-template-columns: repeat(5, minmax(105px, 1fr)); gap: 7px; margin-top: 12px; }
 .phase-cell { min-width: 0; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px; padding: 8px; border: 1px solid #ded9cf; border-radius: 8px; background: #faf9f5; font-size: 0.78rem; }

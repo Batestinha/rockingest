@@ -328,7 +328,7 @@ function SettingEditor({ setting, onSave }: { setting: { key: string; value: unk
   return <List.Item actions={[<Button key="save" type="primary" size="small" onClick={() => void onSave(value)}>Save</Button>]}><List.Item.Meta title={setting.key} description={setting.description} />{editor}</List.Item>;
 }
 
-export function Operations() {
+export function Operations({ canConfigure }: { canConfigure: boolean }) {
   const { message } = AntApp.useApp();
   const [runtime, setRuntime] = useState<CodexRuntime>();
   const [reviews, setReviews] = useState<RuntimeReview[]>([]);
@@ -352,12 +352,12 @@ export function Operations() {
     if (auditResult.status === "fulfilled") setAudit(auditResult.value.events);
     const failures = [reviewResult, gapResult, campaignResult, runResult, documentResult, auditResult].filter((result) => result.status === "rejected");
     setError(failures.length ? `${failures.length} operations data source${failures.length === 1 ? "" : "s"} failed to refresh.` : undefined);
-    try {
+    if (canConfigure) try {
       const result = await ingestApi.settings();
       setSettings(result.settings.map((setting) => ({ key: setting.key, value: setting.value, description: setting.description })));
     } catch { setError("Operations settings failed to refresh."); }
     setLoading(false);
-  }, []);
+  }, [canConfigure]);
 
   const loadRuntime = useCallback(async () => {
     try { const next = await ingestApi.codexRuntime(); setRuntime(next); return next.backlog > 0 || next.currentWorkload ? 5000 : 30000; }
@@ -383,9 +383,9 @@ export function Operations() {
     { key: "gaps", label: `Parser gaps (${gaps.length})`, children: <ParserGaps gaps={gaps} reload={load} /> },
     { key: "campaigns", label: `Campaigns (${campaigns.length})`, children: <Campaigns campaigns={campaigns} documents={documents} reload={load} /> },
     { key: "patches", label: `Patch runs (${runs.length})`, children: <PatchRuns runs={runs} reload={load} /> },
-    { key: "settings", label: "Settings", children: settings.length ? <List dataSource={settings} renderItem={(setting) => <SettingEditor key={setting.key} setting={setting} onSave={(next) => saveSetting(setting.key, next)} />} /> : <Empty description="No allowlisted settings" /> },
+    ...(canConfigure ? [{ key: "settings", label: "Settings", children: settings.length ? <List dataSource={settings} renderItem={(setting) => <SettingEditor key={setting.key} setting={setting} onSave={(next) => saveSetting(setting.key, next)} />} /> : <Empty description="No allowlisted settings" /> }] : []),
     { key: "audit", label: `Audit (${audit.length})`, children: audit.length ? <List dataSource={audit} renderItem={(event) => <List.Item><List.Item.Meta avatar={<History size={18} />} title={<Space wrap><Text strong>{event.action}</Text><Tag>{event.resourceType}</Tag></Space>} description={<Space direction="vertical" size={1}><Text>{event.resourceId}</Text><Text type="secondary">Platform user {event.topomareUserId} · {displayDate(event.occurredAt)}</Text></Space>} /></List.Item>} /> : <Empty description="No workspace audit events" /> }
-  ], [audit, campaigns, documents, gaps, load, reviews, runs, runtime, settings]);
+  ], [audit, campaigns, canConfigure, documents, gaps, load, reviews, runs, runtime, settings]);
 
   return (
     <Space direction="vertical" size="large" className="full-width page-stack">

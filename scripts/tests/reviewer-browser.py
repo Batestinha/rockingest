@@ -213,7 +213,7 @@ class Fixture:
         elif path.endswith("/summary"):
             reply = dict(summary={key: 0 for key in ("fileSources", "webSources", "activeIngestionRuns", "activeWebChecks", "activeCodexJobs", "awaitingFinalStamp", "submissions", "failures")}, pollAfterMs=30000)
         elif path.endswith("/workflow-status"):
-            reply = dict(sources=[], pagination=dict(limit=limit, offset=offset, total=0), pollAfterMs=30000)
+            reply = dict(sources=[], active=False, pagination=dict(limit=limit, offset=offset, total=0), pollAfterMs=30000)
         elif path.endswith("/operations/codex-runtime"):
             status, reply = 503, dict(error="fixture_runtime_unavailable", message="Synthetic browser fixture has no subscription runtime.")
         elif path.endswith("/source-works/documents"):
@@ -311,7 +311,7 @@ def choose(page, label, option):
 def close_drawer(page):
     page.locator(".ant-drawer:visible").get_by_role("button", name="Close", exact=True).click()
     expect(page.locator(".ant-drawer-open")).to_have_count(0)
-    page.get_by_role("heading", name="Source maps and guidebook evidence").or_(page.get_by_role("heading", name="Reconcile source evidence")).first.click()
+    page.get_by_role("heading", name="Source evidence").or_(page.get_by_role("heading", name="Reconcile source evidence")).first.click()
 
 
 def capture(page, path, retries):
@@ -341,6 +341,7 @@ def run(dist, output):
         try:
             page.goto("https://review.test/")
             page.get_by_role("button", name="Review", exact=True).click()
+            page.get_by_text("Review tools across sources", exact=True).click()
             expect(page.get_by_role("heading", name="Reconcile source evidence")).to_be_visible()
             page.get_by_role("button", name="Load more source documents", exact=True).click()
             assert any(r["query"].endswith("offset=100") for r in fixture.requests)
@@ -423,32 +424,36 @@ def run(dist, output):
             assert len(fixture.mutations) == before_catalog
             results.append("diacritic-normalized name and final same-system grade display tie-break leave Catalog matches unselected without grade search or mutations")
 
-            page.get_by_role("tab", name="Maps and guidebook evidence", exact=True).click()
-            choose(page, "Evidence review kind", "Topo mappings")
+            page.get_by_role("tab", name="Source evidence", exact=True).click()
+            choose(page, "Evidence review kind", "Extracted photo evidence")
             page.get_by_role("button", name="Synthetic topo A", exact=True).click()
             drawer = page.locator(".ant-drawer:visible")
-            image = drawer.get_by_role("img", name="Source image and editable evidence geometry").first
+            image = drawer.get_by_role("img", name="Source image and extracted evidence").first
             expect(image).to_be_visible()
+            expect(drawer.get_by_text("Draw line", exact=True)).to_have_count(0)
+            expect(drawer.get_by_text("Label box", exact=True)).to_have_count(0)
+            original_geometry = copy.deepcopy(fixture.subjects[TOPO]["payload"]["features"][0]["polylines"])
             drawer.get_by_role("textbox", name="Observed feature label").fill("10 corrected")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            page.evaluate("history.back()")
+            expect(page).to_have_url("https://review.test/?view=review")
+            expect(drawer.get_by_role("textbox", name="Observed feature label")).to_have_value("10 corrected")
             drawer.get_by_role("tab", name="Final Stamp", exact=True).click()
             expect(drawer.get_by_text("Save or discard the current edits before reviewing a Final Stamp.", exact=True)).to_be_visible()
             drawer.get_by_role("tab", name="Interpretation", exact=True).click()
-            drawer.get_by_text("Label box", exact=True).click()
-            image.click(position=dict(x=120, y=120))
-            image.click(position=dict(x=180, y=160))
-            drawer.get_by_role("textbox", name="Evidence revision reason").fill("Synthetic label and box correction")
+            drawer.get_by_role("textbox", name="Evidence revision reason").fill("Synthetic label correction")
             drawer.get_by_role("button", name="Save evidence revision", exact=True).click()
             expect(drawer.get_by_text("Revision 2", exact=True)).to_be_visible()
             saved = fixture.subjects[TOPO]["payload"]["features"][0]
-            assert saved["displayLabel"] == "10 corrected" and saved["observedLabelBox"]["width"] > 0
+            assert saved["displayLabel"] == "10 corrected" and saved["polylines"] == original_geometry
             assert saved["target"]["clusterId"] == C1
-            results.append("topo edits preserve identity and block stamping unsaved drafts")
+            results.append("photo review has no drawing tools, preserves extracted geometry and identity, and blocks stamping unsaved drafts")
 
             drawer.get_by_text("Compare source interpretations", exact=True).click()
             compare = drawer.get_by_role("combobox", name="Evidence source to compare", exact=True)
             compare.press("ArrowDown")
             page.locator(".ant-select-dropdown:visible").get_by_text("Synthetic topo B", exact=False).click()
-            expect(drawer.get_by_role("img", name="Source image and editable evidence geometry")).to_have_count(3)
+            expect(drawer.get_by_role("img", name="Source image and extracted evidence")).to_have_count(3)
             capture(page, output / "reviewer-topo-comparison.png", screenshot_retries)
             choose(page, "Source feature", "2. 11 · unresolved")
             choose(page, "Reviewed target identity", "Route 1 · boulder_problem · 00000000")

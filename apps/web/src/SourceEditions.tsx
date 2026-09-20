@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { evidenceApi, displayEvidenceValue } from "./evidenceApi.js";
 
 const { Text, Paragraph } = Typography;
-export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
+export function SourceEditions({ canConfigure, sourceDocumentId }: { canConfigure: boolean; sourceDocumentId?: string }) {
   const { message } = App.useApp();
   const [documents, setDocuments] = useState<Awaited<ReturnType<typeof evidenceApi.documents>>["documents"]>([]);
   const [works, setWorks] = useState<Awaited<ReturnType<typeof evidenceApi.sourceWorks>>["sourceWorks"]>([]);
@@ -14,7 +14,7 @@ export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
   const [moreWorks, setMoreWorks] = useState(false);
   const [policyOffset, setPolicyOffset] = useState(0);
   const [morePolicies, setMorePolicies] = useState(false);
-  const [documentId, setDocumentId] = useState<string>();
+  const [documentId, setDocumentId] = useState<string | undefined>(sourceDocumentId);
   const [source, setSource] = useState<Awaited<ReturnType<typeof evidenceApi.editions>>>();
   const [workId, setWorkId] = useState<string>();
   const [editionLabel, setEditionLabel] = useState("");
@@ -66,7 +66,7 @@ export function SourceEditions({ canConfigure }: { canConfigure: boolean }) {
   return <Tabs items={[
     { key: "editions", label: "Works and editions", children: <Space direction="vertical" className="full-width" size="large">
       <Alert type="info" showIcon message="Confirm editions from the guidebook" description="File timestamps and repeated parser runs do not establish a newer edition or an independent source. Keep the date unknown when the source does not support it." />
-      <Select className="full-width" showSearch optionFilterProp="label" aria-label="Source document" value={documentId} onChange={setDocumentId} placeholder="Select a source document" options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} />
+      {!sourceDocumentId ? <Select className="full-width" showSearch optionFilterProp="label" aria-label="Source document" value={documentId} onChange={setDocumentId} placeholder="Select a source document" options={documents.map((document) => ({ value: document.id, label: document.originalFilename }))} /> : null}
       {moreDocuments ? <Button loading={busy} onClick={() => void run(() => loadDocuments(documentOffset + 100))}>Load more source documents</Button> : null}
       {source ? <Card title="Human edition assertion" extra={<Tag>Current revision {String(latest?.revision ?? 0)}</Tag>}><Space direction="vertical" className="full-width" size="middle">
         <Space.Compact className="full-width"><Select className="full-width" showSearch optionFilterProp="label" aria-label="Source work" value={workId} onChange={setWorkId} placeholder="The publication this file belongs to" options={works.map((work) => ({ value: work.id, label: `${work.title}${work.publisher ? ` · ${work.publisher}` : ""}` }))} /><Button icon={<Plus size={16} />} onClick={() => setWorkOpen(true)}>New work</Button></Space.Compact>
