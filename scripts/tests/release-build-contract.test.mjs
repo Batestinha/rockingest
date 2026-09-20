@@ -67,6 +67,13 @@ test("API runtime does not retain unused Node package managers", async () => {
   assert.doesNotMatch(runtimeStage, /CMD \["npm"/u);
 });
 
+test("API runtime includes the read-only pending-work probe required to dispatch queued ingestion", async () => {
+  const dockerfile = await readText(new URL("../../apps/api/Dockerfile", import.meta.url));
+  const runtimeStage = dockerfile.slice(dockerfile.indexOf(" AS runtime"));
+  assert.match(runtimeStage,
+    /^COPY --chown=62005:62005 ops\/production\/pending-heavy-work\.mjs ops\/production\/pending-heavy-work\.mjs$/mu);
+});
+
 test("public Caddy runtimes rebuild the pinned release with patched Go inputs", async () => {
   const dockerfiles = await Promise.all([
     "../../apps/web/Dockerfile",

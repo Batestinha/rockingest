@@ -213,9 +213,14 @@ function FileSources() {
     okText: "Queue new run",
     icon: <RotateCcw size={19} />,
     onOk: async () => {
-      await ingestApi.reingestDocument(document.id);
-      await loadDocuments();
-      void message.success("A new ingestion run was queued.");
+      try {
+        await ingestApi.reingestDocument(document.id);
+        await loadDocuments();
+        void message.success("A new ingestion run was queued.");
+      } catch (reason) {
+        void message.error(reason instanceof Error ? reason.message : "Could not queue a new ingestion run.");
+        throw reason;
+      }
     }
   });
 
@@ -237,18 +242,21 @@ function FileSources() {
         {documents.length ? (
           <List
             dataSource={documents.filter((document) => document.sourceKind === "file_upload")}
-            renderItem={(document) => (
+            renderItem={(document) => {
+              const activeRun = document.ingestionRuns?.find((run) => run.status === "queued" || run.status === "processing");
+              return (
               <List.Item actions={[
                 <Button key="evidence" icon={<Archive size={15} />} onClick={() => void inspect(document)}>Evidence</Button>,
-                <Button key="reingest" icon={<RotateCcw size={15} />} disabled={document.originalAvailable === false} onClick={() => reingest(document)}>Re-ingest</Button>
+                <Button key="reingest" icon={<RotateCcw size={15} />} disabled={document.originalAvailable === false || Boolean(activeRun)} onClick={() => reingest(document)}>Re-ingest</Button>
               ]}>
                 <List.Item.Meta
                   avatar={<FileText size={22} />}
-                  title={<Space wrap><Text strong>{document.originalFilename}</Text><Tag>{document.status}</Tag></Space>}
-                  description={<Space wrap split="·"><Text type="secondary">{document.mediaType}</Text><Text type="secondary">{document.pageCount ?? 0} pages</Text><Text type="secondary">{document.candidateCount ?? 0} candidates</Text><Text code>{document.sha256.slice(0, 16)}…</Text></Space>}
+                  title={<Space wrap><Text strong>{document.originalFilename}</Text><Tag>{document.status}</Tag>{activeRun ? <Tag color="blue">Run {activeRun.status}</Tag> : null}</Space>}
+                  description={<Space direction="vertical" size={0}><Space wrap split="·"><Text type="secondary">{document.mediaType}</Text><Text type="secondary">{document.pageCount ?? 0} pages</Text><Text type="secondary">{document.candidateCount ?? 0} candidates</Text><Text code>{document.sha256.slice(0, 16)}…</Text></Space>{activeRun ? <Text type="secondary">A new run is already {activeRun.status}; prior evidence remains available.</Text> : null}</Space>}
                 />
               </List.Item>
-            )}
+              );
+            }}
           />
         ) : <Empty description="No uploaded file sources" />}
       </Card>

@@ -59,6 +59,7 @@ COPY --chown=62005:62005 --from=build /app/packages/core/dist packages/core/dist
 COPY --chown=62005:62005 --from=build /app/apps/api/dist apps/api/dist
 COPY --chown=62005:62005 db db
 COPY --chown=62005:62005 ops/database ops/database
+COPY --chown=62005:62005 ops/production/pending-heavy-work.mjs ops/production/pending-heavy-work.mjs
 
 USER 62005:62005
 EXPOSE 4100
