@@ -11,7 +11,8 @@ import { atomicJson, atomicBytes, readBoundedJson, runPromotion } from "../../sc
 import { validateVerification } from "../../scripts/lib/local-verification.mjs";
 import { stageRecovery } from "./recovery.mjs";
 import { promoteRetainedAssets } from "./retained-assets.mjs";
-import { applicationRuntimeForInventory, assertActivationOwner, assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
+import { applicationRuntimeForInventory, assertActivationOwner, assertPreparedActivationRebase,
+  assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
 import { checkedProcess, integrationCheck, scanImage, verificationNetworkEnvironment } from "./checks.mjs";
 import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
 import { randomUUID } from "node:crypto";
@@ -393,9 +394,21 @@ async function activate(context, built) {
     return readBoundedJson(path.join(built.attempt, "deployment-receipt.json"));
   }
   requireValue(state?.status !== "rolled_back", "this release was rolled back");
+  const currentReleaseFile = await realpath("/etc/topomare/enabled-release-set.json");
+  if (state?.status === "prepared" && state.previousReleaseFile !== currentReleaseFile) {
+    const [current, previous, oldTarget] = await Promise.all([
+      readBoundedJson(currentReleaseFile), readBoundedJson(state.previousReleaseFile), readBoundedJson(state.releaseFile),
+    ]);
+    assertPreparedActivationRebase(current, previous, oldTarget, built.source.commit);
+    const baseDigest = sha256(await readFile(currentReleaseFile)).slice(0, 16);
+    state = { ...state, previousReleaseFile: currentReleaseFile,
+      releaseFile: path.join(built.attempt, `release-set-rebased-${baseDigest}.json`),
+      supersededReleaseFile: state.releaseFile, rebasedAt: new Date().toISOString() };
+    await writeJson(activationFile, state);
+  }
   const priorFile = state?.previousReleaseFile ?? await realpath("/etc/topomare/enabled-release-set.json");
   const prior = await readBoundedJson(priorFile);
-  const releaseFile = path.join(built.attempt, "release-set.json");
+  const releaseFile = state?.releaseFile ?? path.join(built.attempt, "release-set.json");
   if (!(await lstat(releaseFile).catch(() => null))) {
     const release = structuredClone(prior);
     release.releaseSetId = `rockingest-local-${built.source.commit}`;
@@ -406,8 +419,10 @@ async function activate(context, built) {
     app.applicationRuntime = applicationRuntimeForInventory(built.inventory);
     app.images = built.inventory.artifacts.map(artifact => ({ name: artifact.runtimeKey, reference: artifact.reference,
       digest: artifact.digest, platform: "linux/amd64" })).sort((a, b) => a.name.localeCompare(b.name));
+    const releaseName = path.basename(releaseFile, ".json");
     release.signing = { method: "ssh-verify-blob", principal: signer.principal, namespace: signer.namespace,
-      allowedSignersSha256: signer.allowedSignersSha256, bundleFile: "signatures/release.sig" };
+      allowedSignersSha256: signer.allowedSignersSha256,
+      bundleFile: releaseName === "release-set" ? "signatures/release.sig" : `signatures/${releaseName}.sig` };
     await writeJson(releaseFile, release);
   }
   state ??= { status: "prepared", previousReleaseFile: priorFile, releaseFile, startedAt: new Date().toISOString() };
