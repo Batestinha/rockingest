@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -26,6 +27,14 @@ def restored_image(image, restored):
     assert file.resolve() == file and file.is_file() and file.stat().st_uid == 0
     assert file.stat().st_size == image['archiveBytes'] and artifacts.sha(file) == image['archiveSha256']
     return file
+
+def wait_for_engine(docker, attempts=60):
+    for attempt in range(attempts):
+        try:
+            return json.loads(artifacts.run(docker + ['info', '--format', '{{json .}}'], timeout=5))
+        except (RuntimeError, subprocess.TimeoutExpired):
+            time.sleep(1)
+    raise RuntimeError('offline engine did not become ready')
 
 def verify(directory, restored):
     inventory, signer = artifacts.candidate(directory, json.loads(artifacts.escrow.private_file(Path('/etc/topomare/host-profile.json'), public=True)))
@@ -77,14 +86,7 @@ def verify(directory, restored):
         controllers = set((group / 'cgroup.controllers').read_text().split())
         assert {'cpu', 'memory', 'io'} <= controllers
         (group / 'cgroup.subtree_control').write_text(' '.join('+' + name for name in sorted(controllers & {'cpu','cpuset','memory','io','pids'})))
-        for attempt in range(60):
-            try:
-                info = json.loads(artifacts.run(docker + ['info', '--format', '{{json .}}'], timeout=5))
-                break
-            except RuntimeError:
-                time.sleep(1)
-        else:
-            raise RuntimeError('offline engine did not become ready')
+        info = wait_for_engine(docker)
         assert info['ID'].encode() != production_id and info['DockerRootDir'] == configuration['data-root']
         assert not artifacts.run(docker + ['image', 'ls', '-q']).strip() and not artifacts.run(docker + ['ps', '-aq']).strip()
         assert artifacts.run(['nsenter', '-t', str(pid), '-n', 'ip', '-j', 'route', 'show']).strip() == b'[]'

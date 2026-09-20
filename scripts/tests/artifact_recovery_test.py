@@ -105,6 +105,40 @@ class ArtifactRecoveryTest(unittest.TestCase):
         file.write_bytes(file.read_bytes() + b' ')
         with self.assertRaises(RuntimeError): recovery.signed_deployment_receipt(self.directory, self.inventory, self.signer)
 
+    def test_cold_recovery_waiver_is_exact_release_scoped_and_signed(self):
+        closure = self.directory / 'recovery-closure.json'
+        closure.write_bytes(b'fixture recovery closure\n')
+        file = self.directory / 'cold-recovery-waiver.json'
+        waiver = {
+            'schemaVersion': 'rockingest.cold-image-recovery-waiver.v1',
+            'status': 'waived',
+            'source': self.inventory['source'],
+            'closureSha256': recovery.sha(closure),
+            'scope': 'cold-image-execution-only',
+            'authorizedBy': 'operator',
+            'reason': 'operator waived cold recovery for this release',
+        }
+        def signed(value):
+            file.write_bytes(recovery.escrow.encoded(value))
+            file.with_suffix('.sig').write_bytes(recovery.run(['ssh-keygen', '-Y', 'sign',
+                '-f', str(self.key), '-n', self.signer['namespace']], data=file.read_bytes()))
+        signed(waiver)
+        self.assertEqual(recovery.signed_cold_recovery_waiver(
+            self.directory, self.inventory, self.signer, closure), file.read_bytes())
+        for changes in [
+            {'source': {'commit': 'd' * 40, 'tree': 'b' * 40}},
+            {'closureSha256': 'e' * 64},
+            {'scope': 'all-recovery'},
+            {'reason': 'anything else'},
+        ]:
+            signed(waiver | changes)
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                recovery.signed_cold_recovery_waiver(self.directory, self.inventory, self.signer, closure)
+        signed(waiver)
+        file.write_bytes(file.read_bytes() + b' ')
+        with self.assertRaises(RuntimeError):
+            recovery.signed_cold_recovery_waiver(self.directory, self.inventory, self.signer, closure)
+
     def test_backup_requires_one_full_snapshot_identity(self):
         source = self.root / 'git'; source.mkdir()
         for snapshots in [[], ['a' * 8], ['a' * 64, 'b' * 64]]:

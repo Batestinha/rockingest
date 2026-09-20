@@ -1,6 +1,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -8,6 +9,23 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location('cold', Path(__file__).resolve().parents[2] / 'ops/local-release/cold-images.py')
 cold = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cold)
+
+class ColdEngineReadinessTest(unittest.TestCase):
+    def test_startup_timeouts_and_transient_errors_are_retried(self):
+        timeout = subprocess.TimeoutExpired(['docker', 'info'], 5)
+        with patch.object(cold.artifacts, 'run', side_effect=[timeout, RuntimeError('starting'), b'{"ID":"ready"}']) as run, \
+                patch.object(cold.time, 'sleep') as sleep:
+            self.assertEqual(cold.wait_for_engine(['docker', '--host', 'fixture'], attempts=3), {'ID': 'ready'})
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_readiness_window_still_fails_closed(self):
+        timeout = subprocess.TimeoutExpired(['docker', 'info'], 5)
+        with patch.object(cold.artifacts, 'run', side_effect=[timeout, RuntimeError('starting')]), \
+                patch.object(cold.time, 'sleep') as sleep:
+            with self.assertRaisesRegex(RuntimeError, 'offline engine did not become ready'):
+                cold.wait_for_engine(['docker', '--host', 'fixture'], attempts=2)
+            self.assertEqual(sleep.call_count, 2)
 
 @unittest.skipUnless(os.getuid() == 0, 'isolated root fixtures required')
 class ColdImagesTest(unittest.TestCase):

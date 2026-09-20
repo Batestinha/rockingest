@@ -162,6 +162,24 @@ def signed_deployment_receipt(directory, inventory, signer):
         '-n', signer['namespace'], '-s', str(file.with_suffix('.sig'))], data=contents)
     return contents
 
+def signed_cold_recovery_waiver(directory, inventory, signer, closure):
+    file = directory / 'cold-recovery-waiver.json'
+    if not file.exists(): return None
+    contents = escrow.private_file(file)
+    waiver = json.loads(contents)
+    assert waiver == {
+        'schemaVersion': 'rockingest.cold-image-recovery-waiver.v1',
+        'status': 'waived',
+        'source': inventory['source'],
+        'closureSha256': sha(closure),
+        'scope': 'cold-image-execution-only',
+        'authorizedBy': 'operator',
+        'reason': 'operator waived cold recovery for this release',
+    }
+    run(['ssh-keygen', '-Y', 'verify', '-f', signer['allowedSignersFile'], '-I', signer['principal'],
+        '-n', signer['namespace'], '-s', str(file.with_suffix('.sig'))], data=contents)
+    return contents
+
 def backup_receipts(directory):
     profile = json.loads(escrow.private_file(Path('/etc/topomare/host-profile.json'), public=True))
     inventory, signer = candidate(directory, profile)
@@ -183,8 +201,11 @@ def backup_receipts(directory):
     active = json.loads(escrow.private_file(active_file, public=True))
     assert [{key: item['source'][key] for key in ('commit', 'tree')}
         for item in active['services'] if item['name'] == 'rockingest'] == [inventory['source']]
+    closure = directory / 'recovery-closure.json'
+    waiver = signed_cold_recovery_waiver(directory, inventory, signer, closure)
+    recovery_files = ['cold-recovery-waiver.json', 'cold-recovery-waiver.sig'] if waiver else ['cold-recovery.json']
     files = [directory / name for name in ['deployment-receipt.json', 'deployment-receipt.sig',
-        'artifact-backup.json', 'artifact-backup.sig', 'cold-recovery.json', 'release-set.json', 'activation.json']]
+        'artifact-backup.json', 'artifact-backup.sig', *recovery_files, 'release-set.json', 'activation.json']]
     expected = {str(file): escrow.private_file(file, 2 * 1024 * 1024) for file in files}
     snapshot = backup_paths(files + [Path('/etc/topomare/rockingest'), active_file.parent] + (registry_recovery.backup_paths() if registry_configuration else [])
         + (host_tools.backup_paths() if host_configuration else []),
@@ -257,6 +278,7 @@ def backup(directory):
     if host_configuration: assert value.get('hostTools') == host_configuration
     run(['ssh-keygen', '-Y', 'verify', '-f', signer['allowedSignersFile'], '-I', signer['principal'], '-n', signer['namespace'],
         '-s', str(closure.with_suffix('.sig'))], data=escrow.encoded(value))
+    waiver = signed_cold_recovery_waiver(directory, inventory, signer, closure)
     receipt_file = directory / 'artifact-backup.json'
     if receipt_file.exists():
         receipt = json.loads(escrow.private_file(receipt_file))
@@ -280,16 +302,25 @@ def backup(directory):
         for repository in [ROOT / 'git/rockingest.git', ROOT / 'providers/platform', ROOT / 'providers/rockdb']:
             run(['git', '-C', str(restored / repository.relative_to('/')), '-c', 'safe.directory=*', 'fsck', '--full'])
         cold_file = directory / 'cold-recovery.json'
-        cold = json.loads(escrow.private_file(cold_file, 2 * 1024 * 1024)) if cold_file.exists() else json.loads(
-            run(['python3', str(Path(__file__).with_name('cold-images.py')), str(directory), str(restored)], timeout=14400))
-        assert cold['status'] == 'passed' and cold['source'] == inventory['source'] and cold['productionEngineUnchanged']
-        assert cold['closureSha256'] == sha(closure)
-        assert cold['emptyEngineVerified'] and cold['networkNamespaceIsolated'] and cold['networkRoutes'] == 0
-        escrow.immutable(cold_file, escrow.encoded(cold))
-    receipt = {'schemaVersion': 'rockingest.local-artifact-backup.v1', 'status': 'verified', 'source': inventory['source'],
+        if waiver:
+            assert not cold_file.exists()
+            for name in ('cold-recovery-waiver.json', 'cold-recovery-waiver.sig'):
+                original = directory / name
+                copy = restored / original.relative_to('/')
+                assert escrow.private_file(copy) == escrow.private_file(original)
+        else:
+            cold = json.loads(escrow.private_file(cold_file, 2 * 1024 * 1024)) if cold_file.exists() else json.loads(
+                run(['python3', str(Path(__file__).with_name('cold-images.py')), str(directory), str(restored)], timeout=14400))
+            assert cold['status'] == 'passed' and cold['source'] == inventory['source'] and cold['productionEngineUnchanged']
+            assert cold['closureSha256'] == sha(closure)
+            assert cold['emptyEngineVerified'] and cold['networkNamespaceIsolated'] and cold['networkRoutes'] == 0
+            escrow.immutable(cold_file, escrow.encoded(cold))
+    receipt = {'schemaVersion': 'rockingest.local-artifact-backup.v2', 'status': 'verified', 'source': inventory['source'],
         'snapshot': snapshot, 'closureSha256': sha(closure), 'restoredArchiveCount': len(value['images']),
-        'resticRestoreVerified': True, 'sourceHistoryVerified': True, 'coldImagesVerified': True,
+        'resticRestoreVerified': True, 'sourceHistoryVerified': True, 'coldImagesVerified': not bool(waiver),
+        'coldImagesWaived': bool(waiver),
         'verifiedAt': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if waiver: receipt['coldRecoveryWaiverSha256'] = escrow.digest(waiver)
     escrow.immutable(receipt_file, escrow.encoded(receipt))
     escrow.immutable(receipt_file.with_suffix('.sig'), run(['ssh-keygen', '-Y', 'sign', '-f', signer['privateKeyFile'],
         '-n', signer['namespace']], data=escrow.encoded(receipt)))
