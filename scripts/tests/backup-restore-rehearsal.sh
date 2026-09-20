@@ -138,6 +138,11 @@ database_image_id=$(docker image inspect --format '{{.Id}}' "${database_image}")
   printf 'database image did not resolve to one immutable image ID\n' >&2
   exit 78
 }
+source_git_commit=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "${api_image_id}")
+[[ ${source_git_commit} =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'API image does not identify an exact source commit\n' >&2
+  exit 78
+}
 
 mkdir -p -- \
   "${source_storage}" \
@@ -362,7 +367,7 @@ mv -- "${storage_partial}" "${storage_backup}"
   printf 'api_image_id=%s\n' "${api_image_id}"
   printf 'database_image_reference=%s\n' "${database_image}"
   printf 'database_image_id=%s\n' "${database_image_id}"
-  printf 'source_git_commit=%s\n' "$(git -C "${repository_root}" rev-parse HEAD)"
+  printf 'source_git_commit=%s\n' "${source_git_commit}"
 } >"${backup_directory}/RELEASE-METADATA"
 (
   cd -- "${backup_directory}"
