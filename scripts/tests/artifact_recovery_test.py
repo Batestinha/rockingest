@@ -155,7 +155,7 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
         for name, token, uid in [('evidence', 'e' * 40, 62006), ('source', 's' * 40, 62011)]:
             write('/etc/topomare/rockingest/secrets/' + name, token, gid=62005, mode=0o440)
             write('/etc/topomare/rockdb/secrets/' + name, token, uid=uid, gid=uid, mode=0o400)
-        write(producer['ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE'], 'i' * 40, gid=62005, mode=0o440)
+        write(producer['ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE'], 'i' * 40, uid=62005, gid=62005, mode=0o400)
         for name in ['catalog-provider-tls-cert', 'catalog-provider-tls-key']:
             write('/etc/topomare/rockingest/secrets/' + name, 'isolated-' + name, gid=62005, mode=0o440)
         write('/etc/topomare/rockingest/secrets/catalog-provider-ca', 'isolated-public-ca', mode=0o444)
@@ -189,6 +189,9 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
         root, write, inventory = self.evidence_configuration()
         captured = recovery.source_evidence.capture(inventory, root)
         self.assertEqual(len(captured['files']), 22)
+        mutation = next(item for item in captured['files']
+            if item['path'] == '/etc/topomare/rockingest/secrets/internal')
+        self.assertEqual((mutation['uid'], mutation['gid'], mutation['mode']), (62005, 62005, '0400'))
         recovery.source_evidence.verify_restored(captured, root)
         write('/etc/topomare/rockdb/secrets/source', 'x' * 40, uid=62011, gid=62011, mode=0o400)
         with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
