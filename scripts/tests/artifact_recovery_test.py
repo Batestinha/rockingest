@@ -115,6 +115,19 @@ class ArtifactRecoveryTest(unittest.TestCase):
         with patch.object(recovery, 'restic', return_value=output):
             self.assertEqual(recovery.backup_paths([source], 'a' * 40, 'fixture'), 'a' * 64)
 
+    def test_image_identity_accepts_only_docker_hubs_exact_canonical_alias(self):
+        digest = 'a' * 64
+        explicit = f'docker.io/postgis/postgis@sha256:{digest}'
+        canonical = f'postgis/postgis@sha256:{digest}'
+        self.assertTrue(recovery.image_reference_matches(explicit, [canonical]))
+        self.assertTrue(recovery.image_reference_matches(explicit, [explicit]))
+        for rejected in [
+            [f'postgis/postgis@sha256:{"b" * 64}'],
+            [f'another/postgis@sha256:{digest}'],
+            [f'ghcr.io/postgis/postgis@sha256:{digest}'],
+        ]:
+            self.assertFalse(recovery.image_reference_matches(explicit, rejected))
+
 @unittest.skipUnless(os.getuid() == 0, 'isolated root metadata fixtures required')
 class SourceEvidenceRecoveryTest(unittest.TestCase):
     def setUp(self):
