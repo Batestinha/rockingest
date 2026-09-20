@@ -31,7 +31,7 @@ case $1 in
     export ROCKINGEST_TEST_PRIVATE_ROOT=/opt/rockingest-tests
     /app/.venv/bin/python -m unittest discover -s workers/ingestion/tests
     ;;
-  capture-tests) PYTHONPATH=/workspace/workers/web_capture/src python -m unittest discover -s workers/web_capture/tests ;;
+  capture-tests) PYTHONPATH=/workspace/workers/web_capture/src:$PYTHONPATH python -m unittest discover -s workers/web_capture/tests ;;
   provider-contracts)
     # Provider checkouts remain read-only on the host. Copy their contract
     # packages into this container's workspace and resolve the retained Zod
