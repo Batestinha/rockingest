@@ -106,6 +106,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
     remaining_artifacts = [
         artifact for artifact in page_artifacts if artifact.page_number >= job.next_page_number
     ]
+    total_page_count = page_count + len(remaining_artifacts)
     for artifact_index, artifact in enumerate(remaining_artifacts):
         page_count += 1
         db.write_campaign_event(
@@ -252,7 +253,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
         db.checkpoint_job(
             job,
             next_page_number=artifact.page_number + 1,
-            page_count=len(page_artifacts),
+            page_count=total_page_count,
         )
         if artifact_index + 1 < len(remaining_artifacts) and time.monotonic() >= quantum_deadline - 30:
             db.yield_job(job)
@@ -264,7 +265,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 message=f"Checkpointed ingestion after page {artifact.page_number}.",
                 payload={
                     "nextPageNumber": artifact.page_number + 1,
-                    "pageCount": len(page_artifacts),
+                    "pageCount": total_page_count,
                     "reason": "work_quantum_complete",
                 },
             )
