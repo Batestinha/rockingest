@@ -80,6 +80,12 @@ Its temporary backup container needs `DAC_OVERRIDE` to remove restored scratch
 directories whose application ownership and private modes Restic preserves.
 The source evidence mount remains read-only; the grant does not change the
 recovery executor, image signatures, or the application's runtime permissions.
+Provider recovery binds Rockingest's current `runtime.env`, the literal RockDB
+release environment link and its immutable target, and both source-evidence and
+health-compatibility service drop-ins. The environment target is explicitly
+included even when it belongs to an older coordinated release set. Restored
+absolute links are checked within the restore directory and never followed into
+the live host. Existing V1 provider receipts remain readable; new receipts use V2.
 After the health gate, the signed deployment receipts and activated configuration
 receive a second encrypted snapshot. The authority reads the receipt files back
 and compares their exact bytes before marking activation complete.

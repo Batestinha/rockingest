@@ -147,9 +147,11 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
             'ROCKDB_ROCKINGEST_PROVIDER_CA_FILE': '/etc/topomare/rockdb/secrets/rockingest-provider-ca'}
         for name in ['ROCKINGEST_TOPO', 'ACCESS_FEATURE', 'ACCESS_MAP', 'PLACE_CONTEXT']: catalog['ROCKDB_ENABLE_' + name] = 'true'
         encode = lambda values: ''.join(key + '=' + value + '\n' for key, value in values.items())
-        write('/etc/topomare/rockingest/static.env', encode(producer))
+        write('/etc/topomare/rockingest/runtime.env', encode(producer))
         write('/etc/topomare/rockdb/runtime.env', encode(catalog))
-        write('/etc/topomare/rockdb/release.env', 'ROCKDB_RELEASE_ID=fixture\n')
+        release_target = '/etc/topomare/release-sets/' + 'c' * 64 + '/environments/rockdb.env'
+        write(release_target, 'ROCKDB_RELEASE_ID=fixture\n', mode=0o440)
+        (root / 'etc/topomare/rockdb/release.env').symlink_to(release_target)
         for name, token, uid in [('evidence', 'e' * 40, 62006), ('source', 's' * 40, 62011)]:
             write('/etc/topomare/rockingest/secrets/' + name, token, gid=62005, mode=0o440)
             write('/etc/topomare/rockdb/secrets/' + name, token, uid=uid, gid=uid, mode=0o400)
@@ -163,7 +165,18 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
         arguments = ('/usr/bin/docker compose --project-name rockdb --env-file /etc/topomare/rockdb/runtime.env --env-file /etc/topomare/rockdb/release.env '
             '--file ops/production/compose.yaml --file ops/production/compose.heavy.yaml '
             '--file ops/production/compose.source-evidence.yaml --file /etc/topomare/rockdb/compose.security.yaml --profile core ')
-        write(str(recovery.source_evidence.DROPIN), '[Service]\nExecStart=\nExecStart=' + arguments + 'up -d --no-build --pull never\nExecStop=\nExecStop=' + arguments + 'stop\n')
+        verify = '/usr/local/libexec/topomare-host-portability/cli.mjs verify-containers --profile /etc/topomare/host-profile.json --service rockdb'
+        def lifecycle(arguments, health=False):
+            up = arguments + 'up -d --no-build --pull never --wait --wait-timeout 900'
+            stop = arguments + 'stop --timeout 90'
+            return ('[Service]\nExecStart=\nExecStart=' + up + '\n'
+                + ('ExecStartPost=' + verify + '\n' if health else '')
+                + 'ExecReload=\nExecReload=' + up + '\nExecReload=' + verify + '\n'
+                + 'ExecStop=\nExecStop=' + stop + '\nExecStopPost=\nExecStopPost=-' + stop + '\n')
+        write(str(recovery.source_evidence.DROPIN), lifecycle(arguments))
+        health_arguments = arguments.replace('--profile core ', '--file /etc/topomare/rockdb/compose.health-compat.yaml --profile core ')
+        write('/etc/systemd/system/topomare-rockdb.service.d/zz-health-compat.conf', lifecycle(health_arguments, True), mode=0o644)
+        write('/etc/topomare/rockdb/compose.health-compat.yaml', 'services:\n  web:\n    healthcheck:\n      test: [CMD, curl, --fail, http://127.0.0.1:8080/]\n', mode=0o444)
         for name in ['compose.security.yaml', 'compose.heavy.security.yaml']: write('/etc/topomare/rockdb/' + name, 'services: {}\n')
         for name in ['compose.yaml', 'compose.heavy.yaml', 'compose.source-evidence.yaml']:
             write('/opt/topomare/rockdb/current/ops/production/' + name,
@@ -175,12 +188,71 @@ class SourceEvidenceRecoveryTest(unittest.TestCase):
     def test_evidence_recovery_binds_both_provider_credentials_and_restores_exact_metadata(self):
         root, write, inventory = self.evidence_configuration()
         captured = recovery.source_evidence.capture(inventory, root)
-        self.assertEqual(len(captured['files']), 20)
+        self.assertEqual(len(captured['files']), 22)
         recovery.source_evidence.verify_restored(captured, root)
         write('/etc/topomare/rockdb/secrets/source', 'x' * 40, uid=62011, gid=62011, mode=0o400)
         with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
         with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
         self.assertIsNone(recovery.source_evidence.capture(self.inventory, root))
+
+    def test_evidence_recovery_requires_current_runtime_environment_without_legacy_fallback(self):
+        root, write, inventory = self.evidence_configuration()
+        runtime = root / 'etc/topomare/rockingest/runtime.env'
+        captured = recovery.source_evidence.capture(inventory, root)
+        self.assertIn('/etc/topomare/rockingest/runtime.env', [item['path'] for item in captured['files']])
+        original = runtime.read_bytes()
+        runtime.write_bytes(original + b'# altered runtime configuration\n')
+        with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
+        runtime.unlink()
+        write('/etc/topomare/rockingest/static.env', original)
+        with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
+
+    def test_release_environment_link_binds_only_an_immutable_target_inside_the_restore(self):
+        root, write, inventory = self.evidence_configuration()
+        captured = recovery.source_evidence.capture(inventory, root)
+        link = root / 'etc/topomare/rockdb/release.env'
+        target = os.readlink(link)
+        self.assertEqual(captured['symlinks'][0]['target'], target)
+        self.assertIn(Path(target), recovery.source_evidence.backup_paths(captured))
+        recovery.source_evidence.verify_restored(captured, root)
+        for invalid in ['/etc/passwd', '../runtime.env', '/etc/topomare/release-sets/' + 'c' * 64 + '/environments/rockingest.env']:
+            link.unlink(); link.symlink_to(invalid)
+            with self.subTest(target=invalid), self.assertRaises(AssertionError):
+                recovery.source_evidence.capture(inventory, root)
+        link.unlink(); link.symlink_to(target)
+        os.lchown(link, 62005, 62005)
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        os.lchown(link, 0, 0)
+        file = root / Path(target).relative_to('/')
+        file.chmod(0o600)
+        with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        file.chmod(0o440)
+        file.write_bytes(b'ROCKDB_RELEASE_ID=changed\n')
+        with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
+        file.unlink()
+        with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
+
+    def test_effective_health_override_is_bound_and_retained_for_recovery(self):
+        root, write, inventory = self.evidence_configuration()
+        captured = recovery.source_evidence.capture(inventory, root)
+        dropin = Path('/etc/systemd/system/topomare-rockdb.service.d/zz-health-compat.conf')
+        self.assertIn(dropin, recovery.source_evidence.backup_paths(captured))
+        paths = {item['path'] for item in captured['files']}
+        self.assertIn(str(dropin), paths)
+        self.assertIn('/etc/topomare/rockdb/compose.health-compat.yaml', paths)
+        overlay = root / 'etc/topomare/rockdb/compose.health-compat.yaml'
+        overlay.write_text('services: {}\n')
+        with self.assertRaises(AssertionError): recovery.source_evidence.verify_restored(captured, root)
+        unit = root / dropin.relative_to('/')
+        original = unit.read_bytes()
+        for unsafe in [original.replace(b'--wait-timeout 900', b'--wait-timeout 0'),
+                       original.replace(b'--timeout 90', b'--timeout 0'),
+                       original.replace(b'--profile core', b'--file /tmp/unknown.yaml --profile core'),
+                       original + b'  ExecCondition=/bin/true\n']:
+            unit.write_bytes(unsafe)
+            with self.assertRaises(AssertionError): recovery.source_evidence.capture(inventory, root)
+        unit.unlink()
+        with self.assertRaises(FileNotFoundError): recovery.source_evidence.capture(inventory, root)
 
     def test_evidence_recovery_requires_exact_tls_ca_mirror_and_retains_private_keys(self):
         root, write, inventory = self.evidence_configuration()
