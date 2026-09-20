@@ -91,12 +91,12 @@ cleanup() {
         'ROLLBACK;' \
         "SELECT pg_advisory_unlock(${heavy_lease_id});" \
         '\q' 1>&"$snapshot_keeper_input_fd" 2>/dev/null || true
-      exec {snapshot_keeper_input_fd}>&- 2>/dev/null || true
+      { exec {snapshot_keeper_input_fd}>&-; } 2>/dev/null || true
     fi
     wait "$snapshot_keeper_pid" 2>/dev/null || true
   fi
   if [[ -n ${snapshot_keeper_output_fd:-} ]]; then
-    exec {snapshot_keeper_output_fd}<&- 2>/dev/null || true
+    { exec {snapshot_keeper_output_fd}<&-; } 2>/dev/null || true
   fi
   snapshot_keeper_pid=
   snapshot_keeper_input_fd=

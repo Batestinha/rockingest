@@ -509,7 +509,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["auto-patch", ["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"]],
     ["codex-runtime-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
     ["codex-candidate-review", ["CHOWN", "KILL", "SETGID", "SETUID"]],
-    ["backup", ["CHOWN", "DAC_READ_SEARCH", "FOWNER"]],
+    ["backup", ["CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER"]],
   ]);
   for (const [serviceName, expected] of exactCapabilities) {
     invariant(JSON.stringify([...(model.services[serviceName].cap_add ?? [])].sort()) ===

@@ -285,7 +285,12 @@ test("images, source binds, resources, and host limits remain release locked", (
     /resource_names_not_distinct|resource_identity_invalid:ROCKINGEST_AUTOMATION_EGRESS_NETWORK/u);
 
   const model = renderCompose(environmentPath.pathname);
-  for (const capabilities of [["CHOWN", "DAC_READ_SEARCH"], ["CHOWN", "DAC_READ_SEARCH", "FOWNER", "SYS_ADMIN"]]) {
+  assert.ok(model.services.backup.cap_add.includes("DAC_OVERRIDE"));
+  for (const capabilities of [
+    ["CHOWN", "DAC_READ_SEARCH"],
+    ["CHOWN", "DAC_READ_SEARCH", "FOWNER"],
+    ["CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "SYS_ADMIN"],
+  ]) {
     const wrongBackupCapabilities = structuredClone(model);
     wrongBackupCapabilities.services.backup.cap_add = capabilities;
     assert.throws(() => validateRenderedCompose(wrongBackupCapabilities, environment, { allowExample: true }),
