@@ -120,7 +120,7 @@ class SourceEvidenceTest(unittest.TestCase):
             first_database = _CheckpointDatabase()
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
-                patch("climbing_ingest_worker.main.iter_document_pages", return_value=artifacts),
+                patch("climbing_ingest_worker.main.iter_document_pages", return_value=iter(artifacts)),
                 patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
                 patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
                 patch("climbing_ingest_worker.main.time.monotonic", side_effect=[0.0, 751.0]),
@@ -135,7 +135,7 @@ class SourceEvidenceTest(unittest.TestCase):
             resumed_job = IngestionJob(**{**base_job.__dict__, "next_page_number": 2})
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
-                patch("climbing_ingest_worker.main.iter_document_pages", return_value=artifacts),
+                patch("climbing_ingest_worker.main.iter_document_pages", return_value=iter(artifacts)),
                 patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
                 patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
                 patch("climbing_ingest_worker.main.time.monotonic", return_value=0.0),
