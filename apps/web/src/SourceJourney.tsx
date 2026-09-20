@@ -6,7 +6,7 @@ import { EvidenceWorkspace } from "./EvidenceWorkspace.js";
 import { ReconciliationWorkspace } from "./ReconciliationWorkspace.js";
 import { SourceEditions } from "./SourceEditions.js";
 import { evidenceApi, evidenceLabel, type SubjectSummary } from "./evidenceApi.js";
-import { nextSourceStage, type SourceStage, type WorkspaceLocation } from "./workflowNavigation.js";
+import { nextSourceStage, sourceEvidencePhase, type SourceStage, type WorkspaceLocation } from "./workflowNavigation.js";
 
 const { Text, Title, Paragraph } = Typography;
 const readable = (value: string) => value.replaceAll("_", " ").replace(/^./u, (letter) => letter.toUpperCase());
@@ -131,8 +131,7 @@ export function SourceJourney({ sourceId, stage, subjectId, itemId, documentId: 
   const nextStage = nextSourceStage(source.nextAction, source);
   const evidenceStage = ["evidence", "reconcile", "editions"].includes(stage);
   const currentStep = stages.indexOf(evidenceStage ? "evidence" : stage as typeof stages[number]);
-  const states = [source.phases.parse, source.phases.codex,
-    source.evidenceReview?.complete ? "complete" : "awaiting_action", source.phases.humanReview, source.phases.submission];
+  const states = [source.phases.parse, source.phases.codex, sourceEvidencePhase(source), source.phases.humanReview, source.phases.submission];
   const retry = async () => {
     setBusy(true);
     try {

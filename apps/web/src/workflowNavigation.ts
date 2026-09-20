@@ -67,6 +67,12 @@ export function nextSourceStage(action: string, source?: SourceWorkflow): Source
   }
 }
 
+export function sourceEvidencePhase(source: Pick<SourceWorkflow, "phases" | "evidenceReview">): SourceWorkflow["phases"]["parse"] {
+  if (source.phases.parse !== "complete") return "not_started";
+  if (!source.evidenceReview) return source.phases.humanReview === "complete" ? "complete" : "not_started";
+  return source.evidenceReview.status === "current" && source.evidenceReview.complete ? "complete" : "awaiting_action";
+}
+
 export function useWorkspaceNavigation(fallback: "dashboard" | "review") {
   const [location, setLocation] = useState(() => parseWorkspaceLocation(window.location.search, fallback));
   const historyIndex = useRef<number>(window.history.state?.rockingestIndex ?? 0);
