@@ -86,6 +86,13 @@ least ten verified releases and thirty days; it never automatically removes
 active or rollback images, source history or signed receipts. Restic storage
 keeps its separately provisioned quota and retention policy.
 
+Initial host admission still defers immediately when another heavy job, memory
+pressure, or load prevents work. Between qualification stages, the authority
+keeps the heavy-work lock and rechecks the same admission limits every fifteen
+seconds for up to ten minutes. This lets load from image validation or the last
+check subside without restarting completed stages. Persistent pressure still
+returns temporary failure (exit 75); other errors fail immediately.
+
 Hosts whose default Docker address pools are full can set the optional
 `verificationNetworkSubnet` in the root-owned authority configuration to an
 unused, aligned private `/28`, for example `10.253.92.0/28` after checking local
