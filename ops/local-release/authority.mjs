@@ -428,9 +428,11 @@ async function activate(context, built) {
     execute("/usr/local/libexec/topomare-rockingest-container-launcher", ["backup"]);
     // Rehearse the actual pre-deployment snapshot using the candidate's
     // verified recovery code before any application or migration changes.
+    // Restic preserves application-owned directory permissions. Cleanup needs
+    // write access to those scratch copies; immutable evidence stays read-only.
     await stageRecovery(context, built.inventory, execute, signBlob);
     execute("docker", [...coreCompose, "--profile", "backup", "run", "--rm", "--no-deps",
-      "--cap-add", "FOWNER", "-e", "BACKUP_MODE=restore-rehearsal", "backup"], {
+      "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "-e", "BACKUP_MODE=restore-rehearsal", "backup"], {
       env: { ...process.env, ROCKINGEST_DATABASE_IMAGE: built.inventory.artifacts.find(item => item.role === "database").reference,
         ROCKINGEST_RELEASE_COMMIT: built.source.commit },
     });
