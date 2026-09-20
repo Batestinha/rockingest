@@ -57,7 +57,7 @@ cat > "$staging" <<'JSON'
   "builderImage":"moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8",
   "scannerImage":"aquasec/trivy@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969",
   "mirrorEnabled":false,
-  "retention":{"verifiedReleases":10,"minimumDays":30,"minimumFreeGiB":30,"maximumGiB":128}
+  "retention":{"verifiedReleases":10,"minimumDays":30,"minimumFreeGiB":30,"maximumGiB":192}
 }
 JSON
 if [[ -e $configuration || -L $configuration ]]; then
