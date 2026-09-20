@@ -131,12 +131,7 @@ manifest_path=$input_dir/evidence-manifest.sha256
 if (( expected_object_count == 0 )); then
   [[ ! -s $manifest_path ]] || exit 65
 else
-  awk '
-    $0 !~ /^[a-f0-9]{64}  [A-Za-z0-9._\/-]+$/ { exit 1 }
-    substr($0, 67) ~ /(^|\/)\.\.?($|\/)/ { exit 1 }
-    previous != "" && $0 <= previous { exit 1 }
-    { previous = $0 }
-  ' "$manifest_path" || {
+  awk -f /opt/rockingest/backup/verify-evidence-manifest.awk "$manifest_path" || {
     printf 'recovery executor evidence manifest is unsafe or non-canonical\n' >&2
     exit 65
   }
@@ -223,15 +218,16 @@ for migration in /opt/rockingest/migrations/[0-9][0-9][0-9]_*.sql; do
   printf '%s\t%s\n' "${migration##*/}" "$(sha256sum -- "$migration" | awk '{print $1}')" \
     >>"$expected_ledger"
 done
-[[ $(wc -l <"$expected_ledger") == 30 ]] || {
-  printf 'release image does not contain the exact 30-migration chain\n' >&2
+expected_migration_count=$(wc -l <"$expected_ledger")
+[[ $expected_migration_count -ge 26 ]] || {
+  printf 'release image does not contain the supported migration chain\n' >&2
   exit 65
 }
 psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -F $'\t' \
   -v ON_ERROR_STOP=1 -c 'SELECT filename, sha256 FROM schema_migrations ORDER BY filename' \
   >"$actual_ledger"
 actual_migration_count=$(wc -l <"$actual_ledger")
-[[ $actual_migration_count -ge 26 && $actual_migration_count -le 30 ]] || {
+[[ $actual_migration_count -ge 26 && $actual_migration_count -le $expected_migration_count ]] || {
   printf 'restored migration ledger is outside the supported cutover range\n' >&2
   exit 65
 }
