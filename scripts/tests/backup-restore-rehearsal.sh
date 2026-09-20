@@ -187,7 +187,11 @@ chmod 0555 "${init_script}"
 chmod 0555 "${fixture_directory}"
 chmod 0444 "${fixture_directory}"/*
 
-network_id=$(docker network create --internal --label "${rehearsal_label}" "${network_name}")
+network_options=(--internal)
+if [[ -n ${ROCKINGEST_TEST_NETWORK_SUBNET:-} ]]; then
+  network_options+=(--subnet "$ROCKINGEST_TEST_NETWORK_SUBNET")
+fi
+network_id=$(docker network create "${network_options[@]}" --label "${rehearsal_label}" "${network_name}")
 
 start_database() {
   local container_name=$1

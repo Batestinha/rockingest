@@ -9,7 +9,7 @@ Its root-owned configuration is `/etc/topomare/rockingest/local-release.json`.
 Source, build inputs, registry storage, image archives, verification logs and
 promotion journals live below the encrypted
 `/srv/topomare-data/release-authority` directory. The private registry listens
-only on `127.0.0.1:5055`, requires client certificates, and disables deletion.
+only on the host-scoped `169.254.74.1:5055`, requires client certificates, and disables deletion.
 Signing uses the existing host-profile SSH signer; signing keys never enter
 candidate containers or the application.
 
@@ -85,6 +85,16 @@ The release authority preserves signed evidence and defers when the configured
 least ten verified releases and thirty days; it never automatically removes
 active or rollback images, source history or signed receipts. Restic storage
 keeps its separately provisioned quota and retention policy.
+
+Hosts whose default Docker address pools are full can set the optional
+`verificationNetworkSubnet` in the root-owned authority configuration to an
+unused, aligned private `/28`, for example `10.253.92.0/28` after checking local
+routes and Docker networks. The authority passes it to the sequential browser
+and backup/restore checks. Their networks remain internal and ephemeral; Docker
+rejects an overlap rather than reusing a production network. Direct invocations
+of those two test scripts accept the same subnet as
+`ROCKINGEST_TEST_NETWORK_SUBNET`. This setting does not change application
+networking or weaken any release check.
 
 The recovery machine retains a dedicated encrypted key escrow under
 `/srv/topomare-recovery/rockingest-authority-escrow`. Its age identity is sealed

@@ -26,7 +26,11 @@ trap cleanup EXIT
 
 test "$(docker image inspect --format '{{.Config.User}}' "$web_image")" = "62005:62005"
 test "$(docker image inspect --format '{{.Config.User}}' "$gateway_image")" = "62005:62005"
-docker network create --internal "$network" >/dev/null
+network_options=(--internal)
+if [[ -n ${ROCKINGEST_TEST_NETWORK_SUBNET:-} ]]; then
+  network_options+=(--subnet "$ROCKINGEST_TEST_NETWORK_SUBNET")
+fi
+docker network create "${network_options[@]}" "$network" >/dev/null
 
 docker run --memory 512m --memory-swap 512m --cpus 1 --pids-limit 256 -d --name "$web_container" --network "$network" --network-alias web \
   --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:size=32m,mode=1777 \

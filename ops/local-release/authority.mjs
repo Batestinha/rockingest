@@ -12,7 +12,7 @@ import { validateVerification } from "../../scripts/lib/local-verification.mjs";
 import { stageRecovery } from "./recovery.mjs";
 import { promoteRetainedAssets } from "./retained-assets.mjs";
 import { applicationRuntimeForInventory, assertActivationOwner, assertRollbackHead } from "../../scripts/lib/release-activation.mjs";
-import { checkedProcess, integrationCheck, scanImage } from "./checks.mjs";
+import { checkedProcess, integrationCheck, scanImage, verificationNetworkEnvironment } from "./checks.mjs";
 import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacity.mjs";
 import { randomUUID } from "node:crypto";
 import { stageComponentEvidence } from "./component-evidence.mjs";
@@ -65,6 +65,7 @@ async function configuration() {
   requireValue(Number.isInteger(config.buildMemoryMiB) && config.buildMemoryMiB >= 1024 && config.buildMemoryMiB <= 4096 &&
     Number.isInteger(config.verificationMemoryMiB) && config.verificationMemoryMiB >= 1024 && config.verificationMemoryMiB <= 4096,
   "invalid release resource limits");
+  verificationNetworkEnvironment(config.verificationNetworkSubnet);
   const profile = JSON.parse(await readFile(profileFile, "utf8"));
   const signer = profile.security.localReleaseSigner;
   requireValue(signer?.namespace === "topomare-local-release-v1" && signer.privateKeyFile, "local signer is not provisioned");
@@ -296,7 +297,7 @@ async function buildRelease(context, commit, candidate) {
   }
   for (const name of ["database-roles", "database-secrets", "backup-restore", "browser-runtime", "codex-runtime-boundary", "upload-memory"]) {
     admission(profile, config.verificationMemoryMiB);
-    const result = await integrationCheck(name, inventory, logs); verification.checks.push(result);
+    const result = await integrationCheck(name, inventory, logs, config); verification.checks.push(result);
     requireValue(result.ok, `local integration check failed: ${name}`);
   }
   for (const artifact of inventory.artifacts) {

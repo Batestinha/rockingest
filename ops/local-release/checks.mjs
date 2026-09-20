@@ -14,9 +14,22 @@ export async function checkedProcess(name, command, args, logs, options = {}) {
   return { name, ok: result.status === 0 && !result.error, exitCode: result.status, log, logSha256: sha256(bytes) };
 }
 
-export async function integrationCheck(name, inventory, logs) {
+export function verificationNetworkEnvironment(subnet) {
+  if (subnet === undefined) return { ROCKINGEST_TEST_NETWORK_SUBNET: "" };
+  const match = typeof subnet === "string"
+    ? subnet.match(/^(10|172|192)\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\/28$/u)
+    : null;
+  const octets = match?.slice(1).map(Number) ?? [];
+  requireValue(match && octets.every(value => value <= 255) && octets[3] % 16 === 0 &&
+    (octets[0] === 10 || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+      (octets[0] === 192 && octets[1] === 168)), "verification network must be an aligned private /28 subnet");
+  return { ROCKINGEST_TEST_NETWORK_SUBNET: subnet };
+}
+
+export async function integrationCheck(name, inventory, logs, config = {}) {
   const images = Object.fromEntries(inventory.artifacts.map(artifact => [artifact.role, artifact.reference]));
-  const environment = { ...process.env, CLIMBING_INGEST_API_IMAGE: images.api,
+  const environment = { ...process.env, ...verificationNetworkEnvironment(config.verificationNetworkSubnet),
+    CLIMBING_INGEST_API_IMAGE: images.api,
     CLIMBING_INGEST_PRODUCTION_DATABASE_IMAGE: images.database,
     CLIMBING_INGEST_AUTOMATION_IMAGE: images.automation, CLIMBING_INGEST_DATABASE_ROLE_TEST_IMAGE: images.database,
     CLIMBING_INGEST_BACKUP_TEST_DATABASE_IMAGE: images.database,
