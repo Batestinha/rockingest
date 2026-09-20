@@ -88,7 +88,7 @@ def compact_paths(paths):
     for path in unique:
         assert path.is_absolute()
         if path == registry_recovery.DEPENDENCY: registry_recovery.dependency()
-        elif path == host_tools.ALIAS: host_tools.alias()
+        elif path == host_tools.ALIAS: host_tools.managed_launcher()
         else: assert path.resolve() == path and path.exists()
         assert path.is_relative_to(ROOT) or path.is_relative_to('/etc/topomare') or path.is_relative_to('/opt/topomare') or path == Path('/var/lib/topomare/rockingest/restic-repository') or path in {*source_evidence.backup_paths(), *registry_recovery.backup_paths(), *host_tools.backup_paths()}
         assert path != ROOT and not path.is_relative_to(ROOT / 'artifacts/recovery-restores')

@@ -44,7 +44,7 @@ def directory(logical, root):
     assert info.st_uid == info.st_gid == 0 and not info.st_mode & 0o022
     return {'path': str(logical), 'uid': 0, 'gid': 0, 'mode': format(stat.S_IMODE(info.st_mode), '04o')}
 
-def alias(root=Path('/')):
+def legacy_alias(root=Path('/')):
     physical = root / ALIAS.relative_to('/')
     assert physical.parent.resolve() == physical.parent
     before = physical.lstat()
@@ -58,6 +58,13 @@ def alias(root=Path('/')):
     return {'path': str(ALIAS), 'target': target, 'uid': 0, 'gid': 0,
             'mode': format(stat.S_IMODE(before.st_mode), '04o'), 'sha256': hashlib.sha256(os.fsencode(target)).hexdigest()}
 
+def managed_launcher(root=Path('/')):
+    expected = ("#!/bin/sh\nexec /usr/bin/node '/usr/local/libexec/topomare-host-portability/"
+                "release-manager.mjs' \"$@\"\n").encode()
+    data, receipt = bound_files.read_bound_file(ALIAS, root, mode=0o755, maximum=1024)
+    assert data == expected
+    return receipt
+
 def git(source, args):
     result = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'safe.directory=' + str(source),
         '-C', str(source), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
@@ -66,7 +73,7 @@ def git(source, args):
     assert len(result.stdout) <= 512 * 1024
     return result.stdout
 
-def capture(inventory, root=Path('/')):
+def capture(inventory, root=Path('/'), *, legacy=False):
     if inventory.get('cutoverPhase') != 'evidence_review': return None
     assert inventory['schemaVersion'] == 'rockingest.oci-release-inventory.v4'
     assert inventory['migrationCeiling'] == '038_priority_ingestion_checkpoints.sql'
@@ -113,14 +120,19 @@ def capture(inventory, root=Path('/')):
         files.append(observed)
     assert git(source, ['rev-parse', 'HEAD^{commit}']).decode().strip() == selected['commit']
     assert git(source, ['status', '--porcelain=v1', '--untracked-files=all']).strip() == b''
-    return {'schemaVersion': 'rockingest.host-tool-recovery.v1', 'provenance': provenance, 'files': files,
-            'directories': directories, 'symlinks': [alias(root)], 'sourceObjectsVerified': True}
+    result = {'schemaVersion': 'rockingest.host-tool-recovery.v1' if legacy else 'rockingest.host-tool-recovery.v2',
+              'provenance': provenance, 'files': files, 'directories': directories,
+              'sourceObjectsVerified': True}
+    if legacy: result['symlinks'] = [legacy_alias(root)]
+    else: result['launchers'] = [managed_launcher(root)]
+    return result
 
 def backup_paths():
     return [TOOL_ROOT, ALIAS, SOURCE_ROOT]
 
 def verify_restored(receipt, restored):
-    assert receipt['schemaVersion'] == 'rockingest.host-tool-recovery.v1'
+    assert receipt['schemaVersion'] in {'rockingest.host-tool-recovery.v1', 'rockingest.host-tool-recovery.v2'}
     assert receipt == capture({'schemaVersion': 'rockingest.oci-release-inventory.v4', 'cutoverPhase': 'evidence_review',
-        'migrationCeiling': '038_priority_ingestion_checkpoints.sql'}, restored)
+        'migrationCeiling': '038_priority_ingestion_checkpoints.sql'}, restored,
+        legacy=receipt['schemaVersion'] == 'rockingest.host-tool-recovery.v1')
     git(restored / SOURCE_ROOT.relative_to('/'), ['fsck', '--full'])

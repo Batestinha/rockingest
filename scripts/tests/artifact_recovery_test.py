@@ -418,7 +418,8 @@ class HostToolRecoveryTest(unittest.TestCase):
             'installedRoot': str(self.tools.TOOL_ROOT), 'files': bindings}
         self.write_provenance()
         alias = self.root / self.tools.ALIAS.relative_to('/')
-        alias.symlink_to(self.tools.TOOL_ROOT / 'release-manager.mjs')
+        alias.write_text("#!/bin/sh\nexec /usr/bin/node '/usr/local/libexec/topomare-host-portability/release-manager.mjs' \"$@\"\n")
+        alias.chmod(0o755)
 
     def write_provenance(self):
         file = self.root / self.tools.PROVENANCE.relative_to('/')
@@ -428,6 +429,7 @@ class HostToolRecoveryTest(unittest.TestCase):
 
     def test_exact_installed_tools_and_independent_source_restore_together(self):
         receipt = self.tools.capture(self.inventory, self.root)
+        self.assertEqual(receipt['schemaVersion'], 'rockingest.host-tool-recovery.v2')
         self.assertEqual(receipt['provenance'], self.provenance)
         self.assertEqual(len(receipt['files']), len(self.tools.FILES) + 1)
         restored = Path(self.temporary.name) / 'restored'
@@ -465,8 +467,21 @@ class HostToolRecoveryTest(unittest.TestCase):
         with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
         extra.unlink()
         alias = self.root / self.tools.ALIAS.relative_to('/')
-        alias.unlink(); alias.symlink_to('/tmp/another-manager')
+        original = alias.read_bytes()
+        for substitute in [b'#!/bin/sh\nexec /bin/true "$@"\n', original + b'# changed\n']:
+            alias.write_bytes(substitute); alias.chmod(0o755)
+            with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+        alias.write_bytes(original); alias.chmod(0o777)
         with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+        alias.unlink(); alias.symlink_to(self.tools.TOOL_ROOT / 'release-manager.mjs')
+        with self.assertRaises(AssertionError): self.tools.capture(self.inventory, self.root)
+
+    def test_historical_symlink_receipt_remains_verifiable(self):
+        alias = self.root / self.tools.ALIAS.relative_to('/')
+        alias.unlink(); alias.symlink_to(self.tools.TOOL_ROOT / 'release-manager.mjs')
+        receipt = self.tools.capture(self.inventory, self.root, legacy=True)
+        self.assertEqual(receipt['schemaVersion'], 'rockingest.host-tool-recovery.v1')
+        self.tools.verify_restored(receipt, self.root)
 
     def test_changed_source_checkout_or_missing_git_objects_cannot_pass_restore(self):
         receipt = self.tools.capture(self.inventory, self.root)
