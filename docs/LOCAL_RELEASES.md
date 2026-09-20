@@ -96,6 +96,18 @@ of those two test scripts accept the same subnet as
 `ROCKINGEST_TEST_NETWORK_SUBNET`. This setting does not change application
 networking or weaken any release check.
 
+The 10 GB upload acceptance test uses a disposable 12 GiB filesystem below its
+release attempt for upload output, with a 512 MiB container memory limit. The
+runner accepts only the exact local API image, disables networking, and removes
+its labeled container and mounted test filesystem on completion or failure.
+It reserves the output blocks only when the configured bulk-volume free-space
+minimum remains available. The loop device uses 4 KiB sectors and direct I/O
+to avoid duplicate backing-file page-cache accounting. Process temporary files
+stay in a separate 32 MiB tmpfs. The test loop device gets a strict 64 MiB
+write-back cache budget, restored before detaching it; host-wide policy is unchanged.
+If container termination or unmounting cannot be confirmed, cleanup preserves
+the named test filesystem and reports failure for operator recovery.
+
 The recovery machine retains a dedicated encrypted key escrow under
 `/srv/topomare-recovery/rockingest-authority-escrow`. Its age identity is sealed
 to that machine's host key and TPM2 PCR7. The escrow contains the existing host

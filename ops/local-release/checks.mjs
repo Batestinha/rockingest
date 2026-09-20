@@ -41,11 +41,8 @@ export async function integrationCheck(name, inventory, logs, config = {}) {
     return checkedProcess(name, "bash", [path.join(root, "scripts/tests", scripts[name])], logs, { env: environment });
   }
   requireValue(name === "upload-memory", "unknown integration check");
-  return checkedProcess(name, "docker", ["run", "--rm", "--pull=never", "--network", "none", "--read-only",
-    "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "512m", "--cpus", "1", "--pids-limit", "64",
-    "--tmpfs", "/tmp:rw,nosuid,nodev,size=320m,mode=1777", "--env", "ROCKINGEST_RUN_UPLOAD_LOAD_ACCEPTANCE=1",
-    "--env", "PLATFORM_API_ORIGIN=https://platform.topomare.test", "--env", "ROCKDB_API_ORIGIN=https://rockdb.topomare.test",
-    images.api, "node", "--test", "apps/api/dist/documentUpload.load.test.js"], logs);
+  return checkedProcess(name, "bash", [path.join(root, "scripts/tests/upload-memory-smoke.sh"), images.api, logs,
+    String(config.retention?.minimumFreeGiB)], logs);
 }
 
 export async function scanImage(config, artifact, imageDirectory, logs) {
