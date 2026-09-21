@@ -880,6 +880,22 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             with self.assertRaises(OSError):
                 read_verification_report_file(report, child)
 
+    def test_verification_report_handoff_sets_mode_before_transferring_ownership(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            events: list[str] = []
+            child = CodexChildProcessConfig(12002, 12003, {})
+            with patch(
+                "climbing_ingest_worker.auto_patch.os.fchmod",
+                side_effect=lambda *_args: events.append("chmod"),
+            ), patch(
+                "climbing_ingest_worker.auto_patch.os.fchown",
+                side_effect=lambda *_args: events.append("chown"),
+            ):
+                report = create_verification_report_file(Path(temp_dir), child)
+
+            self.assertEqual(events, ["chmod", "chown"])
+            self.assertTrue(report.is_file())
+
     def test_verification_executable_is_absolute_even_for_relative_path_entries(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {})
         with patch(

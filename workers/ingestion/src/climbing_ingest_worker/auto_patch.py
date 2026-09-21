@@ -2067,8 +2067,11 @@ def create_child_handoff_file(
 ) -> Path:
     descriptor, raw_path = tempfile.mkstemp(prefix=prefix, suffix=suffix, dir=parent)
     try:
-        os.fchown(descriptor, child.uid, child.gid)
+        # Restrict the handoff while the controller still owns it. The
+        # hardened automation container has CAP_CHOWN but deliberately lacks
+        # CAP_FOWNER, so chmod cannot follow the ownership transfer.
         os.fchmod(descriptor, 0o600)
+        os.fchown(descriptor, child.uid, child.gid)
     finally:
         os.close(descriptor)
     return Path(raw_path)
