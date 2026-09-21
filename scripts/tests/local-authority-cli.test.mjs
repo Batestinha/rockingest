@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { parseAuthorityArguments, releaseManagerActivationArgs } from "../../ops/local-release/authority.mjs";
+import { coordinatedReleaseSigning, parseAuthorityArguments, rebasedReleaseFile,
+  releaseManagerActivationArgs } from "../../ops/local-release/authority.mjs";
 
 const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const pageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -59,6 +60,27 @@ test("coordinated activation declares the exact Rockingest service scope", () =>
     "activate", "--profile", "/etc/topomare/host-profile.json",
     "--release", "/signed/release.json", "--services", "rockingest",
   ]);
+});
+
+test("rebased activation preserves coordinated signing policy in an isolated directory", () => {
+  const signing = { method: "ssh-verify-blob", principal: "production-host-release",
+    namespace: "topomare-local-release-v1", allowedSignersSha256: "a".repeat(64),
+    bundleFile: "signatures/release.sig" };
+  const signer = { principal: signing.principal, namespace: signing.namespace,
+    allowedSignersSha256: signing.allowedSignersSha256 };
+  assert.deepEqual(coordinatedReleaseSigning({ signing }, signer), signing);
+  assert.notEqual(coordinatedReleaseSigning({ signing }, signer), signing);
+  assert.equal(rebasedReleaseFile("/signed/attempt", "b".repeat(16)),
+    `/signed/attempt/release-set-rebased-${"b".repeat(16)}/release.json`);
+  for (const changed of [
+    { ...signer, principal: "foreign" },
+    { ...signer, namespace: "foreign" },
+    { ...signer, allowedSignersSha256: "c".repeat(64) },
+  ]) assert.throws(() => coordinatedReleaseSigning({ signing }, changed), /configured local signer/u);
+  for (const values of [["relative", "b".repeat(16)], ["/signed/attempt", "short"],
+    ["/signed/attempt", "B".repeat(16)]]) {
+    assert.throws(() => rebasedReleaseFile(...values), /invalid coordinated release rebase path/u);
+  }
 });
 
 test("actual CLI rejects malformed input before configuration or host admission", () => {

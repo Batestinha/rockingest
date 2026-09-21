@@ -35,6 +35,20 @@ export function releaseManagerActivationArgs(releaseFile) {
   return ["activate", "--profile", profileFile, "--release", releaseFile, "--services", "rockingest"];
 }
 
+export function rebasedReleaseFile(attempt, baseDigest) {
+  requireValue(path.isAbsolute(attempt) && /^[a-f0-9]{16}$/u.test(baseDigest), "invalid coordinated release rebase path");
+  return path.join(attempt, `release-set-rebased-${baseDigest}`, "release.json");
+}
+
+export function coordinatedReleaseSigning(prior, signer) {
+  const expected = { method: "ssh-verify-blob", principal: signer.principal, namespace: signer.namespace,
+    allowedSignersSha256: signer.allowedSignersSha256 };
+  const selected = prior?.signing;
+  requireValue(selected && Object.entries(expected).every(([key, value]) => selected[key] === value) &&
+    typeof selected.bundleFile === "string", "active coordinated release does not use the configured local signer");
+  return structuredClone(selected);
+}
+
 export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 8 * 3600000,
     maxBuffer: 32 * 1024 * 1024, ...options });
@@ -406,14 +420,29 @@ async function activate(context, built) {
     assertPreparedActivationRebase(current, previous, oldTarget, built.source.commit);
     const baseDigest = sha256(await readFile(currentReleaseFile)).slice(0, 16);
     state = { ...state, previousReleaseFile: currentReleaseFile,
-      releaseFile: path.join(built.attempt, `release-set-rebased-${baseDigest}.json`),
+      releaseFile: rebasedReleaseFile(built.attempt, baseDigest),
       supersededReleaseFile: state.releaseFile, rebasedAt: new Date().toISOString() };
     await writeJson(activationFile, state);
   }
   const priorFile = state?.previousReleaseFile ?? await realpath("/etc/topomare/enabled-release-set.json");
   const prior = await readBoundedJson(priorFile);
-  const releaseFile = state?.releaseFile ?? path.join(built.attempt, "release-set.json");
+  let releaseFile = state?.releaseFile ?? path.join(built.attempt, "release-set.json");
+  const existingRelease = await readBoundedJson(releaseFile).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (existingRelease && canonicalJson(existingRelease.signing) !== canonicalJson(prior.signing)) {
+    requireValue(state && ["prepared", "starting"].includes(state.status),
+      "signed release changed the coordinated signing contract");
+    assertPreparedActivationRebase(prior, prior, existingRelease, built.source.commit);
+    const replacement = rebasedReleaseFile(built.attempt, sha256(await readFile(priorFile)).slice(0, 16));
+    state = { ...state, releaseFile: replacement, supersededReleaseFile: releaseFile,
+      signingContractRebasedAt: new Date().toISOString() };
+    releaseFile = replacement;
+    await writeJson(activationFile, state);
+  }
   if (!(await lstat(releaseFile).catch(() => null))) {
+    await mkdir(path.dirname(releaseFile), { recursive: true, mode: 0o700 });
     const release = structuredClone(prior);
     release.releaseSetId = `rockingest-local-${built.source.commit}`;
     release.createdAt = new Date().toISOString();
@@ -423,10 +452,11 @@ async function activate(context, built) {
     app.applicationRuntime = applicationRuntimeForInventory(built.inventory);
     app.images = built.inventory.artifacts.map(artifact => ({ name: artifact.runtimeKey, reference: artifact.reference,
       digest: artifact.digest, platform: "linux/amd64" })).sort((a, b) => a.name.localeCompare(b.name));
-    const releaseName = path.basename(releaseFile, ".json");
-    release.signing = { method: "ssh-verify-blob", principal: signer.principal, namespace: signer.namespace,
-      allowedSignersSha256: signer.allowedSignersSha256,
-      bundleFile: releaseName === "release-set" ? "signatures/release.sig" : `signatures/${releaseName}.sig` };
+    // The platform treats the complete signing object as coordinated host
+    // policy. Keep it byte-for-byte equivalent and isolate rebased manifests
+    // in separate directories so their conventional signature names cannot
+    // collide.
+    release.signing = coordinatedReleaseSigning(prior, signer);
     await writeJson(releaseFile, release);
   }
   state ??= { status: "prepared", previousReleaseFile: priorFile, releaseFile, startedAt: new Date().toISOString() };
