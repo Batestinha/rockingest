@@ -75,6 +75,8 @@ RUN test "$(id -u postgres):$(id -g postgres)" = "999:999"
 RUN set -eux; \
   apt-get update; \
   apt-get dist-upgrade -y; \
+  apt-get install -y --no-install-recommends --only-upgrade \
+    libde265-0=1.0.11-1+deb12u3; \
   apt-get install -y --no-install-recommends \
     acl \
     ca-certificates \
