@@ -356,6 +356,11 @@ test("reviewed launchers expose no arbitrary operation or state-host fallback", 
   assert.match(recoverySsh, /exec \/usr\/bin\/setpriv --no-new-privs \/usr\/bin\/env -i/u);
   assert.match(deploy,
     /expected_status_prefix=\$'outer_sha256='.*\$'\\nlauncher_sha256='/u);
+  assert.match(deploy,
+    /\$'\\nimage_helper_sha256='.*\$'\\nstaged_image='/u);
+  assert.match(deploy,
+    /compute_status == "\$\{expected_status_prefix\}\$\{database_reference\}"/u);
+  assert.doesNotMatch(deploy, /compute_ssh "stage-image/u);
   assert.match(deploy, /topomare\.recovery-executor\.v1/u);
   assert.match(deploy,
     /compute_user == topomare-recovery-executor/u);

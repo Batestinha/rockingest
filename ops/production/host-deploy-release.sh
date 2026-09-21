@@ -917,21 +917,12 @@ if [[ $compute_mode == pinned-ssh ]]; then
     "$release_path/ops/production/recovery-executor-ssh" | awk '{print $1}')
   expected_launcher_sha=$(sha256sum \
     "$release_path/ops/production/recovery-executor-launcher" | awk '{print $1}')
+  expected_helper_sha=$(sha256sum \
+    "$release_path/ops/production/local-recovery-image.py" | awk '{print $1}')
   compute_status=$(compute_ssh "boundary-status $database_reference" </dev/null)
-  expected_status_prefix=$'outer_sha256='"$expected_outer_sha"$'\nlauncher_sha256='"$expected_launcher_sha"$'\nstaged_image='
-  [[ $compute_status == "${expected_status_prefix}absent" \
-     || $compute_status == "${expected_status_prefix}${database_reference}" ]] || {
-    printf 'recovery executor launchers differ from the signed release\n' >&2
-    exit 65
-  }
-  stage_result=$(compute_ssh "stage-image $database_reference" <"$compute_registry_config")
-  [[ $stage_result == "staged_image=$database_reference" ]] || {
-    printf 'recovery executor did not stage the exact signed database image\n' >&2
-    exit 65
-  }
-  [[ $(compute_ssh "boundary-status $database_reference" </dev/null) == \
-     "${expected_status_prefix}${database_reference}" ]] || {
-    printf 'recovery executor did not retain the exact verified database image\n' >&2
+  expected_status_prefix=$'outer_sha256='"$expected_outer_sha"$'\nlauncher_sha256='"$expected_launcher_sha"$'\nimage_helper_sha256='"$expected_helper_sha"$'\nstaged_image='
+  [[ $compute_status == "${expected_status_prefix}${database_reference}" ]] || {
+    printf 'recovery executor does not retain the exact signed database image and reviewed consumer\n' >&2
     exit 65
   }
 fi

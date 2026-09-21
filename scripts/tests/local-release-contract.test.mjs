@@ -94,6 +94,21 @@ test("coordinated runtime binds the exact verified application phase and migrati
     const invalid = structuredClone(next); change(invalid); assert.throws(() => applicationRuntimeForInventory(invalid));
   }
 });
+test("migration 039 authority can validate the running migration 038 inventory during handoff", () => {
+  const running = fixture();
+  running.cutoverPhase = "evidence_review";
+  running.migrationCeiling = "038_priority_ingestion_checkpoints.sql";
+  running.providerContracts.catalogProposalVersion = 2;
+  assert.deepEqual(applicationRuntimeForInventory(running), {
+    cutoverPhase: "evidence_review",
+    migrationCeiling: "038_priority_ingestion_checkpoints.sql",
+  });
+  for (const ceiling of ["037_codex_parser_review.sql", "040_future.sql"]) {
+    const invalid = structuredClone(running);
+    invalid.migrationCeiling = ceiling;
+    assert.throws(() => applicationRuntimeForInventory(invalid), /runtime_invalid/u);
+  }
+});
 test("retained build inputs reject missing, changed and indirect archives", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "rockingest-inputs-"));
   const manifest = { schemaVersion: "rockingest.build-inputs.v1", files: [{ name: "test.tar.gz", sha256: sha256("locked") }] };

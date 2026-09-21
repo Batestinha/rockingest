@@ -4,6 +4,9 @@ import { releaseTargets, codexCliVersion } from "../release-build-contract.mjs";
 export const LOCAL_INVENTORY_SCHEMA = "rockingest.oci-release-inventory.v4";
 export const LOCAL_CUTOVER_PHASE = "evidence_review";
 export const LOCAL_MIGRATION_CEILING = "039_codex_account_login.sql";
+const HISTORICAL_EVIDENCE_REVIEW_CEILINGS = Object.freeze([
+  "038_priority_ingestion_checkpoints.sql",
+]);
 export const LOCAL_RELEASE_PHASES = Object.freeze({
   local_parser_releases: Object.freeze({ migrationCeiling: "030_local_parser_releases.sql", catalogProposalVersion: 1 }),
   evidence_review: Object.freeze({ migrationCeiling: LOCAL_MIGRATION_CEILING, catalogProposalVersion: 2 }),
@@ -44,8 +47,10 @@ export function validateLocalInventory(value) {
   requireValue(validSource(value.source) && HASH.test(value.composeSha256) && HASH.test(value.verificationSha256),
     "local_inventory_source_or_evidence_invalid");
   const phase = Object.hasOwn(LOCAL_RELEASE_PHASES, value.cutoverPhase) ? LOCAL_RELEASE_PHASES[value.cutoverPhase] : null;
-  requireValue(value.codexCliVersion === codexCliVersion && phase &&
-    value.migrationCeiling === phase.migrationCeiling, "local_inventory_runtime_invalid");
+  const compatibleMigration = phase && (value.migrationCeiling === phase.migrationCeiling ||
+    (value.cutoverPhase === "evidence_review" && HISTORICAL_EVIDENCE_REVIEW_CEILINGS.includes(value.migrationCeiling)));
+  requireValue(value.codexCliVersion === codexCliVersion && compatibleMigration,
+    "local_inventory_runtime_invalid");
   const providers = value.providerContracts;
   requireValue(exactKeys(providers, ["browserBoundaryVersion", "catalogProposalVersion", "platformCommit", "rockdbCommit"])
     && providers.browserBoundaryVersion === 3 && providers.catalogProposalVersion === phase.catalogProposalVersion &&
