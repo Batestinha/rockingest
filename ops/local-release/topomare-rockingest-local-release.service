@@ -1,8 +1,9 @@
 [Unit]
-Description=Verify and promote queued Rockingest parser releases locally
-After=docker.service topomare-rockingest.service
+Description=Verify and promote an explicitly approved Rockingest release in maintenance
+After=docker.service topomare-rockingest.service topomare-work-heavy.slice
 Requires=docker.service
 ConditionPathExists=/etc/topomare/rockingest/local-release.json
+ConditionPathExists=/run/topomare/maintenance-jobs/rockingest-local-release.lease
 
 [Service]
 Type=oneshot
@@ -11,6 +12,10 @@ Group=root
 ExecStart=/usr/local/libexec/topomare-rockingest-release/ops/local-release/launcher consume
 SuccessExitStatus=75
 TimeoutStartSec=8h
+Slice=topomare-work-heavy.slice
+MemoryMax=3072M
+MemorySwapMax=0
+CPUQuota=200%
 Nice=10
 IOSchedulingClass=idle
 UMask=0077

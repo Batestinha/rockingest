@@ -1,9 +1,9 @@
 [Unit]
-Description=Check for queued Rockingest local parser releases
+Description=Leave queued Rockingest releases pending until explicit maintenance approval
 
 [Timer]
-OnBootSec=60s
-OnUnitInactiveSec=30s
+OnBootSec=5min
+OnUnitInactiveSec=5min
 Unit=topomare-rockingest-local-release.service
 
 [Install]

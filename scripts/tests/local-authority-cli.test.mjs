@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { parseAuthorityArguments } from "../../ops/local-release/authority.mjs";
 
@@ -8,6 +9,17 @@ const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const pageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const commit = "c".repeat(40);
 const authority = fileURLToPath(new URL("../../ops/local-release/authority.mjs", import.meta.url));
+
+test("local release consumption requires the host maintenance lease and bounded heavy slice", async () => {
+  const launcher = await readFile(new URL("../../ops/local-release/launcher", import.meta.url), "utf8");
+  const service = await readFile(new URL(
+    "../../ops/local-release/topomare-rockingest-local-release.service", import.meta.url), "utf8");
+  assert.match(launcher, /\/run\/topomare\/maintenance-jobs\/rockingest-local-release\.lease/u);
+  assert.match(launcher, /topomare\.maintenance-job-lease\.v1/u);
+  assert.match(service, /ConditionPathExists=\/run\/topomare\/maintenance-jobs\/rockingest-local-release\.lease/u);
+  assert.match(service, /^Slice=topomare-work-heavy\.slice$/mu);
+  assert.match(service, /^MemorySwapMax=0$/mu);
+});
 
 test("authority accepts only the exact retained-page operation and canonical positional UUIDs", () => {
   assert.deepEqual(parseAuthorityArguments(["promote-retained-assets", runId, pageId]), {
