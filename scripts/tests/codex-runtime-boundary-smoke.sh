@@ -167,7 +167,7 @@ try {
   const workspaceStat = await stat(workspace);
   assert.deepEqual(
     [workspaceStat.uid, workspaceStat.gid, workspaceStat.mode & 0o777],
-    [62010, 62010, 0o500]
+    [62010, 62010, 0o501]
   );
 } finally {
   await reclaimCodexTree(root);
