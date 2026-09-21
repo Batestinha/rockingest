@@ -25,13 +25,13 @@ FILES = sorted(['build-release-set.mjs', 'cli.mjs', 'cutover-manager.mjs', 'gate
     'heavy-work-dispatch.mjs', 'heavy-work-runner.mjs', 'work-executor.mjs', 'work-scheduler.mjs',
     'host-inspect.mjs', 'platform-restore-contract.mjs',
     'platform-restore.mjs', 'pressure-guard.mjs', 'readiness-manager.mjs', 'recovery-manager.mjs', 'recovery-snapshot.mjs', 'security-gates.mjs',
-    'rehearsal-manager.mjs', 'release-manager.mjs', 'soak-manager.mjs', 'storage-guard.mjs', 'storage-monitor.mjs',
+    'rehearsal-manager.mjs', 'release-manager.mjs', 'service-sentinel.mjs', 'soak-manager.mjs', 'storage-guard.mjs', 'storage-monitor.mjs',
     'volume-manager.mjs', 'lib/container-policy.mjs', 'lib/contract.mjs', 'lib/gateway.mjs', 'lib/render.mjs',
     'lib/runtime-environment.mjs', 'schemas/host-profile.v1.schema.json', 'schemas/release-set.v1.schema.json',
     'schemas/release-input.v1.schema.json'])
 UPDATED_MODES = {'release-manager.mjs': '0555', 'build-release-set.mjs': '0555', 'cli.mjs': '0555',
     'heavy-work-dispatch.mjs': '0444', 'heavy-work-runner.mjs': '0555', 'work-executor.mjs': '0555',
-    'work-scheduler.mjs': '0555', 'pressure-guard.mjs': '0555', 'storage-monitor.mjs': '0555',
+    'work-scheduler.mjs': '0555', 'pressure-guard.mjs': '0555', 'service-sentinel.mjs': '0555', 'storage-monitor.mjs': '0555',
     'lib/contract.mjs': '0444', 'lib/container-policy.mjs': '0444', 'lib/render.mjs': '0444',
     'schemas/host-profile.v1.schema.json': '0444', 'schemas/release-set.v1.schema.json': '0444',
     'schemas/release-input.v1.schema.json': '0444'}

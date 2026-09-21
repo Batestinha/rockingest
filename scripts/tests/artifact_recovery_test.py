@@ -478,6 +478,8 @@ class HostToolRecoveryTest(unittest.TestCase):
         receipt = self.tools.capture(self.inventory, self.root)
         self.assertEqual(receipt['schemaVersion'], 'rockingest.host-tool-recovery.v2')
         self.assertEqual(receipt['provenance'], self.provenance)
+        self.assertIn('service-sentinel.mjs', self.tools.FILES)
+        self.assertEqual(self.tools.UPDATED_MODES['service-sentinel.mjs'], '0555')
         self.assertEqual(len(receipt['files']), len(self.tools.FILES) + 1)
         restored = Path(self.temporary.name) / 'restored'
         shutil.copytree(self.root, restored, symlinks=True)
