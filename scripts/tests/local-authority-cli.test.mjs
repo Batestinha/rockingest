@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { parseAuthorityArguments } from "../../ops/local-release/authority.mjs";
+import { parseAuthorityArguments, releaseManagerActivationArgs } from "../../ops/local-release/authority.mjs";
 
 const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const pageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -52,6 +52,13 @@ test("existing authority actions keep their exact commit and argument boundaries
       assert.throws(() => parseAuthorityArguments(args), /usage: launcher/u);
     }
   }
+});
+
+test("coordinated activation declares the exact Rockingest service scope", () => {
+  assert.deepEqual(releaseManagerActivationArgs("/signed/release.json"), [
+    "activate", "--profile", "/etc/topomare/host-profile.json",
+    "--release", "/signed/release.json", "--services", "rockingest",
+  ]);
 });
 
 test("actual CLI rejects malformed input before configuration or host admission", () => {

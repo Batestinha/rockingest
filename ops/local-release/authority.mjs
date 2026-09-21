@@ -31,6 +31,10 @@ const coreCompose = ["compose", "--project-name", "rockingest", "--env-file", "/
   "--env-file", "/etc/topomare/rockingest/release.env", "--file", `${coreRoot}/ops/production/compose.yaml`,
   "--file", "/etc/topomare/rockingest/compose.security.yaml"];
 
+export function releaseManagerActivationArgs(releaseFile) {
+  return ["activate", "--profile", profileFile, "--release", releaseFile, "--services", "rockingest"];
+}
+
 export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 8 * 3600000,
     maxBuffer: 32 * 1024 * 1024, ...options });
@@ -458,7 +462,7 @@ async function activate(context, built) {
   if (state.status !== "health_passed") {
   try {
     await checkOwner();
-    execute(releaseManager, ["activate", "--profile", profileFile, "--release", releaseFile]);
+    execute(releaseManager, releaseManagerActivationArgs(releaseFile));
     execute("docker", [...coreCompose, "--profile", "migration", "run", "--rm", "migration"]);
     execute("docker", [...coreCompose, "--profile", "runtime-access", "run", "--rm", "runtime-access"]);
     execute("systemctl", ["reload", "topomare-rockingest.service"]);
@@ -470,7 +474,7 @@ async function activate(context, built) {
   } catch (error) {
     try {
       await checkOwner();
-      execute(releaseManager, ["activate", "--profile", profileFile, "--release", priorFile]);
+      execute(releaseManager, releaseManagerActivationArgs(priorFile));
       execute("systemctl", ["reload", "topomare-rockingest.service"]);
       await healthWindow();
       await writeJson(activationFile, { status: "rolled_back", previousReleaseFile: priorFile, releaseFile });
@@ -528,7 +532,7 @@ async function rollbackPromotion(context, job, save) {
   if (activation && activation.status !== "rolled_back") {
     assertActivationOwner(await readBoundedJson(await realpath("/etc/topomare/enabled-release-set.json")),
       await readBoundedJson(activation.previousReleaseFile), await readBoundedJson(activation.releaseFile));
-    execute(releaseManager, ["activate", "--profile", profileFile, "--release", activation.previousReleaseFile]);
+    execute(releaseManager, releaseManagerActivationArgs(activation.previousReleaseFile));
     execute("systemctl", ["reload", "topomare-rockingest.service"]);
     await healthWindow();
     await writeJson(activationFile, { ...activation, status: "rolled_back" });
