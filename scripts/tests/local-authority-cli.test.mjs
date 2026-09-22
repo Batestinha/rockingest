@@ -115,3 +115,9 @@ test("rollback admission waiver is exact and candidate-bound", () => {
   assert.throws(() => validatedRollbackAdmissionWaiver({ rollbackAdmissionWaiver: { ...waiver, extra: true } }, commit),
     /invalid rollback admission waiver/u);
 });
+
+test("rollback waiver also excludes recovery receipt archival", async () => {
+  const source = await readFile(authority, "utf8");
+  assert.match(source,
+    /if \(!rollbackWaiver\) \{\s+execute\("python3", \[path\.join\(installedRoot, "ops\/local-release\/artifact-recovery\.py"\), "receipts"/u);
+});

@@ -571,7 +571,9 @@ async function activate(context, built) {
       completed: receipt.healthGateCompletedAt, receipt: receiptSha256 });
     await writeJson(path.join(built.attempt, "deployment-receipt.json"), receipt);
     await signBlob(path.join(built.attempt, "deployment-receipt.json"), path.join(built.attempt, "deployment-receipt.sig"), signer);
-    execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "receipts", built.attempt]);
+    if (!rollbackWaiver) {
+      execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "receipts", built.attempt]);
+    }
     await writeJson(path.join(built.attempt, "activation.json"), { status: "succeeded", previousReleaseFile: priorFile, releaseFile, receiptSha256 });
     return receipt;
   } catch (error) {
