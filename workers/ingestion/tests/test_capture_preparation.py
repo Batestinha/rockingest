@@ -213,9 +213,9 @@ class PdfCleanupTests(unittest.TestCase):
                 {'text':'João','confidence':91,'pixelBox':[90,0,100,50]},
                 {'text':'6b+','confidence':89,'pixelBox':[210,0,70,50]},
                 {'text':'?','confidence':75,'pixelBox':[300,0,20,50]}]}]}
-        hocr,excluded=positioned_hocr([region],1000,800)
+        hocr,excluded=positioned_hocr([region],1000,800,(300,300))
         self.assertIn('São',hocr);self.assertIn('João',hocr);self.assertIn('6b+',hocr);self.assertIn('>?</span>',hocr)
-        self.assertIn('bbox 100 160 180 200',hocr);self.assertEqual(excluded,[])
+        self.assertIn('bbox 100 160 180 200',hocr);self.assertIn('scan_res 300 300',hocr);self.assertEqual(excluded,[])
 
     def test_native_text_is_not_duplicated_in_invisible_layer(self):
         from climbing_ingest_worker.cleanup_ocr_plugin import positioned_words

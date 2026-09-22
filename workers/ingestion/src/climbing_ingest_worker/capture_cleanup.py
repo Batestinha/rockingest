@@ -164,7 +164,10 @@ def _object_text(obj, textpage) -> str:
         return ''
     buffer = (ctypes.c_ushort * ((length+1)//2))()
     raw.FPDFTextObj_GetText(obj, textpage, buffer, length)
-    return bytes(buffer).decode('utf-16-le').rstrip('\x00')
+    # PDF text renderers commonly append positioning whitespace to each word
+    # object. It is layout syntax rather than source text and would otherwise
+    # become doubled when object strings are joined for extraction.
+    return bytes(buffer).decode('utf-16-le').rstrip('\x00').rstrip()
 
 
 def inspect_page(page) -> dict:

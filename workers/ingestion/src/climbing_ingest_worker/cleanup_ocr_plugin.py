@@ -131,17 +131,28 @@ def positioned_words(regions: list[dict[str, Any]], width: int, height: int) -> 
     return output, excluded
 
 
-def positioned_hocr(regions: list[dict[str, Any]], width: int, height: int) -> tuple[str, list[dict[str, Any]]]:
+def positioned_hocr(regions: list[dict[str, Any]], width: int, height: int,
+                    dpi: tuple[int, int] | None = None) -> tuple[str, list[dict[str, Any]]]:
     words, excluded = positioned_words(regions, width, height)
-    spans = []
+    lines = []
     for index, word in enumerate(words, 1):
         x1, y1, x2, y2 = word["box"]
-        spans.append(f'<span class="ocrx_word" id="word_1_{index}" title="bbox {x1} {y1} {x2} {y2}; x_wconf {word["confidence"]}">{escape(word["text"])}</span>')
-    body = " ".join(spans)
+        # OCRmyPDF 17's fpdf2 renderer derives the font size and baseline from
+        # the enclosing line rather than from the individual word.  A page-
+        # sized synthetic line therefore turns correctly positioned word
+        # boxes into page-height text objects.  Each immutable accepted word
+        # is an independent tight line so its rendered text remains inside
+        # the exact evidence box even when admitted regions contain multiple
+        # visual lines.
+        lines.append(f'<span class="ocr_line" id="line_1_{index}" title="bbox {x1} {y1} {x2} {y2}">'
+            f'<span class="ocrx_word" id="word_1_{index}" title="bbox {x1} {y1} {x2} {y2}; '
+            f'x_wconf {word["confidence"]}">{escape(word["text"])}</span></span>')
+    body = " ".join(lines)
+    resolution = f'; scan_res {dpi[0]} {dpi[1]}' if dpi else ''
     return (f'<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
             f'<meta name="ocr-system" content="rockingest admitted-positioned-words-v1"/></head><body>'
-            f'<div class="ocr_page" id="page_1" title="bbox 0 0 {width} {height}"><p class="ocr_par"><span class="ocr_line" '
-            f'title="bbox 0 0 {width} {height}">{body}</span></p></div></body></html>', excluded)
+            f'<div class="ocr_page" id="page_1" title="bbox 0 0 {width} {height}{resolution}"><p class="ocr_par">'
+            f'{body}</p></div></body></html>', excluded)
 
 
 class AdmittedEngine(TesseractOcrEngine):
@@ -150,12 +161,17 @@ class AdmittedEngine(TesseractOcrEngine):
         from PIL import Image
         with Image.open(input_file) as image:
             width, height = image.size
+            raw_dpi = image.info.get("dpi")
+        if (not isinstance(raw_dpi, tuple) or len(raw_dpi) != 2 or
+                not all(isinstance(value, (int, float)) and 1 <= value <= 2400 for value in raw_dpi)):
+            raise ValueError("cleanup_input_resolution_unavailable")
+        dpi = round(raw_dpi[0]), round(raw_dpi[1])
         number = re.match(r"^(\d+)", Path(input_file).name)
         if not number:
             raise ValueError("cleanup_page_identity_unavailable")
         manifest_path = Path(os.environ["ROCKINGEST_CLEANUP_REGIONS"])
         regions = json.loads(manifest_path.read_text())[str(int(number.group(1)))]["regions"]
-        hocr, excluded = positioned_hocr(regions, width, height)
+        hocr, excluded = positioned_hocr(regions, width, height, dpi)
         words, _ = positioned_words(regions, width, height)
         Path(output_hocr).write_text(hocr, encoding="utf-8")
         Path(output_text).write_text("\n".join(word["text"] for word in words), encoding="utf-8")
