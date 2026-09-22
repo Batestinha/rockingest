@@ -120,4 +120,6 @@ test("rollback waiver also excludes recovery receipt archival", async () => {
   const source = await readFile(authority, "utf8");
   assert.match(source,
     /if \(!rollbackWaiver\) \{\s+execute\("python3", \[path\.join\(installedRoot, "ops\/local-release\/artifact-recovery\.py"\), "receipts"/u);
+  assert.match(source,
+    /\{ \.\.\.state, status: "succeeded", previousReleaseFile: priorFile, releaseFile, receiptSha256 \}/u);
 });

@@ -574,7 +574,8 @@ async function activate(context, built) {
     if (!rollbackWaiver) {
       execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "receipts", built.attempt]);
     }
-    await writeJson(path.join(built.attempt, "activation.json"), { status: "succeeded", previousReleaseFile: priorFile, releaseFile, receiptSha256 });
+    await writeJson(path.join(built.attempt, "activation.json"),
+      { ...state, status: "succeeded", previousReleaseFile: priorFile, releaseFile, receiptSha256 });
     return receipt;
   } catch (error) {
     // The health gate succeeded. Retry persistence from its durable checkpoint;
