@@ -4,6 +4,7 @@ import { SOURCE_UPLOAD_CHUNK_BYTES } from "@topomare/rockingest-core";
 import { ResumableUploadError } from "../resumableUploadFiles.js";
 import type { ResumableUploadService } from "../resumableUploadService.js";
 import { workspaceActorForRequest } from "../workspaceFacade.js";
+import { authorizeWorkspaceRequest, type WorkspacePlatformAuthorization } from "../workspaceAuthorization.js";
 
 const Params = z.object({ id: z.string().uuid().transform((id) => id.toLowerCase()) });
 const ChunkParams = Params.extend({ offset: z.string().regex(/^(0|[1-9][0-9]{0,10})$/u).transform(Number) });
@@ -23,17 +24,22 @@ async function response(reply: FastifyReply, action: () => Promise<unknown>): Pr
   }
 }
 
-export async function registerResumableUploadRoutes(app: FastifyInstance, service: ResumableUploadService): Promise<void> {
+export async function registerResumableUploadRoutes(app: FastifyInstance, service: ResumableUploadService,
+  platform: WorkspacePlatformAuthorization): Promise<void> {
+  const operator = async (request: FastifyRequest, mutation: boolean): Promise<string> => {
+    await authorizeWorkspaceRequest(platform, request.headers, { permission: "operate", mutation });
+    return owner(request);
+  };
   // Keep the stream outside request.body so the identity guard sees only JSON
   // mutation fields. Authentication and CSRF checks run before this parser.
   app.addContentTypeParser("application/octet-stream", (request, payload, done) => {
     streams.set(request.raw, payload);
     done(null, undefined);
   });
-  app.post("/api/source-uploads", (request, reply) => response(reply, () => service.create(owner(request), request.body)));
-  app.get("/api/source-uploads/:id", (request, reply) => response(reply, () => service.get(owner(request), Params.parse(request.params).id)));
+  app.post("/api/source-uploads", (request, reply) => response(reply, async () => service.create(await operator(request, true), request.body)));
+  app.get("/api/source-uploads/:id", (request, reply) => response(reply, async () => service.get(await operator(request, false), Params.parse(request.params).id)));
   app.put("/api/source-uploads/:id/chunks/:offset", { bodyLimit: SOURCE_UPLOAD_CHUNK_BYTES }, (request, reply) => response(reply, async () => {
-    const ownerId = owner(request);
+    const ownerId = await operator(request, true);
     const params = ChunkParams.parse(request.params);
     const sha256 = z.string().regex(/^[a-f0-9]{64}$/u).parse(request.headers["x-upload-sha256"]);
     const length = Number(request.headers["content-length"]);
@@ -45,6 +51,6 @@ export async function registerResumableUploadRoutes(app: FastifyInstance, servic
     streams.delete(request.raw);
     return service.chunk(ownerId, params.id, params.offset, sha256, body);
   }));
-  app.post("/api/source-uploads/:id/complete", (request, reply) => response(reply, () => service.complete(owner(request), Params.parse(request.params).id)));
-  app.post("/api/source-uploads/:id/cancel", (request, reply) => response(reply, () => service.cancel(owner(request), Params.parse(request.params).id)));
+  app.post("/api/source-uploads/:id/complete", (request, reply) => response(reply, async () => service.complete(await operator(request, true), Params.parse(request.params).id)));
+  app.post("/api/source-uploads/:id/cancel", (request, reply) => response(reply, async () => service.cancel(await operator(request, true), Params.parse(request.params).id)));
 }

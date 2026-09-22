@@ -93,9 +93,9 @@ await registerTopomareBrowserRoutes(
 );
 
 await registerDocumentRoutes(app);
-await registerCaptureRoutes(app);
+await registerCaptureRoutes(app, platformBrowser);
 const resumableUploads = new ResumableUploadService(pool, config.STORAGE_DIR);
-await registerResumableUploadRoutes(app, resumableUploads);
+await registerResumableUploadRoutes(app, resumableUploads, platformBrowser);
 await registerReconciliationRoutes(app);
 await registerEvidenceImageRoutes(app);
 await registerPlaceEvidenceRoutes(app);

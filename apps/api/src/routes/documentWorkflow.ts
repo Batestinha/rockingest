@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { CandidateEntityTypeSchema } from '@topomare/rockingest-core';
 import { config } from '../config.js';
@@ -13,6 +13,7 @@ import { evidenceHash, evidenceOperation, EvidenceReviewError } from '../evidenc
 import type { CatalogPublicationService } from '../catalogPublication.js';
 import type { SubjectPublicationService } from '../subjectPublicationService.js';
 import type { TopomareBrowserRequestContext, TopomareBrowserUpstream } from '../topomareBrowser.js';
+import { authorizeWorkspaceRequest, type WorkspacePermission } from '../workspaceAuthorization.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -24,7 +25,12 @@ const pageQuery = z.object({ limit:z.coerce.number().int().min(1).max(100).defau
 export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candidates: CatalogPublicationService,
   subjects: SubjectPublicationService, upstream: TopomareBrowserUpstream) {
   const prefix = '/api/internal/document-workflow';
-  app.post(`${prefix}/documents/:id/prepare-source`,evidenceHandler(async request=>{
+  const authorized = (permission: WorkspacePermission, mutation: boolean,
+    handler: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => evidenceHandler(async (request,reply) => {
+      await authorizeWorkspaceRequest(upstream,request.headers,{permission,mutation});
+      return handler(request,reply);
+    });
+  app.post(`${prefix}/documents/:id/prepare-source`,authorized('operate',true,async request=>{
     const id=Params.parse(request.params).id,actor=evidenceActor(request);
     const input=z.object({requestId:Id,contentHint:z.enum(['auto','guidebook','topo','general']).default('auto')}).strict().parse(request.body);
     return evidenceOperation(pool,actor,`document.prepare:${id}`,input,async client=>{
@@ -43,14 +49,14 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
       finally{await discardStagedDocumentUpload(staged);}
     });
   }));
-  app.get(`${prefix}/documents/:id/source`, evidenceHandler(async (request, reply) => {
+  app.get(`${prefix}/documents/:id/source`, authorized('read',false,async (request, reply) => {
     evidenceActor(request);const source=await documentSource(pool,Params.parse(request.params).id);
     const handle=await openStorageFileInsideRoot(config.STORAGE_DIR,String(source.storage_path));
     return reply.header('cache-control','no-store').header('x-content-type-options','nosniff')
       .header('content-disposition',`attachment; filename*=UTF-8''${encodeURIComponent(String(source.original_filename).replace(/\.docx$/i,'.pdf'))}`)
       .header('x-source-sha256',source.sha256).type(String(source.media_type)).send(handle.createReadStream({autoClose:true}));
   }));
-  app.get(`${prefix}/inbox`, evidenceHandler(async request => {
+  app.get(`${prefix}/inbox`, authorized('read',false,async request => {
     evidenceActor(request);
     const query = z.object({ bucket:z.enum(['inbox','needs_review','processing','submitted','failed']).default('inbox'),
       q:z.string().trim().max(200).default(''),limit:z.coerce.number().int().min(1).max(100).default(30),
@@ -113,11 +119,11 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     }));
     return { ...snapshot,items,pollAfterMs:5000 };
   }));
-  app.get(`${prefix}/documents/:id/review-workspace`, evidenceHandler(async request => {
+  app.get(`${prefix}/documents/:id/review-workspace`, authorized('read',false,async request => {
     evidenceActor(request); const {id}=Params.parse(request.params);
     const client=await pool.connect();try {const value=await loadReviewWorkspace(client,id);const {bound,...publicView}=value;return publicView;} finally {client.release();}
   }));
-  app.get(`${prefix}/documents/:id/timeline`, evidenceHandler(async request => {
+  app.get(`${prefix}/documents/:id/timeline`, authorized('read',false,async request => {
     evidenceActor(request);const {id}=Params.parse(request.params);pageQuery.parse(request.query);
     const source=await documentSource(pool,id);
     const result=await pool.query(`WITH docs AS(SELECT $1::uuid id UNION SELECT source_document_id FROM source_versions WHERE workspace_document_id=$2)
@@ -140,12 +146,12 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
       ) events ORDER BY at,id LIMIT 1000`,[source.id,source.workspace_document_id??null]);
     return {events:result.rows};
   }));
-  app.post(`${prefix}/documents/:id/issues/:issueId/resolutions`,evidenceHandler(async request=>{
+  app.post(`${prefix}/documents/:id/issues/:issueId/resolutions`,authorized('review',true,async request=>{
     const params=z.object({id:Id,issueId:Id}).strict().parse(request.params);
     return resolveDocumentIssue(evidenceActor(request),params.id,params.issueId,request.body);
   }));
-  app.post(`${prefix}/documents/:id/final-stamp-batches`,evidenceHandler(async request=>stampDocument(evidenceActor(request),Params.parse(request.params).id,request.body)));
-  app.post(`${prefix}/documents/:id/mappings`,evidenceHandler(async request=>{
+  app.post(`${prefix}/documents/:id/final-stamp-batches`,authorized('review',true,async request=>stampDocument(evidenceActor(request),Params.parse(request.params).id,request.body)));
+  app.post(`${prefix}/documents/:id/mappings`,authorized('review',true,async request=>{
     const id=Params.parse(request.params).id,actor=evidenceActor(request);
     const input=z.object({requestId:Id,reviewSetSha256:Hash,mappings:z.array(MappingSchema).max(1000)}).strict().parse(request.body);
     return evidenceOperation(pool,actor,`document.mappings:${id}`,input,async client=>{
@@ -159,7 +165,7 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
       return {revision:view.mappingRevision+1};
     });
   }));
-  app.post(`${prefix}/documents/:id/parser-feedback`,evidenceHandler(async request=>{
+  app.post(`${prefix}/documents/:id/parser-feedback`,authorized('review',true,async request=>{
     const id=Params.parse(request.params).id,actor=evidenceActor(request);
     const input=z.object({requestId:Id,reviewSetSha256:Hash,sourcePageId:Id,component:z.enum(['cleanup','ocr_text','table_reconstruction','normalization','route_parsing']),
       problem:z.string().trim().min(1).max(4000),expectedFact:z.object({entityType:CandidateEntityTypeSchema,displayName:z.string().min(1).max(240),
@@ -241,7 +247,7 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     }
     return {id,attempts:(await pool.query('SELECT * FROM submission_batch_attempts WHERE batch_id=$1 ORDER BY created_at,id',[id])).rows};
   }
-  app.post(`${prefix}/submission-batches`,evidenceHandler(async request=>{
+  app.post(`${prefix}/submission-batches`,authorized('submit',true,async request=>{
     const actor=evidenceActor(request),input=z.object({requestId:Id,documentStampId:Id}).strict().parse(request.body);
     const batch=await evidenceOperation(pool,actor,'submission.batch.seal',input,async client=>{
       const stamp=(await client.query('SELECT * FROM document_final_stamps WHERE id=$1',[input.documentStampId])).rows[0] as Row|undefined;
@@ -265,17 +271,17 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     });
     return submitBatch(batch.id,actor.topomareUserId,upstream.context(request.headers));
   }));
-  app.post(`${prefix}/submission-batches/:id/retry`,evidenceHandler(async request=>{
+  app.post(`${prefix}/submission-batches/:id/retry`,authorized('submit',true,async request=>{
     Empty.parse(request.body);return submitBatch(Params.parse(request.params).id,evidenceActor(request).topomareUserId,upstream.context(request.headers));
   }));
-  app.get(`${prefix}/submission-batches`,evidenceHandler(async request=>{
+  app.get(`${prefix}/submission-batches`,authorized('submit',false,async request=>{
     evidenceActor(request);const query=pageQuery.parse(request.query);
     return {batches:(await pool.query(`SELECT b.*,d.original_filename AS filename,
       (SELECT count(DISTINCT member_id)::int FROM submission_batch_attempts a WHERE a.batch_id=b.id AND a.state='succeeded') AS submitted,
       jsonb_array_length(b.sealed_members) AS total FROM submission_batches b JOIN document_final_stamps s ON s.id=b.document_stamp_id
       JOIN source_documents d ON d.id=s.source_document_id ORDER BY b.created_at DESC LIMIT $1 OFFSET $2`,[query.limit,query.offset])).rows};
   }));
-  app.get(`${prefix}/submission-batches/:id`,evidenceHandler(async request=>{
+  app.get(`${prefix}/submission-batches/:id`,authorized('submit',false,async request=>{
     evidenceActor(request);const {id}=Params.parse(request.params);
     return {batch:(await pool.query('SELECT * FROM submission_batches WHERE id=$1',[id])).rows[0]??null,
       attempts:(await pool.query('SELECT * FROM submission_batch_attempts WHERE batch_id=$1 ORDER BY created_at,id',[id])).rows};

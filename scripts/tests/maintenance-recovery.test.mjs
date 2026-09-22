@@ -23,3 +23,15 @@ test('maintenance restores intended scheduling after success, failure and interr
     await withMaintenance({...options,scheduler:{enabled:async()=>false,start:async()=>assert.fail('disabled scheduling must stay disabled')}},async()=>{});
   } finally {await rm(directory,{recursive:true,force:true});}
 });
+
+test('maintenance catches process interruption long enough to restore scheduling',async()=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),'rockingest-maintenance-signal-'));
+  let starts=0;
+  await assert.rejects(withMaintenance({directory,intent:{action:'release'},
+    scheduler:{enabled:async()=>true,start:async()=>{starts++;}},recover:async()=>{}},async()=>{
+      process.emit('SIGINT');
+    }),/maintenance_interrupted:SIGINT/u);
+  assert.equal(starts,2);
+  const current=JSON.parse(await readFile(path.join(directory,'current.json'),'utf8'));
+  assert.equal(current.state,'interrupted');
+});

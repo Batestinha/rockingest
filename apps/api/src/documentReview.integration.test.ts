@@ -115,12 +115,13 @@ integration('revision-bound corrections preserve proposals and become the approv
 
 integration('submission batches seal every envelope before calls, retain partial successes and retry exact unfinished members', async () => {
   const { default: Fastify } = await import('fastify');
+  const { TopomareBrowserError }=await import('./topomareBrowser.js');
   const { registerWorkspaceFacadeHooks,workspaceFacadeRewriteUrl }=await import('./workspaceFacade.js');
   const { registerDocumentWorkflowRoutes }=await import('./routes/documentWorkflow.js');
   const source=await fixture(['Source A','Source B']);
   const view=await loadReviewWorkspace(pool,source.id);
   const stamp=await stampDocument(actor,source.id,{requestId:randomUUID(),reviewSetSha256:view.reviewSetSha256,outcome:'approved'});
-  let actorId=randomUUID();const submittingActor=actorId;
+  let actorId=randomUUID(),submitGranted=true;const submittingActor=actorId;
   const calls:Array<{kind:string,id:string,body:unknown,actorId:string}>=[];
   const sealed=new Map<string,unknown>();let failOnce=true;
   const service={
@@ -138,7 +139,7 @@ integration('submission batches seal every envelope before calls, retain partial
   const context={host:'review.test',origin:'https://review.test',expectedOrigin:'https://review.test',cookie:'__Host-topomare-session=fixture; __Host-topomare-csrf=fixture',csrf:'fixture',browserAuthorizationPresent:false};
   const authorization={context:()=>context,async requireSession(){return{authenticated:true as const,user:{id:actorId,displayName:'Synthetic submitter'}};},
     async requireReviewAuthorization(){return{topomareUserId:actorId} as never;},async requireOperationAuthorization(){return{topomareUserId:actorId} as never;},
-    async requireSubmissionAuthorization(){return{topomareUserId:actorId} as never;},async requireConfigurationAuthorization(){return{topomareUserId:actorId} as never;}};
+    async requireSubmissionAuthorization(){if(!submitGranted)throw new TopomareBrowserError('central_rejected','Submission grant required',403);return{topomareUserId:actorId} as never;},async requireConfigurationAuthorization(){return{topomareUserId:actorId} as never;}};
   const app=Fastify({rewriteUrl:workspaceFacadeRewriteUrl});
   await registerWorkspaceFacadeHooks(app,{platform:authorization,database:pool});
   await registerDocumentWorkflowRoutes(app,service as never,service as never,authorization as never);
@@ -146,6 +147,10 @@ integration('submission batches seal every envelope before calls, retain partial
   try {
     const bad=await app.inject({method:'POST',url:'/api/workspace/v1/submission-batches',headers,payload:{requestId:randomUUID(),documentStampId:stamp.id,submittedByUserId:actor.topomareUserId}});
     assert.equal(bad.statusCode,400);assert.equal(calls.length,0);
+    submitGranted=false;
+    const forbidden=await app.inject({method:'POST',url:'/api/workspace/v1/submission-batches',headers,payload:{requestId:randomUUID(),documentStampId:stamp.id}});
+    assert.equal(forbidden.statusCode,403,forbidden.body);assert.equal(calls.length,0);
+    submitGranted=true;
     const response=await app.inject({method:'POST',url:'/api/workspace/v1/submission-batches',headers,payload:{requestId:randomUUID(),documentStampId:stamp.id}});
     assert.equal(response.statusCode,200,response.body);
     const batch=response.json();assert.equal(batch.attempts.filter((r:any)=>r.state==='succeeded').length,1);

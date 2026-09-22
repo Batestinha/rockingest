@@ -20,10 +20,19 @@ export async function withMaintenance({ directory, intent, scheduler, recover },
   const record={schemaVersion:'rockingest.maintenance-run.v1',id:randomUUID(),intent,
     state:'running',schedulerEnabled:enabled,startedAt:new Date().toISOString()};
   await atomicJson(current,record);
-  let state='failed';
+  let state='failed', interruptedSignal;
+  const interruptInt=()=>{interruptedSignal??='SIGINT';};
+  const interruptTerm=()=>{interruptedSignal??='SIGTERM';};
+  process.on('SIGINT',interruptInt);process.on('SIGTERM',interruptTerm);
   try {
-    const result=await work();state='succeeded';return result;
+    const result=await work();
+    if(interruptedSignal)throw new Error(`maintenance_interrupted:${interruptedSignal}`);
+    state='succeeded';return result;
+  } catch(error) {
+    if(interruptedSignal)state='interrupted';
+    throw error;
   } finally {
+    process.removeListener('SIGINT',interruptInt);process.removeListener('SIGTERM',interruptTerm);
     // Also applies to failed checks, cancellation and admission deferrals.
     if(enabled)await scheduler.start();
     const receipt={...record,state,finishedAt:new Date().toISOString()};

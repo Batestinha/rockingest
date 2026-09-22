@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../db.js';
 import { CLEANUP_RECIPE } from '../captureService.js';
 import { workspaceActorForRequest } from '../workspaceFacade.js';
+import { authorizeWorkspaceRequest, type WorkspacePlatformAuthorization } from '../workspaceAuthorization.js';
 
 const Params = z.object({ id: z.string().uuid() }).strict();
 const BatchInput = z.object({ label: z.string().trim().min(1).max(255) }).strict();
@@ -22,13 +23,19 @@ function actorId(request: FastifyRequest): string {
   return actor.topomareUserId;
 }
 
-export async function registerCaptureRoutes(app: FastifyInstance) {
+export async function registerCaptureRoutes(app: FastifyInstance, platform: WorkspacePlatformAuthorization) {
+  const operate = async (request: FastifyRequest, mutation: boolean) => {
+    await authorizeWorkspaceRequest(platform, request.headers, { permission: 'operate', mutation });
+    return actorId(request);
+  };
   app.post('/api/internal/ingest-batches', async (request, reply) => {
+    await operate(request, true);
     const { label } = BatchInput.parse(request.body);
     const result = await pool.query('INSERT INTO ingest_batches(owner_user_id,label) VALUES ($1,$2) RETURNING id,label,created_at AS "createdAt"', [actorId(request), label]);
     return reply.code(201).send(result.rows[0]);
   });
   app.get('/api/internal/ingest-batches', async (request) => {
+    await operate(request, false);
     const query = ListQuery.parse(request.query);
     const result = await pool.query(`WITH batches AS(SELECT b.id,b.label,b.created_at AS "createdAt",false AS legacy,count(c.id)::int AS total,
       count(c.id) FILTER (WHERE c.state IN ('promoted','expanded'))::int AS prepared,
@@ -41,6 +48,7 @@ export async function registerCaptureRoutes(app: FastifyInstance) {
     return { batches: result.rows };
   });
   app.get('/api/internal/ingest-batches/:id', async (request, reply) => {
+    await operate(request, false);
     const { id } = Params.parse(request.params);
     const batch = await pool.query('SELECT id,label,created_at AS "createdAt" FROM ingest_batches WHERE id=$1', [id]);
     if (!batch.rowCount) {
@@ -55,11 +63,13 @@ export async function registerCaptureRoutes(app: FastifyInstance) {
     return { ...batch.rows[0], captures: captures.rows, entries: entries.rows };
   });
   app.get('/api/internal/captures/:id', async (request, reply) => {
+    await operate(request, false);
     const { id } = Params.parse(request.params);
     const result = await pool.query(`SELECT ${captureSelection} FROM source_captures c ${captureJoins} WHERE c.id=$1`, [id]);
     return result.rowCount ? result.rows[0] : reply.code(404).send({ code: 'capture_not_found' });
   });
   app.post('/api/internal/captures/:id/cleanup-retry', async (request, reply) => {
+    await operate(request, true);
     const { id } = Params.parse(request.params);
     Empty.parse(request.body);
     const client = await pool.connect();
@@ -78,6 +88,7 @@ export async function registerCaptureRoutes(app: FastifyInstance) {
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
   });
   app.post('/api/internal/captures/:id/cancel', async (request, reply) => {
+    await operate(request, true);
     const {id}=Params.parse(request.params);Empty.parse(request.body);
     const client=await pool.connect();
     try {
