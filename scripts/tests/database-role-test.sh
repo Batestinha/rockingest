@@ -395,8 +395,10 @@ if [[ -n ${CLIMBING_INGEST_API_IMAGE:-} ]]; then
     --tmpfs /tmp:rw,nosuid,nodev,size=128m \
     --env DATABASE_URL="postgresql://climbing_api:${api_password}@${database_host}:5432/climbing_guide_ingest" \
     --env ROCKINGEST_DOCUMENT_DB_TEST_REQUIRED=1 \
+    --env INTERNAL_MUTATION_TOKEN_FILE=/tmp/internal-mutation-token \
     --env PLATFORM_API_ORIGIN=https://platform.topomare.test --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
-    "${CLIMBING_INGEST_API_IMAGE}" node --test apps/api/dist/documentReview.integration.test.js
+    --entrypoint /bin/sh "${CLIMBING_INGEST_API_IMAGE}" -c \
+    'umask 077; printf %s fixture-internal-mutation-token > /tmp/internal-mutation-token; exec node --test apps/api/dist/documentReview.integration.test.js'
 fi
 if [[ -n ${CLIMBING_INGEST_AUTOMATION_IMAGE:-} ]]; then
   docker run --rm --pull=never --network "${ROCKINGEST_TEST_NETWORK:-bridge}" \
