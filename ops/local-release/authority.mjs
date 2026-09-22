@@ -469,8 +469,13 @@ async function activate(context, built) {
   const checkOwner = async () => assertActivationOwner(
     await readBoundedJson(await realpath("/etc/topomare/enabled-release-set.json")), prior, target);
   await checkOwner();
-  execute("/usr/local/libexec/topomare-rockingest-restricted-deploy", [],
-    { input: await readFile(built.envelope), env: { ...process.env, SSH_ORIGINAL_COMMAND: "rockingest-stage-local" } });
+  // Give the restricted deployer a regular file for stdin. Node's synchronous
+  // input pipe can report EPIPE after the deployer has successfully consumed a
+  // larger envelope, which prevents the durable activation checkpoint from
+  // advancing even though staging completed.
+  execute("bash", ["-c", 'exec /usr/local/libexec/topomare-rockingest-restricted-deploy < "$1"',
+    "rockingest-stage-local", built.envelope],
+  { env: { ...process.env, SSH_ORIGINAL_COMMAND: "rockingest-stage-local" } });
   const localSource = path.join(config.sourcesRoot, "rockingest");
   // This is an authority-owned disposable staging checkout, never a retained snapshot.
   if (await lstat(localSource).catch(() => null)) await rm(localSource, { recursive: true });

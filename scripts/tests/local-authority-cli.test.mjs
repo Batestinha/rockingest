@@ -96,3 +96,10 @@ test("actual CLI rejects malformed input before configuration or host admission"
     assert.doesNotMatch(result.stderr, /requires Linux root|local-release\.json|systemctl|Docker|docker/u);
   }
 });
+
+test("authority stages the signed envelope from a regular file", async () => {
+  const source = await readFile(authority, "utf8");
+  assert.ok(source.includes('restricted-deploy < "$1"'));
+  assert.match(source, /"rockingest-stage-local", built\.envelope/u);
+  assert.ok(!source.includes('{ input: await readFile(built.envelope)'));
+});
