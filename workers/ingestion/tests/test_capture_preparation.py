@@ -109,6 +109,27 @@ class PdfCleanupTests(unittest.TestCase):
             self.assertEqual(before['pages'][0]['annotations'],after['pages'][0]['annotations'])
             self.assertTrue(receipt['validation']['passed'])
 
+    def test_image_only_pdf_embeds_the_already_accepted_words_without_fresh_ocr(self):
+        from PIL import Image,ImageDraw,ImageFont
+        from reportlab.pdfgen.canvas import Canvas
+        from reportlab.lib.utils import ImageReader
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/'scan.pdf'
+            image=Image.new('RGB',(1000,500),'white');draw=ImageDraw.Draw(image)
+            draw.text((100,100),'1 São João 6b+ ?',font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',40),fill='black')
+            canvas=Canvas(str(source),pagesize=(500,250));canvas.drawImage(ImageReader(image),0,0,500,250);canvas.save()
+            region={'regionId':'route','role':'text','boundingBox':{'x':.05,'y':.1,'width':.9,'height':.3},
+              'admittedText':'1 São João 6b+ ?','admissionBasis':'ocr_variant_agreement','hypotheses':[{
+                'hypothesisId':'accepted','recipe':'contrast_psm6','text':'1 São João 6b+ ?','imageWidth':900,'imageHeight':150,
+                'preprocessing':{'rotation':0,'deskewDegrees':0},'words':[{'text':text,'confidence':90,'pixelBox':[index*130,10,110,70]}
+                  for index,text in enumerate(['1','São','João','6b+','?'])]}]}
+            (root/'regions-1.json').write_text(json.dumps({'regions':[region]}))
+            output,receipt=clean_pdf(source,root)
+            self.assertNotEqual(output,source)
+            self.assertFalse(receipt['finalExtraction']['freshOcr'])
+            self.assertIn('São João 6b+ ?', ' '.join(item['text'] for item in pdf_snapshot(output)['pages'][0]['hiddenText']))
+            self.assertEqual(pdf_snapshot(source)['pages'][0]['renderSha256'],pdf_snapshot(output)['pages'][0]['renderSha256'])
+
     def test_rebuilds_supported_portuguese_routes_and_keeps_rotated_vector_page(self):
         from PIL import Image, ImageDraw, ImageFont
         from reportlab.pdfgen.canvas import Canvas
@@ -124,7 +145,12 @@ class PdfCleanupTests(unittest.TestCase):
             text=canvas.beginText(30,30);text.setTextRenderMode(3);text.textLine('zqxvzxv rock texture junk');canvas.drawText(text)
             canvas.showPage();canvas.setPageRotation(90);canvas.setFont('Helvetica',16)
             canvas.drawString(40,80,'Native vector map 6a ?');canvas.line(40,60,120,60);canvas.save()
-            (root/'regions-1.json').write_text(json.dumps({'regions':[{'boundingBox':{'x':.05,'y':.1,'width':.85,'height':.2},'admittedText':'1 São João 6b+ ?'}]}))
+            (root/'regions-1.json').write_text(json.dumps({'regions':[{'regionId':'route','role':'text',
+              'boundingBox':{'x':.05,'y':.1,'width':.85,'height':.2},'admittedText':'1 São João 6b+ ?',
+              'admissionBasis':'ocr_variant_agreement','hypotheses':[{'hypothesisId':'positioned','recipe':'contrast_psm6',
+                'text':'1 São João 6b+ ?','imageWidth':1000,'imageHeight':200,'preprocessing':{'rotation':0,'deskewDegrees':0},
+                'words':[{'text':text,'confidence':90,'pixelBox':[index*120,20,100,80]}
+                  for index,text in enumerate(['1','São','João','6b+','?'])]}]}]}))
             (root/'regions-2.json').write_text(json.dumps({'regions':[]}))
             output,receipt=clean_pdf(source,root)
             before,after=pdf_snapshot(source),pdf_snapshot(output)
@@ -176,6 +202,26 @@ class PdfCleanupTests(unittest.TestCase):
         root=etree.XML('<html><body>'+''.join(f'<span class="ocrx_word" title="bbox {i*10} 5 {i*10+8} 15">{word}</span>' for i,word in enumerate(words))+'<span class="ocrx_word" title="bbox 60 70 80 80">João</span></body></html>')
         result=restrict_hocr(etree.ElementTree(root),[region],100,100)
         self.assertEqual([''.join(w.itertext()) for w in result.xpath('//*[contains(@class,"ocrx_word")]')],words[:-1])
+
+    def test_hocr_is_built_directly_from_accepted_positioned_words(self):
+        from climbing_ingest_worker.cleanup_ocr_plugin import positioned_hocr
+        region={'regionId':'route-1','role':'text','boundingBox':{'x':.1,'y':.2,'width':.5,'height':.2},
+            'admittedText':'São João 6b+ ?','admissionBasis':'ocr_variant_agreement','hypotheses':[{
+              'hypothesisId':'accepted','text':'São João 6b+ ?','imageWidth':500,'imageHeight':200,
+              'preprocessing':{'rotation':0,'deskewDegrees':0},'words':[
+                {'text':'São','confidence':92,'pixelBox':[0,0,80,50]},
+                {'text':'João','confidence':91,'pixelBox':[90,0,100,50]},
+                {'text':'6b+','confidence':89,'pixelBox':[210,0,70,50]},
+                {'text':'?','confidence':75,'pixelBox':[300,0,20,50]}]}]}
+        hocr,excluded=positioned_hocr([region],1000,800)
+        self.assertIn('São',hocr);self.assertIn('João',hocr);self.assertIn('6b+',hocr);self.assertIn('>?</span>',hocr)
+        self.assertIn('bbox 100 160 180 200',hocr);self.assertEqual(excluded,[])
+
+    def test_native_text_is_not_duplicated_in_invisible_layer(self):
+        from climbing_ingest_worker.cleanup_ocr_plugin import positioned_words
+        region={'role':'text','boundingBox':{'x':0,'y':0,'width':1,'height':1},'admittedText':'Native text',
+          'admissionBasis':'native_text_agreement','hypotheses':[]}
+        self.assertEqual(positioned_words([region],100,100),([],[]))
 
 
 @unittest.skipUnless(os.environ.get('CAPTURE_TEST_DATABASE_URL'), 'requires isolated capture database')

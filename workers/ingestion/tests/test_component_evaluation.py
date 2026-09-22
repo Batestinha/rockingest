@@ -54,6 +54,8 @@ class ComponentEvaluationTest(unittest.TestCase):
                    "targetBoundingBox":{"x":.1,"y":.2,"width":.4,"height":.2}}
             fixture = component_fixture(gap,region,source_document_id="document",source_page_id="page",image_storage_path=str(source))
             self.assertEqual(fixture["input"]["role"],"text")
+            self.assertEqual(fixture["expectationVerification"]["state"],"human_review_required")
+            self.assertTrue(fixture["expectationVerification"]["independentOfFailedExtraction"])
             self.assertEqual(fixture["sourceCrop"]["sourcePixelBox"],[10,20,50,40])
             self.assertNotEqual(fixture["sourceCrop"]["sha256"],region["cropSha256"])
             metadata=root/"fixture.json"; metadata.write_text(json.dumps(fixture))
@@ -62,6 +64,12 @@ class ComponentEvaluationTest(unittest.TestCase):
             image.putpixel((0,0),(0,0,0)); image.save(source)
             with self.assertRaisesRegex(ValueError,"reviewed crop"):
                 component_fixture(gap,region,source_document_id="document",source_page_id="page",image_storage_path=str(source))
+
+    def test_ambiguous_visual_expectation_cannot_enter_patch_synthesis(self):
+        trigger={**self.fixture(),"expectationVerification":{"state":"human_review_required","machine":None,
+          "independentOfFailedExtraction":True}}
+        with self.assertRaisesRegex(ValueError,"human confirmation"):
+            require_held_out_polarities([trigger,self.fixture("positive","held_out"),self.fixture("negative","held_out","negative")])
 
     def test_visual_origin_marks_only_fields_citing_the_transcription(self):
         from climbing_ingest_worker.ocr_adjudication import _mark_visual_fields

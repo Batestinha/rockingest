@@ -64,7 +64,7 @@ test("Codex auth bind safety is explicit in the production Compose source", () =
 });
 
 test("cutover phases reject a mismatched migration ceiling", () => {
-  for (const [phase, ceiling] of [["local_parser_releases", "030_local_parser_releases.sql"], ["evidence_review", "039_codex_account_login.sql"], ["evidence_review", "043_required_document_review.sql"]]) {
+  for (const [phase, ceiling] of [["local_parser_releases", "030_local_parser_releases.sql"], ["evidence_review", "039_codex_account_login.sql"], ["evidence_review", "043_required_document_review.sql"], ["evidence_review", "044_ocr_processing_generations.sql"]]) {
     const accepted = new Map(environment); accepted.set("ROCKINGEST_CUTOVER_PHASE", phase); accepted.set("ROCKINGEST_MIGRATION_CEILING", ceiling);
     assert.doesNotThrow(() => validateReleaseEnvironment(accepted, { allowExample: true }));
   }

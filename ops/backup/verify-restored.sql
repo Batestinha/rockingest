@@ -10,6 +10,7 @@ DECLARE
   evidence_review_applied boolean;
   qr_capture_applied boolean;
   scheduling_applied boolean;
+  ocr_generations_applied boolean;
 BEGIN
   FOREACH relation_name IN ARRAY ARRAY[
     'areas', 'crags', 'sectors', 'walls', 'routes', 'pitches',
@@ -52,6 +53,37 @@ BEGIN
   SELECT EXISTS (
     SELECT 1 FROM schema_migrations WHERE filename='037_qr_capture_requests.sql'
   ) INTO qr_capture_applied;
+  SELECT EXISTS (
+    SELECT 1 FROM schema_migrations WHERE filename='044_ocr_processing_generations.sql'
+  ) INTO ocr_generations_applied;
+
+  IF ocr_generations_applied THEN
+    FOREACH relation_name IN ARRAY ARRAY[
+      'ocr_stack_manifests','processing_generations','processing_generation_revisions',
+      'verified_extraction_expectations','quality_attempts','ocr_improvement_receipts',
+      'source_finalization_checkpoints'
+    ] LOOP
+      IF to_regclass(format('public.%I',relation_name)) IS NULL THEN
+        RAISE EXCEPTION 'restored OCR generation relation is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    FOREACH relation_name IN ARRAY ARRAY[
+      'processing_generation_identity','quality_attempt_identity','improvement_receipt_verified',
+      'ocr_retry_requires_attempt','document_review_generation_changed'
+    ] LOOP
+      IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname=relation_name AND tgenabled='O' AND NOT tgisinternal) THEN
+        RAISE EXCEPTION 'restored OCR generation trigger is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    IF EXISTS(SELECT 1 FROM processing_generations generation
+      WHERE NOT generation.legacy AND generation.state IN('final','needs_review') AND (
+        generation.final_source_document_id IS NULL OR generation.finalized_at IS NULL OR
+        (SELECT count(*) FROM source_finalization_checkpoints checkpoint
+          WHERE checkpoint.generation_id=generation.id AND checkpoint.passed)<>4
+      )) THEN
+      RAISE EXCEPTION 'restored finalized OCR generation is incomplete';
+    END IF;
+  END IF;
 
   IF qr_capture_applied THEN
     FOREACH relation_name IN ARRAY ARRAY['qr_capture_requests','qr_capture_attempts'] LOOP
@@ -314,14 +346,15 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 43
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43)
+  AND count(*) <= 44
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
   AND (count(*) < 39 OR bool_or(filename='039_codex_account_login.sql'))
   AND (count(*) < 42 OR bool_or(filename='042_review_revision_fences.sql'))
   AND (count(*) < 43 OR bool_or(filename='043_required_document_review.sql'))
+  AND (count(*) < 44 OR bool_or(filename='044_ocr_processing_generations.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

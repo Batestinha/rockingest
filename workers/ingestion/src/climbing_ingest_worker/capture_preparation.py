@@ -83,7 +83,12 @@ def delete_replaced_inputs(db, storage_dir: Path):
                 raise PreparationError('input_deletion_precondition_failed')
             active = conn.execute("SELECT 1 FROM capture_preparation_jobs WHERE capture_id=%s AND state IN ('queued','running')", [capture['id']]).fetchone()
             used = conn.execute('SELECT 1 FROM source_documents WHERE storage_path=%s', [str(received)]).fetchone()
-            if active or used:
+            finalized = conn.execute("""SELECT 1 FROM processing_generations g JOIN source_versions v
+                ON v.workspace_document_id=g.workspace_document_id AND v.source_document_id=g.final_source_document_id
+                WHERE g.final_source_document_id=%s AND g.state IN('final','needs_review')
+                  AND (SELECT count(*) FROM source_finalization_checkpoints f WHERE f.generation_id=g.id AND f.passed)=4""",
+                [receipt['source_document_id']]).fetchone()
+            if active or used or not finalized:
                 continue
             # Missing bytes after a crash mean deletion succeeded before its
             # receipt committed. The validated promoted source remains usable.
@@ -190,15 +195,21 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                     require_lease(conn, job_id, token)
                     for entry, child, target in children:
                         if child:
+                            child_workspace = conn.execute('INSERT INTO workspace_documents DEFAULT VALUES RETURNING id').fetchone()['id']
                             conn.execute("""INSERT INTO source_captures(id,batch_id,owner_user_id,parent_capture_id,filename,
-                                media_type,input_sha256,size_bytes,received_path,origin,content_hint)
-                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                media_type,input_sha256,size_bytes,received_path,origin,content_hint,workspace_document_id)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                                 [child,capture['batch_id'],capture['owner_user_id'],capture['id'],entry['name'],entry['mediaType'],
-                                 entry['sha256'],entry['sizeBytes'],str(target),Jsonb({'archiveSha256':capture['input_sha256'],'entryPath':entry['name']}),capture['content_hint']])
+                                 entry['sha256'],entry['sizeBytes'],str(target),Jsonb({'archiveSha256':capture['input_sha256'],'entryPath':entry['name']}),capture['content_hint'],child_workspace])
+                            generation = conn.execute("""INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_capture_id)
+                                VALUES(%s,1,'provisional',%s) RETURNING id""",[child_workspace,child]).fetchone()
+                            conn.execute("UPDATE source_captures SET processing_generation_id=%s WHERE id=%s",[generation['id'],child])
                             conn.execute('INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version) VALUES (%s,1,%s)',[child,RECIPE])
                         conn.execute("""INSERT INTO archive_entries(archive_capture_id,normalized_path,entry_sha256,size_bytes,capture_id,skipped_reason)
                             VALUES (%s,%s,%s,%s,%s,%s)""",[capture['id'],entry['name'],entry['sha256'],entry['sizeBytes'],child,None if child else 'unsupported_format'])
                     conn.execute("UPDATE source_captures SET state='expanded',updated_at=now() WHERE id=%s",[capture['id']])
+                    conn.execute("""UPDATE processing_generations SET state='superseded',blockers='["archive_expanded_into_child_generations"]'::jsonb
+                        WHERE id=%s AND state='provisional'""",[capture['processing_generation_id']])
                     conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='archive_expanded',completed_at=now() WHERE id=%s",[job_id])
                 return
             prepared = Path(result['prepared'])
@@ -221,18 +232,56 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                     if not document or document['metadata'].get('originalDeletedAt') or file_sha256(Path(document['storage_path'])) != digest:
                         raise PreparationError('existing_source_unavailable')
                 document_id = str(document['id'])
+                stack = evidence.get('ocrStack')
+                stack_sha = stack.get('sha256') if isinstance(stack, dict) else None
+                if stack_sha:
+                    conn.execute("""INSERT INTO ocr_stack_manifests(sha256,manifest) VALUES(%s,%s)
+                        ON CONFLICT(sha256) DO NOTHING""", [stack_sha, Jsonb(stack)])
                 receipt = conn.execute("""INSERT INTO source_cleanup_receipts(capture_id,job_id,source_document_id,input_sha256,output_sha256,
-                    recipe_version,tool_versions,page_mapping,validation,conversion) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                    recipe_version,tool_versions,page_mapping,validation,conversion,ocr_stack_sha256,final_extraction)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                     [capture['id'],job_id,document_id,capture['input_sha256'],digest,RECIPE,Jsonb(evidence['toolVersions']),
-                     Jsonb(evidence['pageMapping']),Jsonb({**evidence['validation'],'issues':evidence['issues']}),Jsonb(conversion) if conversion else None]).fetchone()
+                     Jsonb(evidence['pageMapping']),Jsonb({**evidence['validation'],'issues':evidence['issues']}),Jsonb(conversion) if conversion else None,
+                     stack_sha,Jsonb(evidence.get('finalExtraction')) if evidence.get('finalExtraction') else None]).fetchone()
                 workspace_id = capture['workspace_document_id']
                 if not workspace_id:
                     prior = conn.execute('SELECT workspace_document_id FROM source_versions WHERE source_document_id=%s ORDER BY created_at LIMIT 1',[document_id]).fetchone()
                     workspace_id = prior['workspace_document_id'] if prior else conn.execute('INSERT INTO workspace_documents DEFAULT VALUES RETURNING id').fetchone()['id']
+                conn.execute('SELECT id FROM workspace_documents WHERE id=%s FOR UPDATE',[workspace_id])
                 predecessor = conn.execute('SELECT id FROM source_versions WHERE workspace_document_id=%s ORDER BY created_at DESC,id DESC LIMIT 1',[workspace_id]).fetchone()
-                conn.execute("""INSERT INTO source_versions(workspace_document_id,source_document_id,predecessor_id,cleanup_receipt_id)
-                    VALUES (%s,%s,%s,%s) ON CONFLICT(workspace_document_id,source_document_id) DO NOTHING""",
-                    [workspace_id,document_id,predecessor['id'] if predecessor else None,receipt['id']])
+                input_document = capture.get('origin', {}).get('predecessorDocumentId') or document_id
+                generation = conn.execute("""SELECT * FROM processing_generations WHERE id=%s AND workspace_document_id=%s FOR UPDATE""",
+                    [capture.get('processing_generation_id'),workspace_id]).fetchone()
+                if generation:
+                    if generation['state'] != 'provisional':
+                        raise PreparationError('processing_generation_not_provisional')
+                    generation = conn.execute("""UPDATE processing_generations SET state='finalizing',ocr_stack_sha256=%s
+                        WHERE id=%s RETURNING *""",[stack_sha,generation['id']]).fetchone()
+                else:
+                    # Compatibility for captures queued before generation 044.
+                    generation = conn.execute("""INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_source_document_id,input_capture_id,ocr_stack_sha256)
+                        SELECT %s,COALESCE(max(ordinal),0)+1,'finalizing',%s,%s,%s FROM processing_generations WHERE workspace_document_id=%s
+                        RETURNING *""", [workspace_id,input_document,capture['id'],stack_sha,workspace_id]).fetchone()
+                version = conn.execute("""INSERT INTO source_versions(workspace_document_id,source_document_id,predecessor_id,cleanup_receipt_id,generation_id,revision_role)
+                    VALUES (%s,%s,%s,%s,%s,'final') ON CONFLICT(workspace_document_id,source_document_id) DO NOTHING RETURNING id""",
+                    [workspace_id,document_id,predecessor['id'] if predecessor else None,receipt['id'],generation['id']]).fetchone()
+                if not version:
+                    version = conn.execute("""SELECT id FROM source_versions WHERE workspace_document_id=%s AND source_document_id=%s""",
+                        [workspace_id,document_id]).fetchone()
+                conn.execute("""INSERT INTO processing_generation_revisions(generation_id,source_version_id,role)
+                    VALUES(%s,%s,'final')""", [generation['id'],version['id']])
+                checkpoints = [
+                    ('assembly', {'recipeVersion': RECIPE, 'outputSha256': digest, 'ocrStackSha256': stack_sha}),
+                    ('source_validation', evidence['validation']),
+                    ('final_extraction', evidence.get('finalExtraction') or {'freshOcr': False, 'unchangedNativeSource': True}),
+                    ('publication', {'sourceDocumentId': document_id, 'sourceVersionId': str(version['id']), 'atomicTransaction': True}),
+                ]
+                for phase, checkpoint_evidence in checkpoints:
+                    conn.execute("""INSERT INTO source_finalization_checkpoints(generation_id,phase,source_sha256,evidence,passed)
+                        VALUES(%s,%s,%s,%s,true)""", [generation['id'],phase,digest,Jsonb(checkpoint_evidence)])
+                final_state = 'needs_review' if evidence['issues'] else 'final'
+                conn.execute("""UPDATE processing_generations SET state=%s,final_source_document_id=%s,finalized_at=now()
+                    WHERE id=%s""", [final_state,document_id,generation['id']])
                 deletion = 'pending' if capture['media_type']=='application/pdf' and digest!=capture['input_sha256'] else 'retained'
                 conn.execute("""UPDATE source_captures SET state='promoted',source_document_id=%s,workspace_document_id=%s,
                     deletion_state=%s,updated_at=now() WHERE id=%s""",[document_id,workspace_id,deletion,capture['id']])

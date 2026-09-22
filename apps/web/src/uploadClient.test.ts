@@ -12,7 +12,7 @@ const manifest: SourceUploadManifest = { fileName: "guide.pdf", mediaType: "appl
   chunkSizeBytes: SOURCE_UPLOAD_CHUNK_BYTES, chunkSha256s: ["b".repeat(64)] };
 const file = new File(["%PDF-content"], "guide.pdf", { lastModified: 1, type: "application/pdf" });
 const uploaded = { capture: { id: documentId, filename: "guide.pdf", inputSha256: "c".repeat(64), state: "queued" },
-  preparation: { status: "queued", recipeVersion: "capture-cleanup-v1" }, document: null,
+  preparation: { status: "queued", recipeVersion: "capture-cleanup-v2" }, document: null,
   ingestionRun: null, verifiedSha256: "c".repeat(64) };
 const checkpoint = (requestId: string, committedBytes = 0) => ({ uploadId, requestId, manifestSha256,
   sizeBytes: file.size, chunkSizeBytes: SOURCE_UPLOAD_CHUNK_BYTES, committedBytes, status: "active", expiresAt: "2026-09-16T00:00:00Z" });

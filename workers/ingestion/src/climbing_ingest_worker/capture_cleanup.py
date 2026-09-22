@@ -20,10 +20,25 @@ import sys
 from .capture_formats import PreparationError, MAX_BYTES, validate_docx
 from .evidence import file_sha256, MAX_IMAGE_PIXELS
 
-RECIPE = 'capture-cleanup-v1'
+RECIPE = 'capture-cleanup-v2'
 OCR_VERSION = '17.12.1'
 RENDERER_VERSION = '5.13.0'
 PDF_LIBRARY_VERSION = '10.13.0.post1'
+
+
+def ocr_stack_manifest(engine: dict) -> dict:
+    """Bind recognition behavior, not just the marketing parser version."""
+    from .parser_version import DETERMINISTIC_PARSER_VERSION
+    root = Path(__file__).parent
+    components = {}
+    for name in ('ocr_regions.py', 'rendered_tables.py', 'cleanup_ocr_plugin.py', 'capture_cleanup.py'):
+        components[name] = file_sha256(root / name)
+    value = {'schemaVersion': 'rockingest-ocr-stack.v1', 'parserVersion': DETERMINISTIC_PARSER_VERSION,
+        'engine': engine, 'components': components, 'assembly': 'accepted-positioned-hocr-v1',
+        'visiblePagePolicy': 'preserve-exact-render-v1'}
+    value['sha256'] = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+        ensure_ascii=False).encode('utf-8')).hexdigest()
+    return value
 
 
 def bounded_offline_child():
@@ -227,6 +242,10 @@ def validate_pdf(before: dict, after: dict, allowed: dict) -> dict:
             previously_supported = Counter(normalize_ocr_text(' '.join(r['text'] for r in old['hiddenText'])).split()) & supported
             if (previously_supported - visible) - actual:
                 raise PreparationError('pdf_legitimate_text_missing')
+            adopted = Counter(normalize_ocr_text(' '.join(r['admittedText'] for r in allowed[str(number)]['regions']
+                if r.get('admittedText') and r.get('admissionBasis') != 'native_text_agreement')).split())
+            if adopted - visible - actual:
+                raise PreparationError('pdf_adopted_text_missing')
             for span in new['hiddenText']:
                 box = span['boundingBox']
                 x,y = box['x']+box['width']/2,box['y']+box['height']/2
@@ -249,18 +268,30 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
     checkpoint('inspection', {})
     before = pdf_snapshot(source)
     supported = {}
+    stack = None
     output = source
-    if any(p['hiddenText'] for p in before['pages']):
+    preparation_pages = [number for number, page in enumerate(before['pages'], 1)
+                         if page['hiddenText'] or not page['visibleText']]
+    if preparation_pages:
         from PIL import Image
         from .parsers import DoclingParser
         from .ocr_regions import extract_region_set, engine_manifest, admit_region
         parser = DoclingParser()
         converter = None
         for number in range(1, len(before['pages'])+1):
+            if number not in preparation_pages:
+                supported[str(number)] = {'schemaVersion': 'ocr_region_set_v2', 'engine': {},
+                    'width': 0, 'height': 0, 'regions': []}
+                continue
             cached = scratch / f'regions-{number}.json'
             if cached.exists():
                 region_set = json.loads(cached.read_text())
+                cached_engine = region_set.get('engine')
+                if stack is None and isinstance(cached_engine, dict) and cached_engine:
+                    stack = cached_engine if cached_engine.get('schemaVersion') == 'rockingest-ocr-stack.v1' else ocr_stack_manifest(cached_engine)
             else:
+                if stack is None:
+                    stack = ocr_stack_manifest(engine_manifest())
                 if converter is None:
                     converter = parser._converter()
                 pages = parser._layout_pages('application/pdf', source, scratch, 'capture',
@@ -270,7 +301,7 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                 page = pages[0]
                 with Image.open(page.image_storage_path) as image:
                     # Hidden native text never corroborates itself.
-                    region_set = extract_region_set(image, page.artifact, manifest=engine_manifest(), native_blocks=[])
+                    region_set = extract_region_set(image, page.artifact, manifest=stack, native_blocks=[])
                 for index, region in enumerate(region_set['regions']):
                     if region.get('admissionBasis') == 'valid_table_structure':
                         # Table text may originate in the defective layer.
@@ -280,6 +311,10 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                 cached.write_text(json.dumps(region_set))
             supported[str(number)] = region_set
             checkpoint('cleaning_existing_ocr', {'completedPages': number, 'totalPages': len(before['pages']), 'regionSet': region_set})
+        # Bare cached sets exist only in deterministic tests. Production
+        # checkpoints from v2 always carry the complete stack identity.
+        if stack is None:
+            stack = ocr_stack_manifest({'cachedFixture': True})
         # If the existing invisible layer already passes admission and has no
         # duplicates, preserve the exact original bytes.
         try:
@@ -310,7 +345,13 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
             if not region.get('admittedText') and any(h.get('text') for h in region.get('hypotheses', [])):
                 issues.append({'page':int(number),'regionId':region['regionId'],'boundingBox':region['boundingBox'],
                                'code':region['rejectionReason']})
-    return output, {'validation': validation, 'toolVersions': versions,
+    final_text = [{'page': number, 'hiddenText': page['hiddenText'], 'visibleText': page['visibleText']}
+                  for number, page in enumerate(after['pages'], 1)]
+    final_extraction = {'freshOcr': False, 'pages': final_text}
+    final_extraction['sha256'] = hashlib.sha256(json.dumps(final_extraction, sort_keys=True, separators=(',', ':'),
+        ensure_ascii=False).encode('utf-8')).hexdigest()
+    return output, {'validation': validation, 'toolVersions': versions, 'ocrStack': stack,
+        'finalExtraction': final_extraction,
         'pageMapping': [{'input': i, 'output': i} for i in range(1, len(before['pages'])+1)], 'issues': issues}
 
 

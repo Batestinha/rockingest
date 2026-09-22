@@ -624,6 +624,24 @@ DO $$ BEGIN
 END $$;
 
 DO $$ BEGIN
+  IF to_regclass('public.processing_generations') IS NOT NULL THEN
+    REVOKE ALL ON ocr_stack_manifests,processing_generations,processing_generation_revisions,
+      verified_extraction_expectations,quality_attempts,ocr_improvement_receipts,source_finalization_checkpoints
+      FROM climbing_api,climbing_runtime;
+    GRANT SELECT ON ocr_stack_manifests,processing_generations,processing_generation_revisions,
+      verified_extraction_expectations,quality_attempts,ocr_improvement_receipts,source_finalization_checkpoints
+      TO climbing_api,climbing_runtime;
+    GRANT INSERT ON processing_generations,verified_extraction_expectations TO climbing_api;
+    GRANT UPDATE(state,blockers) ON processing_generations TO climbing_api;
+    GRANT INSERT ON ocr_stack_manifests,processing_generations,processing_generation_revisions,
+      verified_extraction_expectations,quality_attempts,ocr_improvement_receipts,source_finalization_checkpoints
+      TO climbing_runtime;
+    GRANT UPDATE(state,final_source_document_id,ocr_stack_sha256,blockers,finalized_at) ON processing_generations TO climbing_runtime;
+    GRANT UPDATE(state,completed_at) ON quality_attempts TO climbing_runtime;
+  END IF;
+END $$;
+
+DO $$ BEGIN
   IF to_regclass('public.document_review_epochs') IS NOT NULL THEN
     REVOKE ALL ON document_review_epochs,submission_batch_seals FROM climbing_api,climbing_runtime;
     GRANT SELECT,INSERT,UPDATE ON document_review_epochs TO climbing_api,climbing_runtime;

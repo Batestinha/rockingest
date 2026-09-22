@@ -60,6 +60,20 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
       WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) a ON true
     WHERE p.ingestion_run_id=$1 ORDER BY p.page_number,p.id`, [runId])).rows as Row[];
   const cleanup = (await client.query('SELECT * FROM source_cleanup_receipts WHERE id=$1', [source.cleanup_receipt_id])).rows[0] as Row | undefined;
+  const generation = source.workspace_document_id ? (await client.query(`SELECT g.*,
+      CASE WHEN EXISTS(SELECT 1 FROM quality_attempts active WHERE active.generation_id=g.id AND active.state='testing')
+        THEN 'testing_ocr_improvement' WHEN g.state='finalizing' THEN 'finalizing_source' ELSE g.state END AS "preparationStage",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('phase',c.phase,'passed',c.passed,'sourceSha256',c.source_sha256,'evidence',c.evidence)
+        ORDER BY c.phase) FROM source_finalization_checkpoints c WHERE c.generation_id=g.id),'[]'::jsonb) AS checkpoints,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('ordinal',a.ordinal,'state',a.state,'regionId',a.region_id,
+        'fingerprint',a.effective_fingerprint) ORDER BY a.created_at,a.id) FROM quality_attempts a WHERE a.generation_id=g.id),'[]'::jsonb) AS attempts,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('sha256',r.receipt_sha256,'state',r.state,'ocrStackSha256',r.ocr_stack_sha256)
+        ORDER BY r.created_at,r.id) FROM ocr_improvement_receipts r WHERE r.generation_id=g.id),'[]'::jsonb) AS "improvementReceipts",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('id',e.id,'kind',e.expectation_kind,'state',e.verification_state,
+        'cropSha256',e.crop_sha256,'expected',e.expected) ORDER BY e.created_at,e.id) FROM verified_extraction_expectations e
+        WHERE e.generation_id=g.id),'[]'::jsonb) AS expectations
+    FROM processing_generations g WHERE g.workspace_document_id=$1 ORDER BY g.ordinal DESC LIMIT 1`,
+    [source.workspace_document_id])).rows[0] as Row | undefined : undefined;
   const captures = (await client.query(`SELECT id,filename,input_sha256,origin,state,deletion_state,deletion_receipt,created_at
     FROM source_captures WHERE source_document_id=$1 ORDER BY created_at,id`, [documentId])).rows;
   const subjectRows = (await client.query(`SELECT s.id FROM review_subjects s JOIN LATERAL
@@ -110,6 +124,10 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
   const processing = !run || run.status !== 'completed' || runs.some(r => ['queued','processing'].includes(r.status)) || pending.ocr > 0 || pending.review > 0 || !pending.adjudicated;
   const blockers: string[] = [];
   if(currentSourceDocumentId!==documentId)blockers.push('A cleaned successor is current; review its source version');
+  if(generation && (generation.preparationStage==='testing_ocr_improvement' || !['final','needs_review'].includes(generation.state))) blockers.push(
+    generation.preparationStage==='testing_ocr_improvement'?'Testing OCR improvement':'Finalizing source');
+  if(generation?.final_source_document_id && generation.final_source_document_id!==documentId)
+    blockers.push('The finalized generation points to a different source version');
   if (runs[0]?.status === 'failed') blockers.push('Latest processing attempt failed; retry or inspect the run');
   if (source.metadata?.originalDeletedAt) blockers.push('Source bytes unavailable');
   if (processing) blockers.push(pending.ocr > 0 ? 'Waiting for prerequisite OCR' : 'Processing and automated review must finish');
@@ -156,6 +174,9 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
   }
   const reviewEpoch = String((await client.query('SELECT epoch FROM document_review_epochs WHERE source_document_id=$1',[documentId])).rows[0]?.epoch??0);
   const bound = { reviewEpoch,currentSourceDocumentId,source: { id:documentId,sha256:source.sha256,cleanupReceiptId:cleanup?.id ?? null,recipeVersion:cleanup?.recipe_version ?? null },
+    generation:generation?{id:generation.id,ordinal:generation.ordinal,state:generation.state,preparationStage:generation.preparationStage,finalSourceDocumentId:generation.final_source_document_id,
+      ocrStackSha256:generation.ocr_stack_sha256,checkpoints:generation.checkpoints,attempts:generation.attempts,
+      improvementReceipts:generation.improvementReceipts,expectations:generation.expectations}:null,
     run, candidates, subjects, issues, resolutions, mappings:{revision:mappings?.revision??0,values:effectiveMappings}, pending };
   const priorCorrections = (await client.query(`SELECT r.*,d.original_filename FROM document_issue_resolutions r JOIN source_documents d ON d.id=r.source_document_id
     WHERE (r.source_document_id=$1 OR r.source_document_id IN(SELECT source_document_id FROM source_versions WHERE workspace_document_id=$2))
@@ -167,7 +188,7 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     (SELECT count(DISTINCT(member_kind,member_id))::int FROM submission_batch_attempts a WHERE a.batch_id=b.id AND a.state='succeeded') AS submitted
     FROM submission_batches b WHERE b.document_stamp_id=$1`,[stamp.id])).rows[0]??null:null;
   return { documentId,currentSourceDocumentId,workspaceDocumentId:source.workspace_document_id ?? documentId,filename:source.original_filename,mediaType:source.media_type,
-    sourceSha256:source.sha256,cleanup:cleanup ?? null,captures,run,runs,pages,candidates,subjects,issues,mappings:effectiveMappings,
+    sourceSha256:source.sha256,cleanup:cleanup ?? null,generation:generation??null,captures,run,runs,pages,candidates,subjects,issues,mappings:effectiveMappings,
     mappingRevision:mappings?.revision ?? 0,reviewEpoch,resolutions,priorCorrections,members,reviewSetSha256,bound,stamp,submission,
     readiness:{ready:blockers.length===0,processing,blockers,publishableCount:members.filter(m=>m.publishable).length} };
 }

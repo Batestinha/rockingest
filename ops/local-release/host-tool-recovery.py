@@ -80,7 +80,7 @@ def git(source, args):
 def capture(inventory, root=Path('/'), *, legacy=False):
     if inventory.get('cutoverPhase') != 'evidence_review': return None
     assert inventory['schemaVersion'] == 'rockingest.oci-release-inventory.v4'
-    assert inventory['migrationCeiling'] in {'039_codex_account_login.sql', '043_required_document_review.sql'}
+    assert inventory['migrationCeiling'] in {'039_codex_account_login.sql', '043_required_document_review.sql', '044_ocr_processing_generations.sql'}
     raw, provenance_file = bound_files.read_bound_file(PROVENANCE, root, mode=0o444, maximum=262144)
     provenance = json.loads(raw)
     assert set(provenance) == {'schemaVersion', 'sourceRepository', 'source', 'installedRoot', 'files'}

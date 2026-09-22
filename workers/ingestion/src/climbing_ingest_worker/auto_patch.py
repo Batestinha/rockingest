@@ -52,6 +52,7 @@ AUTO_PATCH_ALLOWED_PATHS = {
     "workers/ingestion/src/climbing_ingest_worker/parser_version.py",
     "workers/ingestion/src/climbing_ingest_worker/rendered_tables.py",
     "workers/ingestion/src/climbing_ingest_worker/ocr_regions.py",
+    "workers/ingestion/src/climbing_ingest_worker/cleanup_ocr_plugin.py",
     "workers/ingestion/src/climbing_ingest_worker/topo_extraction.py",
     "workers/ingestion/src/climbing_ingest_worker/map_extraction.py",
     "workers/ingestion/src/climbing_ingest_worker/pdf_objects.py",
@@ -60,6 +61,8 @@ AUTO_PATCH_ALLOWED_PATHS = {
     "workers/ingestion/tests/test_parsers.py",
     "workers/ingestion/tests/test_rendered_tables.py",
     "workers/ingestion/tests/test_ocr_regions.py",
+    "workers/ingestion/tests/test_ocr_quality.py",
+    "workers/ingestion/tests/test_capture_preparation.py",
     "workers/ingestion/tests/test_topo_extraction.py",
     "workers/ingestion/tests/test_map_extraction.py",
     "workers/ingestion/tests/test_pdf_objects.py",
@@ -1819,7 +1822,11 @@ def export_component_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: 
             continue
         fixture = (row.get("suggested_value_json") or {}).get("componentFixture")
         if isinstance(fixture, dict):
-            fixtures.append({**validate_fixture(fixture), "id": row["id"], "partition": "trigger"})
+            fixture = {**validate_fixture(fixture), "id": row["id"], "partition": "trigger"}
+            if fixture.get("expectationVerification", {}).get("state") == "human_review_required":
+                fixture["expectationVerification"] = {**fixture["expectationVerification"], "state": "human_confirmed",
+                    "humanConfirmationEvidenceId": str(row["id"])}
+            fixtures.append(fixture)
     if not fixtures:
         raise RuntimeError("No human-confirmed component evidence is available; intervention required")
     source_documents = sorted({fixture["sourceDocumentId"] for fixture in fixtures})

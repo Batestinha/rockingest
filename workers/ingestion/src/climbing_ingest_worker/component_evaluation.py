@@ -12,7 +12,10 @@ from typing import Any, Mapping
 from .evidence import MAX_REGION_PIXELS, file_sha256, pixel_box, valid_sha256, validate_bbox
 
 SCHEMA_VERSION = "extraction-component-fixture.v1"
-COMPONENTS = frozenset({"ocr_region_classification", "ocr_text", "topo_detection", "topo_label_extraction", "topo_matching", "map_extraction", "coordinate_extraction", "legend_extraction", "guidebook_attributes", "rating_extraction", "chart_extraction"})
+COMPONENTS = frozenset({"ocr_region_classification", "ocr_segmentation", "native_text_admission", "ocr_recipe",
+    "ocr_text", "table_reconstruction", "pdf_text_layer_assembly", "topo_detection", "topo_label_extraction",
+    "topo_matching", "map_extraction", "coordinate_extraction", "legend_extraction", "guidebook_attributes",
+    "rating_extraction", "chart_extraction"})
 
 
 def component_fixture(gap: Mapping[str, Any], region: Mapping[str, Any], *, source_document_id: str,
@@ -46,12 +49,18 @@ def component_fixture(gap: Mapping[str, Any], region: Mapping[str, Any], *, sour
                 source_crop = {"storagePath": image_storage_path, "sha256": hashlib.sha256(target.getvalue()).hexdigest(),
                                "sourcePixelBox": list(pixels)}
     target_role = gap.get("targetRole", region["role"]) if positive else region["role"]
+    verification_state = gap.get("expectationVerificationState", "human_review_required")
+    if verification_state == "machine_verified" and not isinstance(gap.get("machineVerification"), dict):
+        raise ValueError("Machine-verified expectation requires separate verification evidence")
     return {"schemaVersion": SCHEMA_VERSION, "component": gap["component"], "partition": "trigger", "polarity": gap["polarity"],
         "sourceDocumentId": source_document_id, "sourcePageId": source_page_id,
         "sourceCrop": source_crop,
         "input": {"role": target_role, "layoutText": "" if positive else region.get("layoutText", ""),
                   "nativeText": "" if positive else region.get("nativeText", ""), "rows": None if positive else region.get("rows")},
-        "expected": {"admittedText": gap["evidenceText"] if positive else "", "ordinaryProse": bool(positive and gap.get("targetRole", region["role"]) in {"text", "table"})}}
+        "expected": {"admittedText": gap["evidenceText"] if positive else "", "ordinaryProse": bool(positive and gap.get("targetRole", region["role"]) in {"text", "table"})},
+        "expectationVerification": {"state": verification_state, "machine": gap.get("machineVerification"),
+            "independentOfFailedExtraction": positive and not any(gap["evidenceText"] in str(region.get(key) or "")
+                for key in ("layoutText", "nativeText", "admittedText"))}}
 
 
 def validate_fixture(fixture: Any) -> dict[str, Any]:
@@ -61,6 +70,14 @@ def validate_fixture(fixture: Any) -> dict[str, Any]:
         raise ValueError("Component fixtures need a protected partition and polarity")
     if not isinstance(fixture.get("input"), dict) or not isinstance(fixture.get("expected"), dict) or not fixture["expected"]:
         raise ValueError("Component fixture must make a nonempty extraction assertion")
+    verification = fixture.get("expectationVerification")
+    if verification is not None:
+        if not isinstance(verification, dict) or verification.get("state") not in {"machine_verified","human_review_required","human_confirmed"}:
+            raise ValueError("Component fixture expectation verification is invalid")
+        if verification["state"] == "machine_verified" and not isinstance(verification.get("machine"), dict):
+            raise ValueError("Machine verification must be recorded separately from human confirmation")
+        if fixture["polarity"] == "positive" and verification.get("independentOfFailedExtraction") is not True:
+            raise ValueError("Correct text cannot already occur in the failed extraction")
     if "sourceCrop" in fixture:
         crop = fixture["sourceCrop"]
         if not isinstance(crop, dict) or set(crop) != {"storagePath", "sha256", "sourcePixelBox"}:
@@ -146,7 +163,7 @@ def evaluate_component(fixture: dict[str, Any], *, workspace: Path) -> dict[str,
             image.close()
             raise ValueError("Component fixture crop exceeds decode bound")
     try:
-        if component in {"ocr_region_classification", "ocr_text", "topo_label_extraction"}:
+        if component in {"ocr_region_classification", "ocr_segmentation", "native_text_admission", "ocr_recipe", "ocr_text", "topo_label_extraction", "table_reconstruction"}:
             if image is None:
                 raise ValueError("OCR component evaluation needs actual evidence pixels")
             from .ocr_regions import extract_region_set
@@ -155,6 +172,10 @@ def evaluate_component(fixture: dict[str, Any], *, workspace: Path) -> dict[str,
             result = extract_region_set(image, {"regions": [region]}, manifest={"fixture": fixture.get("id")},
                 native_blocks=[{"boundingBox": full, "text": data["nativeText"]}] if data.get("nativeText") else [])
             actual = result["regions"][0]
+        elif component == "pdf_text_layer_assembly":
+            from .cleanup_ocr_plugin import positioned_words
+            words, excluded = positioned_words(data["regions"], int(data["width"]), int(data["height"]))
+            actual = {"words": words, "excluded": excluded, "freshOcr": False}
         elif component == "topo_detection":
             from .topo_extraction import detect_topo
             if image is None:
@@ -218,6 +239,9 @@ def require_held_out_polarities(fixtures: list[dict[str, Any]], *, require_work_
     components = [fixture for fixture in fixtures if fixture.get("schemaVersion") == SCHEMA_VERSION]
     if not components:
         return
+    if any(fixture.get("expectationVerification", {}).get("state") == "human_review_required"
+           for fixture in components if fixture.get("partition") == "trigger"):
+        raise ValueError("Ambiguous image-backed expectation requires human confirmation before patch synthesis")
     trigger_sources = {fixture["sourceDocumentId"] for fixture in components if fixture["partition"] == "trigger"}
     held_out = [fixture for fixture in components if fixture["partition"] == "held_out"]
     if {fixture["polarity"] for fixture in held_out} != {"positive", "negative"} or any(fixture["sourceDocumentId"] in trigger_sources for fixture in held_out):

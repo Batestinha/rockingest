@@ -20,6 +20,12 @@ const Id = z.string().uuid();
 const Params = z.object({ id:Id }).strict();
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 const Empty = z.object({}).strict();
+const PixelExpectation = z.object({kind:z.enum(['ocr_text','table_cells','exclusion']),regionId:z.string().min(1).max(200),
+  cropSha256:Hash,boundingBox:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),
+    width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict(),extractionVersion:z.string().min(1).max(200),
+  expectedText:z.string().max(24000).optional(),excludedText:z.string().max(24000).optional(),
+  cells:z.array(z.object({rowIndex:z.number().int().min(0).max(4095),columnIndex:z.number().int().min(0).max(4095),
+    text:z.string().max(2000)}).strict()).max(4096).optional()}).strict();
 const pageQuery = z.object({ limit:z.coerce.number().int().min(1).max(100).default(30),offset:z.coerce.number().int().nonnegative().default(0) }).strict();
 
 export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candidates: CatalogPublicationService,
@@ -111,7 +117,7 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
         } else {
           const view=await loadReviewWorkspace(pool,String(item.id));
           Object.assign(item,{issueCount:view.issues.filter(i=>!i.resolution).length+view.subjects.reduce((n,s)=>n+s.reviewIssues.length,0),
-            readiness:view.readiness,prerequisites:view.bound.pending,
+            readiness:view.readiness,prerequisites:view.bound.pending,generation:view.generation,
             nextAction:item.bucket==='submitted'?(view.stamp?.outcome==='reviewed_empty'?'Review finished — nothing to submit':'Inspect RockDB receipts'):
               view.readiness.processing?view.readiness.blockers[0]:view.stamp?'Submit approved document':view.readiness.ready?'Approve document':'Resolve review issues'});
         }
@@ -137,6 +143,15 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
         UNION ALL SELECT id,'parser_feedback',created_at,jsonb_build_object('component',component,'problem',problem,'clusterId',cluster_id) FROM parser_feedback_links WHERE source_document_id IN(SELECT id FROM docs)
         UNION ALL SELECT p.id,'preparation_'||p.phase,p.created_at,p.evidence FROM processing_checkpoints p JOIN source_captures c ON c.id=p.resource_id
           WHERE p.resource_type='capture' AND(c.source_document_id IN(SELECT id FROM docs) OR c.workspace_document_id=$2)
+        UNION ALL SELECT g.id,'processing_generation',g.created_at,jsonb_build_object('ordinal',g.ordinal,'state',g.state,
+          'ocrStackSha256',g.ocr_stack_sha256,'finalSourceDocumentId',g.final_source_document_id,'blockers',g.blockers)
+          FROM processing_generations g WHERE g.workspace_document_id=$2
+        UNION ALL SELECT c.id,'finalization_'||c.phase,c.created_at,c.evidence||jsonb_build_object('passed',c.passed,'sourceSha256',c.source_sha256)
+          FROM source_finalization_checkpoints c JOIN processing_generations g ON g.id=c.generation_id WHERE g.workspace_document_id=$2
+        UNION ALL SELECT a.id,'ocr_improvement_'||a.state,a.created_at,jsonb_build_object('ordinal',a.ordinal,'regionId',a.region_id,
+          'fingerprint',a.effective_fingerprint) FROM quality_attempts a JOIN processing_generations g ON g.id=a.generation_id WHERE g.workspace_document_id=$2
+        UNION ALL SELECT r.id,'ocr_improvement_receipt',r.created_at,jsonb_build_object('receiptSha256',r.receipt_sha256,'state',r.state,
+          'ocrStackSha256',r.ocr_stack_sha256) FROM ocr_improvement_receipts r JOIN processing_generations g ON g.id=r.generation_id WHERE g.workspace_document_id=$2
         UNION ALL SELECT p.id,'patch_'||p.phase,p.created_at,p.evidence FROM processing_checkpoints p JOIN auto_patch_runs a ON a.id=p.resource_id
           WHERE p.resource_type='parser_patch' AND EXISTS(SELECT 1 FROM parser_gap_evidence e WHERE e.cluster_id=a.cluster_id AND e.source_document_id IN(SELECT id FROM docs))
         UNION ALL SELECT a.id,'parser_patch',a.created_at,jsonb_build_object('status',a.status,'error',a.error_message,'branch',a.branch_name)
@@ -169,35 +184,67 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     const id=Params.parse(request.params).id,actor=evidenceActor(request);
     const input=z.object({requestId:Id,reviewSetSha256:Hash,sourcePageId:Id,component:z.enum(['cleanup','ocr_text','table_reconstruction','normalization','route_parsing']),
       problem:z.string().trim().min(1).max(4000),expectedFact:z.object({entityType:CandidateEntityTypeSchema,displayName:z.string().min(1).max(240),
-        grade:z.string().max(32).optional(),sourceText:z.string().min(1).max(4000),extractionVersion:z.string().min(1).max(200)}).strict()}).strict().parse(request.body);
+        grade:z.string().max(32).optional(),sourceText:z.string().min(1).max(4000),extractionVersion:z.string().min(1).max(200)}).strict().optional(),
+      expectedImage:PixelExpectation.optional()}).strict().refine(value=>Boolean(value.expectedFact)!==Boolean(value.expectedImage),
+        'Provide exactly one cited fact or image-backed expectation').parse(request.body);
     return evidenceOperation(pool,actor,`document.feedback:${id}`,input,async client=>{
       await lockDocument(client,id);
       const view=await loadReviewWorkspace(client,id);
       if(view.reviewSetSha256!==input.reviewSetSha256)throw new EvidenceReviewError(409,'stale_review_set','Reload changed review evidence');
       const page=view.pages.find(p=>p.id===input.sourcePageId);
-      if(!page || !String(page.text??'').includes(input.expectedFact.sourceText))throw new EvidenceReviewError(400,'unsupported_expectation','Expected fact requires exact cited source text');
-      if(input.expectedFact.extractionVersion!==page.extractionVersion ||
-        (['sport_route','boulder_problem'].includes(input.expectedFact.entityType)&&/^(sector|setor|section|page|página)(\s+\d+)?$/iu.test(input.expectedFact.displayName)))
-        throw new EvidenceReviewError(400,'unsupported_expectation','Expected facts must match the current extraction and cannot turn a heading into a route');
       const normalized=(value:string)=>value.normalize('NFC').toLocaleLowerCase('pt-PT').replace(/\s+/gu,' ').trim();
-      if(!normalized(input.expectedFact.sourceText).includes(normalized(input.expectedFact.displayName))||
-        (input.expectedFact.grade&&!normalized(input.expectedFact.sourceText).includes(normalized(input.expectedFact.grade))))
-        throw new EvidenceReviewError(400,'unsupported_expectation','The expected name and grade must occur in the cited text');
-      const fact={...input.expectedFact,sourcePageId:input.sourcePageId};
+      if(!page)throw new EvidenceReviewError(400,'unsupported_expectation','Expectation page is not part of the current extraction');
+      let expectationId:string|null=null;
+      let fact:Row;
+      if(input.expectedImage) {
+        const expectation=input.expectedImage;
+        if(expectation.extractionVersion!==page.extractionVersion || !view.generation)
+          throw new EvidenceReviewError(400,'unsupported_expectation','Image expectations require the current finalized generation and extraction');
+        const regions=page.artifact?.ocrRegionSet?.regions??[];
+        const region=regions.find((item:Row)=>item.regionId===expectation.regionId&&item.cropSha256===expectation.cropSha256);
+        const sameBox=(left:Row,right:Row)=>['x','y','width','height'].every(key=>Math.abs(Number(left?.[key])-Number(right?.[key]))<1e-9);
+        if(!region||!sameBox(region.boundingBox,expectation.boundingBox))
+          throw new EvidenceReviewError(400,'unsupported_expectation','Image expectation does not match exact current region pixels');
+        if(expectation.kind==='ocr_text'&&(!expectation.expectedText?.trim()||normalized(String(page.text??'')).includes(normalized(expectation.expectedText))))
+          throw new EvidenceReviewError(400,'unsupported_expectation','Correct OCR text must be nonempty and absent from the failed extraction');
+        if(expectation.kind==='exclusion'&&(!expectation.excludedText?.trim()||!normalized(String(page.text??'')).includes(normalized(expectation.excludedText))))
+          throw new EvidenceReviewError(400,'unsupported_expectation','An exclusion must identify text present in the failed extraction');
+        if(expectation.kind==='table_cells'&&(!expectation.cells?.length||new Set(expectation.cells.map(cell=>`${cell.rowIndex}:${cell.columnIndex}`)).size!==expectation.cells.length))
+          throw new EvidenceReviewError(400,'unsupported_expectation','Table expectations require unique bounded cells');
+        expectationId=randomUUID();
+        const expected={...(expectation.expectedText?{text:expectation.expectedText}:{}),
+          ...(expectation.excludedText?{excludedText:expectation.excludedText}:{}),...(expectation.cells?{cells:expectation.cells}:{})};
+        await client.query(`INSERT INTO verified_extraction_expectations(id,generation_id,source_page_id,region_id,crop_sha256,bounding_box,
+          extraction_version,expectation_kind,expected,verification_state,human_actor_user_id)
+          VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,'human_confirmed',$10)`,[expectationId,view.generation.id,input.sourcePageId,
+          expectation.regionId,expectation.cropSha256,JSON.stringify(expectation.boundingBox),expectation.extractionVersion,expectation.kind,
+          JSON.stringify(expected),actor.topomareUserId]);
+        fact={...expectation,sourcePageId:input.sourcePageId,expectationId};
+      } else {
+        const expected=input.expectedFact!;
+        if(!String(page.text??'').includes(expected.sourceText))throw new EvidenceReviewError(400,'unsupported_expectation','Expected fact requires exact cited source text');
+        if(expected.extractionVersion!==page.extractionVersion ||
+          (['sport_route','boulder_problem'].includes(expected.entityType)&&/^(sector|setor|section|page|página)(\s+\d+)?$/iu.test(expected.displayName)))
+          throw new EvidenceReviewError(400,'unsupported_expectation','Expected facts must match the current extraction and cannot turn a heading into a route');
+        if(!normalized(expected.sourceText).includes(normalized(expected.displayName))||
+          (expected.grade&&!normalized(expected.sourceText).includes(normalized(expected.grade))))
+          throw new EvidenceReviewError(400,'unsupported_expectation','The expected name and grade must occur in the cited text');
+        fact={...expected,sourcePageId:input.sourcePageId};
+      }
       const clusterId=randomUUID(),feedbackId=randomUUID();
       const component={route_parsing:'route_parser',normalization:'normalizer',table_reconstruction:'table_reconstruction',ocr_text:'ocr_text',cleanup:'cleanup'}[input.component];
-      const requiresPixels=['cleanup','ocr_text'].includes(input.component);
+      const requiresPixels=['cleanup','ocr_text','table_reconstruction'].includes(input.component);
       await client.query(`INSERT INTO parser_gap_clusters(id,component,gap_key,summary,parser_version,status,accepted_count,source_document_count,
         finding_count,eligibility_json) VALUES($1,$2,$3,$4,$5,$6,1,1,1,$7::jsonb)`,[clusterId,component,`document-feedback:${feedbackId}`,input.problem,
-        input.expectedFact.extractionVersion,requiresPixels?'blocked':'eligible',JSON.stringify({eligible:!requiresPixels,
-          ...(requiresPixels?{blockedReason:'source_bound_pixel_fixture_required'}:{basis:'human_confirmed_expected_fact'})})]);
+        fact.extractionVersion,requiresPixels?'blocked':'eligible',JSON.stringify({eligible:!requiresPixels,
+          ...(requiresPixels?{blockedReason:'independent_regressions_required',expectationId}:{basis:'human_confirmed_expected_fact'})})]);
       await client.query(`INSERT INTO parser_gap_evidence(cluster_id,source_kind,source_id,source_document_id,source_page_id,parser_version,
         component,gap_key,human_status,severity,entity_type,evidence_text,problem,suggested_value_json)
         VALUES($1,'document_feedback',$2,$3,$4,$5,$6,$7,'accepted','medium',$8,$9,$10,$11::jsonb)`,[clusterId,feedbackId,view.documentId,
-        input.sourcePageId,input.expectedFact.extractionVersion,component,`document-feedback:${feedbackId}`,fact.entityType,fact.sourceText,input.problem,
+        input.sourcePageId,fact.extractionVersion,component,`document-feedback:${feedbackId}`,fact.entityType??null,fact.sourceText??fact.expectedText??fact.excludedText??JSON.stringify(fact.cells),input.problem,
         JSON.stringify({expectedFact:fact})]);
-      const result=await client.query(`INSERT INTO parser_feedback_links(source_document_id,ingestion_run_id,source_page_id,component,expected_fact,problem,actor_user_id,id,cluster_id)
-        VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9) RETURNING id,cluster_id AS "clusterId"`,[view.documentId,view.run!.id,input.sourcePageId,input.component,JSON.stringify(fact),input.problem,actor.topomareUserId,feedbackId,clusterId]);
+      const result=await client.query(`INSERT INTO parser_feedback_links(source_document_id,ingestion_run_id,source_page_id,component,expected_fact,problem,actor_user_id,id,cluster_id,expectation_id)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10) RETURNING id,cluster_id AS "clusterId"`,[view.documentId,view.run!.id,input.sourcePageId,input.component,JSON.stringify(fact),input.problem,actor.topomareUserId,feedbackId,clusterId,expectationId]);
       return result.rows[0];
     });
   }));

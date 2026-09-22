@@ -25,8 +25,12 @@ def load_region_set(conn: Any, *, ingestion_run_id: str, source_page_id: str, ar
     prior_by_id = {row["region_id"]: row["payload"] for row in prior}
     result["regions"] = [dict(prior_by_id.get(region["regionId"], region)) for region in result["regions"]]
     retry_rows = conn.execute(
-        """SELECT payload FROM extraction_artifacts WHERE ingestion_run_id=%s AND source_page_id=%s
-           AND artifact_type='ocr_region_retry_v1' ORDER BY created_at,id""",
+        """SELECT artifact.payload FROM extraction_artifacts artifact
+           JOIN ocr_retry_jobs job ON job.artifact_id=artifact.id
+           JOIN ocr_improvement_receipts receipt ON receipt.quality_attempt_id=job.quality_attempt_id
+             AND (receipt.state='deployed' OR (receipt.state='tested' AND receipt.deployment_identity->>'reuse'='available_recipe'))
+           WHERE artifact.ingestion_run_id=%s AND artifact.source_page_id=%s
+             AND artifact.artifact_type='ocr_region_retry_v1' ORDER BY artifact.created_at,artifact.id""",
         [ingestion_run_id, source_page_id],
     ).fetchall()
     region_index = {r["regionId"]: i for i, r in enumerate(result["regions"])}
@@ -122,7 +126,23 @@ def persist_page_adjudication(db: Any, *, job: Any, source_page_id: str, runtime
                      sequence, action["action"], result["retryCount"], action["cropSha256"], Jsonb(result)],
                 ).fetchone()
                 if action["action"] == "retry_with_recipe":
-                    conn.execute("INSERT INTO ocr_retry_jobs (adjudication_id) VALUES (%s)", [inserted["id"]])
+                    from .ocr_quality import attempt_fingerprint
+                    generation = conn.execute("""SELECT g.id,g.ocr_stack_sha256 FROM processing_generations g
+                        JOIN source_versions v ON v.workspace_document_id=g.workspace_document_id
+                        WHERE v.source_document_id=%s AND g.state IN('final','needs_review','provisional','testing_improvement')
+                        ORDER BY g.ordinal DESC LIMIT 1""", [job.source_document_id]).fetchone()
+                    if not generation:
+                        raise ValueError("OCR quality retry requires a processing generation")
+                    fingerprint, effective = attempt_fingerprint(crop_sha256=action["cropSha256"], recipe=action["recipe"],
+                        source_page_id=source_page_id, region_id=action["regionId"], ocr_stack_sha256=generation["ocr_stack_sha256"])
+                    attempt = conn.execute("""INSERT INTO quality_attempts(generation_id,source_page_id,region_id,ordinal,
+                        effective_fingerprint,effective_input,state) VALUES(%s,%s,%s,%s,%s,%s,'testing')
+                        ON CONFLICT DO NOTHING RETURNING id""", [generation["id"],source_page_id,action["regionId"],result["retryCount"],
+                        fingerprint,Jsonb(effective)]).fetchone()
+                    if not attempt:
+                        raise ValueError("duplicate_or_stale_quality_attempt")
+                    conn.execute("INSERT INTO ocr_retry_jobs (adjudication_id,quality_attempt_id) VALUES (%s,%s)",
+                        [inserted["id"],attempt["id"]])
                     retries += 1
                 gap = parser_gap_for_action(region, result)
                 if gap:

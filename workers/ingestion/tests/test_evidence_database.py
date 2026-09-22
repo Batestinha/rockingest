@@ -37,7 +37,7 @@ class EvidenceDatabaseTest(unittest.TestCase):
         migrations += [Path("/contract-migrations/031.sql"), Path("db/migrations/032_ocr_topo_evidence.sql"), Path("/contract-migrations/033.sql")]
         if Path("/contract-migrations/036.sql").exists():
             migrations.append(Path("/contract-migrations/036.sql"))
-        migrations.append(Path("db/migrations/037_qr_capture_requests.sql"))
+        migrations += sorted(path for path in Path("db/migrations").glob("0*.sql") if 37 <= int(path.name[:3]) <= 44)
         with cls.db.connect() as conn:
             for migration in migrations:
                 conn.execute(migration.read_text(encoding="utf-8"), prepare=False)
@@ -62,6 +62,13 @@ class EvidenceDatabaseTest(unittest.TestCase):
         job = IngestionJob(run, document, str(path), "image/png", "source.png", hashlib.sha256(document.encode()).hexdigest())
         with self.db.connect() as conn:
             conn.execute("INSERT INTO source_documents (id,original_filename,media_type,sha256,storage_path) VALUES (%s,%s,%s,%s,%s)", [document,job.original_filename,job.media_type,job.source_sha256,job.storage_path])
+            workspace=str(uuid4())
+            stack_hash='c'*64
+            conn.execute("INSERT INTO ocr_stack_manifests(sha256,manifest) VALUES(%s,%s)",[stack_hash,Jsonb({'sha256':stack_hash,'fixture':True})])
+            conn.execute("INSERT INTO workspace_documents(id) VALUES(%s)",[workspace])
+            conn.execute("INSERT INTO source_versions(workspace_document_id,source_document_id) VALUES(%s,%s)",[workspace,document])
+            conn.execute("""INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_source_document_id,ocr_stack_sha256)
+                VALUES(%s,1,'provisional',%s,%s)""",[workspace,document,stack_hash])
             conn.execute("INSERT INTO ingestion_runs (id,source_document_id,status) VALUES (%s,%s,'completed')", [run,document])
             conn.execute("""INSERT INTO source_pages (id,source_document_id,ingestion_run_id,page_number,width,height,image_storage_path,text_content,artifact)
                 VALUES (%s,%s,%s,1,300,180,%s,%s,%s)""", [page,document,run,str(path),text,Jsonb({"ocrRegionSet": regions,"tables": []})])
@@ -95,6 +102,24 @@ class EvidenceDatabaseTest(unittest.TestCase):
                 retry = str(conn.execute("SELECT j.id FROM ocr_retry_jobs j JOIN ocr_adjudications o ON o.id=j.adjudication_id WHERE o.runtime_review_id=%s", [first_review]).fetchone()["id"])
             with patch("climbing_ingest_worker.evidence_computation.run_recipe", return_value={"hypothesisId": "retry", "recipe": "contrast_psm6", "text": "1 Pedra Bonita 6a", "confidence": 90, "words": [], "rejectionReason": None}):
                 self.assertEqual(process_computation(self.db, "ocr_retry", retry, storage_dir=Path(directory))["state"], "succeeded")
+            # The experiment is not reusable until its affected expectation,
+            # independent regressions and runtime/code identity are receipted.
+            with self.db.connect() as conn:
+                row=conn.execute("""SELECT q.*,g.ocr_stack_sha256 FROM quality_attempts q JOIN processing_generations g ON g.id=q.generation_id
+                    JOIN ocr_retry_jobs j ON j.quality_attempt_id=q.id WHERE j.id=%s""",[retry]).fetchone()
+                expectation=str(uuid4())
+                conn.execute("""INSERT INTO verified_extraction_expectations(id,generation_id,source_page_id,region_id,crop_sha256,bounding_box,
+                    extraction_version,expectation_kind,expected,verification_state,machine_verification)
+                    VALUES(%s,%s,%s,%s,%s,%s,'test','ocr_text',%s,'machine_verified',%s)""",
+                    [expectation,row['generation_id'],page,region['regionId'],region['cropSha256'],Jsonb(region['boundingBox']),
+                     Jsonb({'text':'1 Pedra Bonita 6a'}),Jsonb({'verifier':'fixture-independent-visual'})])
+                conn.execute("""INSERT INTO ocr_improvement_receipts(receipt_sha256,generation_id,quality_attempt_id,ocr_stack_sha256,
+                    effective_recipe,expectation_ids,baseline_result,replacement_result,regression_result,deployment_identity,state,deployed_at)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'deployed',now())""",['d'*64,row['generation_id'],row['id'],row['ocr_stack_sha256'],
+                     Jsonb(row['effective_input']['effectiveRecipe']),[expectation],Jsonb({'passed':False}),
+                     Jsonb({'passed':True,'changedEvidence':True}),Jsonb({'positivePassed':True,'negativePassed':True,
+                       'triggerSourceDocumentId':job.source_document_id,'heldOutSourceDocumentIds':[str(uuid4()),str(uuid4())]}),
+                     Jsonb({'parserVersion':'test','runtime':'isolated'})])
             self.assertFalse(self.complete(job.run_id))
             second_review = self.review(job, page)
             final = persist_page_adjudication(self.db, job=job, source_page_id=page, runtime_review_id=second_review, actions=[self.action(region)])

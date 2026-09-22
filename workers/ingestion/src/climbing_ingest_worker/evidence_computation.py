@@ -33,6 +33,8 @@ def requeue_interrupted_computations(db: Any) -> None:
                 if table == 'ocr_retry_jobs':
                     for row in recovered:
                         if row['state'] == 'failed':
+                            conn.execute("""UPDATE quality_attempts SET state='failed',completed_at=now() WHERE id=(
+                                SELECT quality_attempt_id FROM ocr_retry_jobs WHERE id=%s) AND state='testing'""", [row['id']])
                             _enqueue_failed_ocr_review(conn, str(row['id']))
 
 
@@ -53,6 +55,8 @@ def process_computation(db: Any, kind: str, job_id: str, *, storage_dir: Path) -
         with db.connect() as conn:
             conn.execute(f"UPDATE {table} SET state='failed',error_code=%s,completed_at=now() WHERE id=%s AND state='running'", [code, job_id])
             if kind == 'ocr_retry':
+                conn.execute("""UPDATE quality_attempts SET state='failed',completed_at=now() WHERE id=(
+                    SELECT quality_attempt_id FROM ocr_retry_jobs WHERE id=%s) AND state='testing'""", [job_id])
                 _enqueue_failed_ocr_review(conn, job_id)
         raise
     return result
@@ -88,8 +92,16 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
     from psycopg.types.json import Jsonb
 
     with db.connect() as conn:
-        row = conn.execute("""SELECT o.*,p.image_storage_path FROM ocr_adjudications o
-            JOIN source_pages p ON p.id=o.source_page_id WHERE o.id=%s AND o.action='retry_with_recipe'""", [job["adjudication_id"]]).fetchone()
+        row = conn.execute("""SELECT o.*,p.image_storage_path,q.id AS quality_attempt_id,q.generation_id AS quality_generation_id,q.state AS quality_attempt_state,
+            q.effective_fingerprint,q.effective_input,g.ocr_stack_sha256,receipt.id AS improvement_receipt_id,
+            receipt.state AS improvement_receipt_state,receipt.generation_id AS receipt_generation_id,
+            receipt.effective_recipe AS receipt_effective_recipe,receipt.deployment_identity AS receipt_deployment_identity FROM ocr_adjudications o
+            JOIN source_pages p ON p.id=o.source_page_id
+            JOIN quality_attempts q ON q.id=%s AND q.source_page_id=o.source_page_id AND q.region_id=o.region_id
+            JOIN processing_generations g ON g.id=q.generation_id
+            LEFT JOIN ocr_improvement_receipts receipt ON receipt.id=%s
+            WHERE o.id=%s AND o.action='retry_with_recipe'""",
+            [job.get("quality_attempt_id"),job.get("improvement_receipt_id"),job["adjudication_id"]]).fetchone()
     if row is None:
         raise ValueError("OCR retry lost its immutable action binding")
     path = Path(row["image_storage_path"])
@@ -98,6 +110,17 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
     region = dict(row["payload"])
     if not 1 <= int(row["retry_attempt"]) <= 2:
         raise ValueError("OCR retry exceeds two-attempt policy")
+    from .ocr_quality import attempt_fingerprint
+    fingerprint, effective = attempt_fingerprint(crop_sha256=row["crop_sha256"], recipe=region["adjudication"]["recipe"],
+        source_page_id=str(row["source_page_id"]), region_id=row["region_id"], ocr_stack_sha256=row["ocr_stack_sha256"])
+    if row["quality_attempt_state"] != "testing" or fingerprint != row["effective_fingerprint"] or effective != row["effective_input"]:
+        raise ValueError("stale_or_changed_quality_attempt")
+    if job.get("improvement_receipt_id") and (row["improvement_receipt_id"] != job["improvement_receipt_id"]
+            or (row["improvement_receipt_state"] != "deployed" and not (row["improvement_receipt_state"] == "tested"
+                and row["receipt_deployment_identity"].get("reuse") == "available_recipe"))
+            or row["receipt_generation_id"] != row["quality_generation_id"]
+            or row["receipt_effective_recipe"] != effective["effectiveRecipe"]):
+        raise ValueError("stale_or_changed_improvement_receipt")
     with Image.open(path) as image:
         crop = image.crop(pixel_box(region["boundingBox"], image.width, image.height))
         buffer = io.BytesIO()
@@ -116,6 +139,8 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
         with conn.transaction():
             artifact_id = _insert_result(conn, run_id=str(row["ingestion_run_id"]), page_id=str(row["source_page_id"]), kind="ocr_region_retry_v1", payload=payload)
             conn.execute("UPDATE ocr_retry_jobs SET state='succeeded',artifact_id=%s,completed_at=now() WHERE id=%s AND state='running'", [artifact_id, job["id"]])
+            conn.execute("""UPDATE quality_attempts SET state=%s,completed_at=now() WHERE id=%s AND state='testing'""",
+                ["passed" if region.get("admittedText") else "failed",row["quality_attempt_id"]])
             pending = conn.execute("""SELECT 1 FROM ocr_retry_jobs j JOIN ocr_adjudications o ON o.id=j.adjudication_id
                 WHERE o.ingestion_run_id=%s AND o.source_page_id=%s AND j.state IN ('queued','running') LIMIT 1""", [row["ingestion_run_id"], row["source_page_id"]]).fetchone()
             if pending is None:

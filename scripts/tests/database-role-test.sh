@@ -356,10 +356,10 @@ SQL
 [[ ${local_release_contract} == t ]] || { printf 'local release authority permissions failed\n' >&2; exit 1; }
 expect_sql_failure forged-rollback climbing_api "${api_password}" \
   "INSERT INTO parser_release_rollbacks (patch_run_id, status) VALUES (uuid_generate_v4(), 'succeeded')"
-run_migrations 043_required_document_review.sql
+run_migrations 044_ocr_processing_generations.sql
 reconcile_access evidence_review
 capture_review_contract=$("${admin_psql[@]}" -At <<'SQL'
-SELECT (SELECT count(*) = 43 FROM schema_migrations)
+SELECT (SELECT count(*) = 44 FROM schema_migrations)
   AND has_table_privilege('climbing_api','source_captures','SELECT,INSERT,UPDATE')
   AND NOT has_table_privilege('climbing_api','source_captures','DELETE')
   AND has_table_privilege('climbing_runtime','source_cleanup_receipts','SELECT,INSERT')
@@ -376,7 +376,18 @@ SELECT (SELECT count(*) = 43 FROM schema_migrations)
     aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
     WHERE p.oid='rockingest_document_prerequisites(uuid)'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')
   AND has_table_privilege('climbing_backup','source_cleanup_receipts','SELECT')
-  AND has_table_privilege('climbing_backup','submission_batch_seals','SELECT');
+  AND has_table_privilege('climbing_backup','submission_batch_seals','SELECT')
+  AND has_table_privilege('climbing_runtime','processing_generations','SELECT,INSERT')
+  AND has_column_privilege('climbing_runtime','processing_generations','state','UPDATE')
+  AND has_table_privilege('climbing_api','processing_generations','SELECT,INSERT')
+  AND has_column_privilege('climbing_api','processing_generations','state','UPDATE')
+  AND NOT has_table_privilege('climbing_api','processing_generations','UPDATE,DELETE')
+  AND has_table_privilege('climbing_api','verified_extraction_expectations','SELECT,INSERT')
+  AND NOT has_table_privilege('climbing_api','verified_extraction_expectations','UPDATE,DELETE')
+  AND has_table_privilege('climbing_runtime','quality_attempts','SELECT,INSERT')
+  AND has_column_privilege('climbing_runtime','quality_attempts','state','UPDATE')
+  AND NOT has_table_privilege('climbing_api','quality_attempts','INSERT,UPDATE,DELETE')
+  AND has_table_privilege('climbing_backup','ocr_improvement_receipts','SELECT');
 SQL
 )
 [[ ${capture_review_contract} == t ]] || { printf 'capture and document review permissions failed\n' >&2; exit 1; }

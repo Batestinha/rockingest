@@ -69,7 +69,7 @@ class Fixture(f.Fixture):
             item=self.uploads[path.split('/')[-3]];item['status']['committedBytes']+=len(request.post_data_buffer);reply=item['status']
         elif '/uploads/' in path and path.endswith('/complete'):
             item=self.uploads[path.split('/')[-2]];capture=dict(id=f.ident(2400+len(self.captures)),filename=item['manifest']['fileName'],state='queued');self.captures.append(capture)
-            reply=dict(capture=capture,preparation=dict(status='queued',recipeVersion='capture-cleanup-v1'),document=None,ingestionRun=None,verifiedSha256=SHA)
+            reply=dict(capture=capture,preparation=dict(status='queued',recipeVersion='capture-cleanup-v2'),document=None,ingestionRun=None,verifiedSha256=SHA)
         if reply is None:return super().route(route)
         route.fulfill(status=status,content_type='application/json',body=json.dumps(reply))
 

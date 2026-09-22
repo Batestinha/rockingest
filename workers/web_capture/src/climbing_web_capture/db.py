@@ -605,12 +605,17 @@ class WebCaptureDatabase:
             finally: os.close(directory)
             filename = unquote(Path(urlsplit(asset.final_url).path).name)[:240] or 'attachment.pdf'
             if not filename.lower().endswith('.pdf'): filename += '.pdf'
-            connection.execute("""INSERT INTO source_captures(id,filename,media_type,input_sha256,size_bytes,received_path,origin)
-                VALUES(%s,%s,'application/pdf',%s,%s,%s,%s)""", [capture_id,filename,asset.sha256,size,str(target),_jsonb({
+            workspace_id = str(uuid.uuid4())
+            connection.execute("INSERT INTO workspace_documents(id) VALUES(%s)",[workspace_id])
+            connection.execute("""INSERT INTO source_captures(id,workspace_document_id,filename,media_type,input_sha256,size_bytes,received_path,origin)
+                VALUES(%s,%s,%s,'application/pdf',%s,%s,%s,%s)""", [capture_id,workspace_id,filename,asset.sha256,size,str(target),_jsonb({
                     'kind':'web_attachment','webSourceId':job.source_id,'webSnapshotId':snapshot_id,
                     'archiveSha256':result.archive_sha256,'sourceUrl':asset.url,'pageUrl':page.normalized_url})])
+            generation=connection.execute("""INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_capture_id)
+                VALUES(%s,1,'provisional',%s) RETURNING id""",[workspace_id,capture_id]).fetchone()
+            connection.execute("UPDATE source_captures SET processing_generation_id=%s WHERE id=%s",[generation['id'],capture_id])
             connection.execute("""INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version)
-                VALUES(%s,1,'capture-cleanup-v1')""", [capture_id])
+                VALUES(%s,1,'capture-cleanup-v2')""", [capture_id])
 
     def finalize_changed(
         self,

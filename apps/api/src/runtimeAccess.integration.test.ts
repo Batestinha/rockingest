@@ -136,7 +136,12 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
         VALUES($1,$2,'ocr_region_set_v2','role-test','1','{"regions":[{"regionId":"region"}]}')`, [runId, pageId]);
       const adjudication = (await runtime.query(`INSERT INTO ocr_adjudications(ingestion_run_id,source_document_id,source_page_id,region_id,runtime_review_id,sequence,action,crop_sha256,payload)
         VALUES($1,$2,$3,'region',$4,1,'retry_with_recipe',$5,'{}') RETURNING id`, [runId, documentId, pageId, reviewId, hash])).rows[0].id;
-      const retry = (await runtime.query("INSERT INTO ocr_retry_jobs(adjudication_id) VALUES($1) RETURNING id", [adjudication])).rows[0].id;
+      const workspaceId=randomUUID();
+      await runtime.query('INSERT INTO workspace_documents(id) VALUES($1)',[workspaceId]);
+      await runtime.query('INSERT INTO source_versions(workspace_document_id,source_document_id) VALUES($1,$2)',[workspaceId,documentId]);
+      const generation=(await runtime.query("INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_source_document_id) VALUES($1,1,'provisional',$2) RETURNING id",[workspaceId,documentId])).rows[0].id;
+      const quality=(await runtime.query("INSERT INTO quality_attempts(generation_id,source_page_id,region_id,ordinal,effective_fingerprint,effective_input,state) VALUES($1,$2,'region',1,$3,'{\"fixture\":true}','testing') RETURNING id",[generation,pageId,hash])).rows[0].id;
+      const retry = (await runtime.query("INSERT INTO ocr_retry_jobs(adjudication_id,quality_attempt_id) VALUES($1,$2) RETURNING id", [adjudication,quality])).rows[0].id;
       await runtime.query("UPDATE ocr_retry_jobs SET state='running',attempt_count=1 WHERE id=$1", [retry]);
       await denied(runtime, "UPDATE ocr_retry_jobs SET adjudication_id=$2 WHERE id=$1", [retry, adjudication]);
       await denied(api, "INSERT INTO ocr_adjudications DEFAULT VALUES"); await denied(api, "UPDATE ocr_retry_jobs SET state='running' WHERE id=$1", [retry]);
