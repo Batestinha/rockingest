@@ -20,6 +20,7 @@ import { stageComponentEvidence } from "./component-evidence.mjs";
 import { validateRegistry } from "./validate-registry.mjs";
 import { withMaintenance } from './maintenance.mjs';
 import { waitForAdmission } from "./admission-wait.mjs";
+import { retainedAutomationImage } from "./early-checks.mjs";
 import { canonicalJson, sha256, COMMIT, DIGEST, requireValue, validateLocalInventory } from "../../scripts/lib/local-release-contract.mjs";
 import { assertCurrentBase, importCandidate, git, promoteVerifiedCandidate, validatePromotionRequest } from "../../scripts/lib/parser-promotion.mjs";
 
@@ -289,6 +290,22 @@ async function buildRelease(context, commit, candidate) {
   await mkdir(logs, { recursive: true }); await mkdir(sourceBundle, { recursive: true });
   git(workspace, ["update-ref", "refs/heads/main", commit]);
   git(workspace, ["bundle", "create", path.join(sourceBundle, "source.bundle"), "refs/heads/main"]);
+  if (!(await lstat(path.join(output, "inventory.json")).catch(() => null))) {
+    const image = await retainedAutomationImage({ workspace, commit, registry: config.registry, installedRoot });
+    if (image) {
+      const earlyLogs = path.join(attempt, "early-checks");
+      await mkdir(earlyLogs, { recursive: true });
+      const checks = [];
+      for (const name of ["js-tests", "worker-tests"]) {
+        await waitForAdmission(() => admission(profile, config.verificationMemoryMiB));
+        const result = await checkContainer({ config, signer, image, workspace, protectedRoot: null,
+          triggers: null, name, logs: earlyLogs });
+        checks.push(result);
+        await writeJson(path.join(earlyLogs, "result.json"), { source, image, checks });
+        requireValue(result.ok, `early release check failed: ${name}; see ${path.join(earlyLogs, result.log)}`);
+      }
+    } else process.stderr.write("early release checks skipped: no compatible retained automation image\n");
+  }
   const buildRequestFile = path.join(attempt, "build-request.json");
   const request = { schemaVersion: "rockingest.local-build-request.v1", source, purpose: "build-unverified-candidate" };
   const existingRequest = await readBoundedJson(buildRequestFile).catch(error => { if (error.code === "ENOENT") return null; throw error; });

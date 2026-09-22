@@ -24,6 +24,12 @@ candidate containers or the application.
    candidate, protected tests, application checks and integration checks.
    All seven images carry source labels, SBOMs, provenance and vulnerability
    results. Missing, skipped or failed required checks prevent promotion.
+
+Before building those images, the authority runs the JavaScript and ingestion
+worker suites against the candidate source in a retained local automation image
+when its dependency inputs and test runner are unchanged. This catches common
+source failures in minutes. It then repeats every required check against the
+newly built image; the early check never substitutes for release verification.
 4. A database compare-and-set fences cancellation as `promotion_committing`.
    Git advances `main` by compare-and-set to the exact tested commit.
 5. Signed Inventory V4 and the signed deployment bundle pass the restricted
