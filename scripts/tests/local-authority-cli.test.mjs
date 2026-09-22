@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { coordinatedReleaseSigning, parseAuthorityArguments, rebasedReleaseFile,
-  releaseManagerActivationArgs } from "../../ops/local-release/authority.mjs";
+  releaseManagerActivationArgs, validatedRollbackAdmissionWaiver } from "../../ops/local-release/authority.mjs";
 
 const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const pageId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -102,4 +102,16 @@ test("authority stages the signed envelope from a regular file", async () => {
   assert.ok(source.includes('restricted-deploy < "$1"'));
   assert.match(source, /"rockingest-stage-local", built\.envelope/u);
   assert.ok(!source.includes('{ input: await readFile(built.envelope)'));
+});
+
+test("rollback admission waiver is exact and candidate-bound", () => {
+  const waiver = { schemaVersion: "rockingest.rollback-admission-waiver.v1", targetCommit: commit,
+    approvalId: "user-waive-rollback-admission", approvalSha256: "a".repeat(64),
+    requestedAt: "2026-09-22T13:45:00.000Z" };
+  assert.deepEqual(validatedRollbackAdmissionWaiver({ rollbackAdmissionWaiver: waiver }, commit), waiver);
+  assert.equal(validatedRollbackAdmissionWaiver({}, commit), null);
+  assert.throws(() => validatedRollbackAdmissionWaiver({ rollbackAdmissionWaiver: waiver }, "d".repeat(40)),
+    /invalid rollback admission waiver/u);
+  assert.throws(() => validatedRollbackAdmissionWaiver({ rollbackAdmissionWaiver: { ...waiver, extra: true } }, commit),
+    /invalid rollback admission waiver/u);
 });

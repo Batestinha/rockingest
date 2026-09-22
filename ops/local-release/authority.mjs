@@ -50,6 +50,20 @@ export function coordinatedReleaseSigning(prior, signer) {
   return structuredClone(selected);
 }
 
+export function validatedRollbackAdmissionWaiver(state, commit) {
+  const waiver = state?.rollbackAdmissionWaiver;
+  if (!waiver) return null;
+  requireValue(Object.keys(waiver).sort().join(",") ===
+    "approvalId,approvalSha256,requestedAt,schemaVersion,targetCommit" &&
+    waiver.schemaVersion === "rockingest.rollback-admission-waiver.v1" &&
+    waiver.targetCommit === commit && COMMIT.test(waiver.targetCommit) &&
+    /^[a-z0-9][a-z0-9._-]{2,127}$/u.test(waiver.approvalId) &&
+    /^[a-f0-9]{64}$/u.test(waiver.approvalSha256) &&
+    typeof waiver.requestedAt === "string" && Number.isFinite(Date.parse(waiver.requestedAt)),
+  "invalid rollback admission waiver");
+  return waiver;
+}
+
 export function execute(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", timeout: 8 * 3600000,
     maxBuffer: 32 * 1024 * 1024, ...options });
@@ -465,6 +479,7 @@ async function activate(context, built) {
   }
   state ??= { status: "prepared", previousReleaseFile: priorFile, releaseFile, startedAt: new Date().toISOString() };
   await writeJson(activationFile, state);
+  const rollbackWaiver = validatedRollbackAdmissionWaiver(state, built.source.commit);
   const target = await readBoundedJson(releaseFile);
   const checkOwner = async () => assertActivationOwner(
     await readBoundedJson(await realpath("/etc/topomare/enabled-release-set.json")), prior, target);
@@ -481,20 +496,24 @@ async function activate(context, built) {
   if (await lstat(localSource).catch(() => null)) await rm(localSource, { recursive: true });
   await checkout(config, built.source.commit, localSource);
   execute(releaseManager, ["stage", "--profile", profileFile, "--release", releaseFile, "--sources-root", config.sourcesRoot]);
-  await stageRecovery(context, built.inventory, execute, signBlob);
+  if (!rollbackWaiver) await stageRecovery(context, built.inventory, execute, signBlob);
   if (state.status === "prepared") {
     execute("/usr/local/libexec/topomare-rockingest-container-launcher", ["backup"]);
     // Rehearse the actual pre-deployment snapshot using the candidate's
     // verified recovery code before any application or migration changes.
     // Restic preserves application-owned directory permissions. Cleanup needs
     // write access to those scratch copies; immutable evidence stays read-only.
-    await stageRecovery(context, built.inventory, execute, signBlob);
-    execute("docker", [...coreCompose, "--profile", "backup", "run", "--rm", "--no-deps",
-      "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "-e", "BACKUP_MODE=restore-rehearsal", "backup"], {
-      env: { ...process.env, ROCKINGEST_DATABASE_IMAGE: built.inventory.artifacts.find(item => item.role === "database").reference,
-        ROCKINGEST_RELEASE_COMMIT: built.source.commit },
-    });
-    execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "backup", built.attempt]);
+    if (!rollbackWaiver) {
+      await stageRecovery(context, built.inventory, execute, signBlob);
+      execute("docker", [...coreCompose, "--profile", "backup", "run", "--rm", "--no-deps",
+        "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "-e", "BACKUP_MODE=restore-rehearsal", "backup"], {
+        env: { ...process.env, ROCKINGEST_DATABASE_IMAGE: built.inventory.artifacts.find(item => item.role === "database").reference,
+          ROCKINGEST_RELEASE_COMMIT: built.source.commit },
+      });
+      execute("python3", [path.join(installedRoot, "ops/local-release/artifact-recovery.py"), "backup", built.attempt]);
+    } else {
+      state.rollbackAdmissionWaiverConsumedAt = new Date().toISOString();
+    }
     state.status = "starting"; await writeJson(activationFile, state);
   }
   const startedAt = state.startedAt;
