@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the built source journey using isolated, synthetic API responses."""
 import argparse
+import os
 import copy
 import importlib.util
 import json
@@ -113,7 +114,7 @@ def run(dist, output):
     fixture = JourneyFixture(dist)
     errors = []
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, args=["--disable-dev-shm-usage", "--disable-gpu", "--renderer-process-limit=2"])
+        browser = playwright.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),headless=True, args=["--disable-dev-shm-usage", "--disable-gpu", "--renderer-process-limit=2"])
         context = browser.new_context(viewport=dict(width=1440, height=1000), service_workers="block")
         context.add_cookies([dict(name="__Host-topomare-csrf", value="browser-fixture", url="https://review.test/", secure=True, sameSite="Strict")])
         context.route("**/*", fixture.route)
@@ -121,12 +122,12 @@ def run(dist, output):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_default_timeout(15000)
         try:
-            page.goto(f"https://review.test/?view=source&source={DOC}&stage=stamp&item={PROPOSAL}")
+            page.goto(f"https://review.test/?view=source&source={DOC}&stage=stamp&item={PROPOSAL}&legacy=1")
             expect(page.get_by_role("heading", name="First area", exact=True)).to_be_visible()
             expect(page.get_by_role("heading", name="Second area", exact=True)).to_have_count(0)
             page.get_by_role("button", name="Apply approved final stamp", exact=True).click()
             page.get_by_role("dialog").get_by_role("button", name="Apply approved final stamp", exact=True).click()
-            expect(page).to_have_url(f"https://review.test/?view=source&source={DOC}&stage=submit&item={PROPOSAL}&document={DOC}")
+            expect(page).to_have_url(f"https://review.test/?view=source&source={DOC}&stage=submit&item={PROPOSAL}&document={DOC}&legacy=1")
             expect(page.get_by_text("Catalog mapping and submission", exact=True)).to_be_visible()
             page.reload()
             expect(page.get_by_text("Catalog mapping and submission", exact=True)).to_be_visible()
@@ -152,7 +153,7 @@ def run(dist, output):
             page.reload()
             expect(page.get_by_text("Immutable Catalog submission receipt", exact=True)).to_be_visible()
             page.get_by_text("Codex review", exact=True).first.click()
-            expect(page).to_have_url(f"https://review.test/?view=source&source={DOC}&stage=codex&document={DOC}")
+            expect(page).to_have_url(f"https://review.test/?view=source&source={DOC}&stage=codex&document={DOC}&legacy=1")
             page.go_back()
             expect(page.get_by_text("Immutable Catalog submission receipt", exact=True)).to_be_visible()
             page.go_forward()
@@ -160,19 +161,19 @@ def run(dist, output):
             page.screenshot(path=str(output / "source-journey.png"), full_page=True)
 
             # A foreign proposal ID in a source URL must never display another source's facts.
-            page.goto(f"https://review.test/?view=source&source={DOC2}&stage=stamp&item={PROPOSAL}")
+            page.goto(f"https://review.test/?view=source&source={DOC2}&stage=stamp&item={PROPOSAL}&legacy=1")
             expect(page.get_by_role("heading", name="First area", exact=True)).to_have_count(0)
             expect(page.get_by_text("No Codex proposals match this filter.", exact=False)).to_be_visible()
             page.get_by_role("button", name="Show all proposals for this source", exact=True).click()
             expect(page.get_by_role("heading", name="Second area", exact=True)).to_be_visible()
             page.get_by_role("button", name="Inspect Second area", exact=True).click()
-            expect(page).to_have_url(f"https://review.test/?view=source&source={DOC2}&stage=stamp&item={PROPOSAL2}&document={DOC2}")
+            expect(page).to_have_url(f"https://review.test/?view=source&source={DOC2}&stage=stamp&item={PROPOSAL2}&document={DOC2}&legacy=1")
             page.go_back()
             expect(page.get_by_label("Search review proposals", exact=True)).to_have_value("")
             expect(page.get_by_role("button", name="Show all proposals for this source", exact=True)).to_have_count(0)
 
             fixture.latest_document = DOC
-            page.goto(f"https://review.test/?view=source&source={DOC}&stage=intake")
+            page.goto(f"https://review.test/?view=source&source={DOC}&stage=intake&legacy=1")
             expect(page.get_by_text("Pages appear as extraction progresses.", exact=True)).to_be_visible()
             fixture.page_count = 201
             page.get_by_role("button", name="Refresh", exact=True).click()
@@ -184,7 +185,7 @@ def run(dist, output):
             expect(page.get_by_text(fixture.run_error, exact=True)).to_be_visible()
 
             # Polling a new URL snapshot must preserve an open evidence draft.
-            page.goto(f"https://review.test/?view=source&source={DOC}&stage=evidence&subject={fixture_module.TOPO}&document={DOC}")
+            page.goto(f"https://review.test/?view=source&source={DOC}&stage=evidence&subject={fixture_module.TOPO}&document={DOC}&legacy=1")
             drawer = page.locator(".ant-drawer:visible")
             drawer.get_by_role("textbox", name="Observed feature label").fill("Retain my source review draft")
             fixture.latest_document = fixture_module.ident(981)
@@ -197,7 +198,7 @@ def run(dist, output):
 
             # Independent grants: reviewing a source never requires operational authority.
             fixture.grants = {"review"}
-            page.goto(f"https://review.test/?view=source&source={DOC2}&stage=stamp")
+            page.goto(f"https://review.test/?view=source&source={DOC2}&stage=stamp&legacy=1")
             expect(page.get_by_role("heading", name="Second area", exact=True)).to_be_visible()
             assert any(item["path"].endswith("/review/workflow-status") for item in fixture.requests)
             expect(page.get_by_role("button", name="Operations", exact=True)).to_have_count(0)

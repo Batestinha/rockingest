@@ -364,7 +364,6 @@ export class ReconciliationService {
       if (current.stale) throw new EvidenceReviewError(409, "stale_revision", "Refresh the cluster against current evidence before overriding");
       const payload = ClusterPayloadSchema.parse(current.payload);
       if (payload.state !== "active") throw new EvidenceReviewError(409, "cluster_merged", "Merged cluster cannot be overridden");
-      if (payload.safetySensitive && !input.safetyAcknowledged) throw new EvidenceReviewError(400, "safety_acknowledgement_required", "Access and hazard overrides require explicit acknowledgement");
       if (new Set(input.changes.map((change) => change.field)).size !== input.changes.length) throw new EvidenceReviewError(400, "duplicate_override_field", "Only one override per field is allowed");
       for (const change of input.changes) {
         await assertEvidenceCitations(client, change.citationIds, current.sourceDocumentIds);

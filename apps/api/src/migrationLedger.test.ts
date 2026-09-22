@@ -60,7 +60,11 @@ const pinnedMigrationHashes = [
   ["036_reconciliation_coordinator.sql", "9e5b4eb7a791434b63e98196f47330b4a18d9ac53999020f093e561a5ccf7da3"],
   ["037_qr_capture_requests.sql", "2850df165de5155706a918e5aab1b583c323e396851e76342707e27f5cc209ca"],
   ["038_priority_ingestion_checkpoints.sql", "f0d0c217dedb665895d26b631116a92895f96ce975afe57cfefc9bb6b7a80632"],
-  ["039_codex_account_login.sql", "88bf0986c89b5447d2c74e16a4d93b58e0777ffe4f839370df3c5cb225f8b5f4"]
+  ["039_codex_account_login.sql", "88bf0986c89b5447d2c74e16a4d93b58e0777ffe4f839370df3c5cb225f8b5f4"],
+  ["040_capture_preparation.sql", "112aee3b382afdc8c6254cfc41e7d400a5f30af8dcb6eb12fe32f132f10b9ec4"],
+  ["041_document_review.sql", "5521cabc7a4f6e041f9a9e50ffd52d0a23429d6f2c537df57242acab4276b94d"],
+  ["042_review_revision_fences.sql", "8daad915e99ab80b20e2f9b4064dcd8c65bfc7ee9c2f586adf114e5bcfb29773"],
+  ["043_required_document_review.sql", "64db36aa6de4df07c066ec30a68cf3d33b2bcb28b53b43d4f5f22b6683f0c99a"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

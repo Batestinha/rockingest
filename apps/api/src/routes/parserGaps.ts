@@ -7,6 +7,7 @@ const ParserGapStatusSchema = z.enum([
   "collecting",
   "eligible",
   "patching",
+  "blocked",
   "pr_opened",
   "merged",
   "rejected",

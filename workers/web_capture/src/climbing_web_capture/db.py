@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import os
+import shutil
+import uuid
+from urllib.parse import urlsplit, unquote
 import re
 from datetime import datetime
 from pathlib import Path
@@ -54,8 +59,10 @@ class WebCaptureDatabase:
         *,
         lease_duration_seconds: int = 600,
         max_check_attempts: int = 3,
+        storage_dir: Path | None = None,
     ):
         self.database_url = database_url
+        self.storage_dir = storage_dir.resolve() if storage_dir else None
         self.lease_duration_seconds = max(30, int(lease_duration_seconds))
         self.max_check_attempts = max(1, int(max_check_attempts))
 
@@ -562,6 +569,49 @@ class WebCaptureDatabase:
             )
         return snapshot_id, page_version_ids
 
+    def _queue_pdf_attachments(self, connection, job, result, snapshot_id):
+        attachments = [(page, asset) for page in result.pages for asset in page.relevant_assets
+                       if asset.media_type == 'application/pdf']
+        if not attachments:
+            return
+        if self.storage_dir is None:
+            raise ValueError('PDF attachment capture requires the configured storage boundary')
+        seen = set()
+        for page, asset in attachments:
+            identity = (asset.sha256, asset.url)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            source = Path(asset.storage_path)
+            if source.is_symlink() or not source.resolve().is_relative_to(self.storage_dir / 'web-capture'):
+                raise ValueError('Attachment escaped immutable snapshot storage')
+            capture_id = str(uuid.uuid4())
+            target = self.storage_dir / 'captures' / capture_id / 'received'
+            target.parent.mkdir(parents=True, mode=0o700)
+            digest = hashlib.sha256()
+            with source.open('rb') as handle, target.open('xb') as output:
+                size = 0
+                while block := handle.read(1024 * 1024):
+                    size += len(block)
+                    if size > min(asset.size_bytes, 10_000_000_000):
+                        raise ValueError('Attachment exceeds its bounded snapshot bytes')
+                    digest.update(block); output.write(block)
+                output.flush(); os.fsync(output.fileno())
+            if digest.hexdigest() != asset.sha256 or size != asset.size_bytes:
+                raise ValueError('Attachment snapshot hash changed')
+            target.chmod(0o400)
+            directory = os.open(target.parent, os.O_DIRECTORY)
+            try: os.fsync(directory)
+            finally: os.close(directory)
+            filename = unquote(Path(urlsplit(asset.final_url).path).name)[:240] or 'attachment.pdf'
+            if not filename.lower().endswith('.pdf'): filename += '.pdf'
+            connection.execute("""INSERT INTO source_captures(id,filename,media_type,input_sha256,size_bytes,received_path,origin)
+                VALUES(%s,%s,'application/pdf',%s,%s,%s,%s)""", [capture_id,filename,asset.sha256,size,str(target),_jsonb({
+                    'kind':'web_attachment','webSourceId':job.source_id,'webSnapshotId':snapshot_id,
+                    'archiveSha256':result.archive_sha256,'sourceUrl':asset.url,'pageUrl':page.normalized_url})])
+            connection.execute("""INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version)
+                VALUES(%s,1,'capture-cleanup-v1')""", [capture_id])
+
     def finalize_changed(
         self,
         job: CheckJob,
@@ -634,6 +684,19 @@ class WebCaptureDatabase:
                         "UPDATE web_snapshots SET source_document_id = %s WHERE id = %s",
                         [source_document_id, snapshot_id],
                     )
+
+                    connection.execute("INSERT INTO workspace_documents(id) VALUES(%s) ON CONFLICT DO NOTHING",[job.source_id])
+                    previous = connection.execute("""SELECT source_document_id,captured_at FROM web_snapshots
+                      WHERE web_source_id=%s AND source_document_id IS NOT NULL AND id<>%s
+                      ORDER BY captured_at DESC,id DESC LIMIT 1""",[job.source_id,snapshot_id]).fetchone()
+                    if previous:
+                        connection.execute("""INSERT INTO source_versions(workspace_document_id,source_document_id,created_at)
+                          VALUES(%s,%s,%s) ON CONFLICT(workspace_document_id,source_document_id) DO NOTHING""",
+                          [job.source_id,previous['source_document_id'],previous['captured_at']])
+                    connection.execute("""INSERT INTO source_versions(workspace_document_id,source_document_id,predecessor_id)
+                      VALUES(%s,%s,(SELECT id FROM source_versions WHERE workspace_document_id=%s AND source_document_id=%s ORDER BY created_at DESC,id DESC LIMIT 1)) ON CONFLICT(workspace_document_id,source_document_id) DO NOTHING""",
+                      [job.source_id,source_document_id,job.source_id,previous['source_document_id'] if previous else None])
+                    self._queue_pdf_attachments(connection,job,result,snapshot_id)
 
                     for change in result.changes:
                         current_page_version_id = page_version_ids.get(str(change["normalizedUrl"]))

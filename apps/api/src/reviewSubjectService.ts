@@ -18,7 +18,7 @@ async function currentEvidenceContext(client: EvidenceClient, sourceIds: readonl
   const sources = (await client.query(`SELECT d.id::text AS id,
     (SELECT a.id::text FROM source_edition_assertions a WHERE a.source_document_id=d.id ORDER BY a.revision DESC LIMIT 1) AS "editionAssertionId",
     (SELECT r.id::text FROM ingestion_runs r WHERE r.source_document_id=d.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) AS "latestRunId",
-    (SELECT jsonb_build_object('count',count(*),'latest',max(c.updated_at)::text) FROM candidate_entities c WHERE c.source_document_id=d.id) AS candidates,
+    (SELECT jsonb_build_object('count',count(*),'latest',max(c.created_at)::text) FROM candidate_entities c WHERE c.source_document_id=d.id) AS candidates,
     (SELECT jsonb_build_object('count',count(*),'latest',max(a.created_at)::text) FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id WHERE r.source_document_id=d.id) AS artifacts,
     (SELECT jsonb_build_object('count',count(*),'latest',max(i.created_at)::text) FROM candidate_identity_contexts i JOIN candidate_entities c ON c.id=i.candidate_id WHERE c.source_document_id=d.id) AS identities
     FROM source_documents d WHERE d.id=ANY($1::uuid[]) ORDER BY d.id`, [[...new Set(sourceIds)].sort()])).rows;
@@ -149,6 +149,23 @@ export async function appendSubjectRevision(client: EvidenceClient, subjectId: s
   return loadSubject(client, subjectId);
 }
 
+export async function stampSubjectInTransaction(client: EvidenceClient, actor: WorkspaceActor, subjectId: string,
+  input: Omit<ReturnType<typeof SubjectStampSchema.parse>, 'requestId'>): Promise<ReviewSubject> {
+      const subject = await loadSubject(client, subjectId);
+      requireRevision(subject.revision, input.expectedRevision);
+      if (subject.stale || input.expectedDependencySha256 !== subject.dependencySha256) throw new EvidenceReviewError(409, "stale_revision", "Source evidence, policy or reviewed dependencies changed");
+      if (input.citationIds.length) await assertEvidenceCitations(client, input.citationIds, subject.sourceDocumentIds);
+      if (input.decision === "approve") {
+        const validation = await validateSubjectPayload(client, subject);
+        if (validation.stampIssues.length) throw new EvidenceReviewError(409, "unresolved_review", `Final Stamp blocked: ${validation.stampIssues.join(", ")}`);
+        // Every explicitly stamped dependency must be publication-ready; unresolved referenced subjects cannot be endorsed transitively.
+        for (const dependency of subject.dependencies) if (dependency.stampId) await assertCurrentSubjectStamp(client, dependency.subjectId, dependency.stampId);
+      }
+      await client.query(`INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision,reason,citation_ids,safety_acknowledged)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [subjectId, subject.revision, subject.dependencySha256, actor.topomareUserId, input.decision, input.reason, input.citationIds, input.safetyAcknowledged]);
+      return loadSubject(client, subjectId);
+}
+
 export class ReviewSubjectService {
   constructor(private readonly pool: EvidencePool) {}
   async create(actor: WorkspaceActor, raw: unknown): Promise<ReviewSubject> {
@@ -167,20 +184,7 @@ export class ReviewSubjectService {
   async stamp(actor: WorkspaceActor, subjectId: string, raw: unknown): Promise<ReviewSubject> {
     const input = SubjectStampSchema.parse(raw);
     return evidenceOperation(this.pool, actor, `subject.stamp:${subjectId}`, input, async (client) => {
-      const subject = await loadSubject(client, subjectId);
-      requireRevision(subject.revision, input.expectedRevision);
-      if (subject.stale || input.expectedDependencySha256 !== subject.dependencySha256) throw new EvidenceReviewError(409, "stale_revision", "Source evidence, policy or reviewed dependencies changed");
-      if (input.citationIds.length) await assertEvidenceCitations(client, input.citationIds, subject.sourceDocumentIds);
-      if (input.decision === "approve") {
-        const validation = await validateSubjectPayload(client, subject);
-        if (validation.stampIssues.length) throw new EvidenceReviewError(409, "unresolved_review", `Final Stamp blocked: ${validation.stampIssues.join(", ")}`);
-        if (validation.safetySensitive && !input.safetyAcknowledged) throw new EvidenceReviewError(400, "safety_acknowledgement_required", "Access and hazard evidence requires explicit human acknowledgement");
-        // Every explicitly stamped dependency must be publication-ready; unresolved referenced subjects cannot be endorsed transitively.
-        for (const dependency of subject.dependencies) if (dependency.stampId) await assertCurrentSubjectStamp(client, dependency.subjectId, dependency.stampId);
-      }
-      await client.query(`INSERT INTO review_subject_stamps(subject_id,revision,dependencies_sha256,reviewer_topomare_user_id,decision,reason,citation_ids,safety_acknowledged)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [subjectId, subject.revision, subject.dependencySha256, actor.topomareUserId, input.decision, input.reason, input.citationIds, input.safetyAcknowledged]);
-      return loadSubject(client, subjectId);
+      return stampSubjectInTransaction(client, actor, subjectId, input);
     });
   }
   async get(subjectId: string): Promise<ReviewSubject> {

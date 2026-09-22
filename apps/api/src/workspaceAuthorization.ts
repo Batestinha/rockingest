@@ -9,7 +9,7 @@ import {
   type TopomareBrowserUpstream
 } from "./topomareBrowser.js";
 
-export type WorkspacePermission = "review" | "operate" | "submit" | "configure";
+export type WorkspacePermission = "review" | "operate" | "submit" | "configure" | "read";
 
 export interface WorkspaceActor {
   topomareUserId: string;
@@ -53,6 +53,16 @@ export async function authorizeWorkspaceRequest(
   // mutation never relies on a capability cached by the UI or a prior API
   // request, so revoked sessions/grants fail closed.
   const session = await platform.requireSession(context);
+  if (input.permission === 'read') {
+    for (const grant of ['requireReviewAuthorization','requireOperationAuthorization','requireSubmissionAuthorization','requireConfigurationAuthorization'] as const) {
+      try {
+        const projection = await platform[grant](context);
+        assertProjectionIdentity(session,projection.topomareUserId);
+        return {actor:{topomareUserId:session.user.id,displayName:session.user.displayName},context,permission:input.permission,session};
+      } catch(error) { if (!(error instanceof TopomareBrowserError) || error.statusCode !== 403) throw error; }
+    }
+    throw new TopomareBrowserError('central_rejected','No Rockingest workspace grant',403);
+  }
   const projection = input.permission === "review"
     ? await platform.requireReviewAuthorization(context)
     : input.permission === "operate"

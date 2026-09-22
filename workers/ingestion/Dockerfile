@@ -7,6 +7,8 @@ RUN apt-get update \
   && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
     file \
+    libreoffice-writer=4:25.2.3-2+deb13u6 \
+    libseccomp2 \
     fonts-dejavu-core=2.37-8 \
     libgl1=1.7.0-1+b2 \
     libglib2.0-0t64=2.84.4-3~deb13u5 \
@@ -42,10 +44,14 @@ RUN python -m pip install --no-cache-dir --upgrade \
 
 COPY workers/ingestion/pyproject.toml ./
 COPY workers/ingestion/requirements-torch-cpu.txt ./
-COPY workers/ingestion/src ./src
+# Resolve heavyweight dependencies from the pinned manifest before copying code.
+RUN python -c "import tomllib; print('\\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > requirements-runtime.txt
 RUN python -m pip install --no-cache-dir -r requirements-torch-cpu.txt \
-  && python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu . \
-  && python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'" \
+  && python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-runtime.txt \
+  && python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
+
+COPY workers/ingestion/src ./src
+RUN python -m pip install --no-cache-dir --no-deps . \
   && python -m pip uninstall --yes pip setuptools wheel \
   && rm -rf /usr/local/lib/python3.12/ensurepip \
   && test -z "$(find /usr/local/lib/python3.12/site-packages -maxdepth 1 \

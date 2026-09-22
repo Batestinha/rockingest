@@ -30,7 +30,8 @@ test("reconciled V1 keeps every source and stable cluster identity without inven
   assert.equal(envelope.provenance.filter(item => item.kind === "SOURCE_DOCUMENT").length, 2);
   assert.ok(envelope.provenance.some(item => item.kind === "FIELD_OBSERVATION" && item.citation?.includes(hash)));
   assert.equal(envelope.submittedByUserId, actorId);
-  assert.throws(() => projectSubjectPublication({ ...setup, actorId: randomUUID() }), /exact current Final Stamp/);
+  const submitter = randomUUID();
+  assert.equal(projectSubjectPublication({ ...setup, actorId: submitter }).submittedByUserId,submitter);
   assert.throws(() => projectSubjectPublication({ ...setup, subject: { ...s, stale: true } }), /exact current Final Stamp/);
 });
 test("V2 route and unnamed pitch projections preserve reviewed values and reject V1 downgrade", () => {

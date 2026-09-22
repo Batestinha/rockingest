@@ -16,7 +16,6 @@ function FieldReview({ cluster, field, onChanged }: { cluster: ClusterDetail; fi
   const [chosen, setChosen] = useState<string>();
   const [value, setValue] = useState(pretty(field.value) ?? "null");
   const [reason, setReason] = useState("");
-  const [safety, setSafety] = useState(false);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     const observation = field.alternatives.find((item) => item.id === chosen);
@@ -24,7 +23,7 @@ function FieldReview({ cluster, field, onChanged }: { cluster: ClusterDetail; fi
     setSaving(true);
     try {
       await evidenceApi.clusterMutation(cluster.subjectId, "override", { requestId: crypto.randomUUID(), expectedRevision: cluster.revision, reason,
-        safetyAcknowledged: safety, changes: [{ field: field.field, value: JSON.parse(value), citationIds: observation.citationIds }] });
+        safetyAcknowledged: false, changes: [{ field: field.field, value: JSON.parse(value), citationIds: observation.citationIds }] });
       await onChanged();
       void message.success("Field decision appended with source citations.");
     } catch (error) { void message.error(error instanceof Error ? error.message : "Could not save the field decision."); }
@@ -47,8 +46,7 @@ function FieldReview({ cluster, field, onChanged }: { cluster: ClusterDetail; fi
       <Input.TextArea aria-label={`Chosen value for ${field.field}`} rows={3} value={value} onChange={(event) => setValue(event.target.value)} />
       <Text type="secondary">Use a quoted string, number, true/false, list, or null for an unknown value.</Text>
       <Input.TextArea aria-label="Field decision reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why this source supports the chosen value" maxLength={4000} />
-      {cluster.payload.safetySensitive ? <Checkbox checked={safety} onChange={(event) => setSafety(event.target.checked)}>I checked the access or hazard implications of this decision.</Checkbox> : null}
-      <Button type="primary" disabled={!chosen || !reason.trim() || (cluster.payload.safetySensitive && !safety)} loading={saving} onClick={() => void save()}>Save field decision</Button>
+      <Button type="primary" disabled={!chosen || !reason.trim()} loading={saving} onClick={() => void save()}>Save field decision</Button>
     </Space> }]} />
   </Space>;
 }

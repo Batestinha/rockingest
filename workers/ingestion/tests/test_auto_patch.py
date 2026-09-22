@@ -645,107 +645,29 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             )
         )
 
-    def test_builds_candidate_expectation_from_payload(self) -> None:
-        expectation = candidate_expectation(
-            {
-                "entityType": "sport_route",
-                "name": {"value": "Midnight Arete"},
-                "grade": {"value": "6b+"},
-            },
-            None,
-            "1 Midnight Arete 6b+",
-        )
+    def test_rejects_prose_and_unbound_candidate_expectations(self) -> None:
+        for text in ['SECTOR 2', '"1 Tinta Roaz 5º 3"', '"2 ? 5º 3"',
+                     'The table contains "22 Canzana CS V+"',
+                     'Codex proposal 123 for Fight Simulater grade 6c EXPO!']:
+            self.assertIsNone(candidate_expectation({}, 'sport_route', text))
+        self.assertIsNone(candidate_expectation({'entityType':'sport_route','name':{'value':'SECTOR'},
+            'grade':{'value':'2'}},'sport_route','SECTOR 2'))
 
-        self.assertEqual(
-            expectation,
-            {
-                "entityType": "sport_route",
-                "displayName": "Midnight Arete",
-                "grade": "6b+",
-            },
-        )
+    def test_accepts_only_structured_source_bound_expected_facts(self) -> None:
+        fact={'entityType':'sport_route','displayName':'São João ?','grade':'6a+',
+              'sourcePageId':'page-1','sourceText':'1 São João ? 6a+', 'extractionVersion':'parser-42'}
+        result=candidate_expectation({'expectedFact':fact},'sport_route',None)
+        self.assertEqual(result,{'entityType':'sport_route','displayName':'São João ?',
+            'grade':'6a+','sourceTextContains':'1 São João ? 6a+'})
+        for field in ['sourcePageId','sourceText','extractionVersion']:
+            self.assertIsNone(candidate_expectation({'expectedFact':{k:v for k,v in fact.items() if k!=field}},'sport_route',None))
+        self.assertIsNone(candidate_expectation({'expectedFact':{**fact,'displayName':'SECTOR','grade':'2'}},'sport_route',None))
 
-    def test_builds_candidate_expectation_from_quoted_evidence_row(self) -> None:
-        expectation = candidate_expectation(
-            {},
-            "sport_route",
-            "The rendered table lists named entries including \"Cardeal da Tapada — 6b Cs\".",
-        )
-
-        self.assertEqual(
-            expectation,
-            {
-                "entityType": "sport_route",
-                "displayName": "Cardeal da Tapada",
-                "grade": "6b",
-            },
-        )
-
-    def test_builds_candidate_expectation_from_ordinal_grade_row(self) -> None:
-        expectation = candidate_expectation(
-            {},
-            "sport_route",
-            'Rendered table rows include: "1 Tinta Roaz 5º 3"; "3 Escova Mágica 6a+ 4".',
-        )
-
-        self.assertEqual(
-            expectation,
-            {
-                "entityType": "sport_route",
-                "displayName": "Tinta Roaz",
-                "grade": "5",
-            },
-        )
-
-    def test_builds_candidate_expectation_from_unknown_route_name(self) -> None:
-        expectation = candidate_expectation(
-            {},
-            "sport_route",
-            'Rendered table row 2 reads "2 ? 5º 3".',
-        )
-
-        self.assertEqual(
-            expectation,
-            {
-                "entityType": "sport_route",
-                "displayName": "Unnamed route 2",
-                "grade": "5",
-            },
-        )
-
-    def test_builds_candidate_expectation_from_cs_boulder_row(self) -> None:
-        expectation = candidate_expectation(
-            {},
-            "boulder_problem",
-            "The table contains the named row “22 Canzana CS V+ ** CS na fenda horizontal.”",
-        )
-
-        self.assertEqual(
-            expectation,
-            {
-                "entityType": "boulder_problem",
-                "displayName": "Canzana",
-                "grade": "V+",
-            },
-        )
-
-    def test_builds_candidate_expectation_from_codex_feedback_with_safety_warning(self) -> None:
-        expectation = candidate_expectation(
-            {},
-            None,
-            "Codex proposal 123 (proposed/needs_more_context) for boulder_problem Fight Simulater: "
-            "Citation matches source label 4, name Fight Simulater, and grade 6c, but the cited source text includes EXPO!.",
-        )
-
-        self.assertEqual(
-            expectation,
-            {
-                "entityType": "boulder_problem",
-                "displayName": "Fight Simulater",
-                "grade": "6c",
-                "normalizedPayloadContains": {"safetyWarnings": ["EXPO"]},
-            },
-        )
+    def test_rejects_structured_expectation_not_supported_by_its_citation(self):
+        fact={'entityType':'sport_route','displayName':'Invented','grade':'8a',
+            'sourcePageId':'page-1','sourceText':'1 São João 6a','extractionVersion':'v1'}
+        self.assertIsNone(candidate_expectation({'expectedFact':fact},'sport_route',None))
+        self.assertEqual(expectation_target({'human_status':'useful','problem':'false-positive invented prose'}),'mustInclude')
 
     def test_detects_codex_feedback_decision(self) -> None:
         self.assertEqual(
@@ -756,11 +678,12 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             "rejected",
         )
 
-    def test_rejected_codex_feedback_targets_must_not_include(self) -> None:
+    def test_structured_wrong_candidate_targets_must_not_include(self) -> None:
         self.assertEqual(
             expectation_target(
                 {
                     "human_status": "useful",
+                    "finding_type": "wrong_candidate",
                     "problem": "Codex rejected false-positive parser output for boulder_problem Unnamed boulder V.",
                     "evidence_text": (
                         "Codex proposal 123 (proposed/rejected) for boulder_problem Unnamed boulder V: "

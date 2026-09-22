@@ -8,6 +8,13 @@ import { pathToFileURL } from "node:url";
 export async function pendingHeavyWork(database) {
   const exists = async (sql, values = []) => (await database.query(`SELECT EXISTS (${sql}) AS pending`, values)).rows[0].pending;
   const codex = (workloads) => exists(`SELECT 1 FROM codex_jobs WHERE workload = ANY($1::text[])
+    AND (workload NOT IN ('candidate_review','targeted_repair')
+      OR (resource_type='training_campaign'
+        AND EXISTS(SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
+        AND NOT EXISTS(SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id
+          AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id)))
+      OR rockingest_page_adjudications_complete(CASE WHEN resource_type='ingestion_run' THEN resource_id
+        WHEN resource_type='candidate' THEN(SELECT ingestion_run_id FROM candidate_entities WHERE id=codex_jobs.resource_id) ELSE NULL END))
     AND (state = 'running' OR (available_at <= now()
       AND (state = 'queued' OR (state = 'rate_limited' AND next_retry_at <= now()))))`, [workloads]);
   // Capture startup also retires no-longer-eligible checks. Hint their presence
@@ -29,7 +36,10 @@ export async function pendingHeavyWork(database) {
     "SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing') AND service_class = $1",
     [serviceClass],
   );
-  const foregroundIngestion = await ingestionClass("foreground");
+  const foregroundIngestion = await exists("SELECT 1 FROM capture_preparation_jobs WHERE state='queued' OR (state='running' AND lease_expires_at<=now())")
+    || await exists("SELECT 1 FROM source_captures WHERE deletion_state='pending'")
+    || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
+    || await ingestionClass("foreground");
   const backgroundIngestion = await ingestionClass("background")
     || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
     || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
@@ -40,6 +50,9 @@ export async function pendingHeavyWork(database) {
     || await exists(`SELECT 1 FROM candidate_entities candidate
       JOIN ingestion_runs run ON run.id = candidate.ingestion_run_id
       WHERE run.status = 'completed'
+        AND NOT EXISTS (SELECT 1 FROM ocr_retry_jobs retry JOIN ocr_adjudications a ON a.id=retry.adjudication_id
+          WHERE a.ingestion_run_id=run.id AND retry.state IN ('queued','running'))
+        AND rockingest_page_adjudications_complete(run.id)
         AND (candidate.review_state = 'pending' OR (candidate.review_state = 'needs_more_context' AND candidate.entity_type = 'access_note'))
         AND NOT EXISTS (SELECT 1 FROM codex_candidate_decision_proposals proposal WHERE proposal.candidate_entity_id = candidate.id)
         AND NOT EXISTS (SELECT 1 FROM codex_jobs live_job WHERE live_job.workload = 'candidate_review'

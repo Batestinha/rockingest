@@ -4,6 +4,8 @@ import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import { receiveCapture } from "../captureService.js";
+import { workspaceActorForRequest } from "../workspaceFacade.js";
 import { config } from "../config.js";
 import { pool } from "../db.js";
 import { documentOriginalAvailable } from "../documentDeletion.js";
@@ -11,7 +13,6 @@ import {
   discardStagedDocumentUpload,
   DocumentUploadError,
   normalizeMultipartUploadError,
-  publishStagedDocumentUpload,
   stageDocumentUpload
 } from "../documentUpload.js";
 
@@ -399,51 +400,11 @@ export async function registerDocumentRoutes(app: FastifyInstance): Promise<void
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const resolution = await insertImmutableUploadedDocument(client, {
-        originalFilename: stagedUpload.originalFilename,
-        mediaType: stagedUpload.mediaType,
-        sha256: stagedUpload.sha256,
-        storagePath: stagedUpload.storagePath,
-        sizeBytes: stagedUpload.sizeBytes
-      });
-
-      if (!resolution.created) {
-        const decision = existingUploadDecision(resolution.document);
-        if (decision.kind === "conflict") {
-          await client.query("ROLLBACK");
-          return reply.code(409).send({
-            error: decision.message,
-            code: decision.code,
-            existingDocument: resolution.document
-          });
-        }
-        const latestRun = await client.query(
-          `
-            SELECT id, status, created_at AS "createdAt", started_at AS "startedAt", completed_at AS "completedAt"
-            FROM ingestion_runs
-            WHERE source_document_id = $1
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1
-          `,
-          [resolution.document.id]
-        );
-        await client.query("COMMIT");
-        return reply.code(200).send({
-          document: resolution.document,
-          ingestionRun: latestRun.rows[0] ?? null,
-          reusedExisting: true
-        });
-      }
-
-      await publishStagedDocumentUpload(stagedUpload);
-      const ingestionRun = await createQueuedIngestionRun(client, String(resolution.document.id));
-
+      const actor = workspaceActorForRequest(request);
+      const receipt = await receiveCapture(client, config.STORAGE_DIR, stagedUpload,
+        actor ? { ownerId: actor.topomareUserId } : {});
       await client.query("COMMIT");
-      return reply.code(201).send({
-        document: resolution.document,
-        ingestionRun,
-        reusedExisting: false
-      });
+      return reply.code(202).send(receipt);
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

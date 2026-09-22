@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1606,33 +1607,27 @@ def safety_provenance_expectation(evidence_text: str | None) -> dict[str, Any]:
     return {"normalizedPayloadContains": {"safetyWarnings": warnings}}
 
 
-def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: str | None, evidence_text: str | None) -> dict[str, Any] | None:
-    payload = payload if isinstance(payload, dict) else {}
-    feedback_expectation = feedback_claim_expectation(evidence_text)
-    entity_type = payload.get("entityType") or fallback_entity_type or feedback_expectation.get("entityType")
-    if not isinstance(entity_type, str):
+def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: str | None, evidence_text: str | None, *, negative: bool = False) -> dict[str, Any] | None:
+    # Expectations are authored facts, never inferred from narrative prose.
+    # Historic fixtures remain readable, but cannot seed a new repair version.
+    fact = payload.get("expectedFact") if isinstance(payload, dict) else None
+    if not isinstance(fact, dict):
         return None
-    expectation: dict[str, Any] = {"entityType": entity_type}
-    evidence_expectation = route_example_expectation(entity_type, evidence_text)
-    for key in ("name", "title", "description", "note", "sourceLabel", "targetName"):
-        value = field_value(payload, key)
-        if isinstance(value, str) and value.strip():
-            expectation["displayName"] = value.strip()[:120]
-            break
-    if "displayName" not in expectation and evidence_expectation.get("displayName"):
-        expectation["displayName"] = evidence_expectation["displayName"]
-    if "displayName" not in expectation and feedback_expectation.get("displayName"):
-        expectation["displayName"] = feedback_expectation["displayName"]
-    grade = field_value(payload, "grade")
-    if grade is not None:
-        expectation["grade"] = str(grade)
-    elif evidence_expectation.get("grade"):
-        expectation["grade"] = evidence_expectation["grade"]
-    elif feedback_expectation.get("grade"):
-        expectation["grade"] = feedback_expectation["grade"]
-    expectation.update(safety_provenance_expectation(evidence_text))
-    if not any(key in expectation for key in ("displayName", "grade", "normalizedPayloadContains")):
+    required = {"entityType", "displayName", "sourcePageId", "sourceText", "extractionVersion"}
+    if not required <= fact.keys() or any(not isinstance(fact.get(k), str) or not fact[k].strip() for k in required):
         return None
+    if fallback_entity_type is not None and fact["entityType"] != fallback_entity_type:
+        return None
+    if not negative and fact["entityType"] in {"sport_route", "boulder_problem"} and re.fullmatch(r"(?:sector|setor|section|page|página)(?:\s+\d+)?", fact["displayName"], re.IGNORECASE):
+        return None
+    normalize = lambda text: ' '.join(unicodedata.normalize('NFC',str(text)).casefold().split())
+    if normalize(fact['displayName']) not in normalize(fact['sourceText']):
+        return None
+    if 'grade' in fact and normalize(fact['grade']) not in normalize(fact['sourceText']):
+        return None
+    expectation = {"entityType": fact["entityType"], "displayName": fact["displayName"], "sourceTextContains": fact["sourceText"]}
+    if "grade" in fact:
+        expectation["grade"] = str(fact["grade"])
     return expectation
 
 
@@ -1648,21 +1643,32 @@ def codex_feedback_decision(evidence_text: str | None) -> str | None:
 
 
 def expectation_target(row: dict[str, Any]) -> str | None:
-    human_status = str(row.get("human_status") or "").lower()
-    evidence_text = row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None
-    problem = row.get("problem") if isinstance(row.get("problem"), str) else ""
-    decision = codex_feedback_decision(evidence_text)
-    if human_status in {"rejected", "ignored"} or decision == "rejected" or "false-positive" in problem.lower():
-        return "mustNotInclude"
-    if human_status in {"accepted", "useful", "implemented"} or decision in {"approved", "edited", "needs_more_context"}:
-        return "mustInclude"
-    return None
+    if row.get('human_status') not in {'accepted','useful','implemented'}:
+        return None
+    if row.get('finding_type') in {'wrong_candidate','duplicate_candidate'}:
+        return 'mustNotInclude'
+    return 'mustInclude'
 
 
 def expectation_payload(row: dict[str, Any], target: str) -> dict[str, Any] | None:
-    key = "current_value_json" if target == "mustNotInclude" else "suggested_value_json"
+    key = 'current_value_json' if target == 'mustNotInclude' else 'suggested_value_json'
     value = row.get(key)
-    return value if isinstance(value, dict) else None
+    if not isinstance(value, dict) or 'expectedFact' in value:
+        return value if isinstance(value, dict) else None
+    # Existing model findings already carry typed facts and citations. Bind
+    # those fields to their extraction revision without parsing their prose.
+    name = value.get('name') or value.get('note')
+    if not isinstance(name,dict) or not isinstance(name.get('value'),str):
+        return None
+    citation=name.get('citation')
+    if not isinstance(citation,dict) or citation.get('sourcePageId')!=str(row.get('source_page_id')):
+        return None
+    fact={'entityType':value.get('entityType'),'displayName':name['value'],
+        'sourcePageId':citation['sourcePageId'],'sourceText':citation.get('sourceText'),
+        'extractionVersion':citation.get('extractionVersion') or row.get('parser_version')}
+    if isinstance(value.get('grade'),dict) and value['grade'].get('value') is not None:
+        fact['grade']=str(value['grade']['value'])
+    return {'expectedFact':fact}
 
 
 def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, Any]]:
@@ -1677,6 +1683,9 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
               e.source_page_id::text,
               e.review_id::text,
               e.parser_version,
+              COALESCE((SELECT a.extractor_version FROM extraction_artifacts a
+                WHERE a.source_page_id=p.id AND a.artifact_type='ocr_adjudicated_page_v1'
+                ORDER BY a.created_at DESC,a.id DESC LIMIT 1),e.parser_version) AS extraction_version,
               e.component,
               e.human_status,
               e.severity,
@@ -1693,8 +1702,12 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
               p.width,
               p.height,
               p.image_storage_path,
-              p.text_content,
-              p.artifact
+              COALESCE((SELECT a.payload->>'textContent' FROM extraction_artifacts a
+                WHERE a.source_page_id=p.id AND a.artifact_type='ocr_adjudicated_page_v1'
+                ORDER BY a.created_at DESC,a.id DESC LIMIT 1),p.text_content) AS text_content,
+              COALESCE((SELECT a.payload->'artifact' FROM extraction_artifacts a
+                WHERE a.source_page_id=p.id AND a.artifact_type='ocr_adjudicated_page_v1'
+                ORDER BY a.created_at DESC,a.id DESC LIMIT 1), p.artifact) AS artifact
             FROM parser_gap_evidence e
             JOIN source_documents d ON d.id = e.source_document_id
             LEFT JOIN source_pages p ON p.id = e.source_page_id
@@ -1722,7 +1735,7 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
                 "parserGapClusterId": run.cluster_id,
                 "sourceDocumentId": str(row["source_document_id"]),
                 "sourcePageId": row.get("source_page_id"),
-                "parserVersion": row.get("parser_version") or run.parser_version_before or DETERMINISTIC_PARSER_VERSION,
+                "parserVersion": row.get("extraction_version") or row.get("parser_version") or run.parser_version_before or DETERMINISTIC_PARSER_VERSION,
                 "mediaType": row.get("media_type") or "application/pdf",
                 "originalFilename": row.get("original_filename") or "fixture.pdf",
                 "page": {
@@ -1760,17 +1773,34 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
             expectation_payload(row, target),
             row.get("entity_type") if isinstance(row.get("entity_type"), str) else None,
             row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None,
+            negative=target=="mustNotInclude",
         )
         if expectation is None:
             continue
+        fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
+        if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
+            continue
+        page_text = " ".join(str(row.get("text_content") or "").split())
+        if " ".join(fact["sourceText"].split()) not in page_text:
+            continue
+        fixture["schemaVersion"] = "adjudicated-route-fixture.v1"
         fixture["expected"][target].append(expectation)
+        fixture.setdefault("expectedFacts",[]).append({**fact,"polarity":"negative" if target=="mustNotInclude" else "positive"})
 
     fixture_dir = worktree / "workers" / "ingestion" / "evals" / "generated"
     fixture_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for index, fixture in enumerate(grouped.values(), start=1):
-        path = fixture_dir / f"{run.cluster_id}-{index}.json"
-        path.write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if not any(fixture["expected"].values()):
+            continue
+        path = fixture_dir / f"{run.cluster_id}-{run.id}-{index}.json"
+        content = json.dumps(fixture, indent=2, sort_keys=True) + "\n"
+        if path.exists():
+            if path.read_text(encoding='utf-8') != content:
+                raise ValueError('Immutable fixture version changed; create a new repair run')
+        else:
+            with path.open('x',encoding='utf-8') as handle:
+                handle.write(content)
         paths.append(path)
     update_run(
         config,
@@ -1823,8 +1853,16 @@ def export_component_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: 
     fixture_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for index, fixture in enumerate(fixtures, 1):
-        path = fixture_dir / f"{run.cluster_id}-{index}.json"
-        path.write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if not any(fixture["expected"].values()):
+            continue
+        path = fixture_dir / f"{run.cluster_id}-{run.id}-{index}.json"
+        content = json.dumps(fixture, indent=2, sort_keys=True) + "\n"
+        if path.exists():
+            if path.read_text(encoding='utf-8') != content:
+                raise ValueError('Immutable fixture version changed; create a new repair run')
+        else:
+            with path.open('x',encoding='utf-8') as handle:
+                handle.write(content)
         paths.append(path)
     update_run(config, run.id, status="fixtures_generated", generatedTestPaths=[str(path.relative_to(worktree)) for path in paths])
     return paths
@@ -3053,12 +3091,22 @@ def process_auto_merge_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSe
     update_run(config, run.id, status="queued", errorMessage="Requeued for local parser promotion.")
 
 
+def patch_checkpoint(config, run_id, phase, state, evidence=None):
+    from psycopg.types.json import Jsonb
+    with connect(config.database_url) as conn:
+        conn.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+          VALUES('parser_patch',%s,%s,%s,%s)""",[run_id,phase,state,Jsonb(evidence or {})])
+
+
 def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run: PatchRun) -> None:
     worktree: Path | None = None
     retain_worktree_for_receipt = False
+    phase = "fixture_preparation"
     try:
+        patch_checkpoint(config,run.id,phase,"started")
         worktree, _base_sha = prepare_worktree(config, run)
         fixture_paths = export_fixtures(config, run, worktree)
+        patch_checkpoint(config,run.id,phase,"completed",{"fixtureCount":len(fixture_paths)})
         if not fixture_paths:
             complete_run(
                 config,
@@ -3066,13 +3114,15 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 "failed",
                 errorMessage="No parser-gap evidence rows were available to generate fixtures.",
             )
-            mark_cluster_status(config, run.cluster_id, "eligible")
+            mark_cluster_status(config, run.cluster_id, "blocked")
             return
 
         update_run(config, run.id, status="verifying")
         retain_trigger_fixtures(config.work_dir, run.id, fixture_paths)
         from .evidence import file_sha256
         protected_fixture_hashes = {path: file_sha256(path) for path in fixture_paths}
+        phase = "baseline_verification"
+        patch_checkpoint(config,run.id,phase,"started")
         baseline_report = run_verification(config, worktree, fixture_paths, full=False)
         eval_report = read_eval_report(config, worktree)
         update_run(
@@ -3082,6 +3132,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             verificationReport={"baseline": baseline_report},
             changedFilePaths=changed_files(worktree),
         )
+        if not baseline_report["ok"] and (not eval_report.get("fixtureCount") or not eval_report.get("failedFixtures")):
+            raise RuntimeError("Baseline failed without a reproducible extraction assertion")
         if baseline_report["ok"]:
             complete_run(
                 config,
@@ -3090,7 +3142,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 parserVersionAfter=DETERMINISTIC_PARSER_VERSION,
                 errorMessage="verified_noop: protected evidence already passes; intervention required before resolving the gap",
             )
-            mark_cluster_status(config, run.cluster_id, "eligible")
+            mark_cluster_status(config, run.cluster_id, "blocked")
             return
 
         update_run(
@@ -3114,6 +3166,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 "timeoutSeconds": config.codex_timeout_seconds,
             },
         )
+        phase = "patch_synthesis"
+        patch_checkpoint(config,run.id,phase,"started")
         synthesize_and_apply_patch(config, settings, run, fixture_paths, worktree, baseline_report)
         if any(path.is_symlink() or not path.is_file() or file_sha256(path) != digest for path, digest in protected_fixture_hashes.items()):
             raise RuntimeError("Patch changed protected trigger or held-out fixture metadata")
@@ -3124,6 +3178,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         enforce_allowed_changes(worktree, files)
         update_run(config, run.id, status="patched", changedFilePaths=files)
 
+        phase = "patched_verification"
+        patch_checkpoint(config,run.id,phase,"started")
         verification = run_verification(config, worktree, fixture_paths, full=True)
         patched_eval_report = read_eval_report(config, worktree)
         shadow = shadow_report(eval_report, patched_eval_report, changed_files(worktree)) if settings.shadow_mode_enabled else {}
@@ -3139,6 +3195,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         if not verification["ok"]:
             raise RuntimeError("Generated patch failed verification.")
 
+        phase = "promotion_preparation"
+        patch_checkpoint(config,run.id,phase,"started")
         commit_sha = commit_verified_changes(config, run, worktree, changed_files(worktree))
         promotion = export_candidate(worktree, config.work_dir, run.id, commit_sha)
         complete_run(
@@ -3149,6 +3207,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                               "reason": "Awaiting independent local release verification."},
             localReleaseReport={"promotion": promotion}, errorMessage=None,
         )
+        patch_checkpoint(config,run.id,phase,"completed",{"candidateCommit":commit_sha})
         retain_worktree_for_receipt = True
         write_auto_patch_campaign_event(
             config, run.id, event_type="auto_patch_local_promotion_queued", status="queued",
@@ -3157,12 +3216,17 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         )
     except Exception as error:
         error_code = sanitized_error_code(error)
+        if error_code == "codex_run_failed":
+            error_code = {"fixture_preparation":"fixture_invalid", "baseline_verification":"baseline_not_reproducible",
+                "patch_synthesis":"patch_synthesis_failed", "patched_verification":"regression_failed",
+                "promotion_preparation":"promotion_failed"}.get(phase,"repair_failed")
+        patch_checkpoint(config,run.id,phase,"failed",{"errorCode":error_code,"exceptionType":type(error).__name__})
         if error_code in {"subscription_rate_limited", "codex_auth_unavailable"}:
             update_run(config, run.id, status="queued", errorMessage=error_code)
             mark_cluster_status(config, run.cluster_id, "patching")
         else:
-            complete_run(config, run.id, "failed", errorMessage=error_code)
-            mark_cluster_status(config, run.cluster_id, "eligible")
+            complete_run(config, run.id, "failed", errorMessage=f"{phase}:{error_code}:{type(error).__name__}")
+            mark_cluster_status(config, run.cluster_id, "blocked")
         raise
     finally:
         if not retain_worktree_for_receipt and worktree is not None and worktree.exists():

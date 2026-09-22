@@ -32,6 +32,9 @@ export async function enqueueEligibleCandidateReviewJobs(
         FROM candidate_entities c
         JOIN ingestion_runs r ON r.id = c.ingestion_run_id
         WHERE r.status = 'completed'
+          AND NOT EXISTS (SELECT 1 FROM ocr_retry_jobs retry JOIN ocr_adjudications a ON a.id=retry.adjudication_id
+            WHERE a.ingestion_run_id=r.id AND retry.state IN ('queued','running'))
+          AND rockingest_page_adjudications_complete(r.id)
           AND (
             c.review_state = 'pending'
             OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note')

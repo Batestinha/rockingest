@@ -81,7 +81,9 @@ function sourceChange(input: SubjectProjectionInput): CatalogProposalChangeV2 {
   if (selection.visibility !== "MEMBERS") return invalid("Source topography, maps, geography and place observations require members visibility");
   const common = { localRef: `subject:${subject.subjectId}`, ...target(input), visibility: "MEMBERS" as const, review: review(input) };
   const place = need(selection.place, "place");
-  const acknowledged = subject.stamp!.safetyAcknowledged;
+  // The commissioned wire contract retains this field. An ordinary human
+  // approval covers all reviewed information; no topic-specific UI step exists.
+  const acknowledged = subject.stamp!.decision === 'approve';
   if (subject.subjectKind === "topo_mapping") {
     const payload = TopoMappingPayloadSchema.parse(subject.payload);
     if (payload.features.some(item => item.disposition === "unresolved")) return invalid("Every detected topo feature needs a disposition");
@@ -203,7 +205,7 @@ function clusterChange(input: SubjectProjectionInput): CatalogProposalChangeV2 {
 /** Pure strict producer projection. No provider, credential, or mutable reviewer name enters the envelope. */
 export function projectSubjectPublication(input: SubjectProjectionInput): SubjectPublicationEnvelope {
   const { subject, request, actorId } = input;
-  if (!subject.stamp || subject.stamp.id !== request.finalStampId || subject.stamp.reviewerId !== actorId || subject.revision !== request.expectedRevision
+  if (!subject.stamp || subject.stamp.id !== request.finalStampId || subject.revision !== request.expectedRevision
       || subject.stamp.revision !== subject.revision || subject.stamp.decision !== "approve" || subject.stale
       || subject.stamp.dependencySha256 !== subject.dependencySha256 || subject.publicationIssues.length) return invalid("The exact current Final Stamp must belong to this browser user");
   if (new Set(request.selection.references.map(ref => ref.subjectId)).size !== request.selection.references.length) return invalid("Accepted cluster mappings must be unique");

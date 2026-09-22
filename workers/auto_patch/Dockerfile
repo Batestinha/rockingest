@@ -20,6 +20,7 @@ RUN apt-get update \
     jq \
     openssh-client \
     libseccomp2 \
+    libreoffice-writer=4:25.2.3-2+deb13u6 \
     python3 \
     python3-venv \
     libgl1=1.7.0-1+b2 \
@@ -92,6 +93,17 @@ RUN npm ci
 RUN npm install -g @openai/codex@0.153.4 \
   && test "$(codex --version | awk '{print $2}')" = "0.153.4"
 
+# Dependency installation is cached independently from candidate source.
+RUN python3 -m venv .venv \
+  && .venv/bin/python -m pip install --no-cache-dir --upgrade \
+    "pip==$PYTHON_PIP_VERSION" \
+    "setuptools==$PYTHON_SETUPTOOLS_VERSION" \
+    "wheel==$PYTHON_WHEEL_VERSION" \
+  && .venv/bin/python -m pip install --no-cache-dir -r workers/ingestion/requirements-torch-cpu.txt \
+  && .venv/bin/python -c "import tomllib; p=tomllib.load(open('workers/ingestion/pyproject.toml','rb'))['project']; print('\\n'.join(p['dependencies']+p['optional-dependencies']['test']))" > /tmp/worker-requirements.txt \
+  && .venv/bin/python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/worker-requirements.txt \
+  && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
+
 COPY packages/core packages/core
 COPY apps/api apps/api
 COPY workers/ingestion workers/ingestion
@@ -101,14 +113,7 @@ RUN rm -f packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo \
   && npm --workspace @topomare/rockingest-core run build \
   && npm --workspace @topomare/rockingest-api run build
 
-RUN python3 -m venv .venv \
-  && .venv/bin/python -m pip install --no-cache-dir --upgrade \
-    "pip==$PYTHON_PIP_VERSION" \
-    "setuptools==$PYTHON_SETUPTOOLS_VERSION" \
-    "wheel==$PYTHON_WHEEL_VERSION" \
-  && .venv/bin/python -m pip install --no-cache-dir -r workers/ingestion/requirements-torch-cpu.txt \
-  && .venv/bin/python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu ./workers/ingestion \
-  && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'" \
+RUN .venv/bin/python -m pip install --no-cache-dir --no-deps ./workers/ingestion \
   && .venv/bin/python -m pip uninstall --yes pip setuptools wheel \
   && test -z "$(find /app/.venv/lib -path '*/site-packages/*' \
     \( -name 'pip' -o -name 'pip-*.dist-info' \

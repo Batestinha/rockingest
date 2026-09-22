@@ -386,6 +386,25 @@ export class CatalogPublicationService {
     }
   }
 
+  async seal(proposalId: string, bodyInput: unknown, context: TopomareBrowserRequestContext, expectedActor: string) {
+    UuidSchema.parse(proposalId);
+    const body = CatalogPublicationRequestSchema.parse(bodyInput);
+    requireBrowserMutationCsrf(context);
+    const actor = await this.catalogApi.authorizeSubmission(context);
+    if (actor.topomareUserId !== expectedActor) throw new CatalogPublicationError('central_response_invalid','Platform identity changed');
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[proposalId]);
+      const existing = await loadExistingSnapshot(client,proposalId);
+      const publication = existing ? publicationFromExistingSnapshot(existing,proposalId,body,expectedActor)
+        : await buildPublication(client,proposalId,body,expectedActor);
+      const sealed = existing ?? await sealSnapshot(client,publication,expectedActor);
+      await client.query('COMMIT');
+      return {snapshotId:sealed.snapshotId,envelopeSha256:publication.envelopeSha256};
+    } catch(error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  }
+
   async submit(
     finalStampProposalId: string,
     bodyInput: unknown,
@@ -747,12 +766,7 @@ async function buildPublication(
       "Only a human-finalized approved or edited candidate can become a Catalog proposal."
     );
   }
-  if (row.finalReviewerId !== actorUserId) {
-    throw new CatalogPublicationError(
-      "permission_denied",
-      "The authenticated submitter must be the same human who applied the Final Stamp."
-    );
-  }
+
 
   const reviewedPayload = CandidatePayloadSchema.parse(
     row.finalDecision === "edited" ? row.finalDecisionEditedPayload : row.rawPayload

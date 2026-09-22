@@ -72,7 +72,7 @@ test("evidence review binds Catalog V2 to the current migration and preserves hi
   next.cutoverPhase = LOCAL_CUTOVER_PHASE; next.migrationCeiling = LOCAL_MIGRATION_CEILING;
   next.providerContracts.catalogProposalVersion = 2;
   assert.equal(next.cutoverPhase, "evidence_review");
-  assert.equal(next.migrationCeiling, "039_codex_account_login.sql");
+  assert.equal(next.migrationCeiling, "043_required_document_review.sql");
   assert.equal(validateInventoryShape(next), next);
   for (const mutate of [
     value => { value.providerContracts.catalogProposalVersion = 1; },

@@ -519,6 +519,7 @@ export function evaluateCodexCandidateDecision(input: {
   candidate: CandidateDecisionContext;
   decision: CodexCandidateDecision;
   payload?: CandidatePayload;
+  humanFinalStamp?: boolean;
 }): CodexCandidateDecisionEvaluation {
   const blockReasons: string[] = [];
   const requested = input.decision.decision;
@@ -536,10 +537,10 @@ export function evaluateCodexCandidateDecision(input: {
   if (input.candidate.entityType !== payloadEntityType) {
     blockReasons.push("Entity type changes require manual review.");
   }
-  if (BLOCKED_ENTITY_TYPES.has(input.candidate.entityType) || BLOCKED_ENTITY_TYPES.has(payloadEntityType)) {
+  if (!input.humanFinalStamp && (BLOCKED_ENTITY_TYPES.has(input.candidate.entityType) || BLOCKED_ENTITY_TYPES.has(payloadEntityType))) {
     blockReasons.push("Hazard notes and topo images are not auto-promoted by Codex.");
   }
-  if (!AUTO_PROMOTABLE_ENTITY_TYPES.has(payloadEntityType)) {
+  if (!input.humanFinalStamp && !AUTO_PROMOTABLE_ENTITY_TYPES.has(payloadEntityType)) {
     blockReasons.push(`Entity type ${payloadEntityType} is not in the Codex auto-promotion allowlist.`);
   }
   if (!input.decision.checkedCitations) {
@@ -677,7 +678,7 @@ export async function applyFinalStampCandidateDecisionInTransaction(input: {
 
   let payload: CandidatePayload | undefined;
   const importBlockReasons: string[] = [];
-  const decisionForEvaluation = decisionAdjustedForCandidatePolicy(candidate, input.decision);
+  const decisionForEvaluation = input.decision;
   try {
     payload = decisionForEvaluation.decision === "edited"
       ? CandidatePayloadSchema.parse(decisionForEvaluation.editedPayload)
@@ -693,6 +694,7 @@ export async function applyFinalStampCandidateDecisionInTransaction(input: {
   }
   const evaluation = evaluateCodexCandidateDecision({
     candidate,
+    humanFinalStamp: true,
     decision: importBlockReasons.length
       ? {
           ...decisionForEvaluation,
@@ -1091,6 +1093,7 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
   client: QueryClient;
   proposalId: string;
   body: unknown;
+  allowPreviouslyReviewed?: boolean;
 }): Promise<Record<string, unknown>> {
   const body = CodexCandidateProposalFinalizeSchema.parse(input.body);
   const proposal = await loadCodexCandidateProposalForUpdate(input.client, input.proposalId);
@@ -1116,7 +1119,7 @@ export async function finalizeCodexCandidateDecisionProposalInTransaction(input:
       reviewerName: body.reviewerName,
       ...(body.reviewerEmail ? { reviewerEmail: body.reviewerEmail } : {}),
       topomareUserId: body.topomareUserId,
-      allowedReviewStates: ["pending", "needs_more_context", "codex_proposed"]
+      allowedReviewStates: ["pending", "needs_more_context", "codex_proposed", ...(input.allowPreviouslyReviewed ? ["approved", "edited", "rejected"] : [])]
     });
     if (result.status !== "applied" && result.status !== "blocked") {
       throw new Error(result.error ?? (result.blockReasons.join("; ") || "Codex proposal could not be applied."));

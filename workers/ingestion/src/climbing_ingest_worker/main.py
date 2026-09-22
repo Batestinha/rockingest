@@ -353,8 +353,22 @@ def run_loop() -> None:
                 time.sleep(config.poll_interval_seconds)
                 continue
             last_pause_reason = None
-            if config.work_class == "background":
-                computation = next_computation(db)
+            from .capture_preparation import next_preparation, process_preparation, delete_replaced_inputs, next_input_deletion
+            deletion_id = next_input_deletion(db)
+            if deletion_id:
+                with heavy_job_lease(config.database_url, workload="ingestion", run_id=deletion_id) as acquired:
+                    if acquired:
+                        delete_replaced_inputs(db, config.storage_dir)
+            preparation_id = next_preparation(db)
+            if preparation_id is not None:
+                with heavy_job_lease(config.database_url, workload="ingestion", run_id=preparation_id) as acquired:
+                    if acquired:
+                        process_preparation(db, preparation_id, config.storage_dir)
+                if config.run_once:
+                    return
+                continue
+            if config.work_class in {"foreground", "background"}:
+                computation = next_computation(db, ocr_only=config.work_class == "foreground")
                 if computation is not None:
                     kind, computation_id = computation
                     with heavy_job_lease(config.database_url, workload="ingestion", run_id=computation_id) as acquired:

@@ -16,6 +16,40 @@ from climbing_ingest_worker.rendered_tables import bounded_table_structure, reco
 
 @unittest.skipUnless(os.environ.get("ROCKINGEST_NATIVE_TESTS") == "1", "explicit native extraction qualification")
 class NativeExtractionTest(unittest.TestCase):
+    def test_capture_cleanup_uses_offline_layout_and_preserves_visible_pages(self):
+        import pikepdf
+        from climbing_ingest_worker.capture_cleanup import clean_pdf, pdf_snapshot, run_offline
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            image=Image.new('RGB',(1200,800),'white')
+            font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',42)
+            draw=ImageDraw.Draw(image)
+            for row,text in enumerate(('Pedra do Urso','1 São João 6b+ ?','2 Via da Rocha 6a','Aproximação pelo trilho principal.')):
+                draw.text((90,90+row*100),text,font=font,fill='black')
+            bitmap=root/'bitmap.pdf';image.save(bitmap,'PDF',resolution=144)
+            source=root/'dirty.pdf'
+            with pikepdf.open(bitmap) as pdf:
+                page=pdf.pages[0]
+                page.Resources.Font=pikepdf.Dictionary(Fdirty=pikepdf.Dictionary(Type=pikepdf.Name.Font,Subtype=pikepdf.Name.Type1,BaseFont=pikepdf.Name.Helvetica))
+                page.contents_add(b'BT /Fdirty 12 Tf 3 Tr 30 30 Td (zqxvzxv ROCK TEXTURE 999) Tj ET')
+                pdf.save(source)
+            # Exercise the same memory, process and network restrictions as a
+            # captured PDF, with real pinned layout models and OCR engines.
+            script='from pathlib import Path; import json; from climbing_ingest_worker.capture_cleanup import clean_pdf; p,r=clean_pdf(Path("dirty.pdf"),Path.cwd()); Path("verified.json").write_text(json.dumps({"output":str(p),"receipt":r}))'
+            run_offline([sys.executable,'-c',script],scratch=root)
+            result=json.loads((root/'verified.json').read_text())
+            before,after=pdf_snapshot(source),pdf_snapshot(Path(result['output']))
+            self.assertEqual([p['renderSha256'] for p in before['pages']],[p['renderSha256'] for p in after['pages']])
+            text=' '.join(' '.join(span['text'] for span in after['pages'][0]['hiddenText']).split())
+            regions=json.loads((root/'regions-1.json').read_text())['regions']
+            diagnostic=[{'role':r['role'],'admitted':r.get('admittedText'),'hypotheses':[
+                {k:h.get(k) for k in ('recipe','text','confidence','rejectionReason')} for h in r.get('hypotheses',[])]} for r in regions]
+            self.assertIn('São João',text,diagnostic)
+            self.assertIn('6b+',text);self.assertIn('?',text)
+            self.assertNotIn('zqxvzxv',text)
+            self.assertTrue(result['receipt']['validation']['passed'])
+
     def text_image(self, text, *, foreground="black"):
         image = Image.new("RGB", (1050, 180), "white")
         font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 44)

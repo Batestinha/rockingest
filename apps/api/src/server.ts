@@ -24,6 +24,8 @@ import { registerCandidateRoutes } from "./routes/candidates.js";
 import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.js";
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerCodexAuthSessionRoutes } from "./routes/codexAuthSessions.js";
+import { registerDocumentWorkflowRoutes } from "./routes/documentWorkflow.js";
+import { registerCaptureRoutes } from "./routes/captures.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
 import { registerRuntimeReviewRoutes } from "./routes/runtimeReviews.js";
@@ -91,13 +93,16 @@ await registerTopomareBrowserRoutes(
 );
 
 await registerDocumentRoutes(app);
+await registerCaptureRoutes(app);
 const resumableUploads = new ResumableUploadService(pool, config.STORAGE_DIR);
 await registerResumableUploadRoutes(app, resumableUploads);
 await registerReconciliationRoutes(app);
 await registerEvidenceImageRoutes(app);
 await registerPlaceEvidenceRoutes(app);
+const subjectPublicationService = new SubjectPublicationService(pool, new SubjectCatalogClient(platformBrowser, rockdbBrowser));
+await registerDocumentWorkflowRoutes(app, catalogPublicationService, subjectPublicationService, platformBrowser);
 await registerSubjectPublicationRoutes(app,
-  new SubjectPublicationService(pool, new SubjectCatalogClient(platformBrowser, rockdbBrowser)),
+  subjectPublicationService,
   platformBrowser, new SourceAssetAttestationService(pool, config.STORAGE_DIR));
 let catalogProviderApp: Awaited<ReturnType<typeof buildCatalogProviderTlsApp>> | undefined;
 if (config.CATALOG_EVIDENCE_TOKEN_FILE && config.CATALOG_SOURCE_TOKEN_FILE && config.CATALOG_PROVIDER_TLS_CERT_FILE && config.CATALOG_PROVIDER_TLS_KEY_FILE) {

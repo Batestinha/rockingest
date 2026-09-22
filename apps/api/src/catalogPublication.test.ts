@@ -645,7 +645,7 @@ describe("climbing ingest Catalog publication", () => {
     assert.equal(connections, 0);
   });
 
-  it("fails closed when the Final Stamp is incomplete or belongs to another human", async () => {
+  it("requires a complete Final Stamp and binds the actual authorized submitter", async () => {
     await assert.rejects(
       () => catalogPublicationInternals.buildPublication(
         { query: async () => ({ rowCount: 1, rows: [finalStampRow({ finalizedAt: null })] }) },
@@ -656,15 +656,10 @@ describe("climbing ingest Catalog publication", () => {
       (error: unknown) => error instanceof CatalogPublicationError && error.code === "not_finalized"
     );
 
-    await assert.rejects(
-      () => catalogPublicationInternals.buildPublication(
-        { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
-        finalStampProposalId,
-        { selection: { visibility: "PRIVATE" } },
-        differentAuthorizedUserId
-      ),
-      (error: unknown) => error instanceof CatalogPublicationError && error.code === "permission_denied"
-    );
+    const publication = await catalogPublicationInternals.buildPublication(
+      { query: async () => ({ rowCount: 1, rows: [finalStampRow()] }) },
+      finalStampProposalId,{ selection: { visibility: "PRIVATE" } },differentAuthorizedUserId);
+    assert.equal(publication.envelope.submittedByUserId,differentAuthorizedUserId);
   });
 
   it("refuses to seal a source whose immutable original bytes were deleted", async () => {

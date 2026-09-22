@@ -12,11 +12,13 @@ from .ocr_regions import admit_region, run_recipe
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 
-def next_computation(db: Any) -> tuple[str, str] | None:
+def next_computation(db: Any, *, ocr_only: bool = False) -> tuple[str, str] | None:
     with db.connect() as conn:
         row = conn.execute("""SELECT id FROM ocr_retry_jobs WHERE state='queued' ORDER BY created_at,id LIMIT 1""").fetchone()
         if row:
             return "ocr_retry", str(row["id"])
+        if ocr_only:
+            return None
         row = conn.execute("""SELECT id FROM evidence_computation_jobs WHERE state='queued' ORDER BY created_at,id LIMIT 1""").fetchone()
         return ("affine_georeference", str(row["id"])) if row else None
 
@@ -25,9 +27,13 @@ def requeue_interrupted_computations(db: Any) -> None:
     with db.connect() as conn:
         with conn.transaction():
             for table in ("ocr_retry_jobs", "evidence_computation_jobs"):
-                conn.execute(f"""UPDATE {table} SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
+                recovered = conn.execute(f"""UPDATE {table} SET state=CASE WHEN attempt_count>=3 THEN 'failed' ELSE 'queued' END,
                     error_code='worker_restarted',started_at=NULL,
-                    completed_at=CASE WHEN attempt_count>=3 THEN now() ELSE NULL END WHERE state='running'""")
+                    completed_at=CASE WHEN attempt_count>=3 THEN now() ELSE NULL END WHERE state='running' RETURNING id,state""").fetchall()
+                if table == 'ocr_retry_jobs':
+                    for row in recovered:
+                        if row['state'] == 'failed':
+                            _enqueue_failed_ocr_review(conn, str(row['id']))
 
 
 def process_computation(db: Any, kind: str, job_id: str, *, storage_dir: Path) -> dict[str, Any]:
@@ -46,8 +52,25 @@ def process_computation(db: Any, kind: str, job_id: str, *, storage_dir: Path) -
         code = "evidence_computation_invalid" if isinstance(error, ValueError) else "evidence_computation_failed"
         with db.connect() as conn:
             conn.execute(f"UPDATE {table} SET state='failed',error_code=%s,completed_at=now() WHERE id=%s AND state='running'", [code, job_id])
+            if kind == 'ocr_retry':
+                _enqueue_failed_ocr_review(conn, job_id)
         raise
     return result
+
+
+def _enqueue_failed_ocr_review(conn: Any, job_id: str) -> None:
+    # A failed bounded retry is evidence for follow-up review, never a permanent
+    # prerequisite wait. The adjudicator retains its two-retry region policy.
+    conn.execute("""INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+      SELECT 'runtime_review','source_page',a.source_page_id,
+        jsonb_build_object('ingestionRunId',a.ingestion_run_id,'sourceDocumentId',a.source_document_id,
+          'ocrRetry',true,'includeImage',true,'failedOcrRetryId',j.id)
+      FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id WHERE j.id=%s
+      AND NOT EXISTS(SELECT 1 FROM ocr_retry_jobs pending JOIN ocr_adjudications pa ON pa.id=pending.adjudication_id
+        WHERE pa.source_page_id=a.source_page_id AND pending.state IN ('queued','running'))
+      AND NOT EXISTS(SELECT 1 FROM codex_jobs later WHERE later.workload='runtime_review'
+        AND later.resource_id=a.source_page_id AND later.created_at>=j.completed_at)
+      ON CONFLICT(workload,resource_type,resource_id) WHERE state IN ('queued','running','rate_limited') DO NOTHING""",[job_id])
 
 
 def _insert_result(conn: Any, *, run_id: str, page_id: str | None, kind: str, payload: dict[str, Any]) -> str:
@@ -94,7 +117,7 @@ def _ocr_retry(db: Any, job: dict[str, Any], *, storage_dir: Path) -> dict[str, 
             artifact_id = _insert_result(conn, run_id=str(row["ingestion_run_id"]), page_id=str(row["source_page_id"]), kind="ocr_region_retry_v1", payload=payload)
             conn.execute("UPDATE ocr_retry_jobs SET state='succeeded',artifact_id=%s,completed_at=now() WHERE id=%s AND state='running'", [artifact_id, job["id"]])
             pending = conn.execute("""SELECT 1 FROM ocr_retry_jobs j JOIN ocr_adjudications o ON o.id=j.adjudication_id
-                WHERE o.ingestion_run_id=%s AND o.source_page_id=%s AND j.state<>'succeeded' LIMIT 1""", [row["ingestion_run_id"], row["source_page_id"]]).fetchone()
+                WHERE o.ingestion_run_id=%s AND o.source_page_id=%s AND j.state IN ('queued','running') LIMIT 1""", [row["ingestion_run_id"], row["source_page_id"]]).fetchone()
             if pending is None:
                 conn.execute("""INSERT INTO codex_jobs (workload,resource_type,resource_id,input_json)
                     VALUES ('runtime_review','source_page',%s,%s)

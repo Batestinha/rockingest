@@ -11,9 +11,9 @@ const storage = new Map<string, string>();
 const manifest: SourceUploadManifest = { fileName: "guide.pdf", mediaType: "application/pdf", sizeBytes: 12,
   chunkSizeBytes: SOURCE_UPLOAD_CHUNK_BYTES, chunkSha256s: ["b".repeat(64)] };
 const file = new File(["%PDF-content"], "guide.pdf", { lastModified: 1, type: "application/pdf" });
-const uploaded = { document: { id: documentId, originalFilename: "guide.pdf", mediaType: "application/pdf", sha256: "c".repeat(64),
-  sourceRights: "unknown", sourceKind: "file_upload", status: "queued", createdAt: "2026-09-15T00:00:00Z", updatedAt: "2026-09-15T00:00:00Z" },
-  ingestionRun: null, reusedExisting: false };
+const uploaded = { capture: { id: documentId, filename: "guide.pdf", inputSha256: "c".repeat(64), state: "queued" },
+  preparation: { status: "queued", recipeVersion: "capture-cleanup-v1" }, document: null,
+  ingestionRun: null, verifiedSha256: "c".repeat(64) };
 const checkpoint = (requestId: string, committedBytes = 0) => ({ uploadId, requestId, manifestSha256,
   sizeBytes: file.size, chunkSizeBytes: SOURCE_UPLOAD_CHUNK_BYTES, committedBytes, status: "active", expiresAt: "2026-09-16T00:00:00Z" });
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -52,7 +52,7 @@ it("uploads bounded chunks with CSRF and resumes from the server after a lost ch
   vi.stubGlobal("fetch", fetcher);
   await expect(uploadDocument(file)).rejects.toThrow("connection lost");
   expect(storage.size).toBe(1);
-  expect((await uploadDocument(file)).document.id).toBe(documentId);
+  expect((await uploadDocument(file)).capture.id).toBe(documentId);
   expect(resumed).toBe(true);
   expect(chunks).toBe(1);
   expect(hashSourceUpload).toHaveBeenCalledTimes(2);

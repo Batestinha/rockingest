@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import hashlib
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,7 +10,7 @@ from typing import Any
 from unittest.mock import patch
 
 from climbing_web_capture.db import WebCaptureDatabase
-from climbing_web_capture.models import CaptureResult, CapturedPage, CheckJob
+from climbing_web_capture.models import CaptureResult, CapturedPage, CapturedAsset, CheckJob
 
 
 class _Cursor:
@@ -208,6 +210,35 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
                 )
                 assert ingestion_params is not None
                 self.assertEqual(ingestion_params[-1], expected_class)
+                self.assertTrue(any('INSERT INTO workspace_documents' in sql for sql,_ in connection.statements))
+                lineage=next(params for sql,params in connection.statements if 'INSERT INTO source_versions' in sql)
+                self.assertEqual(lineage[0],_job().source_id)
+
+    def test_pdf_attachments_enter_cleanup_and_retain_snapshot_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);snapshot=root/'web-capture';snapshot.mkdir()
+            source=snapshot/'attachment.pdf';data=b'%PDF-1.7\nimmutable snapshot attachment';source.write_bytes(data)
+            result=_result(changed=True,archive=True)
+            asset=CapturedAsset('pdf','https://example.test/topo.pdf','https://example.test/topo.pdf',
+                'application/pdf',hashlib.sha256(data).hexdigest(),source,len(data),{})
+            result.pages[0].relevant_assets=[asset,asset]
+            database=WebCaptureDatabase('postgresql://unused',storage_dir=root)
+            connection=_RecordingConnection()
+            with patch('climbing_web_capture.db._jsonb',side_effect=lambda value:value):
+                database._queue_pdf_attachments(connection,_job(),result,'snapshot-1')
+            captures=[params for sql,params in connection.statements if 'INSERT INTO source_captures' in sql]
+            self.assertEqual(len(captures),1)
+            self.assertEqual(source.read_bytes(),data)
+            self.assertEqual(Path(captures[0][4]).read_bytes(),data)
+            self.assertEqual(captures[0][-1]['webSnapshotId'],'snapshot-1')
+            self.assertTrue(any('INSERT INTO capture_preparation_jobs' in sql for sql,_ in connection.statements))
+            self.assertFalse(any('INSERT INTO ingestion_runs' in sql for sql,_ in connection.statements))
+            # Corruption can never create a child capture or processing job.
+            source.write_bytes(b'corrupt')
+            rejected=_RecordingConnection()
+            with self.assertRaisesRegex(ValueError,'hash changed'):
+                database._queue_pdf_attachments(rejected,_job(),result,'snapshot-2')
+            self.assertEqual(rejected.statements,[])
 
     def test_archived_source_race_cancels_unchanged_check_before_any_observation_insert(self) -> None:
         connection = _RecordingConnection(monitoring_status="archived")

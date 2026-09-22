@@ -42,7 +42,9 @@ export type SupportedUploadMediaType =
   | "image/jpeg"
   | "image/webp"
   | "image/tiff"
-  | "image/bmp";
+  | "image/bmp"
+  | "application/zip"
+  | "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 export class DocumentUploadError extends Error {
   constructor(
@@ -98,8 +100,14 @@ export function safeUploadFilename(filename: string): string {
   return basename.slice(0, 180) || "source";
 }
 
-export function detectUploadMediaType(header: Uint8Array): SupportedUploadMediaType | null {
+export function detectUploadMediaType(header: Uint8Array, filename = ""): SupportedUploadMediaType | null {
   const bytes = Buffer.from(header);
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b
+      && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6))) {
+    // Container contents are validated offline before any source is promoted.
+    return path.extname(filename).toLowerCase() === '.docx'
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/zip';
+  }
   if (bytes.length >= 5 && bytes.subarray(0, 5).equals(Buffer.from("%PDF-", "ascii"))) {
     return "application/pdf";
   }
@@ -136,6 +144,8 @@ export function detectUploadMediaType(header: Uint8Array): SupportedUploadMediaT
 export function allowedExtensions(mediaType: SupportedUploadMediaType): readonly string[] {
   switch (mediaType) {
     case "application/pdf": return [".pdf"];
+    case "application/zip": return [".zip"];
+    case "application/vnd.openxmlformats-officedocument.wordprocessingml.document": return [".docx"];
     case "image/png": return [".png"];
     case "image/jpeg": return [".jpg", ".jpeg"];
     case "image/webp": return [".webp"];
@@ -250,11 +260,11 @@ export async function stageDocumentUpload(
     if (sizeBytes === 0) {
       throw new DocumentUploadError("empty_upload", "Source uploads may not be empty.", 400);
     }
-    const mediaType = detectUploadMediaType(header);
+    const mediaType = detectUploadMediaType(header, upload.filename);
     if (!mediaType) {
       throw new DocumentUploadError(
         "unsupported_format",
-        "Only PDF, PNG, JPEG, WebP, TIFF, and BMP source files are supported.",
+        "Only PDF, DOCX, ZIP, PNG, JPEG, WebP, TIFF, and BMP source files are supported.",
         415
       );
     }

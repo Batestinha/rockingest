@@ -318,7 +318,6 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON TABLE public.codex_jobs TO climbing_runtime;
     GRANT SELECT, INSERT ON TABLE public.codex_jobs TO climbing_api;
   END IF;
-
   IF to_regclass('public.codex_auth_sessions') IS NOT NULL THEN
     REVOKE ALL ON TABLE public.codex_auth_sessions FROM climbing_runtime, climbing_api;
     GRANT SELECT, INSERT, UPDATE ON TABLE public.codex_auth_sessions TO climbing_runtime, climbing_api;
@@ -440,6 +439,9 @@ DO $$ BEGIN
   IF to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_page_adjudications_complete(uuid) TO climbing_runtime, climbing_api;
   END IF;
+  IF to_regprocedure('public.rockingest_document_prerequisites(uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.rockingest_document_prerequisites(uuid) TO climbing_runtime, climbing_api, climbing_backup;
+  END IF;
 END; $$;
 
 COMMIT;
@@ -512,6 +514,13 @@ BEGIN
     OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
       WHERE p.oid=to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
   ) THEN RAISE EXCEPTION 'Shared OCR readiness predicate privileges are invalid'; END IF;
+  IF to_regprocedure('public.rockingest_document_prerequisites(uuid)') IS NOT NULL AND (
+    NOT has_function_privilege('climbing_runtime', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
+    OR NOT has_function_privilege('climbing_api', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
+    OR NOT has_function_privilege('climbing_backup', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
+    OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
+      WHERE p.oid=to_regprocedure('public.rockingest_document_prerequisites(uuid)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  ) THEN RAISE EXCEPTION 'Document prerequisite predicate privileges are invalid'; END IF;
 
   IF to_regclass('public.workspace_audit_events') IS NOT NULL
      AND (
@@ -576,6 +585,7 @@ BEGIN
        AND procedure.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
        AND procedure.prokind IN ('f', 'p')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_document_prerequisites(uuid)')
        AND (
          has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
          OR has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
@@ -586,3 +596,37 @@ BEGIN
   END IF;
 END;
 $$;
+
+DO $$ BEGIN
+  IF to_regclass('public.source_captures') IS NOT NULL THEN
+    REVOKE ALL ON ingest_batches,source_captures,capture_preparation_jobs,workspace_documents,
+      source_cleanup_receipts,source_versions,archive_entries,processing_checkpoints FROM climbing_api,climbing_runtime;
+    GRANT SELECT,INSERT ON ingest_batches TO climbing_api;
+    GRANT SELECT ON ingest_batches TO climbing_runtime;
+    GRANT SELECT,INSERT,UPDATE ON source_captures,capture_preparation_jobs TO climbing_api,climbing_runtime;
+    GRANT SELECT,INSERT ON workspace_documents TO climbing_api,climbing_runtime;
+    GRANT UPDATE(id) ON workspace_documents TO climbing_api;
+    GRANT SELECT,INSERT ON source_cleanup_receipts,source_versions,archive_entries,processing_checkpoints TO climbing_runtime;
+    GRANT SELECT ON source_cleanup_receipts,source_versions,archive_entries,processing_checkpoints TO climbing_api;
+    GRANT INSERT ON source_versions TO climbing_api;
+  END IF;
+END $$;
+
+DO $$ BEGIN
+  IF to_regclass('public.document_final_stamps') IS NOT NULL THEN
+    REVOKE ALL ON document_issue_resolutions,document_mapping_revisions,document_final_stamps,
+      document_final_stamp_members,parser_feedback_links,submission_batches,submission_batch_attempts FROM climbing_api,climbing_runtime;
+    GRANT SELECT,INSERT ON document_issue_resolutions,document_mapping_revisions,document_final_stamps,
+      document_final_stamp_members,parser_feedback_links,submission_batches,submission_batch_attempts TO climbing_api;
+    GRANT SELECT ON document_issue_resolutions,document_mapping_revisions,document_final_stamps,
+      document_final_stamp_members,parser_feedback_links,submission_batches,submission_batch_attempts TO climbing_runtime;
+  END IF;
+END $$;
+
+DO $$ BEGIN
+  IF to_regclass('public.document_review_epochs') IS NOT NULL THEN
+    REVOKE ALL ON document_review_epochs,submission_batch_seals FROM climbing_api,climbing_runtime;
+    GRANT SELECT,INSERT,UPDATE ON document_review_epochs TO climbing_api,climbing_runtime;
+    GRANT SELECT,INSERT ON submission_batch_seals TO climbing_api;
+  END IF;
+END $$;

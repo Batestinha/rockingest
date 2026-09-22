@@ -49,9 +49,10 @@ test("resumable upload transactions preserve identity, retry receipts and source
     // Simulates a response lost after the transaction committed.
     const replay = await service.complete(owner, created.uploadId);
     assert.deepEqual(JSON.parse(JSON.stringify(replay)), JSON.parse(JSON.stringify(first)));
-    assert.equal((await database.query("SELECT count(*)::int AS count FROM source_documents")).rows[0].count, 1);
-    assert.equal((await database.query("SELECT count(*)::int AS count FROM ingestion_runs")).rows[0].count, 1);
-    const document = (await database.query("SELECT * FROM source_documents")).rows[0];
+    assert.equal((await database.query("SELECT count(*)::int AS count FROM source_documents")).rows[0].count, 0);
+    assert.equal((await database.query("SELECT count(*)::int AS count FROM ingestion_runs")).rows[0].count, 0);
+    const document = (await database.query("SELECT received_path AS storage_path FROM source_captures")).rows[0];
+    assert.equal((await database.query("SELECT count(*)::int AS count FROM capture_preparation_jobs")).rows[0].count, 1);
     assert.equal((await stat(document.storage_path)).mode & 0o777, 0o400);
     assert.equal((await stat(document.storage_path)).nlink, 1);
     await assert.rejects(service.cancel(owner, created.uploadId), /completed/u);
@@ -60,8 +61,10 @@ test("resumable upload transactions preserve identity, retry receipts and source
     await assert.rejects(database.query("DELETE FROM source_upload_sessions WHERE id=$1", [created.uploadId]), /may not be deleted/u);
     const duplicate = await service.create(owner, { ...request, requestId: randomUUID() });
     await service.chunk(owner, duplicate.uploadId, 0, sha256, (async function* () { yield bytes; })());
-    assert.equal((await service.complete(owner, duplicate.uploadId)).reusedExisting, true);
-    assert.equal((await database.query("SELECT count(*)::int AS count FROM ingestion_runs")).rows[0].count, 1);
+    const duplicateReceipt = await service.complete(owner, duplicate.uploadId);
+    assert.notEqual((duplicateReceipt.capture as { id: string }).id, (first.capture as { id: string }).id);
+    assert.equal((await database.query("SELECT count(*)::int AS count FROM source_captures")).rows[0].count, 2);
+    assert.equal((await database.query("SELECT count(*)::int AS count FROM ingestion_runs")).rows[0].count, 0);
     const cancel = await service.create(owner, { ...request, requestId: randomUUID() });
     assert.equal((await service.cancel(owner, cancel.uploadId)).status, "cancelled");
     assert.equal((await service.cancel(owner, cancel.uploadId)).status, "cancelled");

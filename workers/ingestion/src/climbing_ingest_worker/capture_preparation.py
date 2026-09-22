@@ -1,0 +1,257 @@
+"""Capture lease, durable promotion and resumable received-PDF deletion."""
+from __future__ import annotations
+
+import errno
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+import tempfile
+import uuid
+
+from .capture_cleanup import RECIPE, run_offline
+from .capture_formats import DOCX, PreparationError, extract_archive, signature
+from .evidence import file_sha256
+
+
+def publish(source: Path, target: Path, digest: str):
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if file_sha256(source) != digest:
+        raise PreparationError('prepared_hash_mismatch')
+    source.chmod(0o400)
+    with source.open('rb') as handle:
+        os.fsync(handle.fileno())
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        pass
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle, source.open('rb') as received:
+            temporary = Path(handle.name)
+            try:
+                shutil.copyfileobj(received, handle, 1024*1024)
+                handle.flush()
+                os.fsync(handle.fileno())
+                temporary.chmod(0o400)
+                try:
+                    os.link(temporary, target)
+                except FileExistsError:
+                    pass
+            finally:
+                temporary.unlink(missing_ok=True)
+    if target.is_symlink() or file_sha256(target) != digest:
+        raise PreparationError('stored_source_hash_mismatch')
+    descriptor = os.open(target.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def next_preparation(db):
+    with db.connect() as conn:
+        row = conn.execute("""SELECT id FROM capture_preparation_jobs WHERE state='queued'
+            OR (state='running' AND lease_expires_at<now()) ORDER BY created_at,id LIMIT 1""").fetchone()
+        return str(row['id']) if row else None
+
+
+def next_input_deletion(db):
+    with db.connect() as conn:
+        row = conn.execute("SELECT id FROM source_captures WHERE deletion_state='pending' ORDER BY created_at LIMIT 1").fetchone()
+        return str(row['id']) if row else None
+
+
+def delete_replaced_inputs(db, storage_dir: Path):
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id FROM source_captures WHERE deletion_state='pending' ORDER BY created_at LIMIT 20").fetchall()
+    for item in rows:
+        with db.connect() as conn, conn.transaction():
+            capture = conn.execute("SELECT * FROM source_captures WHERE id=%s AND deletion_state='pending' FOR UPDATE SKIP LOCKED", [item['id']]).fetchone()
+            if not capture:
+                continue
+            receipt = conn.execute("""SELECT r.*,d.storage_path,d.sha256 FROM source_cleanup_receipts r
+                JOIN source_documents d ON d.id=r.source_document_id WHERE r.capture_id=%s ORDER BY r.created_at DESC LIMIT 1""", [capture['id']]).fetchone()
+            source = Path(receipt['storage_path']) if receipt else None
+            received = Path(capture['received_path'])
+            if (not receipt or receipt['input_sha256'] == receipt['output_sha256'] or not source or not source.is_file()
+                    or file_sha256(source) != receipt['output_sha256'] or received == source
+                    or not received.resolve().is_relative_to((storage_dir/'captures').resolve()) or received.is_symlink()):
+                raise PreparationError('input_deletion_precondition_failed')
+            active = conn.execute("SELECT 1 FROM capture_preparation_jobs WHERE capture_id=%s AND state IN ('queued','running')", [capture['id']]).fetchone()
+            used = conn.execute('SELECT 1 FROM source_documents WHERE storage_path=%s', [str(received)]).fetchone()
+            if active or used:
+                continue
+            # Missing bytes after a crash mean deletion succeeded before its
+            # receipt committed. The validated promoted source remains usable.
+            if received.exists() and file_sha256(received) != capture['input_sha256']:
+                raise PreparationError('received_hash_mismatch')
+            received.unlink(missing_ok=True)
+            descriptor = os.open(received.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            conn.execute("""UPDATE source_captures SET deletion_state='deleted',updated_at=now(),
+                deletion_receipt=jsonb_build_object('inputSha256',input_sha256,'cleanupReceiptId',%s::text,
+                'deletedAt',now(),'policy','replaced-pdf-v1') WHERE id=%s""", [str(receipt['id']), capture['id']])
+
+
+def process_preparation(db, job_id: str, storage_dir: Path):
+    from psycopg.types.json import Jsonb
+    token = str(uuid.uuid4())
+    with db.connect() as conn, conn.transaction():
+        job = conn.execute("""UPDATE capture_preparation_jobs SET state='running',lease_token=%s,
+            lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
+            (state='queued' OR (state='running' AND lease_expires_at<now())) RETURNING *""", [token, job_id]).fetchone()
+        if not job:
+            return
+        capture = conn.execute("UPDATE source_captures SET state='preparing',updated_at=now() WHERE id=%s RETURNING *", [job['capture_id']]).fetchone()
+    source = Path(capture['received_path'])
+    def checkpoint(phase, data, *, durable=True):
+        with db.connect() as conn, conn.transaction():
+            result = conn.execute("""UPDATE capture_preparation_jobs SET phase=%s,checkpoint=%s,
+                lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND state='running' AND lease_token=%s""",
+                [phase, Jsonb({k: v for k, v in data.items() if k != 'regionSet'}), job_id, token])
+            if result.rowcount != 1:
+                raise PreparationError('capture_lease_lost')
+            if durable:
+                conn.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+                    VALUES ('capture',%s,%s,'completed',%s)""", [capture['id'], phase, Jsonb({
+                    'inputSha256': capture['input_sha256'], 'recipeVersion': RECIPE, **data})])
+
+    def prepare_offline(scratch):
+        with db.connect() as conn:
+            saved = conn.execute("""SELECT DISTINCT ON (evidence->>'completedPages') evidence FROM processing_checkpoints
+                WHERE resource_type='capture' AND resource_id=%s AND phase='cleaning_existing_ocr'
+                AND evidence->>'inputSha256'=%s AND evidence->>'recipeVersion'=%s
+                ORDER BY evidence->>'completedPages',created_at DESC""", [capture['id'],capture['input_sha256'],RECIPE]).fetchall()
+        for row in saved:
+            data = row['evidence']
+            if isinstance(data.get('completedPages'), int) and data.get('regionSet'):
+                (scratch / f"regions-{data['completedPages']}.json").write_text(json.dumps(data['regionSet']))
+        (scratch / 'request.json').write_text(json.dumps({'source': str(source), 'mediaType': capture['media_type']}))
+        position, last_heartbeat = 0, time.monotonic()
+        phase, data = 'inspection', {}
+        def progress():
+            nonlocal position, last_heartbeat, phase, data
+            events = scratch / 'progress.ndjson'
+            if events.exists():
+                with events.open() as handle:
+                    handle.seek(position)
+                    while True:
+                        line = handle.readline(4 * 1024 * 1024)
+                        if not line:
+                            break
+                        if not line.endswith('\n'):
+                            if len(line) >= 4 * 1024 * 1024:
+                                raise PreparationError('preparation_checkpoint_limit')
+                            break
+                        event = json.loads(line)
+                        phase, data = event['phase'], event['data']
+                        checkpoint(phase, data)
+                        position = handle.tell()
+                        last_heartbeat = time.monotonic()
+            if time.monotonic() - last_heartbeat > 15:
+                checkpoint(phase, data, durable=False)
+                last_heartbeat = time.monotonic()
+                size = sum(item.stat().st_size for item in scratch.rglob('*') if item.is_file())
+                if size > 10_000_000_000:
+                    raise PreparationError('preparation_scratch_limit')
+        run_offline([sys.executable, '-m', 'climbing_ingest_worker.capture_process'], scratch=scratch, progress=progress)
+        result = scratch / 'result.json'
+        if not result.is_file() or result.stat().st_size > 32 * 1024 * 1024:
+            raise PreparationError('preparation_result_limit')
+        return json.loads(result.read_text())
+    try:
+        if source.is_symlink() or not source.resolve().is_relative_to((storage_dir/'captures').resolve()) or file_sha256(source) != capture['input_sha256']:
+            raise PreparationError('received_hash_mismatch')
+        with tempfile.TemporaryDirectory(prefix='capture-') as temporary:
+            scratch = Path(temporary)
+            result = prepare_offline(scratch)
+            media = capture['media_type']
+            if media == 'application/zip':
+                entries = result['entries']
+                for entry in entries:
+                    entry['path'] = Path(entry['path'])
+                children = []
+                for entry in entries:
+                    if not entry['mediaType']:
+                        children.append((entry, None, None))
+                        continue
+                    child = str(uuid.uuid4())
+                    target = storage_dir/'captures'/child/'received'
+                    publish(entry['path'], target, entry['sha256'])
+                    children.append((entry, child, target))
+                with db.connect() as conn, conn.transaction():
+                    require_lease(conn, job_id, token)
+                    for entry, child, target in children:
+                        if child:
+                            conn.execute("""INSERT INTO source_captures(id,batch_id,owner_user_id,parent_capture_id,filename,
+                                media_type,input_sha256,size_bytes,received_path,origin,content_hint)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                [child,capture['batch_id'],capture['owner_user_id'],capture['id'],entry['name'],entry['mediaType'],
+                                 entry['sha256'],entry['sizeBytes'],str(target),Jsonb({'archiveSha256':capture['input_sha256'],'entryPath':entry['name']}),capture['content_hint']])
+                            conn.execute('INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version) VALUES (%s,1,%s)',[child,RECIPE])
+                        conn.execute("""INSERT INTO archive_entries(archive_capture_id,normalized_path,entry_sha256,size_bytes,capture_id,skipped_reason)
+                            VALUES (%s,%s,%s,%s,%s,%s)""",[capture['id'],entry['name'],entry['sha256'],entry['sizeBytes'],child,None if child else 'unsupported_format'])
+                    conn.execute("UPDATE source_captures SET state='expanded',updated_at=now() WHERE id=%s",[capture['id']])
+                    conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='archive_expanded',completed_at=now() WHERE id=%s",[job_id])
+                return
+            prepared = Path(result['prepared'])
+            media, conversion, evidence = result['mediaType'], result['conversion'], result['evidence']
+            if prepared != source and (prepared.is_symlink() or not prepared.resolve().is_relative_to(scratch.resolve())):
+                raise PreparationError('preparation_output_path')
+            digest = file_sha256(prepared)
+            target = storage_dir/'originals'/f'{digest}.source'
+            checkpoint('promotion', {})
+            publish(prepared, target, digest)
+            with db.connect() as conn, conn.transaction():
+                require_lease(conn, job_id, token)
+                document = conn.execute("""INSERT INTO source_documents(original_filename,media_type,sha256,storage_path,source_rights,status,source_kind,metadata)
+                    VALUES (%s,%s,%s,%s,'personal_use','queued','file_upload',%s)
+                    ON CONFLICT(sha256) WHERE source_kind='file_upload' DO NOTHING RETURNING id""",
+                    [capture['filename'],media,digest,str(target),Jsonb({'sizeBytes':target.stat().st_size})]).fetchone()
+                created = document is not None
+                if not document:
+                    document = conn.execute("SELECT * FROM source_documents WHERE sha256=%s AND source_kind='file_upload' FOR UPDATE", [digest]).fetchone()
+                    if not document or document['metadata'].get('originalDeletedAt') or file_sha256(Path(document['storage_path'])) != digest:
+                        raise PreparationError('existing_source_unavailable')
+                document_id = str(document['id'])
+                receipt = conn.execute("""INSERT INTO source_cleanup_receipts(capture_id,job_id,source_document_id,input_sha256,output_sha256,
+                    recipe_version,tool_versions,page_mapping,validation,conversion) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                    [capture['id'],job_id,document_id,capture['input_sha256'],digest,RECIPE,Jsonb(evidence['toolVersions']),
+                     Jsonb(evidence['pageMapping']),Jsonb({**evidence['validation'],'issues':evidence['issues']}),Jsonb(conversion) if conversion else None]).fetchone()
+                workspace_id = capture['workspace_document_id']
+                if not workspace_id:
+                    prior = conn.execute('SELECT workspace_document_id FROM source_versions WHERE source_document_id=%s ORDER BY created_at LIMIT 1',[document_id]).fetchone()
+                    workspace_id = prior['workspace_document_id'] if prior else conn.execute('INSERT INTO workspace_documents DEFAULT VALUES RETURNING id').fetchone()['id']
+                predecessor = conn.execute('SELECT id FROM source_versions WHERE workspace_document_id=%s ORDER BY created_at DESC,id DESC LIMIT 1',[workspace_id]).fetchone()
+                conn.execute("""INSERT INTO source_versions(workspace_document_id,source_document_id,predecessor_id,cleanup_receipt_id)
+                    VALUES (%s,%s,%s,%s) ON CONFLICT(workspace_document_id,source_document_id) DO NOTHING""",
+                    [workspace_id,document_id,predecessor['id'] if predecessor else None,receipt['id']])
+                deletion = 'pending' if capture['media_type']=='application/pdf' and digest!=capture['input_sha256'] else 'retained'
+                conn.execute("""UPDATE source_captures SET state='promoted',source_document_id=%s,workspace_document_id=%s,
+                    deletion_state=%s,updated_at=now() WHERE id=%s""",[document_id,workspace_id,deletion,capture['id']])
+                conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='promoted',completed_at=now() WHERE id=%s",[job_id])
+                if created:
+                    conn.execute("""INSERT INTO ingestion_runs(source_document_id,status,parser_plan,service_class)
+                        VALUES (%s,'queued',%s,'foreground')""",[document_id,Jsonb({'strategy':'deterministic_then_codex','cleanupReceiptId':str(receipt['id'])})])
+        delete_replaced_inputs(db, storage_dir)
+    except Exception as error:
+        code = error.code if isinstance(error, PreparationError) else 'preparation_storage_full' if isinstance(error,OSError) and error.errno==errno.ENOSPC else 'preparation_failed'
+        with db.connect() as conn, conn.transaction():
+            updated = conn.execute("""UPDATE capture_preparation_jobs SET state='failed',error_code=%s,completed_at=now()
+                WHERE id=%s AND lease_token=%s AND state='running' RETURNING capture_id""",[code,job_id,token]).fetchone()
+            if updated:
+                conn.execute("UPDATE source_captures SET state='failed',updated_at=now() WHERE id=%s",[capture['id']])
+        raise
+
+
+def require_lease(conn, job_id, token):
+    if not conn.execute("""SELECT id FROM capture_preparation_jobs WHERE id=%s AND state='running' AND lease_token=%s
+        AND lease_expires_at>now() FOR UPDATE""",[job_id,token]).fetchone():
+        raise PreparationError('capture_lease_lost')

@@ -51,6 +51,7 @@ import {
 import { CatalogEntitySelect } from "./CatalogEntitySelect.js";
 import { Dashboard } from "./Dashboard.js";
 import { Operations } from "./Operations.js";
+import { Inbox, DocumentWorkspace, CaptureBatches, Submissions } from "./ExceptionWorkspace.js";
 import { Sources } from "./Sources.js";
 import { ReconciliationWorkspace } from "./ReconciliationWorkspace.js";
 import { SourceEditions } from "./SourceEditions.js";
@@ -550,9 +551,6 @@ function ProposalDetail({
   const [refusalAction, setRefusalAction] = useState<"abort" | "send_back_to_campaign">("send_back_to_campaign");
   const [refusalPrompt, setRefusalPrompt] = useState("");
   const [working, setWorking] = useState(false);
-  const safetySensitive = proposal.requiresHuman
-    || proposal.riskClass === "high"
-    || ["access_note", "hazard_note"].includes(proposal.candidate.entityType);
   const outcome = proposedOutcome(proposal);
 
   const finalize = async (body: {
@@ -575,10 +573,10 @@ function ProposalDetail({
 
   const approve = () => modal.confirm({
     title: `${outcome.action}?`,
-    content: `${outcome.confirmation} Confirm that it matches the visible source evidence, safety signals, and citations. This action is immutable.`,
+    content: `${outcome.confirmation} Confirm that it matches the visible source evidence and citations. This action is immutable.`,
     okText: outcome.action,
     okButtonProps: { danger: outcome.danger },
-    icon: safetySensitive ? <ShieldAlert size={20} /> : <CheckCircle2 size={20} />,
+    icon: <CheckCircle2 size={20} />,
     onOk: () => finalize({ action: "approve" })
   });
 
@@ -597,16 +595,6 @@ function ProposalDetail({
           <Text type="secondary" copyable={{ text: proposal.id }}>Final-stamp proposal {proposal.id}</Text>
         </div>
       </div>
-
-      {safetySensitive ? (
-        <Alert
-          type="warning"
-          showIcon
-          icon={<ShieldAlert size={18} />}
-          message="Explicit safety-sensitive review required"
-          description="Verify access, hazard, and source evidence carefully before applying the final stamp."
-        />
-      ) : null}
 
       <Card size="small" title="Codex review recommendation">
         <Descriptions column={{ xs: 1, md: 2 }} size="small">
@@ -885,11 +873,12 @@ function ReviewWorkspace({ canReview, canSubmit, sourceDocumentId, sourceId, mod
   );
 }
 
-type WorkspaceView = "dashboard" | "sources" | "review" | "operations";
+type WorkspaceView = "dashboard" | "sources" | "review" | "operations" | "inbox" | "runs" | "parsers" | "submissions";
 
 function Workspace({ session, access }: { session: Session; access: WorkspaceAccess }) {
   const { message } = AntApp.useApp();
-  const [location, navigate] = useWorkspaceNavigation(access.operate ? "dashboard" : "review");
+  const legacy = new URLSearchParams(window.location.search).get("legacy") === "1";
+  const [location, navigate] = useWorkspaceNavigation(legacy ? (access.operate ? "dashboard" : "review") : "inbox");
   const view = location.view;
   const setView = (next: WorkspaceView) => navigate({ view: next });
   const [codexWarning, setCodexWarning] = useState<string>();
@@ -909,11 +898,16 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
     }
   };
 
-  const navigation: Array<{ key: WorkspaceView; label: string; icon: ReactNode; visible: boolean }> = [
+  const navigation: Array<{ key: WorkspaceView; label: string; icon: ReactNode; visible: boolean }> = legacy ? [
     { key: "dashboard", label: "Dashboard", icon: <BarChart3 size={16} />, visible: access.operate },
     { key: "sources", label: "Sources", icon: <Database size={16} />, visible: access.operate },
     { key: "review", label: "Review", icon: <Eye size={16} />, visible: access.review },
     { key: "operations", label: "Operations", icon: <Wrench size={16} />, visible: access.operate }
+  ] : [
+    {key:"inbox",label:"Inbox",icon:<Eye size={16}/>,visible:true},
+    {key:"runs",label:"Runs",icon:<BarChart3 size={16}/>,visible:access.operate||access.configure},
+    {key:"parsers",label:"Parsers",icon:<Wrench size={16}/>,visible:access.operate},
+    {key:"submissions",label:"Submissions",icon:<Send size={16}/>,visible:access.submit}
   ];
 
   return (
@@ -934,7 +928,7 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
           <Button icon={<LogOut size={16} />} onClick={() => void logout()}>{authCopy().logout}</Button>
         </Space>
       </Header>
-      {codexWarning ? (
+      {codexWarning && (view === "runs" || view === "operations") ? (
         <Alert
           banner
           type="warning"
@@ -944,9 +938,14 @@ function Workspace({ session, access }: { session: Session; access: WorkspaceAcc
         />
       ) : null}
       <Content className="workspace-content">
+        {view === "inbox" ? <Inbox access={access} onOpen={id=>navigate({view:"source",sourceId:id,stage:"evidence"})}/> : null}
+        {view === "runs" && (access.operate||access.configure) ? <Space direction="vertical" className="full-width"><CaptureBatches/><Sources onOpenSource={id=>navigate({view:"source",sourceId:id,stage:"evidence"})}/><Operations canConfigure={access.configure} area="runs"/></Space> : null}
+        {view === "parsers" && access.operate ? <Operations canConfigure={access.configure} area="parsers"/> : null}
+        {view === "submissions" && access.submit ? <Submissions/> : null}
+        {location.view === "source" && !legacy ? <DocumentWorkspace id={location.documentId??location.sourceId} access={access}/> : null}
         {view === "dashboard" && access.operate ? <Dashboard onNavigate={setView} onOpenSource={(source) => navigate({ view: "source", sourceId: source.sourceId, stage: nextSourceStage(source.nextAction, source) })} /> : null}
         {view === "sources" && access.operate ? <Sources onOpenSource={(sourceId) => navigate({ view: "source", sourceId, stage: "intake" })} /> : null}
-        {location.view === "source" && (access.operate || access.review) ? <SourceJourney key={location.sourceId} sourceId={location.sourceId} stage={location.stage} {...(location.documentId ? { documentId: location.documentId } : {})} {...(location.itemId ? { itemId: location.itemId } : {})} {...(location.subjectId ? { subjectId: location.subjectId } : {})} access={access} navigate={navigate}
+        {location.view === "source" && legacy && (access.operate || access.review) ? <SourceJourney key={location.sourceId} sourceId={location.sourceId} stage={location.stage} {...(location.documentId ? { documentId: location.documentId } : {})} {...(location.itemId ? { itemId: location.itemId } : {})} {...(location.subjectId ? { subjectId: location.subjectId } : {})} access={access} navigate={navigate}
           renderReview={(documentId, stage) => <ReviewWorkspace key={`${documentId}:${stage}`} canReview={access.review} canSubmit={access.submit} sourceDocumentId={documentId} sourceId={location.sourceId} mode={stage}
             {...(location.itemId ? { proposalId: location.itemId } : {})}
             onSelect={(itemId) => navigate({ view: "source", sourceId: location.sourceId, documentId, stage, ...(itemId ? { itemId } : {}) })}
@@ -1050,7 +1049,8 @@ function SessionBoundary() {
     return (
       <Layout className="app-shell shell-loading">
         <Header className="app-header"><div><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div><Spin /></Header>
-        <Content className="workspace-content"><Card><Spin size="large" tip="Checking the exact Platform session and workspace grants" /><div className="loading-lines" /></Card></Content>
+        <Content className="workspace-content">
+<Card><Spin size="large" tip="Checking the exact Platform session and workspace grants" /><div className="loading-lines" /></Card></Content>
       </Layout>
     );
   }

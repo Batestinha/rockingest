@@ -18,6 +18,7 @@ import { validateReleaseCapacity } from "../../scripts/lib/local-release-capacit
 import { randomUUID } from "node:crypto";
 import { stageComponentEvidence } from "./component-evidence.mjs";
 import { validateRegistry } from "./validate-registry.mjs";
+import { withMaintenance } from './maintenance.mjs';
 import { waitForAdmission } from "./admission-wait.mjs";
 import { canonicalJson, sha256, COMMIT, DIGEST, requireValue, validateLocalInventory } from "../../scripts/lib/local-release-contract.mjs";
 import { assertCurrentBase, importCandidate, git, promoteVerifiedCandidate, validatePromotionRequest } from "../../scripts/lib/parser-promotion.mjs";
@@ -284,11 +285,14 @@ async function buildRelease(context, commit, candidate) {
     checks: [], baseCommit: candidate?.request.baseCommit ?? commit,
     protectedBaseline: false, triggerFixed: !candidate };
   const environment = releaseEnvironment(config, signer, workspace, output, buildRequestFile, sourceBundle);
-  const runScript = (name, args) => execute("node", [path.join(workspace, "scripts", name), ...args], { cwd: workspace, env: environment });
+  const runScript = async (name, args) => {
+    const result=await checkedProcess(name,"node",[path.join(workspace,"scripts",name),...args],logs,{cwd:workspace,env:environment,timeout:8*3600000});
+    requireValue(result.ok,`release stage failed: ${name}; see ${path.join(logs,result.log)}`);
+  };
   if (!(await lstat(path.join(output, "inventory.json")).catch(() => null))) {
-    runScript("build-production-release.mjs", ["--output", output]);
+    await runScript("build-production-release.mjs", ["--output", output]);
   }
-  runScript("publish-production-release.mjs", ["--inventory", path.join(output, "inventory.json"), "--receipts", path.join(attempt, "publication")]);
+  await runScript("publish-production-release.mjs", ["--inventory", path.join(output, "inventory.json"), "--receipts", path.join(attempt, "publication")]);
   let inventory = validateLocalInventory(JSON.parse(await readFile(path.join(output, "inventory.json"), "utf8")));
   const image = inventory.artifacts.find(a => a.role === "automation").reference;
   const baseline = path.join(attempt, "baseline");
@@ -744,6 +748,14 @@ async function main() {
   // or entering any release or maintenance path.
   const { action, commit, runId, pageId } = parseAuthorityArguments(process.argv.slice(2));
   const context = await configuration();
+  return withMaintenance({directory:path.join(context.config.artifactsRoot,'maintenance'),intent:{action,...(commit?{commit}:{})},
+    scheduler:{enabled:async()=>spawnSync('systemctl',['is-enabled','--quiet','topomare-heavy-work.timer']).status===0,
+      start:async()=>execute('systemctl',['start','topomare-heavy-work.timer'])},
+    recover:async()=>{
+      const ids=execute('docker',['ps','-aq','--filter','label=topomare.rockingest.local-release=true','--filter','name=topomare-rockingest-release-check-']).split(/\s+/u).filter(Boolean);
+      requireValue(ids.length<=20&&ids.every(id=>/^[a-f0-9]{12,64}$/u.test(id)),'interrupted verification container bounds');
+      if(ids.length)execute('docker',['rm','--force',...ids],{timeout:60000});
+    }},async()=>{
   if (action === "promote-retained-assets") {
     admission(context.profile, 1024);
     return promoteRetainedAssets({ config: context.config, profile: context.profile, signer: context.signer,
@@ -757,6 +769,7 @@ async function main() {
   const built = await buildRelease(context, commit);
   if (action === "build") return { status: "verified", source: built.source, artifacts: built.attempt };
   return activate(context, built);
+  });
 }
 if (process.argv[1] && await realpath(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().then(value => process.stdout.write(`${JSON.stringify(value)}\n`)).catch(error => {

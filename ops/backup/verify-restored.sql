@@ -314,12 +314,14 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 38
-  AND count(*) IN (26,27,28,29,30,36,37,38)
+  AND count(*) <= 43
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
   AND (count(*) < 39 OR bool_or(filename='039_codex_account_login.sql'))
+  AND (count(*) < 42 OR bool_or(filename='042_review_revision_fences.sql'))
+  AND (count(*) < 43 OR bool_or(filename='043_required_document_review.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

@@ -129,6 +129,7 @@ def main() -> None:
         config.database_url,
         lease_duration_seconds=config.check_lease_seconds,
         max_check_attempts=config.max_check_attempts,
+        storage_dir=config.storage_dir,
     )
     store = ContentAddressedStore(config.storage_dir)
     engine = WebCaptureEngine(config=config, store=store)

@@ -70,6 +70,22 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
       ...(parameters.length ? { resourceId: (match: RegExpExecArray) => match[1] ?? "unknown" } : {})
     });
   }),
+
+  route('POST',`/documents/${UUID_PART}/prepare-source`,m=>`/api/internal/document-workflow/documents/${m[1]}/prepare-source`,{permission:'operate',resourceType:'document',mutation:true,auditAction:'document.prepare_source'}),
+  route('GET','/inbox','/api/internal/document-workflow/inbox',{permission:'read',resourceType:'document'}),
+  ...(['review-workspace','timeline','source'] as const).map(action=>route('GET',`/documents/${UUID_PART}/${action}`,m=>`/api/internal/document-workflow/documents/${m[1]}/${action}`,{permission:'read',resourceType:'document'})),
+  ...(['final-stamp-batches','parser-feedback','mappings'] as const).map(action=>route('POST',`/documents/${UUID_PART}/${action}`,m=>`/api/internal/document-workflow/documents/${m[1]}/${action}`,{permission:'review',resourceType:'document',mutation:true,auditAction:`document.${action.replaceAll('-','_')}`})),
+  route('POST',`/documents/${UUID_PART}/issues/${UUID_PART}/resolutions`,m=>`/api/internal/document-workflow/documents/${m[1]}/issues/${m[2]}/resolutions`,{permission:'review',resourceType:'document_issue',mutation:true,auditAction:'document.issue.resolve'}),
+  route('POST','/submission-batches','/api/internal/document-workflow/submission-batches',{permission:'submit',resourceType:'submission_batch',mutation:true,auditAction:'submission.batch.create'}),
+  route('GET','/submission-batches','/api/internal/document-workflow/submission-batches',{permission:'submit',resourceType:'submission_batch'}),
+  route('GET',`/submission-batches/${UUID_PART}`,m=>`/api/internal/document-workflow/submission-batches/${m[1]}`,{permission:'submit',resourceType:'submission_batch'}),
+  route('POST',`/submission-batches/${UUID_PART}/retry`,m=>`/api/internal/document-workflow/submission-batches/${m[1]}/retry`,{permission:'submit',resourceType:'submission_batch',mutation:true,auditAction:'submission.batch.retry'}),
+  route("POST", "/ingest-batches", "/api/internal/ingest-batches", { ...operationRead, mutation: true, auditAction: "capture.batch.create" }),
+  route("GET", "/ingest-batches", "/api/internal/ingest-batches", operationRead),
+  route("GET", `/ingest-batches/${UUID_PART}`, m => `/api/internal/ingest-batches/${m[1]}`, operationRead),
+  route("GET", `/captures/${UUID_PART}`, m => `/api/internal/captures/${m[1]}`, {permission:"read",resourceType:"capture"}),
+  route("POST", `/captures/${UUID_PART}/cleanup-retry`, m => `/api/internal/captures/${m[1]}/cleanup-retry`, { ...operationRead, mutation: true, auditAction: "capture.cleanup.retry" }),
+  route("POST", `/captures/${UUID_PART}/cancel`, m => `/api/internal/captures/${m[1]}/cancel`, { ...operationRead, mutation: true, auditAction: "capture.cancel" }),
   route("GET", "/summary", "/api/internal/workspace/summary", operationRead),
   route("GET", "/review/workflow-status", "/api/internal/workspace/workflow-status", reviewRead),
   route("GET", "/evidence/assets", "/api/internal/evidence/assets", { ...reviewRead, resourceType: "source_asset" }),
@@ -127,7 +143,7 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
     ...operationRead, resourceType: "source_document", resourceId: (match) => match[1] ?? "unknown"
   }),
   route("GET", `/source-pages/${UUID_PART}/image`, (match) => `/api/source-pages/${match[1]}/image`, {
-    ...reviewRead, resourceType: "source_page", resourceId: (match) => match[1] ?? "unknown"
+    permission: "read", resourceType: "source_page", resourceId: (match) => match[1] ?? "unknown"
   }),
 
   route("GET", "/web-sources", "/api/web-sources", { ...operationRead, resourceType: "web_source" }),

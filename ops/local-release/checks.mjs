@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,12 +6,24 @@ import { requireValue, sha256 } from "../../scripts/lib/local-release-contract.m
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 export async function checkedProcess(name, command, args, logs, options = {}) {
-  const result = spawnSync(command, args, { encoding: "utf8", timeout: 3600000,
-    maxBuffer: 32 * 1024 * 1024, ...options });
-  const bytes = Buffer.from(`${result.stdout || ""}\n${result.stderr || ""}\n${result.error?.message || ""}`);
+  process.stderr.write(`release stage started: ${name}\n`);
+  const started=Date.now(),chunks=[];
+  let bytes=0, error;
+  const child=spawn(command,args,{stdio:['ignore','pipe','pipe'],...options});
+  const receive=chunk=>{bytes+=chunk.length;if(bytes>32*1024*1024){error=new Error('stage output limit');child.kill('SIGKILL');}else chunks.push(chunk);};
+  child.stdout.on('data',receive);child.stderr.on('data',receive);
+  const cancel=()=>{error=new Error('stage interrupted');child.kill('SIGTERM');};
+  process.once('SIGTERM',cancel);process.once('SIGINT',cancel);
+  const heartbeat=setInterval(()=>process.stderr.write(`release stage running: ${name} (${Math.round((Date.now()-started)/1000)}s)\n`),30000);
+  const deadline=setTimeout(()=>{error=new Error('stage timeout');child.kill('SIGKILL');},options.timeout??3600000);
+  let status;
+  try{status=await new Promise(resolve=>{child.once('error',reason=>{error=reason;resolve(null);});child.once('close',resolve);});}
+  finally{clearInterval(heartbeat);clearTimeout(deadline);process.removeListener('SIGTERM',cancel);process.removeListener('SIGINT',cancel);}
+  const output=Buffer.concat([...chunks,Buffer.from(error?`\n${error.message}`:'')]);
   const log = `${name}.log`;
-  await writeFile(path.join(logs, log), bytes, { mode: 0o600 });
-  return { name, ok: result.status === 0 && !result.error, exitCode: result.status, log, logSha256: sha256(bytes) };
+  await writeFile(path.join(logs, log), output, { mode: 0o600 });
+  process.stderr.write(`release stage ${status===0&&!error?'passed':'failed'}: ${name}\n`);
+  return { name, ok: status === 0 && !error, exitCode: status, log, logSha256: sha256(output) };
 }
 
 export function verificationNetworkEnvironment(subnet) {

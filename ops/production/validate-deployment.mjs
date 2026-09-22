@@ -111,7 +111,7 @@ const migrationCeilings = new Map([
   ["subscription_additive", "027_workspace_and_codex_subscription.sql"],
   ["api_control_retirement", "029_immutable_source_artifacts.sql"],
   ["local_parser_releases", "030_local_parser_releases.sql"],
-  ["evidence_review", "039_codex_account_login.sql"],
+  ["evidence_review", "043_required_document_review.sql"],
 ]);
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
@@ -195,7 +195,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(requireEnvironment(environment, "ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR") ===
     "/etc/topomare/rockingest/secrets/codex-subscription", "codex_auth_directory_invalid");
   const cutoverPhase = requireEnvironment(environment, "ROCKINGEST_CUTOVER_PHASE");
-  invariant(migrationCeilings.get(cutoverPhase) ===
+  invariant((cutoverPhase === "evidence_review" && ["038_priority_ingestion_checkpoints.sql","039_codex_account_login.sql"].includes(requireEnvironment(environment,"ROCKINGEST_MIGRATION_CEILING"))) || migrationCeilings.get(cutoverPhase) ===
     requireEnvironment(environment, "ROCKINGEST_MIGRATION_CEILING"),
   "migration_cutover_pair_invalid");
   for (const key of environment.keys()) {

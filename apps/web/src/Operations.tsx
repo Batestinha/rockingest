@@ -374,7 +374,7 @@ function SettingEditor({ setting, onSave }: { setting: { key: string; value: unk
   return <List.Item actions={[<Button key="save" type="primary" size="small" onClick={() => void onSave(value)}>Save</Button>]}><List.Item.Meta title={setting.key} description={setting.description} />{editor}</List.Item>;
 }
 
-export function Operations({ canConfigure }: { canConfigure: boolean }) {
+export function Operations({ canConfigure, area }: { canConfigure: boolean; area?: "runs" | "parsers" }) {
   const { message } = AntApp.useApp();
   const [runtime, setRuntime] = useState<CodexRuntime>();
   const [codexAuth, setCodexAuth] = useState<CodexAuthStatus>();
@@ -452,9 +452,9 @@ export function Operations({ canConfigure }: { canConfigure: boolean }) {
 
   return (
     <Space direction="vertical" size="large" className="full-width page-stack">
-      <div className="page-heading"><div><Text className="eyebrow">CONTROL PLANE</Text><Title level={2}>Operations</Title><Text type="secondary">Inspect evidence, queues, parser improvement, safety gates, and actor-bound audit history.</Text></div><Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button></div>
+      <div className="page-heading"><div><Text className="eyebrow">CONTROL PLANE</Text><Title level={2}>{area === "parsers" ? "Parsers" : area === "runs" ? "Runs" : "Operations"}</Title><Text type="secondary">Inspect evidence, queues, parser improvement, safety gates, and actor-bound audit history.</Text></div><Button icon={<RefreshCw size={16} />} onClick={() => void load()}>Refresh</Button></div>
       {error ? <Alert type="warning" showIcon message="Partial refresh" description={error} /> : null}
-      {loading ? <Skeleton active paragraph={{ rows: 10 }} /> : <Tabs size="large" destroyInactiveTabPane items={tabs} />}
+      {loading ? <Skeleton active paragraph={{ rows: 10 }} /> : <Tabs size="large" destroyInactiveTabPane items={tabs.filter(tab => !area || (area === "parsers" ? ["gaps","patches","campaigns"].includes(tab.key) : !["gaps","patches","campaigns"].includes(tab.key)))} />}
     </Space>
   );
 }

@@ -140,7 +140,18 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
     expected = fixture.get("expected") if isinstance(fixture.get("expected"), dict) else {}
     must_include = expected.get("mustInclude") if isinstance(expected.get("mustInclude"), list) else []
     must_not_include = expected.get("mustNotInclude") if isinstance(expected.get("mustNotInclude"), list) else []
-    candidates = extract_candidates(_job_from_fixture(fixture), _page_from_fixture(fixture))
+    if not must_include and not must_not_include:
+        raise ValueError("Regression fixtures require at least one supported expectation")
+    if any(not isinstance(e, dict) or not e.get("entityType") or not any(e.get(k) for k in ("displayName", "grade", "normalizedPayloadContains", "sourceTextContains")) for e in [*must_include,*must_not_include]):
+        raise ValueError("Regression fixture contains an empty or unsupported expectation")
+    page = _page_from_fixture(fixture)
+    if fixture.get("schemaVersion") == "adjudicated-route-fixture.v1":
+        from .ocr_adjudication import page_after_adjudication
+        regions = page.artifact.get("ocrRegionSet", {}).get("regions")
+        if not isinstance(regions, list) or not regions:
+            raise ValueError("Production-path fixture requires source-bound region evidence")
+        page = page_after_adjudication(page, regions)
+    candidates = extract_candidates(_job_from_fixture(fixture), page)
 
     missed = [
         expectation

@@ -185,7 +185,7 @@ export async function verifyResumableUpload(input: {
     if (manifest.expectedSha256 && manifest.expectedSha256 !== sha256) {
       throw new ResumableUploadError("source_checksum_mismatch", "Whole-file checksum does not match the expected source.");
     }
-    const mediaType = detectUploadMediaType(header);
+    const mediaType = detectUploadMediaType(header, manifest.fileName);
     if (!mediaType || mediaType !== manifest.mediaType || !allowedExtensions(mediaType).includes(path.extname(manifest.fileName).toLowerCase())) {
       throw new ResumableUploadError("source_format_mismatch", "Source signature, media type and filename extension must agree.", 415);
     }

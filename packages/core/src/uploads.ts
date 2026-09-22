@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Decimal 10 GB, shared by capture, browser preflight and persisted sessions. */
 export const MAX_SOURCE_UPLOAD_BYTES = 10_000_000_000;
 export const SOURCE_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
-export const UPLOAD_MEDIA_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/tiff", "image/bmp"] as const;
+export const UPLOAD_MEDIA_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/tiff", "image/bmp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"] as const;
 const Sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
 
 // Ordered per-chunk commitments allow bounded WebCrypto hashing without ever
@@ -25,7 +25,9 @@ export type SourceUploadManifest = z.infer<typeof SourceUploadManifestSchema>;
 
 export const CreateSourceUploadSchema = z.object({
   requestId: z.string().uuid(),
-  manifest: SourceUploadManifestSchema
+  manifest: SourceUploadManifestSchema,
+  batchId: z.string().uuid().optional(),
+  contentHint: z.enum(["auto", "guidebook", "topo", "general"]).default("auto")
 }).strict();
 
 export const SourceUploadStatusSchema = z.object({

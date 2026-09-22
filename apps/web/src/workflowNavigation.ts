@@ -3,7 +3,7 @@ import type { SourceWorkflow } from "./api.js";
 
 export type SourceStage = "intake" | "codex" | "evidence" | "reconcile" | "editions" | "stamp" | "submit";
 export type WorkspaceLocation =
-  | { view: "dashboard" | "sources" | "review" }
+  | { view: "dashboard" | "sources" | "review" | "inbox" | "runs" | "parsers" | "submissions" }
   | { view: "operations"; sourceId?: string }
   | { view: "source"; sourceId: string; stage: SourceStage; itemId?: string; subjectId?: string; documentId?: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -20,7 +20,7 @@ export function useUnsavedNavigationGuard(dirty: boolean) {
 }
 const canLeave = () => unsavedEditors.size === 0 || window.confirm("Discard unsaved evidence edits? Save the current revision to keep your changes, or cancel to continue editing.");
 
-export function parseWorkspaceLocation(search: string, fallback: "dashboard" | "review"): WorkspaceLocation {
+export function parseWorkspaceLocation(search: string, fallback: "dashboard" | "review" | "inbox"): WorkspaceLocation {
   const query = new URLSearchParams(search);
   const view = query.get("view");
   const sourceId = query.get("source");
@@ -34,6 +34,7 @@ export function parseWorkspaceLocation(search: string, fallback: "dashboard" | "
       ...(subjectId && uuid.test(subjectId) && ["evidence", "reconcile"].includes(stage) ? { subjectId } : {}),
       ...(documentId && uuid.test(documentId) ? { documentId } : {}) };
   }
+  if (view === "inbox" || view === "runs" || view === "parsers" || view === "submissions") return { view };
   if (view === "operations") return { view, ...(sourceId && uuid.test(sourceId) ? { sourceId } : {}) };
   if (view === "dashboard" || view === "sources" || view === "review") return { view };
   return { view: fallback };
@@ -73,7 +74,7 @@ export function sourceEvidencePhase(source: Pick<SourceWorkflow, "phases" | "evi
   return source.evidenceReview.status === "current" && source.evidenceReview.complete ? "complete" : "awaiting_action";
 }
 
-export function useWorkspaceNavigation(fallback: "dashboard" | "review") {
+export function useWorkspaceNavigation(fallback: "dashboard" | "review" | "inbox") {
   const [location, setLocation] = useState(() => parseWorkspaceLocation(window.location.search, fallback));
   const historyIndex = useRef<number>(window.history.state?.rockingestIndex ?? 0);
   const restoring = useRef(false);
@@ -94,7 +95,7 @@ export function useWorkspaceNavigation(fallback: "dashboard" | "review") {
     return () => window.removeEventListener("popstate", restore);
   }, [fallback]);
   const navigate = useCallback((next: WorkspaceLocation, options?: { replace?: boolean }) => {
-    const href = workspaceHref(next);
+    const href = workspaceHref(next)+(new URLSearchParams(window.location.search).get("legacy")==="1"?"&legacy=1":"");
     if (href === window.location.search) return;
     if (!canLeave()) return;
     if (options?.replace) window.history.replaceState({ ...window.history.state, rockingestIndex: historyIndex.current }, "", href);

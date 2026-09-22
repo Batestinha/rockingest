@@ -5,6 +5,7 @@ All identities, approvals, source rasters and API responses here are synthetic.
 This complements the actual PostgreSQL/API tests; it never contacts production.
 """
 import argparse
+import os
 import copy
 import hashlib
 import json
@@ -331,7 +332,7 @@ def run(dist, output):
     results, errors, screenshot_retries = [], [], []
     started = time.monotonic()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, args=["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu", "--num-raster-threads=1", "--renderer-process-limit=2"])
+        browser = playwright.chromium.launch(executable_path=os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE'),headless=True, args=["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu", "--num-raster-threads=1", "--renderer-process-limit=2"])
         context = browser.new_context(viewport=dict(width=1600, height=1100), device_scale_factor=1, service_workers="block")
         context.add_cookies([dict(name="__Host-topomare-csrf", value="browser-fixture", url="https://review.test/", secure=True, sameSite="Strict")])
         context.route("**/*", fixture.route)
@@ -339,7 +340,7 @@ def run(dist, output):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.set_default_timeout(15000)
         try:
-            page.goto("https://review.test/")
+            page.goto("https://review.test/?legacy=1")
             page.get_by_role("button", name="Review", exact=True).click()
             page.get_by_text("Review tools across sources", exact=True).click()
             expect(page.get_by_role("heading", name="Reconcile source evidence")).to_be_visible()
@@ -436,7 +437,7 @@ def run(dist, output):
             drawer.get_by_role("textbox", name="Observed feature label").fill("10 corrected")
             page.once("dialog", lambda dialog: dialog.dismiss())
             page.evaluate("history.back()")
-            expect(page).to_have_url("https://review.test/?view=review")
+            expect(page).to_have_url("https://review.test/?view=review&legacy=1")
             expect(drawer.get_by_role("textbox", name="Observed feature label")).to_have_value("10 corrected")
             drawer.get_by_role("tab", name="Final Stamp", exact=True).click()
             expect(drawer.get_by_text("Save or discard the current edits before reviewing a Final Stamp.", exact=True)).to_be_visible()

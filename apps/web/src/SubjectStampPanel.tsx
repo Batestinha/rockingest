@@ -7,13 +7,12 @@ export function SubjectStampPanel({ subject, onChanged }: { subject: ReviewSubje
   const { message, modal } = App.useApp();
   const [reason, setReason] = useState("");
   const [checked, setChecked] = useState(false);
-  const [safety, setSafety] = useState(false);
   const [saving, setSaving] = useState(false);
   const stamp = async (decision: "approve" | "return") => {
     setSaving(true);
     try {
       await evidenceApi.stamp(subject.subjectId, { requestId: crypto.randomUUID(), expectedRevision: subject.revision,
-        expectedDependencySha256: subject.dependencySha256, decision, reason, citationIds: subject.citationIds, safetyAcknowledged: safety });
+        expectedDependencySha256: subject.dependencySha256, decision, reason, citationIds: subject.citationIds, safetyAcknowledged: false });
       setChecked(false);
       await onChanged();
       void message.success(decision === "approve" ? "Final Stamp recorded for this evidence revision." : "Evidence returned for correction.");
@@ -31,7 +30,6 @@ export function SubjectStampPanel({ subject, onChanged }: { subject: ReviewSubje
     </Descriptions>
     <Input.TextArea aria-label="Review reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={4000} placeholder="Review notes, or the reason for returning this evidence" />
     <Checkbox checked={checked} onChange={(event) => setChecked(event.target.checked)}>I checked this revision against its source evidence.</Checkbox>
-    <Checkbox checked={safety} onChange={(event) => setSafety(event.target.checked)}>I explicitly reviewed any access, hazard, or other safety-sensitive interpretation.</Checkbox>
     <Space wrap>
       <Button type="primary" icon={<CheckCircle2 size={16} />} disabled={!checked || subject.stale || subject.publicationIssues.includes("visual_asset_stamp_required")} loading={saving} onClick={() => modal.confirm({
         title: "Record your Final Stamp?", content: "This records your review of the displayed revision and its current dependencies.",

@@ -56,7 +56,6 @@ export async function loadSubjectPublicationDependencies(client: EvidenceClient,
 async function buildSnapshot(client: EvidenceClient, subjectId: string, request: SubjectPublicationRequest, actorId: string): Promise<SubjectPublicationSnapshot> {
   const subject = await assertCurrentSubjectStamp(client, subjectId, request.finalStampId);
   requireRevision(subject.revision, request.expectedRevision);
-  if (subject.stamp.reviewerId !== actorId) throw new EvidenceReviewError(403, "final_reviewer_required", "The browser user must be the exact Final Stamp reviewer");
   const dependencies = await loadSubjectPublicationDependencies(client, subject);
   const { evidence, memberSources } = await captureSubjectPublicationEvidence(client, subject, dependencies, request, actorId);
   const evidenceSha256 = evidenceHash(evidence);
@@ -92,6 +91,27 @@ export class SubjectPublicationService {
         subjectId, subjectRevision: snapshot.subjectRevision, finalStampId: snapshot.finalStampId };
     } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; } finally { client.release(); }
   }
+  async seal(subjectId: string, body: unknown, context: TopomareBrowserRequestContext, expectedActorId: string) {
+    const request = SubjectPublicationRequestSchema.parse(body);
+    const actorId = await this.authorize(context,expectedActorId), client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('rockingest-evidence-review'))");
+      const row = (await client.query('SELECT * FROM catalog_subject_publication_snapshots WHERE id=$1 OR (subject_id=$2 AND final_stamp_id=$3)',
+        [request.requestId,subjectId,request.finalStampId])).rows[0];
+      const snapshot = row ? parseSubjectPublicationSnapshot(row) : await buildSnapshot(client,subjectId,request,actorId);
+      verifyReplay(snapshot,subjectId,request,actorId);
+      await this.catalog.requireCapabilities(snapshot.envelope,context);
+      if (!row) await client.query(`INSERT INTO catalog_subject_publication_snapshots
+        (id,subject_id,subject_kind,subject_revision,final_stamp_id,submitted_by_user_id,schema_version,envelope,envelope_canonical_json,envelope_sha256,evidence,evidence_canonical_json,evidence_sha256,selection)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11::jsonb,$12,$13,$14::jsonb)`, [snapshot.id,subjectId,snapshot.subjectKind,snapshot.subjectRevision,
+        snapshot.finalStampId,actorId,snapshot.schemaVersion,JSON.stringify(snapshot.envelope),canonicalJson(snapshot.envelope),snapshot.envelopeSha256,
+        JSON.stringify(snapshot.evidence),canonicalJson(snapshot.evidence),snapshot.evidenceSha256,JSON.stringify(snapshot.selection)]);
+      await client.query('COMMIT');
+      return {snapshotId:snapshot.id,envelopeSha256:snapshot.envelopeSha256};
+    } catch(error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  }
+
   async submit(subjectIdInput: string, body: unknown, context: TopomareBrowserRequestContext, expectedActorId?: string) {
     const subjectId = z.string().uuid().parse(subjectIdInput), request = SubjectPublicationRequestSchema.parse(body);
     const actorId = await this.authorize(context, expectedActorId), client = await this.pool.connect();

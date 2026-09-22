@@ -356,4 +356,55 @@ SQL
 [[ ${local_release_contract} == t ]] || { printf 'local release authority permissions failed\n' >&2; exit 1; }
 expect_sql_failure forged-rollback climbing_api "${api_password}" \
   "INSERT INTO parser_release_rollbacks (patch_run_id, status) VALUES (uuid_generate_v4(), 'succeeded')"
+run_migrations 043_required_document_review.sql
+reconcile_access evidence_review
+capture_review_contract=$("${admin_psql[@]}" -At <<'SQL'
+SELECT (SELECT count(*) = 43 FROM schema_migrations)
+  AND has_table_privilege('climbing_api','source_captures','SELECT,INSERT,UPDATE')
+  AND NOT has_table_privilege('climbing_api','source_captures','DELETE')
+  AND has_table_privilege('climbing_runtime','source_cleanup_receipts','SELECT,INSERT')
+  AND NOT has_table_privilege('climbing_api','source_cleanup_receipts','INSERT')
+  AND NOT has_table_privilege('climbing_runtime','source_cleanup_receipts','UPDATE,DELETE')
+  AND has_table_privilege('climbing_api','document_final_stamps','SELECT,INSERT')
+  AND NOT has_table_privilege('climbing_api','document_final_stamps','UPDATE,DELETE')
+  AND NOT has_table_privilege('climbing_runtime','document_final_stamps','INSERT')
+  AND has_table_privilege('climbing_api','submission_batch_seals','SELECT,INSERT')
+  AND NOT has_table_privilege('climbing_api','submission_batch_seals','UPDATE,DELETE')
+  AND has_function_privilege('climbing_api','rockingest_document_prerequisites(uuid)','EXECUTE')
+  AND has_function_privilege('climbing_runtime','rockingest_document_prerequisites(uuid)','EXECUTE')
+  AND NOT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL
+    aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+    WHERE p.oid='rockingest_document_prerequisites(uuid)'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')
+  AND has_table_privilege('climbing_backup','source_cleanup_receipts','SELECT')
+  AND has_table_privilege('climbing_backup','submission_batch_seals','SELECT');
+SQL
+)
+[[ ${capture_review_contract} == t ]] || { printf 'capture and document review permissions failed\n' >&2; exit 1; }
+"${runtime_psql[@]}" >/dev/null <<'SQL'
+BEGIN;
+UPDATE source_documents SET status='processing' WHERE id='11111111-1111-4111-8111-111111111111';
+DO $$ BEGIN
+  IF NOT EXISTS(SELECT 1 FROM document_review_epochs WHERE source_document_id='11111111-1111-4111-8111-111111111111' AND epoch>0)
+  THEN RAISE EXCEPTION 'runtime revision fence failed'; END IF;
+END $$;
+ROLLBACK;
+SQL
+if [[ -n ${CLIMBING_INGEST_API_IMAGE:-} ]]; then
+  docker run --rm --pull=never --network "${ROCKINGEST_TEST_NETWORK:-bridge}" \
+    --memory 512m --cpus 1 --pids-limit 128 --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,nosuid,nodev,size=128m \
+    --env DATABASE_URL="postgresql://climbing_api:${api_password}@${database_host}:5432/climbing_guide_ingest" \
+    --env ROCKINGEST_DOCUMENT_DB_TEST_REQUIRED=1 \
+    --env PLATFORM_API_ORIGIN=https://platform.topomare.test --env ROCKDB_API_ORIGIN=https://rockdb.topomare.test \
+    "${CLIMBING_INGEST_API_IMAGE}" node --test apps/api/dist/documentReview.integration.test.js
+fi
+if [[ -n ${CLIMBING_INGEST_AUTOMATION_IMAGE:-} ]]; then
+  docker run --rm --pull=never --network "${ROCKINGEST_TEST_NETWORK:-bridge}" \
+    --memory 1536m --cpus 1 --pids-limit 192 --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --tmpfs /tmp:rw,nosuid,nodev,size=512m \
+    --env CAPTURE_TEST_DATABASE_URL="postgresql://climbing_runtime:${runtime_password}@${database_host}:5432/climbing_guide_ingest" \
+    --env PYTHONDONTWRITEBYTECODE=1 \
+    "${CLIMBING_INGEST_AUTOMATION_IMAGE}" /app/.venv/bin/python -m unittest discover \
+    -s workers/ingestion/tests -p test_capture_preparation.py
+fi
 printf 'Database roles, staged migration ceilings, retirement preservation, and immutable evidence passed.\n'

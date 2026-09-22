@@ -69,6 +69,9 @@ class SourceEvidenceTest(unittest.TestCase):
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
                 patch("climbing_ingest_worker.main.Database", return_value=db),
+                patch("climbing_ingest_worker.capture_preparation.next_input_deletion", return_value=None),
+                patch("climbing_ingest_worker.capture_preparation.next_preparation", return_value=None),
+                patch("climbing_ingest_worker.main.next_computation", return_value=None),
                 patch("climbing_ingest_worker.main.automation_pause_reason", return_value=None),
                 patch("climbing_ingest_worker.main.heavy_job_lease", return_value=nullcontext(True)),
                 self.assertRaisesRegex(ValueError, "Immutable source evidence hash mismatch"),

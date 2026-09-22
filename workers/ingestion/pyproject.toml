@@ -14,10 +14,13 @@ dependencies = [
   "psycopg[binary]==3.3.5",
   "Pillow==12.3.0",
   "pytesseract==0.3.13",
-  "pypdfium2==5.13.0"
+  "pypdfium2==5.13.0",
+  "ocrmypdf==17.12.1",
+  "pikepdf==10.13.0.post1"
 ]
 
 [project.optional-dependencies]
+test = ["reportlab==4.4.9"]
 paddle = [
   "paddleocr>=2.9.0"
 ]

@@ -5,18 +5,19 @@ import {
   canonicalUploadManifest, CreateSourceUploadSchema, SourceUploadManifestSchema, SourceUploadStatusSchema,
   type SourceUploadManifest, type SourceUploadStatus
 } from "@topomare/rockingest-core";
-import { prepareUploadDirectories, publishStagedDocumentUpload } from "./documentUpload.js";
+import { prepareUploadDirectories } from "./documentUpload.js";
 import {
   cleanupOrphanUploadFiles, createResumableUploadFile, removeResumableUploadFile, ResumableUploadError,
   verifyResumableUpload, writeResumableUploadChunk
 } from "./resumableUploadFiles.js";
-import { createQueuedIngestionRun, existingUploadDecision, insertImmutableUploadedDocument } from "./routes/documents.js";
+import { receiveCapture } from "./captureService.js";
 
 interface UploadRow {
   id: string; owner_user_id: string; request_id: string; manifest: SourceUploadManifest;
   manifest_sha256: string; size_bytes: string; chunk_size_bytes: number; committed_bytes: string;
   status: SourceUploadStatus["status"]; expires_at: Date;
   completion_result: Record<string, unknown> | null;
+  batch_id: string | null; content_hint: string;
 }
 
 function status(row: UploadRow): SourceUploadStatus {
@@ -65,8 +66,11 @@ export class ResumableUploadService {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('source-upload-reservations',0))");
       const found = await client.query<UploadRow>("SELECT * FROM source_upload_sessions WHERE owner_user_id=$1 AND request_id=$2 FOR UPDATE", [ownerId, input.requestId]);
       if (found.rows[0]) {
-        if (found.rows[0].manifest_sha256 !== manifestSha256) throw new ResumableUploadError("upload_request_conflict", "Upload request identity already belongs to a different source manifest.");
+        if (found.rows[0].manifest_sha256 !== manifestSha256 || found.rows[0].batch_id !== (input.batchId ?? null) || found.rows[0].content_hint !== input.contentHint) throw new ResumableUploadError("upload_request_conflict", "Upload request identity already belongs to a different source manifest.");
         return status(found.rows[0]);
+      }
+      if (input.batchId && !(await client.query('SELECT id FROM ingest_batches WHERE id=$1 AND owner_user_id=$2 FOR SHARE', [input.batchId, ownerId])).rowCount) {
+        throw new ResumableUploadError('batch_not_found', 'Capture batch not found.', 404);
       }
       const usage = await client.query<{ remaining: string; owned: string }>(`
         SELECT COALESCE(SUM(size_bytes-committed_bytes),0)::text AS remaining,
@@ -82,9 +86,9 @@ export class ResumableUploadService {
       await createResumableUploadFile(this.storageRoot, uploadId);
       try {
         const inserted = await client.query<UploadRow>(`
-          INSERT INTO source_upload_sessions (id,owner_user_id,request_id,manifest,manifest_sha256,size_bytes,chunk_size_bytes)
-          VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7) RETURNING *`,
-        [uploadId, ownerId, input.requestId, JSON.stringify(input.manifest), manifestSha256, input.manifest.sizeBytes, input.manifest.chunkSizeBytes]);
+          INSERT INTO source_upload_sessions (id,owner_user_id,request_id,manifest,manifest_sha256,size_bytes,chunk_size_bytes,batch_id,content_hint)
+          VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9) RETURNING *`,
+        [uploadId, ownerId, input.requestId, JSON.stringify(input.manifest), manifestSha256, input.manifest.sizeBytes, input.manifest.chunkSizeBytes, input.batchId ?? null, input.contentHint]);
         return status(inserted.rows[0]!);
       } catch (error) { await removeResumableUploadFile(this.storageRoot, uploadId); throw error; }
     });
@@ -118,21 +122,11 @@ export class ResumableUploadService {
       requireActive(row);
       if (Number(row.committed_bytes) !== Number(row.size_bytes)) throw new ResumableUploadError("upload_incomplete", "Upload every chunk before completing this source.");
       const staged = await verifyResumableUpload({ storageRoot: this.storageRoot, uploadId: row.id, manifest: row.manifest });
-      const resolution = await insertImmutableUploadedDocument(client, staged);
-      let ingestionRun: Record<string, unknown> | null;
-      if (resolution.created) {
-        await publishStagedDocumentUpload(staged, { retainStaging: true });
-        ingestionRun = await createQueuedIngestionRun(client, String(resolution.document.id));
-      } else {
-        const decision = existingUploadDecision(resolution.document);
-        if (decision.kind === "conflict") throw new ResumableUploadError(decision.code, decision.message);
-        const latest = await client.query(`SELECT id,status,created_at AS "createdAt",started_at AS "startedAt",completed_at AS "completedAt"
-          FROM ingestion_runs WHERE source_document_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, [resolution.document.id]);
-        ingestionRun = latest.rows[0] ?? null;
-      }
-      const completion = { document: resolution.document, ingestionRun, reusedExisting: !resolution.created, verifiedSha256: staged.sha256 };
-      await client.query(`UPDATE source_upload_sessions SET status='completed',source_document_id=$2,
-        completion_result=$3::jsonb,updated_at=now() WHERE id=$1`, [row.id, resolution.document.id, JSON.stringify(completion)]);
+      const completion = await receiveCapture(client, this.storageRoot, staged, {
+        ownerId, uploadId, ...(row.batch_id ? { batchId: row.batch_id } : {}), contentHint: row.content_hint
+      });
+      await client.query(`UPDATE source_upload_sessions SET status='completed',capture_id=$2,
+        completion_result=$3::jsonb,updated_at=now() WHERE id=$1`, [row.id, completion.capture.id, JSON.stringify(completion)]);
       return completion;
     });
     // The retained receipt makes a lost HTTP response safe to replay. Cleanup

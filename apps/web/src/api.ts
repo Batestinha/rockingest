@@ -11,7 +11,7 @@ export const ACCEPTED_UPLOAD_TYPES = [
   "image/jpeg",
   "image/webp",
   "image/tiff",
-  "image/bmp"
+  "image/bmp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ] as const;
 
 const UuidSchema = z.string().uuid();
@@ -161,6 +161,9 @@ const DocumentMutationSchema = z.object({
   ingestionRun: IngestionRunSchema.nullable(),
   reusedExisting: z.boolean().optional()
 }).passthrough();
+
+const CaptureReceiptSchema = z.object({capture:z.object({id:UuidSchema,filename:z.string(),state:z.string()}).passthrough(),
+  preparation:z.object({status:z.string(),recipeVersion:z.string()}).strict(),document:z.null(),ingestionRun:z.null(),verifiedSha256:z.string()}).strict();
 
 export const WebSourceSchema = z.object({
   id: UuidSchema,
@@ -509,13 +512,13 @@ export async function cancelDocumentUpload(file: File, uploadId?: string): Promi
 }
 
 export async function uploadDocument(file: File, onProgress: (percentage: number) => void = () => undefined,
-  options: { signal?: AbortSignal; onPhase?: (phase: UploadPhase, session?: SourceUploadStatus) => void } = {}
-): Promise<z.infer<typeof DocumentMutationSchema>> {
+  options: { batchId?: string; contentHint?: string; signal?: AbortSignal; onPhase?: (phase: UploadPhase, session?: SourceUploadStatus) => void } = {}
+): Promise<z.infer<typeof CaptureReceiptSchema>> {
   if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, "file_too_large", "Files must be 10 GB (10,000,000,000 bytes) or smaller.");
   if (!file.size) throw new ApiError(400, "empty_upload", "Source files must not be empty.");
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  const mediaType = ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp" } as Record<string, string>)[extension];
-  if (!mediaType) throw new ApiError(415, "unsupported_format", "Use PDF, PNG, JPEG, WebP, TIFF, or BMP.");
+  const mediaType = ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", zip: "application/zip" } as Record<string, string>)[extension];
+  if (!mediaType) throw new ApiError(415, "unsupported_format", "Use PDF, DOCX, ZIP, PNG, JPEG, WebP, TIFF, or BMP.");
   options.onPhase?.("checking source");
   const { manifest, manifestSha256 } = await hashSourceUpload(file, mediaType, onProgress, options.signal);
   let resume: z.infer<typeof ResumeSchema> = { requestId: crypto.randomUUID(), manifestSha256 };
@@ -534,7 +537,7 @@ export async function uploadDocument(file: File, onProgress: (percentage: number
     if (resume.uploadId || session) resume = { requestId: crypto.randomUUID(), manifestSha256 };
     save();
     session = await requestJson(`${WORKSPACE}/uploads`, SourceUploadStatusSchema, { method: "POST", signal: options.signal ?? null,
-      headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() }, body: JSON.stringify({ requestId: resume.requestId, manifest }) });
+      headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() }, body: JSON.stringify({ requestId: resume.requestId, manifest, ...(options.batchId?{batchId:options.batchId}:{}),contentHint:options.contentHint??"auto" }) });
     resume.uploadId = session.uploadId;
     save();
   }
@@ -556,7 +559,7 @@ export async function uploadDocument(file: File, onProgress: (percentage: number
     onProgress(Math.floor(session.committedBytes / file.size * 100));
   }
   options.onPhase?.("verifying source", session);
-  const result = await requestJson(`${WORKSPACE}/uploads/${session.uploadId}/complete`, DocumentMutationSchema,
+  const result = await requestJson(`${WORKSPACE}/uploads/${session.uploadId}/complete`, CaptureReceiptSchema,
     { method: "POST", signal: options.signal ?? null, headers: { "content-type": "application/json", "x-topomare-csrf": csrfToken() }, body: "{}" });
   clearUploadResume(file);
   onProgress(100);

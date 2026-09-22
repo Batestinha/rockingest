@@ -75,7 +75,7 @@ def validate_source_unit(data, *, health_compat=False):
 
 def capture(inventory, root=Path('/')):
     if inventory.get('cutoverPhase') != 'evidence_review': return None
-    assert inventory['migrationCeiling'] == '039_codex_account_login.sql'
+    assert inventory['migrationCeiling'] in {'039_codex_account_login.sql', '043_required_document_review.sql'}
     assert inventory['providerContracts']['catalogProposalVersion'] == 2
     files = []
     def read(logical, **options):

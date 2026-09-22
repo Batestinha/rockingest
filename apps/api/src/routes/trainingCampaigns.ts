@@ -1361,7 +1361,7 @@ async function loadCampaignDetails(client: QueryClient, campaignId: string): Pro
         m.review_failures AS "reviewFailures",
         m.high_findings AS "highFindings",
         m.medium_critical_findings AS "mediumCriticalFindings",
-        m.total_candidate_count AS "totalCandidateCount",
+        (SELECT count(*)::int FROM candidate_entities live WHERE live.ingestion_run_id=m.ingestion_run_id) AS "totalCandidateCount",
         m.route_candidate_count AS "routeCandidateCount",
         m.duplicate_candidate_count AS "duplicateCandidateCount",
         m.route_table_pages_without_routes AS "routeTablePagesWithoutRoutes",
@@ -1946,7 +1946,8 @@ async function collectCompletedRunMetrics(
       )
       SELECT COUNT(*)::int AS count
       FROM route_table_pages p
-      WHERE NOT EXISTS (
+      WHERE rockingest_page_adjudications_complete($2)
+      AND NOT EXISTS (
         SELECT 1
         FROM candidate_entities c
         WHERE c.ingestion_run_id = $2
@@ -2608,7 +2609,7 @@ async function shouldAwaitAcceptanceCriteriaReviewForIteration(
         m.medium_critical_findings AS "mediumCriticalFindings",
         COALESCE((m.metrics_json->>'unresolvedRuntimeFindingCount')::int, 0) AS "unresolvedRuntimeFindingCount",
         COALESCE((m.metrics_json->>'runtimeMustReviewCandidateCount')::int, 0) AS "runtimeMustReviewCandidateCount",
-        m.total_candidate_count AS "totalCandidateCount",
+        (SELECT count(*)::int FROM candidate_entities live WHERE live.ingestion_run_id=m.ingestion_run_id) AS "totalCandidateCount",
         m.duplicate_candidate_count AS "duplicateCandidateCount",
         m.route_table_pages_without_routes AS "routeTablePagesWithoutRoutes",
         COALESCE((m.metrics_json->>'qualityFailureCount')::int, 0) AS "qualityFailureCount",
