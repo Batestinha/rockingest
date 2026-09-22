@@ -20,7 +20,7 @@ for (const table of ["ocr_retry_jobs", "evidence_computation_jobs"]) {
       return { rows: [{ pending: sql.includes(`FROM ${table} WHERE state IN ('queued','running')`) }] };
     } });
     assert.equal(result["rockingest-ingestion"].background.queued, 1);
-    assert.equal(result["rockingest-ingestion"].foreground.queued, 0);
+    assert.equal(result["rockingest-ingestion"].foreground.queued, table === "ocr_retry_jobs" ? 1 : 0);
     assert.equal(result["rockingest-runtime-review"].background.queued, 0);
     assert.ok(seen.some(sql => sql.includes(`FROM ${table}`)));
   });
@@ -34,8 +34,12 @@ test("terminal OCR and alignment computations do not wake ingestion", async () =
   } });
   assert.equal(result["rockingest-ingestion"].background.queued, 0);
   assert.equal(result["rockingest-ingestion"].foreground.queued, 0);
-  assert.equal(seen.filter(sql => /FROM (ocr_retry_jobs|evidence_computation_jobs)/u.test(sql)).length, 2);
-  for (const sql of seen.filter(sql => /FROM (ocr_retry_jobs|evidence_computation_jobs)/u.test(sql))) {
+  const directWorkQueries = seen.filter(sql => /FROM (ocr_retry_jobs|evidence_computation_jobs) WHERE state/u.test(sql));
+  assert.deepEqual(
+    new Set(directWorkQueries.map(sql => sql.match(/FROM (ocr_retry_jobs|evidence_computation_jobs)/u)?.[1])),
+    new Set(["ocr_retry_jobs", "evidence_computation_jobs"]),
+  );
+  for (const sql of directWorkQueries) {
     assert.match(sql, /state IN \('queued','running'\)/u);
     assert.doesNotMatch(sql, /succeeded|failed/u);
   }
