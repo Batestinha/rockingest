@@ -23,6 +23,7 @@ CURRENT = BASE / "current"
 BUNDLES = BASE / "source-bundles"
 BUNDLE_LINK = BASE / "source.bundle"
 ENV_FILE = Path("/etc/topomare/rockingest/release.env")
+ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
 STATE = Path("/var/lib/topomare/rockingest/direct-release")
@@ -79,7 +80,7 @@ def source_identity(source):
     tree = git(source, "rev-parse", "HEAD^{tree}")
     if git(source, "rev-parse", "refs/heads/main") != commit:
         raise RuntimeError("source must be the checked-out main commit")
-    if not re.fullmatch(r"[0-9a-f]{40}", commit + tree[:0]):
+    if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (commit, tree)):
         raise RuntimeError("invalid source identity")
     return commit, tree
 
@@ -152,7 +153,7 @@ def build_role(role, commit, source_dir, bundle):
 
 def read_env():
     result = {}
-    for line in ENV_FILE.read_text().splitlines():
+    for line in ENV_STORE.read_text().splitlines():
         if not line or line.startswith("#"):
             continue
         key, separator, value = line.partition("=")
@@ -170,6 +171,8 @@ def compose(*args):
 
 
 def install_dropin(source):
+    if Path("/etc/systemd/system/topomare-rockingest.service.d/direct.conf").exists():
+        return
     expected = (source / "ops/direct-release/90-direct-release.conf").read_text()
     if not DROPIN.exists() or DROPIN.read_text() != expected:
         atomic_text(DROPIN, expected, 0o644)
@@ -180,7 +183,9 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
     install_dropin(source)
-    previous_env = ENV_FILE.read_text()
+    if ENV_FILE.resolve() != ENV_STORE:
+        raise RuntimeError("release.env does not point at the direct release environment")
+    previous_env = ENV_STORE.read_text()
     previous_source = CURRENT.resolve()
     previous_bundle = BUNDLE_LINK.resolve() if BUNDLE_LINK.exists() else None
     updated = read_env()
@@ -192,12 +197,9 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
     migrations = sorted((source_dir / "db/migrations").glob("*.sql"))
     if migrations:
         updated["ROCKINGEST_MIGRATION_CEILING"] = migrations[-1].name
-    if ENV_FILE.is_symlink():
-        atomic_text(attempt / "previous-release-env-target.txt",
-                    str(ENV_FILE.resolve()) + "\n")
     atomic_text(attempt / "previous-release.env", previous_env)
     try:
-        atomic_text(ENV_FILE, "".join(f"{key}={value}\n" for key, value in sorted(updated.items())))
+        atomic_text(ENV_STORE, "".join(f"{key}={value}\n" for key, value in sorted(updated.items())))
         atomic_link(CURRENT, source_dir)
         atomic_link(BUNDLE_LINK, bundle)
         compose("config", "-q")
@@ -217,7 +219,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
         print(f"active: {commit}", flush=True)
     except Exception:
         print("activation failed; restoring prior configuration and running images", file=sys.stderr)
-        atomic_text(ENV_FILE, previous_env)
+        atomic_text(ENV_STORE, previous_env)
         atomic_link(CURRENT, previous_source)
         if previous_bundle is not None:
             atomic_link(BUNDLE_LINK, previous_bundle)
