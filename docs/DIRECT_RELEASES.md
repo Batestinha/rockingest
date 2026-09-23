@@ -11,8 +11,9 @@ sudo python3 ops/direct-release/deploy.py deploy --source "$PWD" --role api
 Specify only the roles changed by the work: `database`, `api`, `web`,
 `gateway`, `ingestion`, `web-capture`, or `automation`. A migration or database
 access change usually needs `--role api --migrate`; the API image contains the
-SQL and migration runner. `--migrate` takes one database backup, runs pending
-migrations, and reconciles runtime access. Those steps have per-commit markers
+SQL and migration runner. `--migrate` saves a verified PostgreSQL dump on the
+encrypted data volume, runs pending migrations, and reconciles runtime access.
+Those steps have per-commit markers
 so a retry does not redo a completed step.
 
 Each role is tagged `rockingest-direct/ROLE:COMMIT`. The command checks for an

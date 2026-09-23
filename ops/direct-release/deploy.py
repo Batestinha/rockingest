@@ -7,6 +7,7 @@ activation never deletes images or repeats completed builds.
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
 STATE = Path("/var/lib/topomare/rockingest/direct-release")
+DATABASE_BACKUPS = Path("/srv/topomare-data/rockingest-migration-backups")
 INPUTS = Path("/srv/topomare-data/rockingest-build-inputs")
 DROPIN = Path("/etc/systemd/system/topomare-rockingest.service.d/90-direct-release.conf")
 LOCK = Path("/run/lock/rockingest-direct-release.lock")
@@ -67,6 +69,11 @@ def atomic_link(target, destination):
     temp = target.with_name(f".{target.name}.{os.getpid()}")
     temp.symlink_to(destination)
     os.replace(temp, target)
+
+
+def file_sha256(filename):
+    with filename.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def git(source, *args):
@@ -179,6 +186,46 @@ def install_dropin(source):
         run("systemctl", "daemon-reload")
 
 
+def backup_database(commit, attempt):
+    DATABASE_BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dump = DATABASE_BACKUPS / f"{commit}.dump"
+    marker = attempt / "backup.done"
+    if dump.exists() and marker.exists():
+        expected = json.loads(marker.read_text())
+        digest = file_sha256(dump)
+        if expected == {"dump": str(dump), "sha256": digest, "bytes": dump.stat().st_size}:
+            print(f"reuse completed database dump: {dump}", flush=True)
+            return
+        raise RuntimeError("saved database dump differs from its checkpoint")
+    if dump.exists():
+        raise RuntimeError("unverified database dump already exists")
+    temporary = dump.with_name(f".{dump.name}.{os.getpid()}.partial")
+    print(f"save database before migration: {dump}", flush=True)
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            result = subprocess.run([
+                "docker", "exec", "rockingest-database-1", "pg_dump",
+                "-U", "climbing", "-d", "climbing_guide_ingest", "--format=custom",
+                "--no-owner", "--exclude-schema=tiger", "--exclude-schema=tiger_data",
+                "--exclude-schema=topology", "--exclude-table-data=public.spatial_ref_sys",
+            ], stdout=stream)
+            if result.returncode != 0:
+                raise RuntimeError("database dump failed")
+            stream.flush()
+            os.fsync(stream.fileno())
+        with temporary.open("rb") as stream:
+            valid_header = stream.read(5) == b"PGDMP"
+        if temporary.stat().st_size < 1024 or not valid_header:
+            raise RuntimeError("database dump is incomplete")
+        digest = file_sha256(temporary)
+        os.replace(temporary, dump)
+        atomic_text(marker, json.dumps({"dump": str(dump), "sha256": digest,
+                                         "bytes": dump.stat().st_size}) + "\n")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
@@ -204,10 +251,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
         atomic_link(BUNDLE_LINK, bundle)
         compose("config", "-q")
         if migrate:
-            if not (attempt / "backup.done").exists():
-                compose("--profile", "backup", "run", "--rm", "--no-deps",
-                        "-e", "BACKUP_MODE=backup", "backup")
-                atomic_text(attempt / "backup.done", "done\n")
+            backup_database(commit, attempt)
             if not (attempt / "migration.done").exists():
                 compose("--profile", "migration", "run", "--rm", "migration")
                 compose("--profile", "runtime-access", "run", "--rm", "runtime-access")
