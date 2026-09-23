@@ -268,16 +268,19 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
         SELECT 1 FROM web_snapshots s WHERE s.source_document_id=$1 AND s.web_source_id=t.source_id)
       LIMIT 1`,[documentId])).rows[0];
     if(purging)throw new EvidenceReviewError(409,'source_purging','This source is being purged; unsubmitted facts were abandoned');
+    const priorSeal=(await pool.query('SELECT * FROM submission_batch_seals WHERE batch_id=$1',[id])).rows[0];
     const allowed=(await guard.query(`SELECT rockingest_automation_allowed() AS automation,
       EXISTS(SELECT 1 FROM source_cycles c JOIN document_final_stamps s ON s.ingestion_run_id=c.id
-        WHERE s.id=$1 AND c.state='active') AS cycle`,[batch.document_stamp_id])).rows[0];
+        WHERE s.id=$1 AND (c.state='active' OR (c.state='ended' AND $2::boolean AND EXISTS(
+          SELECT 1 FROM source_cycle_events e WHERE e.cycle_id=c.id AND e.event_kind='ended'
+            AND e.details->>'reason'='superseded_by_later_run')))) AS cycle`,
+      [batch.document_stamp_id,Boolean(priorSeal)])).rows[0];
     if(!allowed?.automation||!allowed?.cycle)
       throw new EvidenceReviewError(409,'processing_suspended','Continue automation and this cycle before submitting');
     const successes=(await pool.query("SELECT member_kind,member_id FROM submission_batch_attempts WHERE batch_id=$1 AND state='succeeded'",[id])).rows;
     const members=batch.sealed_members as Row[];
     // Only a fully sealed, revision-checked batch can start external calls.
     // Later retries use that immutable seal even when current review has changed.
-    const priorSeal=(await pool.query('SELECT * FROM submission_batch_seals WHERE batch_id=$1',[id])).rows[0];
     if(!priorSeal) {
       const stamp=(await pool.query('SELECT * FROM document_final_stamps WHERE id=$1',[batch.document_stamp_id])).rows[0] as Row;
       const before=await loadReviewWorkspace(pool,String(stamp.source_document_id));

@@ -359,7 +359,7 @@ expect_sql_failure forged-rollback climbing_api "${api_password}" \
 run_migrations 045_source_queue_workflow.sql
 reconcile_access evidence_review
 capture_review_contract=$("${admin_psql[@]}" -At <<'SQL'
-SELECT (SELECT count(*) = 44 FROM schema_migrations)
+SELECT (SELECT count(*) = 45 FROM schema_migrations)
   AND has_table_privilege('climbing_api','source_captures','SELECT,INSERT,UPDATE')
   AND NOT has_table_privilege('climbing_api','source_captures','DELETE')
   AND has_table_privilege('climbing_runtime','source_cleanup_receipts','SELECT,INSERT')
@@ -375,6 +375,12 @@ SELECT (SELECT count(*) = 44 FROM schema_migrations)
   AND NOT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL
     aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
     WHERE p.oid='rockingest_document_prerequisites(uuid)'::regprocedure AND a.grantee=0 AND a.privilege_type='EXECUTE')
+  AND has_function_privilege('climbing_api','rockingest_cycle_allowed(uuid)','EXECUTE')
+  AND has_function_privilege('climbing_runtime','rockingest_cycle_allowed(uuid)','EXECUTE')
+  AND NOT has_function_privilege('climbing_backup','rockingest_cycle_allowed(uuid)','EXECUTE')
+  AND has_function_privilege('climbing_api','rockingest_automation_allowed()','EXECUTE')
+  AND has_function_privilege('climbing_runtime','rockingest_automation_allowed()','EXECUTE')
+  AND NOT has_function_privilege('climbing_backup','rockingest_automation_allowed()','EXECUTE')
   AND has_table_privilege('climbing_backup','source_cleanup_receipts','SELECT')
   AND has_table_privilege('climbing_backup','submission_batch_seals','SELECT')
   AND has_table_privilege('climbing_runtime','processing_generations','SELECT,INSERT')

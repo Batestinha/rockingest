@@ -464,6 +464,12 @@ DO $$ BEGIN
   IF to_regprocedure('public.rockingest_document_prerequisites(uuid)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_document_prerequisites(uuid) TO climbing_runtime, climbing_api, climbing_backup;
   END IF;
+  IF to_regprocedure('public.rockingest_cycle_allowed(uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.rockingest_cycle_allowed(uuid) TO climbing_runtime, climbing_api;
+  END IF;
+  IF to_regprocedure('public.rockingest_automation_allowed()') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.rockingest_automation_allowed() TO climbing_runtime, climbing_api;
+  END IF;
 END; $$;
 
 COMMIT;
@@ -543,6 +549,20 @@ BEGIN
     OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
       WHERE p.oid=to_regprocedure('public.rockingest_document_prerequisites(uuid)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
   ) THEN RAISE EXCEPTION 'Document prerequisite predicate privileges are invalid'; END IF;
+  IF to_regprocedure('public.rockingest_cycle_allowed(uuid)') IS NOT NULL AND (
+    NOT has_function_privilege('climbing_runtime', 'public.rockingest_cycle_allowed(uuid)', 'EXECUTE')
+    OR NOT has_function_privilege('climbing_api', 'public.rockingest_cycle_allowed(uuid)', 'EXECUTE')
+    OR has_function_privilege('climbing_backup', 'public.rockingest_cycle_allowed(uuid)', 'EXECUTE')
+    OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
+      WHERE p.oid=to_regprocedure('public.rockingest_cycle_allowed(uuid)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  ) THEN RAISE EXCEPTION 'Cycle control predicate privileges are invalid'; END IF;
+  IF to_regprocedure('public.rockingest_automation_allowed()') IS NOT NULL AND (
+    NOT has_function_privilege('climbing_runtime', 'public.rockingest_automation_allowed()', 'EXECUTE')
+    OR NOT has_function_privilege('climbing_api', 'public.rockingest_automation_allowed()', 'EXECUTE')
+    OR has_function_privilege('climbing_backup', 'public.rockingest_automation_allowed()', 'EXECUTE')
+    OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
+      WHERE p.oid=to_regprocedure('public.rockingest_automation_allowed()') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  ) THEN RAISE EXCEPTION 'Automation control predicate privileges are invalid'; END IF;
 
   IF to_regclass('public.workspace_audit_events') IS NOT NULL
      AND (
@@ -608,6 +628,8 @@ BEGIN
        AND procedure.prokind IN ('f', 'p')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_document_prerequisites(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_cycle_allowed(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_automation_allowed()')
        AND (
          has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
          OR has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
