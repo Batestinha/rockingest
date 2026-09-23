@@ -72,7 +72,7 @@ test("source workflow status uses the review grant without granting operational 
   } finally { await app.close(); }
 });
 
-test("rewrites only exact allowlisted workspace paths and exposes no source deletion", () => {
+test("rewrites only exact allowlisted workspace paths and exposes admin removal and batch retry", () => {
   const mapped = { method: "GET", url: `/api/workspace/v1/web-sources/${webSourceId}/snapshots?limit=5` };
   assert.equal(
     workspaceFacadeRewriteUrl(mapped),
@@ -80,6 +80,12 @@ test("rewrites only exact allowlisted workspace paths and exposes no source dele
   );
   const deletion = { method: "DELETE", url: `/api/workspace/v1/documents/${webSourceId}` };
   assert.equal(workspaceFacadeRewriteUrl(deletion), deletion.url);
+  assert.equal(workspaceFacadeRewriteUrl({method:"POST",url:`/api/workspace/v1/sources/${webSourceId}/remove`}),
+    `/api/internal/sources/${webSourceId}/remove`);
+  assert.equal(workspaceFacadeRewriteUrl({method:"POST",url:`/api/workspace/v1/sources/${webSourceId}/batches/${candidateId}/retry`}),
+    `/api/internal/sources/${webSourceId}/batches/${candidateId}/retry`);
+  assert.equal(workspaceFacadeRewriteUrl({method:"GET",url:"/api/workspace/v1/source-settings"}),
+    "/api/internal/source-settings");
   const raw = { method: "GET", url: "/api/documents" };
   assert.equal(workspaceFacadeRewriteUrl(raw), raw.url);
   assert.equal(
@@ -220,7 +226,7 @@ test("evidence boundary preserves sealed bytes and permits only exact revision a
   await app.close();
 });
 
-test("subject actions use fresh review or submission authority and reject missing CSRF", async () => {
+test("subject actions use fresh review authority and reject missing CSRF", async () => {
   const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl }); const authorization = platform();
   const handled: string[] = []; const auditValues: unknown[][] = [];
   await registerWorkspaceFacadeHooks(app, { platform: authorization, database: {
@@ -231,7 +237,7 @@ test("subject actions use fresh review or submission authority and reject missin
     authorization.calls.length = 0;
     const response = await app.inject({ method: "POST", url: `/api/workspace/v1/evidence/subjects/${candidateId}/${action}`, headers: mutationHeaders, payload: { requestId: webSourceId } });
     assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(authorization.calls, ["session", action.startsWith("publication") ? "submit" : "review"]);
+    assert.deepEqual(authorization.calls, ["session", "review"]);
     const { "x-topomare-csrf": csrf, ...withoutCsrf } = mutationHeaders;
     const rejected = await app.inject({ method: "POST", url: `/api/workspace/v1/evidence/subjects/${candidateId}/${action}`, headers: withoutCsrf, payload: {} });
     assert.equal(rejected.statusCode, 403, rejected.body);

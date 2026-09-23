@@ -114,6 +114,16 @@ class Database:
 
         return psycopg.connect(self.database_url, row_factory=dict_row)
 
+    def cycle_allowed(self, run_id: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT rockingest_cycle_allowed(%s::uuid) AS allowed", [run_id]).fetchone()
+            return bool(row and row["allowed"])
+
+    def automation_allowed(self) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT rockingest_automation_allowed() AS allowed").fetchone()
+            return bool(row and row["allowed"])
+
     def next_queued_job_id(self, service_class: str) -> str | None:
         with self.connect() as conn:
             row = conn.execute(
@@ -121,6 +131,7 @@ class Database:
                 SELECT id::text AS run_id
                   FROM ingestion_runs
                  WHERE status = 'queued'
+                   AND rockingest_cycle_allowed(id)
                    AND service_class = %s
                  ORDER BY created_at ASC
                  LIMIT 1
@@ -146,6 +157,7 @@ class Database:
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
                     WHERE r.status = 'queued'
+                      AND rockingest_cycle_allowed(r.id)
                       AND r.service_class = %s
                     ORDER BY r.created_at ASC
                     FOR UPDATE SKIP LOCKED
@@ -204,6 +216,7 @@ class Database:
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
                     WHERE r.status = 'processing'
+                      AND rockingest_cycle_allowed(r.id)
                       AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= now())
                     ORDER BY r.started_at ASC NULLS FIRST, r.created_at ASC
                     FOR UPDATE OF r

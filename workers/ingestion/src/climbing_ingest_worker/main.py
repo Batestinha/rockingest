@@ -108,6 +108,9 @@ def process_job(db: Database, job: IngestionJob) -> bool:
     ]
     total_page_count = page_count + len(remaining_artifacts)
     for artifact_index, artifact in enumerate(remaining_artifacts):
+        if not db.cycle_allowed(job.run_id):
+            db.yield_job(job)
+            return False
         page_count += 1
         db.write_campaign_event(
             job=job,
@@ -272,6 +275,9 @@ def process_job(db: Database, job: IngestionJob) -> bool:
             logger.info("Checkpointed ingestion run %s after page %s", job.run_id, artifact.page_number)
             return False
 
+    if not db.cycle_allowed(job.run_id):
+        db.yield_job(job)
+        return False
     db.enqueue_codex_job(
         workload="candidate_review",
         resource_type="ingestion_run",
@@ -344,6 +350,8 @@ def run_loop() -> None:
                 max_host_load_1m=runtime_settings.automation_max_host_load_1m,
                 min_available_memory_mb=runtime_settings.automation_min_available_memory_mb,
             )
+            if not pause_reason and not db.automation_allowed():
+                pause_reason = "source_queue_suspended"
             if pause_reason:
                 if pause_reason != last_pause_reason:
                     logger.info("Worker automation paused: %s", pause_reason)

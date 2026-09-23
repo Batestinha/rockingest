@@ -238,7 +238,16 @@ BEGIN
     'public.place_evidence_items', 'public.place_interpretation_revision_items',
     'public.source_asset_pixel_attestations', 'public.source_asset_crop_requests',
     'public.catalog_subject_publication_snapshots', 'public.catalog_subject_publication_receipts',
-    'public.reconciliation_run_receipts', 'public.reconciliation_candidate_match_inputs'
+    'public.reconciliation_run_receipts', 'public.reconciliation_candidate_match_inputs',
+    'public.source_page_decisions', 'public.source_batch_grouping_revisions',
+    'public.source_batch_retry_requests', 'public.source_batch_abandonments',
+    'public.source_group_batches', 'public.source_group_attempts', 'public.source_group_retry_requests',
+    'public.source_group_abandonments',
+    'public.source_copy_receipts',
+    'public.source_purge_receipts', 'public.source_purge_intents',
+    'public.source_retirements', 'public.source_capture_removal_intents',
+    'public.source_capture_removal_receipts', 'public.source_monitor_events',
+    'public.source_automation_events'
   ]
   LOOP
     IF to_regclass(protected_relation) IS NOT NULL THEN
@@ -247,6 +256,19 @@ BEGIN
       EXECUTE format('GRANT SELECT, INSERT ON TABLE %s TO climbing_api', protected_relation);
     END IF;
   END LOOP;
+
+  FOREACH protected_relation IN ARRAY ARRAY['public.source_cycle_events', 'public.source_refusal_diagnoses']
+  LOOP
+    IF to_regclass(protected_relation) IS NOT NULL THEN
+      EXECUTE format('REVOKE ALL ON TABLE %s FROM climbing_runtime, climbing_api', protected_relation);
+      EXECUTE format('GRANT SELECT, INSERT ON TABLE %s TO climbing_runtime, climbing_api', protected_relation);
+    END IF;
+  END LOOP;
+  IF to_regclass('public.source_automation_controls') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.source_automation_controls FROM climbing_runtime, climbing_api;
+    GRANT SELECT ON TABLE public.source_automation_controls TO climbing_runtime;
+    GRANT SELECT, UPDATE ON TABLE public.source_automation_controls TO climbing_api;
+  END IF;
 
   FOREACH protected_relation IN ARRAY ARRAY['public.source_assets', 'public.source_asset_evidence']
   LOOP

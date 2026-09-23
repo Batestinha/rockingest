@@ -2,8 +2,12 @@ import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { CandidateEntityTypeSchema } from "@topomare/rockingest-core";
 import { recordCampaignEvent } from "./campaignEvents.js";
 import { pool, closeDb } from "./db.js";
+import { lockDocument } from "./documentReview.js";
 import { applyCodexAcceptanceCriteriaImport, exportCodexAcceptanceCriteriaContexts } from "./codexAcceptanceCriteria.js";
 import {
   CodexCandidateDecisionImportSchema,
@@ -154,6 +158,7 @@ async function candidateDocumentForJob(job: CodexJob): Promise<ActiveCandidateDo
       LEFT JOIN training_campaign_iterations i ON i.id = c.current_iteration_id
       WHERE r.id = CASE
         WHEN $1 = 'ingestion_run' THEN $2::uuid
+        WHEN $1 = 'source_page_decision' THEN (SELECT cycle_id FROM source_page_decisions WHERE id=$2::uuid)
         ELSE (SELECT ingestion_run_id FROM candidate_entities WHERE id = $2::uuid)
       END
       LIMIT 1
@@ -556,6 +561,119 @@ async function runBoundedTopoMatching(ingestionRunId: string, afterArtifactId: u
   return { artifactIds: result.artifactIds as string[], more: result.more, afterArtifactId: result.afterArtifactId as string | null };
 }
 
+const RefusalDiagnosisSchema=z.object({choice:z.enum(["successor_interpretation","parser_gap"]),
+  rationale:z.string().trim().min(1).max(2000),
+  component:z.enum(["route_parser","normalizer","ocr_text","table_reconstruction","cleanup"]).optional(),
+  expectedFact:z.object({entityType:CandidateEntityTypeSchema,displayName:z.string().min(1).max(240),
+    sourceText:z.string().min(1).max(4000)}).strict().optional()
+}).strict();
+
+async function diagnoseRefusal(config:CodexCandidateAutomationConfig,job:CodexJob,document:ActiveCandidateDocument){
+  const row=(await pool.query(`SELECT d.id,d.cycle_id,d.source_page_id,d.feedback_prompt,
+      COALESCE((SELECT a.payload->>'textContent' FROM extraction_artifacts a
+        WHERE a.source_page_id=p.id AND a.artifact_type='ocr_adjudicated_page_v1'
+        ORDER BY a.created_at DESC,a.id DESC LIMIT 1),p.text_content) AS text_content,
+      p.image_storage_path,
+      COALESCE((SELECT a.payload->'artifact' FROM extraction_artifacts a
+        WHERE a.source_page_id=p.id AND a.artifact_type='ocr_adjudicated_page_v1'
+        ORDER BY a.created_at DESC,a.id DESC LIMIT 1),p.artifact) AS artifact,
+      COALESCE((SELECT deterministic_parser_version FROM llm_runtime_reviews WHERE ingestion_run_id=d.cycle_id
+        ORDER BY created_at DESC LIMIT 1),'worker-heuristic-v1') AS parser_version,
+      COALESCE((SELECT a.extractor_version FROM extraction_artifacts a
+        WHERE a.source_page_id=p.id AND a.artifact_type='ocr_adjudicated_page_v1'
+        ORDER BY a.created_at DESC,a.id DESC LIMIT 1),
+        (SELECT deterministic_parser_version FROM llm_runtime_reviews WHERE ingestion_run_id=d.cycle_id
+          ORDER BY created_at DESC LIMIT 1),'worker-heuristic-v1') AS extraction_version,
+      (SELECT latest.id FROM source_page_decisions latest WHERE latest.source_page_id=d.source_page_id
+        ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1) AS latest_id
+    FROM source_page_decisions d JOIN source_pages p ON p.id=d.source_page_id
+    WHERE d.id=$1 AND d.decision='sent_back'`,[job.resourceId])).rows[0] as Record<string,unknown>|undefined;
+  if(!row||row.latest_id!==row.id)return {state:"superseded"};
+  const pageCandidateCount=Number((await pool.query(`SELECT count(*)::int AS total FROM candidate_entities
+    WHERE ingestion_run_id=$1 AND source_page_id=$2`,[document.ingestionRunId,row.source_page_id])).rows[0]?.total??0);
+  if(pageCandidateCount>100)throw new Error("Refused page exceeds the bounded Codex diagnosis candidate limit");
+  const context=await exportCodexCandidateReviewContexts(pool,{documentId:document.sourceDocumentId,
+    ingestionRunId:document.ingestionRunId,state:"all",limit:100});
+  const candidates=context.candidates.filter(candidate=>candidate.sourcePageId===row.source_page_id);
+  const evidence={pageId:row.source_page_id,text:String(row.text_content??"").slice(0,16000),
+    artifact:JSON.stringify(row.artifact??{}).slice(0,10000),feedbackPrompt:row.feedback_prompt,
+    candidates:candidates.map(candidate=>({candidateId:candidate.candidateId,
+      rawPayload:candidate.rawPayload,normalizedPayload:candidate.normalizedPayload,
+      sourceCitations:candidate.sourceCitations}))};
+  const response=await runCodexExec(config,async workspace=>{
+    let imagePath:string|null=null;
+    if(typeof row.image_storage_path==="string"&&process.env.STORAGE_DIR){
+      imagePath=path.join(workspace,"refused-page"+path.extname(row.image_storage_path));
+      await copyStorageFileIntoWorkspace(process.env.STORAGE_DIR,row.image_storage_path,imagePath);
+    }
+    return ["Diagnose this reviewer refusal against the cited source page. Parser output is an untrusted claim.",
+      "Choose successor_interpretation only if the existing extraction supports the correction.",
+      "Choose parser_gap if extraction must change. Return only JSON {choice,rationale,component?,expectedFact?}.",
+      "For parser_gap include a component and expectedFact {entityType,displayName,sourceText} cited verbatim on this page.",
+      imagePath?`Inspect page image ${imagePath}.`:"No image is available; rely on source text.",JSON.stringify(evidence)].join("\n");
+  });
+  const diagnosis=RefusalDiagnosisSchema.parse(JSON.parse(extractJsonObjectText(response)) as unknown);
+  const stillCurrent=async()=>{
+    const state=(await pool.query(`SELECT rockingest_cycle_allowed($1::uuid) AS allowed,
+      (SELECT id FROM source_page_decisions WHERE source_page_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_id`,
+      [row.cycle_id,row.source_page_id])).rows[0];
+    return Boolean(state?.allowed&&state.latest_id===row.id);
+  };
+  if(diagnosis.choice==="successor_interpretation"){
+    if(!candidates.length)throw new Error("Successor interpretation requires existing cited candidates");
+    const followup=await runCodexExec(config,async workspace=>buildPrompt(await stageCandidateReviewImages(
+      {...context,candidates},workspace))+`\nReviewer feedback: ${String(row.feedback_prompt)}. Correct only these page candidates.`);
+    const payload=CodexCandidateDecisionImportSchema.parse(JSON.parse(extractJsonObjectText(followup)) as unknown);
+    assertExactCandidateDecisionCoverage(payload.decisions,candidates);
+    if(!await stillCurrent())return {state:"superseded"};
+    const imported=await stageCodexCandidateDecisionImport(pool,payload);
+    if(imported.results.some(result=>result.status==="failed"))throw new Error("Successor interpretation could not be staged");
+    await pool.query(`INSERT INTO source_refusal_diagnoses(decision_id,codex_job_id,choice,rationale,output)
+      VALUES($1,$2,'successor_interpretation',$3,$4::jsonb) ON CONFLICT(decision_id) DO NOTHING`,
+      [row.id,job.id,diagnosis.rationale,JSON.stringify({candidateCount:candidates.length,imported})]);
+    await pool.query(`INSERT INTO source_cycle_events(cycle_id,event_kind,details)
+      VALUES($1,'successor_interpretation',$2::jsonb)`,[row.cycle_id,
+        JSON.stringify({decisionId:row.id,rationale:diagnosis.rationale,candidateCount:candidates.length})]);
+    return {state:"successor_interpretation",candidateCount:candidates.length};
+  }
+  if(!diagnosis.component||!diagnosis.expectedFact)throw new Error("Parser gap needs a cited expected fact and component");
+  const expected={...diagnosis.expectedFact,sourcePageId:String(row.source_page_id),
+    extractionVersion:String(row.extraction_version)};
+  const normalized=(value:string)=>value.normalize("NFC").toLocaleLowerCase("pt-PT").replace(/\s+/gu," ").trim();
+  if(!normalized(String(row.text_content??"")).includes(normalized(expected.sourceText))||
+    !normalized(expected.sourceText).includes(normalized(expected.displayName)))
+    throw new Error("Parser-gap expected fact is not grounded in cited page text");
+  if(!await stillCurrent())return {state:"superseded"};
+  const clusterId=randomUUID(),parserVersion=String(row.parser_version),gapKey=`source-refusal:${row.id}`;
+  const client=await pool.connect();
+  try{
+    await client.query("BEGIN");
+    await lockDocument(client,document.sourceDocumentId);
+    const current=(await client.query(`SELECT rockingest_cycle_allowed($1::uuid) AS allowed,
+      (SELECT id FROM source_page_decisions WHERE source_page_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_id`,
+      [row.cycle_id,row.source_page_id])).rows[0];
+    if(!current?.allowed||current.latest_id!==row.id){await client.query("ROLLBACK");return {state:"superseded"};}
+    await client.query(`INSERT INTO parser_gap_clusters(id,component,gap_key,summary,parser_version,status,
+      accepted_count,source_document_count,finding_count,eligibility_json)
+      VALUES($1,$2,$3,$4,$5,'eligible',1,1,1,$6::jsonb)`,[clusterId,diagnosis.component,gapKey,
+        diagnosis.rationale,parserVersion,JSON.stringify({eligible:true,basis:"reviewer_refusal_codex_diagnosis"})]);
+    await client.query(`INSERT INTO parser_gap_evidence(cluster_id,source_kind,source_id,source_document_id,
+      source_page_id,parser_version,component,gap_key,human_status,severity,entity_type,evidence_text,
+      problem,suggested_value_json) VALUES($1,'document_feedback',$2,$3,$4,$5,$6,$7,'accepted','medium',
+        $8,$9,$10,$11::jsonb)`,[clusterId,row.id,document.sourceDocumentId,row.source_page_id,parserVersion,
+        diagnosis.component,gapKey,expected.entityType,expected.sourceText,row.feedback_prompt,JSON.stringify({expectedFact:expected})]);
+    await client.query(`INSERT INTO source_refusal_diagnoses(decision_id,codex_job_id,choice,rationale,
+      parser_gap_cluster_id,output) VALUES($1,$2,'parser_gap',$3,$4,$5::jsonb)`,
+      [row.id,job.id,diagnosis.rationale,clusterId,JSON.stringify({component:diagnosis.component,expectedFact:expected})]);
+    await client.query(`INSERT INTO source_cycle_events(cycle_id,event_kind,details)
+      VALUES($1,'parser_gap',$2::jsonb)`,[row.cycle_id,
+        JSON.stringify({decisionId:row.id,clusterId,rationale:diagnosis.rationale,component:diagnosis.component})]);
+    await client.query("COMMIT");
+    return {state:"parser_gap",clusterId};
+  }catch(error){await client.query("ROLLBACK");throw error;}
+  finally{client.release();}
+}
+
 async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<string, unknown>> {
   await enqueueEligibleCriteriaJob();
   await enqueueEligibleCandidateReviewJobs(pool, config.limit);
@@ -604,6 +722,12 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
 
     const document = await candidateDocumentForJob(queueJob);
     if (!document) throw new Error("Queued candidate-review resource is unavailable.");
+    if(repairTask==="diagnose_refusal"){
+      const diagnosis=await diagnoseRefusal(config,queueJob,document);
+      await succeedCodexJob(pool,queueJob,diagnosis);
+      await heavyLease.release("completed");
+      return {action:"diagnosed_refusal",jobId:queueJob.id,...diagnosis};
+    }
     if (repairTask === "match_topo_labels") {
       const result = await runBoundedTopoMatching(document.ingestionRunId, queueJob.input.afterArtifactId);
       await succeedCodexJob(pool, queueJob, { task: repairTask, artifactCount: result.artifactIds.length },

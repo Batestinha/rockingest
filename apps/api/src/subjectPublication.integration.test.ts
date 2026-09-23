@@ -35,7 +35,7 @@ function transport() {
   const controls = { failResponse: false, unavailable: false, mismatchedReceipt: false, actorId: actor.topomareUserId, reviewDetail: null as CatalogProposalReviewDetail | null };
   const catalog: SubjectCatalogTransport = {
     authorize: async given => { assert.deepEqual(given, context); return { schemaVersion: 1, authorized: true, applicationKey: "climbing-ingest",
-      permissionKey: "climbing_ingest.submit", topomareUserId: controls.actorId, accountStatus: "ACTIVE" }; },
+      permissionKey: "climbing_ingest.review", topomareUserId: controls.actorId, accountStatus: "ACTIVE" }; },
     capabilities: async () => { throw new Error("fixture uses exact family preflight below"); },
     reviewProposal: async (proposalId, given) => { assert.deepEqual(given, context);
       if (controls.reviewDetail) assert.equal(proposalId, controls.reviewDetail.proposal.id); return controls.reviewDetail; },

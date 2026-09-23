@@ -14,6 +14,7 @@ import type { CatalogPublicationService } from '../catalogPublication.js';
 import type { SubjectPublicationService } from '../subjectPublicationService.js';
 import type { TopomareBrowserRequestContext, TopomareBrowserUpstream } from '../topomareBrowser.js';
 import { authorizeWorkspaceRequest, type WorkspacePermission } from '../workspaceAuthorization.js';
+import type { WorkspaceActor } from '../workspaceAuthorization.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -42,6 +43,7 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     return evidenceOperation(pool,actor,`document.prepare:${id}`,input,async client=>{
       await lockDocument(client,id);
       const source=await documentSource(client,id);
+      if(source.metadata?.originalDeletedAt)throw new EvidenceReviewError(410,'source_purged','The prepared source has been purged');
       if(source.media_type!=='application/pdf')throw new EvidenceReviewError(400,'pdf_required','Prepare a cleaned successor from a PDF source');
       let workspaceId=source.workspace_document_id;
       if(!workspaceId){
@@ -57,6 +59,7 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
   }));
   app.get(`${prefix}/documents/:id/source`, authorized('read',false,async (request, reply) => {
     evidenceActor(request);const source=await documentSource(pool,Params.parse(request.params).id);
+    if(source.metadata?.originalDeletedAt)throw new EvidenceReviewError(410,'source_purged','The prepared source has been purged');
     const handle=await openStorageFileInsideRoot(config.STORAGE_DIR,String(source.storage_path));
     return reply.header('cache-control','no-store').header('x-content-type-options','nosniff')
       .header('content-disposition',`attachment; filename*=UTF-8''${encodeURIComponent(String(source.original_filename).replace(/\.docx$/i,'.pdf'))}`)
@@ -253,6 +256,23 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     const batch=(await pool.query('SELECT * FROM submission_batches WHERE id=$1',[id])).rows[0] as Row|undefined;
     if(!batch)throw new EvidenceReviewError(404,'submission_batch_not_found','Submission batch not found');
     if(batch.submitting_user_id!==actorId)throw new EvidenceReviewError(409,'submission_identity_conflict','Retry with the original submitting Platform account');
+    const documentId=String((await pool.query('SELECT source_document_id FROM document_final_stamps WHERE id=$1',
+      [batch.document_stamp_id])).rows[0]?.source_document_id);
+    const guard=await pool.connect();
+    try{
+    await guard.query("SELECT pg_advisory_lock(hashtext('source-purge'),hashtext($1))",[documentId]);
+    if((await guard.query('SELECT 1 FROM source_batch_abandonments WHERE batch_id=$1',[id])).rows.length)
+      throw new EvidenceReviewError(409,'batch_abandoned','This unsubmitted batch was abandoned when its source was removed');
+    const purging=(await guard.query(`SELECT reason FROM source_purge_intents WHERE source_document_id=$1
+      UNION ALL SELECT 'admin_removed' FROM source_retirements t WHERE t.source_id=$1 OR EXISTS(
+        SELECT 1 FROM web_snapshots s WHERE s.source_document_id=$1 AND s.web_source_id=t.source_id)
+      LIMIT 1`,[documentId])).rows[0];
+    if(purging)throw new EvidenceReviewError(409,'source_purging','This source is being purged; unsubmitted facts were abandoned');
+    const allowed=(await guard.query(`SELECT rockingest_automation_allowed() AS automation,
+      EXISTS(SELECT 1 FROM source_cycles c JOIN document_final_stamps s ON s.ingestion_run_id=c.id
+        WHERE s.id=$1 AND c.state='active') AS cycle`,[batch.document_stamp_id])).rows[0];
+    if(!allowed?.automation||!allowed?.cycle)
+      throw new EvidenceReviewError(409,'processing_suspended','Continue automation and this cycle before submitting');
     const successes=(await pool.query("SELECT member_kind,member_id FROM submission_batch_attempts WHERE batch_id=$1 AND state='succeeded'",[id])).rows;
     const members=batch.sealed_members as Row[];
     // Only a fully sealed, revision-checked batch can start external calls.
@@ -293,11 +313,15 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
         await pool.query("INSERT INTO submission_batch_attempts(batch_id,member_kind,member_id,state,error_code) VALUES($1,$2,$3,'failed',$4)",[id,member.kind,member.id,code]);}
     }
     return {id,attempts:(await pool.query('SELECT * FROM submission_batch_attempts WHERE batch_id=$1 ORDER BY created_at,id',[id])).rows};
+    }finally{
+      await guard.query("SELECT pg_advisory_unlock(hashtext('source-purge'),hashtext($1))",[documentId]);
+      guard.release();
+    }
   }
-  app.post(`${prefix}/submission-batches`,authorized('submit',true,async request=>{
-    const actor=evidenceActor(request),input=z.object({requestId:Id,documentStampId:Id}).strict().parse(request.body);
-    const batch=await evidenceOperation(pool,actor,'submission.batch.seal',input,async client=>{
-      const stamp=(await client.query('SELECT * FROM document_final_stamps WHERE id=$1',[input.documentStampId])).rows[0] as Row|undefined;
+  async function prepareBatch(actor:WorkspaceActor,documentStampId:string,requestId:string){
+    const input={requestId,documentStampId};
+    return evidenceOperation(pool,actor,'submission.batch.seal',input,async client=>{
+      const stamp=(await client.query('SELECT * FROM document_final_stamps WHERE id=$1',[documentStampId])).rows[0] as Row|undefined;
       if(!stamp||stamp.outcome!=='approved')throw new EvidenceReviewError(409,'stamp_required','An approved document Final Stamp is required');
       const existing=(await client.query('SELECT id,submitting_user_id FROM submission_batches WHERE document_stamp_id=$1',[stamp.id])).rows[0];
       if(existing){
@@ -313,24 +337,39 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
         return {kind:m.member_kind,id:m.member_id,stampId:m.member_stamp_id,request:m.member_kind==='candidate'?mapping.request:
           {...mapping.request,requestId:randomUUID(),finalStampId:m.member_stamp_id}};});
       const result=await client.query(`INSERT INTO submission_batches(document_stamp_id,submitting_user_id,request_id,sealed_members)
-        VALUES($1,$2,$3,$4::jsonb) RETURNING id`,[stamp.id,actor.topomareUserId,input.requestId,JSON.stringify(sealed)]);
+        VALUES($1,$2,$3,$4::jsonb) RETURNING id`,[stamp.id,actor.topomareUserId,requestId,JSON.stringify(sealed)]);
       return result.rows[0] as {id:string};
     });
+  }
+  async function submitReadyDocument(documentId:string,actor:WorkspaceActor,context:TopomareBrowserRequestContext){
+    const view=await loadReviewWorkspace(pool,documentId);
+    if(!view.readiness.ready)return {state:'waiting' as const,blockers:view.readiness.blockers};
+    const stamp=view.stamp?.reviewer_user_id===actor.topomareUserId?view.stamp:
+      await stampDocument(actor,documentId,{requestId:randomUUID(),reviewSetSha256:view.reviewSetSha256,
+        outcome:view.readiness.publishableCount?'approved':'reviewed_empty'});
+    if(stamp.outcome==='reviewed_empty')return {state:'completed_empty' as const};
+    const batch=await prepareBatch(actor,String(stamp.id),randomUUID());
+    return {state:'submitted' as const,batch:await submitBatch(batch.id,actor.topomareUserId,context)};
+  }
+  app.post(`${prefix}/submission-batches`,authorized('review',true,async request=>{
+    const actor=evidenceActor(request),input=z.object({requestId:Id,documentStampId:Id}).strict().parse(request.body);
+    const batch=await prepareBatch(actor,input.documentStampId,input.requestId);
     return submitBatch(batch.id,actor.topomareUserId,upstream.context(request.headers));
   }));
-  app.post(`${prefix}/submission-batches/:id/retry`,authorized('submit',true,async request=>{
+  app.post(`${prefix}/submission-batches/:id/retry`,authorized('review',true,async request=>{
     Empty.parse(request.body);return submitBatch(Params.parse(request.params).id,evidenceActor(request).topomareUserId,upstream.context(request.headers));
   }));
-  app.get(`${prefix}/submission-batches`,authorized('submit',false,async request=>{
+  app.get(`${prefix}/submission-batches`,authorized('review',false,async request=>{
     evidenceActor(request);const query=pageQuery.parse(request.query);
     return {batches:(await pool.query(`SELECT b.*,d.original_filename AS filename,
       (SELECT count(DISTINCT member_id)::int FROM submission_batch_attempts a WHERE a.batch_id=b.id AND a.state='succeeded') AS submitted,
       jsonb_array_length(b.sealed_members) AS total FROM submission_batches b JOIN document_final_stamps s ON s.id=b.document_stamp_id
       JOIN source_documents d ON d.id=s.source_document_id ORDER BY b.created_at DESC LIMIT $1 OFFSET $2`,[query.limit,query.offset])).rows};
   }));
-  app.get(`${prefix}/submission-batches/:id`,authorized('submit',false,async request=>{
+  app.get(`${prefix}/submission-batches/:id`,authorized('review',false,async request=>{
     evidenceActor(request);const {id}=Params.parse(request.params);
     return {batch:(await pool.query('SELECT * FROM submission_batches WHERE id=$1',[id])).rows[0]??null,
       attempts:(await pool.query('SELECT * FROM submission_batch_attempts WHERE batch_id=$1 ORDER BY created_at,id',[id])).rows};
   }));
+  return {submitReadyDocument,retryBatch:submitBatch};
 }

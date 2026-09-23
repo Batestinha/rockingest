@@ -117,6 +117,10 @@ services:
       STORAGE_DIR: /var/lib/rockingest/evidence
       PLATFORM_API_ORIGIN: "${ROCKINGEST_PLATFORM_API_ORIGIN:?set exact Platform origin}"
       ROCKDB_API_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN:?set exact RockDB origin}"
+      ROCKDB_SOURCE_COPY_ORIGIN: http://rockdb-media:3201
+      ROCKDB_SOURCE_COPY_TOKEN_FILE: /run/secrets/rockdb-source-copy-token
+      SOURCE_AUTOMATIC_PURGE_ENABLED: "${ROCKINGEST_SOURCE_AUTOMATIC_PURGE_ENABLED:-false}"
+      SOURCE_AUTOMATIC_SUBMISSION_ENABLED: "${ROCKINGEST_SOURCE_AUTOMATIC_SUBMISSION_ENABLED:-false}"
       PROVIDER_TIMEOUT_MS: "${ROCKINGEST_PROVIDER_TIMEOUT_MS:-5000}"
       INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
       CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/catalog-evidence-token
@@ -134,6 +138,8 @@ services:
         target: catalog-evidence-token
       - source: catalog_source_token
         target: catalog-source-token
+      - source: rockdb_source_copy_token
+        target: rockdb-source-copy-token
       - source: catalog_provider_tls_cert
         target: catalog-provider-tls-cert
       - source: catalog_provider_tls_key
@@ -479,6 +485,8 @@ secrets:
     file: "${ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE:?set distinct Catalog evidence provider token file}"
   catalog_source_token:
     file: "${ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE:?set distinct Catalog source byte provider token file}"
+  rockdb_source_copy_token:
+    file: "${ROCKINGEST_ROCKDB_SOURCE_COPY_TOKEN_FILE:?set distinct RockDB source-copy token file}"
   catalog_provider_tls_cert:
     file: "${ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE:?set private Catalog provider TLS certificate file}"
   catalog_provider_tls_key:

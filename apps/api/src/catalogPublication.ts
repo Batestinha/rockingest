@@ -20,7 +20,7 @@ import {
   TopomareBrowserError,
   type TopomareBrowserRequestContext,
   type TopomareBrowserUpstream,
-  TopomareSubmissionAuthorizationSchema
+  TopomareReviewAuthorizationSchema
 } from "./topomareBrowser.js";
 
 const UuidSchema = z.string().uuid();
@@ -77,7 +77,7 @@ const CentralProposalResponseSchema = z.object({
   created: z.boolean()
 }).strict();
 
-export const CentralCatalogSubmissionAuthorizationSchema = TopomareSubmissionAuthorizationSchema;
+export const CentralCatalogSubmissionAuthorizationSchema = TopomareReviewAuthorizationSchema;
 
 export type CentralProposalResponse = z.infer<typeof CentralProposalResponseSchema>;
 export type CentralCatalogSubmissionAuthorization = z.infer<typeof CentralCatalogSubmissionAuthorizationSchema>;
@@ -255,7 +255,7 @@ export class CatalogProposalApiClient {
   ): Promise<CentralCatalogSubmissionAuthorization> {
     try {
       const session = await this.platform.requireSession(context);
-      const projection = await this.platform.requireSubmissionAuthorization(context);
+      const projection = await this.platform.requireReviewAuthorization(context);
       requireTopomareIdentityMatch(session, projection);
       return projection;
     } catch (error) {
@@ -265,7 +265,7 @@ export class CatalogProposalApiClient {
       if (error instanceof TopomareBrowserError && error.statusCode === 403) {
         throw new CatalogPublicationError(
           "permission_denied",
-          "Platform denied climbing_ingest.submit for this browser session."
+          "Platform denied climbing_ingest.review for this browser session."
         );
       }
       if (error instanceof TopomareBrowserError && error.code === "central_response_invalid") {

@@ -53,10 +53,12 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     LEFT JOIN LATERAL(SELECT * FROM codex_candidate_decision_proposals p WHERE p.candidate_entity_id=c.id ORDER BY p.created_at DESC,p.id DESC LIMIT 1) p ON true
     LEFT JOIN current_reconciliation_memberships m ON m.candidate_id=c.id
     WHERE c.ingestion_run_id=$1 ORDER BY c.id`, [runId])).rows as Row[];
-  const pages = (await client.query(`SELECT p.id,p.page_number AS "pageNumber",p.width,p.height,COALESCE(a.payload->>'textContent',p.text_content) AS text,
+  const pages = (await client.query(`SELECT p.id,p.page_number AS "pageNumber",p.width,p.height,
+      wsp.page_key AS "pageKey",wsp.source_url AS "sourceUrl",COALESCE(a.payload->>'textContent',p.text_content) AS text,
       COALESCE(a.payload->'artifact',p.artifact) AS artifact,COALESCE(a.extractor_version,
         (SELECT deterministic_parser_version FROM llm_runtime_reviews WHERE source_page_id=p.id ORDER BY created_at DESC LIMIT 1),'legacy') AS "extractionVersion"
-    FROM source_pages p LEFT JOIN LATERAL(SELECT payload,extractor_version FROM extraction_artifacts
+    FROM source_pages p LEFT JOIN web_snapshot_pages wsp ON wsp.id=p.web_snapshot_page_id
+      LEFT JOIN LATERAL(SELECT payload,extractor_version FROM extraction_artifacts
       WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) a ON true
     WHERE p.ingestion_run_id=$1 ORDER BY p.page_number,p.id`, [runId])).rows as Row[];
   const cleanup = (await client.query('SELECT * FROM source_cleanup_receipts WHERE id=$1', [source.cleanup_receipt_id])).rows[0] as Row | undefined;

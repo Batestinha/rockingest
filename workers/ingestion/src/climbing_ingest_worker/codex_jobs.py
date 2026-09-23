@@ -7,6 +7,16 @@ from typing import Any, Literal, Mapping
 
 CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair", "parser_patch"]
 ADJUDICATION_GATE_SQL = """(
+  rockingest_automation_allowed()
+  AND (
+    resource_type NOT IN ('ingestion_run','candidate','source_page','source_page_decision')
+    OR rockingest_cycle_allowed(CASE
+      WHEN resource_type='ingestion_run' THEN resource_id
+      WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
+      WHEN resource_type='source_page' THEN (SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)
+      WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
+      ELSE NULL END))
+  AND (
   workload NOT IN ('candidate_review','targeted_repair')
   OR (resource_type='training_campaign'
     AND EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
@@ -15,7 +25,8 @@ ADJUDICATION_GATE_SQL = """(
   OR rockingest_page_adjudications_complete(CASE
     WHEN resource_type='ingestion_run' THEN resource_id
     WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
-    ELSE NULL END)
+    WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
+    ELSE NULL END))
 )"""
 
 

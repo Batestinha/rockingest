@@ -240,6 +240,17 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(third.pages[0].semantic_sha256, first.pages[0].semantic_sha256)
         self.assertIsNone(third.archive_storage_path)
 
+    def test_purged_snapshot_is_compared_from_retained_fingerprints(self) -> None:
+        first = self.engine.capture(self.job, [])
+        previous = previous_pages_from(first)
+        for page in previous:
+            page.content_storage_path.unlink()
+        second = self.engine.capture(self.job, previous)
+        self.assertFalse(second.changed)
+        self.assertEqual([page.semantic_sha256 for page in second.pages],
+                         [page.semantic_sha256 for page in first.pages])
+        self.assertTrue(all(page.content_storage_path.is_file() for page in previous))
+
     def test_removed_page_inherits_prior_safety_classification(self) -> None:
         first = self.engine.capture(self.job, [])
         previous = replace(

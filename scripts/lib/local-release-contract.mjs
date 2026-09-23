@@ -3,8 +3,9 @@ import { releaseTargets, codexCliVersion } from "../release-build-contract.mjs";
 
 export const LOCAL_INVENTORY_SCHEMA = "rockingest.oci-release-inventory.v4";
 export const LOCAL_CUTOVER_PHASE = "evidence_review";
-export const LOCAL_MIGRATION_CEILING = "044_ocr_processing_generations.sql";
+export const LOCAL_MIGRATION_CEILING = "045_source_queue_workflow.sql";
 const HISTORICAL_EVIDENCE_REVIEW_CEILINGS = Object.freeze([
+  "044_ocr_processing_generations.sql",
   "043_required_document_review.sql",
   "039_codex_account_login.sql",
   "038_priority_ingestion_checkpoints.sql",

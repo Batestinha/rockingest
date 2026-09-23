@@ -159,6 +159,7 @@ case "$cutover_phase:$migration_ceiling" in
   api_control_retirement:029_immutable_source_artifacts.sql) ;;
   local_parser_releases:030_local_parser_releases.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   evidence_review:044_ocr_processing_generations.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
+  evidence_review:045_source_queue_workflow.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   evidence_review:043_required_document_review.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   evidence_review:039_codex_account_login.sql) [[ $inventory_schema == rockingest.oci-release-inventory.v4 ]] || exit 65 ;;
   *) printf 'signed cutover phase and migration ceiling do not match\n' >&2; exit 65 ;;

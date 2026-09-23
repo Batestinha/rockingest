@@ -94,6 +94,7 @@ class WebCaptureDatabase:
                   )
                 FROM web_sources source
                 WHERE source.monitoring_status = 'active'
+                  AND rockingest_automation_allowed()
                   AND source.next_check_at IS NOT NULL
                   AND source.next_check_at <= now()
                   AND NOT EXISTS (
@@ -123,7 +124,8 @@ class WebCaptureDatabase:
                      )
                    )
                    AND source.monitoring_status <> 'archived'
-                   AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
+                   AND rockingest_automation_allowed()
+                   AND source.monitoring_status = 'active'
                    AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
                      OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
                  ORDER BY CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
@@ -221,10 +223,8 @@ class WebCaptureDatabase:
                           )
                         )
                         AND source.monitoring_status <> 'archived'
-                        AND (
-                          source.monitoring_status = 'active'
-                          OR check_row.trigger_kind = 'manual'
-                        )
+                        AND rockingest_automation_allowed()
+                        AND source.monitoring_status = 'active'
                         AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
                           OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
                       ORDER BY
@@ -298,6 +298,12 @@ class WebCaptureDatabase:
                 WHERE id = %s
                   AND status = 'processing'
                   AND lease_token = %s
+                  AND rockingest_automation_allowed()
+                  AND EXISTS (
+                    SELECT 1 FROM web_sources source
+                    WHERE source.id = web_source_checks.web_source_id
+                      AND source.monitoring_status = 'active'
+                  )
                 """,
                 [self.lease_duration_seconds, job.check_id, job.lease_token],
             )

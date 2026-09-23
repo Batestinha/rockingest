@@ -90,12 +90,15 @@ export const CatalogProposalEnvelopeV2Schema = z.object({ schemaVersion: z.liter
     issue("proposal exceeds the topo batch bound", ["changes"]);
   }
   if (envelope.sourceSystem === "CLIMBING_INGEST") {
-    if (envelope.changes.length !== 1) issue("Rockingest proposes one reconciled subject at a time", ["changes"]);
-    const change = envelope.changes[0];
-    if (change && (change.entityKind === "ROUTE" || change.entityKind === "PITCH" || change.entityKind === "PROBLEM" || change.entityKind === "PLACE")
-      && (!change.localRef.startsWith("cluster:") || !UuidSchema.safeParse(change.localRef.slice(8)).success)) {
-      issue("reconciled subjects require a stable cluster UUID reference", ["changes", 0, "localRef"]);
-    }
+    if (envelope.changes.length > 1 && envelope.changes.some(change =>
+      !["PLACE", "PROBLEM", "ROUTE", "PITCH"].includes(change.entityKind)))
+      issue("Rockingest source evidence families require a single reviewed subject", ["changes"]);
+    envelope.changes.forEach((change, index) => {
+      if (["PLACE", "PROBLEM", "ROUTE", "PITCH"].includes(change.entityKind)
+        && !((change.localRef.startsWith("cluster:") || change.localRef.startsWith("fact:"))
+          && UuidSchema.safeParse(change.localRef.slice(change.localRef.indexOf(":") + 1)).success))
+        issue("reconciled facts require a stable UUID reference", ["changes", index, "localRef"]);
+    });
   }
   const acceptedVersions = new Map<string, number>();
   const pitchNumbers = new Set<string>();

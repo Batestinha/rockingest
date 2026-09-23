@@ -14,12 +14,14 @@ from .parser_version import DETERMINISTIC_PARSER_VERSION
 
 def next_computation(db: Any, *, ocr_only: bool = False) -> tuple[str, str] | None:
     with db.connect() as conn:
-        row = conn.execute("""SELECT id FROM ocr_retry_jobs WHERE state='queued' ORDER BY created_at,id LIMIT 1""").fetchone()
+        row = conn.execute("""SELECT id FROM ocr_retry_jobs WHERE state='queued'
+            AND rockingest_automation_allowed() ORDER BY created_at,id LIMIT 1""").fetchone()
         if row:
             return "ocr_retry", str(row["id"])
         if ocr_only:
             return None
-        row = conn.execute("""SELECT id FROM evidence_computation_jobs WHERE state='queued' ORDER BY created_at,id LIMIT 1""").fetchone()
+        row = conn.execute("""SELECT id FROM evidence_computation_jobs WHERE state='queued'
+            AND rockingest_automation_allowed() ORDER BY created_at,id LIMIT 1""").fetchone()
         return ("affine_georeference", str(row["id"])) if row else None
 
 
@@ -44,7 +46,7 @@ def process_computation(db: Any, kind: str, job_id: str, *, storage_dir: Path) -
         raise ValueError("Unsupported bounded evidence computation")
     with db.connect() as conn:
         with conn.transaction():
-            job = conn.execute(f"SELECT * FROM {table} WHERE id=%s AND state='queued' FOR UPDATE SKIP LOCKED", [job_id]).fetchone()
+            job = conn.execute(f"SELECT * FROM {table} WHERE id=%s AND state='queued' AND rockingest_automation_allowed() FOR UPDATE SKIP LOCKED", [job_id]).fetchone()
             if not job:
                 return {"state": "not_queued"}
             conn.execute(f"UPDATE {table} SET state='running',attempt_count=attempt_count+1,started_at=now(),error_code=NULL WHERE id=%s", [job_id])

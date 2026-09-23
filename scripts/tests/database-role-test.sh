@@ -356,7 +356,7 @@ SQL
 [[ ${local_release_contract} == t ]] || { printf 'local release authority permissions failed\n' >&2; exit 1; }
 expect_sql_failure forged-rollback climbing_api "${api_password}" \
   "INSERT INTO parser_release_rollbacks (patch_run_id, status) VALUES (uuid_generate_v4(), 'succeeded')"
-run_migrations 044_ocr_processing_generations.sql
+run_migrations 045_source_queue_workflow.sql
 reconcile_access evidence_review
 capture_review_contract=$("${admin_psql[@]}" -At <<'SQL'
 SELECT (SELECT count(*) = 44 FROM schema_migrations)

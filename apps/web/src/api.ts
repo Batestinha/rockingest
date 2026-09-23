@@ -30,6 +30,46 @@ export const SessionSchema = z.object({
   user: z.object({ id: UuidSchema, displayName: z.string().min(1) }).strict()
 }).strict();
 
+export const SourceQueueItemSchema = z.object({
+  sourceId: UuidSchema, sourceKind: z.enum(["file","web"]), displayName: z.string(),
+  sourceUrl: z.string().nullable(), documentId: UuidSchema.nullable(), cycleId: UuidSchema.nullable(),
+  cycleState: z.string().nullable(), monitorState: z.string().nullable(),
+  status: z.enum(["processing","review","completed","suspended","ended","failed","removed"]),
+  snapshotCount: z.number().int().nonnegative(), createdAt: IsoDateSchema
+}).strict();
+export const SourceQueuePageSchema = z.object({items:z.array(SourceQueueItemSchema),total:z.number().int().nonnegative(),pollAfterMs:z.number()}).strict();
+export const SourceSettingsSchema=z.object({
+  readiness:z.object({status:z.enum(["ready","degraded","unknown"]),lastCheckedAt:NullableIsoDateSchema,
+    errorCode:z.string().nullable()}).strict(),
+  installed:z.object({accountFingerprint:z.string(),installedAt:IsoDateSchema}).strict().nullable()
+}).strict();
+export const SourceDetailSchema = z.object({
+  source:z.object({kind:z.enum(["file","web"]),id:UuidSchema,documentId:UuidSchema.nullable(),
+    currentDocumentId:UuidSchema.nullable(),monitorState:z.string().nullable()}).strict(),
+  cycle:z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict().nullable(),
+  cycles:z.array(z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict()),
+  currentCycleId:UuidSchema.nullable(),
+  copyReady:z.boolean(),
+  workflowBlockers:z.array(z.string()),
+  revision:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),
+  pages:z.array(z.object({id:UuidSchema,pageNumber:z.number().int(),text:z.string(),imageUrl:z.string(),
+    evidenceSha256:z.string(),proposedOutputSha256:z.string(),decision:z.enum(["approved","sent_back","pending"]),feedbackPrompt:z.string().nullable(),
+    decisionActorId:UuidSchema.nullable(),
+    facts:z.array(z.object({id:UuidSchema,entityType:z.string(),displayName:z.string().nullable(),payload:z.unknown(),citations:z.unknown(),proposalStatus:z.string().nullable(),
+      requiredParentFactIds:z.array(UuidSchema)}).strict())}).strict()),
+  timeline:z.array(z.object({id:UuidSchema,kind:z.string(),at:IsoDateSchema,details:z.unknown()}).strict()),
+  snapshots:z.array(z.object({id:UuidSchema,documentId:UuidSchema.nullable(),capturedAt:IsoDateSchema,archiveSha256:z.string().nullable(),status:z.string(),purgeReason:z.string().nullable()}).strict()),
+  snapshotTotal:z.number().int().nonnegative(),
+  batches:z.array(z.object({id:UuidSchema,total:z.number().int(),succeeded:z.number().int()}).strict()),
+  grouping:z.object({revision:z.number().int(),groups:z.unknown()}).strict().nullable().optional(),
+  reviewSetSha256:z.string().nullable().optional(),readiness:z.unknown().nullable().optional(),
+  purgeReceipt:z.object({reason:z.string(),deletion:z.unknown(),created_at:IsoDateSchema}).strict().nullable().optional()
+  ,retired:z.object({id:UuidSchema,created_at:IsoDateSchema}).strict().nullable()
+}).strict();
+export type SourceQueueItem = z.infer<typeof SourceQueueItemSchema>;
+export type SourceDetail = z.infer<typeof SourceDetailSchema>;
+export type SourceSettingsStatus = z.infer<typeof SourceSettingsSchema>;
+
 function authorizationSchema(permissionKey: string) {
   return z.object({
     schemaVersion: z.literal(1),
@@ -575,6 +615,19 @@ export const ingestApi = {
   operationAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/operation-authorization", OperationAuthorizationSchema),
   submissionAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/submission-authorization", SubmissionAuthorizationSchema),
   configurationAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/configuration-authorization", ConfigurationAuthorizationSchema),
+  sourceQueue: (q="",status="all",limit=30,offset=0) => requestJson(`${WORKSPACE}/source-queue?${queryString({q,status,limit,offset})}`,SourceQueuePageSchema),
+  sourceSettings: () => requestJson(`${WORKSPACE}/source-settings`,SourceSettingsSchema),
+  sourceDetail: (id:string,documentId?:string,cycleId?:string,snapshotOffset=0) => requestJson(`${WORKSPACE}/sources/${encodeURIComponent(id)}/detail?${queryString({documentId,cycleId,snapshotOffset})}`,SourceDetailSchema),
+  sourceControl: (id:string,input:{requestId:string;expectedRevision:string;action:"suspend"|"continue"|"end"}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/control`,z.object({state:z.string()}).passthrough(),input),
+  removeSource: (id:string,input:{requestId:string;expectedRevision:string;confirmSourceId:string}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/remove`,z.object({id:UuidSchema,sourceId:UuidSchema}).strict(),input),
+  pageDecision: (id:string,pageId:string,input:{requestId:string;expectedRevision:string;evidenceSha256:string;proposedOutputSha256:string;decision:"approved"|"sent_back";feedbackPrompt?:string}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}/decision`,z.object({id:UuidSchema,decision:z.string(),publication:z.object({state:z.string(),code:z.string().optional(),blockers:z.array(z.string()).optional()}).passthrough().optional()}).passthrough(),input),
+  retrySourceBatch: (id:string,batchId:string,expectedRevision:string) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/batches/${encodeURIComponent(batchId)}/retry`,z.object({id:UuidSchema,attempts:z.array(z.unknown())}).passthrough(),{requestId:crypto.randomUUID(),expectedRevision}),
+  regroupSource: (id:string,input:{requestId:string;expectedRevision:string;groups:Array<{id:string;memberIds:string[];
+    parents?:Array<{factId:string;catalogEntityId:string;catalogVersion:number}>;
+    targets?:Array<{factId:string;catalogEntityId:string;baseCatalogVersion:number}>}>}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/groups`,z.object({revision:z.number(),groups:z.unknown(),
+    publication:z.object({state:z.string(),code:z.string().optional(),blockers:z.array(z.string()).optional()}).passthrough().optional()}).passthrough(),input),
+  automationControl: () => requestJson(`${WORKSPACE}/automation-control`,z.object({state:z.enum(["active","suspended"]),revision:z.coerce.number().int()}).strict()),
+  changeAutomation: (input:{requestId:string;expectedRevision:number;action:"suspend"|"continue"|"end_all"}) => mutationJson("POST",`${WORKSPACE}/automation-control`,z.object({state:z.enum(["active","suspended"]),revision:z.number().int()}).strict(),input),
   summary: () => requestJson(`${WORKSPACE}/summary`, WorkspaceSummarySchema),
   workflowStatus: (limit = 100, offset = 0, sourceId?: string, reviewOnly = false, documentId?: string) => requestJson(`${WORKSPACE}/${reviewOnly ? "review/" : ""}workflow-status?${queryString({ limit, offset, sourceId, documentId })}`, WorkflowStatusPageSchema),
   documents: (input: { q?: string; runStatus?: string; limit?: number; offset?: number } = {}) => requestJson(`${WORKSPACE}/documents?${queryString({ limit: 100, offset: 0, ...input })}`, DocumentListSchema),

@@ -54,7 +54,7 @@ export async function authorizeWorkspaceRequest(
   // request, so revoked sessions/grants fail closed.
   const session = await platform.requireSession(context);
   if (input.permission === 'read') {
-    for (const grant of ['requireReviewAuthorization','requireOperationAuthorization','requireSubmissionAuthorization','requireConfigurationAuthorization'] as const) {
+    for (const grant of ['requireReviewAuthorization','requireOperationAuthorization','requireConfigurationAuthorization'] as const) {
       try {
         const projection = await platform[grant](context);
         assertProjectionIdentity(session,projection.topomareUserId);
@@ -68,7 +68,7 @@ export async function authorizeWorkspaceRequest(
     : input.permission === "operate"
     ? await platform.requireOperationAuthorization(context)
     : input.permission === "submit"
-    ? await platform.requireSubmissionAuthorization(context)
+    ? await platform.requireReviewAuthorization(context)
     : await platform.requireConfigurationAuthorization(context);
 
   assertProjectionIdentity(session, projection.topomareUserId);

@@ -80,6 +80,8 @@ class _RecordingConnection:
             return _Cursor({"id": "snapshot-1"})
         if "INSERT INTO source_documents" in normalized:
             return _Cursor({"id": "source-document-1"})
+        if "INSERT INTO processing_generations" in normalized:
+            return _Cursor({"id": "generation-1"})
         if "INSERT INTO ingestion_runs" in normalized:
             return _Cursor({"id": "ingestion-run-1"})
         return _Cursor(rowcount=1)
@@ -229,7 +231,7 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
             captures=[params for sql,params in connection.statements if 'INSERT INTO source_captures' in sql]
             self.assertEqual(len(captures),1)
             self.assertEqual(source.read_bytes(),data)
-            self.assertEqual(Path(captures[0][4]).read_bytes(),data)
+            self.assertEqual(Path(captures[0][5]).read_bytes(),data)
             self.assertEqual(captures[0][-1]['webSnapshotId'],'snapshot-1')
             self.assertTrue(any('INSERT INTO capture_preparation_jobs' in sql for sql,_ in connection.statements))
             self.assertFalse(any('INSERT INTO ingestion_runs' in sql for sql,_ in connection.statements))

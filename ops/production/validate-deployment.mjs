@@ -63,6 +63,7 @@ const secretPathKeys = [
   "ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE",
   "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
   "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
+  "ROCKINGEST_ROCKDB_SOURCE_COPY_TOKEN_FILE",
   "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE",
   "ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE",
   "ROCKINGEST_RESTIC_PASSWORD_FILE",
@@ -78,6 +79,7 @@ const serviceOwnedSecretPathKeys = new Set([
 const catalogServiceReadableSecretPathKeys = new Set([
   "ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE",
   "ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE",
+  "ROCKINGEST_ROCKDB_SOURCE_COPY_TOKEN_FILE",
   "ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE",
   "ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE",
 ]);
@@ -111,7 +113,7 @@ const migrationCeilings = new Map([
   ["subscription_additive", "027_workspace_and_codex_subscription.sql"],
   ["api_control_retirement", "029_immutable_source_artifacts.sql"],
   ["local_parser_releases", "030_local_parser_releases.sql"],
-  ["evidence_review", "044_ocr_processing_generations.sql"],
+  ["evidence_review", "045_source_queue_workflow.sql"],
 ]);
 const databaseRoleCredentials = [
   ["ROCKINGEST_MIGRATOR_PASSWORD_FILE", "ROCKINGEST_MIGRATOR_DATABASE_URL_FILE", "climbing_migrator"],
@@ -195,7 +197,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(requireEnvironment(environment, "ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR") ===
     "/etc/topomare/rockingest/secrets/codex-subscription", "codex_auth_directory_invalid");
   const cutoverPhase = requireEnvironment(environment, "ROCKINGEST_CUTOVER_PHASE");
-  invariant((cutoverPhase === "evidence_review" && ["038_priority_ingestion_checkpoints.sql","039_codex_account_login.sql","043_required_document_review.sql"].includes(requireEnvironment(environment,"ROCKINGEST_MIGRATION_CEILING"))) || migrationCeilings.get(cutoverPhase) ===
+  invariant((cutoverPhase === "evidence_review" && ["038_priority_ingestion_checkpoints.sql","039_codex_account_login.sql","043_required_document_review.sql","044_ocr_processing_generations.sql"].includes(requireEnvironment(environment,"ROCKINGEST_MIGRATION_CEILING"))) || migrationCeilings.get(cutoverPhase) ===
     requireEnvironment(environment, "ROCKINGEST_MIGRATION_CEILING"),
   "migration_cutover_pair_invalid");
   for (const key of environment.keys()) {
@@ -446,6 +448,7 @@ export function validateRenderedCompose(model, environment, { allowExample = fal
     ["internal_mutation_token", ["api"]],
     ["catalog_evidence_token", ["api"]],
     ["catalog_source_token", ["api"]],
+    ["rockdb_source_copy_token", ["api"]],
     ["catalog_provider_tls_cert", ["api"]],
     ["catalog_provider_tls_key", ["api"]],
     ["backup_database_url", ["backup"]],

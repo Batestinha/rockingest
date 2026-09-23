@@ -18,6 +18,9 @@ import { registerSubjectPublicationRoutes } from "./routes/subjectPublications.j
 import { buildCatalogProviderTlsApp, CATALOG_PROVIDER_TLS_PORT } from "./catalogProviderTls.js";
 import { registerInternalMutationAuthorization } from "./internalAuthorization.js";
 import { readRuntimeToken } from "./runtimeSecret.js";
+import { transferPreparedSourcesOnce } from "./sourceCopyTransfer.js";
+import { advanceSourcePurgeOnce } from "./sourcePurge.js";
+import { advanceParserPatchReextractionOnce } from "./sourceParserReextraction.js";
 import { buildMonitoringApp } from "./monitoring.js";
 import { registerAutoPatchRoutes } from "./routes/autoPatchRuns.js";
 import { registerCandidateRoutes } from "./routes/candidates.js";
@@ -25,6 +28,7 @@ import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.j
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerCodexAuthSessionRoutes } from "./routes/codexAuthSessions.js";
 import { registerDocumentWorkflowRoutes } from "./routes/documentWorkflow.js";
+import { registerSourceQueueRoutes } from "./routes/sourceQueue.js";
 import { registerCaptureRoutes } from "./routes/captures.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
@@ -99,8 +103,10 @@ await registerResumableUploadRoutes(app, resumableUploads, platformBrowser);
 await registerReconciliationRoutes(app);
 await registerEvidenceImageRoutes(app);
 await registerPlaceEvidenceRoutes(app);
-const subjectPublicationService = new SubjectPublicationService(pool, new SubjectCatalogClient(platformBrowser, rockdbBrowser));
+const subjectCatalogClient=new SubjectCatalogClient(platformBrowser, rockdbBrowser);
+const subjectPublicationService = new SubjectPublicationService(pool, subjectCatalogClient);
 await registerDocumentWorkflowRoutes(app, catalogPublicationService, subjectPublicationService, platformBrowser);
+await registerSourceQueueRoutes(app, platformBrowser,subjectCatalogClient);
 await registerSubjectPublicationRoutes(app,
   subjectPublicationService,
   platformBrowser, new SourceAssetAttestationService(pool, config.STORAGE_DIR));
@@ -152,6 +158,9 @@ let abandonedUploadCleanupTimer: ReturnType<typeof setInterval> | undefined;
 let abandonedUploadCleanupRunning = false;
 let reconciliationRunning = false;
 let reconciliationClosing = false;
+let sourceCopyTimer: ReturnType<typeof setInterval> | undefined;
+let sourcePurgeTimer: ReturnType<typeof setInterval> | undefined;
+let parserReextractionTimer: ReturnType<typeof setInterval> | undefined;
 async function runReconciliation(): Promise<void> {
   if (reconciliationRunning || reconciliationClosing) return;
   reconciliationRunning = true;
@@ -165,6 +174,18 @@ async function runReconciliation(): Promise<void> {
 }
 const reconciliationTimer = setInterval(() => { void runReconciliation(); }, 5_000);
 reconciliationTimer.unref();
+if(config.ROCKDB_SOURCE_COPY_ORIGIN){
+  const copy=()=>void transferPreparedSourcesOnce().catch(error=>app.log.error({err:error},"prepared source transfer failed"));
+  sourceCopyTimer=setInterval(copy,10_000);sourceCopyTimer.unref();copy();
+}
+{
+  const purge=()=>void advanceSourcePurgeOnce(envBoolean(process.env.SOURCE_AUTOMATIC_PURGE_ENABLED))
+    .catch(error=>app.log.error({err:error},"source purge step failed"));
+  sourcePurgeTimer=setInterval(purge,15_000);sourcePurgeTimer.unref();purge();
+  const reextract=()=>void advanceParserPatchReextractionOnce()
+    .catch(error=>app.log.error({err:error},"deployed parser patch reextraction failed"));
+  parserReextractionTimer=setInterval(reextract,20_000);parserReextractionTimer.unref();reextract();
+}
 
 async function runTrainingCampaignAutonomy(): Promise<void> {
   if (trainingCampaignAutonomyRunning) {
@@ -220,6 +241,9 @@ abandonedUploadCleanupTimer.unref?.();
 app.addHook("onClose", async () => {
   reconciliationClosing = true;
   clearInterval(reconciliationTimer);
+  if(sourceCopyTimer)clearInterval(sourceCopyTimer);
+  if(sourcePurgeTimer)clearInterval(sourcePurgeTimer);
+  if(parserReextractionTimer)clearInterval(parserReextractionTimer);
   if (trainingCampaignAutonomyTimer) {
     clearInterval(trainingCampaignAutonomyTimer);
   }

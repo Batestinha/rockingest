@@ -56,6 +56,16 @@ const operationRead = { permission: "operate" as const, resourceType: "workspace
 const reviewRead = { permission: "review" as const, resourceType: "review" };
 
 export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
+  route('GET','/source-queue','/api/internal/source-queue',{permission:'read',resourceType:'source_queue'}),
+  route('GET','/source-settings','/api/internal/source-settings',{permission:'read',resourceType:'codex_readiness'}),
+  route('GET',`/sources/${UUID_PART}/detail`,m=>`/api/internal/sources/${m[1]}/detail`,{permission:'read',resourceType:'source',resourceId:m=>m[1]??'unknown'}),
+  route('POST',`/sources/${UUID_PART}/control`,m=>`/api/internal/sources/${m[1]}/control`,{permission:'operate',resourceType:'source',resourceId:m=>m[1]??'unknown',mutation:true,auditAction:'source.cycle.control'}),
+  route('POST',`/sources/${UUID_PART}/remove`,m=>`/api/internal/sources/${m[1]}/remove`,{permission:'configure',resourceType:'source',resourceId:m=>m[1]??'unknown',mutation:true,auditAction:'source.remove'}),
+  route('POST',`/sources/${UUID_PART}/pages/${UUID_PART}/decision`,m=>`/api/internal/sources/${m[1]}/pages/${m[2]}/decision`,{permission:'review',resourceType:'source_page',resourceId:m=>m[2]??'unknown',mutation:true,auditAction:'source.page.decision'}),
+  route('POST',`/sources/${UUID_PART}/groups`,m=>`/api/internal/sources/${m[1]}/groups`,{permission:'operate',resourceType:'source',resourceId:m=>m[1]??'unknown',mutation:true,auditAction:'source.groups.revise'}),
+  route('POST',`/sources/${UUID_PART}/batches/${UUID_PART}/retry`,m=>`/api/internal/sources/${m[1]}/batches/${m[2]}/retry`,{permission:'review',resourceType:'submission_batch',resourceId:m=>m[2]??'unknown',mutation:true,auditAction:'source.batch.retry'}),
+  route('GET','/automation-control','/api/internal/automation-control',{permission:'operate',resourceType:'automation'}),
+  route('POST','/automation-control','/api/internal/automation-control',{permission:'operate',resourceType:'automation',mutation:true,auditAction:'automation.control'}),
   ...EVIDENCE_WORKSPACE_ROUTES.map((entry) => {
     const parameters = [...entry.path.matchAll(/:([A-Za-z]+)/gu)].map((match) => match[1]!);
     const pattern = entry.path.replace(/:([A-Za-z]+)/gu, (_, name: string) => name === "revision" ? "([1-9][0-9]{0,8})" : UUID_PART);

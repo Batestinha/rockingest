@@ -62,7 +62,7 @@ function submissionAuthorization(userId = submittedByUserId): Response {
     schemaVersion: 1,
     authorized: true,
     applicationKey: "climbing-ingest",
-    permissionKey: "climbing_ingest.submit",
+    permissionKey: "climbing_ingest.review",
     accountStatus: "ACTIVE",
     topomareUserId: userId
   }), { status: 200, headers: { "content-type": "application/json" } });
@@ -315,7 +315,7 @@ describe("climbing ingest Catalog publication", () => {
       if (String(input).endsWith("/v1/auth/session")) {
         return browserSession();
       }
-      if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
+      if (String(input).endsWith("/v1/integrations/climbing-ingest/review-authorization")) {
         return submissionAuthorization();
       }
       const envelope = JSON.parse(String(init?.body));
@@ -339,7 +339,7 @@ describe("climbing ingest Catalog publication", () => {
     assert.equal(response.id, centralProposalId);
     assert.equal(String(requests[0]?.input), "https://platform.topomare.test/v1/auth/session");
     assert.equal(requests[0]?.init?.method, "GET");
-    assert.equal(String(requests[1]?.input), "https://platform.topomare.test/v1/integrations/climbing-ingest/submission-authorization");
+    assert.equal(String(requests[1]?.input), "https://platform.topomare.test/v1/integrations/climbing-ingest/review-authorization");
     assert.equal(String(requests[2]?.input), "https://rockdb.topomare.test/v1/catalog/proposals");
     const submittedHeaders = new Headers(requests[2]?.init?.headers);
     assert.equal(submittedHeaders.get("authorization"), null);
@@ -403,7 +403,7 @@ describe("climbing ingest Catalog publication", () => {
       }
     }, catalogClient(async (input) => {
       if (String(input).endsWith("/v1/auth/session")) return browserSession();
-      assert.match(String(input), /submission-authorization$/u);
+      assert.match(String(input), /review-authorization$/u);
       return submissionAuthorization();
     }));
 
@@ -521,7 +521,7 @@ describe("climbing ingest Catalog publication", () => {
       if (String(input).endsWith("/v1/auth/session")) {
         return browserSession();
       }
-      if (String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")) {
+      if (String(input).endsWith("/v1/integrations/climbing-ingest/review-authorization")) {
         authorizationCalls += 1;
         return submissionAuthorization();
       }
@@ -690,7 +690,7 @@ describe("climbing ingest Catalog publication", () => {
       catalogClient(async (input) => (
         String(input).endsWith("/v1/auth/session")
           ? browserSession()
-          : String(input).endsWith("/v1/integrations/climbing-ingest/submission-authorization")
+          : String(input).endsWith("/v1/integrations/climbing-ingest/review-authorization")
           ? submissionAuthorization()
           : new Response(JSON.stringify({
               id: centralProposalId,

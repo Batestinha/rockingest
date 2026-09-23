@@ -301,7 +301,10 @@ class WebCaptureEngine:
                 warnings.append(f"Skipped robots-disallowed page {normalized_url}.")
                 continue
             previous = previous_by_url.get(normalized_url)
-            conditional_headers = self._conditional_headers(previous)
+            # A completed snapshot may have been purged after RockDB copied
+            # its prepared archive. The retained fingerprints still compare
+            # captures, but a 304 needs bytes, so request a fresh response.
+            conditional_headers = self._conditional_headers(previous) if previous and previous.content_storage_path.is_file() else {}
             try:
                 result = page_fetcher.fetch(
                     normalized_url,
@@ -316,7 +319,19 @@ class WebCaptureEngine:
                 if result.status_code == 304:
                     if previous is None:
                         raise CaptureFailure(f"Received 304 for {normalized_url} without prior evidence.")
-                    page = self._page_from_previous(previous, result, retrieved_at)
+                    if not previous.content_storage_path.is_file():
+                        result = page_fetcher.fetch(
+                            normalized_url,
+                            extra_delay_seconds=page_robots.crawl_delay_seconds,
+                            redirect_validator=validate_page_redirect,
+                        )
+                        if result.status_code == 304:
+                            raise CaptureFailure(f"Unconditional refetch returned 304 for {normalized_url}.")
+                        if result.status_code != 200:
+                            raise CaptureFailure(f"Could not refetch purged prior page {normalized_url}.")
+                        page = self._page_from_result(result, normalized_url, retrieved_at, previous)
+                    else:
+                        page = self._page_from_previous(previous, result, retrieved_at)
                 elif result.status_code in {404, 410}:
                     warnings.append(f"Page {normalized_url} returned HTTP {result.status_code}.")
                     continue

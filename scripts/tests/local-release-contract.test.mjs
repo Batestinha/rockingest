@@ -72,7 +72,7 @@ test("evidence review binds Catalog V2 to the current migration and preserves hi
   next.cutoverPhase = LOCAL_CUTOVER_PHASE; next.migrationCeiling = LOCAL_MIGRATION_CEILING;
   next.providerContracts.catalogProposalVersion = 2;
   assert.equal(next.cutoverPhase, "evidence_review");
-  assert.equal(next.migrationCeiling, "044_ocr_processing_generations.sql");
+  assert.equal(next.migrationCeiling, "045_source_queue_workflow.sql");
   assert.equal(validateInventoryShape(next), next);
   for (const mutate of [
     value => { value.providerContracts.catalogProposalVersion = 1; },

@@ -16,6 +16,15 @@ type Queryable = Pick<Pool | PoolClient, "query">;
 // Both claim and peek use the database authority so a failed review or pending
 // targeted re-OCR cannot release candidate work prematurely.
 export const CODEX_ADJUDICATION_GATE_SQL = `(
+  rockingest_automation_allowed()
+  AND (resource_type NOT IN ('ingestion_run','candidate','source_page','source_page_decision')
+    OR rockingest_cycle_allowed(CASE
+      WHEN resource_type='ingestion_run' THEN resource_id
+      WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
+      WHEN resource_type='source_page' THEN (SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)
+      WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
+      ELSE NULL END))
+  AND (
   workload NOT IN ('candidate_review','targeted_repair')
   OR (resource_type = 'training_campaign'
     AND EXISTS (SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
@@ -24,12 +33,14 @@ export const CODEX_ADJUDICATION_GATE_SQL = `(
   OR rockingest_page_adjudications_complete(CASE
     WHEN resource_type = 'ingestion_run' THEN resource_id
     WHEN resource_type = 'candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
+    WHEN resource_type = 'source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
     ELSE NULL END)
+)
 )`;
 
 const REPAIR_TASKS = new Set([
   "classify_page_regions", "extract_route_candidates", "extract_access_and_hazards",
-  "extract_approach_and_parking", "match_topo_labels"
+  "extract_approach_and_parking", "match_topo_labels", "diagnose_refusal"
 ]);
 
 export function codexRepairTask(job: CodexJob): string | null {
