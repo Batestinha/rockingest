@@ -30,8 +30,15 @@ export const CatalogPlaceChangeV2Schema = z.object({ ...CommonChange, entityKind
   placeKind: CatalogPlaceKindV2Schema, parent: CatalogEntityReferenceV2Schema.optional(), name: Name,
   aliases: z.array(Name).max(50).default([]), location: GeoJsonPointSchema.optional(),
 }).strict();
+export const CatalogProblemSafetyV2Schema = z.object({
+  fallZone: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  crashpadCount: z.number().int().positive().safe().nullable(),
+  sitpadCount: z.number().int().positive().safe().nullable(),
+}).strict();
+export type CatalogProblemSafetyV2 = z.infer<typeof CatalogProblemSafetyV2Schema>;
 export const CatalogProblemChangeV2Schema = z.object({ ...CommonChange, ...Grade, entityKind: z.literal("PROBLEM"),
   boulder: CatalogEntityReferenceV2Schema, name: Name, description: z.string().trim().max(10_000).optional(),
+  safety: CatalogProblemSafetyV2Schema.optional(),
 }).strict();
 export const CatalogRouteChangeV2Schema = z.object({ ...CommonChange, ...Grade, entityKind: z.literal("ROUTE"),
   routeType: CatalogRouteTypeSchema, place: CatalogEntityReferenceV2Schema, name: Name,
