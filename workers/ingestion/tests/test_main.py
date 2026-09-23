@@ -29,6 +29,9 @@ class _CheckpointDatabase:
     def write_campaign_event(self, **_values: object) -> None:
         pass
 
+    def cycle_allowed(self, _run_id: str) -> bool:
+        return True
+
     def write_page_artifact(self, **values: object) -> str:
         return f"page-{values['page_number']}"
 
