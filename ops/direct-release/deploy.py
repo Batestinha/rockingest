@@ -26,7 +26,7 @@ ENV_FILE = Path("/etc/topomare/rockingest/release.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
 STATE = Path("/var/lib/topomare/rockingest/direct-release")
-INPUTS = Path("/srv/topomare-data/release-authority/inputs")
+INPUTS = Path("/srv/topomare-data/rockingest-build-inputs")
 DROPIN = Path("/etc/systemd/system/topomare-rockingest.service.d/90-direct-release.conf")
 LOCK = Path("/run/lock/rockingest-direct-release.lock")
 
