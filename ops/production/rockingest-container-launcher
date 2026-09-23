@@ -10,10 +10,10 @@ case $1 in
   *) printf 'accepted operation: backup|restore-rehearsal|restic-init\n' >&2; exit 64 ;;
 esac
 
-cd /opt/topomare/rockingest/current
+cd /opt/topomare/rockingest/direct-current
 exec /usr/bin/docker compose --project-name rockingest \
   --env-file /etc/topomare/rockingest/runtime.env \
-  --env-file /etc/topomare/rockingest/release.env \
+  --env-file /etc/topomare/rockingest/direct-releases/current.env \
   --file ops/production/compose.yaml \
   --file /etc/topomare/rockingest/compose.security.yaml \
   --profile backup run --rm --no-deps -e "BACKUP_MODE=$mode" backup

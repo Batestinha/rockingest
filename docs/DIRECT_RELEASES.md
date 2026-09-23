@@ -24,9 +24,11 @@ The source bundle and release directory are also stored by commit. A failed
 activation restores the previous environment and running images. The command
 never discards the completed build.
 
-The direct release environment is `/etc/topomare/rockingest/release.env`.
-The production service loads that environment and the current source's Compose
-file. The persistent database, evidence, secrets, and backup repository stay in
+The direct release environment is
+`/etc/topomare/rockingest/direct-releases/current.env`. The production service
+uses `/opt/topomare/rockingest/direct-current` and that environment, so other
+applications' coordinated release sets cannot move its source or image links.
+The persistent database, evidence, secrets, and backup repository stay in
 their existing locations. The script uses one host lock and deploys only after
 the selected builds are available. The former seven-image verification,
 publication, and signed release-set steps are not part of this path.

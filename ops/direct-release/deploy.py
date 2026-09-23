@@ -20,17 +20,16 @@ from pathlib import Path
 
 BASE = Path("/opt/topomare/rockingest")
 RELEASES = BASE / "releases"
-CURRENT = BASE / "current"
+CURRENT = BASE / "direct-current"
 BUNDLES = BASE / "source-bundles"
 BUNDLE_LINK = BASE / "source.bundle"
-ENV_FILE = Path("/etc/topomare/rockingest/release.env")
 ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
 STATE = Path("/var/lib/topomare/rockingest/direct-release")
 DATABASE_BACKUPS = Path("/srv/topomare-data/rockingest-migration-backups")
 INPUTS = Path("/srv/topomare-data/rockingest-build-inputs")
-DROPIN = Path("/etc/systemd/system/topomare-rockingest.service.d/90-direct-release.conf")
+DROPIN = Path("/etc/systemd/system/topomare-rockingest.service.d/direct.conf")
 LOCK = Path("/run/lock/rockingest-direct-release.lock")
 
 ROLES = {
@@ -172,15 +171,29 @@ def read_env():
 
 def compose(*args):
     return run("docker", "compose", "--project-name", "rockingest",
-               "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_FILE),
+               "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_STORE),
                "--file", str(CURRENT / "ops/production/compose.yaml"),
                "--file", str(SECURITY_COMPOSE), *args)
 
 
+def active_direct_source():
+    if CURRENT.is_symlink():
+        return CURRENT.resolve(strict=True)
+    if CURRENT.exists():
+        raise RuntimeError("direct-current is not a symlink")
+    prior_commit = read_env().get("ROCKINGEST_RELEASE_COMMIT", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", prior_commit):
+        raise RuntimeError("no prior direct source to preserve")
+    prior = RELEASES / prior_commit
+    receipt = json.loads((prior / ".direct-source.json").read_text())
+    if receipt.get("commit") != prior_commit:
+        raise RuntimeError("prior direct source checkpoint differs")
+    atomic_link(CURRENT, prior)
+    return prior
+
+
 def install_dropin(source):
-    if Path("/etc/systemd/system/topomare-rockingest.service.d/direct.conf").exists():
-        return
-    expected = (source / "ops/direct-release/90-direct-release.conf").read_text()
+    expected = (source / "ops/direct-release/direct.conf").read_text()
     if not DROPIN.exists() or DROPIN.read_text() != expected:
         atomic_text(DROPIN, expected, 0o644)
         run("systemctl", "daemon-reload")
@@ -229,11 +242,9 @@ def backup_database(commit, attempt):
 def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
+    previous_source = active_direct_source()
     install_dropin(source)
-    if ENV_FILE.resolve() != ENV_STORE:
-        raise RuntimeError("release.env does not point at the direct release environment")
     previous_env = ENV_STORE.read_text()
-    previous_source = CURRENT.resolve()
     previous_bundle = BUNDLE_LINK.resolve() if BUNDLE_LINK.exists() else None
     updated = read_env()
     for role, reference in images.items():

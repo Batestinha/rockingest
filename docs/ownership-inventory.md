@@ -24,10 +24,10 @@ off-host recovery coverage.
 - `/opt/topomare/rockingest/source-bundles/<commit>/source.bundle` — source
   history consumed by automation; `/opt/topomare/rockingest/source.bundle`
   points to the active bundle.
-- `/opt/topomare/rockingest/current` — active source symlink.
+- `/opt/topomare/rockingest/direct-current` — active direct source symlink.
 - `/etc/topomare/rockingest/runtime.env` — host runtime configuration.
 - `/etc/topomare/rockingest/direct-releases/current.env` — active image and
-  source references; `/etc/topomare/rockingest/release.env` points to it.
+  source references, separate from coordinated release-set links.
 - `/var/lib/topomare/rockingest/direct-release/<commit>` — completed step
   markers and activation receipts.
 - `/srv/topomare-data/rockingest-migration-backups/<commit>.dump` — verified

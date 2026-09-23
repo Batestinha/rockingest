@@ -39,8 +39,9 @@ If activation fails, the command restores the prior Compose environment and
 service images; fix the cause and rerun against the same commit to reuse them.
 If code must change, commit the fix and build only the affected roles.
 
-The service reads `/etc/topomare/rockingest/runtime.env` and the direct release
-environment through `/etc/topomare/rockingest/release.env`. Keep production
+The service reads `/etc/topomare/rockingest/runtime.env` and
+`/etc/topomare/rockingest/direct-releases/current.env` from the isolated
+`/opt/topomare/rockingest/direct-current` source link. Keep production
 secrets in `/etc/topomare/rockingest/secrets`; never put them in Git, command
 arguments, or release logs. Keep the encrypted `/srv/topomare-data` mount and
 persistent evidence and database volumes available. The service startup guard
