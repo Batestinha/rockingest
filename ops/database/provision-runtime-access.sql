@@ -649,7 +649,7 @@ DO $$ BEGIN
     GRANT SELECT ON ingest_batches TO climbing_runtime;
     GRANT SELECT,INSERT,UPDATE ON source_captures,capture_preparation_jobs TO climbing_api,climbing_runtime;
     GRANT SELECT,INSERT ON workspace_documents TO climbing_api,climbing_runtime;
-    GRANT UPDATE(id) ON workspace_documents TO climbing_api;
+    GRANT UPDATE(id) ON workspace_documents TO climbing_api,climbing_runtime;
     GRANT SELECT,INSERT ON source_cleanup_receipts,source_versions,archive_entries,processing_checkpoints TO climbing_runtime;
     GRANT SELECT ON source_cleanup_receipts,source_versions,archive_entries,processing_checkpoints TO climbing_api;
     GRANT INSERT ON source_versions TO climbing_api;
