@@ -18,7 +18,7 @@ function fixture() {
   const calls: Array<{ method: string; pathAndQuery: string; context: TopomareBrowserRequestContext; body?: string }> = [];
   const control = { sessionId: actorId, unavailable: false, malformed: false };
   const platform = { requireSession: async (given: unknown) => { assert.equal(given, context); return { user: { id: control.sessionId } }; },
-    requireSubmissionAuthorization: async (given: unknown) => { assert.equal(given, context); return { schemaVersion: 1, authorized: true, applicationKey: "climbing-ingest",
+    requireReviewAuthorization: async (given: unknown) => { assert.equal(given, context); return { schemaVersion: 1, authorized: true, applicationKey: "climbing-ingest",
       permissionKey: "climbing_ingest.review", topomareUserId: actorId, accountStatus: "ACTIVE" }; } } as unknown as TopomareBrowserUpstream;
   const rockdb = { fetch: async (request: typeof calls[number]) => {
     calls.push(request); assert.equal(request.context, context);
