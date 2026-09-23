@@ -174,16 +174,29 @@ assert.equal(ROCKDB_CATALOG_PROPOSALS_V1_PATH, "/v1/catalog/proposals");
 const projectionRoot = new URL("../apps/api/src/rockdb-contract/", import.meta.url);
 const pin = JSON.parse(await readFile(new URL("upstream.json", projectionRoot), "utf8")) as {
   owner: string; revision: string; sourceDirectory: string; files: Record<string, string>;
+  additionalOwnerRevisions?: Record<string, Record<string, string>>;
   pixelDecoder: { source: string; sha256: string };
 };
 assert.equal(pin.owner, "rockdb");
 assert.match(pin.revision, /^[a-f0-9]{40}$/);
 assert.equal(pin.sourceDirectory, "packages/contracts/src");
-assert.deepEqual(Object.keys(pin.files).sort(), ["canonical-json.ts", "catalog-shared.ts", "catalog-v2.ts", "catalog.ts",
+const pinnedFiles = new Map<string, { digest: string; revision: string }>();
+for (const [revision, files] of Object.entries({ [pin.revision]: pin.files, ...pin.additionalOwnerRevisions })) {
+  assert.match(revision, /^[a-f0-9]{40}$/);
+  for (const [name, digest] of Object.entries(files)) {
+    assert.equal(pinnedFiles.has(name), false, `${name} is pinned to more than one owner revision`);
+    pinnedFiles.set(name, { digest, revision });
+  }
+}
+assert.deepEqual([...pinnedFiles.keys()].sort(), ["canonical-json.ts", "catalog-shared.ts", "catalog-v2.ts", "catalog.ts",
   "common.ts", "rockingest-providers.ts", "source-evidence-v2.ts", "source-geography-v2.ts"].sort());
-for (const [name, digest] of Object.entries(pin.files)) {
-  const [ownerBytes, projectionBytes] = await Promise.all([
-    readFile(resolve(rockdbRoot, pin.sourceDirectory, name)), readFile(new URL(name, projectionRoot))]);
+for (const [name, { digest, revision }] of pinnedFiles) {
+  const projectionBytes = await readFile(new URL(name, projectionRoot));
+  assert.equal(createHash("sha256").update(projectionBytes).digest("hex"), digest, `pinned projection ${name}`);
+  // The deployed owner expanded catalog.ts for V3/V4 after the V1/V2
+  // consumer pin. The V1 fixture above checks its live compatibility.
+  if (revision === pin.revision && name === "catalog.ts") continue;
+  const ownerBytes = await readFile(resolve(rockdbRoot, pin.sourceDirectory, name));
   assert.equal(createHash("sha256").update(ownerBytes).digest("hex"), digest, `pinned owner ${name}`);
   assert.deepEqual(projectionBytes, ownerBytes, `exact consumer projection ${name}`);
 }
