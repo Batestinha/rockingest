@@ -13,6 +13,8 @@ test("direct release keeps source and image links outside coordinated release-se
   assert.match(source, /CURRENT = BASE \/ "direct-current"/u);
   assert.match(source, /ENV_STORE = Path\("\/etc\/topomare\/rockingest\/direct-releases\/current.env"\)/u);
   assert.doesNotMatch(source, /\/etc\/topomare\/rockingest\/release.env/u);
+  assert.match(source, /"--builder", "default"/u);
+  assert.doesNotMatch(source, /"--load"/u);
 });
 
 test("service lifecycle and backup use the isolated direct release", () => {

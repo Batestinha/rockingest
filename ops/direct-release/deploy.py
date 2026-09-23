@@ -147,7 +147,7 @@ def build_role(role, commit, source_dir, bundle):
         print(f"reuse completed build: {role} {inspected['Id']}", flush=True)
         return tag
     print(f"build once: {role} for {commit}", flush=True)
-    run("docker", "buildx", "build", "--builder", "rockingest-local", "--load",
+    run("docker", "buildx", "build", "--builder", "default",
         "--progress=plain", "--tag", tag,
         "--label", f"org.opencontainers.image.revision={commit}",
         "--build-context", f"rockingest-inputs={INPUTS}",

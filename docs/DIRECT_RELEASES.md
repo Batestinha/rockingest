@@ -18,7 +18,8 @@ so a retry does not redo a completed step.
 
 Each role is tagged `rockingest-direct/ROLE:COMMIT`. The command checks for an
 existing image before building and keeps completed images after any later
-failure. Other roles retain their current image references. Use
+failure. It uses Docker's built-in builder, which writes directly to the local
+image store without a multi-gigabyte tar export. Other roles retain their current image references. Use
 `--reuse ROLE=IMAGE` to select an already built image without rebuilding it.
 The source bundle and release directory are also stored by commit. A failed
 activation restores the previous environment and running images. The command
