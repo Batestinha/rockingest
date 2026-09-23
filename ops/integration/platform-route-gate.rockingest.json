@@ -5,7 +5,7 @@
   "canonicalOrigin": "https://rockingest.topomare.de",
   "upstream": "http://127.0.0.1:3350",
   "generalRouteEnableConditions": [
-    "/opt/topomare/rockingest/current resolves to a successful signed release",
+    "/opt/topomare/rockingest/current resolves to the active direct release",
     "/run/topomare/rockingest-ingress-disabled is absent"
   ],
   "browserBoundary": {

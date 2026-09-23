@@ -1,5 +1,7 @@
 # Implementation record
 
+> Historical implementation plan. Current release instructions are in [Direct releases](DIRECT_RELEASES.md).
+
 This records the repository implementation of the Rockingest workspace. It is
 not evidence that Platform/RockDB contracts are deployed, production resources
 are provisioned, or the two-phase cutover has been accepted.
@@ -110,7 +112,7 @@ are provisioned, or the two-phase cutover has been accepted.
   signed Inventory V4. The restricted consumer verifies the exact archive,
   signer, source, image digests, provider commits, phase and ceiling. Historical
   Inventory V3 remains readable for retained rollback evidence. See
-  [Local releases](LOCAL_RELEASES.md) for the required commissioning gates.
+  [Direct releases](DIRECT_RELEASES.md) for the current deployment procedure.
 - Container-only backup captures a database/evidence recovery epoch. Daily
   backup, 30-day retention, monthly isolated restore rehearsal, recovery
   receipts, metrics, and alerts are defined.

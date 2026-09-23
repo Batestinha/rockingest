@@ -17,7 +17,7 @@ services:
       POSTGRES_USER: climbing
       POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap-password
       ROCKINGEST_DEFER_ROLE_RECONCILIATION: "true"
-      ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the signed release cutover phase}"
+      ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the active cutover phase}"
       CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator-password
       CLIMBING_INGEST_RUNTIME_PASSWORD_FILE: /run/secrets/runtime-password
       CLIMBING_INGEST_BACKUP_PASSWORD_FILE: /run/secrets/backup-password
@@ -57,7 +57,7 @@ services:
     restart: "no"
     user: "62005:62005"
     environment:
-      ROCKINGEST_MIGRATION_CEILING: "${ROCKINGEST_MIGRATION_CEILING:?set the signed release migration ceiling}"
+      ROCKINGEST_MIGRATION_CEILING: "${ROCKINGEST_MIGRATION_CEILING:?set the active migration ceiling}"
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -82,7 +82,7 @@ services:
     restart: "no"
     user: "62005:62005"
     environment:
-      ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the signed release cutover phase}"
+      ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the active cutover phase}"
     entrypoint: [/bin/sh, -euc]
     command:
       - |
@@ -295,8 +295,8 @@ services:
       AUTO_PATCH_BASE_BRANCH: main
       AUTO_PATCH_LOCAL_MERGE_ENABLED: "true"
       AUTO_PATCH_ALLOWED_RISK_LEVEL: high
-      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
-      ROCKINGEST_RELEASE_TREE: "${ROCKINGEST_RELEASE_TREE:?set signed release tree}"
+      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set source commit}"
+      ROCKINGEST_RELEASE_TREE: "${ROCKINGEST_RELEASE_TREE:?set source tree}"
       HOME: /tmp/controller
       CODEX_CHILD_UID: "62010"
       CODEX_CHILD_GID: "62010"
@@ -433,7 +433,7 @@ services:
       RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE: /run/secrets/recovery-executor-ssh-private-key
       RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE: /run/secrets/recovery-executor-ssh-known-hosts
       ROCKINGEST_DATABASE_IMAGE: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
-      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set signed release commit}"
+      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set source commit}"
     secrets:
       - source: backup_database_url
         target: backup-database-url

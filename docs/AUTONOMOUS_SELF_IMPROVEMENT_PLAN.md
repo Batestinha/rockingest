@@ -20,16 +20,15 @@ never becomes Catalog truth.
 6. The controller rejects any path outside the exact parser/test allowlist,
    requires a deterministic parser-version bump, and exports the exact candidate
    bundle and immutable promotion request.
-7. The reviewed local authority reproduces the trigger on the base and verifies
-   the candidate against protected fixtures, application tests and runtime gates.
-8. Eligible parser-only candidates at every risk level merge into authoritative
-   local Git after those checks. There is no human code-review queue. Human
-   Final Stamp for publishing climbing facts is unchanged.
-9. The exact tested commit goes through the seven-image locally signed release
-   and restricted host deployment. The new parser version is marked deployed only after
-   the ten-minute gate creates its digest-bound deployment receipt.
+7. The candidate bundle and protected fixtures remain available for an agent
+   to verify and merge into the source checkout. The current controller records
+   `promotion_queued`; no background release authority consumes that queue.
+8. The agent releases the merged parser change with the direct deployer,
+   selecting only `ingestion` and `automation` if both images use the changed
+   code. Completed image builds are reused after a later failure. Human Final
+   Stamp for publishing climbing facts is unchanged.
 
-See [Local releases](LOCAL_RELEASES.md) for commissioning and recovery gates.
+See [Direct releases](DIRECT_RELEASES.md) for the deployment command.
 
 ## Hard code boundary
 
@@ -80,10 +79,9 @@ least 1.5 GiB. The controller is capped at 1.5 GiB/one CPU and has a PID limit.
 Pressure, lease contention, OOM, interruption, and verification failure are
 recorded and retried without taking down the API/review UI.
 
-Interrupted synthesis is requeued; exported candidates resume through a durable
-promotion journal. Git promotion and runtime activation use ownership checks
-so a stale candidate cannot overwrite a newer release. Incident-held and active
-release evidence remains protected.
+Interrupted synthesis is requeued; exported candidates retain their bundle and
+fixtures for agent review. Direct deployments retain completed work by commit.
+A stale candidate must be rebased or rejected against the current source.
 
 ## Required verification
 

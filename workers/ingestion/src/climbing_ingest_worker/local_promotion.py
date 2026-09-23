@@ -1,4 +1,4 @@
-"""Export immutable parser candidates. Only the host release authority can merge."""
+"""Export immutable parser candidates for a direct-release agent to review."""
 from __future__ import annotations
 
 import hashlib

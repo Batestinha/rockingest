@@ -47,17 +47,6 @@
   silently fall back to the state host. Registry or repository authentication
   may be received only on stdin into `/run` and must be destroyed on every
   exit.
-- Historical GitHub production delivery used only the dedicated sshd bound to
-  `127.0.0.1:2222` and `deploy.topomare.de` through a pinned Cloudflare Tunnel
-  and Access Service Auth policy. Both
-  sshd and its sole `authorized_keys` entry must force
-  `topomare-rockingest-restricted-deploy`; interactive login, forwarding, TTYs,
-  passwords, the host's ordinary SSH listener, and alternate public ports are
-  forbidden. GitHub receives the client key and pinned host key only from
-  `/etc/topomare/rockingest/deploy-ssh/github-actions-ed25519` and
-  `/etc/topomare/rockingest/deploy-ssh/github-actions-known-hosts` on stdin.
-  Agents may invoke the reviewed provisioning consumer but must never print
-  either file or place the private key in argv or an environment variable.
 - `compose.development.yaml` is development-only and may build/mount source.
 - Release from an exact, clean `main` commit with
   `ops/direct-release/deploy.py`. Specify only the roles changed by the work.
@@ -69,7 +58,6 @@
 - The former local release authority and seven-image verification pipeline are
   retired. Do not invoke, repair, or recreate them. Keep old image bytes and
   Git history available for rollback until they are no longer needed.
-- Production validator changes need positive and negative targeted tests.
 - Do not run application or candidate code as host Node/Python jobs. The
   direct release command orchestrates Git and Docker on the host. It executes
   application code in containers and serializes deployments with a host lock.

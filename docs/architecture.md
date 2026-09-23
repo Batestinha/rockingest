@@ -224,30 +224,17 @@ signed and digest-pinned, resources and I/O bounded, and ephemeral input,
 credentials, and scratch held in tmpfs. Remote-configured work fails closed
 instead of falling back to the state host.
 
-## Signed two-phase delivery
+## Direct releases
 
-Inventory V3 binds source commit/tree, seven image digests, production inputs,
-Codex version, provider contracts, cutover phase, and migration ceiling.
-`subscription_additive` is paired with migration 027;
-`api_control_retirement` is paired with migration 029. Any mismatch is rejected.
+A clean `main` commit is deployed with `ops/direct-release/deploy.py` on the
+state host. The command builds only specified roles and records local image
+tags by source commit. Completed builds, source snapshots, source bundles, and
+migration checkpoints are retained. A failed activation restores the previous
+configuration and running images. See [Direct releases](DIRECT_RELEASES.md).
 
-Before retirement, the host requires a root-owned mode-0400 acceptance receipt
-created by `record-subscription-cutover-acceptance`. The launcher checks the
-active signed additive release and queries the database for one successful file
-and one successful monitored-URL flow, both with candidate review, human Final
-Stamp, and submission receipt after the additive baseline. Retirement removes
-only exact reviewed legacy artifacts and exact empty owned networks.
-
-The migration runner validates every ledger file before applying through its
-ceiling. This lets the prior additive release restart after retirement without
-rewriting or reversing later migrations. Deployments take a recovery set first,
-verify compatibility, run the health gate, and append a digest-bound receipt.
-
-GitHub deployment reaches only a dedicated sshd on `127.0.0.1:2222` through
-the Cloudflare Tunnel route at `deploy.topomare.de`. Access Service Auth and the
-pinned SSH host key precede the forced `topomare-rockingest-restricted-deploy`
-command. Passwords, TTYs, forwarding, interactive shells, and ordinary host
-SSH are forbidden.
+The old signed inventory, seven-image build, and restricted GitHub delivery
+path are retired. Append-only migrations remain explicit with `--migrate` and
+a verified database dump before changes to the schema or access rules.
 
 ## Observation and recovery
 

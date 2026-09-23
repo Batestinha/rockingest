@@ -1,8 +1,0 @@
-{
-  "schemaVersion": "rockingest.build-inputs.v1",
-  "files": [
-    {"name":"restic.tar.gz","sha256":"6318c51f187bafbaf33d1ab6dcb5abde9a94de11476651cbb2982f1ba89ca8a8","url":"https://github.com/restic/restic/archive/6aa3a516ce654808a1f28f9fa21e9b7c8e6e90bf.tar.gz"},
-    {"name":"gosu.tar.gz","sha256":"33d7537d588ea49458b9509bcf4554bdf5ceacc66da71e5caa1058ea3b689c3b","url":"https://github.com/tianon/gosu/archive/6456aaa0f3c854d199d0f037f068eb97515b7513.tar.gz"},
-    {"name":"caddy.tar.gz","sha256":"a593bd7077c76102ca76d19287a5e247d4e359dd67eddbc933f865afd3c131eb","url":"https://github.com/caddyserver/caddy/archive/e2eee6a7fce366321294c9c2a79f3146891dcbdf.tar.gz"}
-  ]
-}

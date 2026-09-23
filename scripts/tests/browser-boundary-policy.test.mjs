@@ -9,10 +9,6 @@ async function readText(url, encoding = "utf8") {
 const caddyfile = await readText(new URL("../../ops/caddy/Caddyfile", import.meta.url), "utf8");
 const compose = await readText(new URL("../../compose.development.yaml", import.meta.url), "utf8");
 const browserSmoke = await readText(new URL("./browser-boundary-smoke.sh", import.meta.url), "utf8");
-const releaseWorkflow = await readText(
-  new URL("../../docs/retired-github/release-deploy.yml", import.meta.url),
-  "utf8"
-);
 const dockerfiles = await Promise.all([
   "../../apps/api/Dockerfile",
   "../../apps/web/Dockerfile",
@@ -63,7 +59,7 @@ test("Caddy exposes only the reviewed browser API boundary", () => {
   assert.doesNotMatch(caddyfile, /@workspace \{[^}]*method[^\n]*DELETE/su);
 });
 
-test("published web and gateway images exercise bearer rejection and exact cookie forwarding", () => {
+test("web and gateway checks exercise bearer rejection and exact cookie forwarding", () => {
   assert.match(browserSmoke, /ROCKINGEST_WEB_IMAGE/u);
   assert.match(browserSmoke, /ROCKINGEST_GATEWAY_IMAGE/u);
   assert.match(browserSmoke, /assert\.equal\(bearer\.status, 400\)/u);
@@ -77,9 +73,6 @@ test("published web and gateway images exercise bearer rejection and exact cooki
   assert.match(browserSmoke, /\/api\/review\/catalog-proposals\/\$\{proposalId\}\/finalize/u);
   assert.match(browserSmoke, /\/api\/review\/source-pages\/\$\{proposalId\}\/image/u);
   assert.match(browserSmoke, /assert\.equal\(blocked\.status, 404\)/u);
-  assert.match(releaseWorkflow, /ROCKINGEST_WEB_IMAGE="\$web_reference"/u);
-  assert.match(releaseWorkflow, /ROCKINGEST_GATEWAY_IMAGE="\$gateway_reference"/u);
-  assert.match(releaseWorkflow, /npm run test:browser-runtime/u);
 });
 
 test("public runtime does not publish Postgres or run its browser-facing services as root", () => {

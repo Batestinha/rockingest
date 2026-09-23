@@ -133,7 +133,7 @@ RUN apt-get purge -y --auto-remove python3-venv \
 # Execute candidate application imports without network access.
 RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.auto_patch"
 
-# The signed release supplies the exact canonical source history. Runtime only
+# The direct release supplies the exact canonical source history. Runtime only
 # imports this immutable bundle into the named metadata volume; it has no remote.
 COPY --from=rockingest-source /source.bundle /opt/rockingest-source.bundle
 RUN git init -b main \
