@@ -90,44 +90,26 @@ tmpfs, secrets, and networks.
 
 ## Production and rollout
 
-[`ops/production/compose.yaml`](ops/production/compose.yaml) is the sole
-state-host production Compose input. It uses seven digest-qualified images:
-database, API, web, gateway, ingestion, web capture, and automation. Production
-has no builds, source mounts, Docker socket, mutable tags, host application
-runtime, or dependency aliases.
+[`ops/production/compose.yaml`](ops/production/compose.yaml) is the state-host
+production Compose input. The direct release command stages a clean `main`
+commit and builds only the image roles named for that change. It retains
+completed images, source bundles, and migration checkpoints, so a failed
+activation can resume without repeating completed builds. See
+[Direct releases](docs/DIRECT_RELEASES.md) for the exact commands.
 
-Inventory V3 signs a cutover phase and matching migration ceiling:
+The database and evidence remain in persistent storage. A schema or database
+access change uses `--migrate`, which saves a verified database dump before
+running append-only migrations. A failed activation restores the prior Compose
+environment and images; applied migrations are never reversed.
 
-- `subscription_additive` applies through migration 027, deploys the V3 workspace
-  and subscription controllers, and retains retired database objects only for
-  rollback. Current API/runtime roles already lose access to those objects.
-- `api_control_retirement` applies through migration 029 only after a root-owned
-  acceptance receipt proves one complete file flow and one complete URL flow,
-  each including candidate review, human Final Stamp, and RockDB receipt. It
-  removes the historical role, tables, secrets, container, and exact empty
-  legacy networks.
-
-The migration runner validates the entire signed ledger but applies only the
-release ceiling, so an older additive release can restart against a database
-whose ledger already contains later migrations. Rollback never reverses an
-applied migration.
-
-GitHub delivery uses only the dedicated sshd on `127.0.0.1:2222` through the
-Cloudflare Tunnel route at `deploy.topomare.de`. Cloudflare Access Service Auth,
-the pinned host key, and the SSH forced command are all required. The workflow
-pins and verifies cloudflared 2026.8.3 and records a real GitHub-to-target probe.
-
-Recovery execution is selected by the signed host profile: local execution or
-pinned-host-key SSH under the dedicated `topomare-recovery-executor` identity.
-The append-only backup endpoint retains the separate `topomare-recovery`
-identity and never receives Docker access. Both executor modes use signed
-digest images, fixed allowlists and resource limits, tmpfs for
-ephemeral input, credentials, and scratch, with no state-host fallback.
+The former release authority, signed seven-image inventory, registry
+publication, and restricted GitHub deploy path are retired. Recovery execution
+remains a separate bounded operation selected by the host profile. The local
+Restic repository and off-host recovery coverage protect persistent data.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and
-[ownership inventory](docs/ownership-inventory.md) before provisioning or
-delivery.
+[ownership inventory](docs/ownership-inventory.md) for runtime details.
 
 ## Repository layout
 
@@ -139,7 +121,8 @@ delivery.
 - `workers/web_capture` — bounded SSR capture and immutable snapshots.
 - `workers/auto_patch` — isolated parser-improvement image.
 - `db/migrations` — append-only Rockingest workflow schema.
-- `ops/production` — sole production Compose, launchers, units, and validator.
+- `ops/production` — production Compose, launchers, and units.
+- `ops/direct-release` — resumable targeted build and deployment.
 - `ops/integration` — Platform-owned route, egress, and alert declarations.
 
 ## Development and checks
@@ -163,7 +146,6 @@ node --test scripts/tests/*.test.mjs
 python3 -m py_compile workers/ingestion/src/climbing_ingest_worker/*.py
 ```
 
-Database, Docker, restore, browser-runtime, and image-boundary tests run only in
-isolated CI infrastructure. Cleanup is confined to explicitly allowlisted
-Rockingest release, cache, container, and image artifacts; retained data is
-never deleted.
+Database, Docker, restore, browser-runtime, and image-boundary tests require
+appropriate isolated infrastructure. Direct release snapshots and completed
+images are retained for reuse; production evidence is never cleanup material.

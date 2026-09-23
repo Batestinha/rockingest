@@ -344,7 +344,7 @@ expect_sql_failure codex-event-delete climbing_runtime "${runtime_password}" \
 
 run_migrations 030_local_parser_releases.sql
 reconcile_access local_parser_releases
-local_release_contract=$("${admin_psql[@]}" -At <<'SQL'
+parser_rollback_contract=$("${admin_psql[@]}" -At <<'SQL'
 SELECT (SELECT count(*) = 30 FROM schema_migrations)
   AND has_column_privilege('climbing_api', 'parser_release_rollbacks', 'patch_run_id', 'INSERT')
   AND NOT has_column_privilege('climbing_api', 'parser_release_rollbacks', 'status', 'INSERT')
@@ -353,7 +353,7 @@ SELECT (SELECT count(*) = 30 FROM schema_migrations)
   AND has_table_privilege('climbing_backup', 'parser_release_rollbacks', 'SELECT');
 SQL
 )
-[[ ${local_release_contract} == t ]] || { printf 'local release authority permissions failed\n' >&2; exit 1; }
+[[ ${parser_rollback_contract} == t ]] || { printf 'parser rollback permissions failed\n' >&2; exit 1; }
 expect_sql_failure forged-rollback climbing_api "${api_password}" \
   "INSERT INTO parser_release_rollbacks (patch_run_id, status) VALUES (uuid_generate_v4(), 'succeeded')"
 run_migrations 045_source_queue_workflow.sql

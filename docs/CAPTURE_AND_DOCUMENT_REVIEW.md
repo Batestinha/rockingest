@@ -79,9 +79,10 @@ IDs survive source successors; historical documents remain addressable.
 Migrations 040–043 append capture preparation, document review and revision fences
 after the existing ledger. Reconcile application role grants after migrating.
 Platform's host-tool contract must accept 043 while retaining historical ceilings.
-Use the normal signed local release authority, preserved restore waivers, actual
-backups and existing release checks. Maintenance journals retain interrupted
-attempts and keep the intended scheduler enabled behind the shared heavy-work lock.
+Use the [direct release](DIRECT_RELEASES.md) command with `--migrate` and only
+the changed image roles. Its verified database dump is the migration checkpoint.
+Maintenance journals retain interrupted attempts and keep the intended
+scheduler enabled behind the shared heavy-work lock.
 
 The database-role release check also runs document stamping/submission tests as
 the restricted API role and capture promotion/deletion tests as the runtime role.

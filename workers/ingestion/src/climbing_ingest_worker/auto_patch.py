@@ -3211,14 +3211,14 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             candidateTree=promotion["candidateTree"], promotionBundleSha256=promotion["bundleSha256"],
             parserVersionAfter=parser_version_after,
             localEligibility={"status": "pending", "riskLevel": run.risk_level,
-                              "reason": "Awaiting independent local release verification."},
+                              "reason": "Candidate ready for agent review and direct deployment."},
             localReleaseReport={"promotion": promotion}, errorMessage=None,
         )
         patch_checkpoint(config,run.id,phase,"completed",{"candidateCommit":commit_sha})
         retain_worktree_for_receipt = True
         write_auto_patch_campaign_event(
             config, run.id, event_type="auto_patch_local_promotion_queued", status="queued",
-            message="Parser candidate queued for automatic local verification and release.",
+            message="Parser candidate exported for agent review and direct deployment.",
             payload={"candidateCommit": commit_sha, "candidateTree": promotion["candidateTree"]},
         )
     except Exception as error:
