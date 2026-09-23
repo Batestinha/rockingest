@@ -312,6 +312,11 @@ services:
         source: automation_work
         target: /var/lib/rockingest/auto-patch
       - type: bind
+        source: /opt/topomare/rockingest/source.bundle
+        target: /opt/rockingest-source.bundle
+        read_only: true
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: bind
         source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
         target: /etc/topomare/rockingest/secrets/codex-subscription
         bind: { create_host_path: false, propagation: rprivate }

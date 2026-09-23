@@ -2,33 +2,18 @@
 set -euo pipefail
 
 [[ $(id -u) == 0 ]] || { printf 'container launcher requires root\n' >&2; exit 77; }
-
-readonly operation=${1:-}
-case "$operation" in
+[[ $# == 1 ]] || exit 64
+case $1 in
   backup) mode=backup ;;
   restore-rehearsal) mode=restore-rehearsal ;;
   restic-init) mode=init ;;
   *) printf 'accepted operation: backup|restore-rehearsal|restic-init\n' >&2; exit 64 ;;
 esac
-[[ $# == 1 ]] || { printf 'arbitrary launcher arguments are forbidden\n' >&2; exit 64; }
 
-# Resolve and verify the same coordinated release and configuration used by the
-# core service. The retired per-app production.env alias is not an authority.
-/usr/local/libexec/topomare-host-portability/cli.mjs verify-service \
-  --profile /etc/topomare/host-profile.json --service rockingest >/dev/null
-/usr/bin/node /usr/local/libexec/topomare-rockingest-release/ops/local-release/authority.mjs stage-recovery >/dev/null
 cd /opt/topomare/rockingest/current
-compatibility=()
-image=$(jq -er '.artifacts[] | select(.role == "database") | .reference' inventory.json)
-if [[ $image == ghcr.io/batestinha/rockingest-database@sha256:a76f5dc47ec676bc907c52784e688830b140a6cc957cd90fa614bade82a7237a ]]; then
-  # This authenticated retained image predates the coordinated mount-path
-  # correction. Supply its exact internal path for pre-cutover backups.
-  compatibility=(--cap-add FOWNER --volume topomare-rockingest-restic-v1:/var/lib/rockingest/restic-repository
-    --env RESTIC_REPOSITORY=/var/lib/rockingest/restic-repository)
-fi
 exec /usr/bin/docker compose --project-name rockingest \
   --env-file /etc/topomare/rockingest/runtime.env \
   --env-file /etc/topomare/rockingest/release.env \
   --file ops/production/compose.yaml \
   --file /etc/topomare/rockingest/compose.security.yaml \
-  --profile backup run --rm --no-deps -e "BACKUP_MODE=$mode" "${compatibility[@]}" backup
+  --profile backup run --rm --no-deps -e "BACKUP_MODE=$mode" backup

@@ -25,9 +25,10 @@
 
 ## Runtime
 
-- `ops/production/compose.yaml` is the only state-host production Compose
-  input. Images are digest-qualified; no builds, source mounts, Docker socket,
-  host app runtime, mutable tags, or host dependency aliases are allowed.
+- `ops/production/compose.yaml` is the state-host application Compose input.
+  The direct release command builds only explicitly selected image roles and
+  records the local image tag for each exact Git commit. Keep persistent
+  volumes, secrets, and the Docker socket out of application containers.
 - Recovery execution is selected only by `topomare.host-profile.v1`: `local`
   or `pinned-ssh` through the `topomare.recovery-executor.v1` forced-command
   boundary. A recovery node may retain only explicitly provisioned Rockingest storage classes, such as
@@ -36,9 +37,8 @@
   ownership and mode checks, encryption at rest, capacity monitoring, an
   explicit retention/recovery policy, and positive and negative validator
   tests. Undeclared paths and plaintext provider credentials remain forbidden.
-  Compute jobs still require signed digest-pinned images, bounded input/output,
-  explicit CPU/memory/time limits, and tmpfs for ephemeral input, credentials,
-  and scratch.
+  Compute jobs still require bounded input/output, explicit CPU/memory/time
+  limits, and tmpfs for ephemeral input, credentials, and scratch.
 - Remote recovery orchestration must use a dedicated pinned-host-key SSH
   identity and fixed forced command with reviewed operation-specific compute
   and storage allowlists in `topomare-rockingest-recovery-executor`. Never
@@ -59,32 +59,20 @@
   Agents may invoke the reviewed provisioning consumer but must never print
   either file or place the private key in argv or an environment variable.
 - `compose.development.yaml` is development-only and may build/mount source.
-- The authoritative release path is local Git, bounded container builds, the
-  host-only mutual-TLS registry, and the host-profile SSH signer. Its current
-  endpoint is `169.254.74.1:5055`, assigned with host scope only to `lo`; the
-  exact pre-DNAT rule rejects new non-loopback requests and admits only tracked
-  replies to host-originated requests. This avoids
-  Docker's implicit insecure classification of `127/8`, which omits client
-  certificates. Historical `127.0.0.1` inventories remain readable. Inventory V4
-  binds all seven roles and independent verification. Parser-only candidates
-  at every risk level may merge and deploy after the required machine checks;
-  there is no human code-review queue. Human Final Stamp for facts is unchanged.
-  GitHub mirroring is optional and disabled. Historical Inventory V3 remains
-  readable for rollback and audit; it must not cause an online GitHub request.
-- The retained local browser delivery path may stage API/web/gateway images
-  using `rockingest.local-browser-image.v1` receipts. Both inventory and bundle
-  must verify against the existing host-profile signer. Receipts bind the exact
-  source, normal Dockerfile, build evidence and published image digest/ID; the
-  installed consumer checks source labels. A configuration-only gateway build
-  may select the normal Dockerfile's `retained-browser-gateway` target with the
-  exact previously verified gateway digest, preserving its binary and packages.
-  Other roles keep their existing
-  verification, and this path does not claim a GitHub signing identity.
+- Release from an exact, clean `main` commit with
+  `ops/direct-release/deploy.py`. Specify only the roles changed by the work.
+  A completed image remains available by its commit tag after a later check or
+  activation fails; the next invocation must reuse it. Existing compatible
+  images may be passed with `--reuse ROLE=IMAGE`. Never rerun a completed build
+  merely because a later stage failed. Run the migration step only when the
+  schema or access rules changed. See `docs/DIRECT_RELEASES.md`.
+- The former local release authority and seven-image verification pipeline are
+  retired. Do not invoke, repair, or recreate them. Keep old image bytes and
+  Git history available for rollback until they are no longer needed.
 - Production validator changes need positive and negative targeted tests.
 - Do not run application or candidate code as host Node/Python jobs. The
-  reviewed local release authority may orchestrate Git, signatures, Docker,
-  and the coordinated release manager on the host. It executes candidate
-  code only in bounded, isolated containers and shares the heavy-work lock.
+  direct release command orchestrates Git and Docker on the host. It executes
+  application code in containers and serializes deployments with a host lock.
 - Provider credentials supplied for unattended work must be named by a
   root-owned mode `0400` file path under Rockingest's secret directory. Agents
   may invoke the reviewed consumer but must never print, copy into argv or an
