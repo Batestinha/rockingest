@@ -287,10 +287,10 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
       {groups.map((group,index)=><div key={group.id} className="source-batch"><div className="source-review-heading"><div><Text strong>Batch {index+1}</Text>
         <Text type="secondary"> · {group.memberIds.length} {group.memberIds.length===1?"fact":"facts"}</Text></div>
         {groups.length>1?<Select aria-label={`Merge batch ${index+1} into`} placeholder="Merge into another batch" style={{minWidth:210}}
-          value={undefined} onChange={(target:string)=>mergeGroup(group.id,target)}
+          onChange={(target:string)=>mergeGroup(group.id,target)}
           options={groups.filter(item=>item.id!==group.id).map(item=>({value:item.id,label:`Merge into batch ${groups.indexOf(item)+1}`}))}/>:null}
       </div><List size="small" dataSource={facts.filter(fact=>group.memberIds.includes(fact.id))} renderItem={fact=><List.Item
-        actions={[<Select key="move" aria-label={`Move ${fact.label}`} placeholder="Move or split" value={undefined}
+        actions={[<Select key="move" aria-label={`Move ${fact.label}`} placeholder="Move or split"
           style={{minWidth:160}} onChange={(target:string)=>moveFact(fact.id,group.id,target)}
           options={[...groups.filter(item=>item.id!==group.id).map(item=>({value:item.id,label:`Move to batch ${groups.indexOf(item)+1}`})),
             {value:"new",label:"Split into new batch"}]}/>]}>
