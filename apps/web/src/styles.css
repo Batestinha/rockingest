@@ -168,3 +168,39 @@ button, input, textarea, select { font: inherit; }
   .page-heading > .ant-space { flex-wrap: wrap; }
   .page-heading h2 { overflow-wrap: anywhere; }
 }
+
+.source-stage-toolbar, .source-review-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.source-stage-toolbar { padding: 4px 0; }
+.source-queue-name { overflow-wrap: anywhere; }
+.source-selected-snapshot { background: #f0f8f5; }
+.source-detail-tabs, .source-page-selector { display: flex; flex-wrap: wrap; gap: 8px; }
+.source-detail-tabs .ant-tag { margin-inline: 8px 0; }
+.source-page-selector { padding-bottom: 18px; margin-bottom: 22px; border-bottom: 1px solid #e8e4dc; }
+.source-page-decision { margin-left: 6px; font-size: 0.78rem; opacity: .82; }
+.source-page-review { align-items: start; }
+.source-page-evidence { position: sticky; top: 12px; min-width: 0; }
+.source-page-evidence .ant-image { width: 100%; border: 1px solid #ddd9d1; border-radius: 10px; background: #fff; }
+.source-page-evidence img { width: 100%; max-height: 75vh; object-fit: contain; }
+.source-page-evidence details { margin-top: 12px; }
+.source-page-facts { min-width: 0; }
+.source-page-facts .ant-list-item { display: block; }
+.source-fact { width: 100%; padding: 8px 0; }
+.source-fact-field { display: grid; grid-template-columns: minmax(120px, 30%) minmax(0, 1fr); gap: 12px; margin: 10px 0; overflow-wrap: anywhere; }
+.source-citations { display: grid; gap: 8px; margin: 16px 0; }
+.source-citation { display: grid; gap: 4px; padding: 10px 12px; border-left: 3px solid #71b7a9; background: #f2f8f5; overflow-wrap: anywhere; }
+.source-citation .ant-typography { margin: 0; }
+.source-page-actions { display: grid; justify-items: start; gap: 10px; margin-top: 18px; padding-top: 18px; border-top: 1px solid #e8e4dc; }
+.source-page-actions textarea { width: min(100%, 680px); }
+.source-batch { padding: 14px 16px; border: 1px solid #e5e1d8; border-radius: 10px; background: #fbfaf7; }
+.source-batch .ant-list-item { gap: 12px; }
+.source-batch details { margin-top: 12px; }
+.source-event { display: grid; gap: 4px; min-width: 0; }
+.source-event p { margin: 4px 0; }
+.source-event details { color: #66716e; }
+.source-event pre { color: #17211f; }
+@media (max-width: 900px) { .source-page-evidence { position: static; } }
+@media (max-width: 600px) {
+  .source-batch .ant-list-item { flex-direction: column; align-items: stretch !important; }
+  .source-batch .ant-list-item-action { margin: 0 !important; }
+  .source-fact-field { grid-template-columns: 1fr; gap: 2px; }
+}

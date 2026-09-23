@@ -8,6 +8,40 @@ type Staged = { id:string;kind:"file"|"url";label:string;selected:boolean;file?:
 const friendly = (value:string) => value.replaceAll("_"," ").replace(/^./u,letter=>letter.toUpperCase());
 const date = (value:string) => new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
 const err = (reason:unknown) => reason instanceof Error ? reason.message : "The request failed.";
+const record = (value:unknown):Record<string,unknown> => value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:{};
+const readable = (value:unknown):string => {
+  if(value===null||value===undefined)return "—";
+  if(typeof value==="string"||typeof value==="number"||typeof value==="boolean")return String(value);
+  if(Array.isArray(value))return value.map(readable).join(", ");
+  const object=record(value);
+  if("value" in object)return readable(object.value);
+  return JSON.stringify(value);
+};
+const eventLabels:Record<string,string>={input_captured:"Input captured",capture:"Capture staged",source_copied:"Prepared input copied to RockDB",
+  parse:"Parser output",codex_interpretation:"Codex interpretation",page_approved:"Page approved",page_sent_back:"Reviewer feedback",
+  diagnosis:"Codex diagnosis queued",successor_interpretation:"Successor interpretation",parser_gap:"Parser gap diagnosed",
+  extraction_restarted:"Extraction restarted",group_sealed:"Fact group sealed",submission_succeeded:"Catalog submission succeeded",
+  submission_failed:"Catalog submission failed",source_purged:"Live storage purged",capture_purged:"Capture storage purged",
+  snapshot_discarded:"Snapshot cycle discarded",batch_abandoned:"Unsubmitted batch abandoned"};
+function eventSummary(kind:string,details:unknown):string {
+  const data=record(details);
+  if(kind==="input_captured")return [readable(data.mediaType),typeof data.sha256==="string"?`SHA-256 ${data.sha256.slice(0,16)}…`:null].filter(Boolean).join(" · ");
+  if(kind==="parse")return [readable(data.status),typeof data.error==="string"?data.error:null].filter(Boolean).join(" · ");
+  if(kind==="codex_interpretation")return [readable(data.status),typeof data.summary==="string"?data.summary:null].filter(Boolean).join(" · ");
+  if(kind==="page_sent_back"||kind==="diagnosis")return typeof data.feedbackPrompt==="string"?data.feedbackPrompt:"Reviewer feedback sent for diagnosis.";
+  if(kind==="successor_interpretation"||kind==="parser_gap")return typeof data.rationale==="string"?data.rationale:"Codex recorded a diagnosis.";
+  if(kind==="source_purged")return `Reason: ${readable(data.reason)}`;
+  if(kind.startsWith("submission_"))return typeof data.errorCode==="string"?`Error: ${data.errorCode}`:"RockDB receipt recorded.";
+  if(kind==="capture")return `Preparation ${readable(data.state)}`;
+  return "Recorded in this cycle.";
+}
+function CycleTimeline({events}:{events:SourceDetail["timeline"]}){
+  return <Card title="Processing history" extra={<Text type="secondary">Recorded events cannot be edited</Text>}>
+    {events.length?<Timeline items={events.map(event=>({color:event.kind.includes("failed")?"red":event.kind.includes("approved")||event.kind.includes("succeeded")?"green":"blue",
+      children:<div className="source-event"><Text strong>{eventLabels[event.kind]??friendly(event.kind)}</Text><Text type="secondary">{date(event.at)}</Text>
+        <Paragraph>{eventSummary(event.kind,event.details)}</Paragraph><details><summary>Recorded evidence</summary><pre className="source-fact-json">{JSON.stringify(event.details,null,2)}</pre></details></div>}))}/>:<Empty description="No processing events recorded yet"/>}
+  </Card>;
+}
 
 function AddSources({onFinished}:{onFinished:()=>void}) {
   const {message}=App.useApp();
@@ -26,22 +60,25 @@ function AddSources({onFinished}:{onFinished:()=>void}) {
   const begin=async()=>{
     setBusy(true);
     const selected=staged.filter(item=>item.selected);
+    let succeeded=0;
     for(const item of selected){
       setStaged(items=>items.map(current=>current.id===item.id?{...current,result:"Starting",error:undefined}:current));
       try{
         if(item.kind==="file"&&item.file){
           const result=await uploadDocument(item.file);
           setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,result:`Queued capture ${result.capture.id}`}:current));
+          succeeded++;
         }else if(item.url){
           const result=await ingestApi.createWebSource({startUrl:item.url});
           setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,result:`Monitoring ${result.webSource.id}`}:current));
+          succeeded++;
         }
       }catch(reason){
         setStaged(items=>items.map(current=>current.id===item.id?{...current,result:undefined,error:err(reason)}:current));
       }
     }
     setBusy(false);onFinished();
-    void message.info(`Processed ${selected.length} selected source${selected.length===1?"":"s"}.`);
+    void message.info(`${succeeded} source${succeeded===1?"":"s"} started${succeeded===selected.length?"":`; ${selected.length-succeeded} need another try`}.`);
   };
   return <Card title="Add sources">
     <Space direction="vertical" className="full-width" size="middle">
@@ -49,12 +86,15 @@ function AddSources({onFinished}:{onFinished:()=>void}) {
         <label className="source-file-picker"><FilePlus2 size={16}/> Choose files<input type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp" onChange={event=>{addFiles(event.target.files);event.target.value="";}} /></label>
         <div style={{minWidth:280,flex:1}}><Input.TextArea aria-label="URLs to monitor" placeholder="Paste one URL per line" rows={2} value={urlText} onChange={event=>setUrlText(event.target.value)}/><Button icon={<Globe2 size={15}/>} onClick={addUrls} disabled={!urlText.trim()}>Add URLs</Button></div>
       </Space>
-      {staged.length?<List size="small" dataSource={staged} renderItem={item=><List.Item actions={[<Button key="remove" type="link" disabled={busy} onClick={()=>setStaged(items=>items.filter(current=>current.id!==item.id))}>Remove</Button>]}>
+      {staged.length?<><div className="source-stage-toolbar"><Text strong>{staged.length} staged source{staged.length===1?"":"s"}</Text>
+        <Space><Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:true})))}>Select all</Button>
+          <Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:false})))}>Clear selection</Button></Space></div>
+        <List size="small" dataSource={staged} renderItem={item=><List.Item actions={[<Button key="remove" type="link" disabled={busy} onClick={()=>setStaged(items=>items.filter(current=>current.id!==item.id))}>Remove</Button>]}>
         <Checkbox checked={item.selected} disabled={busy} onChange={event=>setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:event.target.checked}:current))} />
         <Space direction="vertical" size={0} style={{flex:1,marginLeft:12,minWidth:0}}><Text ellipsis>{item.label}</Text>
           {item.result?<Text type="success">{item.result}</Text>:null}{item.error?<Text type="danger">{item.error}</Text>:null}
         </Space><Tag>{item.kind==="file"?"File":"URL"}</Tag>
-      </List.Item>}/>:null}
+      </List.Item>}/></>:null}
       <Button type="primary" loading={busy} disabled={!staged.some(item=>item.selected)} onClick={()=>void begin()}>Begin ingestion</Button>
     </Space>
   </Card>;
@@ -106,10 +146,10 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
       <Select aria-label="Status filter" value={status} style={{width:160}} onChange={value=>{setStatus(value);setPage(1);}} options={["all","processing","review","completed","suspended","ended","failed","removed"].map(value=>({value,label:friendly(value)}))}/></Space>}>
       <List loading={loading} dataSource={items} locale={{emptyText:"No sources match this filter."}}
         renderItem={item=><List.Item extra={<Button onClick={()=>onOpen(item.sourceId)}>Open source</Button>}>
-          <List.Item.Meta title={<Space><Text strong>{item.displayName}</Text><Tag>{item.sourceKind==="file"?"File":"URL"}</Tag></Space>}
+          <List.Item.Meta title={<Space wrap><Text strong className="source-queue-name">{item.displayName}</Text><Tag>{item.sourceKind==="file"?"File":"URL"}</Tag></Space>}
             description={<Space wrap><Tag color={item.status==="failed"?"red":item.status==="review"?"gold":item.status==="completed"?"green":"blue"}>{friendly(item.status)}</Tag>
-              {item.sourceKind==="web"?<Text>{item.snapshotCount} snapshots · {friendly(item.monitorState??"active")} monitoring</Text>:
-                <Text>{item.cycleState?friendly(item.cycleState)+" cycle":"Preparing"}</Text>}
+              {item.sourceKind==="web"?<Text>{item.snapshotCount} {item.snapshotCount===1?"snapshot":"snapshots"} · {friendly(item.monitorState??"active")} monitoring</Text>:
+                <Text>{item.status==="completed"?"Receipt retained · live storage purged":item.cycleState?friendly(item.cycleState)+" cycle":"Preparing"}</Text>}
               <Text type="secondary">{date(item.createdAt)}</Text></Space>}/>
         </List.Item>}/>
       {total>30?<Pagination current={page} pageSize={30} total={total} showSizeChanger={false} onChange={setPage}/>:null}
@@ -120,12 +160,16 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
 function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetail;sourceId:string;reload:()=>void;access:WorkspaceAccess;readOnly:boolean}){
   const {message}=App.useApp();const [feedback,setFeedback]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState<string>();
+  const [selectedPageId,setSelectedPageId]=useState<string>();
+  const page=detail.pages.find(item=>item.id===selectedPageId)??detail.pages.find(item=>item.decision==="pending")??detail.pages[0];
+  if(!page)return null;
   const decide=async(page:SourceDetail["pages"][number],decision:"approved"|"sent_back")=>{
     if(!detail.revision)return;
     setBusy(page.id);
     try{const result=await ingestApi.pageDecision(sourceId,page.id,{requestId:crypto.randomUUID(),expectedRevision:detail.revision,
       evidenceSha256:page.evidenceSha256,proposedOutputSha256:page.proposedOutputSha256,decision,
       ...(decision==="sent_back"?{feedbackPrompt:feedback[page.id]!.trim()}: {})});
+      setSelectedPageId(undefined);
       reload();
       if(result.publication?.state==="failed")
         void message.error(`Page approved. Catalog submission needs attention (${result.publication.code??"failed"}).`);
@@ -134,26 +178,40 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
       else void message.success(decision==="approved"?"Page approved":"Feedback recorded");}
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(undefined);}
   };
-  return <Space direction="vertical" className="full-width" size="large">
-    {detail.pages.map(page=><Card key={page.id} title={`Page ${page.pageNumber}`} extra={<Tag color={page.decision==="approved"?"green":page.decision==="sent_back"?"orange":"default"}>{friendly(page.decision)}</Tag>}>
-      <div className="source-page-review">
-        <div><Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} style={{maxHeight:560,objectFit:"contain"}}/>
-          <Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></div>
-        <div><Title level={5}>Proposed facts and citations</Title>
-          {page.facts.length?<List size="small" dataSource={page.facts} renderItem={fact=><List.Item>
-            <Space direction="vertical" className="full-width" size={4}><Text strong>{fact.displayName??fact.entityType}</Text><Tag>{friendly(fact.entityType)}</Tag>
-              <pre className="source-fact-json">{JSON.stringify(fact.payload,null,2)}</pre>
-              <Text type="secondary">Citations</Text><pre className="source-fact-json">{JSON.stringify(fact.citations,null,2)}</pre>
-            </Space></List.Item>}/>:<Empty description="No facts proposed for this page"/>}
-          {access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&!detail.batches.length?<Space direction="vertical" className="full-width">
-            <Button type="primary" loading={busy===page.id} onClick={()=>void decide(page,"approved")}>Approve page</Button>
-            <Input.TextArea aria-label={`Feedback for page ${page.pageNumber}`} value={feedback[page.id]??""} onChange={event=>setFeedback(value=>({...value,[page.id]:event.target.value}))} placeholder="Describe what Codex should correct, with the evidence on this page." rows={3}/>
-            <Button disabled={!feedback[page.id]?.trim()} loading={busy===page.id} onClick={()=>void decide(page,"sent_back")}>Send back with feedback</Button>
-          </Space>:null}
-        </div>
+  const canDecide=access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&!detail.batches.length;
+  return <Card title="Page review" extra={<Text type="secondary">{detail.pages.filter(item=>item.decision==="approved").length} of {detail.pages.length} approved</Text>}>
+    <div className="source-page-selector" role="group" aria-label="Pages to review">
+      {detail.pages.map(item=><Button key={item.id} type={item.id===page.id?"primary":"default"}
+        onClick={()=>setSelectedPageId(item.id)} aria-current={item.id===page.id?"page":undefined}>
+        Page {item.pageNumber} <span className="source-page-decision">{friendly(item.decision)}</span></Button>)}
+    </div>
+    <div className="source-page-review">
+      <div className="source-page-evidence"><Title level={5}>Source page {page.pageNumber}</Title>
+        <Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} width="100%" />
+        <details><summary>Extracted page text</summary><Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></details>
       </div>
-    </Card>)}
-  </Space>;
+      <div className="source-page-facts"><div className="source-review-heading"><Title level={5}>Proposed facts</Title>
+        <Tag color={page.decision==="approved"?"green":page.decision==="sent_back"?"orange":"default"}>{friendly(page.decision)}</Tag></div>
+        {page.facts.length?<List size="small" dataSource={page.facts} renderItem={fact=><List.Item>
+          <div className="source-fact"><div className="source-review-heading"><Text strong>{fact.displayName??friendly(fact.entityType)}</Text><Tag>{friendly(fact.entityType)}</Tag></div>
+            {Object.entries(record(fact.payload)).filter(([key])=>!["citation","citations","entityType","name"].includes(key)).map(([key,value])=><div className="source-fact-field" key={key}>
+              <Text type="secondary">{friendly(key)}</Text><Text>{readable(value)}</Text></div>)}
+            <div className="source-citations"><Text strong>Citations</Text>
+              {Array.isArray(fact.citations)&&fact.citations.length?fact.citations.map((citation,index)=>{
+                const cited=record(citation);return <div key={index} className="source-citation">
+                  <Text>{typeof cited.sourceText==="string"?`“${cited.sourceText}”`:typeof cited.sourceUrl==="string"?cited.sourceUrl:`Citation ${index+1}`}</Text>
+                  {typeof cited.pageNumber==="number"?<Text type="secondary">Page {cited.pageNumber}</Text>:null}
+                  <details><summary>Full citation</summary><pre className="source-fact-json">{JSON.stringify(citation,null,2)}</pre></details></div>;})
+                :<Text type="secondary">No citations supplied</Text>}</div>
+            <details><summary>Complete proposed output</summary><pre className="source-fact-json">{JSON.stringify(fact.payload,null,2)}</pre></details>
+          </div></List.Item>}/>:<Empty description="No facts proposed for this page"/>}
+        {page.decision==="sent_back"&&page.feedbackPrompt?<Alert type="info" message="Feedback sent" description={page.feedbackPrompt}/>:null}
+        {canDecide?<div className="source-page-actions"><Button type="primary" disabled={Boolean(detail.workflowBlockers.length)} loading={busy===page.id} onClick={()=>void decide(page,"approved")}>Approve page</Button>
+          <Input.TextArea aria-label={`Feedback for page ${page.pageNumber}`} value={feedback[page.id]??""} onChange={event=>setFeedback(value=>({...value,[page.id]:event.target.value}))} placeholder="Describe what Codex should correct, with the evidence on this page." rows={3}/>
+          <Button disabled={!feedback[page.id]?.trim()} loading={busy===page.id} onClick={()=>void decide(page,"sent_back")}>Send back with feedback</Button></div>:null}
+      </div>
+    </div>
+  </Card>;
 }
 
 function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:string;reload:()=>void}){
@@ -176,6 +234,30 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
   };
   const [groups,setGroups]=useState<UiGroup[]>(()=>saved?.length?saved.map(group=>({...group,parents:group.parents??[],targets:group.targets??[]})):defaults());
   const [busy,setBusy]=useState(false);
+  const moveFact=(factId:string,fromId:string,toId:string)=>setGroups(items=>{
+    const from=items.find(group=>group.id===fromId),existing=items.find(group=>group.id===toId);
+    if(!from||fromId===toId)return items;
+    const destination=existing??{id:crypto.randomUUID(),memberIds:[],parents:[],targets:[]};
+    const parents=from.parents.filter(item=>item.factId===factId),targets=from.targets.filter(item=>item.factId===factId);
+    return [...items.map(group=>group.id===fromId?{...group,memberIds:group.memberIds.filter(id=>id!==factId),
+      parents:group.parents.filter(item=>item.factId!==factId),targets:group.targets.filter(item=>item.factId!==factId)}:
+      group.id===destination.id?{...group,memberIds:[...group.memberIds,factId],parents:[...group.parents,...parents],targets:[...group.targets,...targets]}:group),
+      ...(existing?[]:[{...destination,memberIds:[factId],parents,targets}])].filter(group=>group.memberIds.length);
+  });
+  const mergeGroup=(fromId:string,toId:string)=>setGroups(items=>{
+    const from=items.find(group=>group.id===fromId);
+    if(!from||fromId===toId)return items;
+    return items.filter(group=>group.id!==fromId).map(group=>group.id===toId?{...group,
+      memberIds:[...group.memberIds,...from.memberIds],parents:[...group.parents,...from.parents],targets:[...group.targets,...from.targets]}:group);
+  });
+  const membership=new Map<string,string[]>();
+  for(const group of groups)for(const factId of group.memberIds)membership.set(factId,[...(membership.get(factId)??[]),group.id]);
+  const groupErrors=facts.flatMap(fact=>{
+    const owners=membership.get(fact.id)??[];
+    if(owners.length!==1)return [`${fact.label} must belong to exactly one batch.`];
+    return fact.requiredParentFactIds.filter(parent=>membership.has(parent)&&!membership.get(parent)?.includes(owners[0]!))
+      .map(()=>`${fact.label} must be in the same batch as its source parent.`);
+  });
   const setParent=(groupId:string,factId:string,patch:Partial<{catalogEntityId:string;catalogVersion:number}>)=>
     setGroups(items=>items.map(group=>{if(group.id!==groupId)return group;
       const existing=group.parents.find(parent=>parent.factId===factId)??{factId,catalogEntityId:"",catalogVersion:0};
@@ -187,7 +269,7 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
       return {...group,targets:[...group.targets.filter(target=>target.factId!==factId),{...existing,...patch}]};
     }));
   const save=async()=>{
-    if(!detail.revision)return;
+    if(!detail.revision||groupErrors.length)return;
     setBusy(true);try{const result=await ingestApi.regroupSource(sourceId,{requestId:crypto.randomUUID(),expectedRevision:detail.revision,
       groups:groups.map(group=>({...group,parents:group.parents.filter(parent=>parent.catalogEntityId||parent.catalogVersion),
         targets:group.targets.filter(target=>target.catalogEntityId||target.baseCatalogVersion)}))});
@@ -199,14 +281,21 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
       reload();}catch(reason){void message.error(err(reason));reload();}finally{setBusy(false);}
   };
   if(!facts.length)return null;
-  return <Card title="Fact groups" extra={<Text type="secondary">Every fact and its source parent must stay in one complete group.</Text>}>
-    <Space direction="vertical" className="full-width">
-      {groups.map((group,index)=><div key={group.id}><Space wrap className="full-width"><Text strong>Batch {index+1}</Text>
-        <Select mode="multiple" style={{minWidth:280,flex:1}} aria-label={`Facts in batch ${index+1}`} value={group.memberIds}
-          options={facts.map(fact=>({value:fact.id,label:fact.label}))}
-          onChange={memberIds=>setGroups(items=>items.map(current=>current.id===group.id?{...current,memberIds}:current))}/>
-        <Button disabled={groups.length===1} onClick={()=>setGroups(items=>items.filter(current=>current.id!==group.id))}>Remove batch</Button>
-      </Space>{facts.filter(fact=>group.memberIds.includes(fact.id)&&!fact.requiredParentFactIds.length&&
+  return <Card title="Catalog fact groups" extra={<Text type="secondary">Move a fact to split a batch, or merge complete batches.</Text>}>
+    <Space direction="vertical" className="full-width" size="middle">
+      {groupErrors.length?<Alert type="warning" message="Finish grouping before saving" description={groupErrors.join(" ")}/>:null}
+      {groups.map((group,index)=><div key={group.id} className="source-batch"><div className="source-review-heading"><div><Text strong>Batch {index+1}</Text>
+        <Text type="secondary"> · {group.memberIds.length} {group.memberIds.length===1?"fact":"facts"}</Text></div>
+        {groups.length>1?<Select aria-label={`Merge batch ${index+1} into`} placeholder="Merge into another batch" style={{minWidth:210}}
+          value={undefined} onChange={(target:string)=>mergeGroup(group.id,target)}
+          options={groups.filter(item=>item.id!==group.id).map(item=>({value:item.id,label:`Merge into batch ${groups.indexOf(item)+1}`}))}/>:null}
+      </div><List size="small" dataSource={facts.filter(fact=>group.memberIds.includes(fact.id))} renderItem={fact=><List.Item
+        actions={[<Select key="move" aria-label={`Move ${fact.label}`} placeholder="Move or split" value={undefined}
+          style={{minWidth:160}} onChange={(target:string)=>moveFact(fact.id,group.id,target)}
+          options={[...groups.filter(item=>item.id!==group.id).map(item=>({value:item.id,label:`Move to batch ${groups.indexOf(item)+1}`})),
+            {value:"new",label:"Split into new batch"}]}/>]}>
+        <List.Item.Meta title={fact.label} description={fact.requiredParentFactIds.length?"Keep with its source parent":"Source fact"}/>
+      </List.Item>}/>{facts.filter(fact=>group.memberIds.includes(fact.id)&&!fact.requiredParentFactIds.length&&
         (["crag","sector","wall","boulder","sport_route","multipitch_route","boulder_problem","pitch"].includes(fact.entityType)||
           (fact.entityType==="area"&&fact.namedParent)))
         .map(fact=>{const parent=group.parents.find(item=>item.factId===fact.id);return <Space key={fact.id} wrap className="full-width">
@@ -224,14 +313,14 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
                 value={target?.baseCatalogVersion||null} onChange={value=>setTarget(group.id,fact.id,{baseCatalogVersion:value===null?0:Number(value)})}/>
             </Space>})}
         </Space></details></div>)}
-      <Space><Button onClick={()=>setGroups(items=>[...items,{id:crypto.randomUUID(),memberIds:[],parents:[],targets:[]}])}>Add batch</Button>
-        <Button type="primary" loading={busy} onClick={()=>void save()}>Save groups</Button></Space>
+      <Button type="primary" loading={busy} disabled={Boolean(groupErrors.length)} onClick={()=>void save()}>Save groups and submit when ready</Button>
     </Space>
   </Card>;
 }
 
 export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;access:WorkspaceAccess;onBack:()=>void}){
   const {message,modal}=App.useApp();const [documentId,setDocumentId]=useState<string>();const [cycleId,setCycleId]=useState<string>();
+  const [view,setView]=useState<"review"|"history">();
   const [snapshotPage,setSnapshotPage]=useState(1);
   const [detail,setDetail]=useState<SourceDetail>();const [loading,setLoading]=useState(true);const [revision,setRevision]=useState(0);
   const [busy,setBusy]=useState(false);
@@ -247,8 +336,9 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(false);}
   };
   const remove=async()=>{
-    if(!detail?.revision)return;
-    setBusy(true);try{await ingestApi.removeSource(sourceId,{requestId:crypto.randomUUID(),expectedRevision:detail.revision,confirmSourceId:sourceId});reload();}
+    setBusy(true);try{const current=await ingestApi.sourceDetail(sourceId);
+      if(!current.revision)throw new Error("The current source revision is unavailable.");
+      await ingestApi.removeSource(sourceId,{requestId:crypto.randomUUID(),expectedRevision:current.revision,confirmSourceId:sourceId});reload();}
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(false);}
   };
   const retry=async(batchId:string)=>{
@@ -264,6 +354,7 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
   const web=detail.source.kind==="web";
   const historical=Boolean((detail.cycle&&detail.cycle.id!==detail.currentCycleId)||
     (web&&detail.source.currentDocumentId!==detail.source.documentId));
+  const activeView=detail.pages.length?view??"review":"history";
   return <Space direction="vertical" size="large" className="full-width">
     <Button type="link" icon={<ArrowLeft size={16}/>} onClick={onBack}>Source queue</Button>
     <div className="page-heading"><div><Text className="eyebrow">{web?"MONITORED URL":"FILE SOURCE"}</Text><Title level={2}>{web?"Snapshot history":"Processing history"}</Title></div>
@@ -273,15 +364,21 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
             "Unsubmitted work will be abandoned and live storage purged. Existing RockDB receipts remain.",
           okText:web?"Retire URL":"Remove source",okButtonProps:{danger:true},onOk:remove})}>{web?"Retire URL":"Remove source"}</Button>:null}</Space></div>
     {detail.retired?<Alert type="warning" message={detail.purgeReceipt?"Source removed":"Source removal in progress"}/>:null}
-    {web?<Card title="Snapshots"><List dataSource={detail.snapshots} renderItem={snapshot=><List.Item actions={[<Button key="open" onClick={()=>{setDocumentId(snapshot.documentId??undefined);setCycleId(undefined);}} disabled={!snapshot.documentId}>Open snapshot</Button>]}>
-      <List.Item.Meta title={date(snapshot.capturedAt)} description={<Space><Tag>{snapshot.status}</Tag>{snapshot.purgeReason?<Text>Storage purged</Text>:null}</Space>}/></List.Item>}/>
+    {detail.purgeReceipt&&!detail.retired?<Alert type="success" message="Live storage purged" description="The source receipt, cycle history, and Catalog submission receipts remain."/>:null}
+    {web?<Card title="Snapshot history" extra={documentId?<Button onClick={()=>{setDocumentId(undefined);setCycleId(undefined);setView(undefined);}}>Latest snapshot</Button>:null}>
+      <List dataSource={detail.snapshots} locale={{emptyText:"No changed snapshots captured yet"}} renderItem={snapshot=><List.Item
+        className={snapshot.documentId===detail.source.documentId?"source-selected-snapshot":""}
+        actions={[<Button key="open" onClick={()=>{setDocumentId(snapshot.documentId??undefined);setCycleId(undefined);setView(undefined);}} disabled={!snapshot.documentId}>Open snapshot</Button>]}>
+      <List.Item.Meta title={date(snapshot.capturedAt)} description={<Space wrap><Tag>{friendly(snapshot.status)}</Tag>{snapshot.purgeReason?<Text>Storage purged · receipt retained</Text>:null}
+        {snapshot.archiveSha256?<Text type="secondary">SHA-256 {snapshot.archiveSha256.slice(0,12)}…</Text>:null}</Space>}/></List.Item>}/>
       {detail.snapshotTotal>50?<Pagination current={snapshotPage} pageSize={50} total={detail.snapshotTotal}
         showSizeChanger={false} onChange={setSnapshotPage}/>:null}</Card>:null}
     {detail.cycles.length>1?<Card size="small" title="Processing cycles"><Select aria-label="Processing cycle" style={{minWidth:300}}
       value={detail.cycle?.id} onChange={value=>setCycleId(value)}
       options={detail.cycles.map((cycle,index)=>({value:cycle.id,
         label:`${index===0?"Current cycle":"Earlier cycle"} · ${date(cycle.createdAt)} · ${friendly(cycle.state)}`}))}/></Card>:null}
-    {detail.cycle?<><Card title="Cycle controls"><Space wrap><Tag color={detail.cycle.state==="active"?"blue":"orange"}>{friendly(detail.cycle.state)}</Tag>
+    {detail.cycle?<><Card title="Processing cycle" extra={<Text type="secondary">Started {date(detail.cycle.createdAt)}</Text>}><Space wrap><Tag color={detail.cycle.state==="active"?"blue":"orange"}>{friendly(detail.cycle.state)}</Tag>
+      <Text type="secondary">Parser {friendly(detail.cycle.runStatus)}</Text>
       {access.operate&&detail.cycle.state!=="ended"&&!detail.retired&&!historical?<>
         {detail.cycle.state==="active"?<Button disabled={busy} onClick={()=>void control("suspend")}>{web?"Suspend monitoring and processing":"Suspend processing"}</Button>:
           <Button disabled={busy} onClick={()=>void control("continue")}>{web?"Continue monitoring":"Continue processing"}</Button>}
@@ -294,20 +391,24 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
       </Card>:null}
       {!detail.copyReady&&!historical&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Page approval starts after RockDB verifies the source hash and size."/>:null}
       {detail.workflowBlockers.length?<Alert type="warning" message="Review needs attention" description={detail.workflowBlockers.join("; ")}/>:null}
-      {detail.pages.length?<PageReview detail={detail} sourceId={sourceId} reload={reload} access={access} readOnly={historical}/>:null}
-      {access.operate&&access.review&&!historical&&detail.cycle.state==="active"&&detail.pages.length&&!detail.batches.length?<GroupEditor
+      {detail.pages.length?<div className="source-detail-tabs" role="group" aria-label="Source detail view">
+        <Button type={activeView==="review"?"primary":"default"} onClick={()=>setView("review")}>Review pages <Tag>{detail.pages.filter(page=>page.decision==="pending").length} pending</Tag></Button>
+        <Button type={activeView==="history"?"primary":"default"} onClick={()=>setView("history")}>Processing history</Button></div>:null}
+      {activeView==="review"&&detail.pages.length?<PageReview detail={detail} sourceId={sourceId} reload={reload} access={access} readOnly={historical}/>:null}
+      {activeView==="review"&&access.operate&&access.review&&!historical&&detail.cycle.state==="active"&&detail.pages.length&&!detail.batches.length?<GroupEditor
         key={`${detail.cycle.id}:${detail.grouping?.revision??0}:${detail.pages.map(page=>page.proposedOutputSha256).join(":")}`}
         detail={detail} sourceId={sourceId} reload={reload}/>:null}
       {detail.batches.length?<Card title="Catalog batches"><List dataSource={detail.batches} renderItem={batch=><List.Item actions={access.review&&
         !detail.retired&&detail.cycle?.state==="active"&&batch.succeeded<batch.total?[<Button key="retry" disabled={busy} onClick={()=>void retry(batch.id)}>Retry submission</Button>]:[]}>
-        {batch.succeeded} of {batch.total} proposals submitted · {batch.id}</List.Item>}/></Card>:null}
-      <Card title="Cycle timeline"><Timeline items={detail.timeline.map(event=>({children:<Space direction="vertical" size={0}><Text strong>{friendly(event.kind)} · {date(event.at)}</Text><pre className="source-fact-json">{JSON.stringify(event.details,null,2)}</pre></Space>}))}/></Card>
+        <List.Item.Meta title={batch.succeeded===batch.total?"Submitted to RockDB":"Submission needs attention"}
+          description={`${batch.succeeded} of ${batch.total} proposals submitted · ${batch.id}`}/></List.Item>}/></Card>:null}
+      {activeView==="history"?<CycleTimeline events={detail.timeline}/>:null}
     </>:<><Alert type="info" message={web?"Waiting for the first captured snapshot":"Preparing this file"}/>
       {web&&access.operate&&!detail.retired?<Card title="Monitoring controls"><Space>
         <Tag>{friendly(detail.source.monitorState??"active")}</Tag>
         <Button disabled={busy} onClick={()=>void control(detail.source.monitorState==="paused"?"continue":"suspend")}>
           {detail.source.monitorState==="paused"?"Continue monitoring":"Suspend monitoring and processing"}</Button>
-      </Space></Card>:null}</>}
+      </Space></Card>:null}<CycleTimeline events={detail.timeline}/></>}
   </Space>;
 }
 
