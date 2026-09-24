@@ -228,7 +228,7 @@ services:
     tmpfs:
       - "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=62005,gid=62005,mode=0700"
     pids_limit: 128
-    mem_limit: 2560m
+    mem_limit: 2048m
     cpus: 2.0
 
   web-capture:

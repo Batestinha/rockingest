@@ -260,6 +260,31 @@ class CaptureDatabaseTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) n FROM ingestion_runs WHERE source_document_id=%s',[rows[0]['source_document_id']]).fetchone()['n'],1)
         self.assertTrue(all(c[2].is_file() for c in captures))
 
+    def test_duplicate_capture_restores_missing_original_and_requeues_failed_ingestion(self):
+        from psycopg.types.json import Jsonb
+        fixture=os.environ.get('CAPTURE_TEST_PDF')
+        source=self.root/'source.pdf' if fixture else self.pdf(self.root)
+        if fixture:
+            source.write_bytes(Path(fixture).read_bytes())
+        digest=file_sha256(source)
+        original=self.root/'originals'/f'{digest}-legacy.pdf'
+        with self.db.connect() as conn:
+            document_id=conn.execute("""INSERT INTO source_documents(original_filename,media_type,sha256,storage_path,
+                source_rights,status,source_kind,metadata) VALUES (%s,'application/pdf',%s,%s,'personal_use','failed',
+                'file_upload',%s) RETURNING id""",[source.name,digest,str(original),Jsonb({'sizeBytes':source.stat().st_size})]).fetchone()['id']
+            conn.execute("INSERT INTO ingestion_runs(source_document_id,status,service_class) VALUES (%s,'failed','foreground')",[document_id])
+        second_capture,second_job,_=self.capture(source)
+        process_preparation(self.db,second_job,self.root)
+        with self.db.connect() as conn:
+            second=conn.execute('SELECT state,source_document_id FROM source_captures WHERE id=%s',[second_capture]).fetchone()
+            jobs=conn.execute('SELECT status FROM ingestion_runs WHERE source_document_id=%s ORDER BY created_at,id',[document_id]).fetchall()
+            document=conn.execute('SELECT status FROM source_documents WHERE id=%s',[document_id]).fetchone()
+        self.assertEqual(second['state'],'promoted')
+        self.assertEqual(second['source_document_id'],document_id)
+        self.assertEqual([row['status'] for row in jobs],['failed','queued'])
+        self.assertEqual(document['status'],'queued')
+        self.assertEqual(file_sha256(original),file_sha256(source))
+
     def test_crash_after_promotion_replays_input_deletion_without_deleting_source(self):
         from psycopg.types.json import Jsonb
         source=self.pdf(self.root,hidden=True)

@@ -231,7 +231,18 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                 created = document is not None
                 if not document:
                     document = conn.execute("SELECT * FROM source_documents WHERE sha256=%s AND source_kind='file_upload' FOR UPDATE", [digest]).fetchone()
-                    if not document or document['metadata'].get('originalDeletedAt') or file_sha256(Path(document['storage_path'])) != digest:
+                    if not document or document['metadata'].get('originalDeletedAt'):
+                        raise PreparationError('existing_source_unavailable')
+                    existing_path = Path(document['storage_path'])
+                    if (existing_path.is_symlink() or
+                            not existing_path.resolve().is_relative_to((storage_dir/'originals').resolve())):
+                        raise PreparationError('existing_source_unavailable')
+                    if not existing_path.exists():
+                        # A prior failed run can leave a document row after its
+                        # original disappears. The newly verified capture has
+                        # the same SHA, so restore the original immutable path.
+                        publish(target, existing_path, digest)
+                    elif not existing_path.is_file() or file_sha256(existing_path) != digest:
                         raise PreparationError('existing_source_unavailable')
                 document_id = str(document['id'])
                 stack = evidence.get('ocrStack')
@@ -288,9 +299,13 @@ def process_preparation(db, job_id: str, storage_dir: Path):
                 conn.execute("""UPDATE source_captures SET state='promoted',source_document_id=%s,workspace_document_id=%s,
                     deletion_state=%s,updated_at=now() WHERE id=%s""",[document_id,workspace_id,deletion,capture['id']])
                 conn.execute("UPDATE capture_preparation_jobs SET state='succeeded',phase='promoted',completed_at=now() WHERE id=%s",[job_id])
-                if created:
-                    conn.execute("""INSERT INTO ingestion_runs(source_document_id,status,parser_plan,service_class)
-                        VALUES (%s,'queued',%s,'foreground')""",[document_id,Jsonb({'strategy':'deterministic_then_codex','cleanupReceiptId':str(receipt['id'])})])
+                if created or document['status'] in ('failed', 'queued'):
+                    active = conn.execute("""SELECT 1 FROM ingestion_runs WHERE source_document_id=%s
+                        AND status IN ('queued','processing') LIMIT 1""", [document_id]).fetchone()
+                    if not active:
+                        conn.execute("UPDATE source_documents SET status='queued',updated_at=now() WHERE id=%s", [document_id])
+                        conn.execute("""INSERT INTO ingestion_runs(source_document_id,status,parser_plan,service_class)
+                            VALUES (%s,'queued',%s,'foreground')""",[document_id,Jsonb({'strategy':'deterministic_then_codex','cleanupReceiptId':str(receipt['id'])})])
         delete_replaced_inputs(db, storage_dir)
     except Exception as error:
         code = error.code if isinstance(error, PreparationError) else 'preparation_storage_full' if isinstance(error,OSError) and error.errno==errno.ENOSPC else 'preparation_failed'
