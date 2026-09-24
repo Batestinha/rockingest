@@ -112,6 +112,15 @@ class SourceEvidenceTest(unittest.TestCase):
                              image_storage_path=None, text_content="", artifact={})
                 for number in (1, 2)
             ]
+            parsed_pages: list[int] = []
+            selected_ranges: list[tuple[int, int]] = []
+
+            def selected_pages(*_args: object, page_range: tuple[int, int]):
+                selected_ranges.append(page_range)
+                for artifact in artifacts:
+                    if page_range[0] <= artifact.page_number <= page_range[1]:
+                        parsed_pages.append(artifact.page_number)
+                        yield artifact
             base_job = IngestionJob(
                 run_id="11111111-1111-1111-1111-111111111111",
                 source_document_id="22222222-2222-2222-2222-222222222222",
@@ -126,7 +135,8 @@ class SourceEvidenceTest(unittest.TestCase):
             first_database = _CheckpointDatabase()
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
-                patch("climbing_ingest_worker.main.iter_document_pages", return_value=iter(artifacts)),
+                patch("climbing_ingest_worker.main.native_pdf_page_count", return_value=2),
+                patch("climbing_ingest_worker.main.iter_document_pages", side_effect=selected_pages),
                 patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
                 patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
                 patch("climbing_ingest_worker.main.time.monotonic", side_effect=[0.0, 751.0]),
@@ -136,12 +146,17 @@ class SourceEvidenceTest(unittest.TestCase):
             self.assertTrue(first_database.cleared)
             self.assertTrue(first_database.yielded)
             self.assertFalse(first_database.completed)
+            self.assertEqual(parsed_pages, [1])
+            self.assertEqual(selected_ranges, [(1, 2)])
 
             resumed_database = _CheckpointDatabase()
             resumed_job = IngestionJob(**{**base_job.__dict__, "next_page_number": 2})
+            parsed_pages.clear()
+            selected_ranges.clear()
             with (
                 patch("climbing_ingest_worker.main.get_config", return_value=config),
-                patch("climbing_ingest_worker.main.iter_document_pages", return_value=iter(artifacts)),
+                patch("climbing_ingest_worker.main.native_pdf_page_count", return_value=2),
+                patch("climbing_ingest_worker.main.iter_document_pages", side_effect=selected_pages),
                 patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
                 patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
                 patch("climbing_ingest_worker.main.time.monotonic", return_value=0.0),
@@ -151,6 +166,44 @@ class SourceEvidenceTest(unittest.TestCase):
             self.assertFalse(resumed_database.cleared)
             self.assertFalse(resumed_database.yielded)
             self.assertTrue(resumed_database.completed)
+            self.assertEqual(parsed_pages, [2])
+            self.assertEqual(selected_ranges, [(2, 2)])
+
+    def test_process_job_streams_pdf_ranges_across_docling_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "guide.pdf"
+            source.write_bytes(b"immutable guide")
+            job = IngestionJob(
+                run_id="11111111-1111-1111-1111-111111111111",
+                source_document_id="22222222-2222-2222-2222-222222222222",
+                storage_path=str(source), media_type="application/pdf",
+                original_filename=source.name,
+            )
+            config = SimpleNamespace(
+                storage_dir=Path(tmp), work_quantum_seconds=780, poll_interval_seconds=5.0,
+            )
+            selected_ranges: list[tuple[int, int]] = []
+
+            def selected_pages(*_args: object, page_range: tuple[int, int]):
+                selected_ranges.append(page_range)
+                for number in range(page_range[0], page_range[1] + 1):
+                    yield PageArtifact(page_number=number, width=None, height=None,
+                                       image_storage_path=None, text_content="", artifact={})
+
+            database = _CheckpointDatabase()
+            with (
+                patch("climbing_ingest_worker.main.get_config", return_value=config),
+                patch("climbing_ingest_worker.main.native_pdf_page_count", return_value=257),
+                patch("climbing_ingest_worker.main.iter_document_pages", side_effect=selected_pages),
+                patch("climbing_ingest_worker.main.extract_candidates", return_value=[]),
+                patch("climbing_ingest_worker.main.triage_page_for_runtime_review", return_value=None),
+                patch("climbing_ingest_worker.main.time.monotonic", return_value=0.0),
+            ):
+                self.assertTrue(process_job(database, job))
+            self.assertEqual(selected_ranges, [(1, 256), (257, 257)])
+            self.assertEqual(len(database.checkpoints), 257)
+            self.assertEqual(database.checkpoints[-1], (258, 257))
+            self.assertTrue(database.completed)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ from .heavy_job import heavy_job_lease
 from .host_pressure import automation_pause_reason
 from .llm import triage_page_for_runtime_review, with_deterministic_provenance
 from .parser_version import DETERMINISTIC_PARSER_VERSION
-from .parsers import iter_document_pages
+from .parsers import iter_document_pages, native_pdf_page_count
 from .source_asset_storage import promote_page_assets
 from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
@@ -89,28 +89,43 @@ def process_job(db: Database, job: IngestionJob) -> bool:
         message="Document parsing started.",
         payload={"storagePath": job.storage_path},
     )
-    page_artifacts = iter_document_pages(
-        job.media_type,
-        source_path,
-        config.storage_dir,
-        job.source_document_id,
-        job.run_id,
-    )
-    page_count = 0
     rendered_table_pages = 0
     queued_runtime_reviews = 0
     candidate_count = 0
     if job.next_page_number == 1:
         db.clear_pending_candidates(job)
     page_count = job.next_page_number - 1
-    remaining_artifacts = [
-        artifact for artifact in page_artifacts if artifact.page_number >= job.next_page_number
-    ]
-    total_page_count = page_count + len(remaining_artifacts)
+    is_pdf = job.media_type == "application/pdf" or source_path.suffix.casefold() == ".pdf"
+    if is_pdf:
+        total_page_count = native_pdf_page_count(source_path)
+        if job.next_page_number > total_page_count + 1:
+            raise ValueError("Ingestion checkpoint exceeds immutable PDF page count")
+
+        def remaining_pdf_pages():
+            # Docling accepts bounded ranges. Resume at the first unwritten
+            # page and keep only one page artifact live at a time.
+            for first in range(job.next_page_number, total_page_count + 1, 256):
+                last = min(first + 255, total_page_count)
+                yield from iter_document_pages(
+                    job.media_type, source_path, config.storage_dir,
+                    job.source_document_id, job.run_id, page_range=(first, last),
+                )
+
+        remaining_artifacts = remaining_pdf_pages()
+    else:
+        remaining_artifacts = [
+            artifact for artifact in iter_document_pages(
+                job.media_type, source_path, config.storage_dir,
+                job.source_document_id, job.run_id,
+            ) if artifact.page_number >= job.next_page_number
+        ]
+        total_page_count = page_count + len(remaining_artifacts)
     for artifact_index, artifact in enumerate(remaining_artifacts):
         if not db.cycle_allowed(job.run_id):
             db.yield_job(job)
             return False
+        if is_pdf and artifact.page_number != page_count + 1:
+            raise RuntimeError("Bounded PDF parser returned an unexpected page identity")
         page_count += 1
         db.write_campaign_event(
             job=job,
@@ -258,7 +273,9 @@ def process_job(db: Database, job: IngestionJob) -> bool:
             next_page_number=artifact.page_number + 1,
             page_count=total_page_count,
         )
-        if artifact_index + 1 < len(remaining_artifacts) and time.monotonic() >= quantum_deadline - 30:
+        has_more_pages = (artifact.page_number < total_page_count if is_pdf
+                          else artifact_index + 1 < len(remaining_artifacts))
+        if has_more_pages and time.monotonic() >= quantum_deadline - 30:
             db.yield_job(job)
             db.write_campaign_event(
                 job=job,
@@ -275,6 +292,8 @@ def process_job(db: Database, job: IngestionJob) -> bool:
             logger.info("Checkpointed ingestion run %s after page %s", job.run_id, artifact.page_number)
             return False
 
+    if is_pdf and page_count != total_page_count:
+        raise RuntimeError("Bounded PDF parser did not return every expected page")
     if not db.cycle_allowed(job.run_id):
         db.yield_job(job)
         return False

@@ -1705,12 +1705,16 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
 
 
 def iter_document_pages(media_type: str, path: Path, storage_dir: Path, source_document_id: str,
-                        ingestion_run_id: str | None = None) -> Iterator[PageArtifact]:
+                        ingestion_run_id: str | None = None, *,
+                        page_range: tuple[int, int] | None = None) -> Iterator[PageArtifact]:
     for parser in default_parsers():
         if parser.can_parse(media_type, path):
             if isinstance(parser, DoclingParser):
-                yield from parser.iter_parse(media_type, path, storage_dir, source_document_id, ingestion_run_id)
+                yield from parser.iter_parse(media_type, path, storage_dir, source_document_id,
+                                             ingestion_run_id, page_range=page_range)
             else:
+                if page_range is not None:
+                    raise ValueError("Selected source page range requires the Docling parser")
                 yield from parser.parse(media_type, path, storage_dir, source_document_id, ingestion_run_id)
             return
     raise RuntimeError(f"No parser available for {media_type}")
