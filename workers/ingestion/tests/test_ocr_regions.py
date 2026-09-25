@@ -146,6 +146,16 @@ class OcrRegionsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             apply_action(region, self.action("ai_transcription", text="new text", role="text", boundingBox={"x": 0, "y": 0, "width": 1, "height": 1}), runtime_review_id="review")
 
+    def test_visual_box_rounding_is_clipped_to_immutable_crop(self):
+        region = self.region()
+        crop = region["boundingBox"]
+        rounded = {**crop, "y": crop["y"] - 2e-9, "height": crop["height"] + 4e-9}
+        result = apply_action(region, self.action("ai_transcription", text="new text", role="text", boundingBox=rounded), runtime_review_id="review")
+        self.assertEqual(result["textProvenance"]["boundingBox"], crop)
+        outside = {**crop, "height": crop["height"] + 5e-8}
+        with self.assertRaisesRegex(ValueError, "outside"):
+            apply_action(region, self.action("ai_transcription", text="new text", role="text", boundingBox=outside), runtime_review_id="review")
+
     def incomplete_table(self):
         rows=[]
         for index,values in enumerate((("1","","6a"),("2","Clear Sky","6b"))):

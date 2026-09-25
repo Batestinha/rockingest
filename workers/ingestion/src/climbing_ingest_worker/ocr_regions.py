@@ -21,6 +21,7 @@ CLASSIFIER_VERSION = "region-roles-v3"
 MAX_WORDS = 4000
 MAX_TEXT_CHARS = 24000
 MAX_RETRIES = 2
+BBOX_ROUNDING_TOLERANCE = 1e-8
 OCR_TIMEOUT_SECONDS = 30
 RECIPES: dict[str, dict[str, Any]] = {
     "deskew_gray_psm6": {"preprocessing": "deskew_gray", "psm": 6, "rotation": 0},
@@ -569,8 +570,21 @@ def apply_action(region: Mapping[str, Any], action: Mapping[str, Any], *, runtim
     elif kind == "ai_transcription":
         bbox = validate_bbox(action["boundingBox"])
         original = validate_bbox(region["boundingBox"])
-        if bbox["x"] < original["x"] or bbox["y"] < original["y"] or bbox["x"] + bbox["width"] > original["x"] + original["width"] + 1e-9 or bbox["y"] + bbox["height"] > original["y"] + original["height"] + 1e-9:
+        if (bbox["x"] < original["x"] - BBOX_ROUNDING_TOLERANCE
+                or bbox["y"] < original["y"] - BBOX_ROUNDING_TOLERANCE
+                or bbox["x"] + bbox["width"] > original["x"] + original["width"] + BBOX_ROUNDING_TOLERANCE
+                or bbox["y"] + bbox["height"] > original["y"] + original["height"] + BBOX_ROUNDING_TOLERANCE):
             raise ValueError("Visual transcription box is outside its evidence crop")
+        # Decimal rendering of the same pixel box can differ by a few billionths.
+        # Store the intersection so visual provenance never extends past the crop.
+        if all(abs(bbox[key] - original[key]) <= BBOX_ROUNDING_TOLERANCE for key in bbox):
+            bbox = original
+        else:
+            left = max(bbox["x"], original["x"])
+            top = max(bbox["y"], original["y"])
+            right = min(bbox["x"] + bbox["width"], original["x"] + original["width"])
+            bottom = min(bbox["y"] + bbox["height"], original["y"] + original["height"])
+            bbox = {"x": left, "y": top, "width": right - left, "height": bottom - top}
         observed = any(normalize_ocr_text(str(h.get("text", ""))) == normalize_ocr_text(action["text"]) for h in region.get("hypotheses", []))
         result.update({"role": action["role"], "admittedText": action["text"], "ordinaryProse": action["role"] in TEXT_ROLES, "admissionBasis": "codex_visual_corroboration", "rejectionReason": None, "textProvenance": {
             "origin": "codex_visual_transcription", "cropSha256": action["cropSha256"],
