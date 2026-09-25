@@ -702,6 +702,8 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     return { action: "lease_busy" };
   }
   let queueJob: CodexJob | null = null;
+  let stage = "claim_job";
+  let responseLength = 0;
   try {
     queueJob = await claimCodexJob(pool, workload);
     if (!queueJob) return { action: "idle" };
@@ -738,6 +740,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
       await heavyLease.release("completed");
       return { action: "matched_topo_labels", jobId: queueJob.id, ...result };
     }
+    stage = "export_context";
     const context = await exportCodexCandidateReviewContexts(pool, {
       documentId: document.sourceDocumentId,
       ingestionRunId: document.ingestionRunId,
@@ -770,6 +773,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
         model: config.model
       }
     });
+    stage = "codex_exec";
     const response = await runCodexExec(config, async (workspace) => {
       const stagedContext = await stageCandidateReviewImages(context, workspace);
       const taskInstructions = repairTask
@@ -779,10 +783,14 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
         : "";
       return buildPrompt(stagedContext) + taskInstructions;
     });
-    const payload = CodexCandidateDecisionImportSchema.parse(
-      JSON.parse(extractJsonObjectText(response)) as unknown
-    );
+    responseLength = response.length;
+    stage = "parse_response";
+    const raw = JSON.parse(extractJsonObjectText(response)) as unknown;
+    stage = "validate_decisions";
+    const payload = CodexCandidateDecisionImportSchema.parse(raw);
+    stage = "check_coverage";
     assertExactCandidateDecisionCoverage(payload.decisions, context.candidates);
+    stage = "stage_import";
     const result = await stageCodexCandidateDecisionImport(pool, payload);
     await recordCandidateAutomationEvent(document, {
       eventType: "codex_decisions_imported",
@@ -800,6 +808,14 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     };
   } catch (error) {
     const code = codexErrorCode(error);
+    const diagnostic = {
+      stage,
+      errorType: error instanceof Error ? error.constructor.name : typeof error,
+      ...(responseLength ? { responseLength } : {}),
+      ...(error instanceof z.ZodError ? {
+        issuePaths: error.issues.slice(0, 5).map((issue) => issue.path.map(String).join("."))
+      } : {})
+    };
     let nextRetryAt: string | null = null;
     if (queueJob) {
       if (code === "subscription_rate_limited") {
@@ -820,6 +836,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
         : "failed",
       jobId: queueJob?.id ?? null,
       errorCode: code,
+      diagnostic,
       nextRetryAt
     };
   }
