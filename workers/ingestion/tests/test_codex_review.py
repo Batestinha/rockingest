@@ -344,6 +344,45 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
         self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
 
+    def test_auto_review_coercion_replaces_repeated_or_exhausted_ocr_retry(self) -> None:
+        for retry_count, proposed_recipe in ((1, "table_rules_contrast_psm6"), (2, "contrast_psm6")):
+            with self.subTest(retry_count=retry_count):
+                context = {
+                    "sourcePageId": "page-1",
+                    "pageArtifact": {"ocrRegionSet": {"regions": [{
+                        "regionId": "region-1",
+                        "cropSha256": "a" * 64,
+                        "retryCount": retry_count,
+                        "adjudication": {
+                            "action": "retry_with_recipe",
+                            "recipe": "table_rules_contrast_psm6",
+                        },
+                    }]}},
+                }
+                record = {
+                    "ingestionRunId": "run-1",
+                    "sourceDocumentId": "document-1",
+                    "sourcePageId": "page-1",
+                    "result": {
+                        "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+                        "passRecommendation": "pass",
+                        "ocrActions": [{
+                            "action": "retry_with_recipe",
+                            "regionId": "region-1",
+                            "cropSha256": "a" * 64,
+                            "reason": "Try this recipe.",
+                            "recipe": proposed_recipe,
+                        }],
+                    },
+                }
+
+                records, stats = _coerce_auto_review_records([record], [context])
+                result = normalize_review_result(records[0])
+
+                self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+                self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
+                self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+
     def test_run_codex_exec_reports_timeouts(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {
             "PATH": "/usr/bin:/bin",

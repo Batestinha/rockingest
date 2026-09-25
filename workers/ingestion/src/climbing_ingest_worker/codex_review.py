@@ -1150,7 +1150,18 @@ def _coerce_auto_review_records(
                 if not isinstance(region_id, str) or not isinstance(crop_sha256, str):
                     continue
                 action = actions_by_region.get(region_id)
-                if isinstance(action, dict) and action.get("cropSha256") == crop_sha256:
+                prior_action = region.get("adjudication")
+                repeated_retry = (
+                    isinstance(action, dict)
+                    and action.get("action") == "retry_with_recipe"
+                    and (
+                        isinstance(region.get("retryCount"), int) and region["retryCount"] >= 2
+                        or isinstance(prior_action, Mapping)
+                        and prior_action.get("action") == "retry_with_recipe"
+                        and prior_action.get("recipe") == action.get("recipe")
+                    )
+                )
+                if isinstance(action, dict) and action.get("cropSha256") == crop_sha256 and not repeated_retry:
                     complete_actions.append(action)
                     continue
                 missing_actions += 1
