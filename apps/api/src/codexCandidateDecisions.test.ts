@@ -137,6 +137,23 @@ describe("Codex candidate decisions", () => {
     assert.ok(exported.safetyPolicy.blockedEntityTypes.includes("hazard_note"));
     assert.equal(exported.safetyPolicy.blockedEntityTypes.includes("access_note"), false);
     assert.equal(exported.candidates.length, 1);
+    assert.match(exported.instructions, /field objects.*never scalar strings or booleans/u);
+  });
+
+  it("includes one retry of schema-blocked edited payloads in active contexts", async () => {
+    let statement = "";
+    const client = {
+      async query(sql: string, values: unknown[] = []) {
+        statement = sql;
+        assert.deepEqual(values, [sourceDocumentId, ingestionRunId, 8]);
+        return { rowCount: 0, rows: [] };
+      }
+    };
+    await exportCodexCandidateReviewContexts(client, {
+      state: "active", documentId: sourceDocumentId, ingestionRunId, limit: 8
+    });
+    assert.match(statement, /count\(\*\) FROM codex_candidate_decision_proposals prior[\s\S]*= 1/u);
+    assert.match(statement, /Codex edited payload failed candidate schema validation:/u);
   });
 
   it("allows low-risk Codex approval when Codex verified source evidence", () => {

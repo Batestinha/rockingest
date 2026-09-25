@@ -1,6 +1,7 @@
 import { CandidatePayloadSchema, type CandidatePayload } from "@topomare/rockingest-core";
 import { z } from "zod";
 import { findOrCreateReviewer, type QueryClient } from "./reviewers.js";
+import { RETRIABLE_INVALID_EDIT_SQL } from "./codexCandidateReviewQueue.js";
 
 const CodexReviewDecisionSchema = z.enum(["approved", "edited", "rejected", "needs_more_context"]);
 const CodexRiskClassSchema = z.enum(["low", "medium", "high"]);
@@ -266,13 +267,13 @@ export async function exportCodexCandidateReviewContexts(
 
   if (query.state === "active") {
     where.push(`(
-      c.review_state = 'pending'
-      OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note')
-    )`);
-    where.push(`NOT EXISTS (
-      SELECT 1
-      FROM codex_candidate_decision_proposals proposal
-      WHERE proposal.candidate_entity_id = c.id
+      ((c.review_state = 'pending'
+        OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note'))
+        AND NOT EXISTS (
+          SELECT 1 FROM codex_candidate_decision_proposals proposal
+          WHERE proposal.candidate_entity_id = c.id
+        ))
+      OR ${RETRIABLE_INVALID_EDIT_SQL}
     )`);
   } else if (query.state !== "all") {
     params.push(query.state);
@@ -365,6 +366,7 @@ export async function exportCodexCandidateReviewContexts(
       "Verify every promoted field against source page text, images, citations, and rendered table evidence.",
       "Use approved only when the parser payload already exactly matches the source evidence.",
       "Use edited with editedPayload when Codex can produce the corrected final candidate from the source evidence.",
+      "For editedPayload, copy candidate.rawPayload as the typed base. Keep entityType, field objects, raw values, and existing source citations. Change only source-verified field values; name, grade, sourceLabel, sitStart and other extracted fields must remain objects with value, never scalar strings or booleans. Never invent a citation; if a correction lacks source evidence, choose needs_more_context.",
       "For route or boulder candidates, do not reject an otherwise exact route fact solely because the same source row contains EXPO or another warning when normalizedPayload.safetyWarnings preserves that warning for explicit review; in that case use approved with medium riskClass.",
       "Derived placeholder names such as Unnamed boulder 10 are acceptable only when the source citation contains a placeholder name and normalizedPayload.sourceNameState is source_placeholder.",
       "Access notes are promotable when the payload exactly preserves the source access text/status and citations were checked.",

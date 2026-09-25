@@ -97,7 +97,7 @@ function loadConfig(): CodexCandidateAutomationConfig {
   return {
     runOnce: envBool("CODEX_CANDIDATE_AUTOMATION_RUN_ONCE"),
     pollIntervalSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS", 20, 1),
-    limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 25, 1), 100),
+    limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 8, 1), 100),
     timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60),
     model: "gpt-5.6-luna",
     command: commandFromEnv()
@@ -239,6 +239,7 @@ function buildPrompt(context: unknown): string {
     "Return only valid JSON matching schemaVersion codex-candidate-decisions-v1.",
     "Use approved only when the candidate payload already exactly matches the source.",
     "Use edited when you can provide the corrected final candidate payload from source evidence.",
+    "For editedPayload, copy that candidate.rawPayload as the typed base, preserving entityType, each field object, raw values, and existing source citations. Change only source-verified field values. Fields such as name, grade, sourceLabel, and sitStart must remain objects with value; never flatten them to strings or booleans. Never invent a citation; if a correction lacks source evidence, use needs_more_context.",
     "For sport_route/boulder/multipitch route rows, approve when sourceLabel, name, grade, and normalizedPayload.protectionCount/rawProtectionText preserve the source protection column; do not edit solely to replace an expanded human-readable protection string such as '7 protection points'.",
     "Use rejected for false positives.",
     "Access notes can be approved when the payload exactly preserves source access text/status and citations are checked.",

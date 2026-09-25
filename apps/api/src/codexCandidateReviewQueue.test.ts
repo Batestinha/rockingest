@@ -31,6 +31,9 @@ describe("Codex candidate-review continuation", () => {
     assert.match(statement, /r\.status = 'completed'/u);
     assert.match(statement, /c\.review_state = 'pending'/u);
     assert.match(statement, /codex_candidate_decision_proposals/u);
+    assert.match(statement, /count\(\*\) FROM codex_candidate_decision_proposals prior[\s\S]*= 1/u);
+    assert.match(statement, /prior\.requested_decision = 'edited'/u);
+    assert.match(statement, /Codex edited payload failed candidate schema validation:/u);
     assert.match(statement, /live_job\.state IN \('queued', 'running', 'rate_limited'\)/u);
     assert.match(statement, /LIMIT \$1/u);
     assert.doesNotMatch(statement, /daily|quota|budget|cost/iu);

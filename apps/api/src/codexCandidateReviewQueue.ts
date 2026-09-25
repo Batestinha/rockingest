@@ -9,6 +9,22 @@ interface Queryable {
 
 const MAX_RECONCILIATION_BATCH = 100;
 
+// One retry is allowed when Codex supplied an edited payload with the wrong
+// field shape. The existing blocked proposal remains append-only evidence.
+export const RETRIABLE_INVALID_EDIT_SQL = `(
+  c.review_state = 'needs_more_context'
+  AND (SELECT count(*) FROM codex_candidate_decision_proposals prior
+       WHERE prior.candidate_entity_id = c.id) = 1
+  AND EXISTS (
+    SELECT 1 FROM codex_candidate_decision_proposals prior
+    WHERE prior.candidate_entity_id = c.id
+      AND prior.status = 'blocked'
+      AND prior.requested_decision = 'edited'
+      AND prior.safety_report_json #>> '{blockReasons,0}'
+          LIKE 'Codex edited payload failed candidate schema validation:%'
+  )
+)`;
+
 /**
  * Reconcile durable candidate-review work in bounded batches. The ingestion
  * worker normally creates the first job for a run; this query creates any
@@ -36,13 +52,13 @@ export async function enqueueEligibleCandidateReviewJobs(
             WHERE a.ingestion_run_id=r.id AND retry.state IN ('queued','running'))
           AND rockingest_page_adjudications_complete(r.id)
           AND (
-            c.review_state = 'pending'
-            OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note')
-          )
-          AND NOT EXISTS (
-            SELECT 1
-            FROM codex_candidate_decision_proposals proposal
-            WHERE proposal.candidate_entity_id = c.id
+            ((c.review_state = 'pending'
+              OR (c.review_state = 'needs_more_context' AND c.entity_type = 'access_note'))
+              AND NOT EXISTS (
+                SELECT 1 FROM codex_candidate_decision_proposals proposal
+                WHERE proposal.candidate_entity_id = c.id
+              ))
+            OR ${RETRIABLE_INVALID_EDIT_SQL}
           )
           AND NOT EXISTS (
             SELECT 1
