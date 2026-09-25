@@ -20,7 +20,7 @@ RUN apt-get update \
     jq \
     openssh-client \
     libseccomp2 \
-    libreoffice-writer=4:25.2.3-2+deb13u6 \
+    libreoffice-writer=4:25.2.3-2+deb13u7 \
     python3 \
     python3-venv \
     libgl1=1.7.0-1+b2 \

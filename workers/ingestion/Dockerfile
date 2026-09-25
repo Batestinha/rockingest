@@ -7,7 +7,7 @@ RUN apt-get update \
   && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
     file \
-    libreoffice-writer=4:25.2.3-2+deb13u6 \
+    libreoffice-writer=4:25.2.3-2+deb13u7 \
     libseccomp2 \
     fonts-dejavu-core=2.37-8 \
     libgl1=1.7.0-1+b2 \
