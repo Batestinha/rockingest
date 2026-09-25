@@ -309,6 +309,41 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
         self.assertEqual(stats["synthesizedOcrActionCount"], 1)
 
+    def test_auto_review_coercion_replaces_unsafe_action_before_import(self) -> None:
+        context = {
+            "ingestionRunId": "run-1",
+            "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1",
+            "pageArtifact": {"ocrRegionSet": {"regions": [{
+                "regionId": "region-1",
+                "cropSha256": "a" * 64,
+            }]}},
+        }
+        record = {
+            "ingestionRunId": "run-1",
+            "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1",
+            "result": {
+                "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+                "passRecommendation": "pass",
+                "ocrActions": [{
+                    "action": "retry_with_recipe",
+                    "regionId": "region-1",
+                    "cropSha256": "a" * 64,
+                    "reason": "Try an unsupported recipe.",
+                    "recipe": "invented_psm99",
+                }],
+            },
+        }
+
+        records, stats = _coerce_auto_review_records([record], [context])
+        result = normalize_review_result(records[0])
+
+        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+        self.assertEqual(len(result["ocrActions"]), 1)
+        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+
     def test_run_codex_exec_reports_timeouts(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {
             "PATH": "/usr/bin:/bin",

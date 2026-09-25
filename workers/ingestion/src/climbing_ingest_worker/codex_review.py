@@ -1128,8 +1128,12 @@ def _coerce_auto_review_records(
         page_artifact = review_context.get("pageArtifact")
         region_set = page_artifact.get("ocrRegionSet") if isinstance(page_artifact, Mapping) else None
         regions = region_set.get("regions") if isinstance(region_set, Mapping) else None
-        result = record.get("result")
-        if isinstance(regions, list) and isinstance(result, dict):
+        # Keep the validated result in the record. Otherwise an unsafe action
+        # survives this pass, gets counted as covering its region, and is only
+        # discarded during import after the missing-action repair has run.
+        result = normalize_review_result(record)
+        record["result"] = result
+        if isinstance(regions, list):
             existing_actions = result.get("ocrActions") if isinstance(result.get("ocrActions"), list) else []
             actions_by_region = {
                 str(action.get("regionId")): action
