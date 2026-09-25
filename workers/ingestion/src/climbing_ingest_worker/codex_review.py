@@ -1264,22 +1264,40 @@ def auto_review_once(
                 payload={"mode": mode, "codexJobId": queue_job.id},
             )
 
+        stage = "stage_context"
+        response_length = 0
         try:
             with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
                 staged_context = _stage_runtime_review_images(context, workspace)
                 prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
+                stage = "codex_exec"
                 response_text = _run_codex_exec_locked(
                     _runtime_review_prompt(staged_context),
                     timeout_seconds=timeout_seconds,
                     cwd=workspace,
                     run_id=queue_job.id,
                 )
+            response_length = len(response_text)
+            stage = "parse_response"
             payload = json.loads(_extract_json_object_text(response_text))
+            stage = "normalize_review"
             review_records = normalize_review_records(payload)
             review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+            stage = "import_review"
             review_ids = import_reviews(database_url, {"reviews": review_records})
         except Exception as error:
             code = sanitized_error_code(error)
+            diagnostic: dict[str, Any] = {
+                "stage": stage,
+                "exceptionType": type(error).__name__,
+            }
+            if response_length:
+                diagnostic["responseLength"] = response_length
+            if isinstance(error, json.JSONDecodeError):
+                diagnostic["jsonLine"] = error.lineno
+                diagnostic["jsonColumn"] = error.colno
+            if isinstance(getattr(error, "sqlstate", None), str):
+                diagnostic["sqlstate"] = error.sqlstate
             if code == "subscription_rate_limited":
                 retry_at = rate_limit_job(database_url, queue_job, error)
                 action = "rate_limited"
@@ -1299,12 +1317,13 @@ def auto_review_once(
                     event_type="runtime_review_failed",
                     status=action,
                     message="Codex runtime review did not complete.",
-                    payload={"mode": mode, "errorCode": code, "codexJobId": queue_job.id},
+                    payload={"mode": mode, "errorCode": code, "codexJobId": queue_job.id, "diagnostic": diagnostic},
                 )
             return {
                 "action": action,
                 "jobId": queue_job.id,
                 "errorCode": code,
+                "diagnostic": diagnostic,
                 "nextRetryAt": retry_at.isoformat() if retry_at else None,
             }
 
