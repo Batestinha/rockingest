@@ -14,6 +14,7 @@ from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_PROVIDER,
     DETERMINISTIC_PARSER_VERSION,
     _coerce_auto_review_records,
+    _normalize_auto_review_records,
     _load_page_rows,
     _run_codex_exec,
     import_reviews,
@@ -308,6 +309,33 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(records[0]["result"]["ocrActions"][0]["action"], "uncertain")
         self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
         self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+
+    def test_malformed_auto_review_becomes_explicit_manual_ocr_review(self) -> None:
+        context = {
+            "ingestionRunId": "run-1",
+            "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1",
+            "pageArtifact": {"ocrRegionSet": {"regions": [{
+                "regionId": "region-1", "cropSha256": "a" * 64,
+            }]}},
+        }
+        records = _normalize_auto_review_records({"reviews": [{"result": {"summary": {}}}]}, [context])
+        coerced, stats = _coerce_auto_review_records(records, [context])
+        result = normalize_review_result(coerced[0])
+        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("did not conform", result["summary"]["overallAssessment"])
+
+    def test_invalid_visual_reading_is_discarded_with_manual_review(self) -> None:
+        result = normalize_review_result({"result": {
+            "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+            "passRecommendation": "pass",
+            "visualReadings": [{"kind": "invented"}],
+        }})
+        self.assertEqual(result["visualReadings"], [])
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("Discarded 1 unsafe", result["warnings"][0])
 
     def test_auto_review_coercion_replaces_unsafe_action_before_import(self) -> None:
         context = {

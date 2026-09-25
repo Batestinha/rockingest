@@ -352,6 +352,23 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
                 f"Discarded {rejected_actions} unsafe or unsupported OCR action(s); manual review remains required."
             )
             result["passRecommendation"] = "pass_with_manual_review"
+    if "visualReadings" in result:
+        from .visual_observations import validate_visual_reading
+        readings = result["visualReadings"] if isinstance(result["visualReadings"], list) else []
+        accepted_readings: list[dict[str, Any]] = []
+        rejected_readings = 0 if isinstance(result["visualReadings"], list) else 1
+        for reading in readings[:250]:
+            try:
+                accepted_readings.append(validate_visual_reading(reading))
+            except (TypeError, ValueError):
+                rejected_readings += 1
+        rejected_readings += max(0, len(readings) - 250)
+        result["visualReadings"] = accepted_readings
+        if rejected_readings:
+            result["warnings"].append(
+                f"Discarded {rejected_readings} unsafe or unsupported visual reading(s); manual review remains required."
+            )
+            result["passRecommendation"] = "pass_with_manual_review"
     result["findings"] = _normalize_findings(result["findings"])
     _downgrade_incidental_visual_caption_findings(result)
     result["deterministicFeedback"] = _normalize_feedback_items(result["deterministicFeedback"])
@@ -1090,6 +1107,22 @@ def _missing_runtime_review_record(review_context: Mapping[str, Any], *, reason:
     }
 
 
+def _normalize_auto_review_records(payload: Any, review_contexts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    try:
+        return normalize_review_records(payload)
+    except (TypeError, ValueError):
+        # A malformed model response cannot be imported as evidence. Record a
+        # bounded failed review for each selected page so its OCR regions remain
+        # explicit human work rather than silently blocking the whole run.
+        return [
+            _missing_runtime_review_record(
+                review_context,
+                reason="The Codex response did not conform to the review import schema; manual review is required.",
+            )
+            for review_context in review_contexts
+        ]
+
+
 def _coerce_auto_review_records(
     review_records: Sequence[dict[str, Any]],
     review_contexts: Sequence[Mapping[str, Any]],
@@ -1296,7 +1329,7 @@ def auto_review_once(
             stage = "parse_response"
             payload = json.loads(_extract_json_object_text(response_text))
             stage = "normalize_review"
-            review_records = normalize_review_records(payload)
+            review_records = _normalize_auto_review_records(payload, review_contexts)
             review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
             stage = "import_review"
             review_ids = import_reviews(database_url, {"reviews": review_records})
