@@ -84,6 +84,7 @@ def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
             continue
         expected_tables = expected["tables"]
         actual_tables = route_tables(actual.get("artifact") or {})
+        matched_route_candidates: set[int] = set()
         if len(expected_tables) != len(actual_tables):
             issues.append({"source": "site", "code": "route_table_count", "url": expected["url"],
                            "expected": len(expected_tables), "actual": len(actual_tables)})
@@ -111,6 +112,7 @@ def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
                                    "row": row_number, "actual": len(matching)})
                     continue
                 candidate = matching[0]
+                matched_route_candidates.add(id(candidate))
                 payload = candidate.get("rawPayload") or {}
                 source_name = next((str(value) for key, value in fields.items() if norm(key) in NAME_HEADERS), "")
                 candidate_name = field(payload, "name") or candidate.get("displayName", "")
@@ -135,6 +137,10 @@ def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
                 if required_kind and candidate.get("entityType") != required_kind:
                     issues.append({"source": "site", "code": "candidate_kind", "url": expected["url"], "row": row_number,
                                    "expected": required_kind, "actual": candidate.get("entityType")})
+        for candidate in actual.get("candidates", []):
+            if candidate.get("entityType") in ROUTE_TYPES and id(candidate) not in matched_route_candidates:
+                issues.append({"source": "site", "code": "unexpected_candidate", "url": expected["url"],
+                               "name": candidate.get("displayName"), "candidateId": candidate.get("id")})
     for key, actual in actual_pages.items():
         if key not in expected_pages:
             issues.append({"source": "site", "code": "unexpected_page", "url": actual["sourceUrl"]})
@@ -147,6 +153,7 @@ def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
     if source["pdfSha256"] != document.get("sourceSha256"):
         issues.append({"source": "pdf", "code": "wrong_source_hash"})
     page_map = {page["pageNumber"]: page for page in document.get("pages", [])}
+    matched_candidates: dict[int, set[int]] = {}
     for original in source["routes"]:
         page = page_map.get(original["pageNumber"])
         if page is None:
@@ -165,6 +172,7 @@ def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
             issues.append({"source": "pdf", "code": "candidate_count", "page": original["pageNumber"],
                            "name": original["name"], "label": original["label"], "actual": len(matching)})
             continue
+        matched_candidates.setdefault(original["pageNumber"], set()).add(id(matching[0]))
         payload = matching[0].get("rawPayload") or {}
         grade = field(payload, "grade")
         grade_raw = str((payload.get("grade") or {}).get("raw") or "")
@@ -180,6 +188,11 @@ def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
             issues.append({"source": "pdf", "code": "first_ascent", "page": original["pageNumber"], "name": original["name"]})
         if original["expo"] and "expo!" not in norm(description):
             issues.append({"source": "pdf", "code": "expo_warning", "page": original["pageNumber"], "name": original["name"]})
+    for page_number, page in page_map.items():
+        for candidate in page.get("candidates", []):
+            if candidate.get("entityType") in ROUTE_TYPES and id(candidate) not in matched_candidates.get(page_number, set()):
+                issues.append({"source": "pdf", "code": "unexpected_candidate", "page": page_number,
+                               "name": candidate.get("displayName"), "candidateId": candidate.get("id")})
     return {"expectedPages": 5, "capturedPages": len(page_map), "expectedRoutes": len(source["routes"]),
             "descriptions": sum(bool(row["description"]) for row in source["routes"]),
             "firstAscents": sum(bool(row["firstAscent"]) for row in source["routes"]),
