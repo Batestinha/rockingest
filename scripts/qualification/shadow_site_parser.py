@@ -17,6 +17,7 @@ def main() -> None:
     parser.add_argument("--parser-source", type=Path, required=True)
     parser.add_argument("--site-inventory", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--ingestion-run-id", default="4666e80e-a622-4bfc-88e9-091f1d0ee561")
     args = parser.parse_args()
     sys.path.insert(0, str(args.parser_source.resolve()))
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,7 +26,7 @@ def main() -> None:
     from climbing_ingest_worker.parsers import PageArtifact
     from compare_sources import compare_site
 
-    run_id = "4666e80e-a622-4bfc-88e9-091f1d0ee561"
+    run_id = args.ingestion_run_id
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         conn.execute("SET default_transaction_read_only=on")
         document = conn.execute(

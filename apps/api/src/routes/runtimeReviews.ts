@@ -74,13 +74,20 @@ function candidateFingerprint(payload: CandidatePayload, pageNumber?: number | n
   const grade = fieldValue(payload, "grade");
   const citations = collectCitations(payload);
   const citationText = citations[0]?.sourceText ?? "";
-  return [
+  const base = [
     payload.entityType,
     String(pageNumber ?? ""),
     normalizeFingerprintPart(displayName),
     normalizeFingerprintPart(grade, 24),
     normalizeFingerprintPart(citationText)
   ].join("|");
+  const locator = citations[0]?.sourceLocator;
+  if (locator && typeof locator.tableKey === "string" && locator.tableKey
+      && typeof locator.rowIndex === "number" && Number.isInteger(locator.rowIndex)
+      && locator.rowIndex >= 0) {
+    return `${base}|table:${locator.tableKey}:${locator.rowIndex}`;
+  }
+  return base;
 }
 
 function nonEmptyRecord(value: unknown): Record<string, unknown> | null {

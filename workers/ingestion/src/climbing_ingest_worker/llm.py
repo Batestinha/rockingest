@@ -440,7 +440,7 @@ def candidate_fingerprint(
 ) -> str:
     citations = collect_citations(payload)
     source_text = citations[0].get("sourceText") if citations else ""
-    return "|".join(
+    base = "|".join(
         (
             entity_type,
             str(page_number),
@@ -449,6 +449,13 @@ def candidate_fingerprint(
             _normalize_fingerprint_part(source_text, max_length=80),
         )
     )
+    locator = citations[0].get("sourceLocator") if citations else None
+    if isinstance(locator, dict):
+        table_key = locator.get("tableKey")
+        row_index = locator.get("rowIndex")
+        if isinstance(table_key, str) and table_key and isinstance(row_index, int) and row_index >= 0:
+            return f"{base}|table:{table_key}:{row_index}"
+    return base
 
 
 def with_deterministic_provenance(candidate: dict[str, Any], page: PageArtifact) -> dict[str, Any]:

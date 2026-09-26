@@ -30,6 +30,24 @@ class DeterministicProvenanceTest(unittest.TestCase):
         )
         self.assertEqual(first, second)
 
+    def test_identical_printed_rows_have_distinct_persistence_identity(self) -> None:
+        def route(row_index: int) -> dict:
+            return {
+                "entityType": "sport_route",
+                "name": {"value": "?", "citation": {
+                    "sourceText": "2 | Sector Maminhas | ? | ? | Traditional | Single",
+                    "sourceLocator": {"tableKey": "captured-routes", "rowIndex": row_index},
+                }},
+                "grade": {"value": "?"},
+            }
+        first = candidate_fingerprint(entity_type="sport_route", payload=route(2),
+                                      display_name="?", page_number=14)
+        second = candidate_fingerprint(entity_type="sport_route", payload=route(6),
+                                       display_name="?", page_number=14)
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, candidate_fingerprint(entity_type="sport_route", payload=route(2),
+                                                      display_name="?", page_number=14))
+
     def test_deterministic_provenance_never_claims_model_truth(self) -> None:
         page = PageArtifact(
             page_number=1,
