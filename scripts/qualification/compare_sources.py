@@ -160,6 +160,11 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
                         norm(grade) == norm(item.get("rawValue")) for item in variants) and not (
                         grade.startswith("Proj.") and "proj" in norm(field(payload, "description"))):
                     issues.append({"source": "site", "code": "candidate_grade", "url": expected["url"], "row": row_number})
+                opened_by = str(fields.get("Opened by") or "").strip()
+                if opened_by and opened_by not in {"?", "-"} and norm(opened_by) not in norm(field(payload, "firstAscent")):
+                    issues.append({"source": "site", "code": "candidate_first_ascent",
+                                   "url": expected["url"], "row": row_number,
+                                   "name": source_name, "openedBy": opened_by})
                 columns = (payload.get("tableContext") or {}).get("sourceColumns") or []
                 # Candidate source columns must exactly match the immutable
                 # rendered DOM cells. The separate captured_row_differs check
@@ -317,7 +322,7 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
     proposed_issues: list[dict] = []
     compare_site(site_source, effective, proposed_issues)
     compare_pdf(pdf_source, effective, proposed_issues)
-    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade",
+    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade", "candidate_first_ascent",
                    "candidate_columns", "candidate_kind", "candidate_citation", "grade", "description",
                    "first_ascent", "expo_warning", "citation", "source_label", "sit_start", "classification"}
     issues.extend({**issue, "code": "agent_" + issue["code"]} for issue in proposed_issues
