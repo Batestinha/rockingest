@@ -310,6 +310,32 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
         self.assertEqual(stats["synthesizedOcrActionCount"], 1)
 
+    def test_auto_review_defers_retry_without_processing_generation(self) -> None:
+        context = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1", "ocrRetryAvailable": False,
+            "pageArtifact": {"ocrRegionSet": {"regions": [{
+                "regionId": "region-1", "cropSha256": "a" * 64,
+            }]}},
+        }
+        record = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "document-1",
+            "sourcePageId": "page-1", "result": {
+                "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+                "passRecommendation": "pass", "ocrActions": [{
+                    "action": "retry_with_recipe", "regionId": "region-1",
+                    "cropSha256": "a" * 64, "reason": "Improve table OCR.",
+                    "recipe": "table_rules_contrast_psm6",
+                }],
+            },
+        }
+        records, stats = _coerce_auto_review_records([record], [context])
+        result = normalize_review_result(records[0])
+        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("no processing generation", result["warnings"][-1])
+        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+
     def test_malformed_auto_review_becomes_explicit_manual_ocr_review(self) -> None:
         context = {
             "ingestionRunId": "run-1",

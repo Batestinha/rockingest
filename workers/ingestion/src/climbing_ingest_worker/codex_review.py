@@ -151,7 +151,18 @@ def export_review_contexts(
                 break
             candidates = _load_candidates(conn, str(row["ingestion_run_id"]), str(row["source_page_id"]))
             artifact = row["artifact"] if isinstance(row["artifact"], dict) else {}
+            ocr_retry_available = False
             if artifact.get("ocrRegionSet"):
+                generation = conn.execute(
+                    """SELECT EXISTS (
+                         SELECT 1 FROM processing_generations g
+                         JOIN source_versions v ON v.workspace_document_id=g.workspace_document_id
+                         WHERE v.source_document_id=%s
+                           AND g.state IN ('final','needs_review','provisional','testing_improvement')
+                       ) AS available""",
+                    [row["source_document_id"]],
+                ).fetchone()
+                ocr_retry_available = bool(generation and generation["available"])
                 from .ocr_adjudication import load_region_set
                 artifact = {**artifact, "ocrRegionSet": load_region_set(conn,
                     ingestion_run_id=str(row["ingestion_run_id"]), source_page_id=str(row["source_page_id"]), artifact=artifact)}
@@ -197,6 +208,7 @@ def export_review_contexts(
                     "pageNumber": int(row["page_number"]),
                     "existingReviewCount": int(row["existing_review_count"] or 0),
                     "deterministicCandidateCount": len(candidates),
+                    "ocrRetryAvailable": ocr_retry_available,
                     **request,
                 }
             )
@@ -865,6 +877,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule. When route rows are missing, include at least one item with component route_parser, an exact source row in evidenceText, and a rule to emit every source-grounded route row while retaining grades, descriptions, first ascents, and safety warnings.",
             "For every pageArtifact.ocrRegionSet region, return exactly one result.ocrActions item with action, regionId, cropSha256 and reason. Actions: retain, suppress, retry_with_recipe, select_hypothesis, ai_transcription, uncertain.",
             "retry_with_recipe requires exactly one of: deskew_gray_psm6, contrast_psm6, adaptive_psm6, sparse_psm11, label_psm7, rotate90_psm6, rotate270_psm6, table_rules_gray_psm6, table_rules_contrast_psm6, table_rules_adaptive_psm6. No region may be retried more than twice. select_hypothesis requires an existing hypothesisId.",
+            "Use retry_with_recipe only when the selected context has ocrRetryAvailable true. Otherwise mark unresolved text uncertain or transcribe it from the staged image with source-grounded evidence.",
             "ai_transcription requires visually read text, its source-normalized boundingBox contained within the crop, and role text/table/topo_label/map_label/legend/coordinate_text/chart. Preserve every diacritic and never infer missing grades.",
             "For tableCoverageIssues, inspect every flagged immutable cell box. retain/select_hypothesis cannot finalize incomplete cell coverage. Use an allowlisted retry, explicit uncertain, or ai_transcription with role table and tableCells [{rowIndex,columnIndex,boundingBox,text,disposition:transcribed|blank|uncertain}]. Include every flagged cell and any visually corrected cell, preserve exact existing cell boxes, and set text to the complete table transcript obtained by joining corrected cells within rows and rows with newlines. Blank/uncertain cells have empty text; never merge adjacent table panels or turn the table into ordinary prose. Uncertain rows stay unresolved.",
             "Picture, unknown, map, legend, pictogram and chart pixels do not imply ordinary prose or new routes. Suppress dirty OCR and mark uncertain source readings explicitly.",
@@ -1163,11 +1176,13 @@ def _coerce_auto_review_records(
             synthesized_count += 1
         # The selected immutable page owns runtime provenance. A model can
         # mistype a UUID while still identifying the selected page correctly.
-        record["ingestionRunId"] = str(review_context["ingestionRunId"])
-        record["sourceDocumentId"] = str(review_context["sourceDocumentId"])
+        record["ingestionRunId"] = str(review_context.get("ingestionRunId") or record.get("ingestionRunId") or "")
+        record["sourceDocumentId"] = str(review_context.get("sourceDocumentId") or record.get("sourceDocumentId") or "")
         record["sourcePageId"] = source_page_id
         record["deterministicParserVersion"] = DETERMINISTIC_PARSER_VERSION
-        record["deterministicCandidateCount"] = review_context.get("deterministicCandidateCount", 0)
+        record["deterministicCandidateCount"] = review_context.get(
+            "deterministicCandidateCount", record.get("deterministicCandidateCount", 0)
+        )
         page_artifact = review_context.get("pageArtifact")
         region_set = page_artifact.get("ocrRegionSet") if isinstance(page_artifact, Mapping) else None
         regions = region_set.get("regions") if isinstance(region_set, Mapping) else None
@@ -1185,6 +1200,7 @@ def _coerce_auto_review_records(
             }
             complete_actions: list[dict[str, Any]] = []
             missing_actions = 0
+            unavailable_retries = 0
             for region in regions:
                 if not isinstance(region, Mapping):
                     continue
@@ -1204,6 +1220,16 @@ def _coerce_auto_review_records(
                         and prior_action.get("recipe") == action.get("recipe")
                     )
                 )
+                if (isinstance(action, dict) and action.get("cropSha256") == crop_sha256
+                        and action.get("action") == "retry_with_recipe"
+                        and review_context.get("ocrRetryAvailable") is False):
+                    unavailable_retries += 1
+                    complete_actions.append({
+                        "action": "uncertain", "regionId": region_id,
+                        "cropSha256": crop_sha256,
+                        "reason": "Codex requested an OCR retry, but this source has no processing generation; manual review is required.",
+                    })
+                    continue
                 if isinstance(action, dict) and action.get("cropSha256") == crop_sha256 and not repeated_retry:
                     complete_actions.append(action)
                     continue
@@ -1214,18 +1240,23 @@ def _coerce_auto_review_records(
                     "cropSha256": crop_sha256,
                     "reason": "Codex returned no safe evidence-bound action for this region; manual review is required.",
                 })
-            if missing_actions:
+            if missing_actions or unavailable_retries:
                 result["ocrActions"] = complete_actions
                 result["passRecommendation"] = "pass_with_manual_review"
                 warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
-                warnings.append(
-                    f"Synthesized {missing_actions} explicit uncertain OCR action(s) for uncovered source regions."
-                )
+                if missing_actions:
+                    warnings.append(
+                        f"Synthesized {missing_actions} explicit uncertain OCR action(s) for uncovered source regions."
+                    )
+                if unavailable_retries:
+                    warnings.append(
+                        f"Deferred {unavailable_retries} Codex OCR retry request(s) because this source has no processing generation; manual review is required."
+                    )
                 result["warnings"] = warnings
                 checklist = result.get("checklist")
                 if isinstance(checklist, dict):
                     checklist["checkedMalformedOcr"] = False
-                synthesized_ocr_action_count += missing_actions
+                synthesized_ocr_action_count += missing_actions + unavailable_retries
         coerced.append(record)
 
     return coerced, {
