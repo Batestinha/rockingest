@@ -13,6 +13,7 @@ from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_PROMPT_VERSION,
     CODEX_REVIEW_PROVIDER,
     DETERMINISTIC_PARSER_VERSION,
+    InvalidReviewFactError,
     UnboundReviewFactError,
     _coerce_auto_review_records,
     _normalize_auto_review_records,
@@ -670,6 +671,39 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         context = {"ingestionRunId": "run-1", "sourceDocumentId": "doc-1",
                    "sourcePageId": "page-1", "deterministicCandidateCount": 1}
         with self.assertRaises(UnboundReviewFactError):
+            _coerce_auto_review_records([record], [context])
+
+    def test_coerce_auto_review_rejects_already_present_route_claimed_missing(self) -> None:
+        source_row = "3 Filigrama CS 6c EXPO!"
+        record = {
+            "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "fail", "findings": [{
+                           "severity": "high", "findingType": "missing_candidate",
+                           "entityType": "boulder_problem", "evidenceText": source_row,
+                           "suggestedValue": {"expectedFact": {
+                               "entityType": "boulder_problem", "displayName": "Filigrama",
+                               "sourceText": source_row, "sourcePageId": "page-1",
+                               "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
+        context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1,
+                   "deterministicCandidates": [{"entityType": "boulder_problem",
+                       "displayName": "Filigrama", "sourceCitations": [{"sourceText": source_row}]}]}
+        with self.assertRaisesRegex(InvalidReviewFactError, "already exists"):
+            _coerce_auto_review_records([record], [context])
+
+    def test_coerce_auto_review_requires_image_verified_false_diagram_route(self) -> None:
+        record = {
+            "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "fail", "findings": [{
+                           "severity": "high", "findingType": "wrong_candidate",
+                           "entityType": "boulder_problem", "evidenceText": "1    3",
+                           "currentValue": {"expectedFact": {
+                               "entityType": "boulder_problem", "displayName": "?",
+                               "sourceText": "1    3", "sourcePageId": "page-1",
+                               "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
+        context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        with self.assertRaisesRegex(InvalidReviewFactError, "image verification"):
             _coerce_auto_review_records([record], [context])
 
     def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:

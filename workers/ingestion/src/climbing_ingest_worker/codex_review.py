@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import time
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -87,7 +88,11 @@ ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_PASS_RECOMMENDATIONS = {"pass", "pass_with_manual_review", "fail"}
 
 
-class UnboundReviewFactError(ValueError):
+class InvalidReviewFactError(ValueError):
+    """An agent fact contradicts the selected immutable review context."""
+
+
+class UnboundReviewFactError(InvalidReviewFactError):
     """The agent used an ID or parser revision other than the selected source."""
 
 
@@ -107,6 +112,45 @@ def _assert_review_fact_bindings(result: Mapping[str, Any], source_page_id: str,
                     f"{key}.expectedFact must use selected sourcePageId {source_page_id} "
                     f"and extractionVersion {parser_version}."
                 )
+
+
+def _assert_review_fact_consistency(result: Mapping[str, Any],
+                                    review_context: Mapping[str, Any]) -> None:
+    """Do not import missing rows that already exist or unverified diagram claims."""
+    candidates = review_context.get("deterministicCandidates")
+    if not isinstance(candidates, list):
+        candidates = []
+    normalize = lambda value: " ".join(unicodedata.normalize("NFC", str(value or "")).casefold().split())
+    for finding in result.get("findings", []):
+        if not isinstance(finding, Mapping):
+            continue
+        kind = finding.get("findingType")
+        value = finding.get("suggestedValue") if kind == "missing_candidate" else finding.get("currentValue")
+        fact = value.get("expectedFact") if isinstance(value, Mapping) else None
+        if not isinstance(fact, Mapping):
+            continue
+        if kind == "missing_candidate" and all(fact.get(key) for key in ("entityType", "displayName", "sourceText")):
+            for candidate in candidates:
+                if not isinstance(candidate, Mapping):
+                    continue
+                if candidate.get("entityType") != fact["entityType"] or normalize(candidate.get("displayName")) != normalize(fact["displayName"]):
+                    continue
+                citations = candidate.get("sourceCitations")
+                if isinstance(citations, list) and any(
+                    isinstance(citation, Mapping)
+                    and normalize(citation.get("sourceText")) == normalize(fact["sourceText"])
+                    for citation in citations
+                ):
+                    raise InvalidReviewFactError(
+                        f"missing_candidate {fact['displayName']} already exists with the same cited source row."
+                    )
+        if (kind == "wrong_candidate" and fact.get("entityType") in {"boulder_problem", "sport_route", "multipitch_route"}
+                and fact.get("displayName") == "?" and "?" not in str(fact.get("sourceText") or "")
+                and fact.get("sourceNonRouteAnnotationVerified") is not True):
+            raise InvalidReviewFactError(
+                "A '?' route claimed to come from a non-route diagram label needs image verification "
+                "and expectedFact.sourceNonRouteAnnotationVerified true, or the claim must be withdrawn."
+            )
 
 
 def _default_candidate_audit(record: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any]:
@@ -930,7 +974,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
             "For result, include provider codex-local, model gpt-5.6-luna, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
             "Each finding must include severity, findingType, evidenceText, and entityType when the source identifies a route type. For a missing route, entityType is required and must be exactly boulder_problem, sport_route, or multipitch_route. Never use the generic value route. A boulder problem remains boulder_problem even when its grade resembles a roped-climbing grade.",
-            "For each visually verified missing route, include findingType missing_candidate and suggestedValue.expectedFact with the same exact route entityType, displayName, sourcePageId, sourceText, extractionVersion (copy deterministicParserVersion), and grade when printed. sourceText must be an exact full source row present in the page text, rendered table, or nativeLayoutText; never invent it. This typed fact lets the parser repair worker generate a regression fixture.",
+            "For each visually verified missing route, first search deterministicCandidates for the same entityType, displayName, and full cited source row. If one exists, the route is present: do not call it missing, and correct candidateAudit counts. Otherwise include findingType missing_candidate and suggestedValue.expectedFact with the exact route entityType, displayName, sourcePageId, sourceText, extractionVersion (copy deterministicParserVersion), and grade when printed. sourceText must be an exact full source row present in the page text, rendered table, or nativeLayoutText; never invent it. This typed fact lets the parser repair worker generate a regression fixture.",
             "For every candidate missing or altering a source-printed route description, first ascent, or EXPO warning, include a normalization_error finding with suggestedValue.expectedFact. Include exact entityType, displayName, sourcePageId, sourceText, extractionVersion and the exact printed description or firstAscent, or safetyWarnings ['EXPO']. Each asserted value must occur in the exact full sourceText row. Do the same for missing_candidate facts when these fields are printed. These field assertions are protected parser fixtures, not inferred summaries.",
             "For PDF route rows also preserve the printed route number as expectedFact.sourceLabel, CS as expectedFact.sitStart=true, and the exact printed star sequence as expectedFact.classification. Copy these only when verified against the source. A route number shared by merged image cells may use sourceSharedLabelVerified true when the staged page image proves it, even if the layout text omits it from one row. For a visually blank route-name cell, use displayName '?' and sourceNameState 'source_placeholder', sourceBlankNameVerified true only after checking the staged page image; keep its printed row number in sourceLabel. Never fill a blank source name from nearby text.",
             "Check every sourcePdfRouteLabelAudit.candidatesMissingSourceLabel against the staged PDF image. If a visible number belongs to that row, report normalization_error with expectedFact.sourceLabel, exact nativeLayoutText route-line sourceText, and sourceSharedLabelVerified true when the number cell spans multiple rows. If the image does not establish a label, report uncertainty and do not guess. Do not pass with a visually numbered route missing its typed sourceLabel.",
@@ -1257,6 +1301,7 @@ def _coerce_auto_review_records(
         # discarded during import after the missing-action repair has run.
         result = normalize_review_result(record)
         _assert_review_fact_bindings(result, source_page_id, DETERMINISTIC_PARSER_VERSION)
+        _assert_review_fact_consistency(result, review_context)
         record["result"] = result
         if isinstance(regions, list):
             existing_actions = result.get("ocrActions") if isinstance(result.get("ocrActions"), list) else []
@@ -1495,15 +1540,16 @@ def auto_review_once(
                 review_records = _normalize_auto_review_records(payload, review_contexts)
                 try:
                     review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
-                except UnboundReviewFactError as first_error:
-                    # A fabricated page ID cannot become a parser fixture.
-                    # Let the same built-in reviewer correct its own handoff.
-                    stage = "retry_unbound_fact"
+                except InvalidReviewFactError as first_error:
+                    # Contradictory facts cannot become parser fixtures. Let
+                    # the built-in reviewer correct its own source assessment.
+                    stage = "retry_invalid_fact"
                     response_text = _run_codex_exec_locked(
                         _runtime_review_prompt(staged_context)
-                        + f"\nYour previous response had an unbound source fact: {first_error}"
-                        + " Reinspect the source and copy the exact selected page ID and parser version"
-                        + " into every expectedFact. Return one complete valid JSON object.",
+                        + f"\nYour previous response had an invalid source fact: {first_error}"
+                        + " Reinspect the source and deterministicCandidates. Correct or withdraw the claim;"
+                        + " copy the exact selected page ID and parser version into every expectedFact."
+                        + " Return one complete valid JSON object.",
                         timeout_seconds=timeout_seconds,
                         cwd=workspace,
                         run_id=queue_job.id,
