@@ -363,6 +363,29 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
         self.assertIn("Discarded 1 unsafe", result["warnings"][0])
 
+    def test_auto_review_keeps_source_review_when_one_visual_reading_escapes_crop(self) -> None:
+        region = {"regionId": "region-1", "cropSha256": "a" * 64,
+                  "boundingBox": {"x": .1, "y": .1, "width": .8, "height": .8}}
+        good = {"kind": "attribute", "regionId": "region-1", "cropSha256": "a" * 64,
+                "boundingBox": {"x": .2, "y": .2, "width": .3, "height": .3},
+                "sourceWording": "granite", "data": {"attribute": "rock", "value": "granite"}}
+        bad = {**good, "boundingBox": {"x": 0, "y": 0, "width": .3, "height": .3}}
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1",
+                   "sourcePageId": "page-1", "pageArtifact": {"ocrRegionSet": {"regions": [region]}}}
+        record = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1",
+                  "sourcePageId": "page-1", "result": {
+                      "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+                      "passRecommendation": "pass", "visualReadings": [good, bad],
+                      "ocrActions": [{"action": "retain", "regionId": "region-1",
+                                      "cropSha256": "a" * 64, "reason": "The printed text is legible."}],
+                  }}
+        records, _ = _coerce_auto_review_records([record], [context])
+        result = records[0]["result"]
+        self.assertEqual(result["visualReadings"], [good])
+        self.assertEqual(result["ocrActions"][0]["action"], "retain")
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertIn("Discarded 1 visual reading", result["warnings"][-1])
+
     def test_auto_review_coercion_replaces_unsafe_action_before_import(self) -> None:
         context = {
             "ingestionRunId": "run-1",

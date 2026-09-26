@@ -104,27 +104,33 @@ def _chart(data: Mapping[str, Any], reading: Mapping[str, Any], provenance: Mapp
         stated_total=data.get("statedTotal"), grade_system=data.get("gradeSystem"))
 
 
+def validate_visual_reading_binding(reading: Mapping[str, Any], region_set: Mapping[str, Any]) -> None:
+    """Check the immutable crop before an optional visual proposal is imported."""
+
+    regions = {region["regionId"]: region for region in region_set.get("regions", [])}
+    region = regions.get(reading["regionId"])
+    if region is None or region["cropSha256"] != reading["cropSha256"]:
+        raise ValueError("Visual reading is not bound to this source crop")
+    if region.get("adjudication", {}).get("action") == "retry_with_recipe":
+        raise ValueError("Visual interpretation must wait for final OCR adjudication")
+    parent = validate_bbox(region["boundingBox"])
+    boxes = [reading["boundingBox"]]
+    if reading["kind"] in {"topo_labels", "map_labels"}:
+        boxes += [label["boundingBox"] for label in reading["data"]["labels"]]
+    for box in boxes:
+        if box["x"] < parent["x"] or box["y"] < parent["y"] or box["x"] + box["width"] > parent["x"] + parent["width"] + 1e-9 or box["y"] + box["height"] > parent["y"] + parent["height"] + 1e-9:
+            raise ValueError("Visual reading lies outside its bound immutable region")
+
+
 def bound_visual_readings(readings: list[dict[str, Any]], region_set: Mapping[str, Any], *,
                           source_document_id: str, source_page_id: str, runtime_review_id: str,
                           extraction_version: str) -> list[dict[str, Any]]:
     if not isinstance(readings, list) or len(readings) > MAX_FEATURES:
         raise ValueError("Visual observation count exceeds bound")
-    regions = {region["regionId"]: region for region in region_set.get("regions", [])}
     output = []
     for raw in readings:
         reading = validate_visual_reading(raw)
-        region = regions.get(reading["regionId"])
-        if region is None or region["cropSha256"] != reading["cropSha256"]:
-            raise ValueError("Visual reading is not bound to this source crop")
-        if region.get("adjudication", {}).get("action") == "retry_with_recipe":
-            raise ValueError("Visual interpretation must wait for final OCR adjudication")
-        parent = validate_bbox(region["boundingBox"])
-        boxes = [reading["boundingBox"]]
-        if reading["kind"] in {"topo_labels", "map_labels"}:
-            boxes += [label["boundingBox"] for label in reading["data"]["labels"]]
-        for box in boxes:
-            if box["x"] < parent["x"] or box["y"] < parent["y"] or box["x"] + box["width"] > parent["x"] + parent["width"] + 1e-9 or box["y"] + box["height"] > parent["y"] + parent["height"] + 1e-9:
-                raise ValueError("Visual reading lies outside its bound immutable region")
+        validate_visual_reading_binding(reading, region_set)
         provenance = {"sourceDocumentId": source_document_id, "sourcePageId": source_page_id,
             "cropSha256": reading["cropSha256"], "boundingBox": reading["boundingBox"],
             "runtimeReviewId": runtime_review_id, "regionId": reading["regionId"],

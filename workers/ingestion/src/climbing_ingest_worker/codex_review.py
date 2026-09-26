@@ -1260,6 +1260,31 @@ def _coerce_auto_review_records(
                 if isinstance(checklist, dict):
                     checklist["checkedMalformedOcr"] = False
                 synthesized_ocr_action_count += missing_actions + unavailable_retries
+        readings = result.get("visualReadings")
+        if isinstance(readings, list) and readings:
+            from .visual_observations import validate_visual_reading_binding
+            retry_regions = {
+                action.get("regionId") for action in result.get("ocrActions", [])
+                if isinstance(action, dict) and action.get("action") == "retry_with_recipe"
+            }
+            supported: list[dict[str, Any]] = []
+            rejected = 0
+            for reading in readings:
+                try:
+                    if not isinstance(region_set, Mapping) or reading["regionId"] in retry_regions:
+                        raise ValueError("Visual reading has no final immutable source crop")
+                    validate_visual_reading_binding(reading, region_set)
+                except (KeyError, TypeError, ValueError):
+                    rejected += 1
+                    continue
+                supported.append(reading)
+            if rejected:
+                result["visualReadings"] = supported
+                result.setdefault("warnings", []).append(
+                    f"Discarded {rejected} visual reading(s) outside final immutable source crops; manual review remains required."
+                )
+                if result.get("passRecommendation") == "pass":
+                    result["passRecommendation"] = "pass_with_manual_review"
         coerced.append(record)
 
     return coerced, {
