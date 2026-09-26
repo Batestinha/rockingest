@@ -65,7 +65,7 @@ def cites_full_source_row(candidate: dict, source_row: str) -> bool:
                for citation in candidate.get("sourceCitations", []) if isinstance(citation, dict))
 
 
-def kind_from_fields(fields: dict) -> str | None:
+def kind_from_fields(fields: dict, source_url: str = "") -> str | None:
     values = " ".join(str(value) for key, value in fields.items()
                       if norm(key) in {"style", "estilo", "type", "tipo", "single/multipitch",
                                        "single/multipitch/boulder"}).casefold()
@@ -73,6 +73,10 @@ def kind_from_fields(fields: dict) -> str | None:
         return "boulder_problem"
     if re.search(r"\bmultipitch\b", values):
         return "multipitch_route"
+    if re.search(r"\b(?:single|sport|traditional|trad|adventure)\b", values):
+        return "sport_route"
+    if urlsplit(source_url).path.rstrip("/").endswith("/boulder"):
+        return "boulder_problem"
     return None
 
 
@@ -142,7 +146,7 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
                                     for index, header in enumerate(fields)]
                 if columns != expected_columns:
                     issues.append({"source": "site", "code": "candidate_columns", "url": expected["url"], "row": row_number})
-                required_kind = kind_from_fields(fields)
+                required_kind = kind_from_fields(fields, expected["url"])
                 if required_kind and candidate.get("entityType") != required_kind:
                     issues.append({"source": "site", "code": "candidate_kind", "url": expected["url"], "row": row_number,
                                    "expected": required_kind, "actual": candidate.get("entityType")})
