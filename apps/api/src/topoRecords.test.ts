@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import { TopoExportArtifactSchema } from '@topomare/rockingest-core';
+import {enumerateTopoUnits,extractTopoRecords,verifyTopoRecords,type TopoPage} from './topoRecords.js';
+
+test('repeated printed rows keep separate source identities and citations',()=>{
+  const page:TopoPage={id:'page-a',pageNumber:1,sourceUrl:'https://example.test/sectores/one',sourceMember:'archive/sector-a.pdf',artifact:{source:{kind:'web_snapshot'},
+    sections:[{heading:'Sector One',headingLevel:1,sectionKey:'heading-1'}],tables:[{tableKey:'table-1',
+      headers:['#','Route Name','Grade','Style','Type'],rows:[0,1].map(rowIndex=>({rowIndex,text:'1 | Same | 6a | Sport | Single',
+        cells:['1','Same','6a','Sport','Single'].map((text,columnIndex)=>({columnIndex,text}))}))}]}};
+  const units=enumerateTopoUnits([page]);
+  const routes=units.filter(u=>u.kind==='route_row');
+  assert.equal(routes.length,2);
+  assert.notEqual(routes[0]!.key,routes[1]!.key);
+  assert.equal(routes[0]!.locator.sourceMember,'archive/sector-a.pdf');
+  const records=extractTopoRecords(units,[page]);
+  const receipt=verifyTopoRecords(units,records,{pages:[page],actualPageCount:1,expectedPageCount:1,captureComplete:true,
+    sourceReadable:true,independentSourceCheckPassed:true});
+  assert.equal(receipt.counts.routeRows,2);
+  assert.equal(receipt.issues.length,0);
+  assert.equal(records.filter(r=>r.kind==='sport_route').length,2);
+  assert.deepEqual(records.filter(r=>r.kind==='sport_route').map(r=>r.citations.grade?.locator.rowIndex),[0,1]);
+});
+
+test('partial capture and unsupported record block readiness',()=>{
+  const page:TopoPage={id:'page-b',pageNumber:1,artifact:{source:{kind:'web_snapshot'},tables:[]}};
+  const units=enumerateTopoUnits([page]);
+  const receipt=verifyTopoRecords(units,[{key:'false-route',kind:'sport_route',sourceUnitKey:'diagram-number',fields:{name:'1'},citations:{},extraction:'codex'}],
+    {pages:[page],actualPageCount:1,expectedPageCount:2,captureComplete:false,sourceReadable:true});
+  assert.equal(receipt.ready,false);
+  assert.deepEqual(new Set(receipt.issues.map(i=>i.code)),new Set(['independent_source_check_required','partial_capture',
+    'page_count_mismatch','no_route_rows','empty_web_page','unsupported_record','invalid_field_citation']));
+});
+
+test('a reviewer correction remains a blocker across rebuilt revisions',()=>{
+  const page:TopoPage={id:'page-c',pageNumber:1,sourceUrl:'https://example.test/sectores/one',artifact:{source:{kind:'web_snapshot'},
+    sections:[{heading:'Sector One',headingLevel:1,sectionKey:'heading-1'}],tables:[{tableKey:'table-1',
+      headers:['Route Name','Grade'],rows:[{rowIndex:0,text:'A | 6a',cells:[{columnIndex:0,text:'A'},
+        {columnIndex:1,text:'6a'}]}]}]}};
+  const units=enumerateTopoUnits([page]);
+  const records=extractTopoRecords(units,[page]);
+  const receipt=verifyTopoRecords(units,records,{pages:[page],actualPageCount:1,expectedPageCount:1,
+    captureComplete:true,sourceReadable:true,pagesNeedingCorrection:[page.id]});
+  assert.equal(receipt.ready,false);
+  assert.ok(receipt.issues.some(issue=>issue.code==='page_needs_correction'&&issue.pageId===page.id));
+});
+
+test('unreadable image evidence blocks a route export',()=>{
+  const page:TopoPage={id:'page-image',pageNumber:1,imageStoragePath:'missing.png',
+    artifact:{mediaType:'image/png',imageRegions:[{boundingBox:{x:0,y:0,width:1,height:1}}],
+      tables:[{tableKey:'routes',headers:['Route Name','Grade'],rows:[{rowIndex:0,text:'A | 6a',
+        cells:[{columnIndex:0,text:'A'},{columnIndex:1,text:'6a'}]}]}]}};
+  const units=enumerateTopoUnits([page]);
+  const receipt=verifyTopoRecords(units,extractTopoRecords(units,[page]),{pages:[page],actualPageCount:1,
+    expectedPageCount:1,captureComplete:true,sourceReadable:false});
+  assert.equal(receipt.ready,false);
+  assert.ok(receipt.issues.some(issue=>issue.code==='source_unreadable'));
+  assert.ok(receipt.issues.some(issue=>issue.code==='image_labels_unexamined'));
+});
+
+const goldPath=process.env.TOPO_GOLD_EXPORT;
+test('frozen Baía and Cabo source census', {skip:!goldPath},()=>{
+  const gold=JSON.parse(readFileSync(goldPath!,'utf8')) as Record<string,{pages:TopoPage[];sourceSha256?:string}>;
+  for(const [name,expected] of [['pdf',76],['site',862]] as const) {
+    const pages=gold[name]!.pages;
+    const units=enumerateTopoUnits(pages);
+    const records=extractTopoRecords(units,pages);
+    const receipt=verifyTopoRecords(units,records,{pages,actualPageCount:pages.length,expectedPageCount:pages.length,
+      captureComplete:true,sourceReadable:true});
+    assert.equal(receipt.counts.routeRows,expected,`${name} source route rows`);
+    assert.ok(receipt.counts.verifiedRoutes<=expected,`${name} verified route rows cannot exceed source rows`);
+    assert.equal(TopoExportArtifactSchema.safeParse({schemaVersion:'rockingest.topo-export.v1',
+      revisionId:'00000000-0000-4000-8000-000000000004',
+      source:{documentId:'00000000-0000-4000-8000-000000000001',sha256:'a'.repeat(64),
+        evidenceSha256:'b'.repeat(64)},run:{id:'00000000-0000-4000-8000-000000000003',sha256:'c'.repeat(64)},
+      inventory:{sha256:receipt.inventorySha256,units},records,recordsSha256:receipt.recordsSha256,
+      verification:receipt,review:{status:'pending',reviewSetSha256:'d'.repeat(64)}}).success,true,
+    `${name} records conform to the versioned export contract`);
+      assert.equal(receipt.issues.filter(issue=>!['visual_verification_required','image_labels_unexamined',
+        'independent_source_check_required'].includes(issue.code)).length,0,
+      `${name} textual discrepancies: ${JSON.stringify(receipt.issues.slice(0,8))}`);
+  }
+  const baiaPath=process.env.TOPO_GOLD_BAIA_INVENTORY;
+  if(baiaPath) {
+    const goldBaia=JSON.parse(readFileSync(baiaPath,'utf8')) as {pdfSha256:string;routes:Record<string,any>[]};
+    assert.equal(gold.pdf!.sourceSha256,goldBaia.pdfSha256);
+    const rows=extractTopoRecords(enumerateTopoUnits(gold.pdf!.pages),gold.pdf!.pages).filter(r=>r.kind==='boulder_problem');
+    assert.equal(rows.length,goldBaia.routes.length);
+    rows.forEach((record,index)=>{
+      const expected=goldBaia.routes[index]!;
+      for(const field of ['name','label','grade','description','firstAscent'])
+        assert.equal(record.fields[field]||null,expected[field]||null,`Baía route ${index+1} ${field}`);
+      assert.equal((record.fields.safetyWarnings as string[]).includes('EXPO'),expected.expo,`Baía route ${index+1} EXPO`);
+    });
+  }
+  const siteUnits=enumerateTopoUnits(gold.site!.pages);
+  const siteRecords=extractTopoRecords(siteUnits,gold.site!.pages);
+  assert.equal(siteRecords.filter(record=>record.kind==='multipitch_route').length,150,
+    'All printed multipitch rows, including the combined type column, keep their type');
+  const boulderPage=gold.site!.pages.find(page=>page.sourceUrl==='https://www.cabodaroca.pt/en/boulder');
+  assert.ok(boulderPage);
+  assert.ok(siteRecords.filter(record=>siteUnits.find(unit=>unit.key===record.sourceUnitKey)?.pageId===boulderPage.id&&
+    record.kind==='boulder_problem').length>0,'Boulder table rows keep their route type');
+  const cinzentosPage=gold.site!.pages.find(page=>page.sourceUrl==='https://www.cabodaroca.pt/en/sectores/cinzentos');
+  assert.ok(cinzentosPage);
+  const cinzentos=siteRecords.find(record=>record.kind==='sport_route'&&record.fields.name==='Via da crista'&&
+    siteUnits.find(unit=>unit.key===record.sourceUnitKey)?.pageId===cinzentosPage.id);
+  assert.ok(cinzentos);
+  assert.equal(cinzentos.fields.firstAscent,'Paulo Alves, Zé Lino e Manuel Morgado');
+  assert.equal(cinzentos.fields.sectorName,'Cinzentos');
+  assert.ok(cinzentos.fields.parentSectorRecordKey);
+  const sitePath=process.env.TOPO_GOLD_SITE_INVENTORY;
+  if(sitePath) {
+    const goldSite=JSON.parse(readFileSync(sitePath,'utf8')) as {pages:{url:string;sha256:string;tables:{rows:unknown[]}[]}[]};
+    assert.equal(goldSite.pages.length,gold.site!.pages.length);
+    const normalizedUrl=(url:string)=>url.replace(/\/$/u,'');
+    const pageByUrl=new Map(gold.site!.pages.map(page=>[normalizedUrl(page.sourceUrl??''),page]));
+    for(const page of goldSite.pages) {
+      const captured=pageByUrl.get(normalizedUrl(page.url));
+      assert.ok(captured,`Captured page ${page.url}`);
+      assert.equal((captured!.artifact as any).source.rawHtmlSha256,page.sha256,`Captured page hash ${page.url}`);
+      assert.equal(enumerateTopoUnits([captured!]).filter(u=>u.kind==='route_row').length,
+        page.tables.reduce((count,table)=>count+table.rows.length,0),`Printed route rows ${page.url}`);
+    }
+  }
+});

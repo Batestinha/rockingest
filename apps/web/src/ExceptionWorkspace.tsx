@@ -2,7 +2,7 @@ import { Alert, App, Badge, Button, Card, Collapse, Empty, Form, Input, InputNum
 import { CheckCircle2, Download, Eye, FileText, Pause, Play, Plus, RefreshCw, RotateCw, Send, UploadCloud, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { mutationJson, requestJson, uploadDocument, cancelDocumentUpload, type WorkspaceAccess } from './api.js';
+import { ApiError, mutationJson, requestJson, uploadDocument, cancelDocumentUpload, type WorkspaceAccess } from './api.js';
 import { EvidenceWorkspace } from './EvidenceWorkspace.js';
 import { ReconciliationWorkspace } from './ReconciliationWorkspace.js';
 import { SourceEditions } from './SourceEditions.js';
@@ -200,6 +200,12 @@ function ReparseComparison({view,onChanged,onFocus}:{view:Row;onChanged:()=>Prom
 
 export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}) {
   const {message}=App.useApp();const [view,setView]=useState<Row>(),[error,setError]=useState<string>(),[pageId,setPageId]=useState<string>();
+  const [topo,setTopo]=useState<Row>(),[topoError,setTopoError]=useState<string>(),[topoBusy,setTopoBusy]=useState(false),[topoUnit,setTopoUnit]=useState<string>();
+  const [topoPageNote,setTopoPageNote]=useState('');
+  const loadTopo=useCallback(async()=>{try{setTopo(await get(`/documents/${id}/topo-records`));setTopoError(undefined);}catch(reason){
+    setTopo(undefined);setTopoError(reason instanceof ApiError&&reason.status===404?undefined:(reason as Error).message);
+  }},[id]);
+  useEffect(()=>{void loadTopo();},[loadTopo]);
   const [editingFact,setEditingFact]=useState<Row>();
   const [matchingFields,setMatchingFields]=useState<Row[]>([]);const [expanded,setExpanded]=useState<string[]>([]);
   const [selected,setSelected]=useState<Row>(),[zoom,setZoom]=useState(1),[rotation,setRotation]=useState(0),[timeline,setTimeline]=useState<Row[]>([]);
@@ -220,6 +226,16 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
   const approve=async()=>{try{const stamp=await post(`/documents/${id}/final-stamp-batches`,{requestId:crypto.randomUUID(),reviewSetSha256:view.reviewSetSha256,outcome:view.readiness.publishableCount?'approved':'reviewed_empty'});
     if(access.submit&&view.readiness.publishableCount)await post('/submission-batches',{requestId:crypto.randomUUID(),documentStampId:stamp.id});
     await load();void message.success('Document review recorded.');}catch(reason){void message.error((reason as Error).message);await load();}};
+  const rebuildTopo=async()=>{setTopoBusy(true);try{await post(`/documents/${id}/topo-records/rebuild`,{requestId:crypto.randomUUID()});await loadTopo();void message.success('Source inventory and records rebuilt.');}catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
+  const approveTopo=async()=>{if(!topo)return;setTopoBusy(true);try{await post(`/documents/${id}/topo-records/approve`,{requestId:crypto.randomUUID(),revisionId:topo.revisionId,reviewSetSha256:topo.reviewSetSha256});await loadTopo();void message.success('Immutable topo export approved.');}catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
+  const checkTopoPage=async(decision:'verified'|'needs_correction')=>{if(!topo||!pageId||!topoPageNote.trim())return;setTopoBusy(true);try{
+    await post(`/documents/${id}/topo-records/pages/${pageId}/visual-check`,{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
+      sourceEvidenceSha256:topo.sourceEvidenceSha256,decision,note:topoPageNote.trim()});
+    setTopoPageNote('');await loadTopo();void message.success('Page image check recorded in a new revision.');
+  }catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
+  const visibleUnits:Row[]=(topo?.units??[]).filter((unit:Row)=>!pageId||unit.pageId===pageId);
+  const focusedUnit:Row|undefined=visibleUnits.find(unit=>unit.key===topoUnit)??visibleUnits[0];
+  const focusedRecords:Row[]=(topo?.records??[]).filter((record:Row)=>record.sourceUnitKey===focusedUnit?.key);
   return <Space direction="vertical" className="full-width" size="large"><div className="page-heading"><div><Title level={2}>{view.filename}</Title><Text>{view.generation?.preparationStage==='testing_ocr_improvement'?'Testing OCR improvement':view.generation?.preparationStage==='finalizing_source'?'Finalizing source':view.readiness.processing?'Processing':view.stamp?'Review approved':view.issues.some((i:Row)=>!i.resolution)||view.generation?.state==='needs_review'?'Needs review':'Ready for confirmation'}</Text></div><Space><Button icon={<Download size={16}/>} href={`${base}/documents/${view.documentId}/source`}>Download source</Button><Button icon={<RefreshCw size={16}/>} onClick={()=>void load()}>Refresh</Button></Space></div>
     {error?<Alert type="error" message={error}/>:null}
     {view.currentSourceDocumentId&&view.currentSourceDocumentId!==view.documentId?<Alert type="info" message="A cleaned successor is current" action={<Button href={`?view=source&source=${view.workspaceDocumentId}`}>Review current version</Button>}/>:null}
@@ -245,6 +261,23 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
         {key:'mappings',label:'RockDB mappings',children:access.review?<MappingEditor key={`${id}:${view.mappingRevision}`} view={view} onChanged={load}/>:<Text>{view.mappings.length} reviewed mappings</Text>}
       ]}/></section></div>
     {editingFact?<IssueCard key={`${editingFact.id}:${editingFact.revision}`} issue={editingFact} view={view} onChanged={async()=>{setEditingFact(undefined);await load();}} onFocus={()=>focus(editingFact)} canReview={access.review}/>:null}
+    {topoError?<Alert type="error" message="Structured topo records unavailable" description={topoError} action={<Button onClick={()=>void loadTopo()}>Retry</Button>}/>:null}
+    {topo?<Card title="Structured topo records" extra={<Space><Button onClick={()=>void loadTopo()}>Refresh</Button>{access.operate?<Button loading={topoBusy} onClick={()=>void rebuildTopo()}>Rebuild from source</Button>:null}</Space>}>
+      <Space direction="vertical" className="full-width"><Space wrap><Tag>{topo.receipt?.counts?.routeRows??0} source route rows</Tag><Tag>{topo.receipt?.counts?.verifiedRoutes??0} verified routes</Tag><Tag>{topo.records.length} records</Tag><Tag color={topo.ready?'green':'orange'}>{topo.ready?'Ready for JSON export':'Needs source review'}</Tag><Tag>{topo.reviewStatus==='approved'?'Human approved':'Review pending'}</Tag></Space>
+      {topo.blockers.length?<Alert type="warning" message={`${topo.blockers.length} readiness blockers`} description={<List size="small" dataSource={topo.blockers.slice(0,50)} renderItem={(blocker:string)=><List.Item>{blocker}</List.Item>}/>}/>:null}
+      {access.review&&pageId&&topo.receipt?.issues?.some((issue:Row)=>issue.code==='visual_verification_required'&&issue.pageId===pageId)?<Card size="small" title={`Check page ${page?.pageNumber} against its source image`}>
+        <Space direction="vertical" className="full-width"><Text>Compare every route row and printed field with the page image above before confirming.</Text>
+          <Input.TextArea aria-label="Page image review note" rows={2} maxLength={4000} value={topoPageNote} onChange={event=>setTopoPageNote(event.target.value)} placeholder="Record what you checked or what needs correction"/>
+          <Space><Button disabled={!topoPageNote.trim()} loading={topoBusy} onClick={()=>void checkTopoPage('verified')}>Verified against image</Button>
+            <Button disabled={!topoPageNote.trim()} loading={topoBusy} onClick={()=>void checkTopoPage('needs_correction')}>Needs correction</Button></Space></Space>
+      </Card>:null}
+      <div className="topo-record-workspace"><section aria-label="Source units"><List size="small" pagination={{pageSize:20}} dataSource={visibleUnits} renderItem={(unit:Row)=><List.Item><Button type="link" onClick={()=>setTopoUnit(unit.key)}>{unit.kind} · {unit.rawText?.slice(0,110)||'Image region'}</Button></List.Item>}/></section>
+        <section aria-label="Structured records"><Text strong>Records for selected source unit</Text>{focusedUnit?<Paragraph copyable>{focusedUnit.rawText||JSON.stringify(focusedUnit.locator)}</Paragraph>:<Empty description="Select a source unit"/>}
+          <List size="small" dataSource={focusedRecords} renderItem={(record:Row)=><List.Item><Space direction="vertical"><Tag>{record.kind}</Tag><pre className="source-fact-json">{JSON.stringify({fields:record.fields,citations:record.citations},null,2)}</pre></Space></List.Item>}/></section></div>
+      <Space>{topo.ready?<Button icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>Download versioned JSON</Button>:null}
+        {access.review&&topo.ready&&topo.reviewStatus!=='approved'?<Button type="primary" loading={topoBusy} onClick={()=>void approveTopo()}>Approve immutable export</Button>:null}</Space></Space>
+      {(topo.approvedRevisions??[]).length?<List size="small" header="Approved immutable revisions" dataSource={topo.approvedRevisions} renderItem={(revision:Row)=><List.Item actions={[<Button key="download" type="link" href={`${base}/documents/${id}/topo-export/${revision.revisionId}`}>Download</Button>]}><Text code>{String(revision.artifactSha256).slice(0,16)}</Text></List.Item>}/>:null}
+    </Card>:null}
     <Card title="Readiness"><List size="small" dataSource={view.readiness.blockers.length?view.readiness.blockers:['Source prepared','Processing and automated review complete','Issues resolved']} renderItem={(item:string)=><List.Item>{item}</List.Item>}/>
       {access.review?<Button type="primary" icon={<CheckCircle2 size={16}/>} disabled={!view.readiness.ready||Boolean(view.stamp)} onClick={()=>void approve()}>{!view.readiness.publishableCount?'Finish review — nothing to submit':access.submit?'Approve & Submit to RockDB':'Approve for submission'}</Button>:null}
       {view.submission&&view.submission.submitted<view.submission.total?<Alert type="warning" message={`${view.submission.submitted}/${view.submission.total} RockDB receipts received`} description="Review is approved. Inspect the unfinished proposals and retry their sealed content." action={<Button href="?view=submissions">Inspect submission results</Button>}/>:null}

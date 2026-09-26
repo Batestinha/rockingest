@@ -1,0 +1,52 @@
+import { z } from 'zod';
+
+const Hash = z.string().regex(/^[a-f0-9]{64}$/u);
+const Id = z.string().uuid();
+const JsonObject = z.record(z.unknown());
+
+export const TopoSourceUnitSchema = z.object({
+  key:Hash,pageId:Id,pageNumber:z.number().int().positive(),
+  kind:z.enum(['route_row','place_heading','text_region','image_region','image_label']),
+  rawText:z.string(),locator:JsonObject,
+  columns:z.array(z.object({columnIndex:z.number().int().nonnegative(),header:z.string(),rawValue:z.string(),
+    domPath:z.string().optional()}).strict()).optional(),
+  fieldHints:JsonObject.optional()
+}).strict();
+
+const TopoCitationSchema=z.object({sourceUnitKey:Hash,pageId:Id,sourceText:z.string(),locator:JsonObject}).strict();
+export const TopoRecordSchema=z.object({
+  key:Hash,kind:z.enum(['area','sector','sport_route','boulder_problem','multipitch_route',
+    'access_note','safety_note','image_label']),sourceUnitKey:Hash,fields:JsonObject,
+  citations:z.record(TopoCitationSchema),extraction:z.enum(['deterministic','codex','human'])
+}).strict();
+
+export const TopoVerificationReceiptSchema=z.object({
+  schemaVersion:z.literal(1),inventorySha256:Hash,recordsSha256:Hash,checkedAt:z.string().datetime(),
+  counts:z.object({units:z.number().int().nonnegative(),routeRows:z.number().int().nonnegative(),
+    records:z.number().int().nonnegative(),verifiedRoutes:z.number().int().nonnegative()}).strict(),
+  issues:z.array(z.object({code:z.string().min(1),pageId:Id.optional(),sourceUnitKey:Hash.optional(),
+    recordKey:Hash.optional(),field:z.string().optional(),message:z.string().min(1)}).strict()),
+  ready:z.boolean()
+}).strict();
+
+export const TopoExportArtifactSchema=z.object({
+  schemaVersion:z.literal('rockingest.topo-export.v1'),revisionId:Id,
+  source:z.object({documentId:Id,sha256:Hash,evidenceSha256:Hash}).strict(),
+  run:z.object({id:Id,sha256:Hash}).strict(),
+  inventory:z.object({sha256:Hash,units:z.array(TopoSourceUnitSchema)}).strict(),
+  records:z.array(TopoRecordSchema),recordsSha256:Hash,
+  verification:TopoVerificationReceiptSchema,
+  review:z.object({status:z.enum(['pending','approved']),reviewSetSha256:Hash}).strict()
+}).strict().superRefine((artifact,ctx)=>{
+  const receipt=artifact.verification;
+  if(receipt.inventorySha256!==artifact.inventory.sha256||receipt.recordsSha256!==artifact.recordsSha256)
+    ctx.addIssue({code:'custom',message:'Verification receipt hashes do not match the exported inventory and records'});
+  if(receipt.counts.units!==artifact.inventory.units.length||receipt.counts.records!==artifact.records.length||
+    receipt.counts.routeRows!==artifact.inventory.units.filter(unit=>unit.kind==='route_row').length||
+    receipt.counts.verifiedRoutes>receipt.counts.routeRows)
+    ctx.addIssue({code:'custom',message:'Verification receipt counts do not match the exported data'});
+  if(receipt.ready!==(receipt.issues.length===0))
+    ctx.addIssue({code:'custom',message:'Verification readiness contradicts its issues'});
+});
+
+export type TopoExportArtifact=z.infer<typeof TopoExportArtifactSchema>;

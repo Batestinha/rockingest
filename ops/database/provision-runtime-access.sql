@@ -247,7 +247,9 @@ BEGIN
     'public.source_purge_receipts', 'public.source_purge_intents',
     'public.source_retirements', 'public.source_capture_removal_intents',
     'public.source_capture_removal_receipts', 'public.source_monitor_events',
-    'public.source_automation_events'
+    'public.source_automation_events',
+    'public.topo_record_revisions', 'public.topo_page_visual_checks',
+    'public.topo_export_approvals'
   ]
   LOOP
     IF to_regclass(protected_relation) IS NOT NULL THEN

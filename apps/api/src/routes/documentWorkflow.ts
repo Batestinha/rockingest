@@ -15,6 +15,8 @@ import type { SubjectPublicationService } from '../subjectPublicationService.js'
 import type { TopomareBrowserRequestContext, TopomareBrowserUpstream } from '../topomareBrowser.js';
 import { authorizeWorkspaceRequest, type WorkspacePermission } from '../workspaceAuthorization.js';
 import type { WorkspaceActor } from '../workspaceAuthorization.js';
+import { rebuildTopoRecords, readyTopoRevision, recordTopoVisualCheck, topoExportArtifact, topoReviewSetSha256,
+  topoWorkspaceProjection } from '../topoRecordStore.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -37,6 +39,75 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
       await authorizeWorkspaceRequest(upstream,request.headers,{permission,mutation});
       return handler(request,reply);
     });
+  const topoEnabled=()=>{
+    if(config.TOPO_RECORD_PIPELINE_ENABLED!=='true')throw new EvidenceReviewError(404,'topo_records_disabled','Source record workflow is not enabled');
+  };
+  app.get(`${prefix}/documents/:id/topo-records`,authorized('read',false,async request=>{
+    topoEnabled();evidenceActor(request);
+    return topoWorkspaceProjection(pool,Params.parse(request.params).id);
+  }));
+  app.post(`${prefix}/documents/:id/topo-records/rebuild`,authorized('operate',true,async request=>{
+    topoEnabled();const {id}=Params.parse(request.params),actor=evidenceActor(request);
+    const input=z.object({requestId:Id}).strict().parse(request.body);
+    return evidenceOperation(pool,actor,`document.topo.rebuild:${id}`,input,async client=>{
+      await lockDocument(client,id);
+      return rebuildTopoRecords(client,id);
+    });
+  }));
+  app.post(`${prefix}/documents/:id/topo-records/pages/:pageId/visual-check`,authorized('review',true,async request=>{
+    topoEnabled();const {id,pageId}=z.object({id:Id,pageId:Id}).strict().parse(request.params),actor=evidenceActor(request);
+    const input=z.object({requestId:Id,revisionId:Id,sourceEvidenceSha256:Hash,
+      decision:z.enum(['verified','needs_correction']),note:z.string().trim().min(1).max(4000)}).strict().parse(request.body);
+    return evidenceOperation(pool,actor,`document.topo.visual_check:${id}:${pageId}`,input,async client=>{
+      await lockDocument(client,id);
+      const check=await recordTopoVisualCheck(client,id,pageId,input,actor.topomareUserId);
+      const revision=await rebuildTopoRecords(client,id);
+      return {check,revision};
+    });
+  }));
+  app.post(`${prefix}/documents/:id/topo-records/approve`,authorized('review',true,async request=>{
+    topoEnabled();const {id}=Params.parse(request.params),actor=evidenceActor(request);
+    const input=z.object({requestId:Id,revisionId:Id,reviewSetSha256:Hash}).strict().parse(request.body);
+    return evidenceOperation(pool,actor,`document.topo.approve:${id}`,input,async client=>{
+      await lockDocument(client,id);
+      const revision=await readyTopoRevision(client,id);
+      if(revision.id!==input.revisionId||topoReviewSetSha256(revision)!==input.reviewSetSha256)
+        throw new EvidenceReviewError(409,'stale_topo_review','Source record revision changed; reload before approval');
+      if(revision.approval_id)throw new EvidenceReviewError(409,'topo_revision_approved','This revision already has an immutable approval');
+      const artifact=topoExportArtifact(revision,'approved');
+      const result=await client.query(`INSERT INTO topo_export_approvals(revision_id,source_document_id,review_set_sha256,
+        approved_by_user_id,request_id,artifact,artifact_sha256) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)
+        RETURNING id,artifact_sha256 AS "artifactSha256"`,[revision.id,revision.source_document_id,input.reviewSetSha256,
+          actor.topomareUserId,input.requestId,JSON.stringify(artifact),evidenceHash(artifact)]);
+      return {id:result.rows[0]!.id,revisionId:revision.id,artifactSha256:result.rows[0]!.artifactSha256};
+    });
+  }));
+  app.get(`${prefix}/documents/:id/topo-export`,authorized('read',false,async (request,reply)=>{
+    topoEnabled();evidenceActor(request);const {id}=Params.parse(request.params);
+    const projection=await topoWorkspaceProjection(pool,id);
+    if(!projection.ready)return reply.code(409).send({code:'topo_export_blocked',blockers:projection.blockers,
+      receipt:projection.receipt});
+    const revision=await readyTopoRevision(pool,id);
+    const artifact=revision.approved_artifact??topoExportArtifact(revision,'pending');
+    return reply.header('cache-control','no-store').header('x-content-type-options','nosniff')
+      .header('content-disposition',`attachment; filename="topo-${revision.id}.json"`)
+      .type('application/json').send(artifact);
+  }));
+  app.get(`${prefix}/documents/:id/topo-export/:revisionId`,authorized('read',false,async (request,reply)=>{
+    topoEnabled();evidenceActor(request);
+    const {id,revisionId}=z.object({id:Id,revisionId:Id}).strict().parse(request.params);
+    const source=await documentSource(pool,id);
+    const approved=(await pool.query(`SELECT a.artifact,a.artifact_sha256 FROM topo_export_approvals a
+      JOIN topo_record_revisions r ON r.id=a.revision_id
+      WHERE a.revision_id=$1 AND a.source_document_id=$2 AND r.source_document_id=$2`,
+      [revisionId,source.id])).rows[0];
+    if(!approved)throw new EvidenceReviewError(404,'topo_export_revision_not_found','Approved topo export revision does not exist');
+    if(evidenceHash(approved.artifact)!==approved.artifact_sha256)
+      throw new EvidenceReviewError(500,'topo_export_hash_mismatch','Approved topo export failed its immutable hash check');
+    return reply.header('cache-control','no-store').header('x-content-type-options','nosniff')
+      .header('content-disposition',`attachment; filename="topo-${revisionId}.json"`)
+      .type('application/json').send(approved.artifact);
+  }));
   app.post(`${prefix}/documents/:id/prepare-source`,authorized('operate',true,async request=>{
     const id=Params.parse(request.params).id,actor=evidenceActor(request);
     const input=z.object({requestId:Id,contentHint:z.enum(['auto','guidebook','topo','general']).default('auto')}).strict().parse(request.body);
