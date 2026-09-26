@@ -7,10 +7,27 @@ import unittest
 from pathlib import Path
 from contextlib import redirect_stdout
 
-from climbing_ingest_worker.eval_parser import evaluate, main
+from climbing_ingest_worker.eval_parser import _matches, evaluate, main
 
 
 class ParserEvalTest(unittest.TestCase):
+    def test_route_field_assertions_reject_blank_or_altered_parser_claims(self) -> None:
+        candidate = {
+            'entity_type':'boulder_problem', 'display_name':'Trikini',
+            'raw_payload':{'description':{'value':'Sair pela direita.'},
+                           'firstAscent':{'value':'Ricardo Alves'}},
+            'normalized_payload':{'safetyWarnings':['EXPO']},
+            'source_citations':[{'sourceText':'3 Trikini 6c+ EXPO! Sair pela direita. Ricardo Alves'}],
+        }
+        expectation = {'entityType':'boulder_problem','displayName':'Trikini',
+                       'sourceTextContains':'3 Trikini 6c+ EXPO! Sair pela direita. Ricardo Alves',
+                       'rawPayloadTextContains':{'description':'Sair pela direita.',
+                                                 'firstAscent':'Ricardo Alves'},
+                       'normalizedPayloadContains':{'safetyWarnings':['EXPO']}}
+        self.assertTrue(_matches(candidate, expectation))
+        self.assertFalse(_matches({**candidate, 'raw_payload':{'description':{'value':''}}}, expectation))
+        self.assertFalse(_matches({**candidate, 'normalized_payload':{}}, expectation))
+
     def write_fixture(self, directory: Path, name: str, fixture: dict) -> Path:
         path = directory / name
         path.write_text(json.dumps(fixture), encoding="utf-8")

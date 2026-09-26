@@ -156,9 +156,33 @@ function hasCitedMissingRouteFact(row: FindingEvidenceRow): boolean {
     && value.sourcePageId === row.sourcePageId && value.extractionVersion === row.parserVersion;
 }
 
+function hasCitedRouteFieldFact(row: FindingEvidenceRow): boolean {
+  if (row.findingType !== "normalization_error" || !row.suggestedValue || typeof row.suggestedValue !== "object") return false;
+  const fact = (row.suggestedValue as Record<string, unknown>).expectedFact;
+  if (!fact || typeof fact !== "object") return false;
+  const value = fact as Record<string, unknown>;
+  const sourceText = String(value.sourceText ?? "");
+  const normalizedSource = sourceText.normalize("NFC").toLocaleLowerCase().replace(/\s+/g, " ");
+  const supportedName = typeof value.displayName === "string" && Boolean(value.displayName.trim())
+    && normalizedSource.includes(value.displayName.normalize("NFC").toLocaleLowerCase().replace(/\s+/g, " "));
+  const supportedGrade = value.grade === undefined || (typeof value.grade === "string"
+    && normalizedSource.includes(value.grade.normalize("NFC").toLocaleLowerCase().replace(/\s+/g, " ")));
+  const supportedTextFields = ["description", "firstAscent"].some((key) =>
+    typeof value[key] === "string" && Boolean(String(value[key]).trim())
+    && normalizedSource.includes(String(value[key]).normalize("NFC").toLocaleLowerCase().replace(/\s+/g, " ")));
+  const supportedExpo = Array.isArray(value.safetyWarnings)
+    && value.safetyWarnings.length === 1 && value.safetyWarnings[0] === "EXPO"
+    && /\bEXPO!?\b/i.test(sourceText);
+  return routeParserEntityTypes.has(String(value.entityType))
+    && supportedName && supportedGrade
+    && typeof value.sourceText === "string" && Boolean(sourceText.trim())
+    && value.sourcePageId === row.sourcePageId && value.extractionVersion === row.parserVersion
+    && (supportedTextFields || supportedExpo);
+}
+
 function componentForFinding(row: FindingEvidenceRow): string {
   const entityType = row.entityType ?? "";
-  if (routeParserEntityTypes.has(entityType) || hasCitedMissingRouteFact(row)) {
+  if (routeParserEntityTypes.has(entityType) || hasCitedMissingRouteFact(row) || hasCitedRouteFieldFact(row)) {
     return "route_parser";
   }
   if (["approach", "parking", "access_note", "hazard_note"].includes(entityType)) {
@@ -174,7 +198,7 @@ function componentForFinding(row: FindingEvidenceRow): string {
 }
 
 function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: string } | null {
-  if (!routeParserEntityTypes.has(row.entityType ?? "") && !hasCitedMissingRouteFact(row)) {
+  if (!routeParserEntityTypes.has(row.entityType ?? "") && !hasCitedMissingRouteFact(row) && !hasCitedRouteFieldFact(row)) {
     return null;
   }
 
@@ -182,6 +206,12 @@ function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: str
     return {
       key: "route_table_candidate_detection",
       summary: "Source-grounded route rows should produce candidate rows."
+    };
+  }
+  if (hasCitedRouteFieldFact(row)) {
+    return {
+      key: "route_field_integrity",
+      summary: "Source-grounded route descriptions, first ascents, and safety warnings should be retained."
     };
   }
 

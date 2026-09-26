@@ -1632,6 +1632,19 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
     expectation = {"entityType": fact["entityType"], "displayName": fact["displayName"], "sourceTextContains": fact["sourceText"]}
     if "grade" in fact:
         expectation["grade"] = str(fact["grade"])
+    source_fields = {}
+    for key in ("description", "firstAscent"):
+        value = fact.get(key)
+        if value is not None:
+            if not isinstance(value, str) or not value.strip() or normalize(value) not in normalize(fact["sourceText"]):
+                return None
+            source_fields[key] = value
+    if source_fields:
+        expectation["rawPayloadTextContains"] = source_fields
+    if "safetyWarnings" in fact:
+        if fact["safetyWarnings"] != ["EXPO"] or "expo" not in normalize(fact["sourceText"]):
+            return None
+        expectation["normalizedPayloadContains"] = {"safetyWarnings": ["EXPO"]}
     return expectation
 
 

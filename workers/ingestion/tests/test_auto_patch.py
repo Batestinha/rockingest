@@ -663,6 +663,19 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
             self.assertIsNone(candidate_expectation({'expectedFact':{k:v for k,v in fact.items() if k!=field}},'sport_route',None))
         self.assertIsNone(candidate_expectation({'expectedFact':{**fact,'displayName':'SECTOR','grade':'2'}},'sport_route',None))
 
+    def test_route_field_fixture_requires_exact_source_row_support(self) -> None:
+        fact = {'entityType':'boulder_problem','displayName':'Trikini','grade':'6c+',
+                'sourcePageId':'page-2','sourceText':'3 Trikini 6c+ EXPO! Sair pela direita. Ricardo Alves',
+                'extractionVersion':'parser-42','description':'Sair pela direita.',
+                'firstAscent':'Ricardo Alves','safetyWarnings':['EXPO']}
+        expectation = candidate_expectation({'expectedFact':fact}, 'boulder_problem', None)
+        self.assertEqual(expectation['rawPayloadTextContains'],
+                         {'description':'Sair pela direita.','firstAscent':'Ricardo Alves'})
+        self.assertEqual(expectation['normalizedPayloadContains'], {'safetyWarnings':['EXPO']})
+        for change in ({'description':'Invented beta'}, {'firstAscent':'Invented climber'},
+                       {'safetyWarnings':['HAZARD']}):
+            self.assertIsNone(candidate_expectation({'expectedFact':{**fact,**change}}, 'boulder_problem', None))
+
     def test_rejects_structured_expectation_not_supported_by_its_citation(self):
         fact={'entityType':'sport_route','displayName':'Invented','grade':'8a',
             'sourcePageId':'page-1','sourceText':'1 São João 6a','extractionVersion':'v1'}

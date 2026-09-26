@@ -114,6 +114,31 @@ test("clusters cited missing routes even when the reviewer used a generic route 
   assert.equal(evidence.gapKey, "finding:route_parser:route_table_candidate_detection");
 });
 
+test("clusters cited route field omissions for parser repair", () => {
+  const sourcePageId = "44444444-4444-4444-4444-444444444444";
+  const parserVersion = "worker-heuristic-v27";
+  const evidence = buildParserGapEvidence({
+    sourceKind: "runtime_review_finding", sourceId: "11111111-1111-1111-1111-111111111111",
+    reviewId: "22222222-2222-2222-2222-222222222222",
+    sourceDocumentId: "33333333-3333-3333-3333-333333333333", sourcePageId,
+    parserVersion, humanStatus: "accepted", severity: "high", findingType: "normalization_error",
+    entityType: "boulder_problem", evidenceText: "3 Trikini 6c+ Sair pela direita.", reason: null,
+    currentValue: null, suggestedValue: { expectedFact: { entityType: "boulder_problem",
+      displayName: "Trikini", description: "Sair pela direita.", sourcePageId,
+      sourceText: "3 Trikini 6c+ Sair pela direita.", extractionVersion: parserVersion } },
+    createdAt: new Date("2026-09-26T00:00:00Z"), updatedAt: new Date("2026-09-26T00:00:00Z")
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+  assert.equal(evidence.component, "route_parser");
+  assert.equal(evidence.gapKey, "finding:route_parser:route_field_integrity");
+  const invented = buildParserGapEvidence({ ...evidence,
+    sourceKind: "runtime_review_finding", findingType: "normalization_error", entityType: null,
+    suggestedValue: { expectedFact: { entityType: "boulder_problem", displayName: "Trikini",
+      description: "Invented beta", sourcePageId, sourceText: "3 Trikini 6c+ Sair pela direita.",
+      extractionVersion: parserVersion } }
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+  assert.notEqual(invented.gapKey, "finding:route_parser:route_field_integrity");
+});
+
 test("uses stricter eligibility threshold for route parser clusters", () => {
   assert.deepEqual(
     evaluateClusterEligibility({

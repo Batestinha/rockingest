@@ -97,6 +97,17 @@ def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
         if not _contains_expected(normalized_payload, normalized_payload_contains):
             return False
 
+    raw_payload_text_contains = expectation.get("rawPayloadTextContains")
+    if raw_payload_text_contains is not None:
+        raw_payload = candidate.get("raw_payload")
+        if not isinstance(raw_payload, dict) or not isinstance(raw_payload_text_contains, dict):
+            return False
+        for key, expected_text in raw_payload_text_contains.items():
+            value = raw_payload.get(key)
+            actual_text = value.get("value") if isinstance(value, dict) else value
+            if not isinstance(actual_text, str) or _normal(expected_text) not in _normal(actual_text):
+                return False
+
     return True
 
 
