@@ -365,6 +365,7 @@ export async function exportCodexCandidateReviewContexts(
       "Treat parser output as untrusted claims, not truth. Parser confidence values are non-authoritative heuristic scores.",
       "Verify every promoted field against source page text, images, citations, and rendered table evidence.",
       "Use approved only when the parser payload already exactly matches the source evidence.",
+      "For a route table, derive entity type from source Style/Type: Single roped is sport_route, Multipitch is multipitch_route, Boulder is boulder_problem. A wrong candidate entityType needs_more_context and a cited parser defect; editedPayload cannot change the candidate entity type.",
       "Use edited with editedPayload when Codex can produce the corrected final candidate from the source evidence.",
       "For editedPayload, copy candidate.rawPayload as the typed base. Keep entityType, field objects, raw values, and existing source citations. Change only source-verified field values; name, grade, sourceLabel, sitStart and other extracted fields must remain objects with value, never scalar strings or booleans. Never invent a citation; if a correction lacks source evidence, choose needs_more_context.",
       "For route or boulder candidates, do not reject an otherwise exact route fact solely because the same source row contains EXPO or another warning when normalizedPayload.safetyWarnings preserves that warning for explicit review; in that case use approved with medium riskClass.",
