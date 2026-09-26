@@ -20,10 +20,12 @@ from climbing_ingest_worker.auto_patch import (
     active_campaign_eligible_cluster_exists_sql,
     active_patch_run_suppresses_queue_sql,
     apply_file_replacements,
+    apply_patch_diff,
     assert_read_only_dependency_tree,
     build_file_replacement_prompt,
     build_patch_prompt,
     candidate_expectation,
+    capture_allowed_tracked_patch,
     cited_source_text_supported,
     cited_source_columns_supported,
     changed_files,
@@ -48,6 +50,7 @@ from climbing_ingest_worker.auto_patch import (
     normalize_patch_diff,
     parse_file_replacements,
     patch_verification_feedback,
+    parser_regression_score,
     pull_request_rollout_state,
     queue_deployment_request,
     is_requeueable_interrupted_run,
@@ -59,6 +62,7 @@ from climbing_ingest_worker.auto_patch import (
     retained_run_worktree_paths,
     resolve_worktree_base,
     resolve_verification_executable,
+    restore_failed_patch_worktree,
     risk_level_for_parser_gap,
     run_command,
     run_verification,
@@ -1429,6 +1433,31 @@ printf '{"ok": true}\n' > "$1"
         self.assertIn("First route", feedback)
         self.assertIn("Last route", feedback)
         self.assertNotIn("private holdout route", feedback)
+
+    def test_parser_regression_score_prefers_fewer_total_errors(self) -> None:
+        first = {"totals": {"missedExpected": 3, "unexpectedCandidates": 0, "duplicateFingerprints": 3}}
+        second = {"totals": {"missedExpected": 16, "unexpectedCandidates": 0, "duplicateFingerprints": 0}}
+        self.assertLess(parser_regression_score(first), parser_regression_score(second))
+        self.assertIsNone(parser_regression_score({"totals": {"missedExpected": 1}}))
+
+    def test_best_parser_patch_survives_worktree_restore(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            relative = Path("workers/ingestion/src/climbing_ingest_worker/parser_version.py")
+            target = root / relative
+            target.parent.mkdir(parents=True)
+            target.write_text('DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v1"\n', encoding="utf-8")
+            for command in (["git", "init", "-b", "main"],
+                            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "add", str(relative)],
+                            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "base"]):
+                subprocess.run(command, cwd=root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            improved = 'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v2"\n'
+            target.write_text(improved, encoding="utf-8")
+            best_patch = capture_allowed_tracked_patch(root)
+            restore_failed_patch_worktree(root, set())
+            self.assertIn("worker-heuristic-v1", target.read_text(encoding="utf-8"))
+            apply_patch_diff(root, best_patch)
+            self.assertEqual(target.read_text(encoding="utf-8"), improved)
 
     def test_shadow_report_keeps_baseline_and_patched_summaries(self) -> None:
         report = shadow_report(

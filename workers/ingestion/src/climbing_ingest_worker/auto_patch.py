@@ -2648,7 +2648,7 @@ def build_patch_prompt(
             [
                 "Previous patch attempt failed. Address the verification feedback before returning a revised diff:",
                 prior_patch_failure[:6000],
-                "Return a corrected unified diff that applies cleanly to the current files and passes the protected parser fixtures and worker tests.",
+                "The current files may already contain the best earlier patch. Preserve its working behavior and return only an incremental unified diff against these current files. The result must pass the protected parser fixtures and worker tests.",
             ]
         )
     return "\n\n".join(sections)
@@ -3243,6 +3243,31 @@ def restore_failed_patch_worktree(worktree: Path, protected_fixture_paths: set[P
             path.unlink()
 
 
+def parser_regression_score(report: dict[str, Any]) -> tuple[int, int, int, int] | None:
+    totals = report.get("totals")
+    if not isinstance(totals, dict):
+        return None
+    values = [totals.get(key) for key in ("missedExpected", "unexpectedCandidates", "duplicateFingerprints")]
+    if any(type(value) is not int or value < 0 for value in values):
+        return None
+    missed, unexpected, duplicates = values
+    return missed + unexpected + duplicates, missed, unexpected, duplicates
+
+
+def capture_allowed_tracked_patch(worktree: Path) -> str:
+    limit = 1024 * 1024
+    result = run_command(
+        ["git", "diff", "--binary", "--no-ext-diff", "HEAD", "--", *sorted(AUTO_PATCH_ALLOWED_PATHS)],
+        cwd=worktree, timeout_seconds=60, max_output_chars=limit + 1,
+    )
+    if not result["ok"]:
+        raise RuntimeError(result["stderr"] or "Could not retain the best parser patch.")
+    diff = str(result["stdout"])
+    if not diff.startswith("diff --git ") or len(diff) > limit:
+        raise RuntimeError("Best parser patch was missing or exceeded its size limit.")
+    return diff
+
+
 def patch_verification_feedback(report: dict[str, Any], diff: str) -> str:
     """Give Codex actionable failures without exposing held-out fixture rows."""
 
@@ -3423,6 +3448,9 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         )
         phase = "patch_synthesis"
         prior_patch_failure: str | None = None
+        best_patch: str | None = None
+        best_feedback: str | None = None
+        best_score = parser_regression_score(eval_report)
         for attempt in range(1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
             patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt})
             diff = synthesize_and_apply_patch(
@@ -3457,8 +3485,22 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             patch_checkpoint(config,run.id,phase,"failed",{"attempt":attempt,"errorCode":"regression_failed"})
             if attempt == PATCH_SYNTHESIS_MAX_ATTEMPTS:
                 raise RuntimeError("Generated patch failed verification after bounded agent revisions.")
-            prior_patch_failure = patch_verification_feedback(verification, diff)
+            latest_feedback = patch_verification_feedback(verification, diff)
+            score = parser_regression_score(patched_eval_report)
+            if score is not None and (best_score is None or score < best_score):
+                best_patch = capture_allowed_tracked_patch(worktree)
+                best_feedback = latest_feedback
+                best_score = score
             restore_failed_patch_worktree(worktree, set(protected_fixture_hashes))
+            if best_patch is not None:
+                apply_patch_diff(worktree, best_patch)
+                prior_patch_failure = "\n\n".join((
+                    "The current files contain the best prior patch. Improve it incrementally.",
+                    best_feedback or "",
+                    "Most recent revision feedback:", latest_feedback,
+                ))
+            else:
+                prior_patch_failure = latest_feedback
             phase = "patch_synthesis"
 
         phase = "promotion_preparation"
