@@ -76,7 +76,7 @@ def kind_from_fields(fields: dict) -> str | None:
     return None
 
 
-def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
+def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[str] | None = None) -> dict:
     snapshot = app.get("site") or {}
     if snapshot.get("snapshotStatus") != "completed":
         issues.append({"source": "site", "code": "snapshot_incomplete", "status": snapshot.get("snapshotStatus")})
@@ -118,6 +118,8 @@ def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
                     continue
                 candidate = matching[0]
                 matched_route_candidates.add(id(candidate))
+                if matched_ids is not None:
+                    matched_ids.add(str(candidate.get("id")))
                 if not cites_full_source_row(candidate, str(captured.get("text") or "")):
                     issues.append({"source": "site", "code": "candidate_citation", "url": expected["url"], "row": row_number})
                 payload = candidate.get("rawPayload") or {}
@@ -155,7 +157,7 @@ def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
             "expectedRouteRows": sum(len(table["rows"]) for page in source["pages"] for table in page["tables"])}
 
 
-def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
+def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[str] | None = None) -> dict:
     document = app.get("pdf") or {}
     if source["pdfSha256"] != document.get("sourceSha256"):
         issues.append({"source": "pdf", "code": "wrong_source_hash"})
@@ -180,6 +182,8 @@ def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
                            "name": original["name"], "label": original["label"], "actual": len(matching)})
             continue
         matched_candidates.setdefault(original["pageNumber"], set()).add(id(matching[0]))
+        if matched_ids is not None:
+            matched_ids.add(str(matching[0].get("id")))
         if not cites_full_source_row(matching[0], original["sourceLine"]):
             issues.append({"source": "pdf", "code": "citation", "page": original["pageNumber"], "name": original["name"]})
         payload = matching[0].get("rawPayload") or {}
@@ -208,18 +212,75 @@ def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
             "expoWarnings": sum(row["expo"] for row in source["routes"])}
 
 
+def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
+                            matched_ids: set[str], issues: list[dict]) -> None:
+    """Check the built-in agent's actual review output, including edited facts."""
+    effective: dict[str, dict] = {}
+    for kind in ("site", "pdf"):
+        document = app.get(kind) or {}
+        pages = []
+        for page in document.get("pages", []):
+            edited_candidates = []
+            for candidate in page.get("candidates", []):
+                proposal = candidate.get("proposal")
+                candidate_id = str(candidate.get("id"))
+                if not isinstance(proposal, dict):
+                    issues.append({"source": kind, "code": "agent_proposal_missing", "candidateId": candidate_id})
+                    edited_candidates.append(candidate)
+                    continue
+                decision = proposal.get("decision")
+                if not isinstance(decision, dict) or decision.get("candidateId") != candidate_id:
+                    issues.append({"source": kind, "code": "agent_proposal_invalid", "candidateId": candidate_id})
+                    edited_candidates.append(candidate)
+                    continue
+                action = decision.get("decision")
+                if action not in {"approved", "edited", "rejected", "needs_more_context"} or not str(decision.get("rationale") or "").strip():
+                    issues.append({"source": kind, "code": "agent_proposal_invalid", "candidateId": candidate_id})
+                if decision.get("checkedCitations") is not True:
+                    issues.append({"source": kind, "code": "agent_citations_unchecked", "candidateId": candidate_id})
+                if candidate_id in matched_ids and action not in {"approved", "edited"}:
+                    payload = candidate.get("rawPayload") or {}
+                    unknown = field(payload, "name") in {"?", "??"} or field(payload, "grade") in {"?", "??"}
+                    if not (unknown and action == "needs_more_context" and decision.get("requiresHuman") is True):
+                        issues.append({"source": kind, "code": "agent_route_not_reviewable", "candidateId": candidate_id,
+                                       "decision": action})
+                edited = proposal.get("editedPayload") or decision.get("editedPayload")
+                if action == "edited":
+                    if not isinstance(edited, dict):
+                        issues.append({"source": kind, "code": "agent_edit_invalid", "candidateId": candidate_id})
+                    else:
+                        candidate = {**candidate, "rawPayload": edited}
+                edited_candidates.append(candidate)
+            pages.append({**page, "candidates": edited_candidates})
+        effective[kind] = {**document, "pages": pages}
+    proposed_issues: list[dict] = []
+    compare_site(site_source, effective, proposed_issues)
+    compare_pdf(pdf_source, effective, proposed_issues)
+    field_codes = {"candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade",
+                   "candidate_columns", "candidate_kind", "candidate_citation", "grade", "description",
+                   "first_ascent", "expo_warning", "citation"}
+    issues.extend({**issue, "code": "agent_" + issue["code"]} for issue in proposed_issues
+                  if issue["code"] in field_codes)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--site-inventory", required=True)
     parser.add_argument("--pdf-inventory", required=True)
     parser.add_argument("--app-export", required=True)
     parser.add_argument("--report", required=True)
+    parser.add_argument("--require-agent-proposals", action="store_true")
     args = parser.parse_args()
     load = lambda path: json.loads(Path(path).read_text(encoding="utf-8"))
     app = load(args.app_export)
     issues: list[dict] = []
-    summary = {"site": compare_site(load(args.site_inventory), app, issues),
-               "pdf": compare_pdf(load(args.pdf_inventory), app, issues)}
+    site_source = load(args.site_inventory)
+    pdf_source = load(args.pdf_inventory)
+    matched_ids: set[str] = set()
+    summary = {"site": compare_site(site_source, app, issues, matched_ids),
+               "pdf": compare_pdf(pdf_source, app, issues, matched_ids)}
+    if args.require_agent_proposals:
+        compare_agent_proposals(site_source, pdf_source, app, matched_ids, issues)
     report = {"passed": not issues, "summary": summary, "issueCounts": dict(Counter(item["code"] for item in issues)),
               "issues": issues}
     Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
