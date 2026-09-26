@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from climbing_ingest_worker.eval_parser import _matches, evaluate, evaluate_fixture, main
 
@@ -50,6 +51,34 @@ class ParserEvalTest(unittest.TestCase):
                        'rawPayloadSourceColumns':columns}
         self.assertTrue(_matches(candidate, expectation))
         self.assertFalse(_matches({**candidate, 'raw_payload':{'tableContext':{'sourceColumns':columns[:1]}}}, expectation))
+
+    def test_repeated_source_rows_require_distinct_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source_rows = ["1 | ? | ? | Traditional", "2 | ? | ? | Traditional"]
+            fixture = self.write_fixture(Path(tmp), "repeated-placeholder.json", {
+                "schemaVersion": "captured-route-fixture.v1",
+                "mediaType": "application/vnd.rockingest.web-snapshot+zip",
+                "page": {"pageNumber": 1, "text": "", "artifact": {"source": {"kind": "web_snapshot"}}},
+                "expected": {"mustInclude": [
+                    {"entityType": "sport_route", "displayName": "?", "sourceTextContains": row}
+                    for row in source_rows
+                ]},
+            })
+            merged = {"entity_type": "sport_route", "display_name": "?",
+                      "raw_payload": {"grade": {"value": "?"}},
+                      "normalized_payload": {"sourceNameState": "source_placeholder"},
+                      "source_citations": [{"sourceText": row} for row in source_rows]}
+            with patch("climbing_ingest_worker.eval_parser.extract_candidates", return_value=[merged]):
+                report = evaluate_fixture(fixture)
+            self.assertEqual(len(report["missedExpected"]), 1)
+            distinct = [{**merged, "source_citations": [{"sourceText": row}],
+                         "normalized_payload": {"sourceNameState": "source_placeholder",
+                                                "tableKey": "table-1", "renderedTableRowIndex": index}}
+                        for index, row in enumerate(source_rows)]
+            with patch("climbing_ingest_worker.eval_parser.extract_candidates", return_value=distinct):
+                report = evaluate_fixture(fixture)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["duplicateFingerprints"], [])
 
     def write_fixture(self, directory: Path, name: str, fixture: dict) -> Path:
         path = directory / name

@@ -120,6 +120,21 @@ def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
 
 
 def _candidate_fingerprint(candidate: dict[str, Any]) -> str:
+    normalized = candidate.get("normalized_payload")
+    if isinstance(normalized, dict):
+        identity = normalized.get("tableCellIdentity")
+        if not isinstance(identity, dict):
+            identity = normalized
+        table_key = identity.get("tableKey")
+        row_index = identity.get("rowIndex", normalized.get("renderedTableRowIndex"))
+        if isinstance(table_key, str) and table_key and isinstance(row_index, int) and row_index >= 0:
+            return f"table:{table_key}:{row_index}"
+        if normalized.get("sourceNameState") == "source_placeholder":
+            citations = candidate.get("source_citations")
+            if isinstance(citations, list):
+                source_rows = [str(item.get("sourceText") or "") for item in citations if isinstance(item, dict)]
+                if any(source_rows):
+                    return "placeholder:" + "|".join(_normal(row) for row in source_rows)
     return "|".join(
         [
             str(candidate.get("entity_type") or ""),
@@ -172,11 +187,29 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
         page = page_after_adjudication(page, regions)
     candidates = extract_candidates(_job_from_fixture(fixture), page)
 
-    missed = [
-        expectation
+    # One candidate cannot satisfy several source rows merely because it
+    # carries all their citations. Repeated literal '?' rows need distinct
+    # route claims even when their names and grades are identical.
+    matches = [
+        [index for index, candidate in enumerate(candidates) if _matches(candidate, expectation)]
         for expectation in must_include
-        if isinstance(expectation, dict) and not any(_matches(candidate, expectation) for candidate in candidates)
     ]
+    assigned: dict[int, int] = {}
+
+    def assign(expectation_index: int, visited: set[int]) -> bool:
+        for candidate_index in matches[expectation_index]:
+            if candidate_index in visited:
+                continue
+            visited.add(candidate_index)
+            previous = assigned.get(candidate_index)
+            if previous is None or assign(previous, visited):
+                assigned[candidate_index] = expectation_index
+                return True
+        return False
+
+    matched_expectations = {index for index in range(len(must_include)) if assign(index, set())}
+    missed = [expectation for index, expectation in enumerate(must_include)
+              if index not in matched_expectations]
     unexpected = [
         expectation
         for expectation in must_not_include
