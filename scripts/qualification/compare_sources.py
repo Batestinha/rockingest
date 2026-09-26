@@ -142,8 +142,13 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
                         grade.startswith("Proj.") and "proj" in norm(field(payload, "description"))):
                     issues.append({"source": "site", "code": "candidate_grade", "url": expected["url"], "row": row_number})
                 columns = (payload.get("tableContext") or {}).get("sourceColumns") or []
-                expected_columns = [{"columnIndex": index, "header": header, "rawValue": original_values[index]}
-                                    for index, header in enumerate(fields)]
+                # Candidate source columns must exactly match the immutable
+                # rendered DOM cells. The separate captured_row_differs check
+                # compares those cells with the original page while allowing
+                # HTML whitespace folding (including nonbreaking spaces).
+                expected_columns = [{"columnIndex": index, "header": header,
+                                     "rawValue": cell(captured, index)}
+                                    for index, header in enumerate(actual_headers)]
                 if columns != expected_columns:
                     issues.append({"source": "site", "code": "candidate_columns", "url": expected["url"], "row": row_number})
                 required_kind = kind_from_fields(fields, expected["url"])
