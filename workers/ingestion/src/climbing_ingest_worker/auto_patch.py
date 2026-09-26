@@ -2633,16 +2633,16 @@ def bump_parser_version(worktree: Path, current_version: str) -> str:
     return bumped_version
 
 
-def enforce_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
+def enforce_parser_version_bump(run: PatchRun, worktree: Path, files: list[str], *, base_version: str | None = None) -> str:
     next_version = parser_version_from_tree(worktree)
-    if EXTRACTION_CODE_PATHS.intersection(files) and next_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+    if EXTRACTION_CODE_PATHS.intersection(files) and next_version == (base_version or run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
         raise RuntimeError("Generated extraction patch changed parser code without bumping DETERMINISTIC_PARSER_VERSION.")
     return next_version
 
 
-def ensure_parser_version_bump(run: PatchRun, worktree: Path, files: list[str]) -> str:
+def ensure_parser_version_bump(run: PatchRun, worktree: Path, files: list[str], *, base_version: str | None = None) -> str:
     current_version = parser_version_from_tree(worktree)
-    if EXTRACTION_CODE_PATHS.intersection(files) and current_version == (run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
+    if EXTRACTION_CODE_PATHS.intersection(files) and current_version == (base_version or run.parser_version_before or DETERMINISTIC_PARSER_VERSION):
         return bump_parser_version(worktree, current_version)
     return current_version
 
@@ -3498,6 +3498,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
     try:
         patch_checkpoint(config,run.id,phase,"started")
         worktree, _base_sha = prepare_worktree(config, run)
+        base_parser_version = parser_version_from_tree(worktree)
         fixture_paths = export_fixtures(config, run, worktree)
         patch_checkpoint(config,run.id,phase,"completed",{"fixtureCount":len(fixture_paths)})
         if not fixture_paths:
@@ -3592,7 +3593,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 raise RuntimeError("Patch changed protected trigger or held-out fixture metadata")
             files = changed_files(worktree)
             enforce_allowed_changes(worktree, files)
-            parser_version_after = ensure_parser_version_bump(run, worktree, files)
+            parser_version_after = ensure_parser_version_bump(run, worktree, files,
+                                                              base_version=base_parser_version)
             files = changed_files(worktree)
             enforce_allowed_changes(worktree, files)
             update_run(config, run.id, status="patched", changedFilePaths=files)

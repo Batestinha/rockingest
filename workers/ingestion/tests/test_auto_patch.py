@@ -864,6 +864,17 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v8"\n',
             )
 
+    def test_stale_gap_still_bumps_current_base_version(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            write_parser_version(root, "worker-heuristic-v31")
+            self.assertEqual(
+                ensure_parser_version_bump(make_patch_run("worker-heuristic-v30"), root,
+                                           ["workers/ingestion/src/climbing_ingest_worker/candidates.py"],
+                                           base_version="worker-heuristic-v31"),
+                "worker-heuristic-v32",
+            )
+
     def test_eval_report_path_stays_outside_git_worktree(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
