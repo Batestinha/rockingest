@@ -135,8 +135,22 @@ def _assert_review_fact_consistency(result: Mapping[str, Any],
                 )
         value = finding.get("suggestedValue") if kind == "missing_candidate" else finding.get("currentValue")
         fact = value.get("expectedFact") if isinstance(value, Mapping) else None
+        if kind == "normalization_error":
+            suggested = finding.get("suggestedValue")
+            fact = suggested.get("expectedFact") if isinstance(suggested, Mapping) else None
         if not isinstance(fact, Mapping):
             continue
+        if (kind in {"missing_candidate", "normalization_error"}
+                and fact.get("entityType") in {"boulder_problem", "sport_route", "multipitch_route"}
+                and fact.get("displayName") == "?" and "?" not in str(fact.get("sourceText") or "")):
+            match = re.match(r"^\s*(\d{1,3})\s{2,}", str(fact.get("sourceText") or ""))
+            if match and (fact.get("sourceBlankNameVerified") is not True
+                          or fact.get("sourceNameState") != "source_placeholder"
+                          or fact.get("sourceLabel") != match.group(1)):
+                raise InvalidReviewFactError(
+                    "A blank-name route row needs an image-verified sourceBlankNameVerified true, "
+                    "sourceNameState source_placeholder, and its printed sourceLabel in expectedFact."
+                )
         if kind == "missing_candidate" and all(fact.get(key) for key in ("entityType", "displayName", "sourceText")):
             for candidate in candidates:
                 if not isinstance(candidate, Mapping):
@@ -991,6 +1005,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "For a route candidate that loses or alters any captured HTML table column, report normalization_error with suggestedValue.expectedFact.sourceColumns. Include the complete ordered array of {columnIndex, header, rawValue} copied from that exact immutable table row, plus entityType, displayName, sourcePageId, exact full-row sourceText, extractionVersion, and printed grade if any. Keep blank cell rawValue as an empty string. This is a parser regression fact; do not substitute narrative context_gap for a specific row or column mismatch.",
             "For each HTML route table finding, include expectedFact.tableKey and expectedFact.renderedTableRowIndex copied from the exact pageArtifact table and row. These two fields are mandatory when source rows have identical text, names or grades. Never infer a row identity from its route number alone.",
             "For a PDF route number spanning multiple rows, inspect its position in the staged image. Do not inherit the preceding row's number. If the shared number is unclear, omit sourceSharedLabelVerified and state the uncertainty.",
+            "For a PDF row whose printed name cell is blank but whose candidate displayName is '?', inspect the staged image and preserve it as a real numbered route. In every finding about that row, including sectorName normalization errors, set expectedFact.sourceBlankNameVerified true, expectedFact.sourceNameState to source_placeholder, and expectedFact.sourceLabel to the exact printed row number. Keep expectedFact.sourceText as the unchanged nativeLayoutText row with its blank name cell. Do not confuse this with a diagram-only number.",
             "When an image shows a merged route-number cell but nativeLayoutText prints that number on a separate line, keep expectedFact.sourceText exactly as the nativeLayoutText route line without inserting the number. Put the visually verified number only in expectedFact.sourceLabel and set sourceSharedLabelVerified true. Never rewrite the source row to make a fixture pass.",
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule. When route rows are missing, include at least one item with component route_parser, an exact source row in evidenceText, and a rule to emit every source-grounded route row while retaining grades, descriptions, first ascents, and safety warnings.",
             "For every pageArtifact.ocrRegionSet region, return exactly one result.ocrActions item with action, regionId, cropSha256 and reason. Actions: retain, suppress, retry_with_recipe, select_hypothesis, ai_transcription, uncertain.",

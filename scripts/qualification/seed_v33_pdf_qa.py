@@ -100,6 +100,10 @@ def verify(conn: psycopg.Connection, row: dict, inventory: dict) -> str:
     if (row["finding_type"] == "normalization_error"
             and fact["entityType"] == "boulder_problem" and fact.get("sectorName")):
         route = route_for(fact, page, inventory)
+        if fact["displayName"] == "?" and "?" not in fact["sourceText"]:
+            assert fact.get("sourceBlankNameVerified") is True
+            assert fact.get("sourceNameState") == "source_placeholder"
+            assert fact.get("sourceLabel") == route["label"]
         assert norm(fact["sectorName"]) == norm(route["sector"])
         assert fact.get("sourceContextText") == f"SECTOR {page - 1}: {route['sector'].upper()}"
         assert fact["sourceContextText"] in row["artifact"].get("nativeLayoutText", "")

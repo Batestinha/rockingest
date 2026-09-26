@@ -722,6 +722,23 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(InvalidReviewFactError, "directly in finding.currentValue"):
             _coerce_auto_review_records([record], [context])
 
+    def test_coerce_auto_review_requires_verified_blank_name_route_number(self) -> None:
+        record = {
+            "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "fail", "findings": [{
+                           "severity": "high", "findingType": "normalization_error",
+                           "entityType": "boulder_problem", "evidenceText": "SECTOR 2: ENDOMORFISMO",
+                           "suggestedValue": {"expectedFact": {
+                               "entityType": "boulder_problem", "displayName": "?",
+                               "sectorName": "ENDOMORFISMO",
+                               "sourceText": "8       Proj.       EXPO!",
+                               "sourcePageId": "page-1",
+                               "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
+        context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        with self.assertRaisesRegex(InvalidReviewFactError, "blank-name route row"):
+            _coerce_auto_review_records([record], [context])
+
     def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:
         records, stats = _coerce_auto_review_records(
             [
