@@ -1642,10 +1642,19 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
             source_fields[key] = value
     if source_fields:
         expectation["rawPayloadTextContains"] = source_fields
+    normalized_fields = {}
     if "safetyWarnings" in fact:
         if fact["safetyWarnings"] != ["EXPO"] or "expo" not in normalize(fact["sourceText"]):
             return None
-        expectation["normalizedPayloadContains"] = {"safetyWarnings": ["EXPO"]}
+        normalized_fields["safetyWarnings"] = ["EXPO"]
+    if "sourceNameState" in fact:
+        if (fact["sourceNameState"] != "source_placeholder"
+            or not re.fullmatch(r"[?*∗./$%\"'_-]+", fact["displayName"])
+            or not re.search(r"[?*∗./$%\"'_-]", fact["sourceText"])):
+            return None
+        normalized_fields["sourceNameState"] = "source_placeholder"
+    if normalized_fields:
+        expectation["normalizedPayloadContains"] = normalized_fields
     if "sourceColumns" in fact:
         columns = fact["sourceColumns"]
         if (not isinstance(columns, list) or not 1 <= len(columns) <= 32

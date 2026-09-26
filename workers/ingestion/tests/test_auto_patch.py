@@ -680,6 +680,16 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                        {'safetyWarnings':['HAZARD']}):
             self.assertIsNone(candidate_expectation({'expectedFact':{**fact,**change}}, 'boulder_problem', None))
 
+    def test_source_placeholder_fixture_preserves_uncertainty_provenance(self) -> None:
+        fact = {'entityType':'boulder_problem','displayName':'?','grade':'6c',
+                'sourcePageId':'page-2','sourceText':'10 ? 6c Placa alta com buracos. EXPO!',
+                'extractionVersion':'parser-42','sourceNameState':'source_placeholder',
+                'safetyWarnings':['EXPO']}
+        expectation = candidate_expectation({'expectedFact': fact}, 'boulder_problem', None)
+        self.assertEqual(expectation['normalizedPayloadContains'],
+                         {'safetyWarnings':['EXPO'], 'sourceNameState':'source_placeholder'})
+        self.assertIsNone(candidate_expectation({'expectedFact': {**fact, 'sourceNameState':'invented'}}, 'boulder_problem', None))
+
     def test_false_route_claim_can_be_a_negative_source_bound_fixture(self) -> None:
         fact = {'entityType':'sport_route','displayName':'Restrições',
                 'sourcePageId':'page-1','sourceText':'Restrições de escalada',
