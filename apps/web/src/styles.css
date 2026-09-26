@@ -185,6 +185,8 @@ button, input, textarea, select { font: inherit; }
 .source-page-facts { min-width: 0; }
 .source-page-facts .ant-list-item { display: block; }
 .source-fact { width: 100%; padding: 8px 0; }
+.source-agent-review { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid #d7e8e2; border-radius: 8px; background: #f5faf7; overflow-wrap: anywhere; }
+.source-agent-review .ant-typography { margin: 6px 0; }
 .source-fact-field { display: grid; grid-template-columns: minmax(120px, 30%) minmax(0, 1fr); gap: 12px; margin: 10px 0; overflow-wrap: anywhere; }
 .source-citations { display: grid; gap: 8px; margin: 16px 0; }
 .source-citation { display: grid; gap: 4px; padding: 10px 12px; border-left: 3px solid #71b7a9; background: #f2f8f5; overflow-wrap: anywhere; }

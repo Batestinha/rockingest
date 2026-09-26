@@ -17,6 +17,7 @@ const readable = (value:unknown):string => {
   if("value" in object)return readable(object.value);
   return JSON.stringify(value);
 };
+const agentDecisionColor=(decision:string)=>decision==="approved"?"green":decision==="edited"?"blue":decision==="rejected"?"red":"orange";
 const eventLabels:Record<string,string>={input_captured:"Input captured",capture:"Capture staged",source_copied:"Prepared input copied to RockDB",
   parse:"Parser output",codex_interpretation:"Codex interpretation",page_approved:"Page approved",page_sent_back:"Reviewer feedback",
   diagnosis:"Codex diagnosis queued",successor_interpretation:"Successor interpretation",parser_gap:"Parser gap diagnosed",
@@ -222,9 +223,19 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
               {issue.citedText?<Text type="secondary">Source: {issue.citedText}</Text>:null}</Space></List.Item>}/>} />:null}
         {page.unresolvedFacts.length?<Alert type="warning" message={`${page.unresolvedFacts.length} facts withheld from the proposal`}
           description={<List size="small" dataSource={page.unresolvedFacts} renderItem={fact=><List.Item>
-            <Text>{fact.displayName??friendly(fact.entityType)} · {friendly(fact.proposalStatus??"unreviewed")}</Text></List.Item>}/>} />:null}
+            <Space direction="vertical" size={2}><Text>{fact.displayName??friendly(fact.entityType)} · {friendly(fact.proposalStatus??"unreviewed")}</Text>
+              {fact.agentReview?<Text type="secondary">Agent: {friendly(fact.agentReview.decision)} · {fact.agentReview.rationale}</Text>:null}</Space>
+          </List.Item>}/>} />:null}
         {page.facts.length?<List size="small" dataSource={page.facts} renderItem={fact=><List.Item>
           <div className="source-fact"><div className="source-review-heading"><Text strong>{fact.displayName??friendly(fact.entityType)}</Text><Tag>{friendly(fact.entityType)}</Tag></div>
+            {fact.agentReview?<div className="source-agent-review"><Space wrap>
+              <Tag color={agentDecisionColor(fact.agentReview.decision)}>Agent: {friendly(fact.agentReview.decision)}</Tag>
+              <Tag>{friendly(fact.agentReview.status)}</Tag><Tag>{friendly(fact.agentReview.riskClass)} risk</Tag>
+              {fact.agentReview.requiresHuman?<Tag color="orange">Human check required</Tag>:null}
+            </Space><Paragraph>{fact.agentReview.rationale}</Paragraph>
+              <Text type={fact.agentReview.checkedCitations?"secondary":"danger"}>
+                {fact.agentReview.checkedCitations?"Agent checked citations":"Agent has not confirmed citations"}
+              </Text></div>:fact.proposalStatus?<Text type="secondary">Agent review: {friendly(fact.proposalStatus)}</Text>:null}
             {Object.entries(record(fact.payload)).filter(([key])=>!["citation","citations","entityType","name"].includes(key)).map(([key,value])=><div className="source-fact-field" key={key}>
               <Text type="secondary">{friendly(key)}</Text><Text>{readable(value)}</Text></div>)}
             <div className="source-citations"><Text strong>Citations</Text>

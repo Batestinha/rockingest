@@ -80,6 +80,13 @@ async function currentCycle(client:EvidenceClient, documentId:string,requestedCy
 }
 
 function pageProjection(view:Awaited<ReturnType<typeof loadReviewWorkspace>>) {
+  const agentReview=(candidate:Row)=>{
+    const decision=candidate.proposed_decision_json;
+    if(!candidate.proposal_id||!decision||typeof decision!=="object"||typeof decision.decision!=="string")return null;
+    return {status:String(candidate.proposal_status??"proposed"),decision:String(decision.decision),
+      rationale:String(decision.rationale??""),checkedCitations:decision.checkedCitations===true,
+      riskClass:String(decision.riskClass??"medium"),requiresHuman:decision.requiresHuman===true};
+  };
   const publishable=new Set(view.members.filter(member=>member.publishable).map(member=>String(member.id)));
   const localPages=new Set(view.pages.map(page=>String(page.id)));
   const subjects=view.subjects.filter(subject=>publishable.has(String(subject.subjectId))).map(subject=>{
@@ -90,14 +97,14 @@ function pageProjection(view:Awaited<ReturnType<typeof loadReviewWorkspace>>) {
     }));
     return {id:String(subject.subjectId),entityType:String(subject.payload.entityType??subject.subjectKind),
       displayName:typeof subject.payload.name==="string"?subject.payload.name:String(subject.subjectKind),
-      payload:subject.payload,citations,proposalStatus:null,requiredParentFactIds:subject.dependencies
+      payload:subject.payload,citations,proposalStatus:null,agentReview:null,requiredParentFactIds:subject.dependencies
         .map(dependency=>String(dependency.subjectId)).filter(id=>publishable.has(id)),citedPages};
   });
   const projected=view.pages.map((page:Row)=>{
     const facts=view.candidates.filter((candidate:Row)=>candidate.source_page_id===page.id&&publishable.has(String(candidate.id)))
       .map((candidate:Row)=>({id:candidate.id,entityType:candidate.entity_type,
         displayName:candidate.display_name,payload:candidate.effectivePayload??candidate.raw_payload,
-        citations:candidate.source_citations,proposalStatus:candidate.proposal_status,
+        citations:candidate.source_citations,proposalStatus:candidate.proposal_status,agentReview:agentReview(candidate),
         requiredParentFactIds:[] as string[]}))
       .concat(subjects.filter(subject=>subject.citedPages.has(String(page.id))||
         (!subject.citedPages.size&&page.id===view.pages[0]?.id))
@@ -105,7 +112,8 @@ function pageProjection(view:Awaited<ReturnType<typeof loadReviewWorkspace>>) {
     const unresolvedFacts=view.candidates.filter((candidate:Row)=>candidate.source_page_id===page.id&&!publishable.has(String(candidate.id)))
       .map((candidate:Row)=>({id:String(candidate.id),entityType:String(candidate.entity_type),
         displayName:candidate.display_name??null,payload:candidate.effectivePayload??candidate.raw_payload,
-        citations:candidate.source_citations,proposalStatus:candidate.proposal_status??null}));
+        citations:candidate.source_citations,proposalStatus:candidate.proposal_status??null,
+        agentReview:agentReview(candidate)}));
     const artifact=page.artifact&&typeof page.artifact==="object"&&!Array.isArray(page.artifact)
       ?page.artifact as Row:{};
     return {id:String(page.id),pageNumber:Number(page.pageNumber),sourceUrl:page.sourceUrl??null,text:String(page.text??""),
