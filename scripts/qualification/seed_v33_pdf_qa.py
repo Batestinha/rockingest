@@ -113,15 +113,18 @@ def verify(conn: psycopg.Connection, row: dict, inventory: dict) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pdf-inventory", required=True, type=Path)
+    parser.add_argument("--defer-shared-label", action="store_true",
+                        help="Admit the other verified PDF defects in a focused first repair cycle")
     parser.add_argument("--commit", action="store_true")
     args = parser.parse_args()
+    gap_key = GAP_KEY + (":without-shared-label" if args.defer_shared_label else "")
     inventory = json.loads(args.pdf_inventory.read_text())
     with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as conn:
         sha = conn.execute("""SELECT d.sha256 FROM ingestion_runs r JOIN source_documents d
             ON d.id=r.source_document_id WHERE r.id=%s""", (RUN_ID,)).fetchone()
         assert sha and sha["sha256"] == inventory["pdfSha256"]
         prior = conn.execute("SELECT id::text,status FROM parser_gap_clusters WHERE gap_key=%s",
-                             (GAP_KEY,)).fetchone()
+                             (gap_key,)).fetchone()
         if prior:
             print(json.dumps({"existingCluster": prior}))
             return
@@ -160,6 +163,8 @@ def main() -> None:
                 category = "route_sector"
             if category:
                 assert verify(conn, row, inventory) == category
+                if category == "shared_label" and args.defer_shared_label:
+                    continue
                 chosen.append(row)
                 counts[category] += 1
                 if category == "map_rejection":
@@ -169,9 +174,10 @@ def main() -> None:
         assert counts["cover_area"] == 1, counts
         assert dict(map_counts) == {page: count for page, count in EXPECTED_MAP_REJECTIONS.items() if count}, map_counts
         assert sector_pages == set(SECTORS), sector_pages
-        assert counts["shared_label"] == 1, counts
+        assert counts["shared_label"] == (0 if args.defer_shared_label else 1), counts
         print(json.dumps({"sourceVerifiedAgentFindings": len(chosen), "categories": counts,
-                          "mapRejectionsByPage": map_counts, "wouldCommit": args.commit}))
+                          "mapRejectionsByPage": map_counts, "gapKey": gap_key,
+                          "wouldCommit": args.commit}))
         if not args.commit:
             return
         with conn.transaction():
@@ -180,7 +186,9 @@ def main() -> None:
                 (id,status,component,gap_key,summary,parser_version,severity,accepted_count,
                  source_document_count,finding_count,eligibility_json,first_seen_at,last_seen_at)
                 VALUES (%s,'collecting','route_parser',%s,%s,%s,'high',%s,1,%s,%s,now(),now())""",
-                (cluster_id,GAP_KEY,
+                (cluster_id,gap_key,
+                 "Reject false routes from diagram labels and preserve PDF area and sectors"
+                 if args.defer_shared_label else
                  "Reject false routes from diagram labels and preserve PDF area, sector, and shared route number",
                  VERSION,len(chosen),len(chosen),
                  Jsonb({"eligible": True,"basis": "isolated_qa_verified_against_inspected_pdf_images_and_inventory",
@@ -193,7 +201,7 @@ def main() -> None:
                     VALUES (%s,'runtime_review_finding',%s,%s,%s,%s,%s,'route_parser',%s,
                             'accepted','high',%s,%s,%s,%s,%s,%s)""",
                     (cluster_id,row["finding_id"],row["source_document_id"],row["source_page_id"],
-                     row["review_id"],VERSION,GAP_KEY,row["finding_type"],row["entity_type"],
+                     row["review_id"],VERSION,gap_key,row["finding_type"],row["entity_type"],
                      row["evidence_text"],row["reason"],
                      Jsonb(row["current_value_json"]) if row["current_value_json"] is not None else None,
                      Jsonb(row["suggested_value_json"]) if row["suggested_value_json"] is not None else None))
