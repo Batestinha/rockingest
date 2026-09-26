@@ -132,14 +132,20 @@ def main() -> None:
         if prior:
             print(json.dumps({"existingCluster": prior}))
             return
-        post_jobs = conn.execute("""SELECT p.page_number,j.state FROM codex_jobs j
+        post_jobs = conn.execute("""SELECT p.page_number,j.state,j.started_at FROM codex_jobs j
             JOIN source_pages p ON p.id=j.resource_id WHERE p.ingestion_run_id=%s
-            AND j.workload='runtime_review' AND j.input_json->>'postAdjudicationReview'='true'""",
+            AND j.workload='runtime_review' AND j.input_json->>'postAdjudicationReview'='true'
+            AND j.id=(SELECT latest.id FROM codex_jobs latest
+                      WHERE latest.resource_id=p.id AND latest.workload='runtime_review'
+                      AND latest.input_json->>'postAdjudicationReview'='true'
+                      ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)""",
             (RUN_ID,)).fetchall()
         assert {row["page_number"] for row in post_jobs if row["state"] == "succeeded"} == set(SECTORS) | {1}, post_jobs
+        latest_job_started = {row["page_number"]: row["started_at"] for row in post_jobs}
         rows = conn.execute("""SELECT f.id::text finding_id,r.id::text review_id,
             p.id::text source_page_id,p.source_document_id::text source_document_id,
-            p.page_number,p.artifact,r.summary_json,r.deterministic_parser_version,
+            p.page_number,p.artifact,r.summary_json,r.created_at review_created_at,
+            r.deterministic_parser_version,
             f.finding_type,f.entity_type,f.evidence_text,f.reason,
             f.current_value_json,f.suggested_value_json
             FROM llm_runtime_review_findings f JOIN llm_runtime_reviews r ON r.id=f.review_id
@@ -153,6 +159,7 @@ def main() -> None:
         map_counts: Counter[int] = Counter()
         sector_pages = set()
         for row in rows:
+            assert row["review_created_at"] >= latest_job_started[row["page_number"]], row["page_number"]
             fact = fact_for(row)
             category = None
             if row["page_number"] == 1 and row["finding_type"] == "missing_candidate" \
@@ -179,6 +186,11 @@ def main() -> None:
         assert dict(map_counts) == {page: count for page, count in EXPECTED_MAP_REJECTIONS.items() if count}, map_counts
         assert sector_pages == set(SECTORS), sector_pages
         assert counts["shared_label"] == (0 if args.defer_shared_label else 1), counts
+        duplicates = conn.execute("""SELECT source_id::text FROM parser_gap_evidence
+            WHERE source_kind='runtime_review_finding' AND parser_version=%s
+            AND source_id=ANY(%s::uuid[])""",
+            (VERSION, [row["finding_id"] for row in chosen])).fetchall()
+        assert not duplicates, f"Reviewer findings already admitted to an earlier repair cluster: {len(duplicates)}"
         print(json.dumps({"sourceVerifiedAgentFindings": len(chosen), "categories": counts,
                           "mapRejectionsByPage": map_counts, "gapKey": gap_key,
                           "wouldCommit": args.commit}))
