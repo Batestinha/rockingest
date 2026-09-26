@@ -153,7 +153,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             any(
                 value.startswith(f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}=")
                 and 'extends=":read-only"' in value
-                and f'{json.dumps(str(codex_home.resolve()))}="deny"' in value
+                and f'{json.dumps(str(root.resolve()))}="deny"' in value
                 and "network={ enabled=false }" in value
                 for value in args
             )
