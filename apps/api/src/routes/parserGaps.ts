@@ -173,11 +173,17 @@ function hasCitedRouteFieldFact(row: FindingEvidenceRow): boolean {
   const supportedExpo = Array.isArray(value.safetyWarnings)
     && value.safetyWarnings.length === 1 && value.safetyWarnings[0] === "EXPO"
     && /\bEXPO!?\b/i.test(sourceText);
+  const supportedColumns = Array.isArray(value.sourceColumns) && value.sourceColumns.length > 0
+    && value.sourceColumns.length <= 32 && value.sourceColumns.every((column, index) =>
+      column && typeof column === "object"
+      && (column as Record<string, unknown>).columnIndex === index
+      && typeof (column as Record<string, unknown>).header === "string"
+      && typeof (column as Record<string, unknown>).rawValue === "string");
   return routeParserEntityTypes.has(String(value.entityType))
     && supportedName && supportedGrade
     && typeof value.sourceText === "string" && Boolean(sourceText.trim())
     && value.sourcePageId === row.sourcePageId && value.extractionVersion === row.parserVersion
-    && (supportedTextFields || supportedExpo);
+    && (supportedTextFields || supportedExpo || supportedColumns);
 }
 
 function hasCitedWrongRouteFact(row: FindingEvidenceRow): boolean {

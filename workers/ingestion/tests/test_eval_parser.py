@@ -41,6 +41,16 @@ class ParserEvalTest(unittest.TestCase):
         self.assertFalse(_matches({**candidate, 'raw_payload':{'description':{'value':''}}}, expectation))
         self.assertFalse(_matches({**candidate, 'normalized_payload':{}}, expectation))
 
+    def test_route_table_columns_are_checked_as_exact_source_values(self) -> None:
+        columns = [{'columnIndex':0, 'header':'Route Name', 'rawValue':'Cova da Estreia'},
+                   {'columnIndex':1, 'header':'Grade', 'rawValue':'?'}]
+        candidate = {'entity_type':'sport_route', 'display_name':'Cova da Estreia',
+                     'raw_payload':{'tableContext':{'sourceColumns':columns}}}
+        expectation = {'entityType':'sport_route', 'displayName':'Cova da Estreia',
+                       'rawPayloadSourceColumns':columns}
+        self.assertTrue(_matches(candidate, expectation))
+        self.assertFalse(_matches({**candidate, 'raw_payload':{'tableContext':{'sourceColumns':columns[:1]}}}, expectation))
+
     def write_fixture(self, directory: Path, name: str, fixture: dict) -> Path:
         path = directory / name
         path.write_text(json.dumps(fixture), encoding="utf-8")

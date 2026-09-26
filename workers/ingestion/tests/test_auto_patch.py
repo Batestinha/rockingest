@@ -25,6 +25,7 @@ from climbing_ingest_worker.auto_patch import (
     build_patch_prompt,
     candidate_expectation,
     cited_source_text_supported,
+    cited_source_columns_supported,
     changed_files,
     codex_feedback_decision,
     codex_exec_args,
@@ -691,6 +692,22 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                'artifact':{'tables':[{'rows':[{'text':'3 | Cova da Estreia | ? | 2 | Traditional'}]}]}}
         self.assertTrue(cited_source_text_supported(row, '3 | Cova da Estreia | ? | 2 | Traditional'))
         self.assertFalse(cited_source_text_supported(row, '3 | Invented route | ? | 2 | Traditional'))
+
+    def test_web_column_fact_must_equal_captured_headers_and_cells(self) -> None:
+        row = {'artifact': {'tables': [{'headers': ['#', 'Route Name', 'Grade'],
+                'rows': [{'text': '3 | Cova da Estreia | ?', 'cells': [
+                    {'columnIndex': 0, 'text': '3'}, {'columnIndex': 1, 'text': 'Cova da Estreia'},
+                    {'columnIndex': 2, 'text': '?'}]}]}]}}
+        columns = [{'columnIndex': 0, 'header': '#', 'rawValue': '3'},
+                   {'columnIndex': 1, 'header': 'Route Name', 'rawValue': 'Cova da Estreia'},
+                   {'columnIndex': 2, 'header': 'Grade', 'rawValue': '?'}]
+        fact = {'entityType': 'sport_route', 'displayName': 'Cova da Estreia',
+                'sourcePageId': 'page-1', 'sourceText': '3 | Cova da Estreia | ?',
+                'extractionVersion': 'parser-42', 'sourceColumns': columns}
+        self.assertTrue(cited_source_columns_supported(row, fact))
+        self.assertEqual(candidate_expectation({'expectedFact': fact}, 'sport_route', None)['rawPayloadSourceColumns'], columns)
+        changed = {**fact, 'sourceColumns': [{**columns[0], 'rawValue': '4'}, *columns[1:]]}
+        self.assertFalse(cited_source_columns_supported(row, changed))
 
     def test_rejects_structured_expectation_not_supported_by_its_citation(self):
         fact={'entityType':'sport_route','displayName':'Invented','grade':'8a',

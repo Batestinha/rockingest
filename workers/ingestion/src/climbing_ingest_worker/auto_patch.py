@@ -1645,6 +1645,17 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
         if fact["safetyWarnings"] != ["EXPO"] or "expo" not in normalize(fact["sourceText"]):
             return None
         expectation["normalizedPayloadContains"] = {"safetyWarnings": ["EXPO"]}
+    if "sourceColumns" in fact:
+        columns = fact["sourceColumns"]
+        if (not isinstance(columns, list) or not 1 <= len(columns) <= 32
+            or any(not isinstance(column, dict)
+                   or set(column) != {"columnIndex", "header", "rawValue"}
+                   or column.get("columnIndex") != index
+                   or not isinstance(column.get("header"), str)
+                   or not isinstance(column.get("rawValue"), str)
+                   for index, column in enumerate(columns))):
+            return None
+        expectation["rawPayloadSourceColumns"] = columns
     return expectation
 
 
@@ -1765,6 +1776,34 @@ def cited_source_text_supported(row: dict[str, Any], source_text: str) -> bool:
     return False
 
 
+def cited_source_columns_supported(row: dict[str, Any], fact: dict[str, Any]) -> bool:
+    """Require model-supplied columns to equal the source archive's DOM cells."""
+
+    source_columns = fact.get("sourceColumns")
+    if source_columns is None:
+        return True
+    artifact = row.get("artifact") or {}
+    if not isinstance(artifact, dict):
+        return False
+    cited = " ".join(str(fact.get("sourceText") or "").split())
+    for table in artifact.get("tables") or []:
+        if not isinstance(table, dict) or not isinstance(table.get("headers"), list):
+            continue
+        headers = [header.get("text", "") if isinstance(header, dict) else str(header)
+                   for header in table["headers"]]
+        for table_row in table.get("rows") or []:
+            if not isinstance(table_row, dict) or " ".join(str(table_row.get("text") or "").split()) != cited:
+                continue
+            cells = table_row.get("cells") or []
+            actual = [{"columnIndex": index, "header": header,
+                       "rawValue": next((str(cell.get("text") or "") for cell in cells
+                                         if isinstance(cell, dict) and cell.get("columnIndex") == index), "")}
+                      for index, header in enumerate(headers)]
+            if source_columns == actual:
+                return True
+    return False
+
+
 def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> list[Path]:
     evidence_rows = load_gap_evidence(config, run)
     from .component_evaluation import COMPONENTS
@@ -1826,7 +1865,8 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
         if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
             continue
-        if not cited_source_text_supported(row, fact["sourceText"]):
+        if (not cited_source_text_supported(row, fact["sourceText"])
+            or not cited_source_columns_supported(row, fact)):
             continue
         source_kind = ((row.get("artifact") or {}).get("source") or {}).get("kind")
         fixture["schemaVersion"] = (

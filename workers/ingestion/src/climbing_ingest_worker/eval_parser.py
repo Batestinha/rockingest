@@ -108,6 +108,14 @@ def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
             if not isinstance(actual_text, str) or _normal(expected_text) not in _normal(actual_text):
                 return False
 
+    raw_payload_source_columns = expectation.get("rawPayloadSourceColumns")
+    if raw_payload_source_columns is not None:
+        raw_payload = candidate.get("raw_payload")
+        table_context = raw_payload.get("tableContext") if isinstance(raw_payload, dict) else None
+        actual_columns = table_context.get("sourceColumns") if isinstance(table_context, dict) else None
+        if actual_columns != raw_payload_source_columns:
+            return False
+
     return True
 
 
