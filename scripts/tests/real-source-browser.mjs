@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only Chromium audit of an isolated Rockingest evidence export.
-// The Viewer shows a raw-candidate preview. Agent proposal quality is checked
-// separately from the read-only export, never inferred from that preview.
+// The Viewer shows a raw-candidate preview with stored agent decisions. Agent
+// proposal quality is checked separately, never inferred from rendered cards.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
@@ -106,9 +106,19 @@ function sourceDetail(source, kind) {
   const cycle = { id: run.id, state: "active", runStatus: run.status, createdAt: iso(run.created_at) };
   const pages = source.pages.map(raw => {
     const candidates = Array.isArray(raw.candidates) ? raw.candidates : [];
-    const facts = candidates.map(candidate => ({ id: candidate.id, entityType: candidate.entityType,
-      displayName: candidate.displayName ?? null, payload: candidate.rawPayload,
-      citations: citations(candidate), proposalStatus: "raw_export_candidate", requiredParentFactIds: [] }));
+    const facts = candidates.map(candidate => {
+      const proposal = object(candidate.proposal);
+      const decision = object(proposal.decision);
+      const agentReview = proposal.id && text(decision.decision) ? {
+        status: proposal.status ?? "proposed", decision: decision.decision,
+        rationale: text(decision.rationale), checkedCitations: decision.checkedCitations === true,
+        riskClass: decision.riskClass ?? "medium", requiresHuman: decision.requiresHuman === true,
+      } : null;
+      return { id: candidate.id, entityType: candidate.entityType,
+        displayName: candidate.displayName ?? null, payload: candidate.rawPayload,
+        citations: citations(candidate), proposalStatus: proposal.status ?? "raw_export_candidate",
+        agentReview, requiredParentFactIds: [] };
+    });
     return { id: raw.id, pageNumber: raw.pageNumber, sourceUrl: raw.sourceUrl ?? null, text: raw.text ?? "",
       imageUrl: kind === "pdf" ? `/api/workspace/v1/source-pages/${raw.id}/image` : null,
       sourceTables: Array.isArray(raw.artifact?.tables) ? raw.artifact.tables : [],
@@ -240,6 +250,11 @@ async function main() {
         if (renderedFacts.length === raw.candidates.length && raw.candidates.some((candidate, candidateIndex) =>
           description(candidate) && !renderedFacts[candidateIndex].text.includes(description(candidate))))
           row.issues.push("candidate_description_not_visible");
+        if (renderedFacts.length === raw.candidates.length && raw.candidates.some((candidate, candidateIndex) => {
+          const decision = object(object(candidate.proposal).decision);
+          return text(decision.decision) && (!renderedFacts[candidateIndex].text.includes("Agent:") ||
+            !renderedFacts[candidateIndex].text.includes(text(decision.rationale)));
+        })) row.issues.push("agent_decision_or_rationale_not_visible");
         if (kind === "pdf" && pdfInventory.routes.some(route => route.pageNumber === raw.pageNumber)) {
           if (!described) row.issues.push("route_description_candidate_absent");
           if (!cited) row.issues.push("route_citation_candidate_absent");
@@ -255,6 +270,10 @@ async function main() {
     if (!report.pages.pdf.some(row => row.descriptionCount && row.citationCount)) report.issues.push({ source: "pdf", code: "no_described_cited_candidate" });
     if (!report.pages.site.some(row => row.descriptionCount && row.citationCount)) report.issues.push({ source: "site", code: "no_described_cited_candidate" });
     if (!report.pages.site.some(row => row.tableRows)) report.issues.push({ source: "site", code: "no_source_table_rows" });
+    const proposalCardsVisible = !report.issues.some(issue => issue.code === "agent_decision_or_rationale_not_visible");
+    const hasProposal = ["pdf", "site"].some(kind => report.proposalAudit.counts[kind].withProposal > 0);
+    report.proposalAudit.uiVisibility.proposalDecision = hasProposal && proposalCardsVisible;
+    report.proposalAudit.uiVisibility.proposalRationale = hasProposal && proposalCardsVisible;
     if (report.browserErrors.length) report.issues.push({ code: "browser_errors" });
     if (report.mutationRequests.length) report.issues.push({ code: "mutation_requests" });
   } catch (error) {
