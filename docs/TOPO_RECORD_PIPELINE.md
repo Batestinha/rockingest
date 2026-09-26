@@ -150,9 +150,12 @@ differences. A full ingestion parse of the enriched archive verified 121 page
 images, 102 route tables, 862 printed data rows, and 2,049 source image
 regions. Table header rows are excluded from the printed route count.
 
-As checked on 2026-09-26, this QA host has no installed
-`topomare-rockingest-codex-auth-import` consumer or commissioned subscription
-cache. The required `gpt-5.6-sol` passes therefore have not run against either
+As checked on 2026-09-26, the root-owned auth importer executable is installed
+at `/usr/local/libexec/topomare-rockingest-codex-auth-import`, but its systemd
+unit is not loaded on this QA host, and the canonical commissioned subscription
+cache at `/etc/topomare/rockingest/secrets/codex-subscription/auth.json` is
+absent. The importer is a credential commissioning helper, not the topo model
+runner. The required `gpt-5.6-sol` passes therefore have not run against either
 gold source. The new Cabo source is ready for model and human qualification,
 but no v2 export, default flag change, or release is qualified yet.
 
