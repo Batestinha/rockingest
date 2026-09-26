@@ -859,7 +859,8 @@ def enqueue_post_adjudication_review(database_url: str, job: CodexJob, document:
         with conn.transaction():
             inserted = conn.execute(
                 """INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json,available_at)
-                   SELECT 'runtime_review','source_page',%s,%s,now()-interval '5 minutes'
+                   SELECT 'runtime_review','source_page',%s,%s,
+                     (SELECT available_at-interval '1 second' FROM codex_jobs WHERE id=%s)
                    WHERE EXISTS (SELECT 1 FROM extraction_artifacts
                      WHERE ingestion_run_id=%s AND source_page_id=%s
                        AND artifact_type='ocr_adjudicated_page_v1')
@@ -869,7 +870,7 @@ def enqueue_post_adjudication_review(database_url: str, job: CodexJob, document:
                    ON CONFLICT DO NOTHING RETURNING id::text""",
                 (job.resource_id, Jsonb({"ingestionRunId": document["ingestion_run_id"],
                    "sourceDocumentId": document["source_document_id"], "includeImage": True,
-                   "postAdjudicationReview": True}), document["ingestion_run_id"],
+                   "postAdjudicationReview": True}), job.id, document["ingestion_run_id"],
                  job.resource_id, job.resource_id),
             ).fetchone()
     return str(inserted[0]) if inserted else None

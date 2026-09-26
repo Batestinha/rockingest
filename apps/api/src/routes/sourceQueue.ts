@@ -458,8 +458,23 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
                   AND candidate.normalized_payload->>'tableKey'=table_row.value->>'tableKey'
                   AND candidate.normalized_payload->>'renderedTableRowIndex'=source_row.value->>'rowIndex'
                   AND jsonb_array_length(COALESCE(candidate.raw_payload->'tableContext'->'sourceColumns','[]'::jsonb))
-                    <jsonb_array_length(table_row.value->'headers')))
-        ) AS incomplete_route_rows
+                    <jsonb_array_length(table_row.value->'headers'))
+              OR EXISTS(SELECT 1 FROM candidate_entities candidate
+                WHERE candidate.ingestion_run_id=r.id AND candidate.source_page_id=page.id
+                  AND candidate.entity_type IN ('sport_route','boulder_problem','multipitch_route')
+                  AND candidate.normalized_payload->>'tableKey'=table_row.value->>'tableKey'
+                  AND candidate.normalized_payload->>'renderedTableRowIndex'=source_row.value->>'rowIndex'
+                  AND candidate.entity_type::text<>(SELECT CASE
+                    WHEN taxonomy.kind ~ '(boulder|bloco)' THEN 'boulder_problem'
+                    WHEN taxonomy.kind ~ 'multipitch' THEN 'multipitch_route'
+                    WHEN taxonomy.kind ~ '(single|sport|traditional|trad|adventure)' THEN 'sport_route'
+                    ELSE NULL END FROM (SELECT COALESCE(string_agg(lower(route_cell.value->>'text'),' '),'') AS kind
+                      FROM jsonb_array_elements_text(table_row.value->'headers') WITH ORDINALITY AS heading(value,position)
+                      JOIN LATERAL jsonb_array_elements(COALESCE(source_row.value->'cells','[]'::jsonb)) route_cell(value)
+                        ON (route_cell.value->>'columnIndex')::int=heading.position-1
+                      WHERE lower(heading.value) IN ('style','estilo','climbing style','type','tipo','route type',
+                        'single/multipitch','single/multipitch/boulder')) taxonomy))
+        )) AS incomplete_route_rows
       ) quality ON r.id IS NOT NULL
       LEFT JOIN source_purge_receipts p ON p.source_document_id=s.document_id
       LEFT JOIN source_retirements t ON t.source_id=s.id
