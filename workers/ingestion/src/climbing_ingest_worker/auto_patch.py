@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -2552,6 +2553,54 @@ def shadow_report(baseline_eval: dict[str, Any], patched_eval: dict[str, Any], f
     }
 
 
+def fixture_prompt_summary(path: Path) -> str:
+    """Show the patch agent source-bearing fields from every public fixture."""
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    if fixture.get("schemaVersion") == "extraction-component-fixture.v1":
+        return json.dumps(fixture, ensure_ascii=False, sort_keys=True)[:12000]
+    page = fixture.get("page") if isinstance(fixture.get("page"), dict) else {}
+    artifact = page.get("artifact") if isinstance(page.get("artifact"), dict) else {}
+    expected = fixture.get("expected") if isinstance(fixture.get("expected"), dict) else {}
+    expected_rows = {
+        item.get("sourceTextContains")
+        for polarity in ("mustInclude", "mustNotInclude")
+        for item in expected.get(polarity, [])
+        if isinstance(item, dict) and isinstance(item.get("sourceTextContains"), str)
+    }
+    tables = []
+    for table in artifact.get("tables", []) if isinstance(artifact.get("tables"), list) else []:
+        if not isinstance(table, dict):
+            continue
+        rows = []
+        for row in table.get("rows", []) if isinstance(table.get("rows"), list) else []:
+            if not isinstance(row, dict) or row.get("text") not in expected_rows:
+                continue
+            rows.append({
+                "text": row.get("text"),
+                "cells": [
+                    {"columnIndex": cell.get("columnIndex"), "text": cell.get("text")}
+                    for cell in row.get("cells", []) if isinstance(cell, dict)
+                ],
+            })
+        if rows:
+            tables.append({"headers": table.get("headers"), "rows": rows})
+    regions = (artifact.get("ocrRegionSet") or {}).get("regions", [])
+    role_counts = Counter(str(region.get("role")) for region in regions if isinstance(region, dict))
+    summary = {
+        "id": fixture.get("id"),
+        "schemaVersion": fixture.get("schemaVersion"),
+        "mediaType": fixture.get("mediaType"),
+        "pageNumber": page.get("pageNumber"),
+        "expected": expected,
+        "pageText": str(page.get("text") or "")[:2400],
+        "nativeLayoutText": str(artifact.get("nativeLayoutText") or "")[:14000],
+        "artifactKeys": sorted(artifact),
+        "ocrRegionRoles": dict(role_counts),
+        "matchedSourceTables": tables,
+    }
+    return json.dumps(summary, ensure_ascii=False, sort_keys=True)
+
+
 def build_patch_prompt(
     run: PatchRun,
     fixture_paths: list[Path],
@@ -2560,10 +2609,8 @@ def build_patch_prompt(
     *,
     prior_patch_failure: str | None = None,
 ) -> str:
-    fixture_texts = []
-    for path in analysis_fixture_paths(fixture_paths)[:6]:
-        fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
-    candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py")
+    fixture_texts = [fixture_prompt_summary(path) for path in analysis_fixture_paths(fixture_paths)]
+    candidates_py = read_file_excerpt(worktree, "workers/ingestion/src/climbing_ingest_worker/candidates.py", max_chars=100000)
     tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
     sections = [
         "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
@@ -2572,6 +2619,7 @@ def build_patch_prompt(
         "\n".join(f"- {path}" for path in sorted(AUTO_PATCH_ALLOWED_PATHS)),
         "If candidate extraction, OCR, layout, rendered tables, topo detection/labels/matching, maps or guidebook extraction changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
         "Preserve every route's source-printed description, first ascent, safety warning, and table columns alongside the name and grade. Use exact citations; never infer missing facts.",
+        "PDF fixture page.text may contain only admitted OCR names: the source-printed complete rows are in page.artifact.nativeLayoutText. Web route rows are structured in page.artifact.tables; page.text may omit them. Inspect the actual extraction path for both formats.",
         "Do not touch DB schema, runtime settings, canonical promotion, dependencies, generated fixtures, or unrelated files.",
         f"Parser gap component: {run.component}",
         f"Parser gap key: {run.gap_key}",
@@ -2605,9 +2653,7 @@ def build_file_replacement_prompt(
     *,
     prior_patch_failure: str,
 ) -> str:
-    fixture_texts = []
-    for path in analysis_fixture_paths(fixture_paths)[:6]:
-        fixture_texts.append(path.read_text(encoding="utf-8", errors="replace")[:8000])
+    fixture_texts = [fixture_prompt_summary(path) for path in analysis_fixture_paths(fixture_paths)]
     candidates_py = read_file_excerpt(
         worktree,
         "workers/ingestion/src/climbing_ingest_worker/candidates.py",
@@ -2629,6 +2675,7 @@ def build_file_replacement_prompt(
             "- workers/ingestion/src/climbing_ingest_worker/parser_version.py",
             "- workers/ingestion/tests/test_candidates.py",
             "Every candidate/OCR/layout/table/topo/map/guidebook extraction change must bump DETERMINISTIC_PARSER_VERSION.",
+            "PDF fixture page.text may contain only admitted OCR names; complete source rows are in page.artifact.nativeLayoutText. Web route rows are in page.artifact.tables, even when absent from page.text.",
             "Do not touch DB schema, runtime settings, canonical promotion, dependencies, generated fixtures, or unrelated files.",
             f"Parser gap component: {run.component}",
             f"Parser gap key: {run.gap_key}",
@@ -3179,23 +3226,25 @@ def patch_verification_feedback(report: dict[str, Any], diff: str) -> str:
     if name == "parser-eval":
         try:
             evaluated = json.loads(str(failed.get("stdout") or ""))
+            public_failures = [
+                fixture for fixture in evaluated.get("fixtures", [])
+                if isinstance(fixture, dict) and not fixture.get("ok") and fixture.get("partition") != "held_out"
+            ]
             details = json.dumps({
                 "totals": evaluated.get("totals"),
-                "failedFixtures": [
-                    {
-                        "id": fixture.get("id"),
-                        "missedExpected": fixture.get("missedExpected"),
-                        "unexpectedCandidates": fixture.get("unexpectedCandidates"),
-                        "duplicateFingerprints": fixture.get("duplicateFingerprints"),
-                    }
-                    for fixture in evaluated.get("fixtures", []) if not fixture.get("ok")
-                ],
+                "failedFixtures": [{
+                    "id": fixture.get("id"),
+                    "missedCount": len(fixture.get("missedExpected") or []),
+                    "missedNames": [item.get("displayName") for item in fixture.get("missedExpected", []) if isinstance(item, dict)],
+                    "unexpectedNames": [item.get("displayName") for item in fixture.get("unexpectedCandidates", []) if isinstance(item, dict)],
+                    "duplicateFingerprints": fixture.get("duplicateFingerprints"),
+                } for fixture in public_failures],
             }, ensure_ascii=False)
         except (ValueError, TypeError, AttributeError):
             details = "The protected parser evaluation failed; its detailed output is unavailable."
     return "\n".join((
         f"Failed verification command: {name} (exit {failed.get('exitCode')}).",
-        details[:4200] if name == "parser-eval" else details[-3500:],
+        details[:12000] if name == "parser-eval" else details[-3500:],
         "Previous diff excerpt:",
         diff[:1600],
     ))

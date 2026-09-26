@@ -34,6 +34,7 @@ from climbing_ingest_worker.auto_patch import (
     enforce_parser_version_bump,
     ensure_parser_version_bump,
     eval_report_path,
+    fixture_prompt_summary,
     expectation_target,
     git_apply_args,
     git_apply_check_args,
@@ -1363,6 +1364,41 @@ printf '{"ok": true}\n' > "$1"
 
             self.assertIn("Previous patch attempt failed", prompt)
         self.assertIn("error: corrupt patch at line 23", prompt)
+
+    def test_patch_prompt_exposes_pdf_rows_and_all_public_web_tables(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pdf = root / "pdf.json"
+            pdf.write_text(json.dumps({
+                "id": "pdf", "schemaVersion": "adjudicated-route-fixture.v1",
+                "page": {"pageNumber": 2, "text": "5 Atrofia Cerebral 6c+",
+                         "artifact": {"nativeLayoutText": "5 Atrofia Cerebral 6c+ CS com 2 mãos na fenda.",
+                                      "ocrRegionSet": {"regions": [{"role": "text"}, {"role": "table"}]}}},
+                "expected": {"mustInclude": [{"displayName": "Atrofia Cerebral", "sourceTextContains": "5 Atrofia Cerebral 6c+ CS com 2 mãos na fenda."}]},
+            }), encoding="utf-8")
+            web_paths = []
+            for number in range(8):
+                path = root / f"web-{number}.json"
+                row = f"{number} | Cova da Estreia | Route {number} | 6a"
+                path.write_text(json.dumps({
+                    "id": f"web-{number}", "schemaVersion": "captured-route-fixture.v1",
+                    "page": {"pageNumber": number + 1, "text": "Sector description",
+                             "artifact": {"tables": [{"headers": ["#", "Sector", "Name", "Grade"],
+                                                       "rows": [{"text": row, "cells": [{"columnIndex": 2, "text": f"Route {number}"}]}]}]}},
+                    "expected": {"mustInclude": [{"displayName": f"Route {number}", "sourceTextContains": row}]},
+                }), encoding="utf-8")
+                web_paths.append(path)
+            held_out = root / "held-out.json"
+            held_out.write_text(json.dumps({"partition": "held_out", "expected": {"mustInclude": [{"displayName": "private route"}]}}), encoding="utf-8")
+
+            prompt = build_patch_prompt(make_patch_run(), [pdf, *web_paths, held_out], root, {"ok": False})
+            pdf_summary = fixture_prompt_summary(pdf)
+
+        self.assertIn("CS com 2 mãos na fenda", prompt)
+        self.assertIn("matchedSourceTables", prompt)
+        self.assertIn("Route 7", prompt)
+        self.assertNotIn("private route", prompt)
+        self.assertIn("nativeLayoutText", pdf_summary)
 
     def test_verification_feedback_lists_all_public_failures_without_held_out_facts(self) -> None:
         report = {"commands": [{"name": "parser-eval", "ok": False, "exitCode": 1,
