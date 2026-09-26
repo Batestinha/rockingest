@@ -7,6 +7,7 @@ parser or the built-in Codex agents.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import unicodedata
@@ -385,7 +386,9 @@ def main() -> None:
                "pdf": compare_pdf(pdf_source, app, issues, matched_ids)}
     if args.require_agent_proposals:
         compare_agent_proposals(site_source, pdf_source, app, matched_ids, issues)
-    report = {"passed": not issues, "summary": summary, "issueCounts": dict(Counter(item["code"] for item in issues)),
+    report = {"passed": not issues,
+              "appExportSha256": hashlib.sha256(Path(args.app_export).read_bytes()).hexdigest(),
+              "summary": summary, "issueCounts": dict(Counter(item["code"] for item in issues)),
               "issues": issues}
     Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"passed": not issues, "summary": summary, "issueCounts": report["issueCounts"]}))

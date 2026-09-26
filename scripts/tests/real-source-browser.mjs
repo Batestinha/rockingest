@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 const arg = (flag, fallback) => { const at = process.argv.indexOf(flag); return at < 0 ? fallback : process.argv[at + 1]; };
 const qualification = resolve(arg("--qualification", "/home/sidecar/rockingest-qualification-20260926"));
 const exportPath = resolve(arg("--export", join(qualification, "baseline-export.json")));
+const sourceReportPath = arg("--source-report", null);
 const dist = resolve(arg("--dist", "apps/web/dist"));
 const output = resolve(arg("--output", join(qualification, "browser-audit")));
 const origin = "https://rockingest.topomare.de";
@@ -156,11 +157,13 @@ function sourceDetail(source, kind) {
 
 async function main() {
   await mkdir(output, { recursive: true });
-  const [evidence, pdfInventory, siteInventory] = await Promise.all([
-    readFile(exportPath, "utf8").then(JSON.parse),
+  const [exportBytes, pdfInventory, siteInventory, sourceReport] = await Promise.all([
+    readFile(exportPath),
     readFile(join(qualification, "baia_inventory.json"), "utf8").then(JSON.parse),
     readFile(join(qualification, "site_inventory.json"), "utf8").then(JSON.parse),
+    sourceReportPath ? readFile(sourceReportPath, "utf8").then(JSON.parse) : null,
   ]);
+  const evidence = JSON.parse(exportBytes.toString("utf8"));
   assert.equal(evidence.schemaVersion, 1);
   assert.equal(evidence.pdf.sourceSha256, pdfInventory.pdfSha256, "Baía PDF identity differs from inventory");
   assert.equal(evidence.site.pages.length, siteInventory.pages.length, "Cabo capture is incomplete");
@@ -176,10 +179,13 @@ async function main() {
     total: 2, pollAfterMs: 30000 };
   const imageByPage = new Map(details.pdf.pages.map(page => [page.id, join(qualification, `baia-page-${page.pageNumber}.png`)]));
   const report = { schemaVersion: 1, exportPath, runIds: { pdf: evidence.pdf.run.id, site: evidence.site.run.id },
-    sourceQaStatus: "pending", proposalReady: false, pages: { pdf: [], site: [] }, issues: [],
+    sourceQaStatus: sourceReport ? (sourceReport.passed ? "passed" : "failed") : "pending",
+    sourceReportPath, proposalReady: false, pages: { pdf: [], site: [] }, issues: [],
     browserErrors: [], apiErrors: [], mutationRequests: [], proposalAudit: auditProposals(evidence) };
   if (report.proposalAudit.findings.length) report.issues.push({ code: "agent_proposal_quality_findings",
     count: report.proposalAudit.findings.length });
+  if (sourceReport && sourceReport.appExportSha256 !== createHash("sha256").update(exportBytes).digest("hex"))
+    report.issues.push({ code: "source_report_export_mismatch" });
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "/usr/bin/chromium-browser",
     headless: true, args: ["--disable-dev-shm-usage", "--disable-gpu"] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
@@ -336,11 +342,12 @@ async function main() {
     await browser.close();
   }
   report.browserPass = report.issues.length === 0;
+  report.proposalReady = report.browserPass && report.sourceQaStatus === "passed";
   await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
-  process.stdout.write(JSON.stringify({ browserPass: report.browserPass, proposalReady: false,
+  process.stdout.write(JSON.stringify({ browserPass: report.browserPass, proposalReady: report.proposalReady,
     pages: { pdf: report.pages.pdf.length, site: report.pages.site.length }, issues: report.issues.length,
     report: join(output, "report.json") }) + "\n");
-  if (!report.browserPass) process.exitCode = 1;
+  if (!report.browserPass || (sourceReportPath && !report.proposalReady)) process.exitCode = 1;
 }
 
 await main();
