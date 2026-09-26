@@ -296,6 +296,25 @@ class CodexChildEnvironmentTest(unittest.TestCase):
             )
             self.assertFalse(synchronize_refreshed_codex_auth(fourth, child))
 
+    def test_staged_home_parents_remain_searchable_with_restrictive_umask(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            auth_path = write_subscription_auth(root)
+            child = CodexChildProcessConfig(os.geteuid(), os.getegid(), {"PATH": "/usr/bin:/bin"})
+            previous = os.umask(0o077)
+            try:
+                environment = stage_codex_home(
+                    child, root / "runtime",
+                    canonical_auth_path=auth_path,
+                    expected_auth_uid=os.geteuid(),
+                    expected_auth_gid=os.getegid(),
+                )
+            finally:
+                os.umask(previous)
+            self.assertEqual(stat.S_IMODE((root / "runtime").stat().st_mode), 0o711)
+            self.assertEqual(stat.S_IMODE((root / "runtime/home").stat().st_mode), 0o711)
+            self.assertEqual(stat.S_IMODE(Path(environment["CODEX_HOME"]).stat().st_mode), 0o700)
+
     def test_storage_evidence_copy_is_contained_and_rejects_all_symlink_paths(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

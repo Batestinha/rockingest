@@ -234,6 +234,10 @@ def stage_codex_home(
     # after child reaping without granting the child access elsewhere.
     runtime_root.mkdir(mode=0o711)
     child_home.mkdir(mode=0o711)
+    # mkdir applies the controller's umask. The auto-patch worker uses 077,
+    # so set traversal rights explicitly before dropping to the child UID.
+    runtime_root.chmod(0o711)
+    child_home.chmod(0o711)
     child_codex_home.mkdir(mode=0o700)
     child_tmp.mkdir(mode=0o700)
     auth_path = child_codex_home / "auth.json"
