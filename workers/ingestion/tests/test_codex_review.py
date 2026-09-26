@@ -13,6 +13,7 @@ from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_PROMPT_VERSION,
     CODEX_REVIEW_PROVIDER,
     DETERMINISTIC_PARSER_VERSION,
+    UnboundReviewFactError,
     _coerce_auto_review_records,
     _normalize_auto_review_records,
     _load_page_rows,
@@ -654,6 +655,22 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(records[0]["sourcePageId"], "page-9")
         self.assertEqual(records[0]["deterministicParserVersion"], DETERMINISTIC_PARSER_VERSION)
         self.assertEqual(records[0]["deterministicCandidateCount"], 0)
+
+    def test_coerce_auto_review_rejects_mistyped_fact_page_id(self) -> None:
+        record = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "doc-1", "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "fail", "findings": [{
+                           "severity": "high", "findingType": "normalization_error",
+                           "entityType": "boulder_problem", "evidenceText": "1 Traverse 6b",
+                           "suggestedValue": {"expectedFact": {
+                               "entityType": "boulder_problem", "displayName": "Traverse",
+                               "sourceText": "1 Traverse 6b", "sourcePageId": "page-typo",
+                               "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "doc-1",
+                   "sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        with self.assertRaises(UnboundReviewFactError):
+            _coerce_auto_review_records([record], [context])
 
     def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:
         records, stats = _coerce_auto_review_records(

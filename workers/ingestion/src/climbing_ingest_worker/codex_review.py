@@ -87,6 +87,28 @@ ALLOWED_SEVERITIES = {"low", "medium", "high"}
 ALLOWED_PASS_RECOMMENDATIONS = {"pass", "pass_with_manual_review", "fail"}
 
 
+class UnboundReviewFactError(ValueError):
+    """The agent used an ID or parser revision other than the selected source."""
+
+
+def _assert_review_fact_bindings(result: Mapping[str, Any], source_page_id: str,
+                                 parser_version: str) -> None:
+    for finding in result.get("findings", []):
+        if not isinstance(finding, Mapping):
+            continue
+        for key in ("currentValue", "suggestedValue"):
+            value = finding.get(key)
+            fact = value.get("expectedFact") if isinstance(value, Mapping) else None
+            if fact is None:
+                continue
+            if (not isinstance(fact, Mapping) or fact.get("sourcePageId") != source_page_id
+                    or fact.get("extractionVersion") != parser_version):
+                raise UnboundReviewFactError(
+                    f"{key}.expectedFact must use selected sourcePageId {source_page_id} "
+                    f"and extractionVersion {parser_version}."
+                )
+
+
 def _default_candidate_audit(record: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any]:
     deterministic_count = record.get("deterministicCandidateCount")
     if not isinstance(deterministic_count, int) or deterministic_count < 0:
@@ -1234,6 +1256,7 @@ def _coerce_auto_review_records(
         # survives this pass, gets counted as covering its region, and is only
         # discarded during import after the missing-action repair has run.
         result = normalize_review_result(record)
+        _assert_review_fact_bindings(result, source_page_id, DETERMINISTIC_PARSER_VERSION)
         record["result"] = result
         if isinstance(regions, list):
             existing_actions = result.get("ocrActions") if isinstance(result.get("ocrActions"), list) else []
@@ -1468,9 +1491,29 @@ def auto_review_once(
                     response_length = len(response_text)
                     stage = "parse_response"
                     payload = json.loads(_extract_json_object_text(response_text))
-            stage = "normalize_review"
-            review_records = _normalize_auto_review_records(payload, review_contexts)
-            review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                stage = "normalize_review"
+                review_records = _normalize_auto_review_records(payload, review_contexts)
+                try:
+                    review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                except UnboundReviewFactError as first_error:
+                    # A fabricated page ID cannot become a parser fixture.
+                    # Let the same built-in reviewer correct its own handoff.
+                    stage = "retry_unbound_fact"
+                    response_text = _run_codex_exec_locked(
+                        _runtime_review_prompt(staged_context)
+                        + f"\nYour previous response had an unbound source fact: {first_error}"
+                        + " Reinspect the source and copy the exact selected page ID and parser version"
+                        + " into every expectedFact. Return one complete valid JSON object.",
+                        timeout_seconds=timeout_seconds,
+                        cwd=workspace,
+                        run_id=queue_job.id,
+                    )
+                    response_length = len(response_text)
+                    stage = "parse_response"
+                    payload = json.loads(_extract_json_object_text(response_text))
+                    stage = "normalize_review"
+                    review_records = _normalize_auto_review_records(payload, review_contexts)
+                    review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
             stage = "import_review"
             review_ids = import_reviews(database_url, {"reviews": review_records},
                 review_only=bool(queue_job.input_payload.get("postAdjudicationReview")))
