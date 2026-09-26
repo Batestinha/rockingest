@@ -1738,6 +1738,33 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
     return [dict(row) for row in rows]
 
 
+def cited_source_text_supported(row: dict[str, Any], source_text: str) -> bool:
+    """Bind a review fact to immutable page prose or an exact captured table row."""
+
+    normalized = lambda value: " ".join(str(value or "").split())
+    cited = normalized(source_text)
+    if not cited:
+        return False
+    page_text = normalized(row.get("text_content"))
+    if cited in page_text:
+        return True
+    artifact = row.get("artifact") or {}
+    if not isinstance(artifact, dict):
+        return False
+    native_layout = normalized(artifact.get("nativeLayoutText"))
+    if row.get("review_page_image_checked") == "true" and cited in native_layout:
+        return True
+    # Web snapshots retain exact DOM table rows even when the flattened page
+    # transcript omits the pipe separators used by the review citation.
+    for table in artifact.get("tables") or []:
+        if not isinstance(table, dict):
+            continue
+        for table_row in table.get("rows") or []:
+            if isinstance(table_row, dict) and cited == normalized(table_row.get("text")):
+                return True
+    return False
+
+
 def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> list[Path]:
     evidence_rows = load_gap_evidence(config, run)
     from .component_evaluation import COMPONENTS
@@ -1799,11 +1826,7 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
         if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
             continue
-        page_text = " ".join(str(row.get("text_content") or "").split())
-        native_layout = " ".join(str((row.get("artifact") or {}).get("nativeLayoutText") or "").split())
-        cited_text = " ".join(fact["sourceText"].split())
-        if cited_text not in page_text and not (row.get("review_page_image_checked") == "true"
-                                                and cited_text in native_layout):
+        if not cited_source_text_supported(row, fact["sourceText"]):
             continue
         fixture["schemaVersion"] = "adjudicated-route-fixture.v1"
         fixture["expected"][target].append(expectation)

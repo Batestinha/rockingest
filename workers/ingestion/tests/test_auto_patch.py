@@ -24,6 +24,7 @@ from climbing_ingest_worker.auto_patch import (
     build_file_replacement_prompt,
     build_patch_prompt,
     candidate_expectation,
+    cited_source_text_supported,
     changed_files,
     codex_feedback_decision,
     codex_exec_args,
@@ -684,6 +685,12 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         self.assertEqual(candidate_expectation({'expectedFact':fact}, 'sport_route', None, negative=True),
                          {'entityType':'sport_route','displayName':'Restrições',
                           'sourceTextContains':'Restrições de escalada'})
+
+    def test_web_source_fact_binds_to_exact_immutable_table_row(self) -> None:
+        row = {'text_content':'Cova da Estreia ? 2 Traditional',
+               'artifact':{'tables':[{'rows':[{'text':'3 | Cova da Estreia | ? | 2 | Traditional'}]}]}}
+        self.assertTrue(cited_source_text_supported(row, '3 | Cova da Estreia | ? | 2 | Traditional'))
+        self.assertFalse(cited_source_text_supported(row, '3 | Invented route | ? | 2 | Traditional'))
 
     def test_rejects_structured_expectation_not_supported_by_its_citation(self):
         fact={'entityType':'sport_route','displayName':'Invented','grade':'8a',
