@@ -5,6 +5,7 @@ import unittest
 from climbing_ingest_worker.llm import (
     candidate_fingerprint,
     compact_runtime_review_artifact,
+    pdf_route_label_audit,
     source_route_table_audit,
     with_deterministic_provenance,
 )
@@ -157,6 +158,19 @@ class DeterministicProvenanceTest(unittest.TestCase):
         layout = "7  Traverse  6b  EXPO!  First ascent 2007"
         compacted = compact_runtime_review_artifact({"nativeLayoutText": layout})
         self.assertEqual(compacted["nativeLayoutText"], layout)
+
+    def test_pdf_label_audit_requires_image_check_for_candidate_without_label(self) -> None:
+        candidates = [{"id": "american", "entity_type": "boulder_problem",
+                       "display_name": "Americanóide", "raw_payload": {},
+                       "source_citations": [{"sourceText": "Americanóide 7c EXPO!"}]},
+                      {"id": "portuguese", "entity_type": "boulder_problem",
+                       "display_name": "Portuguesóide",
+                       "raw_payload": {"sourceLabel": {"value": "7"}}}]
+        audit = pdf_route_label_audit({"nativeLayoutText": "Americanóide 7c EXPO!"}, candidates)
+        self.assertEqual(audit["candidatesMissingSourceLabel"], [{
+            "candidateId": "american", "displayName": "Americanóide",
+            "sourceText": "Americanóide 7c EXPO!"}])
+        self.assertIsNone(pdf_route_label_audit({"source": {"kind": "web_snapshot"}}, candidates))
 
 
 if __name__ == "__main__":

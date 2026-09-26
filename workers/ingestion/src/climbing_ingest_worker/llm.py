@@ -219,6 +219,27 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
             "unmatchedRouteCandidatesTruncated": len(unmatched) > 100}
 
 
+def pdf_route_label_audit(artifact: Any, candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Point the reviewer at missing PDF labels; only the page image can settle them."""
+    if not isinstance(artifact, dict) or (artifact.get("source") or {}).get("kind") == "web_snapshot":
+        return None
+    missing = []
+    for candidate in candidates:
+        if candidate.get("entity_type") not in {"boulder_problem", "sport_route", "multipitch_route"}:
+            continue
+        raw = candidate.get("raw_payload") or {}
+        label = raw.get("sourceLabel") if isinstance(raw, dict) else None
+        label_value = label.get("value") if isinstance(label, dict) else label
+        if label_value is not None and str(label_value).strip():
+            continue
+        citations = candidate.get("source_citations") or []
+        citation = citations[0] if citations and isinstance(citations[0], dict) else {}
+        missing.append({"candidateId": str(candidate.get("id") or ""),
+                        "displayName": str(candidate.get("display_name") or ""),
+                        "sourceText": _truncate_text(citation.get("sourceText"), 700)})
+    return {"candidatesMissingSourceLabel": missing[:25], "truncated": len(missing) > 25}
+
+
 def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
     if not isinstance(artifact, dict):
         return {}
@@ -398,6 +419,9 @@ def build_runtime_review_request(
     audit = source_route_table_audit(page.artifact, deterministic_candidates)
     if audit is not None:
         request["sourceRouteTableAudit"] = audit
+    label_audit = pdf_route_label_audit(page.artifact, deterministic_candidates)
+    if label_audit is not None:
+        request["sourcePdfRouteLabelAudit"] = label_audit
     if include_image and page.image_storage_path:
         request["imageStoragePath"] = page.image_storage_path
     return request
