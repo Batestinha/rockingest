@@ -139,6 +139,24 @@ test("clusters cited route field omissions for parser repair", () => {
   assert.notEqual(invented.gapKey, "finding:route_parser:route_field_integrity");
 });
 
+test("clusters source-bound false route claims for negative fixtures", () => {
+  const sourcePageId = "44444444-4444-4444-4444-444444444444";
+  const parserVersion = "worker-heuristic-v27";
+  const evidence = buildParserGapEvidence({
+    sourceKind: "runtime_review_finding", sourceId: "11111111-1111-1111-1111-111111111111",
+    reviewId: "22222222-2222-2222-2222-222222222222",
+    sourceDocumentId: "33333333-3333-3333-3333-333333333333", sourcePageId,
+    parserVersion, humanStatus: "accepted", severity: "high", findingType: "wrong_candidate",
+    entityType: "sport_route", evidenceText: "Restrições de escalada", reason: null,
+    currentValue: { expectedFact: { entityType: "sport_route", displayName: "Restrições",
+      sourcePageId, sourceText: "Restrições de escalada", extractionVersion: parserVersion } },
+    suggestedValue: null, createdAt: new Date("2026-09-26T00:00:00Z"),
+    updatedAt: new Date("2026-09-26T00:00:00Z")
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+  assert.equal(evidence.component, "route_parser");
+  assert.equal(evidence.gapKey, "finding:route_parser:route_prose_false_positives");
+});
+
 test("uses stricter eligibility threshold for route parser clusters", () => {
   assert.deepEqual(
     evaluateClusterEligibility({

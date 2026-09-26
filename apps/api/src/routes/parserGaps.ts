@@ -180,9 +180,21 @@ function hasCitedRouteFieldFact(row: FindingEvidenceRow): boolean {
     && (supportedTextFields || supportedExpo);
 }
 
+function hasCitedWrongRouteFact(row: FindingEvidenceRow): boolean {
+  if (row.findingType !== "wrong_candidate" || !row.currentValue || typeof row.currentValue !== "object") return false;
+  const fact = (row.currentValue as Record<string, unknown>).expectedFact;
+  if (!fact || typeof fact !== "object") return false;
+  const value = fact as Record<string, unknown>;
+  const sourceText = String(value.sourceText ?? "");
+  return routeParserEntityTypes.has(String(value.entityType))
+    && typeof value.displayName === "string" && Boolean(value.displayName.trim())
+    && sourceText.normalize("NFC").toLocaleLowerCase().includes(value.displayName.normalize("NFC").toLocaleLowerCase())
+    && value.sourcePageId === row.sourcePageId && value.extractionVersion === row.parserVersion;
+}
+
 function componentForFinding(row: FindingEvidenceRow): string {
   const entityType = row.entityType ?? "";
-  if (routeParserEntityTypes.has(entityType) || hasCitedMissingRouteFact(row) || hasCitedRouteFieldFact(row)) {
+  if (routeParserEntityTypes.has(entityType) || hasCitedMissingRouteFact(row) || hasCitedRouteFieldFact(row) || hasCitedWrongRouteFact(row)) {
     return "route_parser";
   }
   if (["approach", "parking", "access_note", "hazard_note"].includes(entityType)) {
@@ -198,7 +210,7 @@ function componentForFinding(row: FindingEvidenceRow): string {
 }
 
 function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: string } | null {
-  if (!routeParserEntityTypes.has(row.entityType ?? "") && !hasCitedMissingRouteFact(row) && !hasCitedRouteFieldFact(row)) {
+  if (!routeParserEntityTypes.has(row.entityType ?? "") && !hasCitedMissingRouteFact(row) && !hasCitedRouteFieldFact(row) && !hasCitedWrongRouteFact(row)) {
     return null;
   }
 
@@ -212,6 +224,12 @@ function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: str
     return {
       key: "route_field_integrity",
       summary: "Source-grounded route descriptions, first ascents, and safety warnings should be retained."
+    };
+  }
+  if (hasCitedWrongRouteFact(row)) {
+    return {
+      key: "route_prose_false_positives",
+      summary: "Narrative and access prose should not produce unsupported route candidates."
     };
   }
 

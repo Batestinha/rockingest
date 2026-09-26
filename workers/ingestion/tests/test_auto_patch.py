@@ -676,6 +676,14 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                        {'safetyWarnings':['HAZARD']}):
             self.assertIsNone(candidate_expectation({'expectedFact':{**fact,**change}}, 'boulder_problem', None))
 
+    def test_false_route_claim_can_be_a_negative_source_bound_fixture(self) -> None:
+        fact = {'entityType':'sport_route','displayName':'Restrições',
+                'sourcePageId':'page-1','sourceText':'Restrições de escalada',
+                'extractionVersion':'parser-42'}
+        self.assertEqual(candidate_expectation({'expectedFact':fact}, 'sport_route', None, negative=True),
+                         {'entityType':'sport_route','displayName':'Restrições',
+                          'sourceTextContains':'Restrições de escalada'})
+
     def test_rejects_structured_expectation_not_supported_by_its_citation(self):
         fact={'entityType':'sport_route','displayName':'Invented','grade':'8a',
             'sourcePageId':'page-1','sourceText':'1 São João 6a','extractionVersion':'v1'}
