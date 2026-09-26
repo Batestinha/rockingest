@@ -1746,6 +1746,13 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
                     or visually_verified_blank_name)):
             return None
         normalized_fields["sourceNameState"] = "source_placeholder"
+    if "tableKey" in fact or "renderedTableRowIndex" in fact:
+        if (not isinstance(fact.get("tableKey"), str) or not fact["tableKey"]
+            or not isinstance(fact.get("renderedTableRowIndex"), int)
+            or fact["renderedTableRowIndex"] < 0):
+            return None
+        normalized_fields["tableKey"] = fact["tableKey"]
+        normalized_fields["renderedTableRowIndex"] = fact["renderedTableRowIndex"]
     if normalized_fields:
         expectation["normalizedPayloadContains"] = normalized_fields
     if "sourceColumns" in fact:
@@ -1913,6 +1920,25 @@ def cited_source_columns_supported(row: dict[str, Any], fact: dict[str, Any]) ->
     return False
 
 
+def cited_table_row_identity_supported(row: dict[str, Any], fact: dict[str, Any]) -> bool:
+    """Bind agent-supplied row identity to one immutable captured DOM row."""
+    if "tableKey" not in fact and "renderedTableRowIndex" not in fact:
+        return True
+    artifact = row.get("artifact") or {}
+    if not isinstance(artifact, dict) or (artifact.get("source") or {}).get("kind") != "web_snapshot":
+        return False
+    cited = " ".join(str(fact.get("sourceText") or "").split())
+    for table in artifact.get("tables") or []:
+        if not isinstance(table, dict) or fact.get("tableKey") != (table.get("tableKey") or table.get("renderedTableKey")):
+            continue
+        for source_row in table.get("rows") or []:
+            if (isinstance(source_row, dict)
+                and source_row.get("rowIndex") == fact.get("renderedTableRowIndex")
+                and " ".join(str(source_row.get("text") or "").split()) == cited):
+                return True
+    return False
+
+
 def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> list[Path]:
     evidence_rows = load_gap_evidence(config, run)
     from .component_evaluation import COMPONENTS
@@ -1977,7 +2003,8 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")) and row.get("review_page_image_checked") != "true":
             continue
         if (not cited_source_text_supported(row, fact["sourceText"])
-            or not cited_source_columns_supported(row, fact)):
+            or not cited_source_columns_supported(row, fact)
+            or not cited_table_row_identity_supported(row, fact)):
             continue
         source_kind = ((row.get("artifact") or {}).get("source") or {}).get("kind")
         fixture["schemaVersion"] = (

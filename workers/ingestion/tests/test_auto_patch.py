@@ -29,6 +29,7 @@ from climbing_ingest_worker.auto_patch import (
     capture_allowed_tracked_patch,
     cited_source_text_supported,
     cited_source_columns_supported,
+    cited_table_row_identity_supported,
     changed_files,
     codex_feedback_decision,
     codex_exec_args,
@@ -756,6 +757,23 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         self.assertEqual(candidate_expectation({'expectedFact': fact}, 'sport_route', None)['rawPayloadSourceColumns'], columns)
         changed = {**fact, 'sourceColumns': [{**columns[0], 'rawValue': '4'}, *columns[1:]]}
         self.assertFalse(cited_source_columns_supported(row, changed))
+
+    def test_identical_source_rows_require_the_cited_table_row_identity(self) -> None:
+        text = '2 | Sector Maminhas | ? | ? | Traditional | Single'
+        row = {'artifact': {'source': {'kind': 'web_snapshot'}, 'tables': [
+            {'tableKey': 'routes', 'rows': [{'rowIndex': 2, 'text': text},
+                                           {'rowIndex': 6, 'text': text}]}]}}
+        fact = {'entityType': 'sport_route', 'displayName': '?', 'sourcePageId': 'page-1',
+                'sourceText': text, 'extractionVersion': 'v30',
+                'tableKey': 'routes', 'renderedTableRowIndex': 6}
+        self.assertTrue(cited_table_row_identity_supported(row, fact))
+        self.assertEqual(candidate_expectation({'expectedFact': fact}, 'sport_route', None)
+                         ['normalizedPayloadContains'],
+                         {'tableKey': 'routes', 'renderedTableRowIndex': 6})
+        self.assertFalse(cited_table_row_identity_supported(row,
+            {**fact, 'renderedTableRowIndex': 5}))
+        self.assertIsNone(candidate_expectation({'expectedFact':
+            {**fact, 'renderedTableRowIndex': -1}}, 'sport_route', None))
 
     def test_rejects_structured_expectation_not_supported_by_its_citation(self):
         fact={'entityType':'sport_route','displayName':'Invented','grade':'8a',
