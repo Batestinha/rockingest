@@ -41,7 +41,7 @@ _BLOCKED_SYSCALLS = (
 )
 
 
-def install_isolation_filter() -> None:
+def install_isolation_filter(*, allow_child_sessions: bool = False) -> None:
     """Install the fail-closed verifier filter inherited across exec."""
 
     libc = ctypes.CDLL(None, use_errno=True)
@@ -79,6 +79,8 @@ def install_isolation_filter() -> None:
         raise RuntimeError("Could not initialize the verification seccomp filter.")
     try:
         for name in _BLOCKED_SYSCALLS:
+            if allow_child_sessions and name in {b"setsid", b"setpgid"}:
+                continue
             syscall_number = seccomp.seccomp_syscall_resolve_name(name)
             if syscall_number < 0:
                 continue
@@ -94,11 +96,14 @@ def install_isolation_filter() -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    allow_child_sessions = arguments[:1] == ["--allow-child-sessions"]
+    if allow_child_sessions:
+        arguments = arguments[1:]
     if arguments[:1] == ["--"]:
         arguments = arguments[1:]
     if not arguments:
         raise RuntimeError("verification_exec requires a command after --.")
-    install_isolation_filter()
+    install_isolation_filter(allow_child_sessions=allow_child_sessions)
     os.execvpe(arguments[0], arguments, os.environ)
     return 127
 

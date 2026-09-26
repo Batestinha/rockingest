@@ -2211,9 +2211,9 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
     if persistent_eval_output is not None:
         persistent_eval_output.unlink(missing_ok=True)
 
-    command_names = ["worker-tests", "typecheck", "js-tests", "build"] if full else []
-    if fixture_paths:
-        command_names.append("parser-eval")
+    command_names = (["parser-eval"] if fixture_paths else [])
+    if full:
+        command_names.extend(["worker-tests", "typecheck", "js-tests", "build"])
     verifier_script = verification_exec_path(config)
     assert_read_only_dependency_tree(verifier_script, child)
 
@@ -2268,7 +2268,12 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
             environment = verification_child_environment(child, runtime_root, command_environment)
             executable = resolve_verification_executable(args[0], environment, child)
             launcher = resolve_verification_executable(config.python_executable, environment, child)
-            isolated_args = [launcher, "-I", str(verifier_script), "--", executable, *args[1:]]
+            isolated_args = [launcher, "-I", str(verifier_script)]
+            if command_name == "worker-tests":
+                # Unit tests exercise nested process supervisors. The controller
+                # still reaps the dedicated verifier UID after this command.
+                isolated_args.append("--allow-child-sessions")
+            isolated_args.extend(["--", executable, *args[1:]])
             try:
                 result = run_command(
                     isolated_args,
@@ -2495,9 +2500,9 @@ def build_patch_prompt(
     if prior_patch_failure:
         sections.extend(
             [
-                "Previous generated diff failed git apply validation:",
+                "Previous patch attempt failed. Address the verification feedback before returning a revised diff:",
                 prior_patch_failure[:6000],
-                "Return a corrected unified diff that applies cleanly to the current files.",
+                "Return a corrected unified diff that applies cleanly to the current files and passes the protected parser fixtures and worker tests.",
             ]
         )
     return "\n\n".join(sections)
@@ -2999,8 +3004,9 @@ def synthesize_and_apply_patch(
     fixture_paths: list[Path],
     worktree: Path,
     baseline_report: dict[str, Any],
+    *,
+    prior_patch_failure: str | None = None,
 ) -> str:
-    prior_patch_failure: str | None = None
     last_error: str | None = None
     for attempt in range(1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
         try:
@@ -3049,6 +3055,44 @@ def synthesize_and_apply_patch(
     )
     apply_file_replacements(worktree, replacements)
     return "file replacements"
+
+
+def restore_failed_patch_worktree(worktree: Path, protected_fixture_paths: set[Path]) -> None:
+    """Start a new agent attempt from the immutable base and keep fixture inputs."""
+
+    paths = changed_files(worktree)
+    enforce_allowed_changes(worktree, paths)
+    tracked = run_command(
+        ["git", "restore", "--source=HEAD", "--staged", "--worktree", "--", "."],
+        cwd=worktree, timeout_seconds=60,
+    )
+    if not tracked["ok"]:
+        raise RuntimeError(tracked["stderr"] or tracked["stdout"] or "Could not restore failed patch.")
+    for relative in paths:
+        path = worktree / relative
+        if path in protected_fixture_paths or not path.exists():
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError(f"Failed patch left an unsafe generated path: {relative}")
+        if not git_output(worktree, "ls-files", "--", relative).strip():
+            path.unlink()
+
+
+def patch_verification_feedback(report: dict[str, Any], diff: str) -> str:
+    """Give Codex actionable failures without exposing held-out fixture rows."""
+
+    safe = analysis_verification_report(report)
+    failed = next((command for command in safe.get("commands", []) if not command.get("ok")), None)
+    if failed is None:
+        return "The previous patch did not satisfy verification."
+    name = str(failed.get("name", "verification"))
+    details = str(failed.get("stderr") or failed.get("stdout") or "")
+    return "\n".join((
+        f"Failed verification command: {name} (exit {failed.get('exitCode')}).",
+        details[-3500:],
+        "Previous diff excerpt:",
+        diff[:1600],
+    ))
 
 
 def codex_patch_context(
@@ -3194,33 +3238,44 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             },
         )
         phase = "patch_synthesis"
-        patch_checkpoint(config,run.id,phase,"started")
-        synthesize_and_apply_patch(config, settings, run, fixture_paths, worktree, baseline_report)
-        if any(path.is_symlink() or not path.is_file() or file_sha256(path) != digest for path, digest in protected_fixture_hashes.items()):
-            raise RuntimeError("Patch changed protected trigger or held-out fixture metadata")
-        files = changed_files(worktree)
-        enforce_allowed_changes(worktree, files)
-        parser_version_after = ensure_parser_version_bump(run, worktree, files)
-        files = changed_files(worktree)
-        enforce_allowed_changes(worktree, files)
-        update_run(config, run.id, status="patched", changedFilePaths=files)
+        prior_patch_failure: str | None = None
+        for attempt in range(1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
+            patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt})
+            diff = synthesize_and_apply_patch(
+                config, settings, run, fixture_paths, worktree, baseline_report,
+                prior_patch_failure=prior_patch_failure,
+            )
+            if any(path.is_symlink() or not path.is_file() or file_sha256(path) != digest for path, digest in protected_fixture_hashes.items()):
+                raise RuntimeError("Patch changed protected trigger or held-out fixture metadata")
+            files = changed_files(worktree)
+            enforce_allowed_changes(worktree, files)
+            parser_version_after = ensure_parser_version_bump(run, worktree, files)
+            files = changed_files(worktree)
+            enforce_allowed_changes(worktree, files)
+            update_run(config, run.id, status="patched", changedFilePaths=files)
 
-        phase = "patched_verification"
-        patch_checkpoint(config,run.id,phase,"started")
-        verification = run_verification(config, worktree, fixture_paths, full=True)
-        patched_eval_report = read_eval_report(config, worktree)
-        shadow = shadow_report(eval_report, patched_eval_report, changed_files(worktree)) if settings.shadow_mode_enabled else {}
-        update_run(
-            config,
-            run.id,
-            testReport=verification,
-            evalReport=patched_eval_report,
-            verificationReport={"baseline": baseline_report, "patched": verification},
-            shadowReport=shadow,
-            changedFilePaths=changed_files(worktree),
-        )
-        if not verification["ok"]:
-            raise RuntimeError("Generated patch failed verification.")
+            phase = "patched_verification"
+            patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt})
+            verification = run_verification(config, worktree, fixture_paths, full=True)
+            patched_eval_report = read_eval_report(config, worktree)
+            shadow = shadow_report(eval_report, patched_eval_report, changed_files(worktree)) if settings.shadow_mode_enabled else {}
+            update_run(
+                config,
+                run.id,
+                testReport=verification,
+                evalReport=patched_eval_report,
+                verificationReport={"baseline": baseline_report, "patched": verification},
+                shadowReport=shadow,
+                changedFilePaths=changed_files(worktree),
+            )
+            if verification["ok"]:
+                break
+            patch_checkpoint(config,run.id,phase,"failed",{"attempt":attempt,"errorCode":"regression_failed"})
+            if attempt == PATCH_SYNTHESIS_MAX_ATTEMPTS:
+                raise RuntimeError("Generated patch failed verification after bounded agent revisions.")
+            prior_patch_failure = patch_verification_feedback(verification, diff)
+            restore_failed_patch_worktree(worktree, set(protected_fixture_hashes))
+            phase = "patch_synthesis"
 
         phase = "promotion_preparation"
         patch_checkpoint(config,run.id,phase,"started")

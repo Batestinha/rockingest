@@ -411,10 +411,11 @@ class CodexChildEnvironmentTest(unittest.TestCase):
     def test_uid_reaper_stops_and_kills_every_matching_non_zombie_process(self) -> None:
         with TemporaryDirectory() as temp_dir:
             proc_root = Path(temp_dir)
+            target_uid = 62010 if os.getuid() != 62010 else 62011
             for process_id, process_uid, state in (
-                (31, 62010, "S"),
-                (32, 62010, "R"),
-                (33, 62010, "Z"),
+                (31, target_uid, "S"),
+                (32, target_uid, "R"),
+                (33, target_uid, "Z"),
                 (34, 10003, "S"),
             ):
                 process_dir = proc_root / str(process_id)
@@ -431,9 +432,9 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 if sent_signal == signal.SIGKILL:
                     (proc_root / str(process_id) / "status").unlink()
 
-            self.assertEqual(child_uid_process_ids(62010, proc_root=proc_root), [31, 32])
+            self.assertEqual(child_uid_process_ids(target_uid, proc_root=proc_root), [31, 32])
             with patch("climbing_ingest_worker.codex_environment.os.kill", side_effect=fake_kill):
-                self.assertTrue(reap_child_uid_processes(62010, proc_root=proc_root))
+                self.assertTrue(reap_child_uid_processes(target_uid, proc_root=proc_root))
 
             self.assertEqual(
                 signals,
