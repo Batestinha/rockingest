@@ -3227,6 +3227,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         )
     except Exception as error:
         error_code = sanitized_error_code(error)
+        if os.environ.get("AUTO_PATCH_DEBUG_ERRORS") == "1":
+            print(f"Auto-patch diagnostic ({phase}): {str(error)[-2000:]}", file=sys.stderr, flush=True)
         if error_code == "codex_run_failed":
             error_code = {"fixture_preparation":"fixture_invalid", "baseline_verification":"baseline_not_reproducible",
                 "patch_synthesis":"patch_synthesis_failed", "patched_verification":"regression_failed",

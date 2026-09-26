@@ -1349,6 +1349,11 @@ def auto_review_once(
                 diagnostic["jsonColumn"] = error.colno
             if isinstance(getattr(error, "sqlstate", None), str):
                 diagnostic["sqlstate"] = error.sqlstate
+            if stage == "import_review":
+                # Import errors concern bounded review data, not the Codex
+                # subprocess. Keep the first line so an invalid OCR action or
+                # database enum can be diagnosed without replaying the agent.
+                diagnostic["detail"] = str(error).splitlines()[0][:300]
             if code == "subscription_rate_limited":
                 retry_at = rate_limit_job(database_url, queue_job, error)
                 action = "rate_limited"
