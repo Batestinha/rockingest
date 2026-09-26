@@ -179,6 +179,7 @@ def evaluate_fixture(path: Path) -> dict[str, Any]:
 
     return {
         "id": fixture.get("id") or path.stem,
+        "partition": fixture.get("partition", "trigger"),
         "path": str(path),
         "ok": not missed and not unexpected and not duplicates,
         "extractedCount": len(candidates),

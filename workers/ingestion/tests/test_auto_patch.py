@@ -44,6 +44,7 @@ from climbing_ingest_worker.auto_patch import (
     next_parser_version,
     normalize_patch_diff,
     parse_file_replacements,
+    patch_verification_feedback,
     pull_request_rollout_state,
     queue_deployment_request,
     is_requeueable_interrupted_run,
@@ -1338,6 +1339,19 @@ printf '{"ok": true}\n' > "$1"
 
             self.assertIn("Previous patch attempt failed", prompt)
         self.assertIn("error: corrupt patch at line 23", prompt)
+
+    def test_verification_feedback_lists_all_public_failures_without_held_out_facts(self) -> None:
+        report = {"commands": [{"name": "parser-eval", "ok": False, "exitCode": 1,
+            "stdout": json.dumps({"totals": {"missedExpected": 3}, "fixtures": [
+                {"id": "page-2", "ok": False, "missedExpected": [{"displayName": "First route"}]},
+                {"id": "held-out", "partition": "held_out", "ok": False,
+                 "missedExpected": [{"displayName": "private holdout route"}]},
+                {"id": "page-5", "ok": False, "missedExpected": [{"displayName": "Last route"}]},
+            ]})}]}
+        feedback = patch_verification_feedback(report, "diff --git a/file b/file")
+        self.assertIn("First route", feedback)
+        self.assertIn("Last route", feedback)
+        self.assertNotIn("private holdout route", feedback)
 
     def test_shadow_report_keeps_baseline_and_patched_summaries(self) -> None:
         report = shadow_report(

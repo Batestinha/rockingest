@@ -3109,9 +3109,26 @@ def patch_verification_feedback(report: dict[str, Any], diff: str) -> str:
         return "The previous patch did not satisfy verification."
     name = str(failed.get("name", "verification"))
     details = str(failed.get("stderr") or failed.get("stdout") or "")
+    if name == "parser-eval":
+        try:
+            evaluated = json.loads(str(failed.get("stdout") or ""))
+            details = json.dumps({
+                "totals": evaluated.get("totals"),
+                "failedFixtures": [
+                    {
+                        "id": fixture.get("id"),
+                        "missedExpected": fixture.get("missedExpected"),
+                        "unexpectedCandidates": fixture.get("unexpectedCandidates"),
+                        "duplicateFingerprints": fixture.get("duplicateFingerprints"),
+                    }
+                    for fixture in evaluated.get("fixtures", []) if not fixture.get("ok")
+                ],
+            }, ensure_ascii=False)
+        except (ValueError, TypeError, AttributeError):
+            details = "The protected parser evaluation failed; its detailed output is unavailable."
     return "\n".join((
         f"Failed verification command: {name} (exit {failed.get('exitCode')}).",
-        details[-3500:],
+        details[:4200] if name == "parser-eval" else details[-3500:],
         "Previous diff excerpt:",
         diff[:1600],
     ))
