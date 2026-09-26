@@ -2170,7 +2170,6 @@ def verification_commands(
     commands: list[tuple[str, list[str], dict[str, str] | None, int]] = [
         ("worker-tests", [config.python_executable, "-m", "unittest", "discover", "-s", "workers/ingestion/tests"], python_env, 300),
         ("typecheck", ["npm", "run", "typecheck"], None, 600),
-        ("js-tests", ["npm", "test"], None, 600),
         ("build", ["npm", "run", "build"], None, 900),
     ]
     if fixture_paths:
@@ -2315,7 +2314,11 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
 
     command_names = (["parser-eval"] if fixture_paths else [])
     if full:
-        command_names.extend(["worker-tests", "typecheck", "js-tests", "build"])
+        # The parser candidate can change only ingestion worker files. Run its
+        # complete Python suite here. The JS suite includes loopback/IPC tests
+        # that cannot run under this fail-closed, socket-free verifier; the
+        # separate promotion agent runs it in a network-isolated container.
+        command_names.extend(["worker-tests", "typecheck", "build"])
     verifier_script = verification_exec_path(config)
     assert_read_only_dependency_tree(verifier_script, child)
 

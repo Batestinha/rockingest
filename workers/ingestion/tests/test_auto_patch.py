@@ -1010,7 +1010,7 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                 report = run_verification(config, root, [fixture], full=True)
 
             self.assertTrue(report["ok"])
-            self.assertEqual(len(invocations), 5)
+            self.assertEqual(len(invocations), 4)
             self.assertEqual(source.read_text(encoding="utf-8"), "controller-owned model output\n")
             self.assertEqual(
                 eval_report_path(config, root).read_text(encoding="utf-8"),
