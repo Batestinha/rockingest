@@ -29,7 +29,7 @@ export const TopoVerificationReceiptSchema=z.object({
   ready:z.boolean()
 }).strict();
 
-export const TopoExportArtifactSchema=z.object({
+const TopoExportBaseSchema=z.object({
   schemaVersion:z.literal('rockingest.topo-export.v1'),revisionId:Id,
   source:z.object({documentId:Id,sha256:Hash,evidenceSha256:Hash}).strict(),
   run:z.object({id:Id,sha256:Hash}).strict(),
@@ -37,7 +37,8 @@ export const TopoExportArtifactSchema=z.object({
   records:z.array(TopoRecordSchema),recordsSha256:Hash,
   verification:TopoVerificationReceiptSchema,
   review:z.object({status:z.enum(['pending','approved']),reviewSetSha256:Hash}).strict()
-}).strict().superRefine((artifact,ctx)=>{
+}).strict();
+function validateExport(artifact:Omit<z.infer<typeof TopoExportBaseSchema>,'schemaVersion'>,ctx:z.RefinementCtx) {
   const receipt=artifact.verification;
   if(receipt.inventorySha256!==artifact.inventory.sha256||receipt.recordsSha256!==artifact.recordsSha256)
     ctx.addIssue({code:'custom',message:'Verification receipt hashes do not match the exported inventory and records'});
@@ -47,6 +48,40 @@ export const TopoExportArtifactSchema=z.object({
     ctx.addIssue({code:'custom',message:'Verification receipt counts do not match the exported data'});
   if(receipt.ready!==(receipt.issues.length===0))
     ctx.addIssue({code:'custom',message:'Verification readiness contradicts its issues'});
+}
+const TopoExportV1Schema=TopoExportBaseSchema.superRefine(validateExport);
+
+export const TopoExportV2Schema=TopoExportBaseSchema.extend({
+  schemaVersion:z.literal('rockingest.topo-export.v2'),
+  independentReceipt:z.object({schemaVersion:z.literal(1),jobId:Id,sourceEvidenceSha256:Hash,
+    sourceSha256:Hash,runSha256:Hash,inventorySha256:Hash,recordsSha256:Hash,censusSha256:Hash,
+    confirmedEmptyPageIds:z.array(Id).optional(),
+    resolvedIssueHashes:z.array(Hash).optional(),
+    issues:z.array(z.object({code:z.string(),pageId:Id.optional(),sourceUnitKey:Hash.optional(),
+      recordKey:Hash.optional(),field:z.string().optional(),message:z.string()}).strict())}).strict(),
+  imageAssessments:z.array(z.object({pageId:Id,imageSha256:Hash,regionKey:z.string(),
+    decision:z.enum(['cited_labels','no_route_labels','unresolved']),labels:z.array(z.string()),
+    sourcePassId:Id,humanCorrectionId:Id.optional()}).strict())
+}).superRefine((artifact,ctx)=>{
+  validateExport(artifact,ctx);
+  if(artifact.independentReceipt.sourceEvidenceSha256!==artifact.source.evidenceSha256||
+    artifact.independentReceipt.sourceSha256!==artifact.source.sha256||
+    artifact.independentReceipt.runSha256!==artifact.run.sha256||
+    artifact.independentReceipt.inventorySha256!==artifact.inventory.sha256||
+    artifact.independentReceipt.recordsSha256!==artifact.recordsSha256||
+    artifact.independentReceipt.issues.length>0&&artifact.verification.ready)
+    ctx.addIssue({code:'custom',message:'Independent receipt does not support export readiness'});
+  const regionKeys=new Set<string>();
+  for(const assessment of artifact.imageAssessments) {
+    const key=`${assessment.pageId}:${assessment.regionKey}`;
+    if(regionKeys.has(key)||assessment.decision==='unresolved'&&artifact.verification.ready||
+      assessment.decision==='no_route_labels'&&assessment.labels.length>0||
+      assessment.decision==='cited_labels'&&assessment.labels.length===0)
+      ctx.addIssue({code:'custom',message:'Image assessments contradict export readiness or repeat a region'});
+    regionKeys.add(key);
+  }
 });
+
+export const TopoExportArtifactSchema=z.union([TopoExportV1Schema,TopoExportV2Schema]);
 
 export type TopoExportArtifact=z.infer<typeof TopoExportArtifactSchema>;

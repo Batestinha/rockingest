@@ -15,7 +15,7 @@ import type { SubjectPublicationService } from '../subjectPublicationService.js'
 import type { TopomareBrowserRequestContext, TopomareBrowserUpstream } from '../topomareBrowser.js';
 import { authorizeWorkspaceRequest, type WorkspacePermission } from '../workspaceAuthorization.js';
 import type { WorkspaceActor } from '../workspaceAuthorization.js';
-import { rebuildTopoRecords, readyTopoRevision, recordTopoVisualCheck, topoExportArtifact, topoReviewSetSha256,
+import { enqueueTopoRecords, rebuildTopoRecords, readyTopoRevision, recordTopoVisualCheck, resolveTopoImageIssue, resolveTopoIssue, topoExportArtifact, topoReviewSetSha256,
   topoWorkspaceProjection } from '../topoRecordStore.js';
 
 type Row = Record<string, any>;
@@ -51,7 +51,28 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     const input=z.object({requestId:Id}).strict().parse(request.body);
     return evidenceOperation(pool,actor,`document.topo.rebuild:${id}`,input,async client=>{
       await lockDocument(client,id);
-      return rebuildTopoRecords(client,id);
+      return enqueueTopoRecords(client,id);
+    });
+  }));
+  app.post(`${prefix}/documents/:id/topo-records/issues/resolve`,authorized('review',true,async request=>{
+    topoEnabled();const {id}=Params.parse(request.params),actor=evidenceActor(request);
+    const input=z.object({requestId:Id,revisionId:Id,sourceEvidenceSha256:Hash,issueSha256:Hash,
+      recordKey:Hash,fieldName:z.string().min(1).max(100),correctedValue:z.unknown(),
+      citedSourceUnitKey:Hash,reason:z.string().trim().min(1).max(4000)}).strict().parse(request.body);
+    return evidenceOperation(pool,actor,`document.topo.resolve:${id}`,input,async client=>{
+      await lockDocument(client,id);
+      return resolveTopoIssue(client,id,input,actor.topomareUserId);
+    });
+  }));
+  app.post(`${prefix}/documents/:id/topo-records/images/resolve`,authorized('review',true,async request=>{
+    topoEnabled();const {id}=Params.parse(request.params),actor=evidenceActor(request);
+    const input=z.object({requestId:Id,revisionId:Id,sourceEvidenceSha256:Hash,
+      issueSha256:Hash,pageId:Id,regionKey:z.string().min(1).max(200),
+      decision:z.enum(['cited_labels','no_route_labels']),labels:z.array(z.string().min(1).max(200)).max(100),
+      reason:z.string().trim().min(1).max(4000)}).strict().parse(request.body);
+    return evidenceOperation(pool,actor,`document.topo.image_resolve:${id}`,input,async client=>{
+      await lockDocument(client,id);
+      return resolveTopoImageIssue(client,id,input,actor.topomareUserId);
     });
   }));
   app.post(`${prefix}/documents/:id/topo-records/pages/:pageId/visual-check`,authorized('review',true,async request=>{
@@ -85,7 +106,8 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
   app.get(`${prefix}/documents/:id/topo-export`,authorized('read',false,async (request,reply)=>{
     topoEnabled();evidenceActor(request);const {id}=Params.parse(request.params);
     const projection=await topoWorkspaceProjection(pool,id);
-    if(!projection.ready)return reply.code(409).send({code:'topo_export_blocked',blockers:projection.blockers,
+    if(!projection.exportReady)return reply.code(409).send({code:'topo_export_blocked',blockers:[
+      ...projection.blockers,...(projection.reviewStatus==='approved'?[]:['Human export approval is required'])],
       receipt:projection.receipt});
     const revision=await readyTopoRevision(pool,id);
     const artifact=revision.approved_artifact??topoExportArtifact(revision,'pending');

@@ -1101,10 +1101,12 @@ def _run_codex_exec_locked(
     timeout_seconds: int,
     cwd: Path | None,
     run_id: str,
+    model_override: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
     cwd = cwd or Path.cwd()
     command = _codex_command()
-    model = _codex_model()
+    model = model_override or _codex_model()
     child = codex_child_process_config()
     with disposable_codex_directory(prefix="codex-runtime-review-") as isolated_root:
         isolated_root.chmod(0o711)
@@ -1117,6 +1119,7 @@ def _run_codex_exec_locked(
             output_path=output_path,
             codex_home=Path(child_environment["CODEX_HOME"]),
             model=model,
+            reasoning_effort=reasoning_effort,
         )
         process: subprocess.Popen[str] | None = None
         try:

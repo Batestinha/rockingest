@@ -30,3 +30,20 @@ test('topo export contract rejects malformed run hashes and contradictory verifi
     issues:[{code:'missing_row',message:'A source row is missing'}]}}).success,false);
   assert.equal(TopoExportArtifactSchema.safeParse({...artifact,records:[{...record,kind:'invented_route'}]}).success,false);
 });
+
+test('v2 keeps the source-only receipt and image assessment bound to the exported source',()=>{
+  const v2={...artifact,schemaVersion:'rockingest.topo-export.v2',independentReceipt:{schemaVersion:1,
+    jobId:'00000000-0000-4000-8000-000000000005',sourceEvidenceSha256:hash,
+    sourceSha256:hash,runSha256:hash,inventorySha256:hash,recordsSha256:hash,censusSha256:hash,
+    issues:[]},imageAssessments:[{pageId,imageSha256:hash,regionKey:'page',
+      decision:'no_route_labels',labels:[],sourcePassId:'00000000-0000-4000-8000-000000000006'}]};
+  assert.equal(TopoExportArtifactSchema.safeParse(v2).success,true);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,independentReceipt:{...v2.independentReceipt,
+    sourceSha256:'b'.repeat(64)}}).success,false);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,independentReceipt:{...v2.independentReceipt,
+    issues:[{code:'missing_row',message:'Printed row absent'}]}}).success,false);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[{
+    ...v2.imageAssessments[0],decision:'unresolved'}]}).success,false);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[{
+    ...v2.imageAssessments[0],humanCorrectionId:'00000000-0000-4000-8000-000000000007'}]}).success,true);
+});

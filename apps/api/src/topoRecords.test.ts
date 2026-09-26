@@ -60,6 +60,15 @@ test('unreadable image evidence blocks a route export',()=>{
 });
 
 const goldPath=process.env.TOPO_GOLD_EXPORT;
+test('lower HTML heading levels remain source prose',()=>{
+  const page:TopoPage={id:'00000000-0000-4000-8000-000000000099',pageNumber:1,
+    artifact:{source:{kind:'web_snapshot'},sections:[
+      {sectionKey:'place',heading:'Place',headingLevel:2},
+      {sectionKey:'prose',heading:'A long descriptive passage',headingLevel:6}]}};
+  const units=enumerateTopoUnits([page]);
+  assert.deepEqual(units.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText),['Place']);
+  assert.ok(units.some(unit=>unit.kind==='text_region'&&unit.rawText==='A long descriptive passage'));
+});
 test('frozen Baía and Cabo source census', {skip:!goldPath},()=>{
   const gold=JSON.parse(readFileSync(goldPath!,'utf8')) as Record<string,{pages:TopoPage[];sourceSha256?:string}>;
   for(const [name,expected] of [['pdf',76],['site',862]] as const) {
@@ -78,7 +87,7 @@ test('frozen Baía and Cabo source census', {skip:!goldPath},()=>{
       verification:receipt,review:{status:'pending',reviewSetSha256:'d'.repeat(64)}}).success,true,
     `${name} records conform to the versioned export contract`);
       assert.equal(receipt.issues.filter(issue=>!['visual_verification_required','image_labels_unexamined',
-        'independent_source_check_required'].includes(issue.code)).length,0,
+        'independent_source_check_required','empty_web_page'].includes(issue.code)).length,0,
       `${name} textual discrepancies: ${JSON.stringify(receipt.issues.slice(0,8))}`);
   }
   const baiaPath=process.env.TOPO_GOLD_BAIA_INVENTORY;
@@ -112,7 +121,8 @@ test('frozen Baía and Cabo source census', {skip:!goldPath},()=>{
   assert.ok(cinzentos.fields.parentSectorRecordKey);
   const sitePath=process.env.TOPO_GOLD_SITE_INVENTORY;
   if(sitePath) {
-    const goldSite=JSON.parse(readFileSync(sitePath,'utf8')) as {pages:{url:string;sha256:string;tables:{rows:unknown[]}[]}[]};
+    const goldSite=JSON.parse(readFileSync(sitePath,'utf8')) as {pages:{url:string;sha256:string;
+      headings:string[];tables:{headers:string[];rows:{rowIndex:number;fields:Record<string,string>}[]}[]}[]};
     assert.equal(goldSite.pages.length,gold.site!.pages.length);
     const normalizedUrl=(url:string)=>url.replace(/\/$/u,'');
     const pageByUrl=new Map(gold.site!.pages.map(page=>[normalizedUrl(page.sourceUrl??''),page]));
@@ -122,6 +132,24 @@ test('frozen Baía and Cabo source census', {skip:!goldPath},()=>{
       assert.equal((captured!.artifact as any).source.rawHtmlSha256,page.sha256,`Captured page hash ${page.url}`);
       assert.equal(enumerateTopoUnits([captured!]).filter(u=>u.kind==='route_row').length,
         page.tables.reduce((count,table)=>count+table.rows.length,0),`Printed route rows ${page.url}`);
+      const artifact=captured!.artifact as {sections:{heading:string}[];tables:{headers:string[];
+        rows:{rowIndex:number;cells:{header?:boolean;columnIndex:number;text:string}[]}[]}[]};
+      const displaySpace=(value:string)=>value.replace(/\s+/gu,' ').trim();
+      assert.deepEqual(artifact.sections.map(section=>displaySpace(section.heading)),page.headings.map(displaySpace),
+        `Printed headings ${page.url}`);
+      assert.equal(artifact.tables.length,page.tables.length,`Printed table count ${page.url}`);
+      artifact.tables.forEach((table,index)=>{
+        const expectedTable=page.tables[index]!;
+        assert.deepEqual(table.headers,expectedTable.headers,`Printed table headers ${page.url} table ${index}`);
+        const rows=table.rows.filter(row=>!row.cells.some(cell=>cell.header));
+        assert.equal(rows.length,expectedTable.rows.length,`Printed table length ${page.url} table ${index}`);
+        rows.forEach((row,rowIndex)=>{
+          const fields=Object.fromEntries(row.cells.map(cell=>[table.headers[cell.columnIndex],cell.text.trim()])) as Record<string,string>;
+          assert.deepEqual(Object.fromEntries(Object.entries(fields).map(([name,value])=>[name,displaySpace(value)])),
+            Object.fromEntries(Object.entries(expectedTable.rows[rowIndex]!.fields).map(([name,value])=>[name,displaySpace(value)])),
+            `Printed cells ${page.url} table ${index} row ${rowIndex}`);
+        });
+      });
     }
   }
 });

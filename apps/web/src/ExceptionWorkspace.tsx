@@ -201,11 +201,15 @@ function ReparseComparison({view,onChanged,onFocus}:{view:Row;onChanged:()=>Prom
 export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}) {
   const {message}=App.useApp();const [view,setView]=useState<Row>(),[error,setError]=useState<string>(),[pageId,setPageId]=useState<string>();
   const [topo,setTopo]=useState<Row>(),[topoError,setTopoError]=useState<string>(),[topoBusy,setTopoBusy]=useState(false),[topoUnit,setTopoUnit]=useState<string>();
+  const [topoCorrection,setTopoCorrection]=useState<Row>();
+  const [topoImageCorrection,setTopoImageCorrection]=useState<Row>();
   const [topoPageNote,setTopoPageNote]=useState('');
   const loadTopo=useCallback(async()=>{try{setTopo(await get(`/documents/${id}/topo-records`));setTopoError(undefined);}catch(reason){
     setTopo(undefined);setTopoError(reason instanceof ApiError&&reason.status===404?undefined:(reason as Error).message);
   }},[id]);
   useEffect(()=>{void loadTopo();},[loadTopo]);
+  useEffect(()=>{if(!topo?.job||!['queued','running','passes_complete','finalizing'].includes(topo.job.state))return;
+    const timer=setInterval(()=>void loadTopo(),5000);return()=>clearInterval(timer);},[topo?.job?.state,loadTopo]);
   const [editingFact,setEditingFact]=useState<Row>();
   const [matchingFields,setMatchingFields]=useState<Row[]>([]);const [expanded,setExpanded]=useState<string[]>([]);
   const [selected,setSelected]=useState<Row>(),[zoom,setZoom]=useState(1),[rotation,setRotation]=useState(0),[timeline,setTimeline]=useState<Row[]>([]);
@@ -226,7 +230,24 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
   const approve=async()=>{try{const stamp=await post(`/documents/${id}/final-stamp-batches`,{requestId:crypto.randomUUID(),reviewSetSha256:view.reviewSetSha256,outcome:view.readiness.publishableCount?'approved':'reviewed_empty'});
     if(access.submit&&view.readiness.publishableCount)await post('/submission-batches',{requestId:crypto.randomUUID(),documentStampId:stamp.id});
     await load();void message.success('Document review recorded.');}catch(reason){void message.error((reason as Error).message);await load();}};
-  const rebuildTopo=async()=>{setTopoBusy(true);try{await post(`/documents/${id}/topo-records/rebuild`,{requestId:crypto.randomUUID()});await loadTopo();void message.success('Source inventory and records rebuilt.');}catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
+  const rebuildTopo=async()=>{setTopoBusy(true);try{await post(`/documents/${id}/topo-records/rebuild`,{requestId:crypto.randomUUID()});await loadTopo();void message.success('Source record extraction queued.');}catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
+  const resolveTopo=async()=>{if(!topo||!topoCorrection?.reason?.trim())return;setTopoBusy(true);try{
+    await post(`/documents/${id}/topo-records/issues/resolve`,{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
+      sourceEvidenceSha256:topo.sourceEvidenceSha256,issueSha256:topoCorrection.issue.sha256,
+      recordKey:topoCorrection.record.key,fieldName:topoCorrection.fieldName,
+      correctedValue:topoCorrection.value,citedSourceUnitKey:topoCorrection.sourceUnitKey,
+      reason:topoCorrection.reason.trim()});setTopoCorrection(undefined);await loadTopo();
+    void message.success('Source-bound correction recorded in a new revision.');
+  }catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
+  const resolveTopoImage=async()=>{if(!topo||!topoImageCorrection?.reason?.trim())return;setTopoBusy(true);try{
+    await post(`/documents/${id}/topo-records/images/resolve`,{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
+      sourceEvidenceSha256:topo.sourceEvidenceSha256,issueSha256:topoImageCorrection.issue.sha256,
+      pageId:topoImageCorrection.issue.pageId,regionKey:topoImageCorrection.issue.field,
+      decision:topoImageCorrection.decision,labels:topoImageCorrection.decision==='cited_labels'?
+        topoImageCorrection.labelsText.split(',').map((value:string)=>value.trim()).filter(Boolean):[],
+      reason:topoImageCorrection.reason.trim()});setTopoImageCorrection(undefined);await loadTopo();
+    void message.success('Image assessment recorded in a new revision.');
+  }catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
   const approveTopo=async()=>{if(!topo)return;setTopoBusy(true);try{await post(`/documents/${id}/topo-records/approve`,{requestId:crypto.randomUUID(),revisionId:topo.revisionId,reviewSetSha256:topo.reviewSetSha256});await loadTopo();void message.success('Immutable topo export approved.');}catch(reason){void message.error((reason as Error).message);}finally{setTopoBusy(false);}};
   const checkTopoPage=async(decision:'verified'|'needs_correction')=>{if(!topo||!pageId||!topoPageNote.trim())return;setTopoBusy(true);try{
     await post(`/documents/${id}/topo-records/pages/${pageId}/visual-check`,{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
@@ -263,8 +284,45 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
     {editingFact?<IssueCard key={`${editingFact.id}:${editingFact.revision}`} issue={editingFact} view={view} onChanged={async()=>{setEditingFact(undefined);await load();}} onFocus={()=>focus(editingFact)} canReview={access.review}/>:null}
     {topoError?<Alert type="error" message="Structured topo records unavailable" description={topoError} action={<Button onClick={()=>void loadTopo()}>Retry</Button>}/>:null}
     {topo?<Card title="Structured topo records" extra={<Space><Button onClick={()=>void loadTopo()}>Refresh</Button>{access.operate?<Button loading={topoBusy} onClick={()=>void rebuildTopo()}>Rebuild from source</Button>:null}</Space>}>
-      <Space direction="vertical" className="full-width"><Space wrap><Tag>{topo.receipt?.counts?.routeRows??0} source route rows</Tag><Tag>{topo.receipt?.counts?.verifiedRoutes??0} verified routes</Tag><Tag>{topo.records.length} records</Tag><Tag color={topo.ready?'green':'orange'}>{topo.ready?'Ready for JSON export':'Needs source review'}</Tag><Tag>{topo.reviewStatus==='approved'?'Human approved':'Review pending'}</Tag></Space>
+      <Space direction="vertical" className="full-width"><Space wrap><Tag>{topo.receipt?.counts?.routeRows??0} source route rows</Tag><Tag>{topo.receipt?.counts?.verifiedRoutes??0} verified routes</Tag><Tag>{topo.records.length} records</Tag><Tag color={topo.ready?'green':'orange'}>{topo.ready?'Ready for approval':'Needs source review'}</Tag><Tag>{topo.reviewStatus==='approved'?'Human approved':'Review pending'}</Tag></Space>
+      {topo.job?<Card size="small" title={`Extraction job · ${topo.job.state}`}><Progress percent={Math.round(100*(topo.job.completedPages??0)/Math.max(1,topo.job.totalPages??1))}/><Text>{topo.job.completedPages}/{topo.job.totalPages} pages · attempt {topo.job.attemptCount}</Text>{topo.job.errorCode?<Alert type="error" message={topo.job.errorCode}/>:null}</Card>:null}
       {topo.blockers.length?<Alert type="warning" message={`${topo.blockers.length} readiness blockers`} description={<List size="small" dataSource={topo.blockers.slice(0,50)} renderItem={(blocker:string)=><List.Item>{blocker}</List.Item>}/>}/>:null}
+      {topo.issues?.length?<List size="small" header={`Structured issues (${topo.issues.length})`} pagination={{pageSize:20}}
+        dataSource={topo.issues} renderItem={(issue:Row)=>{const record=topo.records.find((item:Row)=>item.key===issue.recordKey||
+          item.sourceUnitKey===issue.sourceUnitKey&&Boolean(issue.field))??
+          (issue.code==='page_needs_correction'?topo.records.find((item:Row)=>topo.units.find((unit:Row)=>unit.key===item.sourceUnitKey)?.pageId===issue.pageId&&
+            (item.kind.endsWith('route')||item.kind==='boulder_problem')):undefined);
+          const fieldName=issue.field??'name';const sourceUnitKey=issue.sourceUnitKey??record?.sourceUnitKey;
+          return <List.Item actions={access.review&&['image_unresolved','image_assessment_contradiction','uncited_image_label'].includes(issue.code)?[<Button key="image" onClick={()=>{
+            setPageId(issue.pageId);setTopoImageCorrection({issue,decision:'no_route_labels',labelsText:'',reason:''});
+          }}>Assess source image</Button>]:access.review&&sourceUnitKey&&record?[<Button key="resolve" onClick={()=>setTopoCorrection({issue,record,fieldName,sourceUnitKey,value:record.fields[fieldName],reason:''})}>Correct from source</Button>]:[]}>
+          <Space direction="vertical"><Text code>{issue.code}{issue.pageId?` · page ${topo.units.find((unit:Row)=>unit.pageId===issue.pageId)?.pageNumber??'?'}`:''}</Text><Text>{issue.message}</Text></Space>
+        </List.Item>;}}/>:null}
+      {topoCorrection?<Card size="small" title={`Resolve ${topoCorrection.issue.code}`}><Space direction="vertical" className="full-width">
+        <Text>Compare the cited source unit with the page image before recording this value.</Text>
+        <Paragraph copyable>{topo.units.find((unit:Row)=>unit.key===topoCorrection.sourceUnitKey)?.rawText}</Paragraph>
+        {topoCorrection.issue.code==='page_needs_correction'?<Select aria-label="Field to correct" value={topoCorrection.fieldName}
+          options={Object.keys(topoCorrection.record.fields).map(field=>({value:field,label:field}))}
+          onChange={fieldName=>setTopoCorrection((current:Row)=>({...current,fieldName,value:current.record.fields[fieldName]}))}/>:null}
+        <StructuredValue name={topoCorrection.fieldName} value={topoCorrection.value} onChange={value=>setTopoCorrection((current:Row)=>({...current,value}))}/>
+        <Input.TextArea aria-label="Correction reason" value={topoCorrection.reason} onChange={event=>setTopoCorrection((current:Row)=>({...current,reason:event.target.value}))} maxLength={4000}/>
+        <Space><Button type="primary" loading={topoBusy} disabled={!topoCorrection.reason.trim()} onClick={()=>void resolveTopo()}>Append correction</Button><Button onClick={()=>setTopoCorrection(undefined)}>Cancel</Button></Space>
+      </Space></Card>:null}
+      {topoImageCorrection?<Card size="small" title={`Assess image region ${topoImageCorrection.issue.field}`}><Space direction="vertical" className="full-width">
+        <Text>Inspect the exact page image above. Printed diagram numbers alone do not establish routes.</Text>
+        <Select aria-label="Image assessment" value={topoImageCorrection.decision}
+          options={[{value:'no_route_labels',label:'No route labels'},{value:'cited_labels',label:'Cited route labels'}]}
+          onChange={decision=>setTopoImageCorrection((current:Row)=>({...current,decision}))}/>
+        {topoImageCorrection.decision==='cited_labels'?<Input aria-label="Cited image labels" value={topoImageCorrection.labelsText}
+          placeholder="Comma-separated labels linked to printed rows"
+          onChange={event=>setTopoImageCorrection((current:Row)=>({...current,labelsText:event.target.value}))}/>:null}
+        <Input.TextArea aria-label="Image assessment reason" value={topoImageCorrection.reason} maxLength={4000}
+          onChange={event=>setTopoImageCorrection((current:Row)=>({...current,reason:event.target.value}))}/>
+        <Space><Button type="primary" loading={topoBusy} disabled={!topoImageCorrection.reason.trim()||
+          topoImageCorrection.decision==='cited_labels'&&!topoImageCorrection.labelsText.trim()}
+          onClick={()=>void resolveTopoImage()}>Append image assessment</Button>
+          <Button onClick={()=>setTopoImageCorrection(undefined)}>Cancel</Button></Space>
+      </Space></Card>:null}
       {access.review&&pageId&&topo.receipt?.issues?.some((issue:Row)=>issue.code==='visual_verification_required'&&issue.pageId===pageId)?<Card size="small" title={`Check page ${page?.pageNumber} against its source image`}>
         <Space direction="vertical" className="full-width"><Text>Compare every route row and printed field with the page image above before confirming.</Text>
           <Input.TextArea aria-label="Page image review note" rows={2} maxLength={4000} value={topoPageNote} onChange={event=>setTopoPageNote(event.target.value)} placeholder="Record what you checked or what needs correction"/>
@@ -274,7 +332,7 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
       <div className="topo-record-workspace"><section aria-label="Source units"><List size="small" pagination={{pageSize:20}} dataSource={visibleUnits} renderItem={(unit:Row)=><List.Item><Button type="link" onClick={()=>setTopoUnit(unit.key)}>{unit.kind} · {unit.rawText?.slice(0,110)||'Image region'}</Button></List.Item>}/></section>
         <section aria-label="Structured records"><Text strong>Records for selected source unit</Text>{focusedUnit?<Paragraph copyable>{focusedUnit.rawText||JSON.stringify(focusedUnit.locator)}</Paragraph>:<Empty description="Select a source unit"/>}
           <List size="small" dataSource={focusedRecords} renderItem={(record:Row)=><List.Item><Space direction="vertical"><Tag>{record.kind}</Tag><pre className="source-fact-json">{JSON.stringify({fields:record.fields,citations:record.citations},null,2)}</pre></Space></List.Item>}/></section></div>
-      <Space>{topo.ready?<Button icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>Download versioned JSON</Button>:null}
+      <Space>{topo.exportReady?<Button icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>Download versioned JSON</Button>:null}
         {access.review&&topo.ready&&topo.reviewStatus!=='approved'?<Button type="primary" loading={topoBusy} onClick={()=>void approveTopo()}>Approve immutable export</Button>:null}</Space></Space>
       {(topo.approvedRevisions??[]).length?<List size="small" header="Approved immutable revisions" dataSource={topo.approvedRevisions} renderItem={(revision:Row)=><List.Item actions={[<Button key="download" type="link" href={`${base}/documents/${id}/topo-export/${revision.revisionId}`}>Download</Button>]}><Text code>{String(revision.artifactSha256).slice(0,16)}</Text></List.Item>}/>:null}
     </Card>:null}

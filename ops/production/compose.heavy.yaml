@@ -25,6 +25,14 @@ services:
         export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
         exec /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto --run-once
 
+  codex-topo-records:
+    profiles: [heavy]
+    restart: "no"
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.topo_record_jobs once
+
   codex-candidate-review:
     profiles: [heavy]
     restart: "no"

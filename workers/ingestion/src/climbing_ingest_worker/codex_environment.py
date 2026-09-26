@@ -545,6 +545,7 @@ def codex_review_exec_args(
     output_path: Path,
     codex_home: Path,
     model: str,
+    reasoning_effort: str | None = None,
     canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
 ) -> list[str]:
     args = [
@@ -571,6 +572,8 @@ def codex_review_exec_args(
         str(output_path),
     ]
     args.extend(["-m", model])
+    if reasoning_effort is not None:
+        args.extend(["-c", f'model_reasoning_effort="{reasoning_effort}"'])
     args.append("-")
     return args
 

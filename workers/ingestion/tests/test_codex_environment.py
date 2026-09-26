@@ -139,6 +139,12 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 codex_home=codex_home,
                 model="gpt-5.6-luna",
             )
+            topo_args = codex_review_exec_args(
+                ["codex"], cwd=root, output_path=output_path,
+                codex_home=codex_home, model="gpt-5.6-sol", reasoning_effort="high",
+            )
+            self.assertIn('model_reasoning_effort="high"', topo_args)
+            self.assertEqual(topo_args[topo_args.index('-m') + 1], 'gpt-5.6-sol')
 
         self.assertEqual(args[:5], ["codex", "--wrapper-flag", "--ask-for-approval", "never", "exec"])
         self.assertNotIn("--sandbox", args)

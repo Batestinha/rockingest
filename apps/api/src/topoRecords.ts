@@ -130,6 +130,12 @@ export function enumerateTopoUnits(pages: readonly TopoPage[]): SourceUnit[] {
       const section=obj(value), heading=str(section.heading).trim();
       if(!heading)continue;
       const locator={sectionKey:str(section.sectionKey),domPath:str(section.domPath),sectionIndex:index,sourceUrl:page.sourceUrl??null,sourceMember:page.sourceMember??null};
+      if(Number(section.headingLevel)>3) {
+        units.push({key:key(page.id,'text_region',locator),pageId:page.id,pageNumber:page.pageNumber,
+          kind:'text_region',rawText:[heading,str(section.bodyText).trim()].filter(Boolean).join('\n'),locator,
+          fieldHints:{sectionHeading:heading,sectionKey:str(section.sectionKey)}});
+        continue;
+      }
       const pathname=(()=>{try{return new URL(page.sourceUrl??'').pathname;}catch{return '';}})();
       const placeKind=section.headingLevel===1 && /\/(?:en\/)?sectores\//u.test(pathname)?'area':
         section.headingLevel===1 && /\/(?:en\/)?norte-zonas\//u.test(pathname)?'area':undefined;
@@ -301,9 +307,11 @@ export function extractTopoRecords(units: readonly SourceUnit[], pages: readonly
 export function verifyTopoRecords(units: readonly SourceUnit[], records: readonly TopoRecord[], input: {
   expectedPageCount?: number | null; actualPageCount: number; captureComplete: boolean; sourceReadable: boolean;
   pages: readonly TopoPage[]; checkedAt?: string; verifiedPageRecordHashes?: Readonly<Record<string,string>>;
-  pagesNeedingCorrection?: readonly string[]; independentSourceCheckPassed?: boolean
+  pagesNeedingCorrection?: readonly string[]; independentSourceCheckPassed?: boolean;
+  externalIssues?: readonly TopoIssue[]; assessedPageImages?: readonly string[];
+  confirmedEmptyPageIds?: readonly string[]
 }): TopoReceipt {
-  const issues:TopoIssue[]=[];
+  const issues:TopoIssue[]=[...(input.externalIssues??[])];
   if(!input.independentSourceCheckPassed)
     issues.push({code:'independent_source_check_required',message:'An independent census against the original source is required'});
   if(!input.sourceReadable)issues.push({code:'source_unreadable',message:'Original source bytes or page images are unavailable'});
@@ -316,8 +324,9 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
     issues.push({code:'page_needs_correction',pageId,message:'A reviewer found a page discrepancy that has not been resolved'});
   for(const page of input.pages) {
     const artifact=obj(page.artifact);
-    if((arr(artifact.imageRegions).length>0&&!units.some(unit=>unit.pageId===page.id&&unit.kind==='image_label'))||
-      (str(artifact.mediaType).startsWith('image/')&&!units.some(unit=>unit.pageId===page.id&&unit.kind==='image_label')))
+    if(((arr(artifact.imageRegions).length>0&&!units.some(unit=>unit.pageId===page.id&&unit.kind==='image_label'))||
+      (str(artifact.mediaType).startsWith('image/')&&!units.some(unit=>unit.pageId===page.id&&unit.kind==='image_label')))&&
+      !input.assessedPageImages?.includes(page.id))
       issues.push({code:'image_labels_unexamined',pageId:page.id,
         message:`Page ${page.pageNumber} has source imagery without a verified route-label inventory`});
     if(((str(artifact.nativeLayoutText)&&artifact.mediaType==='application/pdf'&&units.some(unit=>unit.pageId===page.id&&unit.kind==='route_row'))||
@@ -330,7 +339,7 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
       !arr(artifact.textBlocks).length&&page.imageStoragePath)
       issues.push({code:'unreadable_page',message:`Page ${page.pageNumber} needs a visual extraction pass`});
     if(obj(artifact.source).kind==='web_snapshot'&&!arr(artifact.tables).length&&!arr(artifact.sections).length&&
-      !arr(artifact.textBlocks).length)
+      !arr(artifact.textBlocks).length&&!input.confirmedEmptyPageIds?.includes(page.id))
       issues.push({code:'empty_web_page',pageId:page.id,message:`Captured web page ${page.pageNumber} contains no readable text or rows`});
   }
   const byKey=new Map(units.map(u=>[u.key,u]));

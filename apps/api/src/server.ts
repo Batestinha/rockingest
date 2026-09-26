@@ -28,6 +28,7 @@ import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.j
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerCodexAuthSessionRoutes } from "./routes/codexAuthSessions.js";
 import { registerDocumentWorkflowRoutes } from "./routes/documentWorkflow.js";
+import {advanceTopoJobsOnce} from './topoRecordStore.js';
 import { registerSourceQueueRoutes } from "./routes/sourceQueue.js";
 import { registerCaptureRoutes } from "./routes/captures.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
@@ -161,6 +162,8 @@ let reconciliationClosing = false;
 let sourceCopyTimer: ReturnType<typeof setInterval> | undefined;
 let sourcePurgeTimer: ReturnType<typeof setInterval> | undefined;
 let parserReextractionTimer: ReturnType<typeof setInterval> | undefined;
+let topoJobTimer: ReturnType<typeof setInterval> | undefined;
+let topoJobAdvancing=false;
 async function runReconciliation(): Promise<void> {
   if (reconciliationRunning || reconciliationClosing) return;
   reconciliationRunning = true;
@@ -174,6 +177,15 @@ async function runReconciliation(): Promise<void> {
 }
 const reconciliationTimer = setInterval(() => { void runReconciliation(); }, 5_000);
 reconciliationTimer.unref();
+if(config.TOPO_RECORD_PIPELINE_ENABLED==='true') {
+  topoJobTimer=setInterval(()=>{
+    if(topoJobAdvancing)return;
+    topoJobAdvancing=true;
+    void advanceTopoJobsOnce(pool).catch(error=>app.log.error({err:error},'topo record finalization failed'))
+      .finally(()=>{topoJobAdvancing=false;});
+  },5000);
+  topoJobTimer.unref();
+}
 if(config.ROCKDB_SOURCE_COPY_ORIGIN){
   const copy=()=>void transferPreparedSourcesOnce().catch(error=>app.log.error({err:error},"prepared source transfer failed"));
   sourceCopyTimer=setInterval(copy,10_000);sourceCopyTimer.unref();copy();
@@ -244,6 +256,7 @@ app.addHook("onClose", async () => {
   if(sourceCopyTimer)clearInterval(sourceCopyTimer);
   if(sourcePurgeTimer)clearInterval(sourcePurgeTimer);
   if(parserReextractionTimer)clearInterval(parserReextractionTimer);
+  if(topoJobTimer)clearInterval(topoJobTimer);
   if (trainingCampaignAutonomyTimer) {
     clearInterval(trainingCampaignAutonomyTimer);
   }

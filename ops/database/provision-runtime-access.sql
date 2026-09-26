@@ -249,7 +249,9 @@ BEGIN
     'public.source_capture_removal_receipts', 'public.source_monitor_events',
     'public.source_automation_events',
     'public.topo_record_revisions', 'public.topo_page_visual_checks',
-    'public.topo_export_approvals'
+    'public.topo_export_approvals', 'public.topo_source_checks',
+    'public.topo_image_assessments', 'public.topo_record_corrections',
+    'public.topo_image_corrections'
   ]
   LOOP
     IF to_regclass(protected_relation) IS NOT NULL THEN
@@ -258,6 +260,20 @@ BEGIN
       EXECUTE format('GRANT SELECT, INSERT ON TABLE %s TO climbing_api', protected_relation);
     END IF;
   END LOOP;
+
+  IF to_regclass('public.topo_model_passes') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.topo_model_passes FROM climbing_runtime, climbing_api;
+    GRANT SELECT, INSERT ON TABLE public.topo_model_passes TO climbing_runtime;
+    GRANT SELECT ON TABLE public.topo_model_passes TO climbing_api;
+  END IF;
+  IF to_regclass('public.topo_record_jobs') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.topo_record_jobs FROM climbing_runtime, climbing_api;
+    GRANT SELECT, UPDATE (state, attempt_count, completed_pages, lease_expires_at,
+      next_retry_at, error_code, revision_id, updated_at) ON TABLE public.topo_record_jobs TO climbing_runtime;
+    GRANT SELECT, INSERT, UPDATE (state, revision_id, lease_expires_at, error_code,
+      discrepancy_retry_count, input_json, next_retry_at, updated_at)
+      ON TABLE public.topo_record_jobs TO climbing_api;
+  END IF;
 
   FOREACH protected_relation IN ARRAY ARRAY['public.source_cycle_events', 'public.source_refusal_diagnoses']
   LOOP

@@ -17,6 +17,7 @@
       "class": "codex-subscription",
       "exclusiveServices": [
         "codex-runtime-review",
+        "codex-topo-records",
         "codex-candidate-review"
       ],
       "allowedTlsDestinations": [
