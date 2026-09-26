@@ -115,6 +115,15 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
     source_rows = 0
     route_types = {"sport_route", "boulder_problem", "multipitch_route"}
     table_candidate_ids: set[str] = set()
+    source_url = str((artifact.get("source") or {}).get("sourceUrl") or "")
+    sector_heading = ""
+    if re.search(r"/(?:en/)?sectores/[^/?]+", source_url, re.IGNORECASE):
+        sector_heading = next((str(block.get("text") or "").strip()
+                               for block in (artifact.get("textBlocks") or [])
+                               if isinstance(block, dict) and block.get("tag") == "h1"
+                               and str(block.get("text") or "").strip()), "")
+    routes_missing_sector_name = 0
+    sector_name_samples: list[dict[str, Any]] = []
     for table in artifact.get("tables", []):
         if not isinstance(table, dict):
             continue
@@ -149,6 +158,15 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
             if len(matching) == 1:
                 candidate = matching[0]
                 payload = candidate.get("raw_payload") or {}
+                if sector_heading:
+                    value = payload.get("sectorName") if isinstance(payload, dict) else None
+                    actual_sector = str(value.get("value") or "") if isinstance(value, dict) else str(value or "")
+                    if " ".join(actual_sector.casefold().split()) != " ".join(sector_heading.casefold().split()):
+                        routes_missing_sector_name += 1
+                        if len(sector_name_samples) < 8:
+                            sector_name_samples.append({"tableKey": table_key, "rowIndex": row_index,
+                                                        "name": name, "sourceText": _truncate_text(row.get("text"), 700),
+                                                        "candidateId": str(candidate.get("id") or "")})
                 context = payload.get("tableContext") or {}
                 columns = context.get("sourceColumns") if isinstance(context, dict) else None
                 expected = [{"columnIndex": index, "header": header, "rawValue": cells.get(index, "")}
@@ -194,6 +212,9 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
                                 "sourceText": _truncate_text(first_citation.get("sourceText"), 500)})
     return {"sourceRouteRows": source_rows, "issueCount": len(issues), "issues": issues[:100],
             "issuesTruncated": len(issues) > 100,
+            "pageSectorHeading": sector_heading or None,
+            "routesMissingPageSectorName": routes_missing_sector_name,
+            "sectorNameSamples": sector_name_samples,
             "unmatchedRouteCandidates": unmatched_hints,
             "unmatchedRouteCandidatesTruncated": len(unmatched) > 100}
 

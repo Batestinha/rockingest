@@ -137,6 +137,22 @@ class DeterministicProvenanceTest(unittest.TestCase):
         self.assertEqual([item["candidateId"] for item in audit["unmatchedRouteCandidates"]], ["extra-route"])
         self.assertEqual(audit["unmatchedRouteCandidates"][0]["sourceText"], "Corredor 8 is a project.")
 
+    def test_sector_page_audit_distinguishes_heading_from_subsector(self) -> None:
+        artifact = {"source": {"kind": "web_snapshot",
+                               "sourceUrl": "https://www.cabodaroca.pt/sectores/baia-das-quatro-pedras"},
+                    "textBlocks": [{"tag": "h1", "text": "Baía das Quatro Pedras"}],
+                    "tables": [{"tableKey": "routes", "headers": ["Route Name", "Grade", "Sub Sector"],
+                                "rows": [{"rowIndex": 1, "text": "? | ? | Sector Maminhas", "cells": [
+                                    {"columnIndex": 0, "text": "?"}, {"columnIndex": 1, "text": "?"},
+                                    {"columnIndex": 2, "text": "Sector Maminhas"}]}]}]}
+        candidate = {"id": "route-1", "entity_type": "sport_route",
+                     "normalized_payload": {"tableKey": "routes", "renderedTableRowIndex": 1},
+                     "raw_payload": {"sectorName": {"value": "Sector Maminhas"}}}
+        audit = source_route_table_audit(artifact, [candidate])
+        self.assertEqual(audit["pageSectorHeading"], "Baía das Quatro Pedras")
+        self.assertEqual(audit["routesMissingPageSectorName"], 1)
+        self.assertEqual(audit["sectorNameSamples"][0]["rowIndex"], 1)
+
     def test_pdf_native_layout_reaches_runtime_reviewer(self) -> None:
         layout = "7  Traverse  6b  EXPO!  First ascent 2007"
         compacted = compact_runtime_review_artifact({"nativeLayoutText": layout})
