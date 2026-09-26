@@ -566,6 +566,24 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["deterministicFeedback"], [])
         self.assertIn("did not return a review for page 9", result["summary"]["overallAssessment"])
 
+    def test_coerce_auto_review_records_binds_immutable_provenance(self) -> None:
+        record = {
+            "ingestionRunId": "typo-run", "sourceDocumentId": "typo-document",
+            "sourcePageId": "page-9", "deterministicParserVersion": "invented-version",
+            "deterministicCandidateCount": 999, "summary": {}, "findings": [],
+            "deterministicFeedback": [], "warnings": [],
+        }
+        context = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "doc-1",
+            "sourcePageId": "page-9", "deterministicCandidateCount": 0,
+        }
+        records, _ = _coerce_auto_review_records([record], [context])
+        self.assertEqual(records[0]["ingestionRunId"], "run-1")
+        self.assertEqual(records[0]["sourceDocumentId"], "doc-1")
+        self.assertEqual(records[0]["sourcePageId"], "page-9")
+        self.assertEqual(records[0]["deterministicParserVersion"], DETERMINISTIC_PARSER_VERSION)
+        self.assertEqual(records[0]["deterministicCandidateCount"], 0)
+
     def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:
         records, stats = _coerce_auto_review_records(
             [

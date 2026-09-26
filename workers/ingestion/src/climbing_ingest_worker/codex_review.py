@@ -1161,6 +1161,13 @@ def _coerce_auto_review_records(
                 reason_parts.insert(0, f"The Codex response contained {unexpected_count} review record(s) for unselected page(s).")
             record = _missing_runtime_review_record(review_context, reason=" ".join(reason_parts))
             synthesized_count += 1
+        # The selected immutable page owns runtime provenance. A model can
+        # mistype a UUID while still identifying the selected page correctly.
+        record["ingestionRunId"] = str(review_context["ingestionRunId"])
+        record["sourceDocumentId"] = str(review_context["sourceDocumentId"])
+        record["sourcePageId"] = source_page_id
+        record["deterministicParserVersion"] = DETERMINISTIC_PARSER_VERSION
+        record["deterministicCandidateCount"] = review_context.get("deterministicCandidateCount", 0)
         page_artifact = review_context.get("pageArtifact")
         region_set = page_artifact.get("ocrRegionSet") if isinstance(page_artifact, Mapping) else None
         regions = region_set.get("regions") if isinstance(region_set, Mapping) else None
