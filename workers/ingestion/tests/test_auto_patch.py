@@ -1232,6 +1232,8 @@ printf '{"ok": true}\n' > "$1"
                 assert isinstance(environment, dict)
                 staged_codex_home = Path(environment["CODEX_HOME"])
                 self.assertEqual(staged_codex_home.parent, Path(environment["HOME"]))
+                self.assertEqual(Path(environment["TMPDIR"]), isolated_worktree / ".codex-tmp")
+                self.assertTrue(Path(environment["TMPDIR"]).is_dir())
                 self.assertEqual(
                     [path.name for path in staged_codex_home.iterdir()],
                     ["auth.json"],

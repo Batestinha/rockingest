@@ -2772,7 +2772,14 @@ def _run_codex_exec_locked(
                 prefix="codex-output-",
                 suffix=".txt",
             )
+            patch_tmp = isolated_worktree / ".codex-tmp"
+            patch_tmp.mkdir(mode=0o700)
             prepare_codex_workspace(isolated_worktree, child, writable=True)
+            # Workspace-write permits scratch mounts inside the disposable
+            # workspace; the private auth tree remains outside that scope.
+            child_environment.update({
+                "TMPDIR": str(patch_tmp), "TMP": str(patch_tmp), "TEMP": str(patch_tmp),
+            })
             try:
                 result = run_command(
                     codex_exec_args(
