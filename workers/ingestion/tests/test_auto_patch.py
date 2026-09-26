@@ -688,6 +688,19 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                        {'safetyWarnings':['HAZARD']}):
             self.assertIsNone(candidate_expectation({'expectedFact':{**fact,**change}}, 'boulder_problem', None))
 
+    def test_route_sector_fixture_requires_a_separate_printed_heading(self) -> None:
+        fact = {'entityType': 'boulder_problem', 'displayName': 'Sensual Visions',
+                'sourcePageId': 'page-2', 'sourceText': '1 Sensual Visions 6a+',
+                'extractionVersion': 'parser-42', 'sectorName': 'Bikini',
+                'sourceContextText': 'SECTOR 1: BIKINI'}
+        expectation = candidate_expectation({'expectedFact': fact}, 'boulder_problem', None)
+        self.assertEqual(expectation['rawPayloadTextContains'], {'sectorName': 'Bikini'})
+        self.assertIsNone(candidate_expectation({'expectedFact': {**fact, 'sectorName': 'Endomorfismo'}},
+                                                'boulder_problem', None))
+        self.assertIsNone(candidate_expectation({'expectedFact': {k: v for k, v in fact.items()
+                                                                   if k != 'sourceContextText'}},
+                                                'boulder_problem', None))
+
     def test_source_placeholder_fixture_preserves_uncertainty_provenance(self) -> None:
         fact = {'entityType':'boulder_problem','displayName':'?','grade':'6c',
                 'sourcePageId':'page-2','sourceText':'10 ? 6c Placa alta com buracos. EXPO!',

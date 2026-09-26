@@ -79,6 +79,9 @@ export const CandidateTableContextSchema = z.object({
 
 export const RouteBaseCandidateSchema = z.object({
   name: ExtractedFieldSchema(z.string().min(1)),
+  areaName: ExtractedFieldSchema(z.string().min(1)).optional(),
+  cragName: ExtractedFieldSchema(z.string().min(1)).optional(),
+  sectorName: ExtractedFieldSchema(z.string().min(1)).optional(),
   grade: ExtractedFieldSchema(z.string().min(1)).optional(),
   lengthMeters: ExtractedFieldSchema(z.number().positive()).optional(),
   protection: ExtractedFieldSchema(z.string()).optional(),
@@ -114,6 +117,7 @@ export const CandidatePayloadSchema = z.discriminatedUnion("entityType", [
   z.object({
     entityType: z.literal("sector"),
     name: ExtractedFieldSchema(z.string()),
+    areaName: ExtractedFieldSchema(z.string().min(1)).optional(),
     cragName: ExtractedFieldSchema(z.string()).optional(),
     notes: ExtractedFieldSchema(z.string()).optional()
   }),

@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SourceCitationSchema } from "./schemas.js";
+import { CandidatePayloadSchema, SourceCitationSchema } from "./schemas.js";
+
+test("keeps source-backed direct area and sector hierarchy through candidate validation", () => {
+  const siteSector = CandidatePayloadSchema.parse({
+    entityType: "sector",
+    name: { value: "Ultramar" },
+    areaName: { value: "Biscaia" }
+  });
+  const route = CandidatePayloadSchema.parse({
+    entityType: "sport_route",
+    name: { value: "Gangbang Lucky Luke" },
+    areaName: { value: "Biscaia" },
+    sectorName: { value: "Ultramar" }
+  });
+  assert.deepEqual(siteSector, {
+    entityType: "sector", name: { value: "Ultramar" }, areaName: { value: "Biscaia" }
+  });
+  assert.deepEqual(route, {
+    entityType: "sport_route", name: { value: "Gangbang Lucky Luke" },
+    areaName: { value: "Biscaia" }, sectorName: { value: "Ultramar" },
+    gradeSystem: "french_sport"
+  });
+});
 
 test("preserves immutable web citation provenance", () => {
   const snapshotSha256 = "a".repeat(64);

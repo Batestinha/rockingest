@@ -498,7 +498,8 @@ function isMissingHierarchyContextCandidate(candidate: CandidateDecisionContext,
     return false;
   }
   const payload = decision.decision === "edited" ? decision.editedPayload : candidate.rawPayload;
-  return isRecord(payload) && (payload.entityType === "sector" || candidate.entityType === "sector") && !payloadFieldHasValue(payload, "cragName");
+  return isRecord(payload) && (payload.entityType === "sector" || candidate.entityType === "sector")
+    && !payloadFieldHasValue(payload, "cragName") && !payloadFieldHasValue(payload, "areaName");
 }
 
 function decisionAdjustedForCandidatePolicy(

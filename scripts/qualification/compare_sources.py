@@ -188,6 +188,12 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
                 if required_kind and candidate.get("entityType") != required_kind:
                     issues.append({"source": "site", "code": "candidate_kind", "url": expected["url"], "row": row_number,
                                    "expected": required_kind, "actual": candidate.get("entityType")})
+                if "/sectores/" in path and expected.get("headings"):
+                    sector_name = expected["headings"][0]
+                    if norm(field(payload, "sectorName")) != norm(sector_name):
+                        issues.append({"source": "site", "code": "candidate_sector", "url": expected["url"],
+                                       "row": row_number, "expected": sector_name,
+                                       "actual": field(payload, "sectorName")})
         for candidate in actual.get("candidates", []):
             if candidate.get("entityType") in ROUTE_TYPES and id(candidate) not in matched_route_candidates:
                 issues.append({"source": "site", "code": "unexpected_candidate", "url": expected["url"],
@@ -227,8 +233,6 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
         if len(matches) != 1:
             issues.append({"source": "pdf", "code": "place_candidate_count", "page": page_number,
                            "entityType": "sector", "name": sector_name, "actual": len(matches)})
-        elif matched_ids is not None:
-            matched_ids.add(str(matches[0].get("id")))
     matched_candidates: dict[int, set[int]] = {}
     for original in source["routes"]:
         page = page_map.get(original["pageNumber"])
@@ -254,6 +258,10 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
         if not cites_full_source_row(matching[0], original["sourceLine"]):
             issues.append({"source": "pdf", "code": "citation", "page": original["pageNumber"], "name": original["name"]})
         payload = matching[0].get("rawPayload") or {}
+        if norm(field(payload, "sectorName")) != norm(original["sector"]):
+            issues.append({"source": "pdf", "code": "candidate_sector", "page": original["pageNumber"],
+                           "name": original["name"], "expected": original["sector"],
+                           "actual": field(payload, "sectorName")})
         if str(field(payload, "sourceLabel")) != str(original["label"]):
             issues.append({"source": "pdf", "code": "source_label", "page": original["pageNumber"], "name": original["name"]})
         if bool(field(payload, "sitStart")) != bool(original["sitStart"]):
@@ -334,7 +342,7 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
     proposed_issues: list[dict] = []
     compare_site(site_source, effective, proposed_issues)
     compare_pdf(pdf_source, effective, proposed_issues)
-    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "unexpected_place_candidate", "candidate_name", "candidate_grade", "candidate_first_ascent",
+    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "unexpected_place_candidate", "candidate_name", "candidate_grade", "candidate_first_ascent", "candidate_sector",
                    "candidate_columns", "candidate_kind", "candidate_citation", "grade", "description",
                    "first_ascent", "expo_warning", "citation", "source_label", "sit_start", "classification"}
     issues.extend({**issue, "code": "agent_" + issue["code"]} for issue in proposed_issues

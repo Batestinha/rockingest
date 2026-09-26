@@ -1711,6 +1711,15 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
             if not isinstance(value, str) or not value.strip() or normalize(value) not in normalize(fact["sourceText"]):
                 return None
             source_fields[key] = value
+    for key in ("areaName", "cragName", "sectorName"):
+        value = fact.get(key)
+        if value is not None:
+            context = fact.get("sourceContextText")
+            if (not isinstance(value, str) or not value.strip()
+                or not isinstance(context, str) or not context.strip()
+                or normalize(value) not in normalize(context)):
+                return None
+            source_fields[key] = value
     if source_fields:
         expectation["rawPayloadTextContains"] = source_fields
     exact_fields = {}
@@ -2003,6 +2012,8 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")) and row.get("review_page_image_checked") != "true":
             continue
         if (not cited_source_text_supported(row, fact["sourceText"])
+            or (fact.get("sourceContextText") is not None
+                and not cited_source_text_supported(row, fact["sourceContextText"]))
             or not cited_source_columns_supported(row, fact)
             or not cited_table_row_identity_supported(row, fact)):
             continue
