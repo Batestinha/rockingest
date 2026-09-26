@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .codex_environment import (
     CANONICAL_CODEX_AUTH_FILE,
@@ -215,6 +216,69 @@ class PatchRun:
 class FileReplacement:
     path: str
     content: str
+
+
+@dataclass(frozen=True)
+class PriorAgentPatch:
+    run_id: str
+    diff: str
+    sha256: str
+
+
+def prior_agent_patch(config: AutoPatchConfig, run: PatchRun, current_base: str) -> PriorAgentPatch | None:
+    """Reuse exact Codex output only when its source and parser base still match."""
+
+    with connect(config.database_url) as conn:
+        rows = conn.execute("""
+            SELECT id::text AS id,base_sha,eval_report_json,verification_report_json
+            FROM auto_patch_runs
+            WHERE cluster_id=%s AND id<>%s AND status='failed'
+              AND error_message LIKE 'patched_verification:regression_failed:%%'
+            ORDER BY created_at DESC,id DESC LIMIT 12
+        """, [run.cluster_id, run.id]).fetchall()
+    for row in rows:
+        prior_id = str(row["id"])
+        try:
+            if str(UUID(prior_id)) != prior_id:
+                continue
+        except ValueError:
+            continue
+        old_base = row.get("base_sha")
+        if not isinstance(old_base, str) or not re.fullmatch(r"[a-f0-9]{40}", old_base):
+            continue
+        evaluation = row.get("eval_report_json") or {}
+        if evaluation.get("ok") is not True or parser_regression_score(evaluation) != (0, 0, 0, 0):
+            continue
+        verification = (row.get("verification_report_json") or {}).get("patched") or {}
+        commands = verification.get("commands") or []
+        if not isinstance(commands, list) or not {"parser-eval", "worker-tests", "typecheck"} <= {
+            item.get("name") for item in commands if isinstance(item, dict) and item.get("ok") is True
+        }:
+            continue
+        # A previous patch may be retried after a verifier-only failure. If
+        # parser files changed between bases, its diff must be synthesized anew.
+        base_diff = run_command(
+            ["git", "diff", "--name-only", old_base, current_base, "--", *sorted(AUTO_PATCH_ALLOWED_PATHS)],
+            cwd=config.repo_root, timeout_seconds=60,
+        )
+        if not base_diff["ok"] or base_diff["stdout"].strip():
+            continue
+        path = config.work_dir / f"{prior_id}-codex-diff.txt"
+        try:
+            metadata = path.lstat()
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1
+                or metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o600
+                or not 0 < metadata.st_size <= 1024 * 1024):
+                continue
+            artifact = path.read_bytes()
+            if len(artifact) != metadata.st_size:
+                continue
+            diff = normalize_patch_diff(artifact.decode("utf-8"))
+        except (OSError, UnicodeError):
+            continue
+        if diff.startswith("diff --git "):
+            return PriorAgentPatch(prior_id, diff, hashlib.sha256(artifact).hexdigest())
+    return None
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -3437,18 +3501,22 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             verificationReport={"baseline": baseline_report},
             changedFilePaths=changed_files(worktree),
         )
+        replay = prior_agent_patch(config, run, _base_sha)
         write_auto_patch_campaign_event(
             config,
             run.id,
             event_type="auto_patch_synthesis_started",
             status="running",
-            message="Codex is synthesizing a parser patch for this page.",
+            message=("Rechecking an earlier Codex parser patch against the current protected fixtures."
+                     if replay else "Codex is synthesizing a parser patch for this page."),
             payload={
                 "runId": run.id,
                 "clusterId": run.cluster_id,
                 "component": run.component,
                 "gapKey": run.gap_key,
                 "timeoutSeconds": config.codex_timeout_seconds,
+                "sourceAgentRunId": replay.run_id if replay else None,
+                "sourceAgentArtifactSha256": replay.sha256 if replay else None,
             },
         )
         phase = "patch_synthesis"
@@ -3456,12 +3524,26 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         best_patch: str | None = None
         best_feedback: str | None = None
         best_score = parser_regression_score(eval_report)
-        for attempt in range(1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
-            patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt})
-            diff = synthesize_and_apply_patch(
-                config, settings, run, fixture_paths, worktree, baseline_report,
-                prior_patch_failure=prior_patch_failure,
-            )
+        successful_replay = False
+        for attempt in range(0 if replay else 1, PATCH_SYNTHESIS_MAX_ATTEMPTS + 1):
+            source_evidence = ({"sourceAgentRunId": replay.run_id,
+                                "sourceAgentArtifactSha256": replay.sha256} if attempt == 0 and replay else {})
+            phase = "patch_reuse" if attempt == 0 else "patch_synthesis"
+            patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt,**source_evidence})
+            if attempt == 0 and replay:
+                try:
+                    apply_patch_diff(worktree, replay.diff)
+                except RuntimeError:
+                    patch_checkpoint(config,run.id,phase,"failed",{"attempt":attempt,"errorCode":"prior_patch_did_not_apply",**source_evidence})
+                    restore_failed_patch_worktree(worktree, set(protected_fixture_hashes))
+                    replay = None
+                    continue
+                diff = replay.diff
+            else:
+                diff = synthesize_and_apply_patch(
+                    config, settings, run, fixture_paths, worktree, baseline_report,
+                    prior_patch_failure=prior_patch_failure,
+                )
             if any(path.is_symlink() or not path.is_file() or file_sha256(path) != digest for path, digest in protected_fixture_hashes.items()):
                 raise RuntimeError("Patch changed protected trigger or held-out fixture metadata")
             files = changed_files(worktree)
@@ -3472,7 +3554,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             update_run(config, run.id, status="patched", changedFilePaths=files)
 
             phase = "patched_verification"
-            patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt})
+            patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt,**source_evidence})
             verification = run_verification(config, worktree, fixture_paths, full=True)
             patched_eval_report = read_eval_report(config, worktree)
             shadow = shadow_report(eval_report, patched_eval_report, changed_files(worktree)) if settings.shadow_mode_enabled else {}
@@ -3486,6 +3568,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 changedFilePaths=changed_files(worktree),
             )
             if verification["ok"]:
+                successful_replay = attempt == 0
                 break
             patch_checkpoint(config,run.id,phase,"failed",{"attempt":attempt,"errorCode":"regression_failed"})
             if attempt == PATCH_SYNTHESIS_MAX_ATTEMPTS:
@@ -3518,7 +3601,10 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             parserVersionAfter=parser_version_after,
             localEligibility={"status": "pending", "riskLevel": run.risk_level,
                               "reason": "Candidate ready for agent review and direct deployment."},
-            localReleaseReport={"promotion": promotion}, errorMessage=None,
+            localReleaseReport={"promotion": promotion,
+                                "sourceAgentRunId": replay.run_id if successful_replay and replay else None,
+                                "sourceAgentArtifactSha256": replay.sha256 if successful_replay and replay else None},
+            errorMessage=None,
         )
         patch_checkpoint(config,run.id,phase,"completed",{"candidateCommit":commit_sha})
         retain_worktree_for_receipt = True

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import signal
@@ -51,6 +52,7 @@ from climbing_ingest_worker.auto_patch import (
     parse_file_replacements,
     patch_verification_feedback,
     parser_regression_score,
+    prior_agent_patch,
     pull_request_rollout_state,
     queue_deployment_request,
     is_requeueable_interrupted_run,
@@ -1459,6 +1461,54 @@ printf '{"ok": true}\n' > "$1"
             self.assertIn("worker-heuristic-v1", target.read_text(encoding="utf-8"))
             apply_patch_diff(root, best_patch)
             self.assertEqual(target.read_text(encoding="utf-8"), improved)
+
+    @patch("climbing_ingest_worker.auto_patch.connect")
+    def test_prior_agent_patch_requires_verified_provenance_and_unchanged_parser_base(self, mocked_connect) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "repo"
+            work_dir = Path(temp_dir) / "work"
+            root.mkdir()
+            work_dir.mkdir()
+            relative = Path("workers/ingestion/src/climbing_ingest_worker/parser_version.py")
+            target = root / relative
+            target.parent.mkdir(parents=True)
+            target.write_text('DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v1"\n', encoding="utf-8")
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args], cwd=root, text=True).strip()
+            git("add", str(relative))
+            git("commit", "-m", "base")
+            old_base = git("rev-parse", "HEAD")
+            target.write_text('DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v2"\n', encoding="utf-8")
+            artifact = subprocess.check_output(["git", "diff", "--binary", "HEAD", "--", str(relative)], cwd=root)
+            git("restore", "--", str(relative))
+            prior_id = "33333333-3333-3333-3333-333333333333"
+            patch_file = work_dir / f"{prior_id}-codex-diff.txt"
+            patch_file.write_bytes(artifact)
+            patch_file.chmod(0o600)
+            (root / "README.md").write_text("QA note\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "non parser change")
+            current_base = git("rev-parse", "HEAD")
+            mocked_connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [{
+                "id": prior_id, "base_sha": old_base,
+                "eval_report_json": {"ok": True, "totals": {"missedExpected": 0, "unexpectedCandidates": 0, "duplicateFingerprints": 0}},
+                "verification_report_json": {"patched": {"commands": [
+                    {"name": name, "ok": True} for name in ("parser-eval", "worker-tests", "typecheck")
+                ]}},
+            }]
+            config = AutoPatchConfig("postgres://test", root, work_dir, True, "python", ["codex"], 60)
+            result = prior_agent_patch(config, make_patch_run(), current_base)
+            self.assertIsNotNone(result)
+            self.assertEqual(result.run_id, prior_id)
+            self.assertEqual(result.sha256, hashlib.sha256(artifact).hexdigest())
+            apply_patch_diff(root, result.diff)
+            self.assertIn("worker-heuristic-v2", target.read_text(encoding="utf-8"))
+            git("add", str(relative))
+            git("commit", "-m", "parser changed")
+            self.assertIsNone(prior_agent_patch(config, make_patch_run(), git("rev-parse", "HEAD")))
+            patch_file.chmod(0o644)
+            self.assertIsNone(prior_agent_patch(config, make_patch_run(), current_base))
 
     def test_shadow_report_keeps_baseline_and_patched_summaries(self) -> None:
         report = shadow_report(
