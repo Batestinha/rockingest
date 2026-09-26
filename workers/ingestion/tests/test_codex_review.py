@@ -706,6 +706,22 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(InvalidReviewFactError, "image verification"):
             _coerce_auto_review_records([record], [context])
 
+    def test_coerce_auto_review_rejects_nested_wrong_candidate_fact(self) -> None:
+        fact = {"entityType": "boulder_problem", "displayName": "?",
+                "sourceText": "1    3", "sourcePageId": "page-1",
+                "extractionVersion": DETERMINISTIC_PARSER_VERSION,
+                "sourceNonRouteAnnotationVerified": True}
+        record = {
+            "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "fail", "findings": [{
+                           "severity": "high", "findingType": "wrong_candidate",
+                           "entityType": "boulder_problem", "evidenceText": "1    3",
+                           "suggestedValue": {"currentValue": {"expectedFact": fact}}}]}}
+        context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        with self.assertRaisesRegex(InvalidReviewFactError, "directly in finding.currentValue"):
+            _coerce_auto_review_records([record], [context])
+
     def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:
         records, stats = _coerce_auto_review_records(
             [

@@ -125,6 +125,14 @@ def _assert_review_fact_consistency(result: Mapping[str, Any],
         if not isinstance(finding, Mapping):
             continue
         kind = finding.get("findingType")
+        if kind == "wrong_candidate":
+            suggested = finding.get("suggestedValue")
+            nested_current = suggested.get("currentValue") if isinstance(suggested, Mapping) else None
+            if isinstance(nested_current, Mapping) and nested_current.get("expectedFact") is not None:
+                raise InvalidReviewFactError(
+                    "wrong_candidate expectedFact belongs directly in finding.currentValue, "
+                    "not inside finding.suggestedValue.currentValue."
+                )
         value = finding.get("suggestedValue") if kind == "missing_candidate" else finding.get("currentValue")
         fact = value.get("expectedFact") if isinstance(value, Mapping) else None
         if not isinstance(fact, Mapping):
@@ -979,6 +987,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "For PDF route rows also preserve the printed route number as expectedFact.sourceLabel, CS as expectedFact.sitStart=true, and the exact printed star sequence as expectedFact.classification. Copy these only when verified against the source. A route number shared by merged image cells may use sourceSharedLabelVerified true when the staged page image proves it, even if the layout text omits it from one row. For a visually blank route-name cell, use displayName '?' and sourceNameState 'source_placeholder', sourceBlankNameVerified true only after checking the staged page image; keep its printed row number in sourceLabel. Never fill a blank source name from nearby text.",
             "Check every sourcePdfRouteLabelAudit.candidatesMissingSourceLabel against the staged PDF image. If a visible number belongs to that row, report normalization_error with expectedFact.sourceLabel, exact nativeLayoutText route-line sourceText, and sourceSharedLabelVerified true when the number cell spans multiple rows. If the image does not establish a label, report uncertainty and do not guess. Do not pass with a visually numbered route missing its typed sourceLabel.",
             "For each route candidate that the source does not support, report wrong_candidate and put currentValue.expectedFact with its exact entityType, displayName, sourcePageId, sourceText, extractionVersion, and grade when present. sourceText must be the exact cited source text of that current candidate. It normally contains the candidate name. If the parser invented a '?' route from a bare map or diagram label with no route row, keep the exact cited text without inserting '?', inspect the staged page image, and set sourceNonRouteAnnotationVerified true. This negative fixture makes false-positive parser claims repairable. Do not manufacture a source row to justify the claim.",
+            "A wrong_candidate finding must put expectedFact directly under finding.currentValue: {\"findingType\":\"wrong_candidate\",\"currentValue\":{\"expectedFact\":{...}}}. Never nest currentValue inside suggestedValue; that loses the typed repair fact.",
             "For a route candidate that loses or alters any captured HTML table column, report normalization_error with suggestedValue.expectedFact.sourceColumns. Include the complete ordered array of {columnIndex, header, rawValue} copied from that exact immutable table row, plus entityType, displayName, sourcePageId, exact full-row sourceText, extractionVersion, and printed grade if any. Keep blank cell rawValue as an empty string. This is a parser regression fact; do not substitute narrative context_gap for a specific row or column mismatch.",
             "For each HTML route table finding, include expectedFact.tableKey and expectedFact.renderedTableRowIndex copied from the exact pageArtifact table and row. These two fields are mandatory when source rows have identical text, names or grades. Never infer a row identity from its route number alone.",
             "For a PDF route number spanning multiple rows, inspect its position in the staged image. Do not inherit the preceding row's number. If the shared number is unclear, omit sourceSharedLabelVerified and state the uncertainty.",
