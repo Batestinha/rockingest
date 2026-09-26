@@ -7,10 +7,23 @@ import unittest
 from pathlib import Path
 from contextlib import redirect_stdout
 
-from climbing_ingest_worker.eval_parser import _matches, evaluate, main
+from climbing_ingest_worker.eval_parser import _matches, evaluate, evaluate_fixture, main
 
 
 class ParserEvalTest(unittest.TestCase):
+    def test_captured_html_route_fixture_does_not_require_pdf_ocr_regions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = self.write_fixture(Path(tmp), "web-route.json", {
+                "schemaVersion": "captured-route-fixture.v1",
+                "mediaType": "application/vnd.rockingest.web-snapshot+zip",
+                "page": {"pageNumber": 1, "text": "", "artifact": {"source": {"kind": "web_snapshot"},
+                         "tables": []}},
+                "expected": {"mustInclude": [{"entityType": "sport_route", "displayName": "Cova da Estreia"}]},
+            })
+            report = evaluate_fixture(fixture)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["missedExpected"][0]["displayName"], "Cova da Estreia")
+
     def test_route_field_assertions_reject_blank_or_altered_parser_claims(self) -> None:
         candidate = {
             'entity_type':'boulder_problem', 'display_name':'Trikini',

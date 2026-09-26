@@ -1828,7 +1828,11 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
             continue
         if not cited_source_text_supported(row, fact["sourceText"]):
             continue
-        fixture["schemaVersion"] = "adjudicated-route-fixture.v1"
+        source_kind = ((row.get("artifact") or {}).get("source") or {}).get("kind")
+        fixture["schemaVersion"] = (
+            "captured-route-fixture.v1" if source_kind == "web_snapshot"
+            else "adjudicated-route-fixture.v1"
+        )
         fixture["expected"][target].append(expectation)
         fixture.setdefault("expectedFacts",[]).append({**fact,"polarity":"negative" if target=="mustNotInclude" else "positive"})
 
@@ -2340,7 +2344,7 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
             results.append(result)
             # A valid failing evaluation is the evidence that the trigger
             # reproduces. Do not erase it merely because assertions failed.
-            if command_name == "parser-eval" and result.get("exitCode") in {0, 1}:
+            if command_name == "parser-eval" and result.get("exitCode") in {0, 1} and isolated_eval_output.stat().st_size:
                 report_payload = read_verification_report_file(isolated_eval_output, child)
             if not result["ok"]:
                 break
