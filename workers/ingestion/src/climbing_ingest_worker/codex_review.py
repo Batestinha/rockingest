@@ -1204,6 +1204,7 @@ def _coerce_auto_review_records(
             complete_actions: list[dict[str, Any]] = []
             missing_actions = 0
             unavailable_retries = 0
+            invalid_actions = 0
             for region in regions:
                 if not isinstance(region, Mapping):
                     continue
@@ -1234,8 +1235,15 @@ def _coerce_auto_review_records(
                     })
                     continue
                 if isinstance(action, dict) and action.get("cropSha256") == crop_sha256 and not repeated_retry:
-                    complete_actions.append(action)
-                    continue
+                    from .ocr_regions import apply_action
+                    try:
+                        apply_action(region, action, runtime_review_id="source-binding-preflight",
+                                     previous_retry_count=int(region.get("retryCount", 0)))
+                    except (KeyError, TypeError, ValueError):
+                        invalid_actions += 1
+                    else:
+                        complete_actions.append(action)
+                        continue
                 missing_actions += 1
                 complete_actions.append({
                     "action": "uncertain",
@@ -1254,6 +1262,10 @@ def _coerce_auto_review_records(
                 if unavailable_retries:
                     warnings.append(
                         f"Deferred {unavailable_retries} Codex OCR retry request(s) because this source has no processing generation; manual review is required."
+                    )
+                if invalid_actions:
+                    warnings.append(
+                        f"Discarded {invalid_actions} OCR action(s) that failed immutable source binding; manual review remains required."
                     )
                 result["warnings"] = warnings
                 checklist = result.get("checklist")

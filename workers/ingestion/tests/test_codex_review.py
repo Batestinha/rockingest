@@ -421,6 +421,28 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
         self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
 
+    def test_auto_review_discards_hypothesis_not_bound_to_region(self) -> None:
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1",
+                   "sourcePageId": "page-1", "pageArtifact": {"ocrRegionSet": {"regions": [{
+                       "regionId": "region-1", "cropSha256": "a" * 64, "role": "text",
+                       "hypotheses": [{"hypothesisId": "source-hypothesis", "text": "Printed route"}],
+                   }]}}}
+        record = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1",
+                  "sourcePageId": "page-1", "result": {
+                      "summary": {}, "findings": [], "deterministicFeedback": [], "warnings": [],
+                      "passRecommendation": "pass", "ocrActions": [{
+                          "action": "select_hypothesis", "regionId": "region-1",
+                          "cropSha256": "a" * 64, "hypothesisId": "invented-hypothesis",
+                          "reason": "Claimed to be the selected source text.",
+                      }],
+                  }}
+        records, stats = _coerce_auto_review_records([record], [context])
+        result = records[0]["result"]
+        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+        self.assertTrue(any("immutable source binding" in warning for warning in result["warnings"]))
+
     def test_auto_review_coercion_replaces_repeated_or_exhausted_ocr_retry(self) -> None:
         for retry_count, proposed_recipe in ((1, "table_rules_contrast_psm6"), (2, "contrast_psm6")):
             with self.subTest(retry_count=retry_count):
