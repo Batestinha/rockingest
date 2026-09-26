@@ -897,6 +897,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "When postAdjudicationReview is true, this is a read-only audit after OCR candidate extraction. Check every final candidate and every source route row. Return required ocrActions for schema coverage, but they will not be applied; report parser defects as source-grounded findings.",
             "When nativeLayoutText is present, compare every apparent route row, grade, description, first ascent and hazard wording with the staged page image. Native PDF text is evidence to verify visually, not an admitted transcript. Report omitted or altered source facts as findings and deterministicFeedback with exact source wording and page citation. Never recommend pass while a visible route row or safety warning is absent from candidates.",
             "For sourceRouteTableAudit, independently check each route row, grade, route kind, and complete columns against the candidates. Treat its issues as hints, not as agent findings. A source Type of Single with a roped Style is sport_route, not boulder_problem; Multipitch is multipitch_route. If a row, grade, kind, or source column is absent or altered, report a source-grounded finding and deterministicFeedback for the parser. Do not recommend pass while an issue remains. If issuesTruncated is true, use fail and state that this page needs a split review.",
+            "Also check named climbing places, not only routes. A clearly printed area heading or sector heading/list entry should have an area or sector candidate with the exact source name and parent context when the source supplies it. For PDF pages, inspect SECTOR headings and the staged page image. For web pages, use the page text and artifact source title together; a URL slug alone is not proof of a place name or parent. Report each source-verified missing place as missing_candidate with entityType area or sector, deterministicFeedback component route_parser, and suggestedValue.expectedFact containing entityType, displayName, sourcePageId, exact sourceText, and extractionVersion. Do not pass a page with a clearly named missing place. If the parent hierarchy is unclear, report that uncertainty and do not invent it.",
             "Independently inspect every route candidate without a matching rendered source table row, including sourceRouteTableAudit.unmatchedRouteCandidates when provided. It may be a valid prose route, an altered duplicate of a table route, or a false route made from narrative text. Verify its complete printed name, grade, route type, and distinct source route context. A passing table-row audit does not justify extra parser claims. Report unsupported or duplicate claims as wrong_candidate or duplicate_candidate with a cited negative expectedFact. If unmatchedRouteCandidatesTruncated is true and you cannot inspect every remaining route candidate, fail and request a split review.",
             "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
             "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
@@ -1440,9 +1441,26 @@ def auto_review_once(
                     cwd=workspace,
                     run_id=queue_job.id,
                 )
-            response_length = len(response_text)
-            stage = "parse_response"
-            payload = json.loads(_extract_json_object_text(response_text))
+                response_length = len(response_text)
+                stage = "parse_response"
+                try:
+                    payload = json.loads(_extract_json_object_text(response_text))
+                except json.JSONDecodeError as first_error:
+                    # A malformed handoff is a model output failure, not an
+                    # assessment of the source page. Give the built-in agent
+                    # one fresh attempt with the same staged evidence.
+                    stage = "retry_malformed_response"
+                    response_text = _run_codex_exec_locked(
+                        _runtime_review_prompt(staged_context)
+                        + f"\nYour previous response was invalid JSON at line {first_error.lineno}, column {first_error.colno}."
+                        + " Review the source again and return one complete valid JSON object with no prose or markdown.",
+                        timeout_seconds=timeout_seconds,
+                        cwd=workspace,
+                        run_id=queue_job.id,
+                    )
+                    response_length = len(response_text)
+                    stage = "parse_response"
+                    payload = json.loads(_extract_json_object_text(response_text))
             stage = "normalize_review"
             review_records = _normalize_auto_review_records(payload, review_contexts)
             review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)

@@ -91,6 +91,25 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
         if actual is None:
             issues.append({"source": "site", "code": "missing_page", "url": expected["url"]})
             continue
+        path = urlsplit(expected["url"]).path
+        is_primary_portuguese_page = "/en/" not in path and not urlsplit(expected["url"]).query
+        place_type = ("area" if "/norte-zonas/" in path else
+                      "sector" if "/sectores/" in path else None)
+        if is_primary_portuguese_page and place_type and expected.get("headings"):
+            printed_name = expected["headings"][0]
+            place_matches = [candidate for candidate in actual.get("candidates", [])
+                             if candidate.get("entityType") == place_type
+                             and norm(field(candidate.get("rawPayload") or {}, "name")
+                                      or candidate.get("displayName")) == norm(printed_name)
+                             and any(norm(printed_name) in norm(citation.get("sourceText"))
+                                     for citation in candidate.get("sourceCitations", [])
+                                     if isinstance(citation, dict))]
+            if len(place_matches) != 1:
+                issues.append({"source": "site", "code": "place_candidate_count", "url": expected["url"],
+                               "entityType": place_type, "name": printed_name,
+                               "actual": len(place_matches)})
+            elif matched_ids is not None and place_type == "area":
+                matched_ids.add(str(place_matches[0].get("id")))
         expected_tables = expected["tables"]
         actual_tables = route_tables(actual.get("artifact") or {})
         matched_route_candidates: set[int] = set()
@@ -171,6 +190,28 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
     if source["pdfSha256"] != document.get("sourceSha256"):
         issues.append({"source": "pdf", "code": "wrong_source_hash"})
     page_map = {page["pageNumber"]: page for page in document.get("pages", [])}
+    sector_by_page = {row["pageNumber"]: row["sector"] for row in source["routes"]}
+    for page_number, sector_name in sorted(sector_by_page.items()):
+        page = page_map.get(page_number)
+        if page is None:
+            continue
+        printed_heading = f"SECTOR {page_number - 1}: {sector_name}"
+        native_text = (page.get("artifact") or {}).get("nativeLayoutText") or ""
+        if norm(printed_heading) not in norm(native_text):
+            issues.append({"source": "pdf", "code": "sector_heading_not_captured",
+                           "page": page_number, "name": sector_name})
+        matches = [candidate for candidate in page.get("candidates", [])
+                   if candidate.get("entityType") == "sector"
+                   and norm(field(candidate.get("rawPayload") or {}, "name")
+                            or candidate.get("displayName")) == norm(sector_name)
+                   and any(norm(printed_heading) in norm(citation.get("sourceText"))
+                           for citation in candidate.get("sourceCitations", [])
+                           if isinstance(citation, dict))]
+        if len(matches) != 1:
+            issues.append({"source": "pdf", "code": "place_candidate_count", "page": page_number,
+                           "entityType": "sector", "name": sector_name, "actual": len(matches)})
+        elif matched_ids is not None:
+            matched_ids.add(str(matches[0].get("id")))
     matched_candidates: dict[int, set[int]] = {}
     for original in source["routes"]:
         page = page_map.get(original["pageNumber"])
@@ -276,7 +317,7 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
     proposed_issues: list[dict] = []
     compare_site(site_source, effective, proposed_issues)
     compare_pdf(pdf_source, effective, proposed_issues)
-    field_codes = {"candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade",
+    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade",
                    "candidate_columns", "candidate_kind", "candidate_citation", "grade", "description",
                    "first_ascent", "expo_warning", "citation", "source_label", "sit_start", "classification"}
     issues.extend({**issue, "code": "agent_" + issue["code"]} for issue in proposed_issues
