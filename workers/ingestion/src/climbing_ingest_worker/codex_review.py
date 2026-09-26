@@ -925,7 +925,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "If evidence is ambiguous, fail closed with pass_with_manual_review or fail.",
             "",
             "Context JSON:",
-            json.dumps(_jsonable(context), indent=2, sort_keys=True),
+            json.dumps(_jsonable(context), ensure_ascii=False, separators=(",", ":")),
         ]
     )
 
