@@ -1697,7 +1697,13 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
         and isinstance(fact.get('sourceLabel'), str)
         and bool(re.match(r'^\s*' + re.escape(fact['sourceLabel']) + r'\s{2,}', fact['sourceText']))
     )
-    if normalize(fact['displayName']) not in normalize(fact['sourceText']) and not visually_verified_blank_name:
+    visually_verified_non_route_annotation = (
+        negative and fact.get('sourceNonRouteAnnotationVerified') is True
+        and fact['entityType'] in {'boulder_problem', 'sport_route', 'multipitch_route'}
+        and fact['displayName'] == '?' and '?' not in fact['sourceText']
+    )
+    if (normalize(fact['displayName']) not in normalize(fact['sourceText'])
+        and not visually_verified_blank_name and not visually_verified_non_route_annotation):
         return None
     if 'grade' in fact and normalize(fact['grade']) not in normalize(fact['sourceText']):
         return None
@@ -2009,7 +2015,8 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
         if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
             continue
-        if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")) and row.get("review_page_image_checked") != "true":
+        if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")
+            or fact.get("sourceNonRouteAnnotationVerified")) and row.get("review_page_image_checked") != "true":
             continue
         if (not cited_source_text_supported(row, fact["sourceText"])
             or (fact.get("sourceContextText") is not None

@@ -749,6 +749,17 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                          {'entityType':'sport_route','displayName':'Restrições',
                           'sourceTextContains':'Restrições de escalada'})
 
+    def test_false_placeholder_from_diagram_label_needs_visual_negative_fact(self) -> None:
+        fact = {'entityType':'boulder_problem','displayName':'?',
+                'sourcePageId':'page-1','sourceText':'       7       6',
+                'extractionVersion':'parser-42','sourceNonRouteAnnotationVerified':True}
+        self.assertEqual(candidate_expectation({'expectedFact':fact}, 'boulder_problem', None, negative=True),
+                         {'entityType':'boulder_problem','displayName':'?',
+                          'sourceTextContains':'       7       6'})
+        self.assertIsNone(candidate_expectation({'expectedFact':fact}, 'boulder_problem', None))
+        self.assertIsNone(candidate_expectation({'expectedFact':{**fact,
+            'sourceNonRouteAnnotationVerified':False}}, 'boulder_problem', None, negative=True))
+
     def test_web_source_fact_binds_to_exact_immutable_table_row(self) -> None:
         row = {'text_content':'Cova da Estreia ? 2 Traditional',
                'artifact':{'tables':[{'rows':[{'text':'3 | Cova da Estreia | ? | 2 | Traditional'}]}]}}
