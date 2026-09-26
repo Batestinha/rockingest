@@ -31,9 +31,11 @@ const dataRows = table => (Array.isArray(table.rows) ? table.rows : []).filter(r
 const routeTypes = new Set(["sport_route", "boulder_problem", "multipitch_route", "pitch"]);
 const decisions = new Set(["approved", "edited", "rejected", "needs_more_context"]);
 const proposalStatuses = new Set(["proposed", "applied", "refused", "blocked"]);
+const proposalDecision = candidate => object(object(candidate.proposal).decision).decision;
+const publishable = candidate => ["approved", "edited"].includes(proposalDecision(candidate));
 
 function auditProposals(evidence) {
-  const result = { projection: "raw_candidate_preview", uiVisibility: { candidateCitations: true,
+  const result = { projection: "read_only_agent_decision_preview", uiVisibility: { candidateCitations: true,
     proposalDecision: false, proposalRationale: false }, counts: {}, findings: [], samples: [] };
   for (const kind of ["pdf", "site"]) {
     const candidates = evidence[kind].pages.flatMap(page => page.candidates.map(candidate => ({ page, candidate })));
@@ -110,7 +112,7 @@ function sourceDetail(source, kind) {
   const cycle = { id: run.id, state: "active", runStatus: run.status, createdAt: iso(run.created_at) };
   const pages = source.pages.map(raw => {
     const candidates = Array.isArray(raw.candidates) ? raw.candidates : [];
-    const facts = candidates.map(candidate => {
+    const project = candidate => {
       const proposal = object(candidate.proposal);
       const decision = object(proposal.decision);
       const agentReview = proposal.id && text(decision.decision) ? {
@@ -118,16 +120,20 @@ function sourceDetail(source, kind) {
         rationale: text(decision.rationale), checkedCitations: decision.checkedCitations === true,
         riskClass: decision.riskClass ?? "medium", requiresHuman: decision.requiresHuman === true,
       } : null;
+      const edited = proposal.editedPayload ?? decision.editedPayload;
       return { id: candidate.id, entityType: candidate.entityType,
-        displayName: candidate.displayName ?? null, payload: candidate.rawPayload,
+        displayName: candidate.displayName ?? null,
+        payload: decision.decision === "edited" && object(edited) === edited ? edited : candidate.rawPayload,
         citations: citations(candidate), proposalStatus: proposal.status ?? "raw_export_candidate",
-        agentReview, requiredParentFactIds: [] };
-    });
+        agentReview };
+    };
+    const facts = candidates.filter(publishable).map(candidate => ({ ...project(candidate), requiredParentFactIds: [] }));
+    const unresolvedFacts = candidates.filter(candidate => !publishable(candidate)).map(project);
     return { id: raw.id, pageNumber: raw.pageNumber, sourceUrl: raw.sourceUrl ?? null, text: raw.text ?? "",
       imageUrl: kind === "pdf" ? `/api/workspace/v1/source-pages/${raw.id}/image` : null,
       sourceTables: Array.isArray(raw.artifact?.tables) ? raw.artifact.tables : [],
       evidenceSha256: hash([raw.id, raw.artifact, raw.text]), proposedOutputSha256: hash(facts),
-      decision: "pending", feedbackPrompt: null, decisionActorId: null, facts, unresolvedFacts: [] };
+      decision: "pending", feedbackPrompt: null, decisionActorId: null, facts, unresolvedFacts };
   });
   const snapshot = kind === "site" ? [{ id: source.snapshot.id, documentId, capturedAt: iso(source.snapshot.captured_at),
     archiveSha256: source.snapshot.manifest_sha256 ?? null, status: source.snapshotStatus, purgeReason: null }] : [];
@@ -207,9 +213,13 @@ async function main() {
         const evidencePane = page.locator(".source-page-evidence");
         const sourceTables = Array.isArray(raw.artifact?.tables) ? raw.artifact.tables : [];
         const tableRows = sourceTables.reduce((sum, table) => sum + dataRows(table).length, 0);
+        const visibleCandidates = raw.candidates.filter(publishable);
         const row = { pageNumber: raw.pageNumber, sourcePageId: raw.id, candidateCount: raw.candidates.length,
+          proposedCount: visibleCandidates.length, withheldCount: raw.candidates.length - visibleCandidates.length,
           citationCount: raw.candidates.reduce((sum, candidate) => sum + citations(candidate).length, 0),
           descriptionCount: raw.candidates.filter(candidate => description(candidate)).length,
+          proposedCitationCount: visibleCandidates.reduce((sum, candidate) => sum + citations(candidate).length, 0),
+          proposedDescriptionCount: visibleCandidates.filter(candidate => description(candidate)).length,
           tableRows, textLength: text(raw.text).length, image: kind === "pdf", issues: [] };
         if (kind === "pdf") {
           const img = evidencePane.getByRole("img", { name: `Source page ${raw.pageNumber}` });
@@ -241,9 +251,9 @@ async function main() {
         const renderedFacts = await page.locator(".source-fact").evaluateAll(elements => elements.map(element => ({
           text: element.innerText,
           citations: [...element.querySelectorAll(".source-citation")].map(citation => citation.innerText) })));
-        if (renderedFacts.length !== raw.candidates.length)
-          row.issues.push(`candidate_cards_missing:${renderedFacts.length}/${raw.candidates.length}`);
-        else if (raw.candidates.some((candidate, candidateIndex) =>
+        if (renderedFacts.length !== visibleCandidates.length)
+          row.issues.push(`proposal_cards_missing:${renderedFacts.length}/${visibleCandidates.length}`);
+        else if (visibleCandidates.some((candidate, candidateIndex) =>
           citations(candidate).some((citation, citationIndex) => {
             const expected = text(citation.sourceText) || text(citation.sourceUrl);
             return !expected || !renderedFacts[candidateIndex].citations[citationIndex]?.includes(expected);
@@ -251,18 +261,27 @@ async function main() {
         const cited = raw.candidates.find(candidate => citations(candidate).some(citation => text(citation.sourceText)));
         if (!cited && raw.candidates.length) row.issues.push("candidate_citation_absent");
         const described = raw.candidates.find(candidate => description(candidate));
-        if (renderedFacts.length === raw.candidates.length && raw.candidates.some((candidate, candidateIndex) =>
+        if (renderedFacts.length === visibleCandidates.length && visibleCandidates.some((candidate, candidateIndex) =>
           description(candidate) && !renderedFacts[candidateIndex].text.includes(description(candidate))))
           row.issues.push("candidate_description_not_visible");
-        if (renderedFacts.length === raw.candidates.length && raw.candidates.some((candidate, candidateIndex) => {
+        if (renderedFacts.length === visibleCandidates.length && visibleCandidates.some((candidate, candidateIndex) => {
           const decision = object(object(candidate.proposal).decision);
           return text(decision.decision) && (!renderedFacts[candidateIndex].text.includes("Agent:") ||
             !renderedFacts[candidateIndex].text.includes(text(decision.rationale)));
         })) row.issues.push("agent_decision_or_rationale_not_visible");
+        const factsPaneText = await page.locator(".source-page-facts").innerText();
+        if (raw.candidates.some(candidate => !publishable(candidate) &&
+          text(object(object(candidate.proposal).decision).rationale) &&
+          !factsPaneText.includes(text(object(object(candidate.proposal).decision).rationale))))
+          row.issues.push("withheld_agent_rationale_not_visible");
         if (kind === "pdf" && pdfInventory.routes.some(route => route.pageNumber === raw.pageNumber)) {
           if (!described) row.issues.push("route_description_candidate_absent");
           if (!cited) row.issues.push("route_citation_candidate_absent");
+          if (!visibleCandidates.some(candidate => routeTypes.has(candidate.entityType)))
+            row.issues.push("route_proposal_absent");
         }
+        if (kind === "site" && tableRows && !visibleCandidates.some(candidate => routeTypes.has(candidate.entityType)))
+          row.issues.push("route_proposal_absent");
         if ([0, Math.floor(rawPages.length / 2), rawPages.length - 1].includes(index))
           await page.screenshot({ path: join(output, `${kind}-page-${raw.pageNumber}.png`), fullPage: true });
         report.pages[kind].push(row);
@@ -271,10 +290,16 @@ async function main() {
       await page.getByRole("main").getByRole("button", { name: "Source queue", exact: true }).click();
       await page.getByRole("heading", { name: "Source queue" }).waitFor();
     }
-    if (!report.pages.pdf.some(row => row.descriptionCount && row.citationCount)) report.issues.push({ source: "pdf", code: "no_described_cited_candidate" });
-    if (!report.pages.site.some(row => row.descriptionCount && row.citationCount)) report.issues.push({ source: "site", code: "no_described_cited_candidate" });
+    if (!report.pages.pdf.some(row => row.proposedDescriptionCount && row.proposedCitationCount))
+      report.issues.push({ source: "pdf", code: "no_described_cited_proposal" });
+    if (!report.pages.site.some(row => row.proposedDescriptionCount && row.proposedCitationCount))
+      report.issues.push({ source: "site", code: "no_described_cited_proposal" });
     if (!report.pages.site.some(row => row.tableRows)) report.issues.push({ source: "site", code: "no_source_table_rows" });
-    const proposalCardsVisible = !report.issues.some(issue => issue.code === "agent_decision_or_rationale_not_visible");
+    report.proposalAudit.uiVisibility.candidateCitations =
+      ["pdf", "site"].some(kind => report.pages[kind].some(row => row.proposedCitationCount > 0)) &&
+      !report.issues.some(issue => issue.code === "candidate_citation_not_visible");
+    const proposalCardsVisible = !report.issues.some(issue =>
+      ["agent_decision_or_rationale_not_visible", "withheld_agent_rationale_not_visible"].includes(issue.code));
     const hasProposal = ["pdf", "site"].some(kind => report.proposalAudit.counts[kind].withProposal > 0);
     report.proposalAudit.uiVisibility.proposalDecision = hasProposal && proposalCardsVisible;
     report.proposalAudit.uiVisibility.proposalRationale = hasProposal && proposalCardsVisible;
