@@ -192,7 +192,7 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
         if bool(field(payload, "sitStart")) != bool(original["sitStart"]):
             issues.append({"source": "pdf", "code": "sit_start", "page": original["pageNumber"], "name": original["name"]})
         stars = str(field(payload, "classification") or "").count("∗") + str(field(payload, "classification") or "").count("*")
-        if stars != original["stars"]:
+        if (original["stars"] is None and stars) or (original["stars"] is not None and stars != original["stars"]):
             issues.append({"source": "pdf", "code": "classification", "page": original["pageNumber"], "name": original["name"]})
         grade = field(payload, "grade")
         grade_raw = str((payload.get("grade") or {}).get("raw") or "")
