@@ -1217,6 +1217,8 @@ printf '{"ok": true}\n' > "$1"
                 output_index = args.index("--output-last-message") + 1
                 output_path = Path(args[output_index])
                 self.assertEqual(stat.S_IMODE(output_path.parent.stat().st_mode), 0o711)
+                self.assertNotEqual(output_path.parent, isolated_worktree.parent)
+                self.assertEqual(stat.S_IMODE(isolated_worktree.parent.stat().st_mode), 0o770)
                 output_path.write_text(
                     """diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
 --- a/workers/ingestion/tests/test_candidates.py
@@ -1232,7 +1234,7 @@ printf '{"ok": true}\n' > "$1"
                 assert isinstance(environment, dict)
                 staged_codex_home = Path(environment["CODEX_HOME"])
                 self.assertEqual(staged_codex_home.parent, Path(environment["HOME"]))
-                self.assertEqual(Path(environment["TMPDIR"]), isolated_worktree / ".codex-tmp")
+                self.assertEqual(Path(environment["TMPDIR"]), isolated_worktree / "agent-scratch")
                 self.assertTrue(Path(environment["TMPDIR"]).is_dir())
                 self.assertEqual(
                     [path.name for path in staged_codex_home.iterdir()],
@@ -1271,6 +1273,8 @@ printf '{"ok": true}\n' > "$1"
                 "climbing_ingest_worker.auto_patch.prepare_codex_workspace",
             ), patch(
                 "climbing_ingest_worker.auto_patch.os.fchown",
+            ), patch(
+                "climbing_ingest_worker.auto_patch.os.chown",
             ), patch(
                 "climbing_ingest_worker.auto_patch.read_child_handoff_file",
                 side_effect=lambda path, _child, **_kwargs: path.read_bytes(),

@@ -21,6 +21,7 @@ from .codex_environment import (
     CANONICAL_CODEX_AUTH_FILE,
     CodexChildProcessConfig,
     codex_child_process_config,
+    disposable_codex_directory,
     prepare_codex_workspace,
     stage_codex_home as stage_subscription_codex_home,
     synchronize_refreshed_codex_auth,
@@ -2750,75 +2751,77 @@ def _run_codex_exec_locked(
     invocation_run_id: str,
 ) -> str:
     child = codex_child_process_config()
-    with tempfile.TemporaryDirectory(prefix="codex-auto-patch-") as temp_dir:
-        isolated_root = Path(temp_dir)
-        isolated_root.chmod(0o711)
-        isolated_worktree = isolated_root / "workspace"
+    with (
+        disposable_codex_directory(prefix="codex-auto-patch-workspace-") as workspace_root,
+        disposable_codex_directory(prefix="codex-auto-patch-controller-") as controller_root,
+        disposable_codex_directory(prefix="codex-auto-patch-auth-") as auth_root,
+    ):
+        controller_root.chmod(0o711)
+        isolated_worktree = workspace_root / "workspace"
         fixtures = analysis_fixture_paths(list((worktree / "workers/ingestion/evals/generated").glob(f"{run.cluster_id}-*.json")))
         copy_codex_patch_workspace(worktree, isolated_worktree, additional_paths=tuple(fixtures), include_held_out=False)
         from .component_evaluation import stage_fixture_crops
-        evidence_workspace = isolated_root / "evidence"
+        evidence_workspace = controller_root / "evidence"
         evidence_workspace.mkdir(mode=0o755)
+        evidence_workspace.chmod(0o755)
         staged = stage_fixture_crops(fixtures, evidence_workspace, storage_root=Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else None)
         if staged:
+            (evidence_workspace / "source-evidence").chmod(0o555)
+            evidence_workspace.chmod(0o555)
             (isolated_worktree / "source-evidence").symlink_to(evidence_workspace / "source-evidence", target_is_directory=True)
-        with tempfile.TemporaryDirectory(prefix="codex-auto-patch-auth-") as auth_dir:
-            auth_root = Path(auth_dir)
-            auth_root.chmod(0o711)
-            child_environment = stage_codex_home(child, auth_root / "runtime")
-            output_path = create_child_handoff_file(
-                isolated_root,
-                child,
-                prefix="codex-output-",
-                suffix=".txt",
-            )
-            patch_tmp = isolated_worktree / ".codex-tmp"
-            patch_tmp.mkdir(mode=0o700)
-            prepare_codex_workspace(isolated_worktree, child, writable=True)
-            # Workspace-write permits scratch mounts inside the disposable
-            # workspace; the private auth tree remains outside that scope.
-            child_environment.update({
-                "TMPDIR": str(patch_tmp), "TMP": str(patch_tmp), "TEMP": str(patch_tmp),
-            })
-            try:
-                result = run_command(
-                    codex_exec_args(
-                        config,
-                        isolated_worktree,
-                        output_path,
-                        # Workspace-write sandboxing needs CODEX_HOME/tmp for
-                        # its own arg0 handoff. Deny the existing credential
-                        # file rather than its writable parent directory.
-                        denied_read_paths=(
-                            Path(child_environment["CODEX_HOME"]) / "auth.json",
-                            CANONICAL_CODEX_AUTH_FILE.parent,
-                        ),
+        child_environment = stage_codex_home(child, auth_root / "runtime")
+        output_path = create_child_handoff_file(
+            controller_root, child, prefix="codex-output-", suffix=".txt",
+        )
+        patch_tmp = isolated_worktree / "agent-scratch"
+        patch_tmp.mkdir(mode=0o700)
+        prepare_codex_workspace(isolated_worktree, child, writable=True)
+        # Bubblewrap creates mount targets before the workspace bind is in
+        # place. Give only the dedicated temporary parent paths group write
+        # for the child, while the evidence and handoff stay in a separate
+        # controller-owned tree.
+        for parent in (
+            workspace_root, auth_root, auth_root / "runtime", auth_root / "runtime" / "home",
+        ):
+            os.chown(parent, os.geteuid(), child.gid, follow_symlinks=False)
+            os.chmod(parent, 0o770, follow_symlinks=False)
+        child_environment.update({
+            "TMPDIR": str(patch_tmp), "TMP": str(patch_tmp), "TEMP": str(patch_tmp),
+        })
+        try:
+            result = run_command(
+                codex_exec_args(
+                    config,
+                    isolated_worktree,
+                    output_path,
+                    denied_read_paths=(
+                        Path(child_environment["CODEX_HOME"]) / "auth.json",
+                        CANONICAL_CODEX_AUTH_FILE.parent,
                     ),
-                    cwd=isolated_worktree,
-                    timeout_seconds=config.codex_timeout_seconds,
-                    env=child_environment,
-                    inherit_environment=False,
-                    user=child.uid,
-                    group=child.gid,
-                    extra_groups=(),
-                    umask=0o077,
-                    kill_process_group_on_exit=True,
-                    input_text=prompt,
-                    max_output_chars=16 * 1024 * 1024,
-                )
-            finally:
-                require_child_uid_reaped(child)
-                synchronize_refreshed_codex_auth(child_environment, child)
-            if not result["ok"]:
-                raise RuntimeError(
-                    "Codex-local patch synthesis failed: "
-                    + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
-                )
-            text = read_child_handoff_file(
-                output_path,
-                child,
-                max_bytes=MAX_VERIFICATION_REPORT_BYTES,
-            ).decode("utf-8", errors="replace")
+                ),
+                cwd=isolated_worktree,
+                timeout_seconds=config.codex_timeout_seconds,
+                env=child_environment,
+                inherit_environment=False,
+                user=child.uid,
+                group=child.gid,
+                extra_groups=(),
+                umask=0o077,
+                kill_process_group_on_exit=True,
+                input_text=prompt,
+                max_output_chars=16 * 1024 * 1024,
+            )
+        finally:
+            require_child_uid_reaped(child)
+            synchronize_refreshed_codex_auth(child_environment, child)
+        if not result["ok"]:
+            raise RuntimeError(
+                "Codex-local patch synthesis failed: "
+                + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
+            )
+        text = read_child_handoff_file(
+            output_path, child, max_bytes=MAX_VERIFICATION_REPORT_BYTES,
+        ).decode("utf-8", errors="replace")
     if not text.strip():
         raise RuntimeError("Codex-local patch synthesis returned an empty response.")
     artifact_path = codex_output_path(config, run, artifact_name)
