@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Read-only Chromium audit of an isolated Rockingest evidence export.
+// The fixture uses captured source pages and parser candidates; it does not
+// grant operator access, invoke the reviewer/patch agent, or assess readiness.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { resolve, extname, join } from "node:path";
+import { chromium } from "playwright";
+
+const arg = (flag, fallback) => { const at = process.argv.indexOf(flag); return at < 0 ? fallback : process.argv[at + 1]; };
+const qualification = resolve(arg("--qualification", "/home/sidecar/rockingest-qualification-20260926"));
+const exportPath = resolve(arg("--export", join(qualification, "baseline-export.json")));
+const dist = resolve(arg("--dist", "apps/web/dist"));
+const output = resolve(arg("--output", join(qualification, "browser-audit")));
+const origin = "https://rockingest.topomare.de";
+const viewerId = "11111111-1111-4111-8111-111111111111";
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
+const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const iso = value => new Date(value).toISOString();
+const object = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+const text = value => typeof value === "string" ? value.trim() : "";
+const normalized = value => String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim();
+const description = candidate => {
+  const field = object(candidate.rawPayload).description;
+  return text(typeof field === "string" ? field : object(field).value);
+};
+const citations = candidate => Array.isArray(candidate.sourceCitations) ? candidate.sourceCitations : [];
+const dataRows = table => (Array.isArray(table.rows) ? table.rows : []).filter(row =>
+  Array.isArray(row.cells) && row.cells.some(cell => cell.header !== true && text(cell.text)));
+
+function sourceDetail(source, kind) {
+  const run = source.run;
+  assert.ok(run?.id && run?.created_at, `${kind}: ingestion run missing`);
+  const sourceId = kind === "pdf" ? source.documentId : source.webSourceId;
+  const documentId = kind === "pdf" ? source.documentId : source.snapshot?.document_id;
+  assert.ok(sourceId && documentId, `${kind}: source or document ID missing`);
+  const cycle = { id: run.id, state: "active", runStatus: run.status, createdAt: iso(run.created_at) };
+  const pages = source.pages.map(raw => {
+    const candidates = Array.isArray(raw.candidates) ? raw.candidates : [];
+    const facts = candidates.map(candidate => ({ id: candidate.id, entityType: candidate.entityType,
+      displayName: candidate.displayName ?? null, payload: candidate.rawPayload,
+      citations: citations(candidate), proposalStatus: "raw_export_unreviewed", requiredParentFactIds: [] }));
+    return { id: raw.id, pageNumber: raw.pageNumber, sourceUrl: raw.sourceUrl ?? null, text: raw.text ?? "",
+      imageUrl: kind === "pdf" ? `/api/workspace/v1/source-pages/${raw.id}/image` : null,
+      sourceTables: Array.isArray(raw.artifact?.tables) ? raw.artifact.tables : [],
+      evidenceSha256: hash([raw.id, raw.artifact, raw.text]), proposedOutputSha256: hash(facts),
+      decision: "pending", feedbackPrompt: null, decisionActorId: null, facts, unresolvedFacts: [] };
+  });
+  const snapshot = kind === "site" ? [{ id: source.snapshot.id, documentId, capturedAt: iso(source.snapshot.captured_at),
+    archiveSha256: source.snapshot.manifest_sha256 ?? null, status: source.snapshotStatus, purgeReason: null }] : [];
+  return { source: { kind: kind === "pdf" ? "file" : "web", id: sourceId, documentId, currentDocumentId: documentId,
+    monitorState: kind === "site" ? "active" : null, snapshotStatus: kind === "site" ? source.snapshotStatus : null,
+    latestCheckStatus: null, latestCheckError: null }, cycle, cycles: [cycle], currentCycleId: run.id,
+    copyReady: true, workflowBlockers: ["Read-only evidence export; source QA is required before review"],
+    issues: [], coverageIssues: [], revision: hash([sourceId, run.id]), pages, timeline: [], snapshots: snapshot,
+    snapshotTotal: snapshot.length, batches: [], grouping: null,
+    readiness: { ready: false, processing: false, blockers: ["Source QA pending"], publishableCount: 0 },
+    purgeReceipt: null, retired: null };
+}
+
+async function main() {
+  await mkdir(output, { recursive: true });
+  const [evidence, pdfInventory, siteInventory] = await Promise.all([
+    readFile(exportPath, "utf8").then(JSON.parse),
+    readFile(join(qualification, "baia_inventory.json"), "utf8").then(JSON.parse),
+    readFile(join(qualification, "site_inventory.json"), "utf8").then(JSON.parse),
+  ]);
+  assert.equal(evidence.schemaVersion, 1);
+  assert.equal(evidence.pdf.sourceSha256, pdfInventory.pdfSha256, "Baía PDF identity differs from inventory");
+  assert.equal(evidence.site.pages.length, siteInventory.pages.length, "Cabo capture is incomplete");
+  assert.equal(evidence.pdf.pages.length, 5, "Baía source does not have all five pages");
+  const details = { pdf: sourceDetail(evidence.pdf, "pdf"), site: sourceDetail(evidence.site, "site") };
+  const siteInventoryByUrl = new Map(siteInventory.pages.map(item => [new URL(item.url).href, item]));
+  const byId = new Map(Object.entries(details).map(([kind, detail]) => [detail.source.id, { kind, detail }]));
+  const queue = { items: Object.entries(details).map(([kind, detail]) => ({ sourceId: detail.source.id,
+    sourceKind: detail.source.kind, displayName: kind === "pdf" ? evidence.pdf.filename : evidence.site.startUrl,
+    sourceUrl: kind === "site" ? evidence.site.startUrl : null, documentId: detail.source.documentId,
+    cycleId: detail.cycle.id, cycleState: "active", monitorState: detail.source.monitorState,
+    status: "needs_attention", snapshotCount: detail.snapshotTotal, createdAt: detail.cycle.createdAt })),
+    total: 2, pollAfterMs: 30000 };
+  const imageByPage = new Map(details.pdf.pages.map(page => [page.id, join(qualification, `baia-page-${page.pageNumber}.png`)]));
+  const report = { schemaVersion: 1, exportPath, runIds: { pdf: evidence.pdf.run.id, site: evidence.site.run.id },
+    sourceQaStatus: "pending", proposalReady: false, pages: { pdf: [], site: [] }, issues: [],
+    browserErrors: [], mutationRequests: [] };
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "/usr/bin/chromium-browser",
+    headless: true, args: ["--disable-dev-shm-usage", "--disable-gpu"] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
+  const page = await context.newPage();
+  page.on("pageerror", error => report.browserErrors.push(String(error)));
+  await context.route("**/*", async route => {
+    const request = route.request(); const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (request.method() !== "GET") { report.mutationRequests.push(`${request.method()} ${url.pathname}`); return route.abort(); }
+    const json = body => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    if (url.pathname === "/api/v1/auth/session") return json({ authenticated: true, user: { id: viewerId, displayName: "Isolated Evidence Viewer" } });
+    if (url.pathname.endsWith("/view-authorization")) return json({ schemaVersion: 1, authorized: true,
+      applicationKey: "climbing-ingest", permissionKey: "climbing_ingest.view", topomareUserId: viewerId, accountStatus: "ACTIVE" });
+    if (url.pathname.endsWith("-authorization")) return route.fulfill({ status: 403, contentType: "application/json", body: "{}" });
+    if (url.pathname === "/api/workspace/v1/source-queue") return json(queue);
+    const match = /^\/api\/workspace\/v1\/sources\/([^/]+)\/detail$/u.exec(url.pathname);
+    if (match && byId.has(match[1])) return json(byId.get(match[1]).detail);
+    const image = /^\/api\/workspace\/v1\/source-pages\/([^/]+)\/image$/u.exec(url.pathname);
+    if (image && imageByPage.has(image[1])) return route.fulfill({ status: 200, contentType: "image/png", body: await readFile(imageByPage.get(image[1])) });
+    if (url.pathname.startsWith("/api/")) throw Error(`Unexpected API GET ${url.pathname}`);
+    const file = resolve(dist, url.pathname === "/" ? "index.html" : url.pathname.slice(1));
+    assert.ok(file.startsWith(`${dist}/`), "Static asset escaped web build");
+    return route.fulfill({ status: 200, contentType: mime[extname(file)] ?? "application/octet-stream", body: await readFile(file) });
+  });
+  try {
+    await page.goto(origin);
+    await page.getByRole("heading", { name: "Source queue" }).waitFor();
+    for (const kind of ["pdf", "site"]) {
+      const detail = details[kind];
+      const queueIndex = kind === "pdf" ? 0 : 1;
+      await page.getByRole("button", { name: "Open source" }).nth(queueIndex).click();
+      await page.getByText("Page review", { exact: true }).waitFor();
+      const rawPages = evidence[kind].pages;
+      for (let index = 0; index < rawPages.length; index++) {
+        const raw = rawPages[index];
+        await page.locator(".source-page-selector button").nth(index).click();
+        await page.getByRole("heading", { name: `Source page ${raw.pageNumber}` }).waitFor();
+        const evidencePane = page.locator(".source-page-evidence");
+        const sourceTables = Array.isArray(raw.artifact?.tables) ? raw.artifact.tables : [];
+        const tableRows = sourceTables.reduce((sum, table) => sum + dataRows(table).length, 0);
+        const row = { pageNumber: raw.pageNumber, sourcePageId: raw.id, candidateCount: raw.candidates.length,
+          citationCount: raw.candidates.reduce((sum, candidate) => sum + citations(candidate).length, 0),
+          descriptionCount: raw.candidates.filter(candidate => description(candidate)).length,
+          tableRows, textLength: text(raw.text).length, image: kind === "pdf", issues: [] };
+        if (kind === "pdf") {
+          const img = evidencePane.getByRole("img", { name: `Source page ${raw.pageNumber}` });
+          await img.waitFor();
+          const loaded = await img.evaluate(element => element.complete && element.naturalWidth > 0 && element.naturalHeight > 0);
+          if (!loaded) row.issues.push("source_image_blank_or_failed");
+        } else if (!text(raw.text) && !tableRows) row.issues.push("source_page_blank");
+        if (kind === "site") {
+          const inventoryPage = siteInventoryByUrl.get(new URL(raw.sourceUrl).href);
+          if (!inventoryPage) row.issues.push("captured_url_missing_from_inventory");
+          else {
+            const expectedRows = inventoryPage.tables.flatMap(table => table.rows);
+            const actualRows = sourceTables.flatMap(dataRows);
+            if (expectedRows.length !== actualRows.length || expectedRows.some((expected, rowIndex) =>
+              Object.values(expected.fields).some((value, columnIndex) =>
+                normalized(value) !== normalized(actualRows[rowIndex]?.cells?.[columnIndex]?.text))))
+              row.issues.push("captured_table_rows_differ_from_source_inventory");
+          }
+        }
+        if (sourceTables.length) {
+          const renderedRows = await evidencePane.locator(".ant-table-tbody tr").evaluateAll(elements =>
+            elements.map(element => [...element.querySelectorAll("td")].map(cell => cell.innerText)));
+          const expectedRows = sourceTables.flatMap(dataRows);
+          if (renderedRows.length < expectedRows.length) row.issues.push(`table_rows_missing:${renderedRows.length}/${expectedRows.length}`);
+          else if (expectedRows.some(expected => !renderedRows.some(rendered =>
+            expected.cells.every(cell => normalized(cell.text) === normalized(rendered[cell.columnIndex])))))
+            row.issues.push("source_table_row_not_visible");
+        }
+        const factCount = await page.locator(".source-fact").count();
+        if (factCount !== raw.candidates.length) row.issues.push(`candidate_cards_missing:${factCount}/${raw.candidates.length}`);
+        const cited = raw.candidates.find(candidate => citations(candidate).some(citation => text(citation.sourceText)));
+        if (cited) {
+          const expected = text(citations(cited).find(citation => text(citation.sourceText)).sourceText);
+          if (!(await page.locator(".source-citations").allInnerTexts()).some(value => value.includes(expected)))
+            row.issues.push("candidate_citation_not_visible");
+        } else if (raw.candidates.length) row.issues.push("candidate_citation_absent");
+        const described = raw.candidates.find(candidate => description(candidate));
+        if (described) {
+          const expected = description(described);
+          if (!(await page.locator(".source-fact-field").allInnerTexts()).some(value => value.includes(expected)))
+            row.issues.push("candidate_description_not_visible");
+        }
+        if (kind === "pdf" && pdfInventory.routes.some(route => route.pageNumber === raw.pageNumber)) {
+          if (!described) row.issues.push("route_description_candidate_absent");
+          if (!cited) row.issues.push("route_citation_candidate_absent");
+        }
+        if ([0, Math.floor(rawPages.length / 2), rawPages.length - 1].includes(index))
+          await page.screenshot({ path: join(output, `${kind}-page-${raw.pageNumber}.png`), fullPage: true });
+        report.pages[kind].push(row);
+        report.issues.push(...row.issues.map(code => ({ source: kind, pageNumber: raw.pageNumber, code })));
+      }
+      await page.getByRole("main").getByRole("button", { name: "Source queue", exact: true }).click();
+      await page.getByRole("heading", { name: "Source queue" }).waitFor();
+    }
+    if (!report.pages.pdf.some(row => row.descriptionCount && row.citationCount)) report.issues.push({ source: "pdf", code: "no_described_cited_candidate" });
+    if (!report.pages.site.some(row => row.descriptionCount && row.citationCount)) report.issues.push({ source: "site", code: "no_described_cited_candidate" });
+    if (!report.pages.site.some(row => row.tableRows)) report.issues.push({ source: "site", code: "no_source_table_rows" });
+    if (report.browserErrors.length) report.issues.push({ code: "browser_errors" });
+    if (report.mutationRequests.length) report.issues.push({ code: "mutation_requests" });
+  } catch (error) {
+    report.issues.push({ code: "browser_audit_exception", message: String(error) });
+    await page.screenshot({ path: join(output, "failure.png"), fullPage: true }).catch(() => {});
+  } finally {
+    await browser.close();
+  }
+  report.browserPass = report.issues.length === 0;
+  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
+  process.stdout.write(JSON.stringify({ browserPass: report.browserPass, proposalReady: false,
+    pages: { pdf: report.pages.pdf.length, site: report.pages.site.length }, issues: report.issues.length,
+    report: join(output, "report.json") }) + "\n");
+  if (!report.browserPass) process.exitCode = 1;
+}
+
+await main();
