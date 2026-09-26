@@ -114,6 +114,7 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
     issues: list[dict[str, Any]] = []
     source_rows = 0
     route_types = {"sport_route", "boulder_problem", "multipitch_route"}
+    table_candidate_ids: set[str] = set()
     for table in artifact.get("tables", []):
         if not isinstance(table, dict):
             continue
@@ -143,6 +144,7 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
                         and isinstance(candidate.get("normalized_payload"), dict)
                         and candidate["normalized_payload"].get("tableKey") == table_key
                         and candidate["normalized_payload"].get("renderedTableRowIndex") == row_index]
+            table_candidate_ids.update(str(candidate.get("id") or "") for candidate in matching)
             reasons = ["missing_route"] if not matching else ["duplicate_route"] if len(matching) != 1 else []
             if len(matching) == 1:
                 candidate = matching[0]
@@ -179,8 +181,21 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
                 issues.append({"tableKey": table_key, "rowIndex": row_index, "name": name,
                                "sourceText": _truncate_text(row.get("text"), 700),
                                "candidateIds": [str(candidate.get("id") or "") for candidate in matching], "reason": reason})
+    unmatched = [candidate for candidate in candidates
+                 if candidate.get("entity_type") in route_types
+                 and str(candidate.get("id") or "") not in table_candidate_ids]
+    unmatched_hints = []
+    for candidate in unmatched[:100]:
+        citations = candidate.get("source_citations") or []
+        first_citation = citations[0] if isinstance(citations, list) and citations and isinstance(citations[0], dict) else {}
+        unmatched_hints.append({"candidateId": str(candidate.get("id") or ""),
+                                "displayName": str(candidate.get("display_name") or ""),
+                                "entityType": candidate.get("entity_type"),
+                                "sourceText": _truncate_text(first_citation.get("sourceText"), 500)})
     return {"sourceRouteRows": source_rows, "issueCount": len(issues), "issues": issues[:100],
-            "issuesTruncated": len(issues) > 100}
+            "issuesTruncated": len(issues) > 100,
+            "unmatchedRouteCandidates": unmatched_hints,
+            "unmatchedRouteCandidatesTruncated": len(unmatched) > 100}
 
 
 def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:

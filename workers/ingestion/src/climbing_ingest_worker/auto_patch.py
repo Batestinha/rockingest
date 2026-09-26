@@ -1827,7 +1827,13 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
               e.suggested_rule,
               e.current_value_json,
               e.suggested_value_json,
-              rr.summary_json->'checklist'->>'checkedPageImage' AS review_page_image_checked,
+              CASE WHEN rr.summary_json->'checklist'->>'checkedPageImage'='true'
+                  OR rr.summary_json->'checklist'->>'pageImageInspected'='true'
+                  OR rr.summary_json->'checklist'->>'pageImageReviewed'='true'
+                  OR rr.summary_json->'checklist'->>'pageImageVisuallyInspected'='true'
+                  OR rr.summary_json->'checklist'->>'sourcePageImageReviewed'='true'
+                  OR rr.summary_json->'checklist'->>'stagedImageReviewed'='true'
+                THEN 'true' ELSE 'false' END AS review_page_image_checked,
               d.original_filename,
               d.media_type,
               p.page_number,

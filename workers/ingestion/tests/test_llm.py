@@ -106,6 +106,19 @@ class DeterministicProvenanceTest(unittest.TestCase):
         audit = source_route_table_audit(artifact, [candidate])
         self.assertEqual([issue["reason"] for issue in audit["issues"]], ["source_route_kind_changed"])
 
+    def test_source_route_audit_points_agent_at_extra_route_claims(self) -> None:
+        artifact = {"source": {"kind": "web_snapshot"}, "tables": [{"tableKey": "routes",
+            "headers": ["Route Name", "Grade"], "rows": [{"rowIndex": 0,
+                "text": "Corredor 8 | Proj.", "cells": [{"columnIndex": 0, "text": "Corredor 8"},
+                                                   {"columnIndex": 1, "text": "Proj."}]}]}]}
+        candidates = [{"id": "table-route", "entity_type": "sport_route", "display_name": "Corredor 8",
+                       "normalized_payload": {"tableKey": "routes", "renderedTableRowIndex": 0}},
+                      {"id": "extra-route", "entity_type": "boulder_problem", "display_name": "Corredor",
+                       "normalized_payload": {}, "source_citations": [{"sourceText": "Corredor 8 is a project."}]}]
+        audit = source_route_table_audit(artifact, candidates)
+        self.assertEqual([item["candidateId"] for item in audit["unmatchedRouteCandidates"]], ["extra-route"])
+        self.assertEqual(audit["unmatchedRouteCandidates"][0]["sourceText"], "Corredor 8 is a project.")
+
     def test_pdf_native_layout_reaches_runtime_reviewer(self) -> None:
         layout = "7  Traverse  6b  EXPO!  First ascent 2007"
         compacted = compact_runtime_review_artifact({"nativeLayoutText": layout})
