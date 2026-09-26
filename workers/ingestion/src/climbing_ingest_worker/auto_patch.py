@@ -1699,6 +1699,7 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
               e.suggested_rule,
               e.current_value_json,
               e.suggested_value_json,
+              rr.summary_json->'checklist'->>'checkedPageImage' AS review_page_image_checked,
               d.original_filename,
               d.media_type,
               p.page_number,
@@ -1713,6 +1714,7 @@ def load_gap_evidence(config: AutoPatchConfig, run: PatchRun) -> list[dict[str, 
                 ORDER BY a.created_at DESC,a.id DESC LIMIT 1), p.artifact) AS artifact
             FROM parser_gap_evidence e
             JOIN source_documents d ON d.id = e.source_document_id
+            LEFT JOIN llm_runtime_reviews rr ON rr.id = e.review_id
             LEFT JOIN source_pages p ON p.id = e.source_page_id
             WHERE e.cluster_id = %s
             ORDER BY e.source_document_id, p.page_number NULLS LAST, e.created_at
@@ -1784,7 +1786,10 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
             continue
         page_text = " ".join(str(row.get("text_content") or "").split())
-        if " ".join(fact["sourceText"].split()) not in page_text:
+        native_layout = " ".join(str((row.get("artifact") or {}).get("nativeLayoutText") or "").split())
+        cited_text = " ".join(fact["sourceText"].split())
+        if cited_text not in page_text and not (row.get("review_page_image_checked") == "true"
+                                                and cited_text in native_layout):
             continue
         fixture["schemaVersion"] = "adjudicated-route-fixture.v1"
         fixture["expected"][target].append(expectation)

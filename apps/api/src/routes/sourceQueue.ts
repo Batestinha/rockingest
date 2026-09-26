@@ -23,7 +23,7 @@ const Hash = z.string().regex(/^[a-f0-9]{64}$/);
 const Params = z.object({ id: Id }).strict();
 const PageParams = z.object({ id: Id, pageId: Id }).strict();
 const ListQuery = z.object({ q: z.string().trim().max(200).default(""),
-  status: z.enum(["all","processing","review","completed","suspended","ended","failed","removed"]).default("all"),
+  status: z.enum(["all","processing","needs_attention","review","completed","suspended","ended","failed","removed"]).default("all"),
   limit: z.coerce.number().int().min(1).max(100).default(30),
   offset: z.coerce.number().int().nonnegative().default(0) }).strict();
 const DetailQuery = z.object({ documentId: Id.optional(),cycleId:Id.optional(),
@@ -46,19 +46,28 @@ const GlobalInput = z.object({ requestId: Id, expectedRevision: z.number().int()
 const RemoveInput = z.object({requestId:Id,expectedRevision:Hash,confirmSourceId:Id}).strict();
 const RetryInput = z.object({requestId:Id,expectedRevision:Hash}).strict();
 
-async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind:"file"|"web"; id:string; documentId:string|null; monitorState:string|null; preparation?:Row}> {
+async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind:"file"|"web"; id:string; documentId:string|null;
+  monitorState:string|null; snapshotStatus:string|null; latestCheckStatus:string|null; latestCheckError:string|null; preparation?:Row}> {
   const web=(await client.query(`SELECT s.id,s.monitoring_status,
     (SELECT source_document_id FROM web_snapshots WHERE web_source_id=s.id AND source_document_id IS NOT NULL
-      ORDER BY captured_at DESC,id DESC LIMIT 1) AS document_id
+      ORDER BY captured_at DESC,id DESC LIMIT 1) AS document_id,
+    (SELECT status FROM web_snapshots WHERE web_source_id=s.id AND source_document_id IS NOT NULL
+      ORDER BY captured_at DESC,id DESC LIMIT 1) AS snapshot_status,
+    (SELECT status FROM web_source_checks WHERE web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_check_status,
+    (SELECT error_message FROM web_source_checks WHERE web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_check_error
     FROM web_sources s WHERE s.id=$1`,[id])).rows[0] as Row|undefined;
-  if(web)return {kind:"web",id,documentId:web.document_id??null,monitorState:web.monitoring_status};
+  if(web)return {kind:"web",id,documentId:web.document_id??null,monitorState:web.monitoring_status,
+    snapshotStatus:web.snapshot_status??null,latestCheckStatus:web.latest_check_status??null,
+    latestCheckError:web.latest_check_error??null};
   const file=(await client.query("SELECT id FROM source_documents WHERE id=$1 AND source_kind='file_upload'",[id])).rows[0];
-  if(file)return {kind:"file",id,documentId:id,monitorState:null};
+  if(file)return {kind:"file",id,documentId:id,monitorState:null,snapshotStatus:null,
+    latestCheckStatus:null,latestCheckError:null};
   const capture=(await client.query(`SELECT c.id,c.state,c.source_document_id,c.created_at,c.filename,
     (SELECT jsonb_build_object('phase',j.phase,'state',j.state,'errorCode',j.error_code)
       FROM capture_preparation_jobs j WHERE j.capture_id=c.id ORDER BY j.attempt DESC LIMIT 1) AS job
     FROM source_captures c WHERE c.id=$1 AND c.source_document_id IS NULL`,[id])).rows[0] as Row|undefined;
-  if(capture)return {kind:"file",id,documentId:capture.source_document_id??null,monitorState:null,
+  if(capture)return {kind:"file",id,documentId:capture.source_document_id??null,monitorState:null,snapshotStatus:null,
+    latestCheckStatus:null,latestCheckError:null,
     preparation:{state:capture.state,filename:capture.filename,job:capture.job,createdAt:capture.created_at}};
   throw new EvidenceReviewError(404,"source_not_found","Source does not exist");
 }
@@ -93,12 +102,16 @@ function pageProjection(view:Awaited<ReturnType<typeof loadReviewWorkspace>>) {
       .concat(subjects.filter(subject=>subject.citedPages.has(String(page.id))||
         (!subject.citedPages.size&&page.id===view.pages[0]?.id))
         .map(({citedPages:_citedPages,...subject})=>subject));
-    return {id:String(page.id),pageNumber:Number(page.pageNumber),text:String(page.text??""),
+    const unresolvedFacts=view.candidates.filter((candidate:Row)=>candidate.source_page_id===page.id&&!publishable.has(String(candidate.id)))
+      .map((candidate:Row)=>({id:String(candidate.id),entityType:String(candidate.entity_type),
+        displayName:candidate.display_name??null,payload:candidate.effectivePayload??candidate.raw_payload,
+        citations:candidate.source_citations,proposalStatus:candidate.proposal_status??null}));
+    return {id:String(page.id),pageNumber:Number(page.pageNumber),sourceUrl:page.sourceUrl??null,text:String(page.text??""),
       imageUrl:`/api/workspace/v1/source-pages/${page.id}/image`,
       evidenceSha256:pageEvidenceSha256({pageNumber:Number(page.pageNumber),pageKey:page.pageKey,
         sourceUrl:page.sourceUrl,text:page.text,artifact:page.artifact,
         extractionVersion:page.extractionVersion}),
-      proposedOutputSha256:proposedOutputSha256(facts),facts,
+      proposedOutputSha256:proposedOutputSha256(facts),facts,unresolvedFacts,
       decision:"pending",feedbackPrompt:null as string|null,
       decisionActorId:null as string|null};
   });
@@ -154,6 +167,9 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     if(!belongs)throw new EvidenceReviewError(404,"snapshot_not_found","Snapshot does not belong to this source");
   } else if(requestedDocumentId&&requestedDocumentId!==identity.documentId)
     throw new EvidenceReviewError(404,"source_not_found","Document does not belong to this source");
+  const selectedSnapshotStatus=identity.kind==="web"&&documentId?
+    (await client.query(`SELECT status FROM web_snapshots WHERE web_source_id=$1 AND source_document_id=$2
+      ORDER BY captured_at DESC,id DESC LIMIT 1`,[id,documentId])).rows[0]?.status??null:null;
   const snapshots=identity.kind==="web"?(await client.query(`SELECT sn.id,sn.source_document_id AS "documentId",
     sn.captured_at AS "capturedAt",sn.archive_sha256 AS "archiveSha256",sn.status,
     (SELECT reason FROM source_purge_receipts p WHERE p.source_document_id=sn.source_document_id) AS "purgeReason"
@@ -166,7 +182,9 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
   if(!documentId)return {source:{...publicIdentity,currentDocumentId:identity.documentId},cycle:null,
     revision:evidenceHash({sourceId:id,monitorState:identity.monitorState,snapshotTotal,retired:retired?.id??null,
       preparation:preparation?.state??null,purgeReceipt:capturePurge?.created_at??null}),
-    pages:[],cycles:[],currentCycleId:null,workflowBlockers:[],timeline:preparation?[{id,kind:"capture",at:preparation.createdAt,
+    pages:[],cycles:[],currentCycleId:null,
+    workflowBlockers:identity.latestCheckStatus==="failed"?[`Web capture failed: ${identity.latestCheckError??"inspect the failed check"}`]:[],
+    issues:[],coverageIssues:[],timeline:preparation?[{id,kind:"capture",at:preparation.createdAt,
       details:preparation},...(capturePurge?[{id:capturePurge.id,kind:"capture_purged",at:capturePurge.created_at,
         details:capturePurge.deletion}]:[])]:identity.kind==="web"?(await client.query(`SELECT id,event_kind AS kind,created_at AS at,
       jsonb_build_object('actorUserId',actor_user_id) AS details FROM source_monitor_events
@@ -183,14 +201,26 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     ON d.id=r.source_document_id AND d.sha256=r.prepared_sha256 WHERE d.id=$1`,[documentId])).rows.length>0;
   const isCurrent=cycle?.id===currentCycleId;
   const view=isCurrent?await loadReviewWorkspace(client,documentId):null;
-  const pages=!purgeReceipt&&isCurrent&&view&&view.run&&view.run.id===cycle?.id&&
-    view.run.status==="completed"&&!view.readiness.processing?pageProjection(view):[];
-  const workflowBlockers=view?[
+  const pages=!purgeReceipt&&isCurrent&&view&&view.run&&view.run.id===cycle?.id
+    ?pageProjection(view):[];
+  const workflowBlockers=[
+    ...(selectedSnapshotStatus&&selectedSnapshotStatus!=="completed"?[`Web capture is ${selectedSnapshotStatus}; finish the full site snapshot before review`]:[]),
+    ...(identity.kind==="web"&&identity.latestCheckStatus==="failed"&&(!requestedDocumentId||requestedDocumentId===identity.documentId)
+      ?[`Latest web capture failed: ${identity.latestCheckError??"inspect the failed check"}`]:[]),
+    ...(view?.bound.pending.reviewFailed>0?["Automated review failed; inspect and retry the agent job"]:[]),
+    ...(view?.readiness.processing?["Processing and automated review are still running"]:[]),
+    ...(view?.coverageIssues.length?[`${view.coverageIssues.length} source route table rows are missing, duplicated, or misnamed`]:[]),
+    ...(view?[
     ...(view.issues.some(issue=>!issue.resolution)?["Resolve open interpretation issues with page feedback"]:[]),
     ...(view.subjects.some(subject=>subject.stale||subject.reviewIssues.length||
       (!['topo_asset','legend','candidate'].includes(subject.subjectKind)&&subject.publicationIssues.length))
       ?["Resolve changed or invalid fact dependencies"]:[])
-  ]:[];
+    ]:[])];
+  const issues=view?view.issues.filter(issue=>!issue.resolution).map(issue=>({id:String(issue.id),
+    pageId:issue.pageId?String(issue.pageId):null,candidateId:issue.candidateId?String(issue.candidateId):null,
+    kind:String(issue.kind),findingType:issue.findingType?String(issue.findingType):null,
+    rationale:String(issue.rationale??"Review this source evidence"),citedText:issue.citedText??null,
+    evidence:issue.evidence??null})):[];
   const decisions=pages.length?(await client.query(`SELECT d.source_page_id,p.page_number,d.evidence_sha256,
     d.proposed_output_sha256,d.decision,d.feedback_prompt,d.actor_user_id,d.created_at
     FROM source_page_decisions d JOIN source_cycles c ON c.id=d.cycle_id
@@ -254,9 +284,9 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     reviewSetSha256:view?.reviewSetSha256??null,pages:pages.map(page=>[page.id,page.evidenceSha256,
       page.proposedOutputSha256,page.decision,page.decisionActorId])}):
     evidenceHash({sourceId:id,documentId,monitorState:identity.monitorState,retired:retired?.id??null});
-  return {source:{...publicIdentity,documentId,currentDocumentId:identity.documentId},cycle:cycle?{id:cycle.id,state:cycle.state,runStatus:cycle.run_status,
+  return {source:{...publicIdentity,documentId,snapshotStatus:selectedSnapshotStatus,currentDocumentId:identity.documentId},cycle:cycle?{id:cycle.id,state:cycle.state,runStatus:cycle.run_status,
     createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages,workflowBlockers,timeline,snapshots,snapshotTotal,batches,grouping,copyReady,
-    reviewSetSha256:view?.reviewSetSha256??null,readiness:view?.readiness??null,
+    issues,coverageIssues:view?.coverageIssues??[],reviewSetSha256:view?.reviewSetSha256??null,readiness:view?.readiness??null,
     purgeReceipt,retired};
 }
 
@@ -333,15 +363,21 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
     evidenceActor(request);const query=ListQuery.parse(request.query);
     const result=await pool.query(`WITH sources AS(
       SELECT d.id,'file'::text AS kind,d.original_filename AS name,NULL::text AS url,
-        d.id AS document_id,NULL::text AS monitor_state,d.created_at
+        d.id AS document_id,NULL::text AS monitor_state,NULL::text AS snapshot_status,
+        NULL::text AS latest_check_status,d.created_at
       FROM source_documents d WHERE d.source_kind='file_upload'
       UNION ALL
       SELECT w.id,'web',w.display_name,w.start_url,
         (SELECT sn.source_document_id FROM web_snapshots sn WHERE sn.web_source_id=w.id
           AND sn.source_document_id IS NOT NULL ORDER BY sn.captured_at DESC,sn.id DESC LIMIT 1),
-        w.monitoring_status,w.created_at FROM web_sources w
+        w.monitoring_status,
+        (SELECT sn.status FROM web_snapshots sn WHERE sn.web_source_id=w.id
+          AND sn.source_document_id IS NOT NULL ORDER BY sn.captured_at DESC,sn.id DESC LIMIT 1),
+        (SELECT check_row.status FROM web_source_checks check_row WHERE check_row.web_source_id=w.id
+          ORDER BY check_row.created_at DESC,check_row.id DESC LIMIT 1),
+        w.created_at FROM web_sources w
       UNION ALL
-      SELECT c.id,'file',c.filename,NULL::text,NULL::uuid,c.state,c.created_at
+      SELECT c.id,'file',c.filename,NULL::text,NULL::uuid,c.state,NULL::text,NULL::text,c.created_at
         FROM source_captures c WHERE c.source_document_id IS NULL
           AND (c.state IN ('queued','preparing','failed') OR EXISTS(
             SELECT 1 FROM source_retirements ret WHERE ret.source_id=c.id))
@@ -350,10 +386,18 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
         p.reason AS purge_reason,t.id AS retirement_id,
         CASE WHEN t.id IS NOT NULL OR p.reason='admin_removed' OR s.monitor_state='archived' THEN 'removed'
           WHEN s.kind='file' AND s.document_id IS NULL AND s.monitor_state='failed' THEN 'failed'
+          WHEN s.kind='web' AND s.latest_check_status='failed' AND s.document_id IS NULL THEN 'failed'
+          WHEN s.kind='web' AND s.latest_check_status='failed' THEN 'needs_attention'
           WHEN c.state='suspended' OR s.monitor_state='paused' THEN 'suspended'
           WHEN c.state='ended' AND p.reason IS NULL THEN 'ended'
           WHEN r.status='failed' THEN 'failed'
           WHEN p.reason='completed' THEN 'completed'
+          WHEN r.status IN ('queued','processing') THEN 'processing'
+          WHEN s.snapshot_status IS NOT NULL AND s.snapshot_status<>'completed' THEN 'needs_attention'
+          WHEN COALESCE((prerequisites.value->>'reviewFailed')::int,0)>0
+            OR COALESCE(quality.open_findings,false)
+            OR COALESCE(quality.unresolved_candidates,false)
+            OR COALESCE(quality.incomplete_route_rows,false) THEN 'needs_attention'
           WHEN r.status='completed' AND copy.id IS NOT NULL
             AND (prerequisites.value->>'adjudicated')::boolean
             AND COALESCE((prerequisites.value->>'ocr')::int,0)=0
@@ -364,6 +408,45 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
         WHERE source_document_id=s.document_id ORDER BY created_at DESC,id DESC LIMIT 1)c ON true
       LEFT JOIN ingestion_runs r ON r.id=c.id
       LEFT JOIN LATERAL(SELECT rockingest_document_prerequisites(r.id) AS value) prerequisites ON r.id IS NOT NULL
+      LEFT JOIN LATERAL(SELECT
+        EXISTS(SELECT 1 FROM llm_runtime_reviews review
+          JOIN llm_runtime_review_findings finding ON finding.review_id=review.id
+          WHERE review.ingestion_run_id=r.id AND finding.status='pending') AS open_findings,
+        EXISTS(SELECT 1 FROM candidate_entities candidate
+          LEFT JOIN LATERAL(SELECT proposal.status,proposal.proposed_decision_json
+            FROM codex_candidate_decision_proposals proposal WHERE proposal.candidate_entity_id=candidate.id
+            ORDER BY proposal.created_at DESC,proposal.id DESC LIMIT 1) proposal ON true
+          WHERE candidate.ingestion_run_id=r.id AND (proposal.status IS NULL
+            OR proposal.status IN ('blocked','refused')
+            OR proposal.proposed_decision_json->>'decision'='needs_more_context')) AS unresolved_candidates,
+        EXISTS(SELECT 1 FROM source_pages page
+          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(page.artifact->'tables','[]'::jsonb)) table_row
+          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(table_row.value->'rows','[]'::jsonb)) source_row
+          WHERE page.ingestion_run_id=r.id AND page.artifact->'source'->>'kind'='web_snapshot'
+            AND table_row.value->'headers' ?| ARRAY['Name','Route Name','Nome','Nome da Via']
+            AND table_row.value->'headers' ?| ARRAY['Grade','Grau','Difficulty','Dificuldade']
+            AND COALESCE((source_row.value->>'rowIndex')::int,0)>=0
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(source_row.value->'cells','[]'::jsonb)) cell
+              WHERE cell.value->>'header'='true' OR cell.value->>'columnHeader'='true')
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(table_row.value->'headers') WITH ORDINALITY AS heading(value,position)
+              JOIN LATERAL jsonb_array_elements(COALESCE(source_row.value->'cells','[]'::jsonb)) AS route_cell(value)
+                ON (route_cell.value->>'columnIndex')::int=heading.position-1
+              WHERE lower(heading.value) IN ('name','route name','nome','nome da via')
+                AND btrim(route_cell.value->>'text')<>'')
+            AND ((SELECT count(*) FROM candidate_entities candidate
+              WHERE candidate.ingestion_run_id=r.id AND candidate.source_page_id=page.id
+                AND candidate.entity_type IN ('sport_route','boulder_problem','multipitch_route')
+                AND candidate.normalized_payload->>'tableKey'=table_row.value->>'tableKey'
+                AND candidate.normalized_payload->>'renderedTableRowIndex'=source_row.value->>'rowIndex')<>1
+              OR EXISTS(SELECT 1 FROM candidate_entities candidate
+                WHERE candidate.ingestion_run_id=r.id AND candidate.source_page_id=page.id
+                  AND candidate.entity_type IN ('sport_route','boulder_problem','multipitch_route')
+                  AND candidate.normalized_payload->>'tableKey'=table_row.value->>'tableKey'
+                  AND candidate.normalized_payload->>'renderedTableRowIndex'=source_row.value->>'rowIndex'
+                  AND jsonb_array_length(COALESCE(candidate.raw_payload->'tableContext'->'sourceColumns','[]'::jsonb))
+                    <jsonb_array_length(table_row.value->'headers')))
+        ) AS incomplete_route_rows
+      ) quality ON r.id IS NOT NULL
       LEFT JOIN source_purge_receipts p ON p.source_document_id=s.document_id
       LEFT JOIN source_retirements t ON t.source_id=s.id
       LEFT JOIN source_documents prepared ON prepared.id=s.document_id

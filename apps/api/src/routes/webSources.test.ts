@@ -52,14 +52,14 @@ test("rejects non-web URLs and embedded credentials", () => {
 test("applies bounded crawl defaults and restricts capture to the start host", () => {
   const config = resolveWebCrawlConfig({}, "https://www.cabodaroca.pt/");
   assert.deepEqual(config.allowedHosts, ["www.cabodaroca.pt"]);
-  assert.equal(config.maxPages, 100);
+  assert.equal(config.maxPages, 500);
   assert.equal(config.discoveryMode, "sitemap");
   assert.equal(config.followNext, true);
   assert.equal(config.captureAssets, true);
   assert.equal(config.captureMode, "http_ssr");
   assert.throws(
-    () => resolveWebCrawlConfig({ maxPages: 101 }, "https://www.cabodaroca.pt/"),
-    /less than or equal to 100/i
+    () => resolveWebCrawlConfig({ maxPages: 5001 }, "https://www.cabodaroca.pt/"),
+    /less than or equal to 5000/i
   );
 });
 
@@ -69,7 +69,7 @@ test("new URLs default to active daily sitemap monitoring and an immediate check
   assert.equal(input.checkIntervalMinutes, 1440);
   assert.equal(input.enqueueInitialCheck, true);
   assert.equal(input.crawlConfig.discoveryMode, "sitemap");
-  assert.equal(input.crawlConfig.maxPages, 100);
+  assert.equal(input.crawlConfig.maxPages, 500);
 });
 
 test("web source identity and provenance cannot be edited", () => {

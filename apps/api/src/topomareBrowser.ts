@@ -27,6 +27,12 @@ export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
   {
     provider: "platform",
     method: "GET",
+    externalPath: "/api/v1/integrations/climbing-ingest/view-authorization",
+    upstreamPath: "/v1/integrations/climbing-ingest/view-authorization"
+  },
+  {
+    provider: "platform",
+    method: "GET",
     externalPath: "/api/v1/integrations/climbing-ingest/operation-authorization",
     upstreamPath: "/v1/integrations/climbing-ingest/operation-authorization"
   },
@@ -110,6 +116,17 @@ export const TopomareSubmissionAuthorizationSchema = z.object({
 }).strict();
 
 export type TopomareSubmissionAuthorization = z.infer<typeof TopomareSubmissionAuthorizationSchema>;
+
+export const TopomareViewAuthorizationSchema = z.object({
+  schemaVersion: z.literal(1),
+  authorized: z.literal(true),
+  applicationKey: z.literal("climbing-ingest"),
+  permissionKey: z.literal("climbing_ingest.view"),
+  topomareUserId: UuidSchema,
+  accountStatus: z.literal("ACTIVE")
+}).strict();
+
+export type TopomareViewAuthorization = z.infer<typeof TopomareViewAuthorizationSchema>;
 
 export const TopomareReviewAuthorizationSchema = z.object({
   schemaVersion: z.literal(1),
@@ -481,6 +498,34 @@ export class TopomareBrowserUpstream {
       throw new TopomareBrowserError(
         "central_response_invalid",
         "Platform returned an invalid Rockingest submission authorization.",
+        502
+      );
+    }
+    return parsed.data;
+  }
+
+  async requireViewAuthorization(
+    context: TopomareBrowserRequestContext
+  ): Promise<TopomareViewAuthorization> {
+    requireNoBrowserAuthorization(context);
+    const response = await this.fetch({
+      method: "GET",
+      pathAndQuery: "/v1/integrations/climbing-ingest/view-authorization",
+      context
+    });
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new TopomareBrowserError(
+        "central_rejected",
+        "Platform denied Rockingest view authorization.",
+        response.status === 401 ? 401 : response.status === 403 ? 403 : 502
+      );
+    }
+    const parsed = TopomareViewAuthorizationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new TopomareBrowserError(
+        "central_response_invalid",
+        "Platform returned an invalid Rockingest view authorization.",
         502
       );
     }

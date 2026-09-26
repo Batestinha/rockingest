@@ -96,11 +96,67 @@ def _compact_table_rows(rows: Any) -> list[dict[str, Any]]:
             {
                 "rowIndex": row.get("rowIndex"),
                 "text": _truncate_text(text, MAX_RUNTIME_REVIEW_ROW_TEXT_CHARS),
+                "cells": [
+                    {"columnIndex": cell.get("columnIndex"), "text": _truncate_text(cell.get("text"), 500)}
+                    for cell in row.get("cells", [])[:32] if isinstance(cell, dict)
+                ] if isinstance(row.get("cells"), list) else [],
                 "boundingBox": row.get("boundingBox") if isinstance(row.get("boundingBox"), dict) else None,
                 "domPath": row.get("domPath") if isinstance(row.get("domPath"), str) else None,
             }
         )
     return compacted
+
+
+def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Deterministic hints for Codex; the agent must verify them against the source."""
+    if not isinstance(artifact, dict) or (artifact.get("source") or {}).get("kind") != "web_snapshot":
+        return None
+    issues: list[dict[str, Any]] = []
+    source_rows = 0
+    route_types = {"sport_route", "boulder_problem", "multipitch_route"}
+    for table in artifact.get("tables", []):
+        if not isinstance(table, dict):
+            continue
+        headers = [str(value.get("text") or "") if isinstance(value, dict) else str(value)
+                   for value in table.get("headers", [])]
+        keys = [value.casefold().strip() for value in headers]
+        name_indexes = [index for index, value in enumerate(keys) if value in {"name", "route name", "nome", "nome da via", "via"}]
+        if len(name_indexes) != 1 or not any(value in {"grade", "grau", "difficulty", "dificuldade", "cotacao", "cotação"} for value in keys):
+            continue
+        table_key = table.get("tableKey") or table.get("renderedTableKey")
+        if not isinstance(table_key, str):
+            continue
+        for row in table.get("rows", []):
+            if not isinstance(row, dict) or not isinstance(row.get("cells"), list):
+                continue
+            cells = {cell.get("columnIndex"): str(cell.get("text") or "").strip()
+                     for cell in row["cells"] if isinstance(cell, dict)}
+            if any(cell.get("header") or cell.get("columnHeader") for cell in row["cells"] if isinstance(cell, dict)):
+                continue
+            name = cells.get(name_indexes[0], "")
+            if not name:
+                continue
+            source_rows += 1
+            row_index = row.get("rowIndex")
+            matching = [candidate for candidate in candidates
+                        if candidate.get("entity_type") in route_types
+                        and isinstance(candidate.get("normalized_payload"), dict)
+                        and candidate["normalized_payload"].get("tableKey") == table_key
+                        and candidate["normalized_payload"].get("renderedTableRowIndex") == row_index]
+            reason = "missing_route" if not matching else "duplicate_route" if len(matching) != 1 else None
+            if len(matching) == 1:
+                context = (matching[0].get("raw_payload") or {}).get("tableContext") or {}
+                columns = context.get("sourceColumns") if isinstance(context, dict) else None
+                expected = [{"columnIndex": index, "header": header, "rawValue": cells.get(index, "")}
+                            for index, header in enumerate(headers)]
+                if columns != expected:
+                    reason = "source_columns_missing_or_changed"
+            if reason:
+                issues.append({"tableKey": table_key, "rowIndex": row_index, "name": name,
+                               "sourceText": _truncate_text(row.get("text"), 700),
+                               "candidateIds": [str(candidate.get("id") or "") for candidate in matching], "reason": reason})
+    return {"sourceRouteRows": source_rows, "issueCount": len(issues), "issues": issues[:100],
+            "issuesTruncated": len(issues) > 100}
 
 
 def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
@@ -113,6 +169,8 @@ def compact_runtime_review_artifact(artifact: Any) -> dict[str, Any]:
     }
     if isinstance(artifact.get("ocrRegionSet"), dict):
         compacted["ocrRegionSet"] = artifact["ocrRegionSet"]
+    if isinstance(artifact.get("nativeLayoutText"), str):
+        compacted["nativeLayoutText"] = _truncate_text(artifact["nativeLayoutText"], 30000)
     source = artifact.get("source")
     if isinstance(source, dict):
         compacted["source"] = {
@@ -277,6 +335,9 @@ def build_runtime_review_request(
         ],
         "reviewReasons": list(reasons),
     }
+    audit = source_route_table_audit(page.artifact, deterministic_candidates)
+    if audit is not None:
+        request["sourceRouteTableAudit"] = audit
     if include_image and page.image_storage_path:
         request["imageStoragePath"] = page.image_storage_path
     return request

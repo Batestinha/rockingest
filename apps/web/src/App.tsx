@@ -19,6 +19,7 @@ function currentLocation():Location {
 function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   const {message}=AntApp.useApp();
   const [location,setLocation]=useState<Location>(currentLocation);
+  const visibleView=location.view==="settings"&&!access.configure?"queue":location.view;
   useEffect(()=>{const pop=()=>setLocation(currentLocation());window.addEventListener("popstate",pop);return()=>window.removeEventListener("popstate",pop);},[]);
   const navigate=(next:Location)=>{
     const query=new URLSearchParams({view:next.view});if(next.sourceId)query.set("source",next.sourceId);
@@ -29,39 +30,40 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
     <Header className="app-header">
       <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
       <nav className="workspace-nav" aria-label="Rockingest workspace">
-        <Button type={location.view!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>Source queue</Button>
-        <Button type={location.view==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>Settings</Button>
+        <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>Source queue</Button>
+        {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>Settings</Button>:null}
       </nav>
       <Space wrap className="session-actions"><Text className="signed-in-user">{session.user.displayName}</Text>
         <Button icon={<Home size={16}/>} href="/api/v1/auth/hub">{authCopy().hub}</Button>
         <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>
     </Header>
     <Content className="workspace-content">
-      {location.view==="queue"?<SourceQueueScreen access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
-      {location.view==="source"&&location.sourceId?<SourceDetailScreen key={location.sourceId} sourceId={location.sourceId} access={access} onBack={()=>navigate({view:"queue"})}/>:null}
-      {location.view==="settings"?<SourceSettings access={access}/>:null}
+      {visibleView==="queue"?<SourceQueueScreen access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
+      {visibleView==="source"&&location.sourceId?<SourceDetailScreen key={location.sourceId} sourceId={location.sourceId} access={access} onBack={()=>navigate({view:"queue"})}/>:null}
+      {visibleView==="settings"?<SourceSettings access={access}/>:null}
     </Content>
   </Layout>;
 }
 function SessionBoundary(){
   const generation=useRef(0);const stopped=useRef(false);
   const [session,setSession]=useState<Session>();
-  const [access,setAccess]=useState<WorkspaceAccess>({review:false,operate:false,submit:false,configure:false});
+  const [access,setAccess]=useState<WorkspaceAccess>({view:false,review:false,operate:false,submit:false,configure:false});
   const [loading,setLoading]=useState(true);const [error,setError]=useState<string>();
   const load=useCallback(()=>{
     if(stopped.current)return;
     const attempt=++generation.current;
     void ingestApi.session().then(async value=>{
-      const [review,operate,configure]=await Promise.allSettled([
-        ingestApi.reviewAuthorization(),ingestApi.operationAuthorization(),ingestApi.configurationAuthorization()]);
-      for(const result of [review,operate,configure]){
+      const [view,review,operate,configure]=await Promise.allSettled([
+        ingestApi.viewAuthorization(),ingestApi.reviewAuthorization(),ingestApi.operationAuthorization(),
+        ingestApi.configurationAuthorization()]);
+      for(const result of [view,review,operate,configure]){
         if(result.status==="fulfilled"&&result.value.topomareUserId!==value.user.id)
           throw new ApiError(502,"identity_projection_mismatch","Platform returned inconsistent session identities.");
         if(result.status==="rejected"&&(!(result.reason instanceof ApiError)||result.reason.status!==403))throw result.reason;
       }
-      const next={review:review.status==="fulfilled",operate:operate.status==="fulfilled",
+      if(view.status!=="fulfilled")throw new ApiError(403,"application_access_denied","This account has no Rockingest view grant.");
+      const next={view:true,review:review.status==="fulfilled",operate:operate.status==="fulfilled",
         submit:review.status==="fulfilled",configure:configure.status==="fulfilled"};
-      if(!Object.values(next).some(Boolean))throw new ApiError(403,"application_access_denied","This account has no Rockingest workspace grant.");
       if(attempt!==generation.current)return;
       resetLoginAttempt();setAccess(next);setSession(value);setError(undefined);
     }).catch((reason:unknown)=>{

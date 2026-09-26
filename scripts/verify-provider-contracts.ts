@@ -21,7 +21,8 @@ import {
   TopomareConfigurationAuthorizationSchema,
   TopomareOperationAuthorizationSchema,
   TopomareReviewAuthorizationSchema,
-  TopomareSubmissionAuthorizationSchema
+  TopomareSubmissionAuthorizationSchema,
+  TopomareViewAuthorizationSchema
 } from "../apps/api/src/topomareBrowser.js";
 
 function requiredRoot(name: string): string {
@@ -56,6 +57,7 @@ const platform = await import(pathToFileURL(resolve(
   ClimbingIngestOperationAuthorizationV1Schema: { parse(value: unknown): unknown };
   ClimbingIngestSubmissionAuthorizationV1Schema: { parse(value: unknown): unknown };
   ClimbingIngestConfigurationAuthorizationV1Schema: { parse(value: unknown): unknown };
+  ClimbingIngestViewAuthorizationV1Schema: { parse(value: unknown): unknown };
 };
 
 const boundary = platform.CLIMBING_INGEST_BROWSER_SESSION_BOUNDARY_V3;
@@ -107,6 +109,18 @@ const reviewFixture = TopomareReviewAuthorizationSchema.parse({
 assert.deepEqual(
   platform.ClimbingIngestReviewAuthorizationV1Schema.parse(reviewFixture),
   reviewFixture
+);
+const viewFixture = TopomareViewAuthorizationSchema.parse({
+  schemaVersion: 1,
+  authorized: true,
+  applicationKey: "climbing-ingest",
+  permissionKey: "climbing_ingest.view",
+  topomareUserId: "11111111-1111-4111-8111-111111111111",
+  accountStatus: "ACTIVE"
+});
+assert.deepEqual(
+  platform.ClimbingIngestViewAuthorizationV1Schema.parse(viewFixture),
+  viewFixture
 );
 const operationFixture = TopomareOperationAuthorizationSchema.parse({
   schemaVersion: 1,

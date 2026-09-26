@@ -48,7 +48,7 @@ class WebCaptureConfig:
     max_redirects: int = 5
     max_response_bytes: int = 8 * 1024 * 1024
     max_total_bytes: int = 256 * 1024 * 1024
-    max_pages: int = 200
+    max_pages: int = 5000
     max_sitemaps: int = 32
     max_sitemap_depth: int = 3
     minimum_request_interval_seconds: float = 0.25
@@ -94,7 +94,7 @@ class WebCaptureConfig:
                 1024 * 1024,
                 2 * 1024 * 1024 * 1024,
             ),
-            max_pages=_integer("WEB_CAPTURE_MAX_PAGES", 200, 1, 5000),
+            max_pages=_integer("WEB_CAPTURE_MAX_PAGES", 5000, 1, 5000),
             max_sitemaps=_integer("WEB_CAPTURE_MAX_SITEMAPS", 32, 1, 200),
             max_sitemap_depth=_integer("WEB_CAPTURE_MAX_SITEMAP_DEPTH", 3, 0, 8),
             minimum_request_interval_seconds=_number(

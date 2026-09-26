@@ -24,6 +24,7 @@ const exactRoutes = [
   "/api/v1/auth/logout",
   "/api/v1/auth/hub",
   "/api/v1/auth/logout/workspace",
+  "/api/v1/integrations/climbing-ingest/view-authorization",
   "/api/v1/integrations/climbing-ingest/review-authorization",
   "/api/v1/integrations/climbing-ingest/operation-authorization",
   "/api/v1/integrations/climbing-ingest/submission-authorization",

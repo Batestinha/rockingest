@@ -5,6 +5,7 @@ import unittest
 from climbing_ingest_worker.llm import (
     candidate_fingerprint,
     compact_runtime_review_artifact,
+    source_route_table_audit,
     with_deterministic_provenance,
 )
 from climbing_ingest_worker.parsers import PageArtifact
@@ -71,6 +72,28 @@ class DeterministicProvenanceTest(unittest.TestCase):
         )
         self.assertEqual(compacted["source"]["snapshotSha256"], "a" * 64)
         self.assertEqual(compacted["webSnapshot"]["capture"]["discoveryMode"], "sitemap")
+
+    def test_source_route_audit_points_agent_at_lost_rows_and_columns(self) -> None:
+        artifact = {"source": {"kind": "web_snapshot"}, "tables": [{"tableKey": "routes",
+            "headers": ["Route Name", "Grade", "Opened by"], "rows": [
+                {"rowIndex": 0, "text": "Stone | 6b | Alice", "cells": [
+                    {"columnIndex": 0, "text": "Stone"}, {"columnIndex": 1, "text": "6b"},
+                    {"columnIndex": 2, "text": "Alice"}]},
+                {"rowIndex": 1, "text": "Wall | 7a | Bob", "cells": [
+                    {"columnIndex": 0, "text": "Wall"}, {"columnIndex": 1, "text": "7a"},
+                    {"columnIndex": 2, "text": "Bob"}]}]}]}
+        candidates = [{"id": "candidate-1", "entity_type": "sport_route",
+            "normalized_payload": {"tableKey": "routes", "renderedTableRowIndex": 0},
+            "raw_payload": {"name": {"value": "Stone"}}}]
+        audit = source_route_table_audit(artifact, candidates)
+        self.assertEqual(audit["sourceRouteRows"], 2)
+        self.assertEqual([issue["reason"] for issue in audit["issues"]],
+                         ["source_columns_missing_or_changed", "missing_route"])
+
+    def test_pdf_native_layout_reaches_runtime_reviewer(self) -> None:
+        layout = "7  Traverse  6b  EXPO!  First ascent 2007"
+        compacted = compact_runtime_review_artifact({"nativeLayoutText": layout})
+        self.assertEqual(compacted["nativeLayoutText"], layout)
 
 
 if __name__ == "__main__":

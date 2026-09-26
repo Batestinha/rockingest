@@ -1602,6 +1602,7 @@ class DoclingParser:
             raise ValueError("Selected source page range is invalid or exceeds 256 pages")
         for page_number in range(first, last + 1):
             native = native_pdf_text(path, page_number) if is_pdf else []
+            native_layout_text = native_pdf_layout_text(path, page_number) if is_pdf else ""
             # One Docling result and one rendered page live at a time. The
             # converter/model is reused; document-level markdown is never OCR.
             pages = self._layout_pages(media_type, path, storage_dir, source_document_id, ingestion_run_id,
@@ -1638,6 +1639,10 @@ class DoclingParser:
             vectors = native_pdf_vectors(path, page_number, width, height) if is_pdf else None
             artifact = {**page.artifact, "mode": "region_grounded_v2", "ocrRegionSet": regions,
                         "nativeTextBlocks": native, "engineManifest": manifest}
+            if native_layout_text:
+                # Source-native text is review evidence, not an admitted OCR
+                # transcript. The reviewer must compare it with page pixels.
+                artifact["nativeLayoutText"] = native_layout_text
             if vectors is not None:
                 artifact["nativePdfObjects"] = vectors
             artifact["textBlocks"] = [
@@ -1665,6 +1670,19 @@ def native_pdf_page_count(path: Path) -> int:
     if not match or not 1 <= int(match[1]) <= 100000:
         raise ValueError("PDF page count is unavailable or exceeds the bounded document limit")
     return int(match[1])
+
+
+def native_pdf_layout_text(path: Path, page_number: int) -> str:
+    from .pdf_page_input import isolated_pdf_page
+    with isolated_pdf_page(path, page_number) as selected, tempfile.TemporaryDirectory(prefix="native-pdf-layout-") as directory:
+        output = Path(directory) / "page.txt"
+        process = subprocess.run(["pdftotext", "-f", "1", "-l", "1", "-layout", "-nopgbrk",
+                                  str(selected), str(output)], capture_output=True, timeout=60)
+        if process.returncode or not output.is_file():
+            raise RuntimeError("Native PDF layout text extraction failed")
+        if output.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("Native PDF page layout text exceeds output bound")
+        return output.read_text(encoding="utf-8", errors="replace")
 
 
 def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:

@@ -62,12 +62,19 @@ export const TableGradeVariantSchema = z.object({
   equivalentToColumnIndex: z.number().int().min(0).max(255).optional()
 }).strict();
 
+export const TableSourceColumnSchema = z.object({
+  columnIndex: z.number().int().min(0).max(255),
+  header: z.string().max(500),
+  rawValue: z.string().max(2000)
+}).strict();
+
 /** Source table evidence; conditional grades never select the route's scalar grade. */
 export const CandidateTableContextSchema = z.object({
   subsector: z.string().max(500).optional(),
   style: z.string().max(500).optional(),
   type: z.string().max(500).optional(),
-  gradeVariants: z.array(TableGradeVariantSchema).max(16).optional()
+  gradeVariants: z.array(TableGradeVariantSchema).max(16).optional(),
+  sourceColumns: z.array(TableSourceColumnSchema).max(64).optional()
 }).strict();
 
 export const RouteBaseCandidateSchema = z.object({

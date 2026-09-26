@@ -5,7 +5,7 @@ import {
   registerWorkspaceFacadeHooks,
   workspaceFacadeRewriteUrl
 } from "./workspaceFacade.js";
-import type { TopomareBrowserRequestContext } from "./topomareBrowser.js";
+import { TopomareBrowserError, type TopomareBrowserRequestContext } from "./topomareBrowser.js";
 
 const userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const webSourceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -29,6 +29,10 @@ function platform() {
     async requireSession() {
       calls.push("session");
       return { authenticated: true as const, user: { id: userId, displayName: "Editor" } };
+    },
+    async requireViewAuthorization() {
+      calls.push("view");
+      return { topomareUserId: userId } as never;
     },
     async requireReviewAuthorization() {
       calls.push("review");
@@ -69,6 +73,29 @@ test("source workflow status uses the review grant without granting operational 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { query: { sourceId: webSourceId } });
     assert.deepEqual(authorization.calls, ["session", "review"]);
+  } finally { await app.close(); }
+});
+
+test("Viewer may read sources but cannot read provider settings", async () => {
+  const app = Fastify({ rewriteUrl: workspaceFacadeRewriteUrl });
+  const authorization = platform();
+  authorization.requireConfigurationAuthorization = async () => {
+    authorization.calls.push("configure");
+    throw new TopomareBrowserError("central_rejected", "Configuration grant required", 403);
+  };
+  await registerWorkspaceFacadeHooks(app, {
+    platform: authorization,
+    database: { async query() { return { rowCount: 0, rows: [] }; }, async connect() { throw new Error("No mutation expected"); } }
+  });
+  app.get("/api/internal/source-queue", async () => ({ items: [] }));
+  app.get("/api/internal/source-settings", async () => ({ readiness: "private" }));
+  try {
+    const sources = await app.inject({ method: "GET", url: "/api/workspace/v1/source-queue", headers: mutationHeaders });
+    assert.equal(sources.statusCode, 200);
+    const settings = await app.inject({ method: "GET", url: "/api/workspace/v1/source-settings", headers: mutationHeaders });
+    assert.equal(settings.statusCode, 403);
+    assert.ok(!settings.body.includes("private"));
+    assert.deepEqual(authorization.calls, ["session", "view", "session", "configure"]);
   } finally { await app.close(); }
 });
 

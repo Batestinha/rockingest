@@ -43,6 +43,10 @@ function platform(input: {
       calls.push("session");
       return { authenticated: true as const, user: { id: userId, displayName: "Editor" } };
     },
+    async requireViewAuthorization() {
+      calls.push("view");
+      return projection("climbing_ingest.view") as never;
+    },
     async requireReviewAuthorization() {
       calls.push("review");
       return projection("climbing_ingest.review") as never;
@@ -73,6 +77,16 @@ test("authorizes a fresh operation projection and derives the actor from Platfor
 
   assert.deepEqual(calls, ["context", "session", "operate"]);
   assert.deepEqual(authorization.actor, { topomareUserId: userId, displayName: "Editor" });
+});
+
+test("authorizes read with only the view projection", async () => {
+  const calls: string[] = [];
+  const authorization = await authorizeWorkspaceRequest(platform({ calls }), {
+    host: "rockingest.topomare.de"
+  }, { permission: "read", mutation: false });
+  assert.deepEqual(calls, ["context", "session", "view"]);
+  assert.equal(authorization.permission, "read");
+  assert.equal(authorization.actor.topomareUserId, userId);
 });
 
 test("rejects a projection UUID that differs from the authenticated session", async () => {

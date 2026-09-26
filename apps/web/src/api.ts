@@ -34,7 +34,7 @@ export const SourceQueueItemSchema = z.object({
   sourceId: UuidSchema, sourceKind: z.enum(["file","web"]), displayName: z.string(),
   sourceUrl: z.string().nullable(), documentId: UuidSchema.nullable(), cycleId: UuidSchema.nullable(),
   cycleState: z.string().nullable(), monitorState: z.string().nullable(),
-  status: z.enum(["processing","review","completed","suspended","ended","failed","removed"]),
+  status: z.enum(["processing","needs_attention","review","completed","suspended","ended","failed","removed"]),
   snapshotCount: z.number().int().nonnegative(), createdAt: IsoDateSchema
 }).strict();
 export const SourceQueuePageSchema = z.object({items:z.array(SourceQueueItemSchema),total:z.number().int().nonnegative(),pollAfterMs:z.number()}).strict();
@@ -45,24 +45,35 @@ export const SourceSettingsSchema=z.object({
 }).strict();
 export const SourceDetailSchema = z.object({
   source:z.object({kind:z.enum(["file","web"]),id:UuidSchema,documentId:UuidSchema.nullable(),
-    currentDocumentId:UuidSchema.nullable(),monitorState:z.string().nullable()}).strict(),
+    currentDocumentId:UuidSchema.nullable(),monitorState:z.string().nullable(),snapshotStatus:z.string().nullable(),
+    latestCheckStatus:z.string().nullable(),latestCheckError:z.string().nullable()}).strict(),
   cycle:z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict().nullable(),
   cycles:z.array(z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict()),
   currentCycleId:UuidSchema.nullable(),
   copyReady:z.boolean(),
   workflowBlockers:z.array(z.string()),
+  issues:z.array(z.object({id:UuidSchema,pageId:UuidSchema.nullable(),candidateId:UuidSchema.nullable(),
+    kind:z.string(),findingType:z.string().nullable(),rationale:z.string(),citedText:z.string().nullable(),
+    evidence:z.unknown().nullable()}).strict()),
+  coverageIssues:z.array(z.object({pageId:UuidSchema,tableKey:z.string(),rowIndex:z.number().int(),
+    sourceText:z.string(),sourceName:z.string(),code:z.enum(["missing_route_row","duplicate_route_row","wrong_route_name",
+      "wrong_route_grade","wrong_route_kind","missing_route_context","missing_route_columns"]),
+    candidateIds:z.array(UuidSchema)}).strict()),
   revision:z.string().regex(/^[a-f0-9]{64}$/u).nullable(),
-  pages:z.array(z.object({id:UuidSchema,pageNumber:z.number().int(),text:z.string(),imageUrl:z.string(),
+  pages:z.array(z.object({id:UuidSchema,pageNumber:z.number().int(),sourceUrl:z.string().nullable(),text:z.string(),imageUrl:z.string(),
     evidenceSha256:z.string(),proposedOutputSha256:z.string(),decision:z.enum(["approved","sent_back","pending"]),feedbackPrompt:z.string().nullable(),
     decisionActorId:UuidSchema.nullable(),
     facts:z.array(z.object({id:UuidSchema,entityType:z.string(),displayName:z.string().nullable(),payload:z.unknown(),citations:z.unknown(),proposalStatus:z.string().nullable(),
-      requiredParentFactIds:z.array(UuidSchema)}).strict())}).strict()),
+      requiredParentFactIds:z.array(UuidSchema)}).strict()),
+    unresolvedFacts:z.array(z.object({id:UuidSchema,entityType:z.string(),displayName:z.string().nullable(),payload:z.unknown(),citations:z.unknown(),
+      proposalStatus:z.string().nullable()}).strict())}).strict()),
   timeline:z.array(z.object({id:UuidSchema,kind:z.string(),at:IsoDateSchema,details:z.unknown()}).strict()),
   snapshots:z.array(z.object({id:UuidSchema,documentId:UuidSchema.nullable(),capturedAt:IsoDateSchema,archiveSha256:z.string().nullable(),status:z.string(),purgeReason:z.string().nullable()}).strict()),
   snapshotTotal:z.number().int().nonnegative(),
   batches:z.array(z.object({id:UuidSchema,total:z.number().int(),succeeded:z.number().int()}).strict()),
   grouping:z.object({revision:z.number().int(),groups:z.unknown()}).strict().nullable().optional(),
-  reviewSetSha256:z.string().nullable().optional(),readiness:z.unknown().nullable().optional(),
+  reviewSetSha256:z.string().nullable().optional(),readiness:z.object({ready:z.boolean(),
+    processing:z.boolean(),blockers:z.array(z.string()),publishableCount:z.number().int().nonnegative()}).strict().nullable().optional(),
   purgeReceipt:z.object({reason:z.string(),deletion:z.unknown(),created_at:IsoDateSchema}).strict().nullable().optional()
   ,retired:z.object({id:UuidSchema,created_at:IsoDateSchema}).strict().nullable()
 }).strict();
@@ -82,6 +93,7 @@ function authorizationSchema(permissionKey: string) {
 }
 
 export const ReviewAuthorizationSchema = authorizationSchema("climbing_ingest.review");
+export const ViewAuthorizationSchema = authorizationSchema("climbing_ingest.view");
 export const OperationAuthorizationSchema = authorizationSchema("climbing_ingest.operate");
 export const SubmissionAuthorizationSchema = authorizationSchema("climbing_ingest.submit");
 export const ConfigurationAuthorizationSchema = authorizationSchema("climbing_ingest.configure");
@@ -472,7 +484,7 @@ export const SettingsPageSchema = z.object({
 }).strict();
 
 export type Session = z.infer<typeof SessionSchema>;
-export type WorkspaceAccess = { review: boolean; operate: boolean; submit: boolean; configure: boolean };
+export type WorkspaceAccess = { view: boolean; review: boolean; operate: boolean; submit: boolean; configure: boolean };
 export type WorkspaceSummary = z.infer<typeof WorkspaceSummarySchema>;
 export type SourceWorkflow = z.infer<typeof SourceWorkflowSchema>;
 export type SourceDocument = z.infer<typeof SourceDocumentSchema>;
@@ -611,6 +623,7 @@ const EntityMutationSchema = z.object({}).passthrough();
 
 export const ingestApi = {
   session: () => requestJson("/api/v1/auth/session", SessionSchema, { signal: AbortSignal.timeout(10_000) }),
+  viewAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/view-authorization", ViewAuthorizationSchema),
   reviewAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/review-authorization", ReviewAuthorizationSchema),
   operationAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/operation-authorization", OperationAuthorizationSchema),
   submissionAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/submission-authorization", SubmissionAuthorizationSchema),
@@ -636,7 +649,7 @@ export const ingestApi = {
   webSources: () => requestJson(`${WORKSPACE}/web-sources?limit=100&offset=0`, WebSourceListSchema),
   createWebSource: (input: { displayName?: string; startUrl: string; sourceRights?: string }) => mutationJson(
     "POST", `${WORKSPACE}/web-sources`, z.object({ webSource: WebSourceSchema, check: GenericItemSchema.nullable() }).strict(),
-    { ...input, monitoringStatus: "active", checkIntervalMinutes: 1440, crawlConfig: { discoveryMode: "sitemap", maxPages: 100 }, enqueueInitialCheck: true }
+    { ...input, monitoringStatus: "active", checkIntervalMinutes: 1440, crawlConfig: { discoveryMode: "sitemap", maxPages: 500 }, enqueueInitialCheck: true }
   ),
   updateWebSource: (id: string, input: { monitoringStatus?: "active" | "paused"; checkIntervalMinutes?: number }) => mutationJson("PATCH", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}`, WebSourceMutationSchema, input),
   checkWebSource: (id: string) => mutationJson("POST", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}/checks`, EntityMutationSchema, {}),

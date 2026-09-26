@@ -1,0 +1,209 @@
+"""Independent full-source acceptance comparison for Rockingest E2E exports.
+
+The source inventories are produced from the supplied PDF and live source
+site. This program reads application output but never supplies it to the
+parser or the built-in Codex agents.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import unicodedata
+from collections import Counter
+from pathlib import Path
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+ROUTE_TYPES = {"boulder_problem", "sport_route", "multipitch_route"}
+NAME_HEADERS = {"name", "route name", "nome", "nome da via", "via"}
+GRADE_HEADERS = {"grade", "grau", "difficulty", "dificuldade", "cotação", "cotacao"}
+
+
+def norm(value: object) -> str:
+    return " ".join(unicodedata.normalize("NFC", str(value or "")).casefold().split())
+
+
+def url_key(value: str) -> tuple:
+    parts = urlsplit(value)
+    return (parts.scheme, parts.netloc, unicodedata.normalize("NFC", unquote(parts.path)),
+            tuple(sorted(parse_qsl(parts.query, keep_blank_values=True))))
+
+
+def cell(row: dict, index: int) -> str:
+    return str(next((item.get("text", "") for item in row.get("cells", [])
+                    if item.get("columnIndex") == index), "")).strip()
+
+
+def headers(table: dict) -> list[str]:
+    return [str(item.get("text", "")) if isinstance(item, dict) else str(item)
+            for item in table.get("headers", [])]
+
+
+def route_tables(artifact: dict) -> list[dict]:
+    result = []
+    for table in artifact.get("tables", []):
+        values = [norm(value) for value in headers(table)]
+        if any(value in NAME_HEADERS for value in values) and any(value in GRADE_HEADERS for value in values):
+            result.append(table)
+    return result
+
+
+def route_rows(table: dict) -> list[dict]:
+    names = [norm(value) for value in headers(table)]
+    name_index = next(index for index, value in enumerate(names) if value in NAME_HEADERS)
+    return [row for row in table.get("rows", []) if cell(row, name_index)
+            and not any(item.get("header") or item.get("columnHeader") for item in row.get("cells", []))]
+
+
+def field(payload: dict, key: str) -> str:
+    value = payload.get(key)
+    return str(value.get("value") or "") if isinstance(value, dict) else ""
+
+
+def kind_from_fields(fields: dict) -> str | None:
+    values = " ".join(str(value) for key, value in fields.items()
+                      if norm(key) in {"style", "estilo", "type", "tipo", "single/multipitch",
+                                       "single/multipitch/boulder"}).casefold()
+    if re.search(r"\b(?:boulder|bloco)\b", values):
+        return "boulder_problem"
+    if re.search(r"\bmultipitch\b", values):
+        return "multipitch_route"
+    return None
+
+
+def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
+    snapshot = app.get("site") or {}
+    if snapshot.get("snapshotStatus") != "completed":
+        issues.append({"source": "site", "code": "snapshot_incomplete", "status": snapshot.get("snapshotStatus")})
+    expected_pages = {url_key(page["url"]): page for page in source["pages"]}
+    actual_pages = {url_key(page["sourceUrl"]): page for page in snapshot.get("pages", [])}
+    for key, expected in expected_pages.items():
+        actual = actual_pages.get(key)
+        if actual is None:
+            issues.append({"source": "site", "code": "missing_page", "url": expected["url"]})
+            continue
+        expected_tables = expected["tables"]
+        actual_tables = route_tables(actual.get("artifact") or {})
+        if len(expected_tables) != len(actual_tables):
+            issues.append({"source": "site", "code": "route_table_count", "url": expected["url"],
+                           "expected": len(expected_tables), "actual": len(actual_tables)})
+        for expected_table, actual_table in zip(expected_tables, actual_tables):
+            rows = route_rows(actual_table)
+            if len(rows) != len(expected_table["rows"]):
+                issues.append({"source": "site", "code": "route_row_count", "url": expected["url"],
+                               "expected": len(expected_table["rows"]), "actual": len(rows)})
+            table_key = actual_table.get("tableKey") or actual_table.get("renderedTableKey")
+            actual_headers = headers(actual_table)
+            for row_number, (original, captured) in enumerate(zip(expected_table["rows"], rows)):
+                fields = original["fields"]
+                original_values = list(fields.values())
+                if len(original_values) != len(actual_headers) or any(
+                        norm(value) != norm(cell(captured, index)) for index, value in enumerate(original_values)):
+                    issues.append({"source": "site", "code": "captured_row_differs", "url": expected["url"],
+                                   "row": row_number, "name": next((value for key, value in fields.items()
+                                                        if norm(key) in NAME_HEADERS), "")})
+                matching = [candidate for candidate in actual.get("candidates", [])
+                            if candidate.get("entityType") in ROUTE_TYPES
+                            and (candidate.get("normalizedPayload") or {}).get("tableKey") == table_key
+                            and (candidate.get("normalizedPayload") or {}).get("renderedTableRowIndex") == captured.get("rowIndex")]
+                if len(matching) != 1:
+                    issues.append({"source": "site", "code": "candidate_count", "url": expected["url"],
+                                   "row": row_number, "actual": len(matching)})
+                    continue
+                candidate = matching[0]
+                payload = candidate.get("rawPayload") or {}
+                source_name = next((str(value) for key, value in fields.items() if norm(key) in NAME_HEADERS), "")
+                candidate_name = field(payload, "name") or candidate.get("displayName", "")
+                if norm(source_name).removesuffix(" copiar") != norm(candidate_name) and not (
+                        source_name in {"?", "??"} and (candidate.get("normalizedPayload") or {}).get("sourceNameState") == "source_placeholder"):
+                    issues.append({"source": "site", "code": "candidate_name", "url": expected["url"], "row": row_number})
+                grade = next((str(value) for key, value in fields.items() if norm(key) in GRADE_HEADERS), "")
+                grade_value = field(payload, "grade")
+                grade_raw = str((payload.get("grade") or {}).get("raw") or "")
+                variants = (payload.get("tableContext") or {}).get("gradeVariants") or []
+                if grade and norm(grade) not in {norm(grade_value), norm(grade_raw)} and not (
+                        grade_value and norm(grade).startswith(norm(grade_value) + " (")) and not any(
+                        norm(grade) == norm(item.get("rawValue")) for item in variants) and not (
+                        grade.startswith("Proj.") and "proj" in norm(field(payload, "description"))):
+                    issues.append({"source": "site", "code": "candidate_grade", "url": expected["url"], "row": row_number})
+                columns = (payload.get("tableContext") or {}).get("sourceColumns") or []
+                expected_columns = [{"columnIndex": index, "header": header, "rawValue": original_values[index]}
+                                    for index, header in enumerate(fields)]
+                if columns != expected_columns:
+                    issues.append({"source": "site", "code": "candidate_columns", "url": expected["url"], "row": row_number})
+                required_kind = kind_from_fields(fields)
+                if required_kind and candidate.get("entityType") != required_kind:
+                    issues.append({"source": "site", "code": "candidate_kind", "url": expected["url"], "row": row_number,
+                                   "expected": required_kind, "actual": candidate.get("entityType")})
+    for key, actual in actual_pages.items():
+        if key not in expected_pages:
+            issues.append({"source": "site", "code": "unexpected_page", "url": actual["sourceUrl"]})
+    return {"expectedPages": len(expected_pages), "capturedPages": len(actual_pages),
+            "expectedRouteRows": sum(len(table["rows"]) for page in source["pages"] for table in page["tables"])}
+
+
+def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
+    document = app.get("pdf") or {}
+    if source["pdfSha256"] != document.get("sourceSha256"):
+        issues.append({"source": "pdf", "code": "wrong_source_hash"})
+    page_map = {page["pageNumber"]: page for page in document.get("pages", [])}
+    for original in source["routes"]:
+        page = page_map.get(original["pageNumber"])
+        if page is None:
+            issues.append({"source": "pdf", "code": "missing_page", "page": original["pageNumber"]})
+            continue
+        candidates = [candidate for candidate in page.get("candidates", [])
+                      if candidate.get("entityType") == "boulder_problem"]
+        name = norm(original["name"])
+        matching = [candidate for candidate in candidates if norm(field(candidate.get("rawPayload") or {}, "name")
+                    or candidate.get("displayName")) == name]
+        if original["name"] in {"?", "??"}:
+            matching = [candidate for candidate in candidates if
+                        str(field(candidate.get("rawPayload") or {}, "sourceLabel")) == str(original["label"])
+                        and (candidate.get("normalizedPayload") or {}).get("sourceNameState") == "source_placeholder"]
+        if len(matching) != 1:
+            issues.append({"source": "pdf", "code": "candidate_count", "page": original["pageNumber"],
+                           "name": original["name"], "label": original["label"], "actual": len(matching)})
+            continue
+        payload = matching[0].get("rawPayload") or {}
+        grade = field(payload, "grade")
+        grade_raw = str((payload.get("grade") or {}).get("raw") or "")
+        source_grade = original["grade"]
+        if source_grade and norm(source_grade) not in {norm(grade), norm(grade_raw)} and not (
+                source_grade == "Proj." and "proj" in norm(field(payload, "description"))):
+            issues.append({"source": "pdf", "code": "grade", "page": original["pageNumber"], "name": original["name"]})
+        description = field(payload, "description")
+        if original["description"] and norm(original["description"]) not in norm(description):
+            issues.append({"source": "pdf", "code": "description", "page": original["pageNumber"], "name": original["name"]})
+        first_ascent = field(payload, "firstAscent")
+        if original["firstAscent"] and norm(original["firstAscent"]) not in norm(first_ascent):
+            issues.append({"source": "pdf", "code": "first_ascent", "page": original["pageNumber"], "name": original["name"]})
+        if original["expo"] and "expo!" not in norm(description):
+            issues.append({"source": "pdf", "code": "expo_warning", "page": original["pageNumber"], "name": original["name"]})
+    return {"expectedPages": 5, "capturedPages": len(page_map), "expectedRoutes": len(source["routes"]),
+            "descriptions": sum(bool(row["description"]) for row in source["routes"]),
+            "firstAscents": sum(bool(row["firstAscent"]) for row in source["routes"]),
+            "expoWarnings": sum(row["expo"] for row in source["routes"])}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--site-inventory", required=True)
+    parser.add_argument("--pdf-inventory", required=True)
+    parser.add_argument("--app-export", required=True)
+    parser.add_argument("--report", required=True)
+    args = parser.parse_args()
+    load = lambda path: json.loads(Path(path).read_text(encoding="utf-8"))
+    app = load(args.app_export)
+    issues: list[dict] = []
+    summary = {"site": compare_site(load(args.site_inventory), app, issues),
+               "pdf": compare_pdf(load(args.pdf_inventory), app, issues)}
+    report = {"passed": not issues, "summary": summary, "issueCounts": dict(Counter(item["code"] for item in issues)),
+              "issues": issues}
+    Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"passed": not issues, "summary": summary, "issueCounts": report["issueCounts"]}))
+    raise SystemExit(0 if not issues else 1)
+
+
+if __name__ == "__main__":
+    main()

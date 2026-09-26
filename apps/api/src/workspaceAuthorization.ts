@@ -3,7 +3,6 @@ import {
   requireBrowserMutationCsrf,
   requireNoBrowserAuthorization,
   requireTopomareIdentityMatch,
-  TopomareBrowserError,
   type TopomareBrowserRequestContext,
   type TopomareBrowserSession,
   type TopomareBrowserUpstream
@@ -27,6 +26,7 @@ export type WorkspacePlatformAuthorization = Pick<
   TopomareBrowserUpstream,
   | "context"
   | "requireSession"
+  | "requireViewAuthorization"
   | "requireReviewAuthorization"
   | "requireOperationAuthorization"
   | "requireSubmissionAuthorization"
@@ -54,14 +54,10 @@ export async function authorizeWorkspaceRequest(
   // request, so revoked sessions/grants fail closed.
   const session = await platform.requireSession(context);
   if (input.permission === 'read') {
-    for (const grant of ['requireReviewAuthorization','requireOperationAuthorization','requireConfigurationAuthorization'] as const) {
-      try {
-        const projection = await platform[grant](context);
-        assertProjectionIdentity(session,projection.topomareUserId);
-        return {actor:{topomareUserId:session.user.id,displayName:session.user.displayName},context,permission:input.permission,session};
-      } catch(error) { if (!(error instanceof TopomareBrowserError) || error.statusCode !== 403) throw error; }
-    }
-    throw new TopomareBrowserError('central_rejected','No Rockingest workspace grant',403);
+    const projection = await platform.requireViewAuthorization(context);
+    assertProjectionIdentity(session, projection.topomareUserId);
+    return { actor: { topomareUserId: session.user.id, displayName: session.user.displayName },
+      context, permission: input.permission, session };
   }
   const projection = input.permission === "review"
     ? await platform.requireReviewAuthorization(context)

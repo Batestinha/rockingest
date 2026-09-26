@@ -29,6 +29,7 @@ class FixtureSite:
         self.deny_cdn_robots = False
         self.root_redirect_to_asset = False
         self.root_redirect_to_page_host = False
+        self.root_redirect_to_www = False
         self.cross_origin_next = False
         self.deny_pages_robots = False
 
@@ -57,6 +58,8 @@ class FixtureSite:
             return httpx.Response(302, headers={"Location": "https://cdn.example/redirected-page"})
         if host == "guide.example" and path == "/" and self.root_redirect_to_page_host:
             return httpx.Response(302, headers={"Location": "https://pages.example/page/2"})
+        if host == "guide.example" and path == "/" and self.root_redirect_to_www:
+            return httpx.Response(301, headers={"Location": "https://www.guide.example/"})
         if host == "guide.example" and path == "/" and self.cross_origin_next:
             return httpx.Response(
                 200,
@@ -372,6 +375,17 @@ class CaptureTests(unittest.TestCase):
             ("cdn.example", "/redirected-page"),
             {(request.url.host, urlsplit(str(request.url)).path) for request in self.site.requests},
         )
+
+    def test_apex_redirect_to_exact_www_host_is_captured_after_robots_check(self) -> None:
+        self.site.root_redirect_to_www = True
+        job = CheckJob(**{**self.job.__dict__, "crawl_config": {
+            "discoveryMode": "single", "followNext": False, "captureAssets": False}})
+        result = self.engine.capture(job, [])
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.pages[0].final_url, "https://www.guide.example/")
+        requests = [(request.url.host, urlsplit(str(request.url)).path) for request in self.site.requests]
+        self.assertLess(requests.index(("www.guide.example", "/robots.txt")),
+                        requests.index(("www.guide.example", "/")))
 
     def test_cross_origin_pages_use_cached_origin_specific_robots_rules(self) -> None:
         self.site.cross_origin_next = True

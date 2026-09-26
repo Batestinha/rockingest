@@ -138,6 +138,7 @@ integration('submission batches seal every envelope before calls, retain partial
   };
   const context={host:'review.test',origin:'https://review.test',expectedOrigin:'https://review.test',cookie:'__Host-topomare-session=fixture; __Host-topomare-csrf=fixture',csrf:'fixture',browserAuthorizationPresent:false};
   const authorization={context:()=>context,async requireSession(){return{authenticated:true as const,user:{id:actorId,displayName:'Synthetic submitter'}};},
+    async requireViewAuthorization(){return{topomareUserId:actorId} as never;},
     async requireReviewAuthorization(){if(!reviewGranted)throw new TopomareBrowserError('central_rejected','Review grant required',403);return{topomareUserId:actorId} as never;},async requireOperationAuthorization(){return{topomareUserId:actorId} as never;},
     async requireSubmissionAuthorization(){throw new TopomareBrowserError('central_rejected','Legacy submit grant must not authorize',403);},
     async requireConfigurationAuthorization(){return{topomareUserId:actorId} as never;}};

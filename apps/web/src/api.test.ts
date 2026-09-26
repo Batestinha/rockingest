@@ -7,7 +7,8 @@ import {
   ReviewProposalSchema,
   ReviewAuthorizationSchema,
   SessionSchema,
-  SubmissionAuthorizationSchema
+  SubmissionAuthorizationSchema,
+  ViewAuthorizationSchema
 } from "./api.js";
 
 const proposalId = "11111111-1111-4111-8111-111111111111";
@@ -72,6 +73,7 @@ describe("browser API boundary", () => {
       accountStatus: "ACTIVE"
     }).topomareUserId).toBe(proposalId);
     for (const [schema, permissionKey] of [
+      [ViewAuthorizationSchema, "climbing_ingest.view"],
       [ReviewAuthorizationSchema, "climbing_ingest.review"],
       [OperationAuthorizationSchema, "climbing_ingest.operate"],
       [ConfigurationAuthorizationSchema, "climbing_ingest.configure"]

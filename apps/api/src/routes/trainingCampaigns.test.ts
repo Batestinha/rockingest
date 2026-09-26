@@ -83,7 +83,7 @@ test("fails closed when review coverage or critical findings are present", () =>
     "2 unresolved runtime review finding(s)",
     "2 runtime must-review candidate reference(s)",
     "duplicate candidate rate 0.150 exceeds 0.05",
-    "1 route-table page(s) with no route candidates",
+    "1 route-table page(s) with incomplete route coverage",
     "2 deterministic quality gate failure(s)",
     "suspect candidate rate 0.200 exceeds 0.1",
     "3 parser claim(s) awaiting Codex verification",
@@ -429,6 +429,20 @@ test("keeps campaign waiting until parser patch deployment completes", () => {
       deployedParserVersion: "worker-heuristic-v4"
     }).ready,
     true
+  );
+  assert.equal(
+    summarizeParserPatchGate({
+      feedbackCount: 4,
+      clusterCount: 2,
+      patchRunCount: 3,
+      activePatchRunCount: 0,
+      deployedPatchRunCount: 1,
+      verifiedNoopPatchRunCount: 0,
+      failedPatchRunCount: 1,
+      deployedParserVersion: "worker-heuristic-v4"
+    }).ready,
+    false,
+    "a deployed patch for one cluster cannot release another cluster's source for retry"
   );
 });
 

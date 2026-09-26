@@ -6,6 +6,7 @@ import { recordCampaignEvent } from "../campaignEvents.js";
 import { pool } from "../db.js";
 import { loadRuntimeSettings, type RuntimeSettings } from "../runtimeSettings.js";
 import { refreshParserGapClusters } from "./parserGaps.js";
+import { webRouteTableCoverageIssues } from "../sourceCoverage.js";
 
 const ParamsSchema = z.object({ id: z.string().uuid() });
 
@@ -475,8 +476,11 @@ export function summarizeParserPatchGate(input: {
   if (input.feedbackCount <= 0) {
     return { ...input, ready: true, reason: "No Codex parser feedback requires a patch." };
   }
-  if (input.deployedPatchRunCount > 0 && input.deployedParserVersion) {
-    return { ...input, ready: true, reason: `Parser patch deployed as ${input.deployedParserVersion}.` };
+  if (input.clusterCount > 0
+    && input.deployedPatchRunCount >= input.clusterCount
+    && input.deployedParserVersion
+    && input.activePatchRunCount === 0) {
+    return { ...input, ready: true, reason: `All parser gaps have deployed patches; retry the source with ${input.deployedParserVersion} to verify closure.` };
   }
   if (input.clusterCount <= 0) {
     return { ...input, ready: false, reason: "Waiting for Codex parser feedback to become parser-gap evidence." };
@@ -855,7 +859,7 @@ export function evaluateDocumentAcceptance(
     blockers.push(`duplicate candidate rate ${duplicateCandidateRate.toFixed(3)} exceeds ${criteria.maxDuplicateCandidateRate}`);
   }
   if (criteria.requireRouteCandidatesOnRouteTablePages && input.routeTablePagesWithoutRoutes > 0) {
-    blockers.push(`${input.routeTablePagesWithoutRoutes} route-table page(s) with no route candidates`);
+    blockers.push(`${input.routeTablePagesWithoutRoutes} route-table page(s) with incomplete route coverage`);
   }
   if (input.qualityFailureCount > criteria.maxQualityFailures) {
     blockers.push(`${input.qualityFailureCount} deterministic quality gate failure(s)`);
@@ -937,7 +941,7 @@ async function queueIngestionRun(client: QueryClient, documentId: string): Promi
 async function allCampaignDocumentsPassed(client: QueryClient, campaignId: string): Promise<boolean> {
   const result = await client.query<{ count: number }>(
     `
-      SELECT COUNT(*)::int AS count
+      SELECT p.id::text AS id
       FROM training_campaign_documents
       WHERE campaign_id = $1
         AND status <> 'passed'
@@ -1053,7 +1057,8 @@ async function parserPatchGateForIteration(
           WHERE (status = ANY($3::text[]) OR deployment_status IN ('queued', 'running'))
             AND NOT (${verifiedNoopParserPatchRunWhereClause})
         ) AS "activePatchRunCount",
-        (SELECT COUNT(*)::int FROM patch_runs WHERE deployment_status = 'deployed' AND parser_version_after IS NOT NULL AND parser_version_after IS DISTINCT FROM parser_version_before) AS "deployedPatchRunCount",
+        (SELECT COUNT(DISTINCT cluster_id)::int FROM patch_runs WHERE deployment_status = 'deployed'
+          AND parser_version_after IS NOT NULL AND parser_version_after IS DISTINCT FROM parser_version_before) AS "deployedPatchRunCount",
         (
           SELECT COUNT(DISTINCT cluster_id)::int
           FROM patch_runs
@@ -1976,6 +1981,17 @@ async function collectCompletedRunMetrics(
     `,
     [ingestionRunId]
   );
+  const webPages = await client.query<{id:string;artifact:unknown}>(
+    `SELECT id::text AS id,artifact FROM source_pages WHERE ingestion_run_id=$1
+      AND artifact->'source'->>'kind'='web_snapshot'`, [ingestionRunId]);
+  const routeRowCoverageIssues = webRouteTableCoverageIssues(webPages.rows,
+    qualityRows.rows.map(row=>({id:String(row.id??""),source_page_id:row.sourcePageId??"",
+      entity_type:row.entityType,display_name:row.displayName??null,raw_payload:row.rawPayload,
+      normalized_payload:row.normalizedPayload,source_citations:row.sourceCitations})));
+  const incompleteRoutePages=new Set([
+    ...emptyRouteTables.rows.map(row=>String(row.id)),
+    ...routeRowCoverageIssues.map(issue=>issue.pageId)
+  ]);
   const qualityFlags = qualityRows.rows.flatMap((row) => assessCandidateQuality(row));
   const suspectCandidateIds = new Set(
     qualityFlags
@@ -2111,7 +2127,7 @@ async function collectCompletedRunMetrics(
     runtimeMustReviewCandidateCount: Number(reviews.rows[0]?.runtimeMustReviewCandidateCount ?? 0),
     totalCandidateCount: Number(candidates.rows[0]?.totalCandidateCount ?? 0),
     duplicateCandidateCount: Number(duplicates.rows[0]?.count ?? 0),
-    routeTablePagesWithoutRoutes: Number(emptyRouteTables.rows[0]?.count ?? 0),
+    routeTablePagesWithoutRoutes: incompleteRoutePages.size,
     qualityFailureCount,
     suspectCandidateCount: suspectCandidateIds.size,
     unreviewedParserClaimCount: Number(codexTrustRow.unreviewedParserClaimCount ?? 0),
@@ -2128,6 +2144,9 @@ async function collectCompletedRunMetrics(
     qualityFlagCounts,
     qualityFlags: qualityFlags.slice(0, 200),
     qualityFlagsTruncated: qualityFlags.length > 200,
+    routeRowCoverageIssueCount: routeRowCoverageIssues.length,
+    routeRowCoverageIssues: routeRowCoverageIssues.slice(0,200),
+    routeRowCoverageIssuesTruncated: routeRowCoverageIssues.length > 200,
     awaitingCodex: result.awaitingCodex,
     parserClaimCount: Number(codexTrustRow.parserClaimCount ?? 0),
     codexReviewedClaimCount: Number(codexTrustRow.codexReviewedClaimCount ?? 0),

@@ -149,10 +149,17 @@ class WebCaptureEngine:
         )
         start_host = urlsplit(start_url).hostname
         assert start_host is not None
-        page_hosts = frozenset({start_host, *page_extra_hosts})
+        # A site's HTTPS apex and exact www host are one common canonical
+        # redirect pair. Each destination still passes DNS and robots checks.
+        canonical_pair = {start_host}
+        if start_host.startswith("www.") and start_host.count(".") >= 2:
+            canonical_pair.add(start_host[4:])
+        elif "." in start_host and not start_host.startswith("www."):
+            canonical_pair.add(f"www.{start_host}")
+        page_hosts = frozenset({*canonical_pair, *page_extra_hosts})
         # Asset hosts are intentionally distinct: authorizing a CDN must not
         # expand the set of pages or sitemaps that the crawler may traverse.
-        asset_hosts = frozenset({start_host, *asset_extra_hosts})
+        asset_hosts = frozenset({*canonical_pair, *asset_extra_hosts})
         policy_kwargs: dict[str, Any] = {}
         if self.resolver is not None:
             policy_kwargs["resolver"] = self.resolver

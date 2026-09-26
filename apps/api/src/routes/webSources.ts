@@ -16,7 +16,7 @@ export const WebCrawlConfigSchema = z.object({
   allowedAssetHosts: z.array(z.string().trim().min(1).max(253)).max(100).optional(),
   discoveryMode: z.enum(["single", "sitemap"]).default("sitemap"),
   followNext: z.boolean().default(true),
-  maxPages: z.coerce.number().int().positive().max(100).default(100),
+  maxPages: z.coerce.number().int().positive().max(5000).default(500),
   maxSitemaps: z.coerce.number().int().positive().max(200).default(32),
   maxSitemapDepth: z.coerce.number().int().nonnegative().max(8).default(3),
   maxResponseBytes: z.coerce.number().int().min(65_536).max(67_108_864).default(8_388_608),

@@ -7,6 +7,7 @@ import { validateSubjectPayload } from './evidenceSubjectValidation.js';
 import { loadSubject, stampSubjectInTransaction } from './reviewSubjectService.js';
 import { CodexCandidateDecisionSchema, finalizeCodexCandidateDecisionProposalInTransaction } from './codexCandidateDecisions.js';
 import type { WorkspaceActor } from './workspaceAuthorization.js';
+import { webRouteTableCoverageIssues } from './sourceCoverage.js';
 import { CatalogPublicationRequestSchema } from './catalogPublication.js';
 import { SubjectPublicationRequestSchema } from './subjectPublicationProjection.js';
 
@@ -61,6 +62,13 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
       LEFT JOIN LATERAL(SELECT payload,extractor_version FROM extraction_artifacts
       WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) a ON true
     WHERE p.ingestion_run_id=$1 ORDER BY p.page_number,p.id`, [runId])).rows as Row[];
+  const coverageIssues=webRouteTableCoverageIssues(
+    pages.map(page=>({id:String(page.id),artifact:page.artifact})),
+    candidates.map(candidate=>({id:String(candidate.id),source_page_id:String(candidate.source_page_id),
+      entity_type:String(candidate.entity_type),display_name:candidate.display_name,
+      raw_payload:candidate.raw_payload,normalized_payload:candidate.normalized_payload,
+      source_citations:candidate.source_citations}))
+  );
   const cleanup = (await client.query('SELECT * FROM source_cleanup_receipts WHERE id=$1', [source.cleanup_receipt_id])).rows[0] as Row | undefined;
   const generation = source.workspace_document_id ? (await client.query(`SELECT g.*,
       CASE WHEN EXISTS(SELECT 1 FROM quality_attempts active WHERE active.generation_id=g.id AND active.state='testing')
@@ -123,6 +131,10 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
   const mappings = (await client.query(`SELECT * FROM document_mapping_revisions WHERE source_document_id=$1 AND ingestion_run_id=$2
     ORDER BY revision DESC LIMIT 1`, [documentId,runId])).rows[0] as Row | undefined;
   const pending = (await client.query('SELECT rockingest_document_prerequisites($1) AS value',[runId])).rows[0]!.value as Row;
+  const webSnapshot = source.source_kind === 'web_snapshot'
+    ? (await client.query(`SELECT status FROM web_snapshots WHERE source_document_id=$1
+        ORDER BY captured_at DESC,id DESC LIMIT 1`, [documentId])).rows[0] as Row | undefined
+    : undefined;
   const processing = !run || run.status !== 'completed' || runs.some(r => ['queued','processing'].includes(r.status)) || pending.ocr > 0 || pending.review > 0 || !pending.adjudicated;
   const blockers: string[] = [];
   if(currentSourceDocumentId!==documentId)blockers.push('A cleaned successor is current; review its source version');
@@ -132,8 +144,11 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     blockers.push('The finalized generation points to a different source version');
   if (runs[0]?.status === 'failed') blockers.push('Latest processing attempt failed; retry or inspect the run');
   if (source.metadata?.originalDeletedAt) blockers.push('Source bytes unavailable');
+  if (source.source_kind === 'web_snapshot' && webSnapshot?.status !== 'completed')
+    blockers.push(`Web capture is ${webSnapshot?.status ?? 'missing'}; finish the full source snapshot`);
   if (processing) blockers.push(pending.ocr > 0 ? 'Waiting for prerequisite OCR' : 'Processing and automated review must finish');
   if (pending.reviewFailed > 0 && !processing) blockers.push('Automated review failed; inspect and retry it from Runs');
+  if (coverageIssues.length) blockers.push(`${coverageIssues.length} web route table row(s) are missing, duplicated, or misnamed in parser output`);
   if (issues.some(i => !i.resolution)) blockers.push('Resolve open issues');
   if (subjects.some(s => s.stale)) blockers.push('Review changed subject dependencies');
   if (subjects.some(s => s.reviewIssues.length)) blockers.push('Resolve contextual evidence issues');
@@ -179,7 +194,8 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     generation:generation?{id:generation.id,ordinal:generation.ordinal,state:generation.state,preparationStage:generation.preparationStage,finalSourceDocumentId:generation.final_source_document_id,
       ocrStackSha256:generation.ocr_stack_sha256,checkpoints:generation.checkpoints,attempts:generation.attempts,
       improvementReceipts:generation.improvementReceipts,expectations:generation.expectations}:null,
-    run, candidates, subjects, issues, resolutions, mappings:{revision:mappings?.revision??0,values:effectiveMappings}, pending };
+    run, webSnapshotStatus:webSnapshot?.status??null, candidates, subjects, issues, coverageIssues, resolutions,
+    mappings:{revision:mappings?.revision??0,values:effectiveMappings}, pending };
   const priorCorrections = (await client.query(`SELECT r.*,d.original_filename FROM document_issue_resolutions r JOIN source_documents d ON d.id=r.source_document_id
     WHERE (r.source_document_id=$1 OR r.source_document_id IN(SELECT source_document_id FROM source_versions WHERE workspace_document_id=$2))
     AND r.ingestion_run_id IS DISTINCT FROM $3 ORDER BY r.created_at DESC LIMIT 200`,[documentId,source.workspace_document_id??null,runId])).rows;
@@ -190,7 +206,7 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     (SELECT count(DISTINCT(member_kind,member_id))::int FROM submission_batch_attempts a WHERE a.batch_id=b.id AND a.state='succeeded') AS submitted
     FROM submission_batches b WHERE b.document_stamp_id=$1`,[stamp.id])).rows[0]??null:null;
   return { documentId,currentSourceDocumentId,workspaceDocumentId:source.workspace_document_id ?? documentId,filename:source.original_filename,mediaType:source.media_type,
-    sourceSha256:source.sha256,cleanup:cleanup ?? null,generation:generation??null,captures,run,runs,pages,candidates,subjects,issues,mappings:effectiveMappings,
+    sourceSha256:source.sha256,cleanup:cleanup ?? null,generation:generation??null,captures,run,runs,pages,candidates,subjects,issues,coverageIssues,mappings:effectiveMappings,
     mappingRevision:mappings?.revision ?? 0,reviewEpoch,resolutions,priorCorrections,members,reviewSetSha256,bound,stamp,submission,
     readiness:{ready:blockers.length===0,processing,blockers,publishableCount:members.filter(m=>m.publishable).length} };
 }

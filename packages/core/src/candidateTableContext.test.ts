@@ -44,3 +44,14 @@ test("conditional table evidence accepts exact bounds and rejects excess or unkn
   assert.equal(CandidateTableContextSchema.safeParse({ ...tableContext, selectedGrade: "6b+" }).success, false);
   assert.equal(CandidatePayloadSchema.safeParse({ entityType: "sport_route", name: { value: "North Face" }, tableContext: { gradeVariants: invalidVariants } }).success, false);
 });
+
+test("route review retains every original route table column", () => {
+  const sourceColumns = [
+    { columnIndex: 0, header: "Route Name", rawValue: "Via da crista" },
+    { columnIndex: 1, header: "Opened by", rawValue: "Paulo Alves, Zé Lino e Manuel Morgado" },
+    { columnIndex: 2, header: "Bolt Conditions", rawValue: "No Bolts" }
+  ];
+  const value = { entityType: "sport_route", gradeSystem: "french_sport", name: { value: "Via da crista" }, tableContext: { sourceColumns } };
+  assert.deepEqual(CandidatePayloadSchema.parse(value), value);
+  assert.equal(CandidateTableContextSchema.safeParse({ sourceColumns: [{ ...sourceColumns[0], columnIndex: -1 }] }).success, false);
+});

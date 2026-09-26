@@ -143,11 +143,11 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
     {access.operate?<AddSources onFinished={()=>setRevision(value=>value+1)}/>:null}
     <GlobalControls access={access}/>
     <Card title="Sources" extra={<Space wrap><Input.Search aria-label="Search sources" placeholder="Search sources" allowClear value={q} onChange={event=>{setQ(event.target.value);setPage(1);}}/>
-      <Select aria-label="Status filter" value={status} style={{width:160}} onChange={value=>{setStatus(value);setPage(1);}} options={["all","processing","review","completed","suspended","ended","failed","removed"].map(value=>({value,label:friendly(value)}))}/></Space>}>
+      <Select aria-label="Status filter" value={status} style={{width:175}} onChange={value=>{setStatus(value);setPage(1);}} options={["all","processing","needs_attention","review","completed","suspended","ended","failed","removed"].map(value=>({value,label:friendly(value)}))}/></Space>}>
       <List loading={loading} dataSource={items} locale={{emptyText:"No sources match this filter."}}
         renderItem={item=><List.Item extra={<Button onClick={()=>onOpen(item.sourceId)}>Open source</Button>}>
           <List.Item.Meta title={<Space wrap><Text strong className="source-queue-name">{item.displayName}</Text><Tag>{item.sourceKind==="file"?"File":"URL"}</Tag></Space>}
-            description={<Space wrap><Tag color={item.status==="failed"?"red":item.status==="review"?"gold":item.status==="completed"?"green":"blue"}>{friendly(item.status)}</Tag>
+            description={<Space wrap><Tag color={item.status==="failed"?"red":item.status==="needs_attention"?"orange":item.status==="review"?"gold":item.status==="completed"?"green":"blue"}>{friendly(item.status)}</Tag>
               {item.sourceKind==="web"?<Text>{item.snapshotCount} {item.snapshotCount===1?"snapshot":"snapshots"} · {friendly(item.monitorState??"active")} monitoring</Text>:
                 <Text>{item.status==="completed"?"Receipt retained · live storage purged":item.cycleState?friendly(item.cycleState)+" cycle":"Preparing"}</Text>}
               <Text type="secondary">{date(item.createdAt)}</Text></Space>}/>
@@ -161,6 +161,7 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
   const {message}=App.useApp();const [feedback,setFeedback]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState<string>();
   const [selectedPageId,setSelectedPageId]=useState<string>();
+  const [imageFailed,setImageFailed]=useState<string>();
   const page=detail.pages.find(item=>item.id===selectedPageId)??detail.pages.find(item=>item.decision==="pending")??detail.pages[0];
   if(!page)return null;
   const decide=async(page:SourceDetail["pages"][number],decision:"approved"|"sent_back")=>{
@@ -178,7 +179,8 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
       else void message.success(decision==="approved"?"Page approved":"Feedback recorded");}
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(undefined);}
   };
-  const canDecide=access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&!detail.batches.length;
+  const canDecide=access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&
+    !detail.readiness?.processing&&!detail.batches.length;
   return <Card title="Page review" extra={<Text type="secondary">{detail.pages.filter(item=>item.decision==="approved").length} of {detail.pages.length} approved</Text>}>
     <div className="source-page-selector" role="group" aria-label="Pages to review">
       {detail.pages.map(item=><Button key={item.id} type={item.id===page.id?"primary":"default"}
@@ -187,11 +189,27 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
     </div>
     <div className="source-page-review">
       <div className="source-page-evidence"><Title level={5}>Source page {page.pageNumber}</Title>
-        <Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} width="100%" />
+        {page.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">Open archived page URL</a>:null}
+        <Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} width="100%"
+          fallback="" onError={()=>setImageFailed(page.id)} />
+        {imageFailed===page.id?<Alert type="error" message="Page image could not be loaded"
+          description="The visual source evidence is unavailable. Refresh or inspect the processing history."/>:null}
         <details><summary>Extracted page text</summary><Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></details>
       </div>
       <div className="source-page-facts"><div className="source-review-heading"><Title level={5}>Proposed facts</Title>
         <Tag color={page.decision==="approved"?"green":page.decision==="sent_back"?"orange":"default"}>{friendly(page.decision)}</Tag></div>
+        {detail.coverageIssues.filter(issue=>issue.pageId===page.id).length?<Alert type="error"
+          message={`${detail.coverageIssues.filter(issue=>issue.pageId===page.id).length} route table rows do not match the parser output`}
+          description={<List size="small" dataSource={detail.coverageIssues.filter(issue=>issue.pageId===page.id)}
+            renderItem={issue=><List.Item><Space direction="vertical"><Text strong>{friendly(issue.code)} · {issue.sourceName}</Text>
+              <Text type="secondary">{issue.sourceText}</Text></Space></List.Item>}/>} />:null}
+        {detail.issues.filter(issue=>issue.pageId===page.id).length?<Alert type="warning" message={`${detail.issues.filter(issue=>issue.pageId===page.id).length} source issues on this page`}
+          description={<List size="small" dataSource={detail.issues.filter(issue=>issue.pageId===page.id)} renderItem={issue=><List.Item>
+            <Space direction="vertical"><Text strong>{friendly(issue.findingType??issue.kind)}</Text><Text>{issue.rationale}</Text>
+              {issue.citedText?<Text type="secondary">Source: {issue.citedText}</Text>:null}</Space></List.Item>}/>} />:null}
+        {page.unresolvedFacts.length?<Alert type="warning" message={`${page.unresolvedFacts.length} facts withheld from the proposal`}
+          description={<List size="small" dataSource={page.unresolvedFacts} renderItem={fact=><List.Item>
+            <Text>{fact.displayName??friendly(fact.entityType)} · {friendly(fact.proposalStatus??"unreviewed")}</Text></List.Item>}/>} />:null}
         {page.facts.length?<List size="small" dataSource={page.facts} renderItem={fact=><List.Item>
           <div className="source-fact"><div className="source-review-heading"><Text strong>{fact.displayName??friendly(fact.entityType)}</Text><Tag>{friendly(fact.entityType)}</Tag></div>
             {Object.entries(record(fact.payload)).filter(([key])=>!["citation","citations","entityType","name"].includes(key)).map(([key,value])=><div className="source-fact-field" key={key}>
@@ -335,6 +353,10 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
     setBusy(true);try{await ingestApi.sourceControl(sourceId,{requestId:crypto.randomUUID(),expectedRevision:detail.revision,action});reload();}
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(false);}
   };
+  const retryCapture=async()=>{
+    setBusy(true);try{await ingestApi.checkWebSource(sourceId);reload();}
+    catch(reason){void message.error(err(reason));reload();}finally{setBusy(false);}
+  };
   const remove=async()=>{
     setBusy(true);try{const current=await ingestApi.sourceDetail(sourceId);
       if(!current.revision)throw new Error("The current source revision is unavailable.");
@@ -391,11 +413,15 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
       </Card>:null}
       {!detail.copyReady&&!historical&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Page approval starts after RockDB verifies the source hash and size."/>:null}
       {detail.workflowBlockers.length?<Alert type="warning" message="Review needs attention" description={detail.workflowBlockers.join("; ")}/>:null}
+      {!detail.pages.length?<Alert type={detail.cycle.runStatus==="failed"?"error":"info"}
+        message={detail.cycle.runStatus==="failed"?"No source pages were produced":"Source pages are still being prepared"}
+        description="The processing history below shows the latest parser and agent events."/>:null}
       {detail.pages.length?<div className="source-detail-tabs" role="group" aria-label="Source detail view">
         <Button type={activeView==="review"?"primary":"default"} onClick={()=>setView("review")}>Review pages <Tag>{detail.pages.filter(page=>page.decision==="pending").length} pending</Tag></Button>
         <Button type={activeView==="history"?"primary":"default"} onClick={()=>setView("history")}>Processing history</Button></div>:null}
       {activeView==="review"&&detail.pages.length?<PageReview detail={detail} sourceId={sourceId} reload={reload} access={access} readOnly={historical}/>:null}
-      {activeView==="review"&&access.operate&&access.review&&!historical&&detail.cycle.state==="active"&&detail.pages.length&&!detail.batches.length?<GroupEditor
+      {activeView==="review"&&access.operate&&access.review&&!historical&&detail.cycle.state==="active"&&detail.pages.length&&
+        !detail.readiness?.processing&&!detail.workflowBlockers.length&&!detail.batches.length?<GroupEditor
         key={`${detail.cycle.id}:${detail.grouping?.revision??0}:${detail.pages.map(page=>page.proposedOutputSha256).join(":")}`}
         detail={detail} sourceId={sourceId} reload={reload}/>:null}
       {detail.batches.length?<Card title="Catalog batches"><List dataSource={detail.batches} renderItem={batch=><List.Item actions={access.review&&
@@ -403,7 +429,11 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
         <List.Item.Meta title={batch.succeeded===batch.total?"Submitted to RockDB":"Submission needs attention"}
           description={`${batch.succeeded} of ${batch.total} proposals submitted · ${batch.id}`}/></List.Item>}/></Card>:null}
       {activeView==="history"?<CycleTimeline events={detail.timeline}/>:null}
-    </>:<><Alert type="info" message={web?"Waiting for the first captured snapshot":"Preparing this file"}/>
+    </>:<><Alert type={detail.workflowBlockers.length?"error":"info"}
+      message={detail.workflowBlockers.length?"Capture needs attention":web?"Waiting for the first captured snapshot":"Preparing this file"}
+      description={detail.workflowBlockers.length?detail.workflowBlockers.join("; "):undefined}/>
+      {web&&detail.source.latestCheckStatus==="failed"&&access.operate&&!detail.retired?
+        <Button loading={busy} onClick={()=>void retryCapture()}>Retry capture</Button>:null}
       {web&&access.operate&&!detail.retired?<Card title="Monitoring controls"><Space>
         <Tag>{friendly(detail.source.monitorState??"active")}</Tag>
         <Button disabled={busy} onClick={()=>void control(detail.source.monitorState==="paused"?"continue":"suspend")}>
