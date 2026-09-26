@@ -1411,6 +1411,7 @@ printf '{"ok": true}\n' > "$1"
         self.assertIn("CS com 2 mãos na fenda", prompt)
         self.assertIn("matchedSourceTables", prompt)
         self.assertIn("Route 7", prompt)
+        self.assertIn("'Proj.'", prompt)
         self.assertNotIn("private route", prompt)
         self.assertIn("nativeLayoutText", pdf_summary)
 
