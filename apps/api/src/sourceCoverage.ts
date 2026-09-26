@@ -115,9 +115,12 @@ export function webRouteTableCoverageIssues(pages: readonly Page[], candidates: 
           const kind=headers.flatMap((header,index)=>
             ["style","estilo","climbing style","type","tipo","route type",
               "single multipitch","single multipitch boulder"].includes(header)?[cellText(row,index)]:[]).join(" ");
-          if(/\b(?:boulder|bloco)\b/iu.test(kind) && candidate.entity_type!=="boulder_problem")
-            issues.push({...base,code:"wrong_route_kind"});
-          else if(/\bmultipitch\b/iu.test(kind) && candidate.entity_type!=="multipitch_route")
+          const sourceUrl=String(object(artifact.source).sourceUrl??"");
+          const expectedKind=/\b(?:boulder|bloco)\b/iu.test(kind)?"boulder_problem":
+            /\bmultipitch\b/iu.test(kind)?"multipitch_route":
+            /\b(?:single|sport|traditional|trad|adventure)\b/iu.test(kind)?"sport_route":
+            /^https?:\/\/[^/]+\/(?:en\/)?boulder\/?(?:[?#]|$)/iu.test(sourceUrl)?"boulder_problem":null;
+          if(expectedKind&&candidate.entity_type!==expectedKind)
             issues.push({...base,code:"wrong_route_kind"});
         }
       }

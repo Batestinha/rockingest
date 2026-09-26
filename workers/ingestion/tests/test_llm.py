@@ -88,7 +88,23 @@ class DeterministicProvenanceTest(unittest.TestCase):
         audit = source_route_table_audit(artifact, candidates)
         self.assertEqual(audit["sourceRouteRows"], 2)
         self.assertEqual([issue["reason"] for issue in audit["issues"]],
-                         ["source_columns_missing_or_changed", "missing_route"])
+                         ["source_columns_missing_or_changed", "source_grade_changed", "missing_route"])
+
+    def test_source_route_audit_exposes_single_pitch_mislabeled_as_boulder(self) -> None:
+        artifact = {"source": {"kind": "web_snapshot", "sourceUrl": "https://www.cabodaroca.pt/sport"},
+                    "tables": [{"tableKey": "sport", "headers": ["Route Name", "Grade", "Single/Multipitch"],
+                                "rows": [{"rowIndex": 1, "text": "Maria Mariposa | 6c+ | Single", "cells": [
+                                    {"columnIndex": 0, "text": "Maria Mariposa"},
+                                    {"columnIndex": 1, "text": "6c+"},
+                                    {"columnIndex": 2, "text": "Single"}]}]}]}
+        candidate = {"id": "maria", "entity_type": "boulder_problem",
+                     "normalized_payload": {"tableKey": "sport", "renderedTableRowIndex": 1},
+                     "raw_payload": {"grade": {"value": "6c+"}, "tableContext": {"sourceColumns": [
+                         {"columnIndex": 0, "header": "Route Name", "rawValue": "Maria Mariposa"},
+                         {"columnIndex": 1, "header": "Grade", "rawValue": "6c+"},
+                         {"columnIndex": 2, "header": "Single/Multipitch", "rawValue": "Single"}]}}}
+        audit = source_route_table_audit(artifact, [candidate])
+        self.assertEqual([issue["reason"] for issue in audit["issues"]], ["source_route_kind_changed"])
 
     def test_pdf_native_layout_reaches_runtime_reviewer(self) -> None:
         layout = "7  Traverse  6b  EXPO!  First ascent 2007"

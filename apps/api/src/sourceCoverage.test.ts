@@ -63,3 +63,17 @@ test("roped multipitch rows cannot be represented as single pitch sport routes",
     normalized_payload:{tableKey:"ropes",renderedTableRowIndex:0},source_citations:[]};
   assert.deepEqual(webRouteTableCoverageIssues([multipitch],[route]).map(issue=>issue.code),["wrong_route_kind"]);
 });
+
+test("a printed single pitch route cannot be reviewed as a boulder",()=>{
+  const roped={id:"page-1",artifact:{source:{kind:"web_snapshot",sourceUrl:"https://www.cabodaroca.pt/sport"},
+    tables:[{tableKey:"single",headers:["Route Name","Grade","Single/Multipitch"],
+      rows:[{rowIndex:0,text:"Maria Mariposa | 6c+ | Single",cells:[
+        {columnIndex:0,text:"Maria Mariposa"},{columnIndex:1,text:"6c+"},{columnIndex:2,text:"Single"}]}]}]}};
+  const route={id:"maria",source_page_id:"page-1",entity_type:"boulder_problem",display_name:"Maria Mariposa",
+    raw_payload:{name:{value:"Maria Mariposa"},grade:{value:"6c+"},tableContext:{sourceColumns:[
+      {columnIndex:0,header:"Route Name",rawValue:"Maria Mariposa"},
+      {columnIndex:1,header:"Grade",rawValue:"6c+"},
+      {columnIndex:2,header:"Single/Multipitch",rawValue:"Single"}]}},
+    normalized_payload:{tableKey:"single",renderedTableRowIndex:0},source_citations:[]};
+  assert.deepEqual(webRouteTableCoverageIssues([roped],[route]).map(issue=>issue.code),["wrong_route_kind"]);
+});

@@ -858,8 +858,8 @@ def enqueue_post_adjudication_review(database_url: str, job: CodexJob, document:
     with psycopg.connect(database_url) as conn:
         with conn.transaction():
             inserted = conn.execute(
-                """INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
-                   SELECT 'runtime_review','source_page',%s,%s
+                """INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json,available_at)
+                   SELECT 'runtime_review','source_page',%s,%s,now()-interval '5 minutes'
                    WHERE EXISTS (SELECT 1 FROM extraction_artifacts
                      WHERE ingestion_run_id=%s AND source_page_id=%s
                        AND artifact_type='ocr_adjudicated_page_v1')
@@ -895,7 +895,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Review every context against the source page text, page artifact, rendered table evidence, staged image path when present, and deterministic candidates.",
             "When postAdjudicationReview is true, this is a read-only audit after OCR candidate extraction. Check every final candidate and every source route row. Return required ocrActions for schema coverage, but they will not be applied; report parser defects as source-grounded findings.",
             "When nativeLayoutText is present, compare every apparent route row, grade, description, first ascent and hazard wording with the staged page image. Native PDF text is evidence to verify visually, not an admitted transcript. Report omitted or altered source facts as findings and deterministicFeedback with exact source wording and page citation. Never recommend pass while a visible route row or safety warning is absent from candidates.",
-            "For sourceRouteTableAudit, independently check each route row and its columns against the candidates. Treat its issues as hints, not as agent findings. If a row or source column is absent or altered, report a finding and deterministicFeedback for the parser. Do not recommend pass while an issue remains. If issuesTruncated is true, use fail and state that this page needs a split review.",
+            "For sourceRouteTableAudit, independently check each route row, grade, route kind, and complete columns against the candidates. Treat its issues as hints, not as agent findings. A source Type of Single with a roped Style is sport_route, not boulder_problem; Multipitch is multipitch_route. If a row, grade, kind, or source column is absent or altered, report a source-grounded finding and deterministicFeedback for the parser. Do not recommend pass while an issue remains. If issuesTruncated is true, use fail and state that this page needs a split review.",
             "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
             "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
             "For result, include provider codex-local, model gpt-5.6-luna, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",

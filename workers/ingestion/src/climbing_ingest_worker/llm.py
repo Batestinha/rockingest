@@ -143,15 +143,39 @@ def source_route_table_audit(artifact: Any, candidates: list[dict[str, Any]]) ->
                         and isinstance(candidate.get("normalized_payload"), dict)
                         and candidate["normalized_payload"].get("tableKey") == table_key
                         and candidate["normalized_payload"].get("renderedTableRowIndex") == row_index]
-            reason = "missing_route" if not matching else "duplicate_route" if len(matching) != 1 else None
+            reasons = ["missing_route"] if not matching else ["duplicate_route"] if len(matching) != 1 else []
             if len(matching) == 1:
-                context = (matching[0].get("raw_payload") or {}).get("tableContext") or {}
+                candidate = matching[0]
+                payload = candidate.get("raw_payload") or {}
+                context = payload.get("tableContext") or {}
                 columns = context.get("sourceColumns") if isinstance(context, dict) else None
                 expected = [{"columnIndex": index, "header": header, "rawValue": cells.get(index, "")}
                             for index, header in enumerate(headers)]
                 if columns != expected:
-                    reason = "source_columns_missing_or_changed"
-            if reason:
+                    reasons.append("source_columns_missing_or_changed")
+                grade_index = next((index for index, key in enumerate(keys)
+                                    if key in {"grade", "grau", "difficulty", "dificuldade", "cotacao", "cotação"}), None)
+                if grade_index is not None and cells.get(grade_index):
+                    grade = payload.get("grade") if isinstance(payload, dict) else None
+                    actual_grade = str(grade.get("value") or "") if isinstance(grade, dict) else ""
+                    raw_grade = str(grade.get("raw") or "") if isinstance(grade, dict) else ""
+                    source_grade = cells[grade_index].casefold().strip()
+                    variants = context.get("gradeVariants") if isinstance(context, dict) else []
+                    if (source_grade not in {actual_grade.casefold().strip(), raw_grade.casefold().strip()}
+                        and not any(source_grade == str(value.get("rawValue") or "").casefold().strip()
+                                    for value in variants or [] if isinstance(value, dict))):
+                        reasons.append("source_grade_changed")
+                kind = " ".join(cells.get(index, "") for index, key in enumerate(keys)
+                                if key in {"style", "estilo", "climbing style", "type", "tipo", "route type",
+                                           "single/multipitch", "single/multipitch/boulder"})
+                expected_kind = ("boulder_problem" if re.search(r"\b(?:boulder|bloco)\b", kind, re.I)
+                                 else "multipitch_route" if re.search(r"\bmultipitch\b", kind, re.I)
+                                 else "sport_route" if re.search(r"\b(?:single|sport|traditional|trad|adventure)\b", kind, re.I)
+                                 else "boulder_problem" if re.search(r"/(?:en/)?boulder/?(?:[?#]|$)",
+                                     str((artifact.get("source") or {}).get("sourceUrl") or ""), re.I) else None)
+                if expected_kind and candidate.get("entity_type") != expected_kind:
+                    reasons.append("source_route_kind_changed")
+            for reason in reasons:
                 issues.append({"tableKey": table_key, "rowIndex": row_index, "name": name,
                                "sourceText": _truncate_text(row.get("text"), 700),
                                "candidateIds": [str(candidate.get("id") or "") for candidate in matching], "reason": reason})
