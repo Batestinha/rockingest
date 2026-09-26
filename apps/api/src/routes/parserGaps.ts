@@ -381,6 +381,7 @@ async function loadEvidenceRows(client: Queryable): Promise<EvidenceRow[]> {
       FROM llm_runtime_review_findings f
       JOIN llm_runtime_reviews r ON r.id = f.review_id
       WHERE f.status IN ('accepted', 'rejected')
+        AND r.status <> 'failed'
     `
   );
 
@@ -412,6 +413,7 @@ async function loadEvidenceRows(client: Queryable): Promise<EvidenceRow[]> {
         ORDER BY a.created_at,a.id LIMIT 1
       ) example ON true
       WHERE d.status IN ('useful', 'ignored', 'implemented')
+        AND r.status <> 'failed'
     `
   );
 
@@ -616,6 +618,15 @@ export async function refreshParserGapClusters(client: Queryable = pool): Promis
     if (ownsTransaction) {
       await transactionClient.query("BEGIN");
     }
+
+    // A failed review can reject findings as a side effect of import failure.
+    // Those findings do not constitute negative parser evidence, including
+    // when an earlier refresh already copied them into the evidence table.
+    await transactionClient.query(`
+      DELETE FROM parser_gap_evidence e
+      USING llm_runtime_reviews r
+      WHERE e.review_id = r.id AND r.status = 'failed'
+    `);
 
     const rows = await loadEvidenceRows(transactionClient);
     for (const row of rows) {
