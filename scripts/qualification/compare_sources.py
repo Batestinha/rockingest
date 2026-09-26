@@ -118,7 +118,7 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
                 issues.append({"source": "site", "code": "place_candidate_count", "url": expected["url"],
                                "entityType": place_type, "name": printed_name,
                                "actual": len(place_matches)})
-            elif matched_ids is not None and place_type == "area":
+            elif matched_ids is not None:
                 matched_ids.add(str(place_matches[0].get("id")))
         expected_tables = expected["tables"]
         actual_tables = route_tables(actual.get("artifact") or {})
@@ -252,6 +252,8 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
         if len(matches) != 1:
             issues.append({"source": "pdf", "code": "place_candidate_count", "page": page_number,
                            "entityType": "sector", "name": sector_name, "actual": len(matches)})
+        elif matched_ids is not None:
+            matched_ids.add(str(matches[0].get("id")))
     matched_candidates: dict[int, set[int]] = {}
     for original in source["routes"]:
         page = page_map.get(original["pageNumber"])
@@ -344,7 +346,7 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
                 unknown = field(payload, "name") in {"?", "??"} or field(payload, "grade") in {"?", "??"}
                 if candidate_id in matched_ids and action not in {"approved", "edited"}:
                     if not (unknown and action == "needs_more_context" and decision.get("requiresHuman") is True):
-                        issues.append({"source": kind, "code": "agent_route_not_reviewable", "candidateId": candidate_id,
+                        issues.append({"source": kind, "code": "agent_source_fact_not_reviewable", "candidateId": candidate_id,
                                        "decision": action})
                 edited = proposal.get("editedPayload") or decision.get("editedPayload")
                 if action == "edited":
