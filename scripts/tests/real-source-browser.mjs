@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Read-only Chromium audit of an isolated Rockingest evidence export.
-// The Viewer shows a raw-candidate preview with stored agent decisions. Agent
+// The Viewer mirrors the stored agent decisions from a read-only export. Agent
 // proposal quality is checked separately, never inferred from rendered cards.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
