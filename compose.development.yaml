@@ -278,6 +278,7 @@ services:
       - ALL
     cap_add:
       - CHOWN
+      - DAC_READ_SEARCH
       - KILL
       - SETGID
       - SETUID
@@ -327,6 +328,7 @@ services:
       - ALL
     cap_add:
       - CHOWN
+      - DAC_READ_SEARCH
       - KILL
       - SETGID
       - SETUID
