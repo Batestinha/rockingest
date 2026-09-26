@@ -213,6 +213,24 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
     if source["pdfSha256"] != document.get("sourceSha256"):
         issues.append({"source": "pdf", "code": "wrong_source_hash"})
     page_map = {page["pageNumber"]: page for page in document.get("pages", [])}
+    cover = page_map.get(1)
+    if cover is not None:
+        title = "BLOCOS DA BAÍA DO MEXILHOEIRO"
+        area_name = "Baía do Mexilhoeiro"
+        if norm(title) not in norm((cover.get("artifact") or {}).get("nativeLayoutText")):
+            issues.append({"source": "pdf", "code": "area_heading_not_captured", "page": 1})
+        area_matches = [candidate for candidate in cover.get("candidates", [])
+                        if candidate.get("entityType") == "area"
+                        and norm(field(candidate.get("rawPayload") or {}, "name")
+                                 or candidate.get("displayName")) == norm(area_name)
+                        and any(norm(title) in norm(citation.get("sourceText"))
+                                for citation in candidate.get("sourceCitations", [])
+                                if isinstance(citation, dict))]
+        if len(area_matches) != 1:
+            issues.append({"source": "pdf", "code": "place_candidate_count", "page": 1,
+                           "entityType": "area", "name": area_name, "actual": len(area_matches)})
+        elif matched_ids is not None:
+            matched_ids.add(str(area_matches[0].get("id")))
     sector_by_page = {row["pageNumber"]: row["sector"] for row in source["routes"]}
     for page_number, sector_name in sorted(sector_by_page.items()):
         page = page_map.get(page_number)
