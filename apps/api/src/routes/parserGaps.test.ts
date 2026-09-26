@@ -97,6 +97,23 @@ test("buckets repeated route-table misses across route entity types", () => {
   assert.equal(boulderProblem.gapKey, sportRoute.gapKey);
 });
 
+test("clusters cited missing routes even when the reviewer used a generic route label", () => {
+  const sourcePageId = "44444444-4444-4444-4444-444444444444";
+  const parserVersion = "worker-heuristic-v27";
+  const evidence = buildParserGapEvidence({
+    sourceKind: "runtime_review_finding", sourceId: "11111111-1111-1111-1111-111111111111",
+    reviewId: "22222222-2222-2222-2222-222222222222",
+    sourceDocumentId: "33333333-3333-3333-3333-333333333333", sourcePageId,
+    parserVersion, humanStatus: "accepted", severity: "high", findingType: "missing_candidate",
+    entityType: null, evidenceText: "2 Tintin CS 6c+ EXPO!", reason: null, currentValue: null,
+    suggestedValue: { expectedFact: { entityType: "route", displayName: "Tintin",
+      sourceText: "2 Tintin CS 6c+ EXPO!", sourcePageId, extractionVersion: parserVersion } },
+    createdAt: new Date("2026-09-26T00:00:00Z"), updatedAt: new Date("2026-09-26T00:00:00Z")
+  } as Parameters<typeof buildParserGapEvidence>[0]);
+  assert.equal(evidence.component, "route_parser");
+  assert.equal(evidence.gapKey, "finding:route_parser:route_table_candidate_detection");
+});
+
 test("uses stricter eligibility threshold for route parser clusters", () => {
   assert.deepEqual(
     evaluateClusterEligibility({
@@ -125,19 +142,19 @@ test("uses stricter eligibility threshold for route parser clusters", () => {
   );
 });
 
-test("allows route table candidate detection after repeated evidence across documents", () => {
+test("allows route table candidate detection after six accepted source rows", () => {
   assert.deepEqual(
     evaluateClusterEligibility({
       component: "route_parser",
       gapKey: "finding:route_parser:route_table_candidate_detection",
       acceptedCount: 6,
       rejectedCount: 0,
-      sourceDocumentCount: 3
+      sourceDocumentCount: 1
     }),
     {
       eligible: true,
       acceptedThreshold: 6,
-      sourceDocumentThreshold: 3,
+      sourceDocumentThreshold: 1,
       maxRejected: 1,
       reasons: []
     }

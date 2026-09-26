@@ -145,9 +145,20 @@ export function normalizeGapText(value: string | null | undefined, maxLength = 9
   return normalized || "unspecified";
 }
 
+function hasCitedMissingRouteFact(row: FindingEvidenceRow): boolean {
+  if (row.findingType !== "missing_candidate" || !row.suggestedValue || typeof row.suggestedValue !== "object") return false;
+  const fact = (row.suggestedValue as Record<string, unknown>).expectedFact;
+  if (!fact || typeof fact !== "object") return false;
+  const value = fact as Record<string, unknown>;
+  return ["route", "boulder_problem", "sport_route", "multipitch_route"].includes(String(value.entityType))
+    && typeof value.displayName === "string" && Boolean(value.displayName.trim())
+    && typeof value.sourceText === "string" && Boolean(value.sourceText.trim())
+    && value.sourcePageId === row.sourcePageId && value.extractionVersion === row.parserVersion;
+}
+
 function componentForFinding(row: FindingEvidenceRow): string {
   const entityType = row.entityType ?? "";
-  if (routeParserEntityTypes.has(entityType)) {
+  if (routeParserEntityTypes.has(entityType) || hasCitedMissingRouteFact(row)) {
     return "route_parser";
   }
   if (["approach", "parking", "access_note", "hazard_note"].includes(entityType)) {
@@ -163,8 +174,15 @@ function componentForFinding(row: FindingEvidenceRow): string {
 }
 
 function routeParserBucket(row: FindingEvidenceRow): { key: string; summary: string } | null {
-  if (!routeParserEntityTypes.has(row.entityType ?? "")) {
+  if (!routeParserEntityTypes.has(row.entityType ?? "") && !hasCitedMissingRouteFact(row)) {
     return null;
+  }
+
+  if (hasCitedMissingRouteFact(row)) {
+    return {
+      key: "route_table_candidate_detection",
+      summary: "Source-grounded route rows should produce candidate rows."
+    };
   }
 
   const text = `${row.findingType} ${row.entityType ?? ""} ${row.reason ?? ""} ${row.evidenceText ?? ""}`.toLowerCase();
@@ -317,7 +335,7 @@ export function evaluateClusterEligibility(input: {
     && String(input.gapKey ?? "").includes("codex");
   const isNormalizer = input.component === "normalizer" || input.component.includes("normalization");
   const acceptedThreshold = isCodexCandidateFeedback ? 1 : isRouteTableCandidateDetection ? 6 : isRouteParser ? 12 : isNormalizer ? 5 : 8;
-  const sourceDocumentThreshold = isCodexCandidateFeedback ? 1 : isNormalizer ? 2 : 3;
+  const sourceDocumentThreshold = isCodexCandidateFeedback || isRouteTableCandidateDetection ? 1 : isNormalizer ? 2 : 3;
   const maxRejected = 1;
   const reasons: string[] = [];
 
