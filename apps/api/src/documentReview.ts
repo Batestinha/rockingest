@@ -55,6 +55,7 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     LEFT JOIN current_reconciliation_memberships m ON m.candidate_id=c.id
     WHERE c.ingestion_run_id=$1 ORDER BY c.id`, [runId])).rows as Row[];
   const pages = (await client.query(`SELECT p.id,p.page_number AS "pageNumber",p.width,p.height,
+      p.image_storage_path AS "imageStoragePath",
       wsp.page_key AS "pageKey",wsp.source_url AS "sourceUrl",COALESCE(a.payload->>'textContent',p.text_content) AS text,
       COALESCE(a.payload->'artifact',p.artifact) AS artifact,COALESCE(a.extractor_version,
         (SELECT deterministic_parser_version FROM llm_runtime_reviews WHERE source_page_id=p.id ORDER BY created_at DESC LIMIT 1),'legacy') AS "extractionVersion"

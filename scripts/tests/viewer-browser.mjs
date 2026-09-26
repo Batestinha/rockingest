@@ -26,16 +26,19 @@ const queue = { items: [{
   snapshotCount: 0, createdAt: timestamp,
 }], total: 1, pollAfterMs: 30000 };
 const detail = {
-  source: { kind: "file", id: sourceId, documentId, currentDocumentId: documentId, monitorState: null, snapshotStatus: null },
+  source: { kind: "file", id: sourceId, documentId, currentDocumentId: documentId, monitorState: null,
+    snapshotStatus: null, latestCheckStatus: null, latestCheckError: null },
   cycle: { id: cycleId, state: "active", runStatus: "completed", createdAt: timestamp },
   cycles: [{ id: cycleId, state: "active", runStatus: "completed", createdAt: timestamp }],
   currentCycleId: cycleId, copyReady: true, workflowBlockers: [], issues: [], coverageIssues: [], revision: digest,
   pages: [
-    { id: pageIds[0], pageNumber: 1, sourceUrl: null, text: "North Wall. Blue Route 6a, 7 bolts.", imageUrl: sourceImage("North Wall", "Blue Route 6a 7 bolts"),
+    { id: pageIds[0], pageNumber: 1, sourceUrl: null, text: "North Wall. Blue Route 6a, 7 bolts.", imageUrl: sourceImage("North Wall", "Blue Route 6a 7 bolts"), sourceTables: [],
       evidenceSha256: digest, proposedOutputSha256: digest, decision: "pending", feedbackPrompt: null, decisionActorId: null,
       facts: [{ id: factIds[0], entityType: "sport_route", displayName: "Blue Route", payload: { name: "Blue Route", grade: "6a", protectionCount: 7 },
         citations: [{ sourceText: "Blue Route 6a 7 bolts", pageNumber: 1 }], proposalStatus: "pending", requiredParentFactIds: [] }], unresolvedFacts: [] },
-    { id: pageIds[1], pageNumber: 2, sourceUrl: null, text: "South Wall. Red Route 6b, 8 bolts.", imageUrl: sourceImage("South Wall", "Red Route 6b 8 bolts"),
+    { id: pageIds[1], pageNumber: 2, sourceUrl: null, text: "South Wall. Red Route 6b, 8 bolts.", imageUrl: null,
+      sourceTables: [{tableKey:"source-routes",headers:["Name","Grade","Protection"],rows:[{rowIndex:0,
+        cells:[{columnIndex:0,text:"Red Route"},{columnIndex:1,text:"6b"},{columnIndex:2,text:"8 bolts"}]}]}],
       evidenceSha256: digest, proposedOutputSha256: digest, decision: "pending", feedbackPrompt: null, decisionActorId: null,
       facts: [{ id: factIds[1], entityType: "sport_route", displayName: "Red Route", payload: { name: "Red Route", grade: "6b", protectionCount: 8 },
         citations: [{ sourceText: "Red Route 6b 8 bolts", pageNumber: 2 }], proposalStatus: "pending", requiredParentFactIds: [] }], unresolvedFacts: [] },
@@ -92,7 +95,9 @@ async function run() {
     assert.equal(await page.getByRole("button", { name: "Approve page" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Save groups and submit when ready" }).count(), 0);
     await page.getByRole("button", { name: /Page 2/ }).click();
-    await page.getByText("Red Route", { exact: true }).waitFor();
+    await page.getByRole("table").getByRole("cell", { name: "Red Route" }).waitFor();
+    await page.getByRole("table").getByRole("cell", { name: "8 bolts" }).waitFor();
+    assert.equal(await page.getByRole("img", { name: "Source page 2" }).count(), 0);
     await page.screenshot({ path: join(output, "viewer-source.png"), fullPage: true });
     assert.deepEqual(mutations, []);
     await page.goto(`${origin}/?view=settings`);

@@ -106,8 +106,11 @@ function pageProjection(view:Awaited<ReturnType<typeof loadReviewWorkspace>>) {
       .map((candidate:Row)=>({id:String(candidate.id),entityType:String(candidate.entity_type),
         displayName:candidate.display_name??null,payload:candidate.effectivePayload??candidate.raw_payload,
         citations:candidate.source_citations,proposalStatus:candidate.proposal_status??null}));
+    const artifact=page.artifact&&typeof page.artifact==="object"&&!Array.isArray(page.artifact)
+      ?page.artifact as Row:{};
     return {id:String(page.id),pageNumber:Number(page.pageNumber),sourceUrl:page.sourceUrl??null,text:String(page.text??""),
-      imageUrl:`/api/workspace/v1/source-pages/${page.id}/image`,
+      imageUrl:page.imageStoragePath?`/api/workspace/v1/source-pages/${page.id}/image`:null,
+      sourceTables:Array.isArray(artifact.tables)?artifact.tables:[],
       evidenceSha256:pageEvidenceSha256({pageNumber:Number(page.pageNumber),pageKey:page.pageKey,
         sourceUrl:page.sourceUrl,text:page.text,artifact:page.artifact,
         extractionVersion:page.extractionVersion}),

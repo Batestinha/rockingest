@@ -1,4 +1,4 @@
-import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Select, Space, Spin, Tag, Timeline, Typography } from "antd";
+import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Select, Space, Spin, Table, Tag, Timeline, Typography } from "antd";
 import { ArrowLeft, FilePlus2, Globe2, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ingestApi, uploadDocument, type CodexAuthStatus, type SourceDetail, type SourceQueueItem, type SourceSettingsStatus, type WorkspaceAccess } from "./api.js";
@@ -181,6 +181,7 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
   };
   const canDecide=access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&
     !detail.readiness?.processing&&!detail.batches.length;
+  const sourceTables=page.sourceTables.map(record).filter(table=>Array.isArray(table.headers)&&Array.isArray(table.rows));
   return <Card title="Page review" extra={<Text type="secondary">{detail.pages.filter(item=>item.decision==="approved").length} of {detail.pages.length} approved</Text>}>
     <div className="source-page-selector" role="group" aria-label="Pages to review">
       {detail.pages.map(item=><Button key={item.id} type={item.id===page.id?"primary":"default"}
@@ -189,12 +190,24 @@ function PageReview({detail,sourceId,reload,access,readOnly}:{detail:SourceDetai
     </div>
     <div className="source-page-review">
       <div className="source-page-evidence"><Title level={5}>Source page {page.pageNumber}</Title>
-        {page.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">Open archived page URL</a>:null}
-        <Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} width="100%"
-          fallback="" onError={()=>setImageFailed(page.id)} />
+        {page.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">Open source URL</a>:null}
+        {page.imageUrl?<Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} width="100%"
+          fallback="" onError={()=>setImageFailed(page.id)} />:null}
         {imageFailed===page.id?<Alert type="error" message="Page image could not be loaded"
           description="The visual source evidence is unavailable. Refresh or inspect the processing history."/>:null}
-        <details><summary>Extracted page text</summary><Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></details>
+        {sourceTables.map((table,index)=>{
+          const headers=(table.headers as unknown[]).map(value=>typeof value==="string"?value:String(record(value).text??""));
+          const rows=(table.rows as unknown[]).map((value,rowIndex)=>{
+            const row=record(value),cells=Array.isArray(row.cells)?row.cells.map(record):[];
+            return {key:String(row.rowIndex??rowIndex),...Object.fromEntries(headers.map((_header,columnIndex)=>
+              [String(columnIndex),String(cells.find(cell=>Number(cell.columnIndex)===columnIndex)?.text??"")]))};
+          });
+          return <Table key={String(table.tableKey??index)} size="small" pagination={false} scroll={{x:"max-content"}}
+            columns={headers.map((header,columnIndex)=>({title:header,dataIndex:String(columnIndex),key:String(columnIndex)}))}
+            dataSource={rows}/>;
+        })}
+        {page.imageUrl||sourceTables.length?<details><summary>Extracted page text</summary><Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></details>
+          :<Paragraph className="source-text">{page.text||"No page text was extracted. Inspect the processing history."}</Paragraph>}
       </div>
       <div className="source-page-facts"><div className="source-review-heading"><Title level={5}>Proposed facts</Title>
         <Tag color={page.decision==="approved"?"green":page.decision==="sent_back"?"orange":"default"}>{friendly(page.decision)}</Tag></div>
