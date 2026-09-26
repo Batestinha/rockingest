@@ -2614,7 +2614,7 @@ def build_patch_prompt(
     tests_py = read_file_excerpt(worktree, "workers/ingestion/tests/test_candidates.py", max_chars=10000)
     sections = [
         "Create a minimal deterministic parser patch for this climbing-guide ingestion repository.",
-        "Return a unified diff only. Do not include markdown fences or explanation.",
+        "Return a git unified diff only. Every changed file section must start with diff --git a/PATH b/PATH. Do not include markdown fences or explanation.",
         "Allowed files (change only those required by the cited gap):",
         "\n".join(f"- {path}" for path in sorted(AUTO_PATCH_ALLOWED_PATHS)),
         "If candidate extraction, OCR, layout, rendered tables, topo detection/labels/matching, maps or guidebook extraction changes, parser_version.py must bump DETERMINISTIC_PARSER_VERSION.",
@@ -2726,6 +2726,26 @@ def normalize_patch_diff(text: str) -> str:
     fence_start = stripped.find("\n```")
     if fence_start >= 0:
         stripped = stripped[:fence_start].rstrip()
+    # Some Codex responses contain valid ---/+++ unified hunks but omit the
+    # git section header. Add only exact, allowed a/ and b/ path pairs. Git
+    # still validates each hunk before the controller accepts the result.
+    if stripped.startswith("--- a/"):
+        lines = stripped.splitlines(keepends=True)
+        converted: list[str] = []
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            if line.startswith("--- a/"):
+                if index + 1 >= len(lines) or not lines[index + 1].startswith("+++ b/"):
+                    return stripped + ("\n" if not stripped.endswith("\n") else "")
+                old_path = line[len("--- a/"):].strip()
+                new_path = lines[index + 1][len("+++ b/"):].strip()
+                if old_path != new_path or old_path not in AUTO_PATCH_ALLOWED_PATHS:
+                    return stripped + ("\n" if not stripped.endswith("\n") else "")
+                converted.append(f"diff --git a/{old_path} b/{new_path}\n")
+            converted.append(line)
+            index += 1
+        stripped = "".join(converted)
     if stripped and not stripped.endswith("\n"):
         stripped += "\n"
     return stripped

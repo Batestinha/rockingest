@@ -18,13 +18,26 @@ def candidates(conn: psycopg.Connection, run_id: str | None) -> dict[str, list[d
     by_page: dict[str, list[dict]] = defaultdict(list)
     if not run_id:
         return by_page
-    rows = conn.execute("""SELECT id::text AS id,source_page_id::text AS page_id,entity_type AS entity_type,
-        display_name AS display_name,raw_payload AS raw_payload,normalized_payload AS normalized_payload,
-        source_citations AS source_citations FROM candidate_entities WHERE ingestion_run_id=%s""", (run_id,))
+    rows = conn.execute("""SELECT c.id::text AS id,c.source_page_id::text AS page_id,c.entity_type AS entity_type,
+        c.display_name AS display_name,c.raw_payload AS raw_payload,c.normalized_payload AS normalized_payload,
+        c.source_citations AS source_citations,p.id::text AS proposal_id,p.status AS proposal_status,
+        p.requested_decision,p.applied_decision,p.proposed_decision_json,p.edited_payload,p.rationale,
+        p.checked_citations,p.risk_class,p.requires_human,p.confidence,p.safety_report_json
+        FROM candidate_entities c LEFT JOIN LATERAL (
+          SELECT * FROM codex_candidate_decision_proposals p
+          WHERE p.candidate_entity_id=c.id ORDER BY p.created_at DESC,p.id DESC LIMIT 1
+        ) p ON true WHERE c.ingestion_run_id=%s""", (run_id,))
     for row in rows:
         by_page[row["page_id"]].append({"id": row["id"], "entityType": row["entity_type"],
             "displayName": row["display_name"], "rawPayload": row["raw_payload"],
-            "normalizedPayload": row["normalized_payload"], "sourceCitations": row["source_citations"]})
+            "normalizedPayload": row["normalized_payload"], "sourceCitations": row["source_citations"],
+            "proposal": {"id": row["proposal_id"], "status": row["proposal_status"],
+                "requestedDecision": row["requested_decision"], "appliedDecision": row["applied_decision"],
+                "decision": row["proposed_decision_json"], "editedPayload": row["edited_payload"],
+                "rationale": row["rationale"], "checkedCitations": row["checked_citations"],
+                "riskClass": row["risk_class"], "requiresHuman": row["requires_human"],
+                "confidence": row["confidence"], "safetyReport": row["safety_report_json"]}
+                if row["proposal_id"] else None})
     return by_page
 
 

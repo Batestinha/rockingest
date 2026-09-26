@@ -1400,6 +1400,13 @@ printf '{"ok": true}\n' > "$1"
         self.assertNotIn("private route", prompt)
         self.assertIn("nativeLayoutText", pdf_summary)
 
+    def test_plain_unified_diff_gets_allowed_git_headers_only(self) -> None:
+        allowed = "workers/ingestion/src/climbing_ingest_worker/parser_version.py"
+        plain = f"--- a/{allowed}\n+++ b/{allowed}\n@@ -1 +1 @@\n-old\n+new\n"
+        self.assertEqual(normalize_patch_diff(plain), f"diff --git a/{allowed} b/{allowed}\n" + plain)
+        forbidden = plain.replace(allowed, "apps/api/src/server.ts")
+        self.assertEqual(normalize_patch_diff(forbidden), forbidden)
+
     def test_verification_feedback_lists_all_public_failures_without_held_out_facts(self) -> None:
         report = {"commands": [{"name": "parser-eval", "ok": False, "exitCode": 1,
             "stdout": json.dumps({"totals": {"missedExpected": 3}, "fixtures": [
