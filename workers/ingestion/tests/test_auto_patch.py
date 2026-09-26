@@ -1315,7 +1315,7 @@ printf '{"ok": true}\n' > "$1"
                 prior_patch_failure="error: corrupt patch at line 23",
             )
 
-        self.assertIn("Previous generated diff failed git apply validation", prompt)
+            self.assertIn("Previous patch attempt failed", prompt)
         self.assertIn("error: corrupt patch at line 23", prompt)
 
     def test_shadow_report_keeps_baseline_and_patched_summaries(self) -> None:
