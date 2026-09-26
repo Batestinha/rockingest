@@ -167,7 +167,10 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) 
     if job.media_type != WEB_SNAPSHOT_MEDIA_TYPE:
         return []
     regions = page.artifact.get("imageRegions", [])
-    if not isinstance(regions, list) or len(regions) > 250:
+    if not isinstance(regions, list) or sum(
+        isinstance(region, dict) and bool(region.get("archiveStoragePath"))
+        for region in regions
+    ) > 250:
         raise ValueError("Captured source assets exceed the per-page bound")
     archive_path = Path(job.storage_path)
     if archive_path.is_symlink() or not archive_path.resolve().is_relative_to(storage_dir.resolve()):

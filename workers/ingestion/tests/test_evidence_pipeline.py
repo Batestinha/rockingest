@@ -92,6 +92,20 @@ class EvidencePipelineTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"content-addressed"):
                 promote_page_assets(object(),job=job,page=page,storage_dir=root)
 
+    def test_uncaptured_web_image_references_do_not_exhaust_asset_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "source.zip"
+            with zipfile.ZipFile(archive, "w"):
+                pass
+            job = IngestionJob("run", "document", str(archive), WEB_SNAPSHOT_MEDIA_TYPE, "source.zip", "a" * 64)
+            references = [{"sourceUrl": f"https://cdn.example/image-{index}.jpg"} for index in range(300)]
+            page = PageArtifact(1, 1200, 800, None, None, {"imageRegions": references}, "page")
+            self.assertEqual(promote_page_assets(object(), job=job, page=page, storage_dir=root), [])
+            page.artifact["imageRegions"] = [{"archiveStoragePath": "blobs/sha256/aa/" + "a" * 64}] * 251
+            with self.assertRaisesRegex(ValueError, "per-page bound"):
+                promote_page_assets(object(), job=job, page=page, storage_dir=root)
+
     def test_existing_content_address_never_follows_or_overwrites_a_symlink(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
