@@ -99,7 +99,8 @@ test("Codex child identity rejects root, malformed, and parent identities", () =
 });
 
 test("review argv uses an exact strict read-only profile with recursive auth denial and no tool network", () => {
-  const codexHome = path.join("/tmp", "codex-review-runtime", "home", ".codex");
+  const authRoot = path.join("/tmp", "codex-review-auth");
+  const codexHome = path.join(authRoot, "runtime", "home", ".codex");
   const invocation = codexReviewExecCommand({
     command: ["codex-wrapper", "--wrapper-flag"],
     cwd: "/evidence",
@@ -121,7 +122,7 @@ test("review argv uses an exact strict read-only profile with recursive auth den
   const profile = invocation.args.find((value) => value.startsWith(`permissions.${CODEX_REVIEW_PERMISSION_PROFILE}=`));
   assert.ok(profile);
   assert.match(profile, /extends=":read-only"/u);
-  assert.match(profile, new RegExp(`${JSON.stringify(path.resolve(codexHome)).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}=\"deny\"`, "u"));
+  assert.ok(profile.includes(`${JSON.stringify(authRoot)}=\"deny\"`));
   assert.match(profile, /network=\{ enabled=false \}/u);
   assert.equal(invocation.args.includes("--ephemeral"), true);
   assert.deepEqual(invocation.args.slice(-3), ["-m", "gpt-5.6-luna", "-"]);
@@ -297,7 +298,8 @@ test("permission profile denies model-tool reads anywhere below CODEX_HOME", {
   skip: codexSandboxProbe.error ? "Codex sandbox executable is unavailable" : false
 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), "codex-auth-denial-test-"));
-  const codexHome = path.join(root, "codex-home");
+  const authRoot = path.join(root, "auth");
+  const codexHome = path.join(authRoot, "runtime", "home", ".codex");
   const nested = path.join(codexHome, "nested");
   const workspace = path.join(root, "workspace");
   try {

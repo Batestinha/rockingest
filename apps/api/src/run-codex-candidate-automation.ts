@@ -349,15 +349,18 @@ async function runCodexExec(
   promptInput: string | ((workspace: string) => Promise<string>)
 ): Promise<string> {
   let isolatedRoot: string | undefined;
+  let authRoot: string | undefined;
   try {
     isolatedRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
+    authRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-auth-"));
     if (config.model !== "gpt-5.6-luna") {
       throw new Error("Candidate review is release-locked to gpt-5.6-luna.");
     }
     await chmod(isolatedRoot, 0o711);
+    await chmod(authRoot, 0o711);
     const childOptions = codexChildProcessOptions();
     const workspace = path.join(isolatedRoot, "workspace");
-    const runtimeRoot = path.join(isolatedRoot, "runtime");
+    const runtimeRoot = path.join(authRoot, "runtime");
     const outputPath = path.join(isolatedRoot, "last-message.txt");
     await mkdir(workspace);
     const prompt = typeof promptInput === "string" ? promptInput : await promptInput(workspace);
@@ -478,6 +481,13 @@ async function runCodexExec(
         await reclaimCodexTree(isolatedRoot);
       } finally {
         await rm(isolatedRoot, { recursive: true, force: true });
+      }
+    }
+    if (authRoot) {
+      try {
+        await reclaimCodexTree(authRoot);
+      } finally {
+        await rm(authRoot, { recursive: true, force: true });
       }
     }
   }

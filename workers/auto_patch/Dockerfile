@@ -14,6 +14,7 @@ ENV NPM_VERSION=12.0.2 \
 RUN apt-get update \
   && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
+    bubblewrap=0.12.0-1~deb13u1 \
     ca-certificates \
     fonts-dejavu-core=2.37-8 \
     git \

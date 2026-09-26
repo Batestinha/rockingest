@@ -271,6 +271,8 @@ services:
 
   auto-patch:
     <<: *hardened
+    # The packaged bwrap sandbox needs nested namespaces and a private /proc.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [heavy]
     restart: "no"
@@ -331,6 +333,7 @@ services:
 
   codex-runtime-review:
     <<: *hardened
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [heavy]
     restart: "no"
@@ -370,6 +373,7 @@ services:
 
   codex-candidate-review:
     <<: *hardened
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [heavy]
     restart: "no"

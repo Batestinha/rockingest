@@ -224,6 +224,9 @@ services:
       - SETUID
     security_opt:
       - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
     cpus: "${AUTO_PATCH_CPUS:-1.0}"
     mem_limit: ${AUTO_PATCH_MEM_LIMIT:-1536m}
     memswap_limit: ${AUTO_PATCH_MEMSWAP_LIMIT:-2048m}
@@ -280,6 +283,9 @@ services:
       - SETUID
     security_opt:
       - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
     cpus: "${CODEX_REVIEW_CPUS:-1.0}"
     mem_limit: ${CODEX_REVIEW_MEM_LIMIT:-1536m}
     memswap_limit: ${CODEX_REVIEW_MEMSWAP_LIMIT:-2048m}
@@ -326,6 +332,9 @@ services:
       - SETUID
     security_opt:
       - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
     cpus: "${CODEX_CANDIDATE_AUTOMATION_CPUS:-1.0}"
     mem_limit: ${CODEX_CANDIDATE_AUTOMATION_MEM_LIMIT:-1536m}
     memswap_limit: ${CODEX_CANDIDATE_AUTOMATION_MEMSWAP_LIMIT:-2048m}

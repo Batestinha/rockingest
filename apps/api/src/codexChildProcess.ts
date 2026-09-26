@@ -402,7 +402,8 @@ export function codexReviewPermissionProfileOverride(
   codexHome: string,
   canonicalAuthPath: string = CANONICAL_CODEX_AUTH_FILE
 ): string {
-  return `permissions.${CODEX_REVIEW_PERMISSION_PROFILE}={ extends=\":read-only\", filesystem={ ${JSON.stringify(path.resolve(codexHome))}=\"deny\", ${JSON.stringify(path.resolve(path.dirname(canonicalAuthPath)))}=\"deny\" }, network={ enabled=false } }`;
+  const isolatedAuthRoot = path.dirname(path.dirname(path.dirname(path.resolve(codexHome))));
+  return `permissions.${CODEX_REVIEW_PERMISSION_PROFILE}={ extends=\":read-only\", filesystem={ ${JSON.stringify(isolatedAuthRoot)}=\"deny\", ${JSON.stringify(path.resolve(path.dirname(canonicalAuthPath)))}=\"deny\" }, network={ enabled=false } }`;
 }
 
 export function codexReviewExecCommand(input: {

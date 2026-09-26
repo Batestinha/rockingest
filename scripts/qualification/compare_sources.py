@@ -25,7 +25,7 @@ def norm(value: object) -> str:
 
 def url_key(value: str) -> tuple:
     parts = urlsplit(value)
-    return (parts.scheme, parts.netloc, unicodedata.normalize("NFC", unquote(parts.path)),
+    return (parts.scheme, parts.netloc, unicodedata.normalize("NFC", unquote(parts.path or "/")),
             tuple(sorted(parse_qsl(parts.query, keep_blank_values=True))))
 
 

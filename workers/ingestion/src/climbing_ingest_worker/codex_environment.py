@@ -520,11 +520,15 @@ def codex_review_permission_profile_override(
     canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
 ) -> str:
     resolved_home = codex_home.resolve(strict=True)
+    # bwrap cannot create a mount point below the root-owned staged home.
+    # Deny its existing disposable root, which covers the auth cache and lets
+    # the sandbox initialize while the Codex process can still authenticate.
+    isolated_auth_root = resolved_home.parents[2]
     canonical_parent = Path(os.path.abspath(canonical_auth_path.parent))
     return (
         f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}="
         "{ extends=\":read-only\", "
-        f"filesystem={{ {json.dumps(str(resolved_home))}=\"deny\", "
+        f"filesystem={{ {json.dumps(str(isolated_auth_root))}=\"deny\", "
         f"{json.dumps(str(canonical_parent))}=\"deny\" }}, "
         "network={ enabled=false } }"
     )

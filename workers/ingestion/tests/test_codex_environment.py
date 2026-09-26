@@ -341,7 +341,8 @@ class CodexChildEnvironmentTest(unittest.TestCase):
     def test_permission_profile_denies_recursive_tool_reads_of_codex_home(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            codex_home = root / "codex-home"
+            auth_root = root / "auth"
+            codex_home = auth_root / "runtime" / "home" / ".codex"
             nested = codex_home / "nested"
             workspace = root / "workspace"
             nested.mkdir(parents=True)
@@ -359,6 +360,7 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 )
                 if value.startswith(f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}=")
             )
+            self.assertIn(f'{json.dumps(str(auth_root))}="deny"', override)
             environment = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "HOME": str(root),
