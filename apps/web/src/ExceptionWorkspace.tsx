@@ -293,7 +293,7 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
           (issue.code==='page_needs_correction'?topo.records.find((item:Row)=>topo.units.find((unit:Row)=>unit.key===item.sourceUnitKey)?.pageId===issue.pageId&&
             (item.kind.endsWith('route')||item.kind==='boulder_problem')):undefined);
           const fieldName=issue.field??'name';const sourceUnitKey=issue.sourceUnitKey??record?.sourceUnitKey;
-          return <List.Item actions={access.review&&['image_unresolved','image_assessment_contradiction','uncited_image_label'].includes(issue.code)?[<Button key="image" onClick={()=>{
+          return <List.Item actions={access.review&&['image_unresolved','image_assessment_contradiction','uncited_image_label','image_region_unassessed'].includes(issue.code)?[<Button key="image" onClick={()=>{
             setPageId(issue.pageId);setTopoImageCorrection({issue,decision:'no_route_labels',labelsText:'',reason:''});
           }}>Assess source image</Button>]:access.review&&sourceUnitKey&&record?[<Button key="resolve" onClick={()=>setTopoCorrection({issue,record,fieldName,sourceUnitKey,value:record.fields[fieldName],reason:''})}>Correct from source</Button>]:[]}>
           <Space direction="vertical"><Text code>{issue.code}{issue.pageId?` · page ${topo.units.find((unit:Row)=>unit.pageId===issue.pageId)?.pageNumber??'?'}`:''}</Text><Text>{issue.message}</Text></Space>

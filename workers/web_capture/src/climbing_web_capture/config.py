@@ -86,7 +86,7 @@ class WebCaptureConfig:
                 "WEB_CAPTURE_MAX_RESPONSE_BYTES",
                 8 * 1024 * 1024,
                 64 * 1024,
-                64 * 1024 * 1024,
+                128 * 1024 * 1024,
             ),
             max_total_bytes=_integer(
                 "WEB_CAPTURE_MAX_TOTAL_BYTES",

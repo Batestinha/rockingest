@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 from typing import Any
+from zipfile import ZipFile
 
 import psycopg
 from psycopg.rows import dict_row
@@ -23,6 +25,18 @@ from .heavy_job import heavy_job_lease
 MODEL = "gpt-5.6-sol"
 EFFORT = "high"
 MAX_FILE_BYTES = 64 * 1024 * 1024
+LEASE_SECONDS = 900
+
+
+def pass_timeout_seconds() -> int:
+    """Leave time to checkpoint before the host's 780 second work quantum."""
+    try:
+        quantum = int(os.environ.get("TOPOMARE_WORK_QUANTUM_SECONDS", "780"))
+    except ValueError as error:
+        raise ValueError("Invalid topo work quantum") from error
+    if quantum < 120 or quantum > 780:
+        raise ValueError("Topo work quantum is outside the supported host range")
+    return min(690, quantum - 90)
 
 
 def sha256(data: bytes) -> str:
@@ -56,7 +70,15 @@ def _bounded_json(value: Any, depth: int = 0) -> None:
 
 def parse_output(text: str, kind: str) -> dict[str, Any]:
     # A fenced response or extra prose is malformed output, not a successful pass.
-    value = json.loads(text)
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        value: dict[str, Any] = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("Topo model output repeats a JSON key")
+            value[key] = item
+        return value
+
+    value = json.loads(text, object_pairs_hook=unique_object)
     _bounded_json(value)
     if not isinstance(value, dict) or set(value) != ({"observations", "imageRegions"} if kind != "source_census"
                                                  else {"rows", "headings", "notes", "imageRegions"}):
@@ -115,7 +137,91 @@ def parse_output(text: str, kind: str) -> dict[str, Any]:
     return value
 
 
-def _staged_page(page: dict[str, Any], workspace: Path) -> tuple[str, str | None]:
+def _stage_archive_evidence(page: dict[str, Any], workspace: Path, root: Path,
+                            *, include_raw_html: bool) -> tuple[str | None, list[dict[str, str]]]:
+    regions = [region for region in page.get("imageRegions", []) if region.get("archiveStoragePath")]
+    raw_entry = page.get("rawArchiveStoragePath") if include_raw_html else None
+    if not regions and not raw_entry:
+        return None, []
+    source_path = Path(page["sourceStoragePath"])
+    if not source_path.is_absolute():
+        source_path = root / source_path
+    root_real = root.resolve(strict=True)
+    if root_real != Path(os.path.abspath(root)):
+        raise ValueError("Storage root must be canonical for topo asset staging")
+    descriptor = os.open(source_path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    staged: list[dict[str, str]] = []
+    raw_name: str | None = None
+    total_bytes = 0
+    staged_by_sha: dict[str, str] = {}
+    try:
+        source_stat = os.fstat(descriptor)
+        real_path = Path(f"/proc/self/fd/{descriptor}").resolve(strict=True)
+        if (not stat.S_ISREG(source_stat.st_mode) or real_path != Path(os.path.abspath(source_path)) or
+            not real_path.is_relative_to(root_real)):
+            raise ValueError("Topo source archive escaped immutable storage")
+        with os.fdopen(descriptor, "rb", closefd=False) as source, ZipFile(source) as archive:
+            if raw_entry:
+                raw_digest = page.get("rawSha256")
+                if (not isinstance(raw_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", raw_digest) or
+                    raw_entry != f"blobs/sha256/{raw_digest[:2]}/{raw_digest}"):
+                    raise ValueError("Topo raw HTML has an invalid archive binding")
+                raw_info = archive.getinfo(raw_entry)
+                if raw_info.file_size < 1 or raw_info.file_size > MAX_FILE_BYTES:
+                    raise ValueError("Topo raw HTML exceeds the staging bound")
+                raw_target = workspace / "source.html"
+                with archive.open(raw_info) as content, raw_target.open("xb") as output:
+                    raw_hash = hashlib.sha256()
+                    written = 0
+                    while chunk := content.read(1024 * 1024):
+                        written += len(chunk)
+                        if written > raw_info.file_size:
+                            raise ValueError("Topo raw HTML expanded beyond archive metadata")
+                        raw_hash.update(chunk)
+                        output.write(chunk)
+                if written != raw_info.file_size or raw_hash.hexdigest() != raw_digest:
+                    raise ValueError("Topo raw HTML differs from captured source")
+                raw_name = raw_target.name
+            for index, region in enumerate(regions):
+                digest = region.get("sha256")
+                entry = region.get("archiveStoragePath")
+                if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or
+                    entry != f"blobs/sha256/{digest[:2]}/{digest}"):
+                    raise ValueError("Topo image region has an invalid archive binding")
+                if digest in staged_by_sha:
+                    staged.append({"regionKey": str(region["regionKey"]),
+                                   "imagePath": staged_by_sha[digest], "sha256": digest})
+                    continue
+                info = archive.getinfo(entry)
+                if info.file_size < 16 or info.file_size > 32 * 1024 * 1024:
+                    raise ValueError("Topo image region exceeds the bounded image size")
+                total_bytes += info.file_size
+                if total_bytes > 96 * 1024 * 1024:
+                    raise ValueError("Topo page image regions exceed the staging budget")
+                media_type = region.get("mediaType")
+                extension = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+                             "image/gif": ".gif", "image/avif": ".avif"}.get(media_type, ".image")
+                target = workspace / f"region-{index:03d}{extension}"
+                with archive.open(info) as content, target.open("xb") as output:
+                    hash_value = hashlib.sha256()
+                    written = 0
+                    while chunk := content.read(1024 * 1024):
+                        written += len(chunk)
+                        if written > info.file_size:
+                            raise ValueError("Topo image region expanded beyond archive metadata")
+                        hash_value.update(chunk)
+                        output.write(chunk)
+                if written != info.file_size or hash_value.hexdigest() != digest:
+                    raise ValueError("Topo image region differs from captured source")
+                staged.append({"regionKey": str(region["regionKey"]), "imagePath": target.name,
+                               "sha256": digest})
+                staged_by_sha[digest] = target.name
+    finally:
+        os.close(descriptor)
+    return raw_name, staged
+
+
+def _staged_page(page: dict[str, Any], workspace: Path) -> tuple[str, str | None, list[dict[str, str]]]:
     root = Path(os.environ["STORAGE_DIR"])
     image_path = Path(page["imageStoragePath"])
     if not image_path.is_absolute():
@@ -125,6 +231,8 @@ def _staged_page(page: dict[str, Any], workspace: Path) -> tuple[str, str | None
     if sha256(image.read_bytes()) != page["imageSha256"]:
         raise ValueError("Staged page image differs from queued source image")
     raw_path = page.get("rawStoragePath")
+    archive_raw_name, staged_regions = _stage_archive_evidence(
+        page, workspace, root, include_raw_html=not bool(raw_path))
     if raw_path:
         raw_source = Path(raw_path)
         if not raw_source.is_absolute():
@@ -133,7 +241,9 @@ def _staged_page(page: dict[str, Any], workspace: Path) -> tuple[str, str | None
         copy_storage_file_into_workspace(root, raw_source, raw, max_bytes=MAX_FILE_BYTES)
         if sha256(raw.read_bytes()) != page["rawSha256"]:
             raise ValueError("Staged original source differs from queued source bytes")
-        return image.name, raw.name
+        return image.name, raw.name, staged_regions
+    if archive_raw_name:
+        return image.name, archive_raw_name, staged_regions
     source_path = page.get("sourceStoragePath")
     if source_path and page.get("sourceMediaType") == "application/pdf":
         original = Path(source_path)
@@ -147,12 +257,14 @@ def _staged_page(page: dict[str, Any], workspace: Path) -> tuple[str, str | None
     if not isinstance(layout, str) or len(layout) > 2_000_000:
         raise ValueError("Page layout text is missing or exceeds the staging bound")
     (workspace / "layout.txt").write_text(layout, encoding="utf-8")
-    return image.name, "layout.txt"
+    return image.name, "layout.txt", staged_regions
 
 
-def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | None) -> str:
+def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | None,
+            staged_regions: list[dict[str, str]]) -> str:
     instruction = (
-        "Extract every printed route, place, note and warning on this page. Use only the source image and "
+        "Extract every printed route, place, note and warning on this page. Inspect the page image and every "
+        "staged region image at full resolution. Use only those images and "
         "layout/DOM. For each printed route row, place heading, access note and safety note emit "
         "{sourceUnitKey,kind,fields} using the supplied source unit key. Do not emit generic text or image "
         "regions as records; assess image regions separately. Preserve printed strings "
@@ -161,11 +273,13 @@ def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | No
         if kind != "source_census" else
         "Independently enumerate every printed route row and place/section heading (HTML h1–h3) "
         "directly from the original page and image. Lower heading levels on this site contain prose. "
+        "Inspect every staged region image at full resolution before assessing its labels. "
         "Do not use any extraction result or route inventory. Keep duplicate rows, exact column text, blank cells, "
         "parent headings, route types, warnings, translations and first ascents. Number rows from zero in reading "
         "order. Each web row fields object must include sourceColumns as an ordered array of "
         "{columnIndex,header,rawValue,domPath?}; each PDF row fields object must include every printed "
         "label, name, grade, sectorName, description, firstAscent, sitStart, classification and safetyWarnings. "
+        "For printed EXPO! keep that spelling in description and use EXPO in safetyWarnings. "
         "For each row include routeKind and every visible field, including exact blank cells. Include all "
         "access and safety notes as {heading,text} and all printed headings in reading order. "
         "Assess each image region as cited_labels, no_route_labels, or unresolved. A bare diagram number is "
@@ -175,6 +289,7 @@ def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | No
     context = {"pageNumber": page["pageNumber"], "sourceUrl": page.get("sourceUrl"),
                "imagePath": image_name, "sourcePath": raw_name,
                "imageRegions": page.get("imageRegions") or [{"regionKey": "page"}],
+               "stagedRegionImages": staged_regions,
                "units": page.get("units", []) if kind != "source_census" else None,
                "discrepancies": page.get("retryIssues", []) if kind == "discrepancy_retry" else None}
     return instruction + "\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
@@ -192,7 +307,7 @@ def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
             conn.execute("UPDATE topo_record_jobs SET state='failed',error_code='attempt_limit',updated_at=now() WHERE id=%s", [row["id"]])
             return None
         conn.execute("""UPDATE topo_record_jobs SET state='running',attempt_count=attempt_count+1,
-            lease_expires_at=now()+interval '2 hours',error_code=NULL,updated_at=now() WHERE id=%s""", [row["id"]])
+            lease_expires_at=now()+(%s * interval '1 second'),error_code=NULL,updated_at=now() WHERE id=%s""", [LEASE_SECONDS, row["id"]])
         return row
 
 
@@ -202,10 +317,10 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
     if prior:
         return
     with disposable_codex_directory(prefix="codex-topo-page-") as workspace:
-        image_name, raw_name = _staged_page(page, workspace)
-        prompt = _prompt(kind, page, image_name, raw_name)
+        image_name, raw_name, staged_regions = _staged_page(page, workspace)
+        prompt = _prompt(kind, page, image_name, raw_name, staged_regions)
         prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
-        text = _run_codex_exec_locked(prompt, timeout_seconds=1800, cwd=workspace,
+        text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
                                       run_id=str(job["id"]), model_override=MODEL,
                                       reasoning_effort=EFFORT)
     output = parse_output(text, kind)
@@ -224,8 +339,8 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
              job["run_sha256"],job["inventory_sha256"],
              page["imageSha256"], page.get("rawSha256"), MODEL, EFFORT, sha256(prompt.encode()),
              Jsonb(payload), sha256(canonical(payload))])
-        conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+interval '2 hours',
-            updated_at=now() WHERE id=%s AND state='running'""", [job["id"]])
+        conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+(%s * interval '1 second'),
+            updated_at=now() WHERE id=%s AND state='running'""", [LEASE_SECONDS, job["id"]])
 
 
 def run_once(database_url: str) -> bool:
@@ -259,13 +374,12 @@ def run_once(database_url: str) -> bool:
                         todo.append((page, missing))
                 if todo:
                     page, kinds = todo[0]
-                    for kind in kinds:
-                        _page_pass(conn, job, page, kind)
+                    _page_pass(conn, job, page, kinds[0])
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET completed_pages=(SELECT count(DISTINCT source_page_id)
                         FROM topo_model_passes WHERE job_id=%s AND pass_kind='source_census'),updated_at=now()
                         WHERE id=%s""", [job["id"], job["id"]])
-                remaining = len(todo) - (1 if todo else 0)
+                remaining = sum(len(kinds) for _, kinds in todo) - (1 if todo else 0)
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET state=%s,attempt_count=0,
                         lease_expires_at=NULL,next_retry_at=now(),updated_at=now()

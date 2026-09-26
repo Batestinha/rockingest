@@ -20,13 +20,29 @@ export interface TopoModelPass { id:string;source_page_id:string;pass_kind:strin
   inventory_sha256:string;image_sha256:string;raw_sha256:string|null;
   model:string;reasoning_effort:string;output_json:unknown;output_sha256:string }
 export interface TopoImageAssessment {pageId:string;imageSha256:string;regionKey:string;
-  decision:'cited_labels'|'no_route_labels'|'unresolved';labels:string[];sourcePassId:string;
+  decision:'cited_labels'|'no_route_labels'|'unresolved';labels:string[];sourcePassId:string|null;
   humanCorrectionId?:string}
 
 const routeKinds=new Set(['sport_route','boulder_problem','multipitch_route']);
 const comparableFields=['name','grade','label','sectorName','areaName','subsectorName','type','style',
   'firstAscent','description','quality','rockType','openedDate','boltConditions','rebolted',
   'sitStart','classification','safetyWarnings'] as const;
+const printedPdfFields=['name','grade','label','sectorName','description','firstAscent',
+  'sitStart','classification','safetyWarnings'] as const;
+function printedColumns(value:unknown):unknown {
+  if(!Array.isArray(value))return null;
+  const columns=[];
+  for(const item of value) {
+    if(!item||typeof item!=='object'||Array.isArray(item))return null;
+    const column=item as Record<string,unknown>;
+    if(!Number.isSafeInteger(column.columnIndex)||Number(column.columnIndex)<0||
+      typeof column.header!=='string'||typeof column.rawValue!=='string'||
+      Object.keys(column).some(key=>!['columnIndex','header','rawValue','domPath'].includes(key))||
+      column.domPath!==undefined&&typeof column.domPath!=='string')return null;
+    columns.push({columnIndex:column.columnIndex,header:column.header,rawValue:column.rawValue});
+  }
+  return columns;
+}
 function same(a:unknown,b:unknown):boolean{
   return a!==undefined&&b!==undefined&&evidenceHash(a)===evidenceHash(b);
 }
@@ -136,10 +152,11 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         const record=records.find(candidate=>candidate.sourceUnitKey===unit.key&&routeKinds.has(candidate.kind));
         if(!record)continue;
         if(unit.columns) {
-          if(!same(entry.fields.sourceColumns,unit.columns))
+          if(!same(printedColumns(entry.fields.sourceColumns),printedColumns(unit.columns)))
             issues.push(issue('source_census_columns',page.id,'Census did not reproduce every printed table cell',unit.key));
         } else {
-          for(const [field,value] of Object.entries(unit.fieldHints??{})) {
+          for(const field of printedPdfFields) {
+            const value=unit.fieldHints?.[field];
             if(value===undefined||!same(entry.fields[field],value))
               issues.push(issue('source_census_field',page.id,`Census ${field} differs from the printed PDF`,unit.key,field));
           }
@@ -184,7 +201,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
           decision:region.decision,labels:region.labels,sourcePassId:parsed.source_census!.id});
       }
       for(const region of regions)if(!observed.has(region))
-        issues.push(issue('image_region_unassessed',page.id,`Image region ${region} has no assessment`));
+        issues.push(issue('image_region_unassessed',page.id,`Image region ${region} has no assessment`,undefined,region));
       if(!rows.length&&!headings.length&&!pageUnits.some(unit=>unit.kind==='text_region')&&
         !census.rows.length&&!census.headings.length&&
         census.imageRegions.length===regions.length&&

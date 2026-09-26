@@ -56,6 +56,8 @@ test("applies bounded crawl defaults and restricts capture to the start host", (
   assert.equal(config.discoveryMode, "sitemap");
   assert.equal(config.followNext, true);
   assert.equal(config.captureAssets, true);
+  assert.equal(config.allowUnavailableAssetRobots, false);
+  assert.equal(config.wixOriginalFallback, false);
   assert.equal(config.captureMode, "http_ssr");
   assert.throws(
     () => resolveWebCrawlConfig({ maxPages: 5001 }, "https://www.cabodaroca.pt/"),
@@ -100,6 +102,10 @@ test("deduplicates and validates explicit allowed hosts", () => {
   );
   assert.deepEqual(config.allowedHosts, ["www.cabodaroca.pt"]);
   assert.deepEqual(config.allowedAssetHosts, ["static.wixstatic.com"]);
+  assert.equal(resolveWebCrawlConfig({allowUnavailableAssetRobots:true},
+    "https://www.cabodaroca.pt/").allowUnavailableAssetRobots,true);
+  assert.equal(resolveWebCrawlConfig({wixOriginalFallback:true},
+    "https://www.cabodaroca.pt/").wixOriginalFallback,true);
   assert.throws(
     () => resolveWebCrawlConfig({ allowedHosts: ["https://example.com"] }, "https://example.com/"),
     /Invalid allowed host/

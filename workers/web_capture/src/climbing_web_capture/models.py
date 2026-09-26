@@ -170,6 +170,8 @@ class CapturedAsset:
     storage_path: Path
     size_bytes: int
     response_headers: dict[str, str]
+    retrieval_method: str = "direct"
+    source_status_code: int | None = None
 
 
 @dataclass

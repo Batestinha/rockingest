@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Protocol
+from urllib.parse import urlsplit
 
 MAX_SOURCE_PDF_BYTES = 10_000_000_000
 
@@ -495,6 +496,13 @@ def _web_bbox(value: Any) -> dict[str, float] | None:
             return None
         normalized[key] = max(0.0, min(1.0, number))
     return normalized
+
+
+def _web_image_resource_key(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.hostname == "static.wixstatic.com" and parsed.path.startswith("/media/"):
+        return "wix-media:" + parsed.path.split("/", 3)[2]
+    return url
 
 
 def _normalize_web_text_blocks(value: Any, *, page_key: str) -> list[dict[str, Any]]:
@@ -1027,16 +1035,19 @@ class WebSnapshotParser:
                     verified=verified,
                 )
                 screenshot_value = raw_page.get("screenshot")
+                visual_evidence_value = raw_page.get("visualEvidence")
+                if screenshot_value is not None and visual_evidence_value is not None:
+                    raise ValueError(f"Web snapshot page {page_number} has conflicting visual evidence")
                 screenshot = None
                 image_storage_path: str | None = None
                 image_width: int | None = None
                 image_height: int | None = None
-                if screenshot_value is not None:
+                if screenshot_value is not None or visual_evidence_value is not None:
                     screenshot = _verify_web_evidence_entry(
                         archive,
                         archive_entries,
-                        screenshot_value,
-                        label=f"page {page_number} screenshot",
+                        screenshot_value if screenshot_value is not None else visual_evidence_value,
+                        label=f"page {page_number} visual evidence",
                         verified=verified,
                     )
                     rendered_path = page_image_path(
@@ -1128,7 +1139,11 @@ class WebSnapshotParser:
                 raw_assets = raw_page.get("imageRegions")
                 if not isinstance(raw_assets, list):
                     raw_assets = raw_links.get("assets") if isinstance(raw_links.get("assets"), list) else []
-                raw_assets = [*relevant_assets, *raw_assets]
+                # Wix src/srcset renditions of one media object describe one
+                # visual region. Prefer the largest captured rendition and
+                # retain the other URLs as provenance in assetLinks.
+                raw_assets = [*sorted(relevant_assets, key=lambda item: int(item["sizeBytes"]), reverse=True),
+                              *raw_assets]
                 image_regions: list[dict[str, Any]] = []
                 seen_image_regions: set[str] = set()
                 for asset_index, raw_asset in enumerate(raw_assets):
@@ -1146,9 +1161,9 @@ class WebSnapshotParser:
                         asset_media_type and asset_media_type.casefold().startswith("image/")
                     ):
                         continue
-                    asset_url = _web_string(raw_asset.get("finalUrl")) or _web_string(raw_asset.get("url")) or ""
+                    asset_url = _web_string(raw_asset.get("url")) or _web_string(raw_asset.get("finalUrl")) or ""
                     asset_hash = _web_string(raw_asset.get("sha256")) or ""
-                    identity = asset_url or asset_hash or f"index:{asset_index}"
+                    identity = _web_image_resource_key(asset_url) if asset_url else asset_hash or f"index:{asset_index}"
                     if identity in seen_image_regions:
                         continue
                     seen_image_regions.add(identity)
@@ -1257,7 +1272,10 @@ class WebSnapshotParser:
                                 "relevantAssets": relevant_assets,
                                 "rawHtml": raw_html,
                                 "normalizedHtml": normalized_html,
-                                "screenshot": screenshot,
+                                "screenshot": screenshot if screenshot_value is not None else None,
+                                "visualEvidence": screenshot if visual_evidence_value is not None else None,
+                                "visualEvidenceKind": "source_derived" if visual_evidence_value is not None else
+                                    "captured_screenshot" if screenshot_value is not None else None,
                             },
                         },
                     )

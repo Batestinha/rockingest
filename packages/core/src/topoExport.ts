@@ -61,7 +61,7 @@ export const TopoExportV2Schema=TopoExportBaseSchema.extend({
       recordKey:Hash.optional(),field:z.string().optional(),message:z.string()}).strict())}).strict(),
   imageAssessments:z.array(z.object({pageId:Id,imageSha256:Hash,regionKey:z.string(),
     decision:z.enum(['cited_labels','no_route_labels','unresolved']),labels:z.array(z.string()),
-    sourcePassId:Id,humanCorrectionId:Id.optional()}).strict())
+    sourcePassId:Id.nullable(),humanCorrectionId:Id.optional()}).strict())
 }).superRefine((artifact,ctx)=>{
   validateExport(artifact,ctx);
   if(artifact.independentReceipt.sourceEvidenceSha256!==artifact.source.evidenceSha256||

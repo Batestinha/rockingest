@@ -290,8 +290,21 @@ def _next_links(soup: BeautifulSoup, base_url: str) -> list[str]:
 
 
 def _srcset_urls(base_url: str, value: str) -> Iterable[str]:
-    for item in value.split(","):
-        candidate = item.strip().split(" ", 1)[0]
+    # Commas are legal inside URLs (Wix transformation paths use them). A
+    # candidate URL ends at whitespace; the following descriptor ends at a
+    # comma. Splitting the attribute on commas creates bogus relative URLs.
+    position = 0
+    while position < len(value):
+        while position < len(value) and (value[position].isspace() or value[position] == ","):
+            position += 1
+        begin = position
+        while position < len(value) and not value[position].isspace():
+            position += 1
+        candidate = value[begin:position].rstrip(",")
+        while position < len(value) and value[position] != ",":
+            position += 1
+        if position < len(value):
+            position += 1
         target = _http_url(base_url, candidate)
         if target:
             yield target

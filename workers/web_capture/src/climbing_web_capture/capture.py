@@ -35,6 +35,26 @@ logger = logging.getLogger("climbing_web_capture")
 HTML_MEDIA_TYPES = {"text/html", "application/xhtml+xml"}
 
 
+def _image_resource_key(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.hostname == "static.wixstatic.com" and parsed.path.startswith("/media/"):
+        return "wix-media:" + parsed.path.split("/", 3)[2]
+    return url
+
+
+def _wix_original_media_url(url: str) -> str | None:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname != "static.wixstatic.com":
+        return None
+    pieces = parsed.path.split("/")
+    if len(pieces) < 5 or pieces[1] != "media" or pieces[3] != "v1":
+        return None
+    media_id = pieces[2]
+    if not media_id or not media_id.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+        return None
+    return f"https://static.wixstatic.com/media/{media_id}"
+
+
 def _bounded_integer(value: Any, default: int, minimum: int, maximum: int) -> int:
     try:
         parsed = int(value)
@@ -56,6 +76,8 @@ class CaptureLimits:
     discovery_mode: str
     follow_next: bool
     capture_assets: bool
+    allow_unavailable_asset_robots: bool
+    wix_original_fallback: bool
     max_pages: int
     max_sitemaps: int
     max_sitemap_depth: int
@@ -74,6 +96,8 @@ class CaptureLimits:
             discovery_mode=discovery_mode,
             follow_next=_boolean(crawl_config.get("followNext"), True),
             capture_assets=_boolean(crawl_config.get("captureAssets"), True),
+            allow_unavailable_asset_robots=_boolean(crawl_config.get("allowUnavailableAssetRobots"), False),
+            wix_original_fallback=_boolean(crawl_config.get("wixOriginalFallback"), False),
             max_pages=_bounded_integer(crawl_config.get("maxPages"), config.max_pages, 1, config.max_pages),
             max_sitemaps=_bounded_integer(
                 crawl_config.get("maxSitemaps"),
@@ -219,6 +243,7 @@ class WebCaptureEngine:
         warnings: list[str] = []
         total_bytes = 0
         total_asset_bytes = 0
+        captured_assets_by_url: dict[str, CapturedAsset] = {}
         discovery_artifacts: list[DiscoveryArtifact] = []
         scope_complete = True
         user_agent_token = self.config.user_agent.split("/", 1)[0].split(" ", 1)[0]
@@ -364,6 +389,7 @@ class WebCaptureEngine:
                         user_agent_token,
                         asset_hosts,
                         limits,
+                        captured_assets_by_url,
                         remaining_total_bytes=max(
                             0,
                             min(
@@ -377,6 +403,16 @@ class WebCaptureEngine:
                     total_bytes += discovery_bytes
                     total_asset_bytes += asset_bytes
                     page.warnings.extend(asset_warnings)
+                    captured_urls = {asset.url for asset in assets}
+                    required_images = {_image_resource_key(link["url"]) for link in page.asset_links
+                                       if link["kind"] == "image"}
+                    captured_images = {_image_resource_key(asset.url) for asset in assets
+                                       if asset.kind == "image"}
+                    required_docs = {link["url"] for link in page.asset_links if
+                                     link["kind"] == "document" and
+                                     urlsplit(link["url"]).hostname in asset_hosts}
+                    if required_images - captured_images or required_docs - captured_urls:
+                        scope_complete = False
                 pages.append(page)
                 if limits.follow_next:
                     for next_url in page.next_links:
@@ -557,6 +593,7 @@ class WebCaptureEngine:
         user_agent_token: str,
         allowed_asset_hosts: frozenset[str],
         limits: CaptureLimits,
+        captured_assets_by_url: dict[str, CapturedAsset],
         *,
         remaining_total_bytes: int,
     ) -> tuple[list[CapturedAsset], int, int, list[str]]:
@@ -564,6 +601,10 @@ class WebCaptureEngine:
         warnings: list[str] = []
         used_bytes = 0
         discovery_bytes = 0
+        if len(page.asset_links) > limits.max_assets_per_page:
+            warnings.append(
+                f"Referenced assets exceed the per-page capture limit ({limits.max_assets_per_page})."
+            )
 
         def asset_robots_for_url(url: str) -> RobotsRules:
             nonlocal discovery_bytes
@@ -571,7 +612,12 @@ class WebCaptureEngine:
             existing = robots_by_origin.get(origin)
             if existing is not None:
                 return existing
-            rules = fetch_robots(fetcher, url, user_agent_token)
+            rules = fetch_robots(
+                fetcher,
+                url,
+                user_agent_token,
+                allow_unavailable_4xx=limits.allow_unavailable_asset_robots,
+            )
             robots_by_origin[origin] = rules
             stored_robots = self.store.put_blob(rules.result.content)
             discovery_artifacts.append(
@@ -588,6 +634,10 @@ class WebCaptureEngine:
 
         for asset_link in page.asset_links[: limits.max_assets_per_page]:
             asset_url = asset_link["url"]
+            cached_asset = captured_assets_by_url.get(asset_url)
+            if cached_asset is not None:
+                assets.append(cached_asset)
+                continue
             asset_host = urlsplit(asset_url).hostname
             if asset_host not in allowed_asset_hosts:
                 warnings.append(f"Referenced asset host is not explicitly allowed: {asset_url}")
@@ -610,6 +660,19 @@ class WebCaptureEngine:
                     max_response_bytes=min(limits.max_asset_bytes, remaining_total_bytes - used_bytes),
                     redirect_validator=validate_asset_redirect,
                 )
+                retrieval_method = "direct"
+                source_status_code = None
+                if result.status_code == 400 and asset_link["kind"] == "image" and limits.wix_original_fallback:
+                    original_url = _wix_original_media_url(asset_url)
+                    if original_url:
+                        source_status_code = result.status_code
+                        result = fetcher.fetch(
+                            original_url,
+                            extra_delay_seconds=asset_robots.crawl_delay_seconds,
+                            max_response_bytes=min(limits.max_asset_bytes, remaining_total_bytes - used_bytes),
+                            redirect_validator=validate_asset_redirect,
+                        )
+                        retrieval_method = "wix_original_media_fallback_v1"
                 if urlsplit(result.final_url).hostname not in allowed_asset_hosts:
                     raise FetchError(
                         f"Asset redirect escaped allowed asset hosts: {asset_url} -> {result.final_url}."
@@ -626,8 +689,7 @@ class WebCaptureEngine:
                     continue
                 stored = self.store.put_blob(result.content)
                 used_bytes += len(result.content)
-                assets.append(
-                    CapturedAsset(
+                captured_asset = CapturedAsset(
                         kind=asset_link["kind"],
                         url=asset_url,
                         final_url=result.final_url,
@@ -636,8 +698,16 @@ class WebCaptureEngine:
                         storage_path=stored.storage_path,
                         size_bytes=stored.size_bytes,
                         response_headers=result.headers,
+                        retrieval_method=retrieval_method,
+                        source_status_code=source_status_code,
                     )
-                )
+                assets.append(captured_asset)
+                captured_assets_by_url[asset_url] = captured_asset
+                if retrieval_method != "direct":
+                    warnings.append(
+                        f"Asset rendition {asset_url} returned HTTP {source_status_code}; "
+                        f"captured original Wix media object at {result.final_url}."
+                    )
             except (FetchError, UnsafeUrlError, ValueError) as error:
                 warnings.append(f"Could not capture asset {asset_url}: {error}")
         return assets, used_bytes, discovery_bytes, warnings
@@ -835,6 +905,9 @@ class WebCaptureEngine:
                 "discoveryMode": limits.discovery_mode,
                 "followNext": limits.follow_next,
                 "captureAssets": limits.capture_assets,
+                "imageCoverageMethod": "wix-media-object-v1",
+                "allowUnavailableAssetRobots": limits.allow_unavailable_asset_robots,
+                "wixOriginalFallback": limits.wix_original_fallback,
                 "maxPages": limits.max_pages,
                 "maxResponseBytes": limits.max_response_bytes,
                 "maxTotalBytes": limits.max_total_bytes,
@@ -906,6 +979,8 @@ class WebCaptureEngine:
                     "sha256": asset.sha256,
                     "sizeBytes": asset.size_bytes,
                     "storagePath": f"blobs/sha256/{asset.sha256[:2]}/{asset.sha256}",
+                    "retrievalMethod": asset.retrieval_method,
+                    "sourceStatusCode": asset.source_status_code,
                 }
                 for asset in page.relevant_assets
             ],

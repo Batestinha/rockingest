@@ -19,12 +19,14 @@ export const WebCrawlConfigSchema = z.object({
   maxPages: z.coerce.number().int().positive().max(5000).default(500),
   maxSitemaps: z.coerce.number().int().positive().max(200).default(32),
   maxSitemapDepth: z.coerce.number().int().nonnegative().max(8).default(3),
-  maxResponseBytes: z.coerce.number().int().min(65_536).max(67_108_864).default(8_388_608),
-  maxTotalBytes: z.coerce.number().int().positive().max(2_000_000_000).default(250_000_000),
+  maxResponseBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(8_388_608),
+  maxTotalBytes: z.coerce.number().int().positive().max(2_147_483_648).default(250_000_000),
   captureAssets: z.boolean().default(true),
+  allowUnavailableAssetRobots: z.boolean().default(false),
+  wixOriginalFallback: z.boolean().default(false),
   maxAssetsPerPage: z.coerce.number().int().nonnegative().max(200).default(24),
-  maxAssetBytes: z.coerce.number().int().min(65_536).max(67_108_864).default(8_388_608),
-  maxTotalAssetBytes: z.coerce.number().int().nonnegative().max(1_000_000_000).default(100_000_000),
+  maxAssetBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(8_388_608),
+  maxTotalAssetBytes: z.coerce.number().int().nonnegative().max(2_147_483_648).default(100_000_000),
   captureMode: z.literal("http_ssr").default("http_ssr")
 }).strict();
 

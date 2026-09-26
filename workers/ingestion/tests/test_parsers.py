@@ -219,6 +219,8 @@ class WebSnapshotParserTest(unittest.TestCase):
         text_blocks_override: list[dict[str, object]] | None = None,
         raw_hash_override: str | None = None,
         capture_renderer: str = "http-ssr",
+        visual_evidence: bool = False,
+        wix_variants: bool = False,
     ) -> Path:
         raw_html = b"<html><body><table><tr><td>Hard-grito</td></tr></table></body></html>"
         normalized_html = normalized_html_override or b"<main><table><tr><td>Hard-grito</td></tr></table></main>"
@@ -238,6 +240,8 @@ class WebSnapshotParserTest(unittest.TestCase):
         screenshot_reference = reference(self.tiny_png)
         discovery_reference = reference(robots_txt)
         relevant_image_reference = reference(relevant_image)
+        larger_image = b"larger captured image rendition for one Wix media object"
+        larger_image_reference = reference(larger_image)
         page = {
             "pageNumber": 1,
             "pageKey": "sector-espinhaco-page-1",
@@ -301,9 +305,22 @@ class WebSnapshotParserTest(unittest.TestCase):
                     "mediaType": "image/jpeg",
                 }
             ],
-            "screenshot": {**screenshot_reference, "width": 1, "height": 1},
+            "visualEvidence" if visual_evidence else "screenshot":
+                {**screenshot_reference, "width": 1, "height": 1},
             "warnings": [],
         }
+        if wix_variants:
+            media_base = "https://static.wixstatic.com/media/demo~mv2.jpg/v1/fill/"
+            small_url = media_base + "w_100,h_75/demo.jpg"
+            large_url = media_base + "w_1000,h_750/demo.jpg"
+            page["links"]["assets"] = [{"kind": "image", "url": small_url},
+                                          {"kind": "image", "url": large_url}]
+            page["relevantAssets"] = [
+                {**relevant_image_reference, "kind": "image", "url": small_url,
+                 "finalUrl": small_url, "mediaType": "image/jpeg"},
+                {**larger_image_reference, "kind": "image", "url": large_url,
+                 "finalUrl": large_url, "mediaType": "image/jpeg"},
+            ]
         manifest = {
             "schemaVersion": "web-capture-v1",
             "sourceUrl": "https://www.cabodaroca.pt/",
@@ -330,6 +347,8 @@ class WebSnapshotParserTest(unittest.TestCase):
             archive.writestr(str(screenshot_reference["storagePath"]), self.tiny_png)
             archive.writestr(str(discovery_reference["storagePath"]), robots_txt)
             archive.writestr(str(relevant_image_reference["storagePath"]), relevant_image)
+            if wix_variants:
+                archive.writestr(str(larger_image_reference["storagePath"]), larger_image)
         return archive_path
 
     def test_parse_verifies_snapshot_and_normalizes_browser_evidence(self) -> None:
@@ -389,6 +408,32 @@ class WebSnapshotParserTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Immutable rendered evidence collision"):
                 WebSnapshotParser().parse(*arguments)
             self.assertEqual(rendered.read_bytes(), b"changed-rendered-evidence")
+
+    def test_source_derived_visual_evidence_keeps_its_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root, visual_evidence=True)
+            page = WebSnapshotParser().parse(
+                WEB_SNAPSHOT_MEDIA_TYPE, source, root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )[0]
+            self.assertEqual(page.artifact["webSnapshot"]["visualEvidenceKind"], "source_derived")
+            self.assertIsNone(page.artifact["webSnapshot"]["screenshot"])
+            self.assertEqual(Path(page.image_storage_path or "").read_bytes(), self.tiny_png)
+
+    def test_wix_renditions_are_one_image_region_using_largest_captured_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._write_snapshot(root, wix_variants=True)
+            page = WebSnapshotParser().parse(
+                WEB_SNAPSHOT_MEDIA_TYPE, source, root / "storage",
+                "22222222-2222-2222-2222-222222222222",
+                "11111111-1111-1111-1111-111111111111",
+            )[0]
+            self.assertEqual(len(page.artifact["imageRegions"]), 1)
+            self.assertEqual(page.artifact["imageRegions"][0]["sha256"],
+                             hashlib.sha256(b"larger captured image rendition for one Wix media object").hexdigest())
 
     def test_parse_supplements_leaf_div_sections_from_immutable_normalized_html(self) -> None:
         approach = "Dirigir até Forte do Guincho e estacionar. Em seguida, seguir o trilho bem marcado."

@@ -32,6 +32,9 @@ class FixtureSite:
         self.root_redirect_to_www = False
         self.cross_origin_next = False
         self.deny_pages_robots = False
+        self.repeat_asset_on_second_page = False
+        self.wix_bad_rendition = False
+        self.wix_second_rendition = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -52,6 +55,14 @@ class FixtureSite:
             return httpx.Response(200, headers={"Content-Type": "text/plain"}, content=b"User-agent: *\nAllow: /\n")
         if host == "cdn.example" and path == "/topo-external.jpg":
             return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=b"external-topo-v1")
+        if host == "static.wixstatic.com" and path == "/robots.txt":
+            return httpx.Response(403, headers={"Content-Type": "text/plain"}, content=b"Forbidden")
+        if host == "static.wixstatic.com" and path == "/media/demo~mv2.jpg/v1/fit/w_100/demo.jpg":
+            return httpx.Response(400, headers={"Content-Type": "text/plain"}, content=b"bad rendition")
+        if host == "static.wixstatic.com" and path == "/media/demo~mv2.jpg/v1/fit/w_200/demo.jpg":
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=b"usable Wix rendition")
+        if host == "static.wixstatic.com" and path == "/media/demo~mv2.jpg":
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=b"original Wix media evidence")
         if host == "cdn.example" and path == "/redirected-page":
             return httpx.Response(200, headers={"Content-Type": "text/html"}, content=b"<main>Asset host page</main>")
         if host == "guide.example" and path == "/" and self.root_redirect_to_asset:
@@ -82,6 +93,14 @@ class FixtureSite:
             return httpx.Response(200, headers={"Content-Type": "image/jpeg"}, content=b"topo-image-v1")
         if path == "/history.pdf":
             return httpx.Response(200, headers={"Content-Type": "application/pdf"}, content=b"%PDF fixture")
+        if path == "/page/2" and self.repeat_asset_on_second_page:
+            return httpx.Response(200, headers={"Content-Type": "text/html"},
+                                  content=b'<main><h1>More routes</h1><img src="/topo.jpg"></main>')
+        if path == "/" and self.wix_bad_rendition:
+            second = (b'<img src="https://static.wixstatic.com/media/demo~mv2.jpg/v1/fit/w_200/demo.jpg">'
+                      if self.wix_second_rendition else b"")
+            return httpx.Response(200, headers={"Content-Type": "text/html"},
+                                  content=b'<main><h1>Wix topo</h1><img src="https://static.wixstatic.com/media/demo~mv2.jpg/v1/fit/w_100/demo.jpg">'+second+b'</main>')
         if path not in fixtures:
             return httpx.Response(404, headers={"Content-Type": "text/plain"}, content=b"missing")
         filename, content_type, etag = fixtures[path]
@@ -167,7 +186,9 @@ class CaptureTests(unittest.TestCase):
         result = self.engine.capture(self.job, [])
 
         self.assertTrue(result.changed)
-        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.status, "partial")
+        self.assertTrue(any("Referenced asset host is not explicitly allowed" in warning
+                            for warning in result.warnings))
         self.assertEqual([page.normalized_url for page in result.pages], [
             "https://guide.example/",
             "https://guide.example/page/2",
@@ -353,6 +374,62 @@ class CaptureTests(unittest.TestCase):
             ),
             result.warnings,
         )
+
+    def test_explicit_rfc_unavailable_asset_robots_allows_403(self) -> None:
+        self.site.deny_cdn_robots = True
+        job = CheckJob(
+            **{
+                **self.job.__dict__,
+                "crawl_config": {
+                    "captureAssets": True,
+                    "allowedAssetHosts": ["cdn.example"],
+                    "allowUnavailableAssetRobots": True,
+                },
+            }
+        )
+        result = self.engine.capture(job, [])
+        self.assertIn(
+            "https://cdn.example/topo-external.jpg",
+            [asset.url for asset in result.pages[0].relevant_assets],
+        )
+        self.assertTrue(result.manifest["capture"]["allowUnavailableAssetRobots"])
+
+    def test_repeated_asset_url_is_fetched_once_but_bound_to_both_pages(self) -> None:
+        self.site.repeat_asset_on_second_page = True
+        result = self.engine.capture(self.job, [])
+        self.assertEqual(
+            sum(urlsplit(str(request.url)).path == "/topo.jpg" for request in self.site.requests),
+            1,
+        )
+        self.assertIn(
+            next(asset.sha256 for asset in result.pages[0].relevant_assets if asset.url.endswith("/topo.jpg")),
+            result.pages[1].relevant_asset_sha256s,
+        )
+
+    def test_explicit_wix_original_fallback_records_both_urls_and_status(self) -> None:
+        self.site.wix_bad_rendition = True
+        job = CheckJob(**{**self.job.__dict__, "crawl_config": {
+            "discoveryMode": "single", "followNext": False, "captureAssets": True,
+            "allowedAssetHosts": ["static.wixstatic.com"],
+            "allowUnavailableAssetRobots": True, "wixOriginalFallback": True}})
+        result = self.engine.capture(job, [])
+        self.assertEqual(result.status, "completed")
+        asset = result.pages[0].relevant_assets[0]
+        self.assertEqual(asset.retrieval_method, "wix_original_media_fallback_v1")
+        self.assertEqual(asset.source_status_code, 400)
+        self.assertEqual(asset.final_url, "https://static.wixstatic.com/media/demo~mv2.jpg")
+        self.assertEqual(result.manifest["pages"][0]["relevantAssets"][0]["url"], asset.url)
+
+    def test_one_usable_wix_rendition_covers_the_same_media_object(self) -> None:
+        self.site.wix_bad_rendition = True
+        self.site.wix_second_rendition = True
+        job = CheckJob(**{**self.job.__dict__, "crawl_config": {
+            "discoveryMode": "single", "followNext": False, "captureAssets": True,
+            "allowedAssetHosts": ["static.wixstatic.com"], "allowUnavailableAssetRobots": True}})
+        result = self.engine.capture(job, [])
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(len(result.pages[0].relevant_assets), 1)
+        self.assertTrue(any("returned HTTP 400" in warning for warning in result.warnings))
 
     def test_asset_only_host_cannot_receive_a_page_redirect(self) -> None:
         self.site.root_redirect_to_asset = True

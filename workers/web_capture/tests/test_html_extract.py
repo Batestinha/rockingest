@@ -40,6 +40,18 @@ class HtmlExtractionTests(unittest.TestCase):
         self.assertEqual(first.normalized_html, second.normalized_html)
         self.assertEqual(first.semantic_sha256, second.semantic_sha256)
 
+    def test_srcset_keeps_commas_inside_wix_image_url(self) -> None:
+        url = "https://static.wixstatic.com/media/topo.jpg/v1/fill/w_800,h_600,al_c,q_80/topo.jpg"
+        extracted = extract_html(
+            f'<main><img srcset="{url} 1x, {url}?scale=2 2x"></main>'.encode(),
+            "https://guide.example/",
+        )
+        self.assertIn({"kind": "image", "url": url}, extracted.asset_links)
+        self.assertNotIn(
+            {"kind": "image", "url": "https://guide.example/h_600"},
+            extracted.asset_links,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

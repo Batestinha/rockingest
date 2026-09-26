@@ -71,15 +71,21 @@ def robots_url_for(start_url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}/robots.txt"
 
 
-def fetch_robots(fetcher: SafeHttpFetcher, start_url: str, user_agent_token: str) -> RobotsRules:
+def fetch_robots(
+    fetcher: SafeHttpFetcher,
+    start_url: str,
+    user_agent_token: str,
+    *,
+    allow_unavailable_4xx: bool = False,
+) -> RobotsRules:
     url = robots_url_for(start_url)
     result = fetcher.fetch(url, max_response_bytes=min(fetcher.max_response_bytes, 1024 * 1024))
     if result.status_code >= 500:
         raise FetchError(f"Robots policy at {url} is temporarily unavailable ({result.status_code}).")
 
-    if result.status_code in {401, 403}:
+    if result.status_code in {401, 403} and not allow_unavailable_4xx:
         lines = ["User-agent: *", "Disallow: /"]
-    elif result.status_code == 404:
+    elif 400 <= result.status_code < 500:
         lines = ["User-agent: *", "Allow: /"]
     elif 200 <= result.status_code < 300:
         lines = result.content.decode("utf-8", errors="replace").splitlines()

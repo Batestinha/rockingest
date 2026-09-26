@@ -67,6 +67,28 @@ test('source census checks every printed table cell',()=>{
   assert.ok(result.issues.some(issue=>issue.code==='source_census_columns'));
 });
 
+test('source census compares printed cells without requiring parser DOM paths',()=>{
+  const withLocator=units.map(unit=>unit.kind==='route_row'?{...unit,
+    columns:unit.columns!.map(column=>({...column,domPath:'body > table > td'}))}:unit);
+  const result=compareTopoPasses({...input,units:withLocator});
+  assert.ok(!result.issues.some(issue=>issue.code==='source_census_columns'));
+});
+
+test('PDF census compares printed fields without parser state metadata',()=>{
+  const printed={name:'Same',grade:'6a',label:'7',sectorName:'Sector One',description:'',
+    firstAscent:'',sitStart:false,classification:'',safetyWarnings:[]};
+  const changedUnits=units.map(unit=>{
+    if(unit.key!==routeUnits[0]!.key)return unit;
+    const {columns:_columns,...rest}=unit;
+    return {...rest,fieldHints:{...printed,nameState:'printed',gradeState:'printed'}};
+  });
+  const rows=(census.output_json as any).result.rows.map((row:any,index:number)=>index===0?
+    {...row,fields:{...row.fields,...printed}}:row);
+  const changed=pass('source_census',{...(census.output_json as any).result,rows});
+  const result=compareTopoPasses({...input,units:changedUnits,passes:[extraction,changed]});
+  assert.ok(!result.issues.some(issue=>issue.code==='source_census_field'));
+});
+
 test('source census cannot skip a row by jumping over its ordinal',()=>{
   const rows=(census.output_json as any).result.rows;
   const changed=pass('source_census',{...(census.output_json as any).result,
@@ -74,4 +96,11 @@ test('source census cannot skip a row by jumping over its ordinal',()=>{
   const result=compareTopoPasses({...input,passes:[extraction,changed]});
   assert.ok(result.issues.some(issue=>issue.code==='source_census_missing_row'));
   assert.ok(result.issues.some(issue=>issue.code==='source_census_extra_row'));
+});
+
+test('an unassessed image region has a source-bound key for human review',()=>{
+  const changed=pass('source_census',{...(census.output_json as any).result,imageRegions:[]});
+  const result=compareTopoPasses({...input,passes:[extraction,changed]});
+  assert.ok(result.issues.some(issue=>issue.code==='image_region_unassessed'&&
+    issue.pageId===pageId&&issue.field==='page'));
 });

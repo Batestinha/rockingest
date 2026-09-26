@@ -46,6 +46,9 @@ export async function pendingHeavyWork(database) {
   const runtimeReview = await exists(`SELECT 1 FROM codex_auth_sessions
       WHERE status = 'queued' OR (status IN ('running','awaiting_user') AND lease_expires_at <= now())`)
     || await codex(["runtime_review"]);
+  const topoRecords = await exists(`SELECT 1 FROM topo_record_jobs WHERE
+    (state='queued' AND next_retry_at<=now()) OR
+    (state='running' AND lease_expires_at<now())`);
   const candidateReview = await codex(["candidate_review", "targeted_repair"])
     || await exists(`SELECT 1 FROM candidate_entities candidate
       JOIN ingestion_runs run ON run.id = candidate.ingestion_run_id
@@ -99,6 +102,7 @@ export async function pendingHeavyWork(database) {
   return { "rockingest-capture": job(foregroundCapture, backgroundCapture),
     "rockingest-ingestion": job(foregroundIngestion, backgroundIngestion),
     "rockingest-runtime-review": job(false, runtimeReview),
+    "rockingest-topo-records": job(false, topoRecords),
     "rockingest-candidate-review": job(false, candidateReview),
     "rockingest-automation": job(false, automation) };
 }

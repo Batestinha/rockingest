@@ -10,8 +10,10 @@ import hashlib
 import json
 import time
 from collections import deque
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import httpx
 from bs4 import BeautifulSoup
@@ -95,23 +97,68 @@ def page_inventory(url: str, data: bytes) -> tuple[dict, list[str]]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
+    parser.add_argument("--capture-manifest", type=Path)
+    parser.add_argument("--capture-archive", type=Path)
     args = parser.parse_args()
-    with httpx.Client(headers={"User-Agent": "RockingestQualification/1.0 (source-only audit)"}) as client:
-        base_urls = sitemap_pages(client)
-        queue = deque([ORIGIN + "/", *base_urls])
+    if bool(args.capture_manifest) != bool(args.capture_archive):
+        parser.error("--capture-manifest and --capture-archive must be supplied together")
+    provenance = {}
+    if args.capture_manifest:
+        manifest_bytes = args.capture_manifest.read_bytes()
+        capture = json.loads(manifest_bytes)
+        if capture.get("status") != "completed":
+            raise ValueError("Independent inventory requires a complete capture")
         pages = []
         seen = set()
-        while queue:
-            url = allowed(queue.popleft())
-            if url in seen:
-                continue
-            seen.add(url)
-            if len(seen) > 5000:
-                raise RuntimeError("unexpected source size above 5000 pages")
-            page, next_urls = page_inventory(url, get(client, url))
-            pages.append(page)
-            queue.extend(next_urls)
-    manifest = {"schemaVersion": 1, "origin": ORIGIN, "baseSitemapUrls": base_urls, "pages": pages}
+        with ZipFile(args.capture_archive) as archive:
+            if archive.read("manifest.json") != manifest_bytes:
+                raise ValueError("Capture archive manifest differs from the sealed manifest")
+            for captured in capture["pages"]:
+                url = allowed(captured["finalUrl"])
+                page_identity = captured["normalizedUrl"]
+                identity_parts = urlsplit(page_identity)
+                if identity_parts.scheme != "https" or identity_parts.netloc not in {
+                    "cabodaroca.pt", "www.cabodaroca.pt"}:
+                    raise ValueError(f"Out-of-scope captured page identity: {page_identity}")
+                if page_identity in seen:
+                    raise ValueError(f"Duplicate captured page: {page_identity}")
+                seen.add(page_identity)
+                raw = captured["rawHtml"]
+                if raw["storagePath"] != f"blobs/sha256/{raw['sha256'][:2]}/{raw['sha256']}":
+                    raise ValueError(f"Invalid HTML entry binding: {url}")
+                data = archive.read(raw["storagePath"])
+                if hashlib.sha256(data).hexdigest() != raw["sha256"] or len(data) != raw["sizeBytes"]:
+                    raise ValueError(f"Captured HTML differs from manifest: {url}")
+                page, _ = page_inventory(url, data)
+                page["url"] = page_identity
+                page["finalUrl"] = url
+                pages.append(page)
+        base_urls = []
+        archive_digest = hashlib.sha256()
+        with args.capture_archive.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                archive_digest.update(chunk)
+        provenance = {"sourceManifestSha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                      "sourceArchiveSha256": archive_digest.hexdigest(),
+                      "retrievedAt": capture["retrievedAt"]}
+    else:
+        with httpx.Client(headers={"User-Agent": "RockingestQualification/1.0 (source-only audit)"}) as client:
+            base_urls = sitemap_pages(client)
+            queue = deque([ORIGIN + "/", *base_urls])
+            pages = []
+            seen = set()
+            while queue:
+                url = allowed(queue.popleft())
+                if url in seen:
+                    continue
+                seen.add(url)
+                if len(seen) > 5000:
+                    raise RuntimeError("unexpected source size above 5000 pages")
+                page, next_urls = page_inventory(url, get(client, url))
+                pages.append(page)
+                queue.extend(next_urls)
+    manifest = {"schemaVersion": 1, "origin": ORIGIN, "baseSitemapUrls": base_urls,
+                "pages": pages, **provenance}
     with open(args.output, "w", encoding="utf-8") as output:
         json.dump(manifest, output, ensure_ascii=False, indent=2)
         output.write("\n")

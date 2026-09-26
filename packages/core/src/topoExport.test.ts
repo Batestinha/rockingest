@@ -46,4 +46,7 @@ test('v2 keeps the source-only receipt and image assessment bound to the exporte
     ...v2.imageAssessments[0],decision:'unresolved'}]}).success,false);
   assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[{
     ...v2.imageAssessments[0],humanCorrectionId:'00000000-0000-4000-8000-000000000007'}]}).success,true);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[{
+    ...v2.imageAssessments[0],sourcePassId:null,
+    humanCorrectionId:'00000000-0000-4000-8000-000000000007'}]}).success,true);
 });

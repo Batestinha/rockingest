@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import { createHash } from "node:crypto";
 import { open, realpath } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
@@ -82,9 +83,11 @@ export async function sendSourcePageImage(
 ): Promise<FastifyReply> {
   const result = await client.query(
     `
-      SELECT image_storage_path AS "imageStoragePath"
-      FROM source_pages
-      WHERE id = $1
+      SELECT COALESCE(p.image_storage_path,v.screenshot_storage_path) AS "imageStoragePath",
+        CASE WHEN p.image_storage_path IS NULL THEN v.screenshot_sha256 ELSE NULL END AS "expectedSha256"
+      FROM source_pages p LEFT JOIN web_snapshot_pages wsp ON wsp.id=p.web_snapshot_page_id
+      LEFT JOIN web_page_versions v ON v.id=wsp.web_page_version_id
+      WHERE p.id = $1
     `,
     [sourcePageId]
   );
@@ -100,6 +103,18 @@ export async function sendSourcePageImage(
     handle = await openStorageFileInsideRoot(storageRoot, imageStoragePath);
   } catch {
     return reply.code(404).send({ error: "Source page image is unavailable." });
+  }
+  const expectedSha256=result.rows[0]?.expectedSha256 as string|null|undefined;
+  if(expectedSha256) {
+    try {
+      const stat=await handle.stat();
+      if(stat.size<16||stat.size>64*1024*1024)return reply.code(404).send({error:"Source page image is unavailable."});
+      const bytes=await handle.readFile();
+      if(createHash("sha256").update(bytes).digest("hex")!==expectedSha256)
+        return reply.code(404).send({error:"Source page image is unavailable."});
+      return reply.header("cache-control","no-store").header("cross-origin-resource-policy","same-origin")
+        .header("x-content-type-options","nosniff").type(imageContentType(imageStoragePath)).send(bytes);
+    } finally {await handle.close();}
   }
   return reply
     .header("cache-control", "no-store")

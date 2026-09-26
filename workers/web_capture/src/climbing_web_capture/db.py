@@ -858,6 +858,8 @@ class WebCaptureDatabase:
                     "sha256": asset.sha256,
                     "storagePath": str(asset.storage_path),
                     "sizeBytes": asset.size_bytes,
+                    "retrievalMethod": asset.retrieval_method,
+                    "sourceStatusCode": asset.source_status_code,
                 }
                 for asset in page.relevant_assets
             ],
