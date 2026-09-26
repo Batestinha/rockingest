@@ -187,6 +187,13 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
         if not cites_full_source_row(matching[0], original["sourceLine"]):
             issues.append({"source": "pdf", "code": "citation", "page": original["pageNumber"], "name": original["name"]})
         payload = matching[0].get("rawPayload") or {}
+        if str(field(payload, "sourceLabel")) != str(original["label"]):
+            issues.append({"source": "pdf", "code": "source_label", "page": original["pageNumber"], "name": original["name"]})
+        if bool(field(payload, "sitStart")) != bool(original["sitStart"]):
+            issues.append({"source": "pdf", "code": "sit_start", "page": original["pageNumber"], "name": original["name"]})
+        stars = str(field(payload, "classification") or "").count("∗") + str(field(payload, "classification") or "").count("*")
+        if stars != original["stars"]:
+            issues.append({"source": "pdf", "code": "classification", "page": original["pageNumber"], "name": original["name"]})
         grade = field(payload, "grade")
         grade_raw = str((payload.get("grade") or {}).get("raw") or "")
         source_grade = original["grade"]
@@ -199,7 +206,8 @@ def compare_pdf(source: dict, app: dict, issues: list[dict], matched_ids: set[st
         first_ascent = field(payload, "firstAscent")
         if original["firstAscent"] and norm(original["firstAscent"]) not in norm(first_ascent):
             issues.append({"source": "pdf", "code": "first_ascent", "page": original["pageNumber"], "name": original["name"]})
-        if original["expo"] and "expo!" not in norm(description):
+        safety = (matching[0].get("normalizedPayload") or {}).get("safetyWarnings") or []
+        if original["expo"] and ("expo!" not in norm(description) or "EXPO" not in safety):
             issues.append({"source": "pdf", "code": "expo_warning", "page": original["pageNumber"], "name": original["name"]})
     for page_number, page in page_map.items():
         for candidate in page.get("candidates", []):
@@ -261,7 +269,7 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
     compare_pdf(pdf_source, effective, proposed_issues)
     field_codes = {"candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade",
                    "candidate_columns", "candidate_kind", "candidate_citation", "grade", "description",
-                   "first_ascent", "expo_warning", "citation"}
+                   "first_ascent", "expo_warning", "citation", "source_label", "sit_start", "classification"}
     issues.extend({**issue, "code": "agent_" + issue["code"]} for issue in proposed_issues
                   if issue["code"] in field_codes)
 
