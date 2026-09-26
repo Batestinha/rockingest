@@ -162,7 +162,9 @@ test("Codex automation uses image-contained code and a distinct reaped child ide
   }
   for (const block of [runtimeReviewBlock, candidateReviewBlock]) {
     assert.match(block, /read_only: true/u);
-    assert.doesNotMatch(block, /DAC_OVERRIDE|DAC_READ_SEARCH/u);
+    assert.match(block, /\n\s+- DAC_READ_SEARCH(?:\n|$)/u);
+    assert.match(block, /storage:\/app\/storage:ro/u);
+    assert.doesNotMatch(block, /\n\s+- DAC_OVERRIDE(?:\n|$)/u);
     assert.match(block, /STORAGE_DIR: \/app\/storage/u);
   }
 });
