@@ -2206,15 +2206,27 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
     if python_path.is_absolute() and python_path.exists() and not venv.exists():
         dependency_roots.append(python_path)
 
-    node_modules: Path | None = None
+    node_dependency_roots: dict[Path, Path] = {}
     if full:
         for candidate in (worktree / "node_modules", config.repo_root / "node_modules"):
             if candidate.exists():
-                node_modules = candidate
+                node_dependency_roots[Path("node_modules")] = candidate
                 break
-        if node_modules is None:
+        if Path("node_modules") not in node_dependency_roots:
             raise RuntimeError("Full auto-patch verification requires a read-only node_modules dependency tree.")
-        dependency_roots.append(node_modules)
+        # npm workspaces keep some dependencies beside each package. A root
+        # node_modules link alone makes API/web typechecks fail despite a
+        # complete, immutable installation in the automation image.
+        for relative in (
+            Path("packages/core/node_modules"),
+            Path("apps/api/node_modules"),
+            Path("apps/web/node_modules"),
+            Path("apps/development-mobile/node_modules"),
+        ):
+            candidate = config.repo_root / relative
+            if candidate.exists():
+                node_dependency_roots[relative] = candidate
+        dependency_roots.extend(node_dependency_roots.values())
 
     validated_dependencies = {
         dependency: assert_read_only_dependency_tree(dependency, child)
@@ -2250,11 +2262,10 @@ def run_verification(config: AutoPatchConfig, worktree: Path, fixture_paths: lis
             ]
             from .component_evaluation import stage_fixture_crops
             stage_fixture_crops(fixture_paths, isolated_worktree, storage_root=Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else None)
-            if node_modules is not None:
-                (isolated_worktree / "node_modules").symlink_to(
-                    validated_dependencies[node_modules],
-                    target_is_directory=True,
-                )
+            for relative, dependency in node_dependency_roots.items():
+                target = isolated_worktree / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(validated_dependencies[dependency], target_is_directory=True)
             for directory in ("home", "tmp", "cache", "cache/npm"):
                 (runtime_root / directory).mkdir(parents=True, exist_ok=True)
             if command_name in {"worker-tests", "parser-eval"}:

@@ -132,6 +132,7 @@ test("clusters cited route field omissions for parser repair", () => {
   assert.equal(evidence.gapKey, "finding:route_parser:route_field_integrity");
   const invented = buildParserGapEvidence({ ...evidence,
     sourceKind: "runtime_review_finding", findingType: "normalization_error", entityType: null,
+    reason: null,
     suggestedValue: { expectedFact: { entityType: "boulder_problem", displayName: "Trikini",
       description: "Invented beta", sourcePageId, sourceText: "3 Trikini 6c+ Sair pela direita.",
       extractionVersion: parserVersion } }
