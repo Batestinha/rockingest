@@ -2779,7 +2779,13 @@ def _run_codex_exec_locked(
                         config,
                         isolated_worktree,
                         output_path,
-                        denied_read_paths=(auth_root, CANONICAL_CODEX_AUTH_FILE.parent),
+                        # Workspace-write sandboxing needs CODEX_HOME/tmp for
+                        # its own arg0 handoff. Deny the existing credential
+                        # file rather than its writable parent directory.
+                        denied_read_paths=(
+                            Path(child_environment["CODEX_HOME"]) / "auth.json",
+                            CANONICAL_CODEX_AUTH_FILE.parent,
+                        ),
                     ),
                     cwd=isolated_worktree,
                     timeout_seconds=config.codex_timeout_seconds,
