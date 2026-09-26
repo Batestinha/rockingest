@@ -17,6 +17,15 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 ROUTE_TYPES = {"boulder_problem", "sport_route", "multipitch_route"}
 NAME_HEADERS = {"name", "route name", "nome", "nome da via", "via"}
 GRADE_HEADERS = {"grade", "grau", "difficulty", "dificuldade", "cotação", "cotacao"}
+KNOWN_PROSE_SECTOR_CLAIMS = {
+    "s: a / lobo mau the main wall of the bay.",
+    "baieta - from either espinhaço or pirolita parking area, follow the obvious trail.",
+    "perdido (hard lines on solid rock)",
+    "es: a / lobo mau a parede principal da baía.",
+    "es recomendados",
+    "es de cabo da roca",
+    "perdido (linhas duras em rocha sólida)",
+}
 
 
 def norm(value: object) -> str:
@@ -183,6 +192,9 @@ def compare_site(source: dict, app: dict, issues: list[dict], matched_ids: set[s
             if candidate.get("entityType") in ROUTE_TYPES and id(candidate) not in matched_route_candidates:
                 issues.append({"source": "site", "code": "unexpected_candidate", "url": expected["url"],
                                "name": candidate.get("displayName"), "candidateId": candidate.get("id")})
+            if candidate.get("entityType") == "sector" and norm(candidate.get("displayName")) in KNOWN_PROSE_SECTOR_CLAIMS:
+                issues.append({"source": "site", "code": "unexpected_place_candidate", "url": expected["url"],
+                               "name": candidate.get("displayName"), "candidateId": candidate.get("id")})
     for key, actual in actual_pages.items():
         if key not in expected_pages:
             issues.append({"source": "site", "code": "unexpected_page", "url": actual["sourceUrl"]})
@@ -322,7 +334,7 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
     proposed_issues: list[dict] = []
     compare_site(site_source, effective, proposed_issues)
     compare_pdf(pdf_source, effective, proposed_issues)
-    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "candidate_name", "candidate_grade", "candidate_first_ascent",
+    field_codes = {"candidate_count", "place_candidate_count", "unexpected_candidate", "unexpected_place_candidate", "candidate_name", "candidate_grade", "candidate_first_ascent",
                    "candidate_columns", "candidate_kind", "candidate_citation", "grade", "description",
                    "first_ascent", "expo_warning", "citation", "source_label", "sit_start", "classification"}
     issues.extend({**issue, "code": "agent_" + issue["code"]} for issue in proposed_issues

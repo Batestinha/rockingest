@@ -21,10 +21,17 @@ const iso = value => new Date(value).toISOString();
 const object = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 const text = value => typeof value === "string" ? value.trim() : "";
 const normalized = value => String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim();
-const description = candidate => {
-  const field = object(candidate.rawPayload).description;
+const effectivePayload = candidate => {
+  const proposal = object(candidate.proposal);
+  const edited = proposal.editedPayload ?? object(proposal.decision).editedPayload;
+  return object(proposal.decision).decision === "edited" && object(edited) === edited ? edited : candidate.rawPayload;
+};
+const fieldText = (candidate, key) => {
+  const field = object(effectivePayload(candidate))[key];
   return text(typeof field === "string" ? field : object(field).value);
 };
+const description = candidate => fieldText(candidate, "description");
+const firstAscent = candidate => fieldText(candidate, "firstAscent");
 const citations = candidate => Array.isArray(candidate.sourceCitations) ? candidate.sourceCitations : [];
 const dataRows = table => (Array.isArray(table.rows) ? table.rows : []).filter(row =>
   Array.isArray(row.cells) && row.cells.some(cell => cell.header !== true && text(cell.text)));
@@ -225,8 +232,10 @@ async function main() {
           proposedCount: visibleCandidates.length, withheldCount: raw.candidates.length - visibleCandidates.length,
           citationCount: raw.candidates.reduce((sum, candidate) => sum + citations(candidate).length, 0),
           descriptionCount: raw.candidates.filter(candidate => description(candidate)).length,
+          firstAscentCount: raw.candidates.filter(candidate => firstAscent(candidate)).length,
           proposedCitationCount: visibleCandidates.reduce((sum, candidate) => sum + citations(candidate).length, 0),
           proposedDescriptionCount: visibleCandidates.filter(candidate => description(candidate)).length,
+          proposedFirstAscentCount: visibleCandidates.filter(candidate => firstAscent(candidate)).length,
           tableRows, textLength: text(raw.text).length, image: kind === "pdf", issues: [] };
         if (kind === "pdf") {
           const img = evidencePane.getByRole("img", { name: `Source page ${raw.pageNumber}` });
@@ -276,6 +285,9 @@ async function main() {
         if (renderedFacts.length === visibleCandidates.length && visibleCandidates.some((candidate, candidateIndex) =>
           description(candidate) && !renderedFacts[candidateIndex].text.includes(description(candidate))))
           row.issues.push("candidate_description_not_visible");
+        if (renderedFacts.length === visibleCandidates.length && visibleCandidates.some((candidate, candidateIndex) =>
+          firstAscent(candidate) && !renderedFacts[candidateIndex].text.includes(firstAscent(candidate))))
+          row.issues.push("candidate_first_ascent_not_visible");
         if (renderedFacts.length === visibleCandidates.length && visibleCandidates.some((candidate, candidateIndex) => {
           const decision = object(object(candidate.proposal).decision);
           return text(decision.decision) && (!renderedFacts[candidateIndex].text.includes("Agent:") ||
