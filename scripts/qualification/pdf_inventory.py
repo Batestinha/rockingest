@@ -70,7 +70,8 @@ def inventory(text: str) -> list[dict]:
             if match and int(match.group(1)) == end:
                 break
             if index == 2 and re.match(r"^\s*(?:Americanóide|Portuguesóide)\s{2,}", line):
-                parsed = route(line, sector, index + 1, "7a" if line.lstrip().startswith("Americanóide") else "7b")
+                # The printed 7 spans both name cells; a/b suffixes are not printed.
+                parsed = route(line, sector, index + 1, "7")
             else:
                 parsed = route(line, sector, index + 1)
             if parsed:

@@ -718,6 +718,15 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
         self.assertIsNone(candidate_expectation({'expectedFact':{**fact,'sourceBlankNameVerified':False}},
                                                 'boulder_problem', None))
 
+    def test_shared_pdf_row_number_needs_explicit_visual_verification(self) -> None:
+        fact = {'entityType':'boulder_problem','displayName':'Portuguesóide','grade':'7c+',
+                'sourcePageId':'page-3','sourceText':'Portuguesóide  CS  7c+  ∗∗∗∗∗',
+                'extractionVersion':'parser-42','sourceLabel':'7','sourceSharedLabelVerified':True}
+        self.assertEqual(candidate_expectation({'expectedFact':fact}, 'boulder_problem', None)['rawPayloadFieldEquals'],
+                         {'sourceLabel':'7'})
+        self.assertIsNone(candidate_expectation({'expectedFact':{**fact,'sourceSharedLabelVerified':False}},
+                                                'boulder_problem', None))
+
     def test_false_route_claim_can_be_a_negative_source_bound_fixture(self) -> None:
         fact = {'entityType':'sport_route','displayName':'Restrições',
                 'sourcePageId':'page-1','sourceText':'Restrições de escalada',

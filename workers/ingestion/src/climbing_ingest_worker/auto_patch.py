@@ -1717,7 +1717,9 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
     if 'sourceLabel' in fact:
         label = fact['sourceLabel']
         if (not isinstance(label, str) or not label.strip()
-            or not re.match(r'^\s*' + re.escape(label) + r'\s', fact['sourceText'])):
+            or not (re.match(r'^\s*' + re.escape(label) + r'\s', fact['sourceText'])
+                    or (fact.get('sourceSharedLabelVerified') is True
+                        and label.isdigit() and normalize(fact['displayName']) in normalize(fact['sourceText'])))):
             return None
         exact_fields['sourceLabel'] = label
     if 'sitStart' in fact:
@@ -1965,6 +1967,8 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
             continue
         fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
         if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
+            continue
+        if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")) and row.get("review_page_image_checked") != "true":
             continue
         if (not cited_source_text_supported(row, fact["sourceText"])
             or not cited_source_columns_supported(row, fact)):
