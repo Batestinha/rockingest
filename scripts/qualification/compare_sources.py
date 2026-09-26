@@ -60,6 +60,11 @@ def field(payload: dict, key: str) -> str:
     return str(value.get("value") or "") if isinstance(value, dict) else ""
 
 
+def cites_full_source_row(candidate: dict, source_row: str) -> bool:
+    return any(norm(source_row) in norm(citation.get("sourceText"))
+               for citation in candidate.get("sourceCitations", []) if isinstance(citation, dict))
+
+
 def kind_from_fields(fields: dict) -> str | None:
     values = " ".join(str(value) for key, value in fields.items()
                       if norm(key) in {"style", "estilo", "type", "tipo", "single/multipitch",
@@ -113,6 +118,8 @@ def compare_site(source: dict, app: dict, issues: list[dict]) -> dict:
                     continue
                 candidate = matching[0]
                 matched_route_candidates.add(id(candidate))
+                if not cites_full_source_row(candidate, str(captured.get("text") or "")):
+                    issues.append({"source": "site", "code": "candidate_citation", "url": expected["url"], "row": row_number})
                 payload = candidate.get("rawPayload") or {}
                 source_name = next((str(value) for key, value in fields.items() if norm(key) in NAME_HEADERS), "")
                 candidate_name = field(payload, "name") or candidate.get("displayName", "")
@@ -173,6 +180,8 @@ def compare_pdf(source: dict, app: dict, issues: list[dict]) -> dict:
                            "name": original["name"], "label": original["label"], "actual": len(matching)})
             continue
         matched_candidates.setdefault(original["pageNumber"], set()).add(id(matching[0]))
+        if not cites_full_source_row(matching[0], original["sourceLine"]):
+            issues.append({"source": "pdf", "code": "citation", "page": original["pageNumber"], "name": original["name"]})
         payload = matching[0].get("rawPayload") or {}
         grade = field(payload, "grade")
         grade_raw = str((payload.get("grade") or {}).get("raw") or "")
