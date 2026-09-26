@@ -77,7 +77,11 @@ function auditProposals(evidence) {
         if (!["proposed", "applied"].includes(proposal.status) || proposal.appliedDecision !== decision)
           finding(route ? "route_proposal_not_effective" : "candidate_proposal_not_effective");
       } else if (route) counts.routeWithheld++;
-      if (route && (decision === "needs_more_context" || ["blocked", "refused"].includes(proposal.status)))
+      const routeName = text(object(object(candidate.rawPayload).name).value);
+      const routeGrade = text(object(object(candidate.rawPayload).grade).value);
+      const printedUnknown = [routeName, routeGrade].some(value => value === "?" || value === "??");
+      if (route && (["blocked", "refused"].includes(proposal.status) ||
+          (decision === "needs_more_context" && !(printedUnknown && payload.requiresHuman === true))))
         finding("route_proposal_unresolved");
       if (route && result.findings.length === findingCountBefore && ["approved", "edited"].includes(decision) &&
           ["proposed", "applied"].includes(proposal.status) && proposal.checkedCitations === true &&
