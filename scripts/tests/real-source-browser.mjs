@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only Chromium audit of an isolated Rockingest evidence export.
-// The fixture uses captured source pages and parser candidates; it does not
-// grant operator access, invoke the reviewer/patch agent, or assess readiness.
+// The Viewer shows a raw-candidate preview. Agent proposal quality is checked
+// separately from the read-only export, never inferred from that preview.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
@@ -28,6 +28,74 @@ const description = candidate => {
 const citations = candidate => Array.isArray(candidate.sourceCitations) ? candidate.sourceCitations : [];
 const dataRows = table => (Array.isArray(table.rows) ? table.rows : []).filter(row =>
   Array.isArray(row.cells) && row.cells.some(cell => cell.header !== true && text(cell.text)));
+const routeTypes = new Set(["sport_route", "boulder_problem", "multipitch_route", "pitch"]);
+const decisions = new Set(["approved", "edited", "rejected", "needs_more_context"]);
+const proposalStatuses = new Set(["proposed", "applied", "refused", "blocked"]);
+
+function auditProposals(evidence) {
+  const result = { projection: "raw_candidate_preview", uiVisibility: { candidateCitations: true,
+    proposalDecision: false, proposalRationale: false }, counts: {}, findings: [], samples: [] };
+  for (const kind of ["pdf", "site"]) {
+    const candidates = evidence[kind].pages.flatMap(page => page.candidates.map(candidate => ({ page, candidate })));
+    const counts = { candidates: candidates.length, routeCandidates: 0, withProposal: 0,
+      routeWithProposal: 0, routeSupported: 0, routeWithheld: 0, exportFieldPresent: 0,
+      byDecision: {}, byStatus: {} };
+    for (const { page, candidate } of candidates) {
+      const route = routeTypes.has(candidate.entityType);
+      if (route) counts.routeCandidates++;
+      if (!Object.hasOwn(candidate, "proposal")) continue;
+      counts.exportFieldPresent++;
+      const proposal = candidate.proposal;
+      const finding = code => result.findings.push({ source: kind, pageNumber: page.pageNumber,
+        candidateId: candidate.id, entityType: candidate.entityType, code });
+      if (!proposal) { finding(route ? "route_proposal_missing" : "candidate_proposal_missing"); continue; }
+      const findingCountBefore = result.findings.length;
+      counts.withProposal++;
+      if (route) counts.routeWithProposal++;
+      const payload = object(proposal.decision);
+      const decision = payload.decision;
+      counts.byDecision[decision ?? "missing"] = (counts.byDecision[decision ?? "missing"] ?? 0) + 1;
+      counts.byStatus[proposal.status ?? "missing"] = (counts.byStatus[proposal.status ?? "missing"] ?? 0) + 1;
+      if (!proposal.id || !proposalStatuses.has(proposal.status) ||
+          !decisions.has(proposal.requestedDecision) || !decisions.has(proposal.appliedDecision) ||
+          !decisions.has(decision) || payload.candidateId !== candidate.id)
+        finding(route ? "route_proposal_decision_unsupported" : "candidate_proposal_invalid");
+      if (!text(proposal.rationale) || !text(payload.rationale))
+        finding(route ? "route_proposal_rationale_missing" : "candidate_proposal_rationale_missing");
+      if (decision === "edited" && !proposal.editedPayload && !payload.editedPayload)
+        finding(route ? "route_edited_payload_missing" : "candidate_edited_payload_missing");
+      const cited = citations(candidate);
+      const citedPage = citation => citation.sourcePageId ?? object(citation.sourceLocator).sourcePageId;
+      const sourceBound = cited.length && cited.every(citation => text(citation.sourceText)) &&
+        cited.some(citation => citedPage(citation) === page.id);
+      if (route && !sourceBound)
+        finding("route_proposal_citation_unsupported");
+      if (decision === "approved" || decision === "edited") {
+        if (proposal.checkedCitations !== true || payload.checkedCitations !== true ||
+            (!route && !sourceBound))
+          finding(route ? "route_proposal_citation_unsupported" : "candidate_proposal_citation_unsupported");
+        if (!["proposed", "applied"].includes(proposal.status) || proposal.appliedDecision !== decision)
+          finding(route ? "route_proposal_not_effective" : "candidate_proposal_not_effective");
+      } else if (route) counts.routeWithheld++;
+      if (route && (decision === "needs_more_context" || ["blocked", "refused"].includes(proposal.status)))
+        finding("route_proposal_unresolved");
+      if (route && result.findings.length === findingCountBefore && ["approved", "edited"].includes(decision) &&
+          ["proposed", "applied"].includes(proposal.status) && proposal.checkedCitations === true &&
+          payload.checkedCitations === true && text(proposal.rationale) && citations(candidate).length)
+        counts.routeSupported++;
+      if (result.samples.filter(sample => sample.source === kind).length < 3) result.samples.push({
+        source: kind, pageNumber: page.pageNumber, candidateId: candidate.id, entityType: candidate.entityType,
+        requestedDecision: proposal.requestedDecision, appliedDecision: proposal.appliedDecision,
+        decision, status: proposal.status, rationale: text(proposal.rationale).slice(0, 300),
+        citation: text(citations(candidate)[0]?.sourceText).slice(0, 300) });
+    }
+    result.counts[kind] = counts;
+    if (counts.exportFieldPresent !== candidates.length)
+      result.findings.push({ source: kind, code: "proposal_field_missing_from_export",
+        count: candidates.length - counts.exportFieldPresent });
+  }
+  return result;
+}
 
 function sourceDetail(source, kind) {
   const run = source.run;
@@ -40,7 +108,7 @@ function sourceDetail(source, kind) {
     const candidates = Array.isArray(raw.candidates) ? raw.candidates : [];
     const facts = candidates.map(candidate => ({ id: candidate.id, entityType: candidate.entityType,
       displayName: candidate.displayName ?? null, payload: candidate.rawPayload,
-      citations: citations(candidate), proposalStatus: "raw_export_unreviewed", requiredParentFactIds: [] }));
+      citations: citations(candidate), proposalStatus: "raw_export_candidate", requiredParentFactIds: [] }));
     return { id: raw.id, pageNumber: raw.pageNumber, sourceUrl: raw.sourceUrl ?? null, text: raw.text ?? "",
       imageUrl: kind === "pdf" ? `/api/workspace/v1/source-pages/${raw.id}/image` : null,
       sourceTables: Array.isArray(raw.artifact?.tables) ? raw.artifact.tables : [],
@@ -82,7 +150,9 @@ async function main() {
   const imageByPage = new Map(details.pdf.pages.map(page => [page.id, join(qualification, `baia-page-${page.pageNumber}.png`)]));
   const report = { schemaVersion: 1, exportPath, runIds: { pdf: evidence.pdf.run.id, site: evidence.site.run.id },
     sourceQaStatus: "pending", proposalReady: false, pages: { pdf: [], site: [] }, issues: [],
-    browserErrors: [], mutationRequests: [] };
+    browserErrors: [], mutationRequests: [], proposalAudit: auditProposals(evidence) };
+  if (report.proposalAudit.findings.length) report.issues.push({ code: "agent_proposal_quality_findings",
+    count: report.proposalAudit.findings.length });
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "/usr/bin/chromium-browser",
     headless: true, args: ["--disable-dev-shm-usage", "--disable-gpu"] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
@@ -154,20 +224,22 @@ async function main() {
             expected.cells.every(cell => normalized(cell.text) === normalized(rendered[cell.columnIndex])))))
             row.issues.push("source_table_row_not_visible");
         }
-        const factCount = await page.locator(".source-fact").count();
-        if (factCount !== raw.candidates.length) row.issues.push(`candidate_cards_missing:${factCount}/${raw.candidates.length}`);
+        const renderedFacts = await page.locator(".source-fact").evaluateAll(elements => elements.map(element => ({
+          text: element.innerText,
+          citations: [...element.querySelectorAll(".source-citation")].map(citation => citation.innerText) })));
+        if (renderedFacts.length !== raw.candidates.length)
+          row.issues.push(`candidate_cards_missing:${renderedFacts.length}/${raw.candidates.length}`);
+        else if (raw.candidates.some((candidate, candidateIndex) =>
+          citations(candidate).some((citation, citationIndex) => {
+            const expected = text(citation.sourceText) || text(citation.sourceUrl);
+            return !expected || !renderedFacts[candidateIndex].citations[citationIndex]?.includes(expected);
+          }))) row.issues.push("candidate_citation_not_visible");
         const cited = raw.candidates.find(candidate => citations(candidate).some(citation => text(citation.sourceText)));
-        if (cited) {
-          const expected = text(citations(cited).find(citation => text(citation.sourceText)).sourceText);
-          if (!(await page.locator(".source-citations").allInnerTexts()).some(value => value.includes(expected)))
-            row.issues.push("candidate_citation_not_visible");
-        } else if (raw.candidates.length) row.issues.push("candidate_citation_absent");
+        if (!cited && raw.candidates.length) row.issues.push("candidate_citation_absent");
         const described = raw.candidates.find(candidate => description(candidate));
-        if (described) {
-          const expected = description(described);
-          if (!(await page.locator(".source-fact-field").allInnerTexts()).some(value => value.includes(expected)))
-            row.issues.push("candidate_description_not_visible");
-        }
+        if (renderedFacts.length === raw.candidates.length && raw.candidates.some((candidate, candidateIndex) =>
+          description(candidate) && !renderedFacts[candidateIndex].text.includes(description(candidate))))
+          row.issues.push("candidate_description_not_visible");
         if (kind === "pdf" && pdfInventory.routes.some(route => route.pageNumber === raw.pageNumber)) {
           if (!described) row.issues.push("route_description_candidate_absent");
           if (!cited) row.issues.push("route_citation_candidate_absent");
