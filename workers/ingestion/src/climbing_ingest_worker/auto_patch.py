@@ -3410,7 +3410,11 @@ def commit_verified_changes(config: AutoPatchConfig, run: PatchRun, worktree: Pa
         if not result["ok"]:
             raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not stage {path}")
     message = f"Improve parser for gap {run.cluster_id[:8]}"
-    result = run_command(["git", "commit", "-m", message], cwd=worktree, timeout_seconds=120)
+    result = run_command(
+        ["git", "-c", "user.name=Rockingest-Automation",
+         "-c", "user.email=rockingest-automation@invalid", "commit", "-m", message],
+        cwd=worktree, timeout_seconds=120,
+    )
     if not result["ok"]:
         raise RuntimeError(result["stderr"] or result["stdout"] or "Could not commit auto patch.")
     return git_output(worktree, "rev-parse", "HEAD")

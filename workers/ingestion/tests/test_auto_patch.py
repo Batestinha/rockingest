@@ -32,6 +32,7 @@ from climbing_ingest_worker.auto_patch import (
     changed_files,
     codex_feedback_decision,
     codex_exec_args,
+    commit_verified_changes,
     create_verification_report_file,
     enforce_allowed_changes,
     enforce_parser_version_bump,
@@ -1509,6 +1510,24 @@ printf '{"ok": true}\n' > "$1"
             self.assertIsNone(prior_agent_patch(config, make_patch_run(), git("rev-parse", "HEAD")))
             patch_file.chmod(0o644)
             self.assertIsNone(prior_agent_patch(config, make_patch_run(), current_base))
+
+    def test_verified_commit_has_automation_identity_without_host_git_config(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            relative = Path("workers/ingestion/src/climbing_ingest_worker/parser_version.py")
+            write_parser_version(root, "worker-heuristic-v1")
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            environment = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+            with patch.dict(os.environ, environment):
+                subprocess.run(["git", "add", str(relative)], cwd=root, check=True)
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                "commit", "-m", "base"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+                write_parser_version(root, "worker-heuristic-v2")
+                config = AutoPatchConfig("postgres://test", root, root, True, "python", ["codex"], 60)
+                commit = commit_verified_changes(config, make_patch_run(), root, [str(relative)])
+                author = subprocess.check_output(["git", "show", "-s", "--format=%an <%ae>", commit],
+                                                 cwd=root, text=True).strip()
+            self.assertEqual(author, "Rockingest-Automation <rockingest-automation@invalid>")
 
     def test_shadow_report_keeps_baseline_and_patched_summaries(self) -> None:
         report = shadow_report(
