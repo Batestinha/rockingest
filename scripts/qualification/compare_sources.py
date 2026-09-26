@@ -238,9 +238,9 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
                     issues.append({"source": kind, "code": "agent_proposal_invalid", "candidateId": candidate_id})
                 if decision.get("checkedCitations") is not True:
                     issues.append({"source": kind, "code": "agent_citations_unchecked", "candidateId": candidate_id})
+                payload = candidate.get("rawPayload") or {}
+                unknown = field(payload, "name") in {"?", "??"} or field(payload, "grade") in {"?", "??"}
                 if candidate_id in matched_ids and action not in {"approved", "edited"}:
-                    payload = candidate.get("rawPayload") or {}
-                    unknown = field(payload, "name") in {"?", "??"} or field(payload, "grade") in {"?", "??"}
                     if not (unknown and action == "needs_more_context" and decision.get("requiresHuman") is True):
                         issues.append({"source": kind, "code": "agent_route_not_reviewable", "candidateId": candidate_id,
                                        "decision": action})
@@ -250,7 +250,10 @@ def compare_agent_proposals(site_source: dict, pdf_source: dict, app: dict,
                         issues.append({"source": kind, "code": "agent_edit_invalid", "candidateId": candidate_id})
                     else:
                         candidate = {**candidate, "rawPayload": edited}
-                edited_candidates.append(candidate)
+                if action in {"approved", "edited"} or (
+                        candidate_id in matched_ids and unknown and action == "needs_more_context"
+                        and decision.get("requiresHuman") is True):
+                    edited_candidates.append(candidate)
             pages.append({**page, "candidates": edited_candidates})
         effective[kind] = {**document, "pages": pages}
     proposed_issues: list[dict] = []
