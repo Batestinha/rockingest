@@ -99,7 +99,10 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     subjects.push({...subject,citations,reviewIssues:validation.stampIssues});
   }
   const findings = (await client.query(`SELECT f.*,r.source_page_id FROM llm_runtime_review_findings f
-    JOIN llm_runtime_reviews r ON r.id=f.review_id WHERE r.ingestion_run_id=$1 AND f.status='pending' ORDER BY f.id`, [runId])).rows as Row[];
+    JOIN llm_runtime_reviews r ON r.id=f.review_id WHERE r.ingestion_run_id=$1 AND f.status='pending'
+    AND r.id=(SELECT latest.id FROM llm_runtime_reviews latest WHERE latest.ingestion_run_id=r.ingestion_run_id
+      AND latest.source_page_id=r.source_page_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
+    ORDER BY f.id`, [runId])).rows as Row[];
   const issues: Row[] = findings.map(f => ({ id: f.id, kind: 'finding', pageId: f.source_page_id,
     candidateId: candidates.find(c=>evidenceHash(c.raw_payload)===evidenceHash(f.current_value_json))?.id, findingType:f.finding_type, currentValue: f.current_value_json, suggestedValue: f.suggested_value_json, evidence: f.citation_json,
     citedText: f.evidence_text, rationale: f.reason, revision: evidenceHash(f) }));

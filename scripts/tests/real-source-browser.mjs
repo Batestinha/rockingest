@@ -170,7 +170,7 @@ async function main() {
   const imageByPage = new Map(details.pdf.pages.map(page => [page.id, join(qualification, `baia-page-${page.pageNumber}.png`)]));
   const report = { schemaVersion: 1, exportPath, runIds: { pdf: evidence.pdf.run.id, site: evidence.site.run.id },
     sourceQaStatus: "pending", proposalReady: false, pages: { pdf: [], site: [] }, issues: [],
-    browserErrors: [], mutationRequests: [], proposalAudit: auditProposals(evidence) };
+    browserErrors: [], apiErrors: [], mutationRequests: [], proposalAudit: auditProposals(evidence) };
   if (report.proposalAudit.findings.length) report.issues.push({ code: "agent_proposal_quality_findings",
     count: report.proposalAudit.findings.length });
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "/usr/bin/chromium-browser",
@@ -178,6 +178,8 @@ async function main() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block" });
   const page = await context.newPage();
   page.on("pageerror", error => report.browserErrors.push(String(error)));
+  page.on("response", response => { if (response.url().includes("/api/") && response.status() >= 400)
+    report.apiErrors.push({ url: response.url(), status: response.status() }); });
   await context.route("**/*", async route => {
     const request = route.request(); const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
@@ -204,7 +206,12 @@ async function main() {
       const detail = details[kind];
       const queueIndex = kind === "pdf" ? 0 : 1;
       await page.getByRole("button", { name: "Open source" }).nth(queueIndex).click();
-      await page.getByText("Page review", { exact: true }).waitFor();
+      await Promise.race([
+        page.getByText("Page review", { exact: true }).waitFor(),
+        page.getByText("Source detail is unavailable", { exact: true }).waitFor().then(async () => {
+          throw Error(`Source detail rejected: ${JSON.stringify(await page.locator(".ant-message-notice").allTextContents())}`);
+        }),
+      ]);
       const rawPages = evidence[kind].pages;
       for (let index = 0; index < rawPages.length; index++) {
         const raw = rawPages[index];
@@ -224,7 +231,12 @@ async function main() {
         if (kind === "pdf") {
           const img = evidencePane.getByRole("img", { name: `Source page ${raw.pageNumber}` });
           await img.waitFor();
-          const loaded = await img.evaluate(element => element.complete && element.naturalWidth > 0 && element.naturalHeight > 0);
+          const loaded = await img.evaluate(element => new Promise(resolve => {
+            if (element.complete) return resolve(element.naturalWidth > 0 && element.naturalHeight > 0);
+            const timeout = setTimeout(() => resolve(false), 5000);
+            element.addEventListener("load", () => { clearTimeout(timeout); resolve(element.naturalWidth > 0 && element.naturalHeight > 0); }, { once: true });
+            element.addEventListener("error", () => { clearTimeout(timeout); resolve(false); }, { once: true });
+          }));
           if (!loaded) row.issues.push("source_image_blank_or_failed");
         } else if (!text(raw.text) && !tableRows) row.issues.push("source_page_blank");
         if (kind === "site") {

@@ -108,6 +108,15 @@ def _matches(candidate: dict[str, Any], expectation: dict[str, Any]) -> bool:
             if not isinstance(actual_text, str) or _normal(expected_text) not in _normal(actual_text):
                 return False
 
+    raw_payload_field_equals = expectation.get("rawPayloadFieldEquals")
+    if raw_payload_field_equals is not None:
+        raw_payload = candidate.get("raw_payload")
+        if not isinstance(raw_payload, dict) or not isinstance(raw_payload_field_equals, dict):
+            return False
+        if any(not _contains_expected(_field_value(raw_payload, key), value)
+               for key, value in raw_payload_field_equals.items()):
+            return False
+
     raw_payload_source_columns = expectation.get("rawPayloadSourceColumns")
     if raw_payload_source_columns is not None:
         raw_payload = candidate.get("raw_payload")

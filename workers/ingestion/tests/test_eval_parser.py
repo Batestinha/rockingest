@@ -42,6 +42,19 @@ class ParserEvalTest(unittest.TestCase):
         self.assertFalse(_matches({**candidate, 'raw_payload':{'description':{'value':''}}}, expectation))
         self.assertFalse(_matches({**candidate, 'normalized_payload':{}}, expectation))
 
+    def test_pdf_route_fields_reject_missing_number_or_wrong_star_rating(self) -> None:
+        candidate = {'entity_type':'boulder_problem','display_name':'Sensual Visions',
+                     'raw_payload':{'sourceLabel':{'value':'1'},'sitStart':{'value':True},
+                                    'classification':{'value':'∗∗'}},
+                     'source_citations':[{'sourceText':'1 Sensual Visions CS 6a+ ∗∗'}]}
+        expectation = {'entityType':'boulder_problem','displayName':'Sensual Visions',
+                       'rawPayloadFieldEquals':{'sourceLabel':'1','sitStart':True,'classification':'∗∗'}}
+        self.assertTrue(_matches(candidate, expectation))
+        self.assertFalse(_matches({**candidate, 'raw_payload':{'sitStart':{'value':True},
+                        'classification':{'value':'∗∗'}}}, expectation))
+        self.assertFalse(_matches({**candidate, 'raw_payload':{**candidate['raw_payload'],
+                        'classification':{'value':'∗'}}}, expectation))
+
     def test_route_table_columns_are_checked_as_exact_source_values(self) -> None:
         columns = [{'columnIndex':0, 'header':'Route Name', 'rawValue':'Cova da Estreia'},
                    {'columnIndex':1, 'header':'Grade', 'rawValue':'?'}]

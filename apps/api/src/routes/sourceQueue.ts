@@ -422,7 +422,10 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       LEFT JOIN LATERAL(SELECT
         EXISTS(SELECT 1 FROM llm_runtime_reviews review
           JOIN llm_runtime_review_findings finding ON finding.review_id=review.id
-          WHERE review.ingestion_run_id=r.id AND finding.status='pending') AS open_findings,
+          WHERE review.ingestion_run_id=r.id AND finding.status='pending'
+            AND review.id=(SELECT latest.id FROM llm_runtime_reviews latest
+              WHERE latest.ingestion_run_id=review.ingestion_run_id AND latest.source_page_id=review.source_page_id
+              ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)) AS open_findings,
         EXISTS(SELECT 1 FROM candidate_entities candidate
           LEFT JOIN LATERAL(SELECT proposal.status,proposal.proposed_decision_json
             FROM codex_candidate_decision_proposals proposal WHERE proposal.candidate_entity_id=candidate.id

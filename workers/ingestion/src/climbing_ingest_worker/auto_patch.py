@@ -1690,7 +1690,14 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
     if not negative and fact["entityType"] in {"sport_route", "boulder_problem"} and re.fullmatch(r"(?:sector|setor|section|page|página)(?:\s+\d+)?", fact["displayName"], re.IGNORECASE):
         return None
     normalize = lambda text: ' '.join(unicodedata.normalize('NFC',str(text)).casefold().split())
-    if normalize(fact['displayName']) not in normalize(fact['sourceText']):
+    visually_verified_blank_name = (
+        fact.get('sourceBlankNameVerified') is True
+        and fact.get('sourceNameState') == 'source_placeholder'
+        and fact['displayName'] == '?'
+        and isinstance(fact.get('sourceLabel'), str)
+        and bool(re.match(r'^\s*' + re.escape(fact['sourceLabel']) + r'\s{2,}', fact['sourceText']))
+    )
+    if normalize(fact['displayName']) not in normalize(fact['sourceText']) and not visually_verified_blank_name:
         return None
     if 'grade' in fact and normalize(fact['grade']) not in normalize(fact['sourceText']):
         return None
@@ -1706,6 +1713,25 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
             source_fields[key] = value
     if source_fields:
         expectation["rawPayloadTextContains"] = source_fields
+    exact_fields = {}
+    if 'sourceLabel' in fact:
+        label = fact['sourceLabel']
+        if (not isinstance(label, str) or not label.strip()
+            or not re.match(r'^\s*' + re.escape(label) + r'\s', fact['sourceText'])):
+            return None
+        exact_fields['sourceLabel'] = label
+    if 'sitStart' in fact:
+        if fact['sitStart'] is not True or not re.search(r'\bCS\b', fact['sourceText']):
+            return None
+        exact_fields['sitStart'] = True
+    if 'classification' in fact:
+        classification = fact['classification']
+        if (not isinstance(classification, str) or not re.fullmatch(r'[∗*]{1,5}', classification)
+            or classification not in fact['sourceText']):
+            return None
+        exact_fields['classification'] = classification
+    if exact_fields:
+        expectation['rawPayloadFieldEquals'] = exact_fields
     normalized_fields = {}
     if "safetyWarnings" in fact:
         if fact["safetyWarnings"] != ["EXPO"] or "expo" not in normalize(fact["sourceText"]):
@@ -1714,7 +1740,8 @@ def candidate_expectation(payload: dict[str, Any] | None, fallback_entity_type: 
     if "sourceNameState" in fact:
         if (fact["sourceNameState"] != "source_placeholder"
             or not re.fullmatch(r"[?*∗./$%\"'_-]+", fact["displayName"])
-            or not re.search(r"[?*∗./$%\"'_-]", fact["sourceText"])):
+            or not (re.search(r"[?*∗./$%\"'_-]", fact["sourceText"])
+                    or visually_verified_blank_name)):
             return None
         normalized_fields["sourceNameState"] = "source_placeholder"
     if normalized_fields:

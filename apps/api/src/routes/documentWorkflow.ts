@@ -75,7 +75,11 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
         r.id AS "runId",r.status AS "runStatus",COALESCE(r.parser_plan,'{}') AS "parserHistory",
         (SELECT count(*)::int FROM candidate_entities c WHERE c.ingestion_run_id=r.id) AS "candidateCount",
         (SELECT count(*)::int FROM llm_runtime_review_findings f JOIN llm_runtime_reviews rr ON rr.id=f.review_id
-          WHERE rr.ingestion_run_id=r.id AND f.status='pending' AND NOT EXISTS(SELECT 1 FROM document_issue_resolutions x
+          WHERE rr.ingestion_run_id=r.id AND f.status='pending'
+            AND rr.id=(SELECT latest.id FROM llm_runtime_reviews latest
+              WHERE latest.ingestion_run_id=rr.ingestion_run_id AND latest.source_page_id=rr.source_page_id
+              ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
+            AND NOT EXISTS(SELECT 1 FROM document_issue_resolutions x
             WHERE x.ingestion_run_id=r.id AND x.issue_id=f.id AND x.issue_snapshot->'currentValue' IS NOT DISTINCT FROM f.current_value_json AND x.issue_snapshot->'suggestedValue' IS NOT DISTINCT FROM f.suggested_value_json)) AS "issueCount",
         CASE WHEN r.status='failed' OR d.status='failed' THEN 'failed'
           WHEN r.id IS NULL OR r.status<>'completed' OR NOT (prerequisites.value->>'adjudicated')::boolean

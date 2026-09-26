@@ -697,6 +697,27 @@ diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/test
                          {'safetyWarnings':['EXPO'], 'sourceNameState':'source_placeholder'})
         self.assertIsNone(candidate_expectation({'expectedFact': {**fact, 'sourceNameState':'invented'}}, 'boulder_problem', None))
 
+    def test_pdf_route_label_start_and_stars_are_source_bound(self) -> None:
+        fact = {'entityType':'boulder_problem','displayName':'Sensual Visions','grade':'6a+',
+                'sourcePageId':'page-2','sourceText':'1    Sensual Visions    CS    6a+    ∗∗    CS com duas mãos',
+                'extractionVersion':'parser-42','sourceLabel':'1','sitStart':True,'classification':'∗∗'}
+        result = candidate_expectation({'expectedFact':fact}, 'boulder_problem', None)
+        self.assertEqual(result['rawPayloadFieldEquals'],
+                         {'sourceLabel':'1','sitStart':True,'classification':'∗∗'})
+        for change in ({'sourceLabel':'2'}, {'sitStart':False}, {'classification':'∗∗∗'}):
+            self.assertIsNone(candidate_expectation({'expectedFact':{**fact,**change}}, 'boulder_problem', None))
+
+    def test_visually_verified_blank_pdf_name_keeps_printed_row_number(self) -> None:
+        fact = {'entityType':'boulder_problem','displayName':'?', 'sourceNameState':'source_placeholder',
+                'sourceBlankNameVerified':True,'sourceLabel':'8','grade':'Proj.',
+                'sourcePageId':'page-3','sourceText':'8                      Proj.   Arranque sobre o bloco',
+                'extractionVersion':'parser-42'}
+        result = candidate_expectation({'expectedFact':fact}, 'boulder_problem', None)
+        self.assertEqual(result['rawPayloadFieldEquals'], {'sourceLabel':'8'})
+        self.assertEqual(result['normalizedPayloadContains'], {'sourceNameState':'source_placeholder'})
+        self.assertIsNone(candidate_expectation({'expectedFact':{**fact,'sourceBlankNameVerified':False}},
+                                                'boulder_problem', None))
+
     def test_false_route_claim_can_be_a_negative_source_bound_fixture(self) -> None:
         fact = {'entityType':'sport_route','displayName':'Restrições',
                 'sourcePageId':'page-1','sourceText':'Restrições de escalada',

@@ -228,7 +228,7 @@ def export_review_contexts(
     }
 
 
-def import_reviews(database_url: str, payload: Any) -> list[str]:
+def import_reviews(database_url: str, payload: Any, *, review_only: bool = False) -> list[str]:
     import psycopg
     from psycopg.rows import dict_row
 
@@ -267,14 +267,15 @@ def import_reviews(database_url: str, payload: Any) -> list[str]:
                     },
                     confidence=result.get("confidence") if isinstance(result.get("confidence"), int | float) else None,
                 )
-                from .ocr_adjudication import persist_page_adjudication
-                adjudication = persist_page_adjudication(db, job=job, source_page_id=source_page_id,
-                    runtime_review_id=review_id, actions=result.get("ocrActions", []), visual_readings=result.get("visualReadings", []))
+                if not review_only:
+                    from .ocr_adjudication import persist_page_adjudication
+                    adjudication = persist_page_adjudication(db, job=job, source_page_id=source_page_id,
+                        runtime_review_id=review_id, actions=result.get("ocrActions", []), visual_readings=result.get("visualReadings", []))
                 db.finalize_runtime_review(review_id, result)
             except Exception:
                 db.fail_runtime_review(review_id)
                 raise
-            if "ocrActions" in result and not adjudication["retryCount"]:
+            if not review_only and "ocrActions" in result and not adjudication["retryCount"]:
                 from .visual_pipeline import extract_visual_artifacts
                 try:
                     extract_visual_artifacts(db, job=job, source_page_id=source_page_id,
@@ -849,6 +850,31 @@ def _runtime_review_document_for_job(database_url: str, job: CodexJob) -> dict[s
     return {str(key): str(value) for key, value in dict(row).items()} if row else None
 
 
+def enqueue_post_adjudication_review(database_url: str, job: CodexJob, document: Mapping[str, str]) -> str | None:
+    """Review final OCR candidates once; the second review cannot alter OCR evidence."""
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            inserted = conn.execute(
+                """INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+                   SELECT 'runtime_review','source_page',%s,%s
+                   WHERE EXISTS (SELECT 1 FROM extraction_artifacts
+                     WHERE ingestion_run_id=%s AND source_page_id=%s
+                       AND artifact_type='ocr_adjudicated_page_v1')
+                     AND NOT EXISTS (SELECT 1 FROM codex_jobs
+                       WHERE workload='runtime_review' AND resource_type='source_page'
+                         AND resource_id=%s AND input_json->>'postAdjudicationReview'='true')
+                   ON CONFLICT DO NOTHING RETURNING id::text""",
+                (job.resource_id, Jsonb({"ingestionRunId": document["ingestion_run_id"],
+                   "sourceDocumentId": document["source_document_id"], "includeImage": True,
+                   "postAdjudicationReview": True}), document["ingestion_run_id"],
+                 job.resource_id, job.resource_id),
+            ).fetchone()
+    return str(inserted[0]) if inserted else None
+
+
 def _extract_json_object_text(text: str) -> str:
     stripped = text.strip()
     if stripped.startswith("```"):
@@ -867,6 +893,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "You are Codex running as the local runtime reviewer for a climbing guide ingestion campaign.",
             "The deterministic parser is untrusted. Parser confidence values are non-authoritative and must not be used as truth.",
             "Review every context against the source page text, page artifact, rendered table evidence, staged image path when present, and deterministic candidates.",
+            "When postAdjudicationReview is true, this is a read-only audit after OCR candidate extraction. Check every final candidate and every source route row. Return required ocrActions for schema coverage, but they will not be applied; report parser defects as source-grounded findings.",
             "When nativeLayoutText is present, compare every apparent route row, grade, description, first ascent and hazard wording with the staged page image. Native PDF text is evidence to verify visually, not an admitted transcript. Report omitted or altered source facts as findings and deterministicFeedback with exact source wording and page citation. Never recommend pass while a visible route row or safety warning is absent from candidates.",
             "For sourceRouteTableAudit, independently check each route row and its columns against the candidates. Treat its issues as hints, not as agent findings. If a row or source column is absent or altered, report a finding and deterministicFeedback for the parser. Do not recommend pass while an issue remains. If issuesTruncated is true, use fail and state that this page needs a split review.",
             "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
@@ -875,6 +902,7 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Each finding must include severity, findingType, evidenceText, and entityType when the source identifies a route type. For a missing route, entityType is required and must be exactly boulder_problem, sport_route, or multipitch_route. Never use the generic value route. A boulder problem remains boulder_problem even when its grade resembles a roped-climbing grade.",
             "For each visually verified missing route, include findingType missing_candidate and suggestedValue.expectedFact with the same exact route entityType, displayName, sourcePageId, sourceText, extractionVersion (copy deterministicParserVersion), and grade when printed. sourceText must be an exact full source row present in the page text, rendered table, or nativeLayoutText; never invent it. This typed fact lets the parser repair worker generate a regression fixture.",
             "For every candidate missing or altering a source-printed route description, first ascent, or EXPO warning, include a normalization_error finding with suggestedValue.expectedFact. Include exact entityType, displayName, sourcePageId, sourceText, extractionVersion and the exact printed description or firstAscent, or safetyWarnings ['EXPO']. Each asserted value must occur in the exact full sourceText row. Do the same for missing_candidate facts when these fields are printed. These field assertions are protected parser fixtures, not inferred summaries.",
+            "For PDF route rows also preserve the printed route number as expectedFact.sourceLabel, CS as expectedFact.sitStart=true, and the exact printed star sequence as expectedFact.classification. Copy these only when visible in the exact cited row. For a visually blank route-name cell, use displayName '?' and sourceNameState 'source_placeholder', sourceBlankNameVerified true only after checking the staged page image; keep its printed row number in sourceLabel. Never fill a blank source name from nearby text.",
             "For each route candidate that the source does not support, report wrong_candidate and put currentValue.expectedFact with its exact entityType, displayName, sourcePageId, sourceText, extractionVersion, and grade when present. sourceText must be the exact cited source text of that current candidate and contain its name. This negative fixture makes false-positive parser claims repairable. Do not manufacture a source row to justify the claim.",
             "For a route candidate that loses or alters any captured HTML table column, report normalization_error with suggestedValue.expectedFact.sourceColumns. Include the complete ordered array of {columnIndex, header, rawValue} copied from that exact immutable table row, plus entityType, displayName, sourcePageId, exact full-row sourceText, extractionVersion, and printed grade if any. Keep blank cell rawValue as an empty string. This is a parser regression fact; do not substitute narrative context_gap for a specific row or column mismatch.",
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule. When route rows are missing, include at least one item with component route_parser, an exact source row in evidenceText, and a rule to emit every source-grounded route row while retaining grades, descriptions, first ascents, and safety warnings.",
@@ -1367,8 +1395,9 @@ def auto_review_once(
             source_page_id=queue_job.resource_id,
             limit=1,
             mode=mode,
-            include_reviewed=bool(queue_job.input_payload.get("ocrRetry")),
+            include_reviewed=bool(queue_job.input_payload.get("ocrRetry") or queue_job.input_payload.get("postAdjudicationReview")),
         )
+        context["postAdjudicationReview"] = bool(queue_job.input_payload.get("postAdjudicationReview"))
         context["contexts"] = [
             item for item in context["contexts"]
             if isinstance(item, Mapping) and str(item.get("sourcePageId")) == queue_job.resource_id
@@ -1413,7 +1442,8 @@ def auto_review_once(
             review_records = _normalize_auto_review_records(payload, review_contexts)
             review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
             stage = "import_review"
-            review_ids = import_reviews(database_url, {"reviews": review_records})
+            review_ids = import_reviews(database_url, {"reviews": review_records},
+                review_only=bool(queue_job.input_payload.get("postAdjudicationReview")))
         except Exception as error:
             code = sanitized_error_code(error)
             diagnostic: dict[str, Any] = {
@@ -1487,6 +1517,8 @@ def auto_review_once(
                 },
             )
         succeed_job(database_url, queue_job, details={"reviewCount": len(review_ids)})
+        if not queue_job.input_payload.get("postAdjudicationReview"):
+            enqueue_post_adjudication_review(database_url, queue_job, document)
         return {
             "action": "reviewed_pages",
             "jobId": queue_job.id,
