@@ -240,6 +240,34 @@ reservation and matching container limit remain unchanged. Any native memory
 canary or resource-policy change requires the separately requested user
 authorization and its own checks.
 
+The user authorizes a bounded native 1,536 MiB test and a matching resource
+change only after native and format checks pass, then asks for more margin if
+useful. The completed offline format comparison keeps the normal worker import
+graph resident and exercises the exact five-page PDF, scanned-image OCR,
+native DOCX conversion and ordinary ZIP. At 1,536 MiB it reaches the cgroup cap
+and records 2,041 memory-limit events without OOM. At 2,048 MiB it completes
+with zero memory-limit or OOM events: peak process RSS is 1,550,892 KiB and
+peak cgroup memory is 2,051,694,592 bytes. The 2,048 MiB receipt is
+`ingestion-format-memory-check-2048-20260928.json` (SHA-256
+`ce51aecdf73fbde1a4f1095d814355b09499e359f0cb93812607c4a74705c576`).
+Both runs use zero swap, mount no account material, make no model calls and
+write no native evidence. They do not execute the database worker. The native
+1,536 MiB launcher exits before its canary-start phase; no native slice is
+qualified at that budget. The existing 2,048 MiB cap and signed reservation
+are retained. No memory resource-policy change is applied.
+
+The retained human browser confirms eight Catalog search kinds return 200
+with zero entries visible to that identity. Baía has a verified source copy,
+an approved topo export and no Catalog candidate identities; Cabo has 371
+candidates at 36 prepared pages, with no submitted batches. This is a visible
+Catalog projection, not a global database census. The user explicitly chooses
+to finish exports and integration without populating the live Catalog. A
+follow-up conflict qualification using the exact `Baia do Mexilhoeiro 2020.pdf`
+is requested after Cabo completes; its source SHA-256 is
+`e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c`.
+That source has not yet been imported, and this pending test is not acceptance
+evidence.
+
 The native QA source stability query reports 121 HTML pages, zero OCR region
 sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
 writes. Its receipt is `qa-cabo-html-evidence-stability-20260928.json`
