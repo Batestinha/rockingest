@@ -17,6 +17,7 @@ import { canonicalJson } from "../rockdb-contract/canonical-json.js";
 import type { WorkspaceActor } from "../workspaceAuthorization.js";
 import { submitSealedGroup, type SourceGroupBatch } from "../sourceGroupSubmission.js";
 import {sourceTopoProjection} from '../topoQueueProjection.js';
+import {sourceRuntimeJobs,enqueueSourceRuntimeRetry} from '../sourceRuntimeRetry.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -46,6 +47,7 @@ const GlobalInput = z.object({ requestId: Id, expectedRevision: z.number().int()
   action: z.enum(["suspend","continue","end_all"]) }).strict();
 const RemoveInput = z.object({requestId:Id,expectedRevision:Hash,confirmSourceId:Id}).strict();
 const RetryInput = z.object({requestId:Id,expectedRevision:Hash}).strict();
+const RuntimeRetryInput=z.object({requestId:Id,expectedRevision:Hash,jobId:Id}).strict();
 
 async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind:"file"|"web"; id:string; documentId:string|null;
   displayName:string;
@@ -217,10 +219,16 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
   const pages=!purgeReceipt&&isCurrent&&view&&view.run&&view.run.id===cycle?.id
     ?pageProjection(view):[];
   const topo=!purgeReceipt&&isCurrent&&cycle?await sourceTopoProjection(client,documentId,String(cycle.id)):null;
-  const topoPages=pages.map(page=>{
+  const runtimeJobs=await sourceRuntimeJobs(client,pages.map(page=>page.id));
+  const projectPages=()=>pages.map(page=>{
     const check=topo?.pageCheck(page.id);
     const localUnits=new Set(topo?.units.filter(unit=>unit.pageId===page.id).map(unit=>unit.key)??[]);
-    return {...page,topoFacts:(topo?.records??[]).filter(fact=>localUnits.has(fact.sourceUnitKey)),
+    const runtimeJob=runtimeJobs.find(job=>job.pageId===page.id);
+    return {...page,runtimeReview:runtimeJob?{jobId:runtimeJob.jobId,state:runtimeJob.state,errorCode:runtimeJob.errorCode,
+      retryable:!retired&&!purgeReceipt&&!batches.length&&cycle?.state==='active'&&
+        runtimeJob.checkpointReady&&
+        ['failed','cancelled'].includes(runtimeJob.state)}:null,
+      topoFacts:(topo?.records??[]).filter(fact=>localUnits.has(fact.sourceUnitKey)),
       topoReview:topo?{visualStatus:check?.decision??'pending',reviewerUserId:check?.reviewer_user_id??null}:null};
   });
   const workflowBlockers=[
@@ -300,12 +308,12 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     ORDER BY revision DESC LIMIT 1`,[cycle.id])).rows[0]??null:null;
   const revision=cycle?evidenceHash({cycleId:cycle.id,cycleState:cycle.state,retired:retired?.id??null,
     monitorState:identity.monitorState,copyReady,purgeReceipt:purgeReceipt?.created_at??null,
-    groupingRevision:grouping?.revision??0,batches,
+    groupingRevision:grouping?.revision??0,batches,runtimeJobs,
     reviewSetSha256:view?.reviewSetSha256??null,pages:pages.map(page=>[page.id,page.evidenceSha256,
       page.proposedOutputSha256,page.decision,page.decisionActorId])}):
     evidenceHash({sourceId:id,documentId,monitorState:identity.monitorState,retired:retired?.id??null});
   return {source:{...publicIdentity,documentId,snapshotStatus:selectedSnapshotStatus,currentDocumentId:identity.documentId},cycle:cycle?{id:cycle.id,state:cycle.state,runStatus:cycle.run_status,
-    createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages:topoPages,topo:topo?.summary??null,
+    createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages:projectPages(),topo:topo?.summary??null,
     ingestion:cycle?{completedPages:Math.max(0,Number(cycle.next_page_number??1)-1),
       totalPages:cycle.page_count==null?null:Number(cycle.page_count),checkpointAt:cycle.checkpoint_at??null}:null,
     workflowBlockers,timeline,snapshots,snapshotTotal,batches,grouping,copyReady,
@@ -648,6 +656,21 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
         ON CONFLICT(batch_id) DO NOTHING`,
         [id,input.expectedRevision,actor.topomareUserId,identity.kind]);
       return {id:retirement!.id,sourceId:id};
+    });
+  }));
+  app.post('/api/internal/sources/:id/pages/:pageId/runtime-review-retry',authorized('operate',true,async request=>{
+    const {id,pageId}=PageParams.parse(request.params),actor=evidenceActor(request),input=RuntimeRetryInput.parse(request.body);
+    return evidenceOperation(pool,actor,`source.runtime.retry:${pageId}`,input,async client=>{
+      const identity=await sourceIdentity(client,id);
+      if(identity.documentId)await lockDocument(client,identity.documentId);
+      const detail=await sourceDetail(client,id);
+      if(!identity.documentId||detail.revision!==input.expectedRevision||!detail.cycle||
+        detail.cycle.state!=='active'||detail.cycle.id!==detail.currentCycleId||detail.retired||detail.purgeReceipt||detail.batches.length)
+        throw new EvidenceReviewError(409,'stale_source','Refresh the active source before retrying an automated review');
+      const page=detail.pages.find(page=>page.id===pageId);
+      if(!page?.runtimeReview?.retryable||page.runtimeReview.jobId!==input.jobId)
+        throw new EvidenceReviewError(409,'stale_runtime_review','Refresh this page before retrying its current failed review');
+      return enqueueSourceRuntimeRetry(client,{documentId:identity.documentId,cycleId:String(detail.cycle.id),pageId,jobId:input.jobId});
     });
   }));
   app.post("/api/internal/sources/:id/pages/:pageId/decision",authorized("review",true,async request=>{

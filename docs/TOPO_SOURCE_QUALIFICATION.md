@@ -117,6 +117,43 @@ recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
 
+### Source page runtime retry workflow (2026-09-28)
+
+Native Cabo Catalog page reviews failed before the controller temporary mount
+fix, and the source workspace displayed a retry instruction without a retry
+action. The source detail now projects the latest page runtime job and offers
+an operator a retry for the current failed or cancelled attempt. It waits for
+the native ingestion checkpoint, respects cycle and automation controls, and
+rejects historical, retired, purged or sealed sources.
+
+`POST /api/workspace/v1/sources/:id/pages/:pageId/runtime-review-retry` uses
+the existing Platform operator grant, same-origin CSRF, immutable operation
+receipt and source revision checks. It appends a native `runtime_review` job
+bound to the actual document, run, page and previous attempt. A concurrent
+live job returns 409. It creates no human approval, proposal or publication.
+The source page projection also applies recorded page decisions before
+copying them into the public response.
+
+Container API compilation, web type checking and the web production bundle
+pass. All 20 focused retry, workspace boundary and topo projection checks pass.
+The native isolated QA browser verifies the button, queued state, CSRF and
+identity rejection, stale revisions, receipt replay and retained approved
+Baía workflow. A read-only PostgreSQL check confirms one new attempt, intact
+failed history, canonical source bindings, the Platform fixture actor, and
+the existing API SELECT/INSERT authority without UPDATE/DELETE grants.
+The test uses a synthetic cycle of the separate one-page PDF fixture; its
+prior cycle, evidence and jobs remain retained. Both current gold approvals
+and the Baía v1 compatibility approval remain present.
+
+Receipts are `qa-source-runtime-retry-20260928.json`,
+`qa-source-runtime-retry-store-20260928.json` and
+`qa-source-runtime-retry-followup-20260928.json`. The follow-up explicitly
+corrects the first driver's mutable request-capture identifier using the
+authoritative persisted operation and verifies an altered replay returns
+`409 idempotency_conflict`. Its failed-state next-action check is an explicit
+read-only transport fixture; the successful retry uses native QA state.
+Production runtime recovery and Cabo's full qualification remain pending.
+
 ### Runtime and candidate controller temporary mounts (2026-09-28)
 
 The native Catalog workflow check found 120 Cabo candidate identities through

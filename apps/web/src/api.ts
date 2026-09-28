@@ -76,6 +76,8 @@ export const SourceDetailSchema = z.object({
     sourceTables:z.array(z.unknown()),
     evidenceSha256:z.string(),proposedOutputSha256:z.string(),decision:z.enum(["approved","sent_back","pending"]),feedbackPrompt:z.string().nullable(),
     decisionActorId:UuidSchema.nullable(),
+    runtimeReview:z.object({jobId:UuidSchema,state:z.enum(['queued','running','rate_limited','succeeded','failed','cancelled']),
+      errorCode:z.string().nullable(),retryable:z.boolean()}).strict().nullable().optional(),
     topoFacts:z.array(z.object({key:z.string(),kind:z.string(),sourceUnitKey:z.string(),fields:LooseRecordSchema,
       citations:LooseRecordSchema,extraction:z.string()}).strict()).optional(),
     topoReview:z.object({visualStatus:z.enum(['verified','needs_correction','pending']),reviewerUserId:UuidSchema.nullable()}).strict().nullable().optional(),
@@ -661,6 +663,7 @@ export const ingestApi = {
   sourceControl: (id:string,input:{requestId:string;expectedRevision:string;action:"suspend"|"continue"|"end"}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/control`,z.object({state:z.string()}).passthrough(),input),
   removeSource: (id:string,input:{requestId:string;expectedRevision:string;confirmSourceId:string}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/remove`,z.object({id:UuidSchema,sourceId:UuidSchema}).strict(),input),
   pageDecision: (id:string,pageId:string,input:{requestId:string;expectedRevision:string;evidenceSha256:string;proposedOutputSha256:string;decision:"approved"|"sent_back";feedbackPrompt?:string}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}/decision`,z.object({id:UuidSchema,decision:z.string(),publication:z.object({state:z.string(),code:z.string().optional(),blockers:z.array(z.string()).optional()}).passthrough().optional()}).passthrough(),input),
+  retrySourceRuntimeReview:(id:string,pageId:string,input:{requestId:string;expectedRevision:string;jobId:string})=>mutationJson('POST',`${WORKSPACE}/sources/${encodeURIComponent(id)}/pages/${encodeURIComponent(pageId)}/runtime-review-retry`,z.object({jobId:UuidSchema,previousJobId:UuidSchema,pageId:UuidSchema,state:z.literal('queued')}).strict(),input),
   retrySourceBatch: (id:string,batchId:string,expectedRevision:string) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/batches/${encodeURIComponent(batchId)}/retry`,z.object({id:UuidSchema,attempts:z.array(z.unknown())}).passthrough(),{requestId:crypto.randomUUID(),expectedRevision}),
   regroupSource: (id:string,input:{requestId:string;expectedRevision:string;groups:Array<{id:string;memberIds:string[];
     parents?:Array<{factId:string;catalogEntityId:string;catalogVersion:number}>;

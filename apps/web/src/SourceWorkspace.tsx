@@ -199,6 +199,15 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
   };
   const canDecide=!detail.topo&&access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&
     detail.cycle.runStatus==="completed"&&!detail.readiness?.processing&&!detail.batches.length;
+  const retryRuntime=async()=>{
+    if(!detail.revision||!page.runtimeReview?.retryable)return;
+    setBusy(page.id);
+    try{
+      await ingestApi.retrySourceRuntimeReview(sourceId,page.id,{requestId:crypto.randomUUID(),
+        expectedRevision:detail.revision,jobId:page.runtimeReview.jobId});
+      void message.success('Automated Catalog page review queued. Compare and approve its results after it finishes.');
+    }catch(reason){void message.error(err(reason));}finally{setBusy(undefined);reload();}
+  };
   const preparing=["queued","processing"].includes(detail.cycle?.runStatus??"");
   const sourceTables=page.sourceTables.map(record).filter(table=>Array.isArray(table.headers)&&Array.isArray(table.rows));
   const decision=(item:SourceDetail["pages"][number])=>detail.topo?
@@ -213,6 +222,12 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
         onClick={()=>{setSelectedPageId(item.id);setFactQuery("");setFactPage(1);onPageChange(item.id);}} aria-current={item.id===page.id?"page":undefined}>
         Page {item.pageNumber} <span className="source-page-decision">{decision(item)}</span></Button>)}
     </div>
+      {page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
+        <Alert className="source-runtime-review" type={['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
+          message={`Automated Catalog page review ${friendly(page.runtimeReview.state)}`}
+          description={page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:'Waiting for the source-bound agent review.'}
+          action={page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
+            disabled={!access.operate||readOnly||Boolean(detail.batches.length)||Boolean(busy)} onClick={()=>void retryRuntime()}>Retry automated page review</Button>:undefined}/>:null}
     <div className="source-page-review">
       <div className="source-page-evidence"><Title level={5}>Source page {page.pageNumber}</Title>
         {page.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">Open source URL</a>:null}
@@ -313,6 +328,7 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
   const reviewed=detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus==="verified":page.decision==="approved").length;
   const batchDone=detail.batches.length>0&&detail.batches.every(batch=>batch.succeeded===batch.total);
   const failedBatch=detail.batches.some(batch=>batch.succeeded<batch.total);
+  const failedRuntime=detail.pages.some(page=>page.runtimeReview?.retryable);
   const topo=detail.topo;
   const current=!detail.cycle?0:processing?1:topo?["processing","failed"].includes(topo.state)?2:topo.reviewStatus==="approved"?5:
     topo.revisionCurrent&&topo.issueCount===0?4:3:
@@ -328,13 +344,14 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
       topo.state==="failed"?"Inspect the failed extraction job in the topo workspace." :
       topo.revisionCurrent&&topo.issueCount===0?"Every recorded source and review issue is clear. Open the topo workspace to approve the immutable export." :
       "Review cited facts and source images, resolve every blocker, then approve the immutable export in the topo workspace." :
-    detail.readiness?.processing?"Automated fact review is running. Page approval becomes available when it finishes." :
+    failedRuntime?"An automated Catalog page review failed. Inspect the source pages and retry the failed review before comparing and approving its results." :
+    detail.readiness?.processing?"Automated Catalog fact review is running. Page approval becomes available when it finishes." :
     batchDone?"RockDB submission is complete. The recorded receipts are retained below and in processing history." :
     failedBatch?"Review the failed Catalog batch and retry its submission. Previous attempts remain in processing history." :
     "For a topo export, open the topo workspace and start extraction. For Catalog publication, review each page and its fact groups; submission starts when all pages and groups are ready.";
   return <Card title="Source workflow" className="source-workflow">
     <Space direction="vertical" className="full-width" size="middle">
-      <Steps size="small" current={current} status={detail.cycle?.runStatus==="failed"||topo?.state==="failed"?"error":topo?.reviewStatus==="approved"||batchDone?"finish":"process"} items={[
+      <Steps size="small" current={current} status={detail.cycle?.runStatus==="failed"||topo?.state==="failed"||(!topo&&!processing&&failedRuntime)?"error":topo?.reviewStatus==="approved"||batchDone?"finish":"process"} items={[
         {title:"Capture"},{title:"Prepare pages",description:detail.cycle?preparation:undefined},
         {title:topo?"Extract records":"Extract facts"},{title:"Review evidence",description:detail.pages.length?`${reviewed} of ${detail.pages.length} pages reviewed`:undefined},
         {title:topo?"Approve export":"Submit Catalog"},{title:topo?"Download":"Receipt"}]}/>

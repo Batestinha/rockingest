@@ -113,6 +113,10 @@ test("rewrites only exact allowlisted workspace paths and exposes admin removal 
     `/api/internal/sources/${webSourceId}/batches/${candidateId}/retry`);
   assert.equal(workspaceFacadeRewriteUrl({method:"GET",url:"/api/workspace/v1/source-settings"}),
     "/api/internal/source-settings");
+  assert.equal(workspaceFacadeRewriteUrl({method:'POST',url:`/api/workspace/v1/sources/${webSourceId}/pages/${candidateId}/runtime-review-retry`}),
+    `/api/internal/sources/${webSourceId}/pages/${candidateId}/runtime-review-retry`);
+  const forbiddenRetry={method:'GET',url:`/api/workspace/v1/sources/${webSourceId}/pages/${candidateId}/runtime-review-retry`};
+  assert.equal(workspaceFacadeRewriteUrl(forbiddenRetry),forbiddenRetry.url);
   const raw = { method: "GET", url: "/api/documents" };
   assert.equal(workspaceFacadeRewriteUrl(raw), raw.url);
   assert.equal(
