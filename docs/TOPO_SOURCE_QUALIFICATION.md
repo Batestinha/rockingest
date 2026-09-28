@@ -301,6 +301,17 @@ is created. Other images and both verified security-policy hashes are retained.
 The release receipt is `production-review-payload-index-release-20260928.json`.
 Cabo's production source, model, review and download gates remain pending.
 
+The production verifier is rehearsed in a read-only transaction against the
+completed QA source. It rehashes the 1,632,758,627-byte archive, all 1,514
+referenced manifest blobs (1,618,860,230 bytes), all 121 raw HTML pages and page
+images, then compares the 273 retained Sol/high passes and the original job
+revision. All 862 printed rows match, no non-image source issue remains, and
+the records and stored source check are unchanged. The 7,403 image findings
+belong to that pre-review model revision; the later approved QA artifact still
+has zero issues after its append-only image decisions. This rehearsal creates
+no pass, correction or approval and does not accept production. Its receipt
+is `cabo-qa-retained-pass-verifier-rehearsal-20260929.json`.
+
 The native QA source stability query reports 121 HTML pages, zero OCR region
 sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
 writes. Its receipt is `qa-cabo-html-evidence-stability-20260928.json`
