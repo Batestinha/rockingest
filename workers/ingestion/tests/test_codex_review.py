@@ -46,6 +46,26 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertFalse(flags["sandboxPermission"])
         self.assertFalse(flags["authentication"])
 
+    def test_sandbox_path_flags_classify_only_failure_lines_without_recording_paths(self) -> None:
+        private_path = "/tmp/qualification-private-path-never-record"
+        flags = _codex_exec_failure_flags(RuntimeError(
+            "configured deny paths: /proc/sys /sys/ /tmp/cache\n"
+            f"bwrap: Can't mkdir {private_path}: Permission denied"))
+        self.assertTrue(flags["sandboxDirectory"])
+        self.assertTrue(flags["sandboxTemporaryFilesystem"])
+        self.assertFalse(flags["sandboxMount"])
+        self.assertFalse(flags["sandboxProcFilesystem"])
+        self.assertFalse(flags["sandboxSystemFilesystem"])
+        self.assertNotIn(private_path, json.dumps(flags))
+        self.assertTrue(all(type(value) is bool for value in flags.values()))
+        flags = _codex_exec_failure_flags(RuntimeError(
+            "bwrap: Can't bind mount /proc/sys: Permission denied\n"
+            "bwrap: Can't bind mount /sys/devices: Operation not permitted"))
+        self.assertTrue(flags["sandboxMount"])
+        self.assertTrue(flags["sandboxProcFilesystem"])
+        self.assertTrue(flags["sandboxSystemFilesystem"])
+        self.assertFalse(flags["sandboxTemporaryFilesystem"])
+
     def test_runtime_review_import_is_append_only(self) -> None:
         method = inspect.getsource(import_reviews)
         self.assertNotIn("DELETE FROM llm_runtime_reviews", method)

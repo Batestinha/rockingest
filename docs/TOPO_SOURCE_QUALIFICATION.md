@@ -169,10 +169,27 @@ controllers have private `/tmp` mode 1777 and the existing named
 `topomare-rockingest-codex` AppArmor profile, which permits sandbox mounts and
 user namespaces. Their host overlay omits the topo controller's
 `systempaths=unconfined` setting. No policy is changed on this inference.
-The runtime diagnostic now emits only boolean startup failure categories,
-without CLI output, error text, credentials or model answers. All 33 focused
-runtime checks pass, including private-material exclusion and distinguishing
-model entitlement from sandbox permission failures.
+The first diagnostic is released from clean main
+`3c637513b83c71f2b3056b354f747e8ae10fb2f6`, changing only automation
+(image `sha256:23640547ffc3b5543efc4c5d0344384a6901f77e49fc70c244a47d2cab1a8e2e`).
+Its native runtime result at 19:57:53 UTC identifies a sandbox permission
+failure, with authentication, model availability and argument-error flags
+clear. A read-only filtered kernel check reports no matching AppArmor denial;
+this does not establish which filesystem operation failed.
+The diagnostic now also classifies the sandbox failure operation and path
+category, using only boolean flags from its permission-error lines. It emits
+no CLI output, error text, paths, credentials or model answers. All 34 focused
+runtime checks pass, including private-material exclusion, distinguishing
+model entitlement from sandbox permission failures, and excluding configured
+deny paths from failure classification. Execution policy remains unchanged.
+
+The native QA source stability query reports 121 HTML pages, zero OCR region
+sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
+writes. Its receipt is `qa-cabo-html-evidence-stability-20260928.json`
+(SHA-256 `9f5280a8adedd3c90c57432da4cda09f6217863e119fb2b71035169c9a895aae`).
+The retained-human-Firefox watcher independently requires 121 current HTML
+pages and zero OCR region sets in production before queueing the source-bound
+topo passes. This avoids assuming that mutable OCR evidence has settled.
 
 ### Runtime and candidate controller temporary mounts (2026-09-28)
 

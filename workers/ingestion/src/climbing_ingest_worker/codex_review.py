@@ -61,6 +61,10 @@ def _codex_exec_failure_flags(error: Exception) -> dict[str, bool]:
     """Classify startup failures without recording CLI output or credentials."""
     text = str(error).casefold()
     permission = any(value in text for value in ("permission denied", "operation not permitted"))
+    # Only classify the sandbox's own failure lines. Paths elsewhere in CLI
+    # diagnostics (including the configured deny profile) are not failures.
+    sandbox_lines = [line for line in text.splitlines() if "bwrap:" in line and
+                     any(value in line for value in ("permission denied", "operation not permitted"))]
     return {
         "permissionDenied": permission,
         "sandboxPermission": permission and any(value in text for value in ("bwrap", "sandbox", "landlock")),
@@ -69,6 +73,11 @@ def _codex_exec_failure_flags(error: Exception) -> dict[str, bool]:
         "missingConfig": bool(re.search(r"(?:permission profile.{0,80}not found|configuration error|unknown config)", text)),
         "modelUnavailable": bool(re.search(r"model.{0,150}(?:not supported|unsupported|not available|not found|does not exist)", text)),
         "authentication": any(value in text for value in ("not logged in", "invalid_grant", "login required", "unauthorized")),
+        "sandboxDirectory": any("mkdir" in line or "directory" in line for line in sandbox_lines),
+        "sandboxMount": any("mount" in line for line in sandbox_lines),
+        "sandboxProcFilesystem": any("/proc/" in line or "/proc " in line for line in sandbox_lines),
+        "sandboxSystemFilesystem": any("/sys/" in line or "/sys " in line for line in sandbox_lines),
+        "sandboxTemporaryFilesystem": any("/tmp/" in line or "/tmp " in line for line in sandbox_lines),
     }
 
 ReviewMode = Literal["selective", "all_pages"]
