@@ -30,12 +30,20 @@ export const SessionSchema = z.object({
   user: z.object({ id: UuidSchema, displayName: z.string().min(1) }).strict()
 }).strict();
 
+export const SourceTopoSummarySchema=z.object({
+  state:z.enum(['processing','failed','needs_attention','completed','review']),revisionId:UuidSchema.nullable(),
+  revisionCurrent:z.boolean(),reviewStatus:z.enum(['approved','pending']),recordCount:z.number().int().nonnegative(),
+  routeRows:z.number().int().nonnegative(),issueCount:z.number().int().nonnegative(),
+  job:z.object({id:UuidSchema,state:z.enum(['queued','running','passes_complete','finalizing','succeeded','failed']),
+    completedPages:z.number().int().nonnegative(),totalPages:z.number().int().positive(),errorCode:z.string().nullable()}).strict().nullable()
+}).strict();
 export const SourceQueueItemSchema = z.object({
   sourceId: UuidSchema, sourceKind: z.enum(["file","web"]), displayName: z.string(),
   sourceUrl: z.string().nullable(), documentId: UuidSchema.nullable(), cycleId: UuidSchema.nullable(),
   cycleState: z.string().nullable(), monitorState: z.string().nullable(),
   status: z.enum(["processing","needs_attention","review","completed","suspended","ended","failed","removed"]),
-  snapshotCount: z.number().int().nonnegative(), createdAt: IsoDateSchema
+  snapshotCount: z.number().int().nonnegative(), createdAt: IsoDateSchema,
+  topo:SourceTopoSummarySchema.nullable().optional()
 }).strict();
 export const SourceQueuePageSchema = z.object({items:z.array(SourceQueueItemSchema),total:z.number().int().nonnegative(),pollAfterMs:z.number()}).strict();
 export const SourceSettingsSchema=z.object({
@@ -44,12 +52,13 @@ export const SourceSettingsSchema=z.object({
   installed:z.object({accountFingerprint:z.string(),installedAt:IsoDateSchema}).strict().nullable()
 }).strict();
 export const SourceDetailSchema = z.object({
-  source:z.object({kind:z.enum(["file","web"]),id:UuidSchema,documentId:UuidSchema.nullable(),
+  source:z.object({kind:z.enum(["file","web"]),id:UuidSchema,displayName:z.string().optional(),documentId:UuidSchema.nullable(),
     currentDocumentId:UuidSchema.nullable(),monitorState:z.string().nullable(),snapshotStatus:z.string().nullable(),
     latestCheckStatus:z.string().nullable(),latestCheckError:z.string().nullable()}).strict(),
   cycle:z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict().nullable(),
   cycles:z.array(z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict()),
   currentCycleId:UuidSchema.nullable(),
+  topo:SourceTopoSummarySchema.nullable().optional(),
   copyReady:z.boolean(),
   workflowBlockers:z.array(z.string()),
   issues:z.array(z.object({id:UuidSchema,pageId:UuidSchema.nullable(),candidateId:UuidSchema.nullable(),
@@ -64,6 +73,9 @@ export const SourceDetailSchema = z.object({
     sourceTables:z.array(z.unknown()),
     evidenceSha256:z.string(),proposedOutputSha256:z.string(),decision:z.enum(["approved","sent_back","pending"]),feedbackPrompt:z.string().nullable(),
     decisionActorId:UuidSchema.nullable(),
+    topoFacts:z.array(z.object({key:z.string(),kind:z.string(),sourceUnitKey:z.string(),fields:LooseRecordSchema,
+      citations:LooseRecordSchema,extraction:z.string()}).strict()).optional(),
+    topoReview:z.object({visualStatus:z.enum(['verified','needs_correction','pending']),reviewerUserId:UuidSchema.nullable()}).strict().nullable().optional(),
     facts:z.array(z.object({id:UuidSchema,entityType:z.string(),displayName:z.string().nullable(),payload:z.unknown(),citations:z.unknown(),proposalStatus:z.string().nullable(),
       agentReview:z.object({status:z.string(),decision:z.string(),rationale:z.string(),checkedCitations:z.boolean(),riskClass:z.string(),requiresHuman:z.boolean()}).strict().nullable().optional(),
       requiredParentFactIds:z.array(UuidSchema)}).strict()),

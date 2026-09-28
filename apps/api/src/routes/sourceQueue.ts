@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "../rockdb-contract/canonical-json.js";
 import type { WorkspaceActor } from "../workspaceAuthorization.js";
 import { submitSealedGroup, type SourceGroupBatch } from "../sourceGroupSubmission.js";
+import {sourceTopoProjection} from '../topoQueueProjection.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -47,8 +48,9 @@ const RemoveInput = z.object({requestId:Id,expectedRevision:Hash,confirmSourceId
 const RetryInput = z.object({requestId:Id,expectedRevision:Hash}).strict();
 
 async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind:"file"|"web"; id:string; documentId:string|null;
+  displayName:string;
   monitorState:string|null; snapshotStatus:string|null; latestCheckStatus:string|null; latestCheckError:string|null; preparation?:Row}> {
-  const web=(await client.query(`SELECT s.id,s.monitoring_status,
+  const web=(await client.query(`SELECT s.id,s.display_name,s.monitoring_status,
     (SELECT source_document_id FROM web_snapshots WHERE web_source_id=s.id AND source_document_id IS NOT NULL
       ORDER BY captured_at DESC,id DESC LIMIT 1) AS document_id,
     (SELECT status FROM web_snapshots WHERE web_source_id=s.id AND source_document_id IS NOT NULL
@@ -56,17 +58,17 @@ async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind
     (SELECT status FROM web_source_checks WHERE web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_check_status,
     (SELECT error_message FROM web_source_checks WHERE web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_check_error
     FROM web_sources s WHERE s.id=$1`,[id])).rows[0] as Row|undefined;
-  if(web)return {kind:"web",id,documentId:web.document_id??null,monitorState:web.monitoring_status,
+  if(web)return {kind:"web",id,displayName:String(web.display_name),documentId:web.document_id??null,monitorState:web.monitoring_status,
     snapshotStatus:web.snapshot_status??null,latestCheckStatus:web.latest_check_status??null,
     latestCheckError:web.latest_check_error??null};
-  const file=(await client.query("SELECT id FROM source_documents WHERE id=$1 AND source_kind='file_upload'",[id])).rows[0];
-  if(file)return {kind:"file",id,documentId:id,monitorState:null,snapshotStatus:null,
+  const file=(await client.query("SELECT id,original_filename FROM source_documents WHERE id=$1 AND source_kind='file_upload'",[id])).rows[0];
+  if(file)return {kind:"file",id,displayName:String(file.original_filename),documentId:id,monitorState:null,snapshotStatus:null,
     latestCheckStatus:null,latestCheckError:null};
   const capture=(await client.query(`SELECT c.id,c.state,c.source_document_id,c.created_at,c.filename,
     (SELECT jsonb_build_object('phase',j.phase,'state',j.state,'errorCode',j.error_code)
       FROM capture_preparation_jobs j WHERE j.capture_id=c.id ORDER BY j.attempt DESC LIMIT 1) AS job
     FROM source_captures c WHERE c.id=$1 AND c.source_document_id IS NULL`,[id])).rows[0] as Row|undefined;
-  if(capture)return {kind:"file",id,documentId:capture.source_document_id??null,monitorState:null,snapshotStatus:null,
+  if(capture)return {kind:"file",id,displayName:String(capture.filename),documentId:capture.source_document_id??null,monitorState:null,snapshotStatus:null,
     latestCheckStatus:null,latestCheckError:null,
     preparation:{state:capture.state,filename:capture.filename,job:capture.job,createdAt:capture.created_at}};
   throw new EvidenceReviewError(404,"source_not_found","Source does not exist");
@@ -193,7 +195,7 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
   if(!documentId)return {source:{...publicIdentity,currentDocumentId:identity.documentId},cycle:null,
     revision:evidenceHash({sourceId:id,monitorState:identity.monitorState,snapshotTotal,retired:retired?.id??null,
       preparation:preparation?.state??null,purgeReceipt:capturePurge?.created_at??null}),
-    pages:[],cycles:[],currentCycleId:null,
+    pages:[],cycles:[],currentCycleId:null,topo:null,
     workflowBlockers:identity.latestCheckStatus==="failed"?[`Web capture failed: ${identity.latestCheckError??"inspect the failed check"}`]:[],
     issues:[],coverageIssues:[],timeline:preparation?[{id,kind:"capture",at:preparation.createdAt,
       details:preparation},...(capturePurge?[{id:capturePurge.id,kind:"capture_purged",at:capturePurge.created_at,
@@ -214,6 +216,13 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
   const view=isCurrent?await loadReviewWorkspace(client,documentId):null;
   const pages=!purgeReceipt&&isCurrent&&view&&view.run&&view.run.id===cycle?.id
     ?pageProjection(view):[];
+  const topo=!purgeReceipt&&isCurrent&&cycle?await sourceTopoProjection(client,documentId,String(cycle.id)):null;
+  const topoPages=pages.map(page=>{
+    const check=topo?.pageCheck(page.id);
+    const localUnits=new Set(topo?.units.filter(unit=>unit.pageId===page.id).map(unit=>unit.key)??[]);
+    return {...page,topoFacts:(topo?.records??[]).filter(fact=>localUnits.has(fact.sourceUnitKey)),
+      topoReview:topo?{visualStatus:check?.decision??'pending',reviewerUserId:check?.reviewer_user_id??null}:null};
+  });
   const workflowBlockers=[
     ...(selectedSnapshotStatus&&selectedSnapshotStatus!=="completed"?[`Web capture is ${selectedSnapshotStatus}; finish the full site snapshot before review`]:[]),
     ...(identity.kind==="web"&&identity.latestCheckStatus==="failed"&&(!requestedDocumentId||requestedDocumentId===identity.documentId)
@@ -296,7 +305,7 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
       page.proposedOutputSha256,page.decision,page.decisionActorId])}):
     evidenceHash({sourceId:id,documentId,monitorState:identity.monitorState,retired:retired?.id??null});
   return {source:{...publicIdentity,documentId,snapshotStatus:selectedSnapshotStatus,currentDocumentId:identity.documentId},cycle:cycle?{id:cycle.id,state:cycle.state,runStatus:cycle.run_status,
-    createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages,workflowBlockers,timeline,snapshots,snapshotTotal,batches,grouping,copyReady,
+    createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages:topoPages,topo:topo?.summary??null,workflowBlockers,timeline,snapshots,snapshotTotal,batches,grouping,copyReady,
     issues,coverageIssues:view?.coverageIssues??[],reviewSetSha256:view?.reviewSetSha256??null,readiness:view?.readiness??null,
     purgeReceipt,retired};
 }
@@ -394,6 +403,7 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
             SELECT 1 FROM source_retirements ret WHERE ret.source_id=c.id))
     ), projected AS(
       SELECT s.*,c.id AS cycle_id,c.state AS cycle_state,r.status AS run_status,
+        topo_summary.value AS topo,
         p.reason AS purge_reason,t.id AS retirement_id,
         CASE WHEN t.id IS NOT NULL OR p.reason='admin_removed' OR s.monitor_state='archived' THEN 'removed'
           WHEN s.kind='file' AND s.document_id IS NULL AND s.monitor_state='failed' THEN 'failed'
@@ -405,6 +415,7 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
           WHEN p.reason='completed' THEN 'completed'
           WHEN r.status IN ('queued','processing') THEN 'processing'
           WHEN s.snapshot_status IS NOT NULL AND s.snapshot_status<>'completed' THEN 'needs_attention'
+          WHEN topo_summary.value IS NOT NULL THEN topo_summary.value->>'state'
           WHEN COALESCE((prerequisites.value->>'reviewFailed')::int,0)>0
             OR COALESCE(quality.open_findings,false)
             OR COALESCE(quality.unresolved_candidates,false)
@@ -418,6 +429,33 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       FROM sources s LEFT JOIN LATERAL(SELECT * FROM source_cycles
         WHERE source_document_id=s.document_id ORDER BY created_at DESC,id DESC LIMIT 1)c ON true
       LEFT JOIN ingestion_runs r ON r.id=c.id
+      LEFT JOIN LATERAL(SELECT j.* FROM topo_record_jobs j WHERE j.source_document_id=s.document_id
+        ORDER BY j.created_at DESC,j.id DESC LIMIT 1) topo_job ON true
+      LEFT JOIN LATERAL(SELECT rev.*,approval.id AS approval_id FROM topo_record_revisions rev
+        LEFT JOIN topo_export_approvals approval ON approval.revision_id=rev.id
+        WHERE rev.source_document_id=s.document_id ORDER BY rev.created_at DESC,rev.id DESC LIMIT 1) topo_revision ON true
+      LEFT JOIN LATERAL(SELECT topo_revision.ingestion_run_id=r.id
+        AND topo_revision.source_sha256=(SELECT sha256 FROM source_documents WHERE id=s.document_id)
+        AND (topo_job.id IS NULL OR topo_job.id=topo_revision.topo_job_id) AS current) topo_binding ON true
+      LEFT JOIN LATERAL(SELECT CASE
+        WHEN topo_job.state IN ('queued','running','passes_complete','finalizing') THEN 'processing'
+        WHEN topo_job.state='failed' THEN 'failed'
+        WHEN NOT COALESCE(topo_binding.current,false) THEN 'needs_attention'
+        WHEN EXISTS(SELECT 1 FROM jsonb_array_elements(COALESCE(topo_revision.verification_receipt->'issues','[]'::jsonb)) issue
+          WHERE issue->>'code' NOT IN ('visual_verification_required','image_unresolved','image_assessment_contradiction',
+            'uncited_image_label','image_region_unassessed','image_pass_disagreement','model_image_region_mismatch')) THEN 'needs_attention'
+        WHEN topo_revision.approval_id IS NOT NULL AND (topo_revision.verification_receipt->>'ready')::boolean THEN 'completed'
+        ELSE 'review' END AS state) topo_state ON true
+      LEFT JOIN LATERAL(SELECT CASE WHEN topo_job.id IS NULL AND topo_revision.id IS NULL THEN NULL ELSE
+        jsonb_build_object('state',topo_state.state,'revisionId',topo_revision.id,
+          'revisionCurrent',COALESCE(topo_binding.current,false),
+          'reviewStatus',CASE WHEN topo_binding.current AND topo_revision.approval_id IS NOT NULL THEN 'approved' ELSE 'pending' END,
+          'recordCount',jsonb_array_length(COALESCE(topo_revision.records,'[]'::jsonb)),
+          'routeRows',COALESCE((topo_revision.verification_receipt->'counts'->>'routeRows')::int,0),
+          'issueCount',jsonb_array_length(COALESCE(topo_revision.verification_receipt->'issues','[]'::jsonb)),
+          'job',CASE WHEN topo_job.id IS NULL THEN NULL ELSE jsonb_build_object('id',topo_job.id,'state',topo_job.state,
+            'completedPages',topo_job.completed_pages,'totalPages',topo_job.total_pages,'errorCode',topo_job.error_code) END) END AS value
+        ) topo_summary ON true
       LEFT JOIN LATERAL(SELECT rockingest_document_prerequisites(r.id) AS value) prerequisites ON r.id IS NOT NULL
       LEFT JOIN LATERAL(SELECT
         EXISTS(SELECT 1 FROM llm_runtime_reviews review
@@ -486,7 +524,7 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       SELECT id AS "sourceId",kind AS "sourceKind",name AS "displayName",url AS "sourceUrl",
         document_id AS "documentId",cycle_id AS "cycleId",cycle_state AS "cycleState",
         monitor_state AS "monitorState",queue_status AS status,snapshot_count AS "snapshotCount",
-        created_at AS "createdAt" FROM filtered ORDER BY created_at DESC,id LIMIT $3 OFFSET $4)x),'[]'::jsonb) AS items,
+        topo,created_at AS "createdAt" FROM filtered ORDER BY created_at DESC,id LIMIT $3 OFFSET $4)x),'[]'::jsonb) AS items,
       (SELECT count(*)::int FROM filtered) AS total`,[`%${query.q}%`,query.status,query.limit,query.offset]);
     return {...result.rows[0],pollAfterMs:5000};
   }));

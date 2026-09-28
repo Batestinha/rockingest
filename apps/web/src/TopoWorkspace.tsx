@@ -25,10 +25,10 @@ function SourceValueEditor({value,onChange,name}:{value:any;onChange:(value:any)
   return <Input aria-label={name} value={value??""} onChange={event=>onChange(event.target.value)}/>;
 }
 
-export function TopoWorkspace({id,access}:{id:string;access:WorkspaceAccess}) {
+export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;access:WorkspaceAccess;initialPageId?:string|undefined;onPageChange?:(id:string)=>void}) {
   const {message}=App.useApp();
   const [topo,setTopo]=useState<Row>();const [error,setError]=useState<string>();
-  const [busy,setBusy]=useState(false);const [pageId,setPageId]=useState<string>();
+  const [busy,setBusy]=useState(false);const [pageId,setPageId]=useState<string|undefined>(initialPageId);
   const [unitKey,setUnitKey]=useState<string>();
   const [correction,setCorrection]=useState<Row>();const [imageCorrection,setImageCorrection]=useState<Row>();
   const [pageNote,setPageNote]=useState("");
@@ -40,6 +40,7 @@ export function TopoWorkspace({id,access}:{id:string;access:WorkspaceAccess}) {
   useEffect(()=>{if(!topo?.pages?.length)return;
     setPageId(current=>topo.pages.some((page:Row)=>page.id===current)?current:topo.pages[0].id);
   },[topo?.pages]);
+  useEffect(()=>{if(initialPageId)setPageId(initialPageId);},[initialPageId]);
   const mutate=async(path:string,body:unknown,success:string):Promise<boolean>=>{setBusy(true);try{
     await post(`/documents/${id}/topo-records/${path}`,body);await load();void message.success(success);return true;
   }catch(reason){void message.error((reason as Error).message);return false;}finally{setBusy(false);}};
@@ -87,7 +88,7 @@ export function TopoWorkspace({id,access}:{id:string;access:WorkspaceAccess}) {
       <Space direction="vertical" className="full-width">
         <Select aria-label="Source page" value={pageId} style={{minWidth:220}}
           options={topo.pages.map((page:Row)=>({value:page.id,label:`Page ${page.pageNumber}`}))}
-          onChange={value=>{setPageId(value);setUnitKey(undefined);}}/>
+          onChange={value=>{setPageId(value);setUnitKey(undefined);if(value)onPageChange?.(value);}}/>
         {selectedPage?<img src={imageUrl(selectedPage.id)} alt={`Immutable source page ${selectedPage.pageNumber}`}
           style={{maxWidth:"100%",maxHeight:"75vh",objectFit:"contain",objectPosition:"left top"}}/>:
           <Empty description="Pages appear after source ingestion"/>}

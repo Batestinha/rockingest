@@ -2,6 +2,37 @@
 
 ## Current gate (2026-09-28)
 
+The latest production Baía job `764f9a7b-4c77-48f4-907a-97a6a620ad3f`
+has five extraction passes, five independent source censuses and its one
+directed retry. The deployed verifier rehashed the original PDF and all five
+page images in a read-only transaction. Its independent source check and the
+comparison with the approved QA artifact both report zero discrepancies for
+all 76 routes, 86 records and 125 source units. The remaining decisions are
+five digest-bound visual reviews and four image assessments. Their reviewed
+plan is sealed at SHA-256
+`c514c16e6498f24da1050baf528e8bbffee0e070e7a71d5f097a165fac9ba648`.
+No production approval has been created. The corrected production canary is
+enabled on API commit `29806c832d1f921ea21af8d9da8df1114d2b0e13`.
+
+Acceptance now covers all exposed UI flows as well as the original API gates.
+A real production Firefox journey reproduced empty proposed facts despite
+the retained topo records. The source queue/detail projection now exposes
+the native topo progress, per-page facts and citations, current visual checks
+and immutable approval state. It retains the separate Catalog proposal path
+and never turns topo record hashes into Catalog candidate UUIDs. Page selection
+survives opening and reopening topo review. Focused projection checks and
+the native isolated QA browser journey cover all five source images and all
+76 route facts, history, settings, empty/error intake, selected-page reopen,
+the approved v2 download and an unresolved 409. Production UI verification,
+remaining UI flows and production approvals are still acceptance gates.
+
+Cabo's exact sealed archive is registered in production. A paced read-only
+audit rehashed all 1,632,758,627 bytes without changing the registered file.
+Native ingestion is still at page one: the host I/O guard repeatedly interrupts
+the eager whole-archive parser before its first page checkpoint. Its lease and
+source bytes are retained; this operational failure requires a bounded native
+parser fix before the production model and review gates can finish.
+
 Baía's approved QA download passes the 76-route gold check. Cabo job
 `78d9a673-c55d-4fcf-8dd5-3736e3e3c7d9` has completed both passes on all 121
 pages and the complete one-cycle retry of 31 pass assignments. The final source
