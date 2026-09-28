@@ -113,6 +113,67 @@ def persist_source_asset(db: Any, *, job: Any, source_page_id: str, crop: Mappin
     return {"assetId": asset_id, "evidenceId": evidence_id, **crop, "originalSha256": original_sha256, "sourceLocator": dict(source_locator)}
 
 
+def _reused_captured_crop(db: Any, *, job: Any, page_id: str, original_sha256: str,
+                         source_locator: Mapping[str, Any], pixels: Any, storage_dir: Path,
+                         io_budget: EvidenceIoBudget | None = None) -> dict[str, Any] | None:
+    """Rehash an exact immutable promotion before reusing it after interruption.
+
+    The caller still verifies the captured original bytes and raster dimensions.
+    This avoids re-encoding and fsyncing crops already durably bound to this run.
+    """
+    from psycopg.types.json import Jsonb
+
+    with db.connect() as conn:
+        rows = conn.execute(
+            """SELECT e.source_asset_id,e.id,e.sha256,e.byte_size,e.width,e.height,
+                      e.orientation_degrees,e.source_to_crop,a.storage_path
+               FROM source_asset_evidence e JOIN source_assets a ON a.id=e.source_asset_id
+               WHERE e.ingestion_run_id=%s AND e.source_document_id=%s AND e.source_page_id=%s
+                 AND a.source_document_id=e.source_document_id AND a.source_page_id=e.source_page_id
+                 AND a.asset_type='captured_image' AND a.media_type='image/png'
+                 AND e.original_sha256=%s AND e.source_locator=%s
+                 AND a.metadata->>'sha256'=e.sha256 AND a.metadata->'sourceLocator'=e.source_locator""",
+            [job.run_id, job.source_document_id, page_id, original_sha256, Jsonb(dict(source_locator))],
+        ).fetchall()
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ValueError("Immutable captured promotion has ambiguous evidence")
+    row = rows[0]
+    asset_id, evidence_id, digest, byte_size, width, height, orientation, matrix, storage_path = (
+        row[field] for field in ('source_asset_id','id','sha256','byte_size','width','height',
+                                 'orientation_degrees','source_to_crop','storage_path'))
+    expected_matrix = [1, 0, -pixels[0], 0, 1, -pixels[1]]
+    if (not isinstance(digest, str) or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)
+            or not 0 < byte_size <= MAX_ASSET_BYTES
+            or (width, height) != (pixels[2] - pixels[0], pixels[3] - pixels[1])
+            or orientation != 0 or matrix != expected_matrix):
+        raise ValueError("Immutable captured promotion differs on exact retry")
+    identity = {"run": job.run_id, "page": page_id, "sha256": digest, "sourceToCrop": expected_matrix}
+    expected_asset_id = str(uuid5(NAMESPACE_URL, canonical_json(identity).decode()))
+    if str(asset_id) != expected_asset_id or str(evidence_id) != str(uuid5(NAMESPACE_URL, expected_asset_id + ':source-evidence:v1')):
+        raise ValueError("Immutable captured promotion identity changed")
+    expected_path = storage_dir / 'source-assets' / digest[:2] / f'{digest}.png'
+    path = Path(storage_path)
+    if (path != expected_path or path.is_symlink() or not path.is_file()
+            or not path.resolve().is_relative_to(storage_dir.resolve())
+            or path.stat().st_size != byte_size or path.stat().st_mode & 0o222):
+        raise ValueError("Immutable captured promotion bytes are unavailable")
+    hasher = hashlib.sha256()
+    with path.open('rb') as source:
+        while chunk := source.read(1024 * 1024):
+            hasher.update(chunk)
+            if io_budget:
+                io_budget.account(len(chunk))
+    if hasher.hexdigest() != digest:
+        raise ValueError("Immutable captured promotion hash mismatch")
+    return {"assetId": expected_asset_id, "evidenceId": str(evidence_id), "sha256": digest,
+            "storagePath": str(path), "mimeType": 'image/png', "byteSize": byte_size,
+            "width": width, "height": height, "orientationDegrees": 0,
+            "sourceToCrop": expected_matrix, "sourcePixelBox": list(pixels),
+            "originalSha256": original_sha256, "sourceLocator": dict(source_locator)}
+
+
 def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                         io_budget: EvidenceIoBudget | None = None) -> list[dict[str, Any]]:
     from PIL import Image
@@ -232,7 +293,6 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                     raise ValueError("Captured animated image requires a reviewed single-frame asset")
                 boxes = captured_pixel_boxes(image.width, image.height)
                 for tile_index, pixels in enumerate(boxes):
-                    crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir, io_budget=io_budget)
                     locator = {**page.artifact.get("source", {}), "documentId":job.source_document_id,
                         "sourcePageId":page.source_page_id, "pageNumber":page.page_number, "pixelSource":"captured_asset",
                         "archiveStoragePath":entry, "originalAssetSha256":digest, "sourceDocumentSha256":job.source_sha256}
@@ -242,6 +302,13 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
                     for field in ("sourceUrl","finalUrl","domPath","cssSelector","alt","title"):
                         if field in region:
                             locator["asset" + field[0].upper() + field[1:]] = region[field]
+                    retained = _reused_captured_crop(db, job=job, page_id=page.source_page_id,
+                        original_sha256=digest, source_locator=locator, pixels=pixels,
+                        storage_dir=storage_dir, io_budget=io_budget)
+                    if retained is not None:
+                        results.append(retained)
+                        continue
+                    crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir, io_budget=io_budget)
                     results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
                         original_sha256=digest, source_locator=locator, asset_type="captured_image"))
     return results

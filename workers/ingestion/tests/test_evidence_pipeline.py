@@ -16,6 +16,12 @@ from climbing_ingest_worker.source_asset_storage import captured_pixel_boxes, st
 
 
 class EvidencePipelineTest(unittest.TestCase):
+    def setUp(self):
+        # These crop/decoding fixtures mock persistence and have no database.
+        lookup = patch('climbing_ingest_worker.source_asset_storage._reused_captured_crop', return_value=None)
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
     def test_page_streaming_converts_one_page_only_when_consumed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

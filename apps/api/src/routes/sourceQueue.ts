@@ -772,7 +772,8 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       }
       await client.query("UPDATE source_automation_controls SET state=$1,revision=revision+1 WHERE singleton",[next]);
       await client.query(`INSERT INTO source_automation_events(event_kind,revision,actor_user_id)
-        VALUES($1,$2,$3)`,[input.action,Number(current.revision)+1,actor.topomareUserId]);
+        VALUES($1,$2,$3)`,[input.action==="suspend"?"suspended":input.action==="continue"?"continued":"ended_all",
+          Number(current.revision)+1,actor.topomareUserId]);
       return {state:next,revision:Number(current.revision)+1};
     });
   }));

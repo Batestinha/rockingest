@@ -536,7 +536,8 @@ export function SourceSettings({access}:{access:WorkspaceAccess}){
       action={<Button onClick={()=>void reload()}>Retry</Button>}/>:null}
     <Card title={<Space><Settings2 size={17}/> Codex account</Space>}>
       <Descriptions column={1}><Descriptions.Item label="Readiness"><Tag color={status?.readiness.status==="ready"?"green":"orange"}>{status?.readiness.status??"Checking"}</Tag></Descriptions.Item>
-        <Descriptions.Item label="Installed account">{status?.installed?.accountFingerprint??"No account installed"}</Descriptions.Item>
+        <Descriptions.Item label="Installed account">{status?.installed?.accountFingerprint??
+          (status?.readiness.status==="ready"?"Commissioned subscription ready":"No verified account information")}</Descriptions.Item>
         {access.configure?<Descriptions.Item label="Login state">{auth?.session?.status??"Idle"}</Descriptions.Item>:null}</Descriptions>
       {auth?.session?.status==="awaiting_user"&&auth.session.verificationUri?<Alert type="info" message="Finish ChatGPT device login" description={<Space direction="vertical"><a href={auth.session.verificationUri} target="_blank" rel="noreferrer">Open login page</a><Text copyable>{auth.session.userCode}</Text></Space>}/>:null}
       {auth?.session?.errorCode?<Alert type="error" message={auth.session.errorCode}/>:null}

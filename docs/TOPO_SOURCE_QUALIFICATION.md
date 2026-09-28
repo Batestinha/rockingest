@@ -40,10 +40,9 @@ approval. Remaining UI flows and Cabo production qualification are still gates.
 
 Cabo's exact sealed archive is registered in production. A paced read-only
 audit rehashed all 1,632,758,627 bytes without changing the registered file.
-Native ingestion is still at page one: the host I/O guard repeatedly interrupts
-the eager whole-archive parser before its first page checkpoint. Its lease and
-source bytes are retained; this operational failure requires a bounded native
-parser fix before the production model and review gates can finish. The bounded
+The bounded ingestion worker is released from clean main `d86962e`. Native
+ingestion has checkpointed 12 pages and resumes at page 13. Its lease and
+source bytes are retained when the host pressure guard interrupts a run. The bounded
 worker streams verified pages, resumes from the native contiguous checkpoint,
 counts original hashing inside its work quantum and paces large-source reads
 and lossless image writes at 3 MiB/s. It keeps whole-original SHA checks on each
@@ -59,6 +58,62 @@ image SHA-256 agree with the independent inventory. The complete first page
 artifact equals the prior parser on the same original archive bytes. These
 selected-page checks supplement the full prior archive audit; they do not
 replace the remaining 121-page production model, review and download gates.
+
+Further native browser checks pass all nine queue filters, queue/settings
+transport-error recovery, global and non-gold file suspend/reopen/continue,
+blank-project display and search, and native QA sign-in/logout/reopen. The QA
+Platform fixture now returns the current workspace logout contract and retains
+the invalid opaque cookie to distinguish deliberate sign-out from expiry.
+The controls check demonstrated a real 500: global automation actions wrote
+command names instead of the database's immutable event names. The API now
+records `suspended`, `continued` and `ended_all`; native QA suspend/continue
+both succeed and restore the original active state. A native file intake also
+demonstrated a strict client-schema failure after all upload requests succeeded:
+the current capture receipt includes a processing generation. The client
+explicitly accepts that versioned generation while retaining strict decoding.
+A ready root-commissioned subscription without a device-login database receipt
+now shows its ready state instead of claiming no account is installed.
+
+The real production Firefox additionally verifies the opaque human UUID and
+all displayed permissions, nine filters, six retained Baía cycles, sealed Cabo
+snapshot history, source retention and settings refresh. Destructive controls
+were cancelled. Its account fingerprint matches a reviewed root read-only
+check of the commissioned cache. The earlier full QA/production comparison
+hashed the newline-terminated identifier; settings uses the first 16 hex digits
+of the raw-identifier hash. Both representations are verified, with no second
+sign-in or account change. Production sign-out is reserved until the source
+qualification has finished.
+
+Interrupted captured-image promotion now reuses only an exact native immutable
+binding for the same ingestion run, source document, page, original asset and
+source locator. The original captured bytes are still hashed and decoded for
+dimensions; retained crops are rehashed, paced and checked for exact UUID,
+geometry, orientation, read-only content-addressed path and byte size. Missing,
+changed, writable, ambiguous or symlinked evidence fails closed. Reuse avoids
+re-encoding and fsyncing completed crops; it creates no review or approval.
+The focused container suite passes 29 source-asset, retry, original-integrity,
+streaming and checkpoint checks. Native page 12 retained five promoted blobs
+before interruption and later completed all eight. Host pressure gates and
+whole-original hashing on each claim remain unchanged.
+
+The current Catalog grouping UI also passes a clearly synthetic regression for
+source-parent split/merge rules, external parent and update inputs, stale save
+rejection, reviewer feedback, page approvals, failed/successful submission
+receipts and reopen. Simulated device-login waiting/cancel controls create no
+real sign-in. These controlled responses supplement native service checks;
+they do not represent a production Catalog publication or source gold gate.
+The native QA intake check now passes actual file selection and verified chunk
+transfer, successful URL intake, URL suspend/reopen/continue, and the current
+settings projection. The query-bearing source fixture preserves its original
+HTML bytes while giving each isolated intake its own monitored URL. Duplicate
+URL intake was also observed to return the native 409 with an explicit message.
+Credential-free receipts in the qualification output directory are
+`qa-current-ui-controls-20260928.json`, `qa-native-ui-logout-20260928.json`,
+`qa-native-ui-intake-20260928.json`, `current-source-workspace-ui-20260928.json`
+and `production-ui-navigation-20260928.json`. The remaining production gate is
+Cabo's full model, image, human review and approved browser download
+qualification. Direct-release activation and final production checks are
+recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
 

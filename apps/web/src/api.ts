@@ -229,7 +229,10 @@ const DocumentMutationSchema = z.object({
 }).passthrough();
 
 const CaptureReceiptSchema = z.object({capture:z.object({id:UuidSchema,filename:z.string(),state:z.string()}).passthrough(),
-  preparation:z.object({status:z.string(),recipeVersion:z.string()}).strict(),document:z.null(),ingestionRun:z.null(),verifiedSha256:z.string()}).strict();
+  preparation:z.object({status:z.string(),recipeVersion:z.string()}).strict(),
+  generation:z.object({id:UuidSchema,ordinal:z.number().int().positive(),
+    state:z.enum(['provisional','testing_improvement','finalizing','final','needs_review','superseded'])}).strict().optional(),
+  document:z.null(),ingestionRun:z.null(),verifiedSha256:z.string()}).strict();
 
 export const WebSourceSchema = z.object({
   id: UuidSchema,

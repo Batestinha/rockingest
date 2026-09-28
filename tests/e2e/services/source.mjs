@@ -5,7 +5,7 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 <h2>Boulder problems</h2><p>1. Sunlit Slab V3</p></main></body></html>`;
 
 http.createServer((request, response) => {
-  if (request.method !== "GET" || request.url !== "/guide") {
+  if (request.method !== "GET" || new URL(request.url??'/', 'http://fixture.rockingest.test').pathname !== "/guide") {
     response.writeHead(404).end();
     return;
   }

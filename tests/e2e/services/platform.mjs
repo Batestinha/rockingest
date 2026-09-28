@@ -4,6 +4,7 @@ const userId = "11111111-1111-4111-8111-111111111111";
 const session = "rockingest-e2e-session";
 const csrf = "rockingest-e2e-csrf";
 const origin = "https://rockingest.topomare.de";
+let workspaceSignedOut = false;
 
 function json(response, status, body) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -11,7 +12,7 @@ function json(response, status, body) {
 }
 
 function authenticated(request) {
-  return request.headers.host === "rockingest.topomare.de"
+  return !workspaceSignedOut && request.headers.host === "rockingest.topomare.de"
     && request.headers.authorization === undefined
     && request.headers.cookie?.split(";").some(part => part.trim() === `__Host-topomare-session=${session}`);
 }
@@ -26,6 +27,7 @@ http.createServer((request, response) => {
   if (request.method === "GET" && path === "/v1/auth/login") {
     const returnTo = url.searchParams.get("returnTo") ?? "/";
     if (!returnTo.startsWith("/") || returnTo.startsWith("//")) return json(response, 400, { error: "invalid_return_to" });
+    workspaceSignedOut = false;
     response.writeHead(302, {
       location: returnTo,
       "cache-control": "no-store",
@@ -36,7 +38,10 @@ http.createServer((request, response) => {
     });
     return response.end();
   }
-  if (!authenticated(request)) return json(response, 401, { error: "session_required" });
+  if (!authenticated(request)) {
+    const hasKnownCookie=request.headers.cookie?.split(";").some(part=>part.trim()===`__Host-topomare-session=${session}`);
+    return json(response, 401, { error: workspaceSignedOut && hasKnownCookie ? "session_signed_out" : "session_required" });
+  }
   if (request.method === "GET" && path === "/v1/auth/session") {
     return json(response, 200, { authenticated: true, user: { id: userId, displayName: "E2E Operator" } });
   }
@@ -54,6 +59,12 @@ http.createServer((request, response) => {
   if (request.method === "POST" && path.startsWith("/v1/auth/logout")) {
     if (request.headers.origin !== origin || request.headers["x-topomare-csrf"] !== csrf) {
       return json(response, 403, { error: "csrf_mismatch" });
+    }
+    if (path === "/v1/auth/logout/workspace") {
+      // Match Platform's current workspace contract, preserving the invalid
+      // opaque cookie so the UI distinguishes deliberate logout from expiry.
+      workspaceSignedOut = true;
+      return json(response, 200, { logoutUrl: `${origin}/signed-out` });
     }
     response.writeHead(204, { "set-cookie": [
       "__Host-topomare-session=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
