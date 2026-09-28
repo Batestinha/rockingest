@@ -172,11 +172,22 @@ Ten source/topo workflow checks also pass in
 `current-source-workflow-rockdb-final-ui-20260928.json` (SHA-256
 `e18ec4bb2c2ba420c5047518a83f532a958d67598a5f25c079e668b8b7646483`).
 These controlled checks make no native service writes and do not establish
-production Catalog acceptance. Native release verification remains required.
+production Catalog publication.
 The final native isolated QA journey passes all 14 checks on the completed
 frontend build: `qa-ui-rockdb-final-workflow-journey-20260928.json` (SHA-256
 `b2f716b7f85cc1b6cd0c141d0bec5cc14fd2257090b15a34444a48e49c3e0227`).
 Web type checking and the production frontend build also pass in containers.
+Clean main `2e63501a96a48df4d192f31bc2378ee02e94280c` is now released with
+only web and ingestion roles changed and no migration. Native retained-human
+Firefox passes five production checks in
+`production-rockdb-workflow-ui-20260928.json` (SHA-256
+`5d50bf62d69c00ec9e43f48d6af0eff3d812bd4c365ecc41aad4e9ea57cd5947`).
+The deployed frontend shows the exact Baía source-copy receipt, preserves its
+approved v2 artifact and distinguishes topo approval from Catalog proposal
+submission. The source has zero native Catalog candidate UUIDs, so the Catalog
+review button is disabled. Cabo remains blocked by incomplete preparation;
+the native export returns 409 under the same real identity. No production
+Catalog proposal or publication was written during these checks.
 
 ### Remaining evidence I/O pacing (2026-09-28)
 
@@ -184,13 +195,24 @@ Native pressure interruptions retain Cabo's 13 complete pages and nine
 promoted originals on page 14. They report neither timeout, OOM nor source
 integrity failure. Code inspection found rendered-picture and OCR crop writes
 and several immutable evidence rehashes outside the existing I/O budget.
-The prepared worker change carries that budget through these operations while
+The worker change carries that budget through these operations while
 retaining every original and crop hash, fsync, content address and exact retry
 binding. Thirty focused container checks pass, including identical picture
 bytes and identities, paced reads/writes on retries, corrupted evidence,
 captured-asset reuse and checkpoints. This does not yet prove that
 page 14 will complete in production. Host pressure thresholds and whole-original
 hashing on each claim remain unchanged.
+The new ingestion image is
+`sha256:f9ecaa3109ff1b6c306e1d35e2aa88e9c81466e5b264f8cd848f2e1fffcc7d4d`.
+The web image is
+`sha256:b3973235c56a6c46c1f3a197fd64f24b88b297a8c9d868334298d191945e8b61`;
+the API remains
+`sha256:16e6e87ce84f302e368b8a4150380bbc8c0bbac9c4b1407f81e17d7707455b1d`.
+Both builds completed once and remain tagged by the exact clean release commit.
+The earlier ingestion attempt started at 16:27 UTC and was stopped by the
+native I/O pressure guard at 16:30 UTC during whole-archive hashing, before
+page 14 advanced. The new image still requires a successful native resumed
+claim; no throughput or full Cabo acceptance is inferred from its release.
 
 ### Retained deployed workflow actions (2026-09-28)
 
