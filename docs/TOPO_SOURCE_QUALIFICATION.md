@@ -137,6 +137,18 @@ the host I/O pressure guard at 17:12 UTC. It retained 13 complete pages and
 12 promoted originals on page 14; it reported no timeout, OOM or source integrity
 failure. The Hub status fix does not establish completed Cabo qualification.
 
+Native executor receipts also demonstrate eight empty ingestion starts between
+17:14 and 17:17 UTC, while Cabo's prior lease remained valid until 17:18 UTC.
+The probe now advertises processing runs only after that lease expires or is
+missing, matching the worker's native recovery predicate. Queued work retains
+its service class. Six existing probe checks and eight actual PostgreSQL
+fixture checks pass, including current, expired and missing leases, exact
+expiry, foreground/background separation and terminal or empty work. The
+native fixture run uses a read-only transaction with CTEs; it creates no table,
+changes no persistent data and claims no run. The receipt is
+`qa-pending-ingestion-lease-check-20260928.json`. This internal probe change
+still requires its API image release and native production check.
+
 ### RockDB source binding and Catalog review wiring (2026-09-28)
 
 The retained production Firefox reads RockDB capabilities and Catalog search

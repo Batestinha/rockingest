@@ -30,10 +30,12 @@ export async function pendingHeavyWork(database) {
         WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`)
     || await exists(`SELECT 1 FROM qr_capture_requests WHERE (state='queued' AND available_at<=now())
       OR (state='running' AND lease_expires_at<=now())`);
-  // The host calls this only after its global live-job fence. Recovery stays
-  // in worker startup; a stranded last item must still cause that startup.
+  // Worker startup recovers only expired or missing leases. Advertising a
+  // still-leased run after interruption launches empty workers until expiry.
   const ingestionClass = (serviceClass) => exists(
-    "SELECT 1 FROM ingestion_runs WHERE status IN ('queued','processing') AND service_class = $1",
+    `SELECT 1 FROM ingestion_runs WHERE service_class = $1
+      AND (status = 'queued' OR (status = 'processing'
+        AND (lease_expires_at IS NULL OR lease_expires_at <= now())))`,
     [serviceClass],
   );
   const foregroundIngestion = await exists("SELECT 1 FROM capture_preparation_jobs WHERE state='queued' OR (state='running' AND lease_expires_at<=now())")
