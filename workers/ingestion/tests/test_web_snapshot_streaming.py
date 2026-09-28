@@ -137,7 +137,7 @@ class EvidenceIoBudgetTest(unittest.TestCase):
             paced = _store_lossless_pixel_crop(image, pixels=(0, 0, 200, 160), storage_dir=root / 'paced', io_budget=budget)
             self.assertEqual(paced['sha256'], unpaced['sha256'])
             self.assertEqual(Path(paced['storagePath']).read_bytes(), Path(unpaced['storagePath']).read_bytes())
-            self.assertEqual(sum(chunks), paced['byteSize'])
+            self.assertEqual(sum(chunks), 2 * paced['byteSize'])
 
     def test_pacing_keeps_every_original_byte_in_the_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

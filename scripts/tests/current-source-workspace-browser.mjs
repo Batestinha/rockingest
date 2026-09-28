@@ -26,7 +26,8 @@ const detail={source:{kind:'file',id:source,displayName:'Synthetic Catalog guide
     decisionActorId:null,facts:index===0?facts.slice(0,3):facts.slice(3),unresolvedFacts:[]})),
   timeline:[],snapshots:[],snapshotTotal:0,batches:[],grouping:null,purgeReceipt:null,retired:null,
   readiness:{ready:true,processing:false,blockers:[],publishableCount:4}};
-let stale=true,retries=0,session=null;
+let stale=true,retries=0,session=null,searchFailure=true;
+const parent='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',target='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const mutations=[],checks=[];
 const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium'});
 let page,stage='start';
@@ -47,6 +48,15 @@ try {
       if(url.pathname==='/api/workspace/v1/source-queue')return json(200,{items:[],total:0,pollAfterMs:30000});
       if(url.pathname==='/api/workspace/v1/automation-control')return json(200,{state:'active',revision:0});
       if(url.pathname===`/api/workspace/v1/sources/${source}/detail`)return json(200,detail);
+      if(url.pathname==='/api/workspace/v1/catalog/search'){
+        if(searchFailure){searchFailure=false;return json(503,{error:'catalog_unavailable',message:'Synthetic RockDB unavailable'});}
+        const route=url.searchParams.get('entityKind')==='ROUTE';
+        const common={ancestors:[],visibility:'MEMBERS',updatedAt:now,rank:1,characteristics:[]};
+        const result=route?{...common,id:target,name:'Blue Route',entityKind:'ROUTE',routeType:'SPORT',version:7,lengthMetres:20}:
+          {...common,id:parent,name:'Existing Boulder',entityKind:'PLACE',placeKind:'BOULDER',version:3};
+        const wrong={...common,id:id(9),name:'Wrong Catalog kind',entityKind:'PLACE',placeKind:'CRAG',version:2};
+        return json(200,{results:route?[result]:[wrong,result],total:route?1:2,limit:20,offset:0});
+      }
       if(url.pathname==='/api/workspace/v1/source-settings')return json(200,{readiness:{status:'ready',lastCheckedAt:now,errorCode:null},installed:null});
       if(url.pathname==='/api/workspace/v1/operations/codex-auth')return json(200,{session,installed:null,canStart:!session||session.status==='cancelled'});
       if(url.pathname.startsWith('/api/'))throw new Error(`Unexpected fixture read ${url.pathname}`);
@@ -98,13 +108,25 @@ try {
   assert.equal(await page.getByRole('button',{name:'Save groups and submit when ready',exact:true}).isDisabled(),true);
   await select('Merge batch 3 into','Merge into batch 1');
   await page.getByText('Finish grouping before saving',{exact:true}).waitFor({state:'hidden'});
-  const parent='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',target='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-  await page.getByLabel('Red Problem · page 2 parent Catalog ID',{exact:true}).fill(parent);
-  await page.getByLabel('Red Problem · page 2 parent version',{exact:true}).fill('3');
+  stage='catalog_parent_search';await page.getByLabel('Red Problem · page 2 find parent in RockDB',{exact:true}).click();
+  await page.getByRole('dialog').getByLabel('RockDB search query',{exact:true}).fill('Existing Boulder');
+  await page.getByRole('button',{name:'Search RockDB',exact:true}).click();
+  await page.getByText('Synthetic RockDB unavailable',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Search RockDB',exact:true}).click();
+  await page.getByRole('button',{name:'Use Existing Boulder version 3',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Use Wrong Catalog kind version 2',exact:true}).count(),0);
+  await page.getByRole('button',{name:'Use Existing Boulder version 3',exact:true}).click();
+  assert.equal(await page.getByLabel('Red Problem · page 2 parent Catalog ID',{exact:true}).inputValue(),parent);
+  assert.equal(await page.getByLabel('Red Problem · page 2 parent version',{exact:true}).inputValue(),'3');
   await page.locator('.source-batch').first().locator('summary').click();
-  await page.getByLabel('Blue Route · page 1 target Catalog ID',{exact:true}).fill(target);
-  await page.getByLabel('Blue Route · page 1 target version',{exact:true}).fill('7');
+  await page.getByLabel('Blue Route · page 1 find existing fact in RockDB',{exact:true}).click();
+  await page.getByRole('dialog').getByLabel('RockDB search query',{exact:true}).fill('Blue Route');
+  await page.getByRole('button',{name:'Search RockDB',exact:true}).click();
+  await page.getByRole('button',{name:'Use Blue Route version 7',exact:true}).click();
+  assert.equal(await page.getByLabel('Blue Route · page 1 target Catalog ID',{exact:true}).inputValue(),target);
+  assert.equal(await page.getByLabel('Blue Route · page 1 target version',{exact:true}).inputValue(),'7');
   checks.push({name:'split/merge preserves source-parent grouping; external parent and Catalog update controls',passed:true});
+  checks.push({name:'RockDB search error/retry, wrong-parent exclusion and exact published identity/version selection',passed:true});
   stage='stale_groups';await page.getByRole('button',{name:'Save groups and submit when ready',exact:true}).click();
   await page.getByText('Synthetic stale source; reload',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Save groups and submit when ready',exact:true}).click();

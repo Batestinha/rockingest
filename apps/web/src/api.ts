@@ -2,6 +2,7 @@ import { SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./
 import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
+import { CatalogReferenceCharacteristicSchema } from "./catalogReferences.js";
 
 const WORKSPACE = "/api/workspace/v1";
 export const MAX_UPLOAD_BYTES = MAX_SOURCE_UPLOAD_BYTES;
@@ -333,19 +334,26 @@ const CatalogBreadcrumbSchema = z.object({
 }).strict();
 export const CatalogSearchResultSchema = z.object({
   id: UuidSchema,
-  entityKind: z.enum(["PLACE", "PROBLEM"]),
+  entityKind: z.enum(["PLACE", "PROBLEM", "ROUTE", "PITCH"]),
   placeKind: z.enum(["REGION", "AREA", "CRAG", "SECTOR", "WALL", "BOULDER"]).optional(),
+  routeType:z.enum(["SPORT","MULTIPITCH"]).optional(),
+  pitchNumber:z.number().int().min(1).max(1_000).optional(),
+  lengthMetres:z.number().finite().positive().max(100_000).optional(),
   name: z.string().min(1),
   parentId: UuidSchema.optional(),
   ancestors: z.array(CatalogBreadcrumbSchema),
   gradeSystem: z.string().min(1).optional(),
   gradeValue: z.string().min(1).optional(),
+  characteristics:z.array(CatalogReferenceCharacteristicSchema).max(32).optional(),
   summary: z.string().min(1).optional(),
   visibility: VisibilitySchema,
   version: z.number().int().positive(),
   updatedAt: IsoDateSchema,
   rank: z.number().nonnegative()
-}).strict();
+}).strict().refine(result=>(result.entityKind==="PLACE")===(result.placeKind!==undefined)&&
+  (result.entityKind==="ROUTE")===(result.routeType!==undefined)&&
+  (result.entityKind==="PITCH")===(result.pitchNumber!==undefined)&&
+  (result.lengthMetres===undefined||["ROUTE","PITCH"].includes(result.entityKind)),"Catalog result fields must match its entity kind");
 const CatalogSearchPageSchema = z.object({
   results: z.array(CatalogSearchResultSchema),
   total: z.number().int().nonnegative(),
@@ -679,7 +687,7 @@ export const ingestApi = {
   proposals: (input: { status: string; query: string; limit: number; offset: number; sourceDocumentId?: string; sourceId?: string }) => requestJson(`${WORKSPACE}/review/proposals?${queryString({ status: input.status, q: input.query.trim() || undefined, limit: input.limit, offset: input.offset, sourceDocumentId: input.sourceDocumentId, sourceId: input.sourceId })}`, ReviewProposalPageSchema),
   finalize: (proposalId: string, body: { action: "approve" | "refuse"; refusalAction?: "abort" | "send_back_to_campaign"; refusalPrompt?: string }) => mutationJson("POST", `${WORKSPACE}/review/proposals/${encodeURIComponent(proposalId)}/final-stamp`, FinalStampMutationSchema, body),
   submit: (proposalId: string, selection: { visibility: Visibility; targetCatalogEntityId?: string; baseCatalogVersion?: number; parentCatalogEntityId?: string; boulderCatalogEntityId?: string }) => mutationJson("POST", `${WORKSPACE}/review/proposals/${encodeURIComponent(proposalId)}/submit`, CatalogSubmissionSchema, { selection }),
-  catalogSearch: (input: { query: string; entityKind?: "PLACE" | "PROBLEM"; placeKind?: "REGION" | "AREA" | "CRAG" | "SECTOR" | "BOULDER" }) => requestJson(`${WORKSPACE}/catalog/search?${queryString({ q: input.query.trim(), sort: "RELEVANCE", direction: "DESC", limit: 20, offset: 0, entityKind: input.entityKind, placeKind: input.placeKind })}`, CatalogSearchPageSchema),
+  catalogSearch: (input: { query: string; entityKind?: "PLACE" | "PROBLEM" | "ROUTE" | "PITCH"; placeKind?: "REGION" | "AREA" | "CRAG" | "SECTOR" | "WALL" | "BOULDER" }) => requestJson(`${WORKSPACE}/catalog/search?${queryString({ q: input.query.trim(), sort: "RELEVANCE", direction: "DESC", limit: 20, offset: 0, entityKind: input.entityKind, placeKind: input.placeKind })}`, CatalogSearchPageSchema),
   codexRuntime: () => requestJson(`${WORKSPACE}/operations/codex-runtime`, CodexRuntimeSchema),
   codexAuth: () => requestJson(`${WORKSPACE}/operations/codex-auth`, CodexAuthStatusSchema),
   startCodexLogin: () => mutationJson("POST", `${WORKSPACE}/operations/codex-auth/sessions`, z.object({ session: CodexAuthSessionSchema }).strict(), {}),

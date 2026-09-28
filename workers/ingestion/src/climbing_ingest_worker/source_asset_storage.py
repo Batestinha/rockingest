@@ -34,9 +34,10 @@ def captured_pixel_boxes(width: int, height: int) -> list[tuple[int, int, int, i
     ]
 
 
-def store_lossless_crop(image: Any, *, box: Mapping[str, float], storage_dir: Path) -> dict[str, Any]:
+def store_lossless_crop(image: Any, *, box: Mapping[str, float], storage_dir: Path,
+                        io_budget: EvidenceIoBudget | None = None) -> dict[str, Any]:
     pixels = pixel_box(dict(box), image.width, image.height)
-    return _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir)
+    return _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir, io_budget=io_budget)
 
 
 def _store_lossless_pixel_crop(image: Any, *, pixels: Any, storage_dir: Path,
@@ -59,14 +60,14 @@ def _store_lossless_pixel_crop(image: Any, *, pixels: Any, storage_dir: Path,
         temporary = Path(scratch)
         if temporary.stat().st_size > MAX_ASSET_BYTES:
             raise ValueError("Lossless crop exceeds 64 MiB asset bound")
-        digest = file_sha256(temporary)
+        digest = file_sha256(temporary, io_budget=io_budget)
         temporary.chmod(0o400)
         final = root / digest[:2] / f"{digest}.png"
         final.parent.mkdir(exist_ok=True)
         try:
             os.link(temporary, final)
         except FileExistsError:
-            if final.is_symlink() or not final.is_file() or file_sha256(final) != digest:
+            if final.is_symlink() or not final.is_file() or file_sha256(final, io_budget=io_budget) != digest:
                 raise ValueError("Immutable source asset hash mismatch")
         directory_descriptor = os.open(final.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -192,7 +193,7 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
     ocr_regions=page.artifact.get("ocrRegionSet",{}).get("regions",[])
     if not isinstance(ocr_regions,list) or len(ocr_regions)>256:
         raise ValueError("Source OCR regions exceed bound")
-    original_sha256 = file_sha256(source_path)
+    original_sha256 = file_sha256(source_path, io_budget=io_budget)
     seen = set()
     with Image.open(source_path) as image:
         if image.width*image.height>40_000_000:
@@ -205,7 +206,7 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
             if key in seen:
                 continue
             seen.add(key)
-            crop = store_lossless_crop(image, box=box, storage_dir=storage_dir)
+            crop = store_lossless_crop(image, box=box, storage_dir=storage_dir, io_budget=io_budget)
             if any(existing["sha256"] == crop["sha256"] and existing["sourceToCrop"] == crop["sourceToCrop"] for existing in results):
                 continue
             locator = {"documentId": job.source_document_id, "sourcePageId": page.source_page_id,
@@ -217,7 +218,7 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
             if not isinstance(region,dict) or not isinstance(region.get("boundingBox"),dict):
                 raise ValueError("Source OCR asset lost its immutable region binding")
             pixels=region.get("sourcePixelBox")
-            crop=_store_lossless_pixel_crop(image,pixels=pixels,storage_dir=storage_dir)
+            crop=_store_lossless_pixel_crop(image,pixels=pixels,storage_dir=storage_dir,io_budget=io_budget)
             if crop["sha256"]!=region.get("cropSha256") or crop["sourceToCrop"]!=region.get("sourceToCrop"):
                 raise ValueError("Source OCR crop digest or pixel transform differs from immutable OCR evidence")
             if any(existing["sha256"]==crop["sha256"] and existing["sourceToCrop"]==crop["sourceToCrop"] for existing in results):

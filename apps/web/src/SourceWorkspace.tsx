@@ -2,6 +2,9 @@ import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, 
 import { ArrowLeft, FilePlus2, Globe2, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ingestApi, uploadDocument, type CodexAuthStatus, type SourceDetail, type SourceQueueItem, type SourceSettingsStatus, type WorkspaceAccess } from "./api.js";
+import { CatalogReferencePicker } from "./CatalogReferencePicker.js";
+import { CatalogProposalReview } from "./CatalogProposalReview.js";
+import { currentSourceCopyReceipt } from "./catalogReferences.js";
 
 const { Text, Title, Paragraph } = Typography;
 type Staged = { id:string;kind:"file"|"url";label:string;selected:boolean;file?:File;url?:string;sourceId?:string|undefined;result?:string|undefined;error?:string|undefined };
@@ -293,9 +296,9 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
           </div></List.Item>}/>:!detail.topo?<Empty description={preparing||detail.readiness?.processing?
             "Facts appear after source processing and automated extraction":"No Catalog facts proposed for this page"}/>:null}
         {page.decision==="sent_back"&&page.feedbackPrompt?<Alert type="info" message="Feedback sent" description={page.feedbackPrompt}/>:null}
-        {canDecide?<div className="source-page-actions"><Button type="primary" disabled={Boolean(detail.workflowBlockers.length)} loading={busy===page.id} onClick={()=>void decide(page,"approved")}>Approve page</Button>
+        {canDecide?<div className="source-page-actions"><Button aria-label="Approve page" type="primary" disabled={Boolean(detail.workflowBlockers.length)} loading={busy===page.id} onClick={()=>void decide(page,"approved")}>Approve page</Button>
           <Input.TextArea aria-label={`Feedback for page ${page.pageNumber}`} value={feedback[page.id]??""} onChange={event=>setFeedback(value=>({...value,[page.id]:event.target.value}))} placeholder="Describe what Codex should correct, with the evidence on this page." rows={3}/>
-          <Button disabled={!feedback[page.id]?.trim()} loading={busy===page.id} onClick={()=>void decide(page,"sent_back")}>Send back with feedback</Button></div>:null}
+          <Button aria-label="Send back with feedback" disabled={!feedback[page.id]?.trim()} loading={busy===page.id} onClick={()=>void decide(page,"sent_back")}>Send back with feedback</Button></div>:null}
       </div>
     </div>
   </Card>;
@@ -346,6 +349,23 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
       </Space>
     </Space>
   </Card>;
+}
+
+function RockdbSourceStatus({detail}:{detail:SourceDetail}){
+  const receipt=currentSourceCopyReceipt(detail);
+  const total=detail.batches.reduce((sum,batch)=>sum+batch.total,0),submitted=detail.batches.reduce((sum,batch)=>sum+batch.succeeded,0);
+  const preparing=detail.cycle?.runStatus!=="completed";
+  return <Card title="RockDB source and proposals"><Space direction="vertical" className="full-width">
+    <Space wrap><Tag color={detail.copyReady?"green":"orange"}>{detail.copyReady?"Source copy verified":preparing?"Waiting for source preparation":"Source copy pending"}</Tag>
+      <Text>{submitted} of {total} Catalog proposals submitted in recorded batches</Text></Space>
+    {receipt?<><Text>RockDB verified {receipt.sizeBytes.toLocaleString()} bytes · {date(receipt.verifiedAt)}</Text>
+      <Text type="secondary" style={{overflowWrap:"anywhere"}}>Source SHA-256 {receipt.sha256}</Text>
+      <Text type="secondary" style={{overflowWrap:"anywhere"}}>Receipt SHA-256 {receipt.receiptSha256}</Text></>:null}
+    {detail.topo&&!total?<Text>{detail.topo.reviewStatus==="approved"?
+      "Catalog proposal pending. Topo export approval is recorded; a reviewed Catalog proposal is required for RockDB publication.":
+      "Catalog proposal pending. Source review and a reviewed Catalog proposal are required for RockDB publication."}</Text>:null}
+    {!detail.copyReady&&!preparing?<Text>Catalog submission waits for RockDB to verify the prepared source hash and size.</Text>:null}
+  </Space></Card>;
 }
 
 function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:string;reload:()=>void}){
@@ -437,6 +457,8 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
             style={{width:320}} value={parent?.catalogEntityId??""} onChange={event=>setParent(group.id,fact.id,{catalogEntityId:event.target.value.trim()})}/>
           <InputNumber aria-label={`${fact.label} parent version`} min={1} precision={0} placeholder="Version"
             value={parent?.catalogVersion||null} onChange={value=>setParent(group.id,fact.id,{catalogVersion:value===null?0:Number(value)})}/>
+          <CatalogReferencePicker label={fact.label} entityType={fact.entityType} purpose="parent"
+            onSelect={result=>setParent(group.id,fact.id,{catalogEntityId:result.id,catalogVersion:result.version})}/>
         </Space>})}
         <details><summary>Update existing Catalog facts</summary><Space direction="vertical" className="full-width">
           {facts.filter(fact=>group.memberIds.includes(fact.id)).map(fact=>{const target=group.targets.find(item=>item.factId===fact.id);
@@ -445,9 +467,11 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
                 value={target?.catalogEntityId??""} onChange={event=>setTarget(group.id,fact.id,{catalogEntityId:event.target.value.trim()})}/>
               <InputNumber aria-label={`${fact.label} target version`} min={1} precision={0} placeholder="Version"
                 value={target?.baseCatalogVersion||null} onChange={value=>setTarget(group.id,fact.id,{baseCatalogVersion:value===null?0:Number(value)})}/>
+              <CatalogReferencePicker label={fact.label} entityType={fact.entityType} purpose="target"
+                onSelect={result=>setTarget(group.id,fact.id,{catalogEntityId:result.id,baseCatalogVersion:result.version})}/>
             </Space>})}
         </Space></details></div>)}
-      <Button type="primary" loading={busy} disabled={Boolean(groupErrors.length)} onClick={()=>void save()}>Save groups and submit when ready</Button>
+      <Button aria-label="Save groups and submit when ready" type="primary" loading={busy} disabled={Boolean(groupErrors.length)} onClick={()=>void save()}>Save groups and submit when ready</Button>
     </Space>
   </Card>;
 }
@@ -543,8 +567,11 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,select
         {detail.topo.job?<><Progress percent={Math.round(100*detail.topo.job.completedPages/Math.max(1,detail.topo.job.totalPages))}/>
           <Text>{detail.topo.job.completedPages}/{detail.topo.job.totalPages} model pages · {friendly(detail.topo.job.state)}</Text>
           {detail.topo.job.errorCode?<Alert type="error" message="Topo extraction failed" description={detail.topo.job.errorCode}/>:null}</>:null}
-        {detail.topo.reviewStatus==="approved"?<Text>Topo export approval is complete. Catalog submission receipts are shown separately below.</Text>:null}
+        {detail.topo.reviewStatus==="approved"?<Text>Topo export approval is complete.</Text>:null}
       </Space></Card>:null}
+      <RockdbSourceStatus detail={detail}/>
+      <CatalogProposalReview key={`${detail.source.documentId}:${detail.cycle.id}`} detail={detail} sourceId={sourceId} access={access}
+        reload={reload} onInspectPage={pageId=>{setView("review");onSelectionChange({...selection,pageId});}}/>
       {!detail.topo&&!detail.copyReady&&!historical&&detail.cycle.runStatus==="completed"&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Catalog page approval starts after RockDB verifies the source hash and size. Topo export review uses the retained original source."/>:null}
       {!detail.topo&&detail.workflowBlockers.length?<Alert type="warning" message="Review needs attention" description={detail.workflowBlockers.join("; ")}/>:null}
       {!detail.pages.length?<Alert type={!historical&&detail.cycle.runStatus==="failed"?"error":"info"}

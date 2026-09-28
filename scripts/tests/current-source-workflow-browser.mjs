@@ -112,6 +112,22 @@ try {
   assert.equal(await page.getByRole('link',{name:'Download versioned JSON',exact:true}).count(),0);
   await page.getByRole('link',{name:'Download',exact:true}).waitFor();
   checks.push({name:'changed source blocks the current download while retaining the immutable prior download',passed:true});
+  stage='rockdb_source_receipt';detail.cycle.runStatus='completed';detail.ingestion.completedPages=121;
+  detail.readiness.processing=false;detail.workflowBlockers=[];detail.copyReady=true;
+  detail.topo={state:'completed',revisionId:revision,revisionCurrent:true,reviewStatus:'approved',recordCount:1,routeRows:1,issueCount:0,job:null};
+  const receipt={contract:'topomare.rockdb.source-copy.v1',sourceDocumentId:document,sha256:digest,sizeBytes:807838,
+    objectKey:`source-copies/objects/${digest}`,verifiedAt:now,receiptSha256:'c'.repeat(64)};
+  detail.timeline=[{id:source,kind:'input_captured',at:now,details:{sha256:digest}},
+    {id:cycle,kind:'source_copied',at:now,details:receipt}];
+  await page.goto(`${origin}/?view=source&source=${source}`);
+  await page.getByText('Source copy verified',{exact:true}).waitFor();
+  await page.getByText(`Receipt SHA-256 ${receipt.receiptSha256}`,{exact:true}).waitFor();
+  await page.getByText('0 of 0 Catalog proposals submitted in recorded batches',{exact:true}).waitFor();
+  await page.getByText('Catalog proposal pending. Topo export approval is recorded; a reviewed Catalog proposal is required for RockDB publication.',{exact:true}).waitFor();
+  detail.timeline[1].details={...receipt,sourceDocumentId:source};
+  await page.reload();await page.getByText('Source copy verified',{exact:true}).waitFor();
+  assert.equal(await page.getByText(`Receipt SHA-256 ${receipt.receiptSha256}`,{exact:true}).count(),0);
+  checks.push({name:'selected-source RockDB receipt is shown separately from topo approval and no Catalog proposal is invented',passed:true});
   assert.deepEqual(errors,[]);
   const result={schemaVersion:'rockingest.controlled-source-workflow-ui.v1',checkedAt:new Date().toISOString(),
     syntheticResponses:true,nativeServiceWrites:0,checks,syntheticExtractionRequests:mutations.length};

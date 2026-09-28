@@ -332,28 +332,32 @@ def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
-def _sha256_path(path: Path) -> str:
+def _sha256_path(path: Path, *, io_budget: EvidenceIoBudget | None = None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
+            if io_budget:
+                io_budget.account(len(chunk))
     return digest.hexdigest()
 
 
-def _validate_immutable_rendered_target(target: Path, *, sha256: str, size_bytes: int) -> None:
+def _validate_immutable_rendered_target(target: Path, *, sha256: str, size_bytes: int,
+                                      io_budget: EvidenceIoBudget | None = None) -> None:
     if (
         target.is_symlink()
         or not target.is_file()
         or target.stat().st_size != size_bytes
-        or _sha256_path(target) != sha256
+        or _sha256_path(target, io_budget=io_budget) != sha256
     ):
         raise RuntimeError(f"Immutable rendered evidence collision at {target}.")
 
 
-def _publish_immutable_rendered_file(temporary: Path, target: Path, *, expected_sha256: str | None = None) -> None:
+def _publish_immutable_rendered_file(temporary: Path, target: Path, *, expected_sha256: str | None = None,
+                                    io_budget: EvidenceIoBudget | None = None) -> None:
     try:
         size_bytes = temporary.stat().st_size
-        sha256 = _sha256_path(temporary)
+        sha256 = _sha256_path(temporary, io_budget=io_budget)
         if expected_sha256 is not None and sha256 != expected_sha256:
             raise ValueError(f"Rendered evidence hash mismatch for {target}.")
         temporary.chmod(0o400)
@@ -362,7 +366,7 @@ def _publish_immutable_rendered_file(temporary: Path, target: Path, *, expected_
             # replace an existing immutable evidence name.
             os.link(temporary, target)
         except FileExistsError:
-            _validate_immutable_rendered_target(target, sha256=sha256, size_bytes=size_bytes)
+            _validate_immutable_rendered_target(target, sha256=sha256, size_bytes=size_bytes, io_budget=io_budget)
         else:
             directory_descriptor = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -1153,6 +1157,7 @@ class WebSnapshotParser:
                             rendered_path,
                             sha256=screenshot["sha256"],
                             size_bytes=int(screenshot["sizeBytes"]),
+                            io_budget=io_budget,
                         )
                     else:
                         temporary_path = _new_rendered_temporary_path(rendered_path)
@@ -1167,6 +1172,7 @@ class WebSnapshotParser:
                             temporary_path,
                             rendered_path,
                             expected_sha256=screenshot["sha256"],
+                            io_budget=io_budget,
                         )
                     image_storage_path = str(rendered_path)
                     image_width = _web_positive_int(screenshot.get("width"))

@@ -103,11 +103,13 @@ def validate_artifact_size(value: Any) -> None:
         raise ValueError("extraction artifact exceeds the bounded output limit")
 
 
-def file_sha256(path: Path) -> str:
+def file_sha256(path: Path, *, io_budget: Any = None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
+            if io_budget:
+                io_budget.account(len(chunk))
     return digest.hexdigest()
 
 

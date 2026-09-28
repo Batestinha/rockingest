@@ -16,6 +16,27 @@ from climbing_ingest_worker.source_asset_storage import captured_pixel_boxes, st
 
 
 class EvidencePipelineTest(unittest.TestCase):
+    def test_rendered_picture_promotion_paces_writes_and_hashes_without_changing_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"page.png"
+            Image.new("RGB",(120,80),"purple").save(source)
+            original=source.read_bytes();chunks=[]
+            budget=type("Budget",(),{"account":lambda _,count:chunks.append(count)})()
+            page=PageArtifact(1,120,80,str(source),None,{"imageRegions":[
+                {"boundingBox":{"x":0,"y":0,"width":1,"height":1}}]},"page")
+            job=IngestionJob("run","document",str(root/"source.pdf"),"application/pdf","source.pdf","a"*64)
+            with patch("climbing_ingest_worker.source_asset_storage.persist_source_asset",side_effect=lambda db,**args:dict(args["crop"])):
+                assets=promote_page_assets(object(),job=job,page=page,storage_dir=root,io_budget=budget)
+            self.assertEqual(len(assets),1)
+            self.assertEqual(sum(chunks),len(original)+2*assets[0]["byteSize"])
+            self.assertEqual(source.read_bytes(),original)
+            self.assertEqual(Path(assets[0]["storagePath"]).read_bytes(),original)
+            chunks.clear()
+            with patch("climbing_ingest_worker.source_asset_storage.persist_source_asset",side_effect=lambda db,**args:dict(args["crop"])):
+                repeated=promote_page_assets(object(),job=job,page=page,storage_dir=root,io_budget=budget)
+            self.assertEqual(assets,repeated)
+            self.assertEqual(sum(chunks),len(original)+3*assets[0]["byteSize"])
+
     def setUp(self):
         # These crop/decoding fixtures mock persistence and have no database.
         lookup = patch('climbing_ingest_worker.source_asset_storage._reused_captured_crop', return_value=None)

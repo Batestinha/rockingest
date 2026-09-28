@@ -40,8 +40,8 @@ approval. Remaining UI flows and Cabo production qualification are still gates.
 
 Cabo's exact sealed archive is registered in production. A paced read-only
 audit rehashed all 1,632,758,627 bytes without changing the registered file.
-The bounded ingestion worker is released from clean main `d86962e`. Native
-ingestion has checkpointed 12 pages and resumes at page 13. Its lease and
+The bounded ingestion worker is released from clean main `4935667`. Native
+ingestion has checkpointed 13 pages and resumes at page 14. Its lease and
 source bytes are retained when the host pressure guard interrupts a run. The bounded
 worker streams verified pages, resumes from the native contiguous checkpoint,
 counts original hashing inside its work quantum and paces large-source reads
@@ -116,6 +116,92 @@ qualification. Direct-release activation and final production checks are
 recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
+
+### RockDB source binding and Catalog review wiring (2026-09-28)
+
+The retained production Firefox reads RockDB capabilities and Catalog search
+through the existing Rockingest facade under the real Platform UUID. Both
+return 200. This identity currently sees zero matching published places; this
+does not establish that RockDB has no canonical data. Source transfer uses its
+existing machine credential only for the source-copy boundary. An idempotent
+manifest replay returns the exact retained Baía receipt, bound to document
+`b8ba3eab-efec-4e11-a456-6f143d03355e`, original PDF SHA-256 and 807,838 bytes.
+The eligible completed-source backfill is 1 of 1. Cabo is still processing and
+is not yet eligible. No Catalog proposal or canonical publication was written.
+Credential-free receipts are `production-rockdb-wiring-read-current-20260928.json`
+(SHA-256 `75839886a1a29739f7548432bf09e36a8bd51d92b9ff0658f641db8cc43b2015`),
+`production-rockdb-source-copy-binding-20260928.json`
+(SHA-256 `5a6ca3eb9ed08f7a5050d4f3d1c71ddf6209f0cecdb2b623a44bf9cc55f5ba3c`)
+and `production-rockdb-catalog-search-20260928.json`
+(SHA-256 `47ea0fc22736b8d7ad10cd4c86cfaa90aac3cd429b66ed0bcb37ae0535965ef4`).
+
+The source UI now prepares a review path through the existing Final Stamp and
+strict V1 submission endpoints. It displays the native decision, citations,
+safety report and original page. Final Stamp requires an explicit source
+comparison. The native source document, candidate UUID, page UUID, page number,
+entity kind and current cycle must agree. Each mutation rereads the source;
+processing, suspended, historical, purged, unverified and already batched
+cycles cannot create another submission through this path. Platform supplies
+the reviewer and submitting UUID; the browser does not author actor fields.
+The existing V1 contract supports area, crag, sector and boulder problem
+mapping. Other kinds retain their evidence and cannot be converted into a
+different supported kind for submission.
+
+Published-parent and update-target searches retain RockDB's exact IDs and
+versions and filter incompatible hierarchy kinds. Failed searches and
+submissions can be retried. Sealed submission is explicit and its native
+receipt remains visible after reopening; Catalog publication follows RockDB
+review. Topo approval alone does not create a Catalog candidate identity or
+claim publication. The UI displays a source-copy receipt only when its
+document and hash agree with the selected original.
+
+Before the added Final Stamp controls, 11 focused contract checks, six
+controlled grouping/search/retry checks, ten controlled source-workflow checks
+and 14 native isolated QA browser checks passed. The latter receipt is
+`qa-ui-rockdb-workflow-journey-20260928.json` (SHA-256
+`1e5180ce4590c56375a743b06b44a5259c3b7d6862fd51389aa63ea569ff097a`).
+Those QA checks preserve all five original images, 86 cited Baía records,
+76 routes, approved download and unresolved export 409. The new Final Stamp
+controls pass 13 focused contract checks and nine controlled browser checks:
+source comparison, stale Final Stamp retry, safety blocking, unsupported route
+kinds, source feedback, exact published parent/update identity, submission
+failure/retry and retained receipt after reopening. Their receipt is
+`current-catalog-final-stamp-ui-20260928.json` (SHA-256
+`9b07cb631863dc392d3aa6ef2a9e352cd3028448dbd499883adf427acf96cfa2`).
+Ten source/topo workflow checks also pass in
+`current-source-workflow-rockdb-final-ui-20260928.json` (SHA-256
+`e18ec4bb2c2ba420c5047518a83f532a958d67598a5f25c079e668b8b7646483`).
+These controlled checks make no native service writes and do not establish
+production Catalog acceptance. Native release verification remains required.
+The final native isolated QA journey passes all 14 checks on the completed
+frontend build: `qa-ui-rockdb-final-workflow-journey-20260928.json` (SHA-256
+`b2f716b7f85cc1b6cd0c141d0bec5cc14fd2257090b15a34444a48e49c3e0227`).
+Web type checking and the production frontend build also pass in containers.
+
+### Remaining evidence I/O pacing (2026-09-28)
+
+Native pressure interruptions retain Cabo's 13 complete pages and nine
+promoted originals on page 14. They report neither timeout, OOM nor source
+integrity failure. Code inspection found rendered-picture and OCR crop writes
+and several immutable evidence rehashes outside the existing I/O budget.
+The prepared worker change carries that budget through these operations while
+retaining every original and crop hash, fsync, content address and exact retry
+binding. Thirty focused container checks pass, including identical picture
+bytes and identities, paced reads/writes on retries, corrupted evidence,
+captured-asset reuse and checkpoints. This does not yet prove that
+page 14 will complete in production. Host pressure thresholds and whole-original
+hashing on each claim remain unchanged.
+
+### Retained deployed workflow actions (2026-09-28)
+
+Clean main `7f5afd93f70ca752de0a08f5589eebb34c69e80d` released the API and web
+source workflow. Clean main `1f338d34b9b243b4eab73efbcb3c6585b5d5783c` then
+released only the web action layout. Its native retained-human-Firefox receipt
+`production-workflow-actions-ui-20260928.json` (SHA-256
+`ca0c7c04be2541604cfbb6344af7dcc80fc5712c4e49ff87c5a34ba91572bd7f`)
+passes four checks: Cabo's durable preparation and blocked export, page/history
+URL restoration, and Baía's retained approved revision and exact v2 artifact.
+All older source bytes, approvals and compatible role images are retained.
 
 ### Current source-workflow UI follow-up (2026-09-28)
 
