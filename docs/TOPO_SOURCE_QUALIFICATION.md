@@ -23,11 +23,35 @@ The raw and canonical hashes differ only through JSON serialization.
 
 Both gold sources now pass QA. The API and production Compose defaults enable
 the pipeline, retaining the explicit false override for rollback. Production
-sources are staged and hash verified, with no database import or Rockingest
-release yet. Production must rerun source-bound jobs, review and download checks
+sources are imported through the sealed importer and exact PDF upload, and
+Rockingest commit `8f1734ba20d4b96b9eec587da35400ef8e2c8c32` is released.
+Production must finish source-bound jobs, review and download checks
 under the verified real browser identity before its acceptance is complete.
 Credential-free final QA receipts are `cabo-v2-gold-check-20260928.json` and
 `qa-topo-final-acceptance-20260928.json` in the qualification directory.
+
+The first production Baía job retains five extraction passes, five independent
+censuses and its complete two-assignment directed cycle. Its last apparent
+source discrepancy is the visible line break in Hipertensão's description:
+the retry keeps `em\ntravessia`, whereas the native PDF layout joins the lines
+with a space. All words, accents, punctuation and `EXPO!` match the original
+pixels. The new PDF comparison folds only ordinary layout whitespace in
+descriptions and first ascents; names, grades, labels, punctuation, accents,
+dates and omitted text remain blocking. Model outputs, records and citations
+are retained unchanged. All 21 focused verifier checks and the complete API
+type check pass. A read-only comparison of the 12 exact retained production
+passes clears every source discrepancy across 76 rows without registering a
+pass, correction or approval. The production flag is explicitly disabled
+while the corrected API and native production qualification proceed. No
+production revision is approved. Earlier failed receipts remain retained.
+
+Platform's scheduler selection fix is published and installed from clean
+`main` commit `1b6978abd2b36fcad58184592cb9853d71336976`. It admits the next
+fitting request in class and FIFO order while retaining every signed resource
+gate; all 14 focused checks and 32 installed tool bindings pass. The older
+idle `rockingestqual20260926` containers are parked with all state retained;
+the final isolated QA stack remains available. Cabo's interrupted native
+ingestion lease is retained for normal expiry and recovery.
 
 Platform qualification exposed a missing Viewer projection in the deployed
 provider. The retained implementation is ported as append-only migration 073,

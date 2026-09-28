@@ -30,7 +30,7 @@ const comparableFields=['name','grade','label','sectorName','areaName','subsecto
   'sitStart','classification','safetyWarnings'] as const;
 const printedPdfFields=['name','grade','label','sectorName','description','firstAscent',
   'sitStart','classification','safetyWarnings'] as const;
-// HTML display whitespace is comparison-only; records keep the source values.
+// Display whitespace is comparison-only; records keep the source values.
 function printedColumns(value:unknown):unknown {
   if(!Array.isArray(value))return null;
   const columns=[];
@@ -63,6 +63,16 @@ function displayText(value:string):string {return value.replace(/[\s\u200b]+/gu,
 function sameDisplayField(observed:unknown,printed:unknown):boolean {
   return typeof observed==='string'&&typeof printed==='string'?
     displayText(observed)===displayText(printed):same(observed,printed);
+}
+function samePdfField(field:string,observed:unknown,printed:unknown):boolean {
+  // A wrapped PDF paragraph can be transcribed with its visible line break.
+  // Keep names, labels, grades, punctuation and accents exact.
+  if(['description','firstAscent'].includes(field)&&
+    typeof observed==='string'&&typeof printed==='string') {
+    const wrapped=(value:string)=>value.replace(/[ \t\r\n\f]+/gu,' ').trim();
+    return wrapped(observed)===wrapped(printed);
+  }
+  return same(observed,printed);
 }
 function sameDisplayHeadings(observed:string[],printed:string[]):boolean {
   return same(observed.map(displayText),printed.map(displayText));
@@ -254,7 +264,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         } else {
           for(const field of printedPdfFields) {
             const value=unit.fieldHints?.[field];
-            if(value===undefined||!same(entry.fields[field],value))
+            if(value===undefined||!samePdfField(field,entry.fields[field],value))
               issues.push(issue('source_census_field',page.id,`Census ${field} differs from the printed PDF`,unit.key,field));
           }
         }
@@ -266,7 +276,7 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         const observedFields=unit.columns?{...record.fields,...entry.fields}:entry.fields;
         for(const field of comparableFields)if(record.fields[field]!==undefined&&
           !(unit.columns?sameDisplayField(observedFields[field],record.fields[field]):
-            same(observedFields[field],record.fields[field])))
+            samePdfField(field,observedFields[field],record.fields[field])))
           issues.push(issue('census_record_difference',page.id,`Independent ${field} differs from the record`,unit.key,field));
       }
       for(let ordinal=0;ordinal<rows.length;ordinal++)if(!ordinals.has(ordinal))

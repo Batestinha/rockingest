@@ -326,6 +326,45 @@ test('PDF census compares printed fields without parser state metadata',()=>{
   assert.ok(!result.issues.some(issue=>issue.code==='source_census_field'));
 });
 
+test('PDF paragraph line wrapping preserves words, accents, punctuation and source values',()=>{
+  const description='CS com a m.e. na pinça e m.d. no áplat à esq do bloco, seguir em travessia para a direita. EXPO!';
+  const firstAscent='Ricardo Alves, Jul 2002';
+  const printed={name:'Same',grade:'6a',label:'7',sectorName:'Sector One',description,
+    firstAscent,sitStart:false,classification:'∗∗∗∗',safetyWarnings:['EXPO']};
+  const pdfUnits=units.map(unit=>{
+    if(unit.key!==routeUnits[0]!.key)return unit;
+    const {columns:_columns,...rest}=unit;
+    return {...rest,fieldHints:printed};
+  });
+  const pdfRecords=records.map(record=>record.sourceUnitKey===routeUnits[0]!.key?
+    {...record,fields:{...record.fields,...printed}}:record);
+  const extracted=pass('extraction',{...(extraction.output_json as any).result,
+    observations:pdfRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,
+      kind:record.kind,fields:record.fields}))});
+  const count=(changes:Record<string,unknown>)=>pass('source_census',{
+    ...(census.output_json as any).result,
+    rows:(census.output_json as any).result.rows.map((row:any,index:number)=>index===0?
+      {...row,fields:{...row.fields,...printed,...changes}}:row)});
+  const check=(changes:Record<string,unknown>)=>compareTopoPasses({...input,
+    units:pdfUnits,records:structuredClone(pdfRecords),passes:[extracted,count(changes)]});
+  const wrapped=check({description:description.replace('em travessia','em\ntravessia'),
+    firstAscent:'Ricardo Alves,\nJul 2002'});
+  assert.deepEqual(wrapped.issues,[]);
+  assert.equal(wrapped.records[0]!.fields.description,description);
+  assert.equal(wrapped.records[0]!.fields.firstAscent,firstAscent);
+  for(const changes of [
+    {description:description.replace('à esq','a esq')},
+    {description:description.replace('esq do','esq. do')},
+    {description:description.replace(' EXPO!','')},
+    {firstAscent:'Ricardo Alves, Jul 2003'},
+    {name:'Sa\nme'}, {grade:'6 a'},
+  ]) {
+    const result=check(changes);
+    assert.ok(result.issues.some(issue=>issue.code==='source_census_field'));
+    assert.ok(result.issues.some(issue=>issue.code==='census_record_difference'));
+  }
+});
+
 test('source census cannot skip a row by jumping over its ordinal',()=>{
   const rows=(census.output_json as any).result.rows;
   const changed=pass('source_census',{...(census.output_json as any).result,
