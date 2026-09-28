@@ -218,6 +218,28 @@ not human approval or Catalog publication. Its result receipt is
 (SHA-256 `08d62144e19391d13deaf4be9a0ac66c110c394ff499af5a2a17d34de520dfe4`).
 Cabo's full source, topo, human review and download gates remain pending.
 
+The same retained Firefox appends 27 further native retries for pages 2–28.
+The first driver stops before the page-17 request; a bounded continuation
+submits pages 17–28, with all twelve native responses returning 200. Each
+previous attempt remains retained. The credential-free summary is
+`production-cabo-prefix-runtime-retries-summary-20260928.json` (SHA-256
+`1c4a10efeba3fa700fc73e5cb8e60dc30e2f7e1cae486ee377bcdf11095f618d`).
+These are Catalog runtime reviews, not the two independent topo passes or
+human approvals. No proposal is submitted by these drivers.
+
+A separate, credential-free QA raster benchmark verifies the full 1.63 GB
+sealed archive, checks 1,135 raster headers and promotes the largest decoded
+and compressed rasters through the qualified source functions. With a
+1,536 MiB container cap, peak process memory is 352,836 KiB and peak cgroup
+memory is 758,239,232 bytes. Its receipt is
+`cabo-ingestion-raster-memory-check-20260928.json` (SHA-256
+`c6830d1d78cf96c5df7bafa312318cfd52a48f5f1ebcf455a62c4876393ef74d`).
+It excludes the complete worker, database, OCR and other formats; it does not
+qualify a lower production worker budget. The signed 2,048 MiB ingestion
+reservation and matching container limit remain unchanged. Any native memory
+canary or resource-policy change requires the separately requested user
+authorization and its own checks.
+
 The native QA source stability query reports 121 HTML pages, zero OCR region
 sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
 writes. Its receipt is `qa-cabo-html-evidence-stability-20260928.json`
