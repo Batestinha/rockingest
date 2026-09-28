@@ -52,7 +52,7 @@ const EnvSchema = z.object({
   CATALOG_PROVIDER_TLS_KEY_FILE: z.string().refine(isAbsolute).optional(),
   MONITORING_HOST: z.string().default("0.0.0.0"),
   MONITORING_PORT: z.coerce.number().int().positive().default(4102),
-  TOPO_RECORD_PIPELINE_ENABLED: z.enum(["true", "false"]).default("false")
+  TOPO_RECORD_PIPELINE_ENABLED: z.enum(["true", "false"]).default("true")
 }).superRefine((value, context) => {
   const providerKeys = ["CATALOG_EVIDENCE_TOKEN_FILE", "CATALOG_SOURCE_TOKEN_FILE", "CATALOG_PROVIDER_TLS_CERT_FILE", "CATALOG_PROVIDER_TLS_KEY_FILE"] as const;
   if (providerKeys.some(key => value[key]) && !providerKeys.every(key => value[key])) {

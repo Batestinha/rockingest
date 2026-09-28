@@ -10,10 +10,24 @@ page/image binding audit passes all 121 original page digests, ordered rows and
 2,049 captured image regions. The digest-bound visual review plan is
 `cabo-final-review-plan-reviewed-20260928.json` (SHA-256
 `6d3bde3f6d944dfb61cb2cace0abb5a7731a810481deb8e898364be38e789c8f`).
-Its 121 page checks and 1,230 image decisions are being appended through the
-normal QA API; Cabo approval and downloaded-v2 gold verification remain pending.
-The default flag stays off. Production sources are staged and hash verified,
-with no database import or Rockingest release yet.
+Its 121 page checks and 1,230 image decisions are appended through the normal
+QA API. Revision `26c6adc8-cd69-4c20-a022-59193b2ab47f` has zero remaining
+source, citation, image or review issues. Native approval
+`f83d694e-1480-4c1a-b337-a7bd2dec7f87` seals canonical artifact SHA-256
+`e3c48249d5d2bcfae4c1d93e595c92f04f55a3d3a1628ec5111e050506c1727e`.
+The real QA browser downloaded its v2 JSON with HTTP 200. The independent
+downloaded-artifact gold check passes all 862 route rows and 2,051 image
+assessments with zero issues; raw download SHA-256 is
+`7ffdf56e2139eb7a662d7195e36d062713205e1008d8a86ea6e1b0671177b234`.
+The raw and canonical hashes differ only through JSON serialization.
+
+Both gold sources now pass QA. The API and production Compose defaults enable
+the pipeline, retaining the explicit false override for rollback. Production
+sources are staged and hash verified, with no database import or Rockingest
+release yet. Production must rerun source-bound jobs, review and download checks
+under the verified real browser identity before its acceptance is complete.
+Credential-free final QA receipts are `cabo-v2-gold-check-20260928.json` and
+`qa-topo-final-acceptance-20260928.json` in the qualification directory.
 
 Platform qualification exposed a missing Viewer projection in the deployed
 provider. The retained implementation is ported as append-only migration 073,
@@ -40,6 +54,25 @@ SHA-256 `87943db80308c4116c720270aa6b2a3291800143f3d9f0c24ce5e65d55cdf6f3`
 and signed inventory `b28fc7bbcb21c574e2c47c6e80608e1551d09ebe44560353d3b60845fd2d70cb`.
 All six enabled services verified and the scheduler timer resumed. These
 prerequisites do not enable Rockingest's qualification flag.
+
+The production browser path is verified under the human's existing Firefox
+profile, without another manual sign-in. A bounded container runs the exact
+installed Firefox 155 program with that profile mounted directly; the separate
+driver receives no profile or credentials. Its browser-control listener is
+loopback only. The native SSO flow from the already authenticated Hub at
+`https://topomare.de` established Rockingest's app session. Both native session
+checks returned HTTP 200 with the same opaque Platform user UUID. Native operate
+and review grants also returned HTTP 200 and authorized true for that identity.
+The old deployed Rockingest release returns 404 for the Viewer proxy endpoint;
+the new release must pass the complete three-permission check before production
+review. No production topo upload, correction, approval or export has occurred.
+The credential-free browser receipts and reviewed launcher are retained under
+`/home/sidecar/rockingest-qualification-20260926/production-browser-output` and
+`production-profile-browser-path-20260928.md` in that qualification directory.
+Firefox's native file-input and download controls also passed a transport probe:
+the selected exact Baía PDF retained its pinned SHA-256, and a marked text probe
+was saved and read back through the native completed-download event. Source
+upload and approved topo export downloads remain separate production gates.
 
 ## Retained qualification history
 
@@ -84,7 +117,7 @@ The downloaded Baía v2 JSON was independently checked against the append-only c
 
 The Cabo source is the frozen manifest with SHA-256 `1c55413ed284b82f964b168443129d44a50abc14bf2995a2da6ca4e5cd0b20d4`, replayed separately at `/home/sidecar/rockingest-qualification-20260926/qa-frozen-replay`. The replay verifies 121 original HTML pages and 862 route rows, including duplicate page content. Its `replay-receipt.json` and the original manifest and blobs are read only. The historical `baseline-export.json` was left untouched.
 
-The frozen Cabo capture contains **no page screenshots**. Two English pages, Biscaia and Espinhaço, have blank captured HTML and differ from the historical QA export's page hashes. The frozen original bytes remain historical evidence; the historical QA export cannot fill these gaps. The separately sealed new capture below supplies its own source images. The full model, image-assessment, and human review gates still block default enablement and deployment. `ROCKINGEST_TOPO_RECORD_PIPELINE_ENABLED` stays false.
+The frozen Cabo capture contains **no page screenshots**. Two English pages, Biscaia and Espinhaço, have blank captured HTML and differ from the historical QA export's page hashes. The frozen original bytes remain historical evidence; the historical QA export cannot fill these gaps. The separately sealed new capture below supplies its own source images. The historical source alone cannot satisfy the model, image-assessment or human review gates. The new source has passed those QA gates as recorded above; the frozen historical bytes and differing old export remain untouched.
 
 The read-only source report is `/home/sidecar/rockingest-qualification-20260926/exact-source-qualification.json`. The direct-from-source test fixture is `/home/sidecar/rockingest-qualification-20260926/exact-gold-fixture-v3.json`. It treats the site's `h1`–`h3` elements as headings and lower heading levels as section text, matching the gold heading inventory. The cell and heading comparison collapses only display whitespace (including nonbreaking spaces); other wording must match. Both are local QA artifacts, not export approvals.
 
