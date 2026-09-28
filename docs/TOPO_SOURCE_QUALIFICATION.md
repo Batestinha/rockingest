@@ -61,6 +61,17 @@ write on those conflicts. The rebuilt QA API passed the stale browser checks,
 and Cabo resumed from its append-only checkpoint. These synthetic fault checks
 do not supply a model pass or human approval for either gold source.
 
+A later host load spike interrupted the QA browser driver with
+`Invalid InterceptionId`. The database retained all 121 page checks and 289
+image corrections; one completed correction was not yet in the client journal.
+The QA TLS fixture now has the exact canonical DNS alias, and both browser
+helpers support `QA_TOPO_DIRECT_BROWSER=1` on the isolated QA network. The
+direct authenticated browser check passes with HTTP 200 and no request
+interception. Review resumes by checking existing native corrections against
+the digest-bound plan. Final download waits allow the full 1.63 GB archive
+verification to complete. Archive hashing, native review permissions, revision
+checks and approval gates are unchanged.
+
 The exact Baía original is `/home/sidecar/rockingest-qualification-20260926/baia-original-exact.pdf` (SHA-256 `b67f0e641e5d3a60d16ab06dd7e23bf3b320cfe7b1f3fe1262e450fd1012eac7`). It has five PDF pages and 76 printed routes, with identical fresh layout extraction and five pixel-identical rendered page images. The other local PDF with SHA-256 beginning `41e` is a different source and must not be used for this gold qualification.
 
 Visual review of page 3 found two errors in that initial inventory: Endomorfismo routes 8 and 10 have blank printed name cells, while the inventory substituted `?`. The original inventory is retained. The append-only `baia_inventory_source_corrected.json` (SHA-256 `76fbfd023b9c6f6d191f0cda302e09cc5eed53e7c90b9e3b2ea47f1bcbe52617`) records those two changes and is the current field-level gold comparison. The source parser now preserves an empty name on those rows and still preserves the printed `?` names elsewhere. The 76-route count and PDF hash are unchanged.

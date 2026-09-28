@@ -10,6 +10,7 @@ const manifestPath = process.env.QA_TOPO_REVIEW_MANIFEST;
 const checkpointPath = process.env.QA_TOPO_REVIEW_CHECKPOINT;
 const browserPort = Number(process.env.QA_BROWSER_PORT ?? "4443");
 const apply = process.env.QA_TOPO_APPLY_REVIEW === "1";
+const directBrowser = process.env.QA_TOPO_DIRECT_BROWSER === "1";
 const imageIssueCodes = new Set(["image_unresolved", "image_assessment_contradiction",
   "uncited_image_label", "image_region_unassessed", "image_pass_disagreement",
   "model_image_region_mismatch"]);
@@ -69,7 +70,7 @@ try {
     {name:"__Host-topomare-csrf",value:"rockingest-e2e-csrf",domain:"rockingest.topomare.de",
       path:"/",secure:true}
   ]);
-  await context.route("**/*", async route => {
+  if (!directBrowser) await context.route("**/*", async route => {
     const address = new URL(route.request().url());
     if (address.protocol !== "https:" || address.hostname !== "rockingest.topomare.de" || address.port) {
       await route.abort(); return;
@@ -90,7 +91,11 @@ try {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(120000);
-  await page.goto("https://rockingest.topomare.de/", {waitUntil:"domcontentloaded",timeout:30000});
+  const navigation = await page.goto(`https://rockingest.topomare.de${directBrowser && apply ?
+    "/api/v1/auth/session" : "/"}`, {waitUntil:"domcontentloaded",timeout:120000});
+  assert.equal(navigation.status(),200);
+  assert.equal(new URL(page.url()).origin,"https://rockingest.topomare.de");
+  if (directBrowser && apply) assert.equal((await navigation.json()).authenticated,true);
   const prefix = `/api/workspace/v1/documents/${documentId}/topo-records`;
   async function api(path, method="GET", body) {
     const result = await page.evaluate(async ({path,method,body}) => {
@@ -137,7 +142,7 @@ try {
     `No reviewable image discrepancy at ${key}`);
   }
   console.log(JSON.stringify({phase:"validated",imageIssueRegions:imageIssues.size,
-    reviewedEntries:entries.size,pageReviews:pageReviews.size,apply}));
+    reviewedEntries:entries.size,pageReviews:pageReviews.size,apply,directBrowser}));
   if (apply) {
   let revisionId = workspace.revisionId;
   const donePageChecks = new Map();

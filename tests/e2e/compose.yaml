@@ -223,6 +223,9 @@ services:
       - ./tests/e2e/Caddyfile.tls:/etc/caddy/Caddyfile:ro,z
     depends_on:
       - console
+    networks:
+      default:
+        aliases: [rockingest.topomare.de]
 
 networks:
   capture-fixture:
