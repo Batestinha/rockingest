@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 import os
 import inspect
+import json
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -16,6 +17,7 @@ from climbing_ingest_worker.codex_review import (
     InvalidReviewFactError,
     UnboundReviewFactError,
     _coerce_auto_review_records,
+    _codex_exec_failure_flags,
     _normalize_auto_review_records,
     _load_page_rows,
     _run_codex_exec,
@@ -27,6 +29,23 @@ from climbing_ingest_worker.codex_environment import CodexChildProcessConfig
 
 
 class CodexRuntimeReviewTest(unittest.TestCase):
+    def test_startup_failure_flags_never_record_raw_cli_or_credential_material(self) -> None:
+        secret = "qualification-dummy-secret-never-record"
+        flags = _codex_exec_failure_flags(RuntimeError(
+            f"bwrap: creating user namespace: Operation not permitted; private material {secret}"))
+        self.assertTrue(flags["permissionDenied"])
+        self.assertTrue(flags["sandboxPermission"])
+        self.assertTrue(flags["namespaceDenied"])
+        self.assertNotIn(secret, json.dumps(flags))
+        self.assertTrue(all(type(value) is bool for value in flags.values()))
+
+    def test_startup_failure_flags_distinguish_model_entitlement_from_sandbox_permissions(self) -> None:
+        flags = _codex_exec_failure_flags(RuntimeError("The requested model is not supported for this account"))
+        self.assertTrue(flags["modelUnavailable"])
+        self.assertFalse(flags["permissionDenied"])
+        self.assertFalse(flags["sandboxPermission"])
+        self.assertFalse(flags["authentication"])
+
     def test_runtime_review_import_is_append_only(self) -> None:
         method = inspect.getsource(import_reviews)
         self.assertNotIn("DELETE FROM llm_runtime_reviews", method)

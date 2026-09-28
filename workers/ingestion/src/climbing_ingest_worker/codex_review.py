@@ -57,6 +57,20 @@ CODEX_REVIEW_PROVIDER = "codex-local"
 CODEX_REVIEW_MODEL = "gpt-5.6-luna"
 CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v1"
 
+def _codex_exec_failure_flags(error: Exception) -> dict[str, bool]:
+    """Classify startup failures without recording CLI output or credentials."""
+    text = str(error).casefold()
+    permission = any(value in text for value in ("permission denied", "operation not permitted"))
+    return {
+        "permissionDenied": permission,
+        "sandboxPermission": permission and any(value in text for value in ("bwrap", "sandbox", "landlock")),
+        "namespaceDenied": permission and any(value in text for value in ("namespace", "unshare", "pivot_root")),
+        "cliArgument": any(value in text for value in ("unexpected argument", "unrecognized option", "unknown argument")),
+        "missingConfig": bool(re.search(r"(?:permission profile.{0,80}not found|configuration error|unknown config)", text)),
+        "modelUnavailable": bool(re.search(r"model.{0,150}(?:not supported|unsupported|not available|not found|does not exist)", text)),
+        "authentication": any(value in text for value in ("not logged in", "invalid_grant", "login required", "unauthorized")),
+    }
+
 ReviewMode = Literal["selective", "all_pages"]
 
 ALLOWED_FINDING_TYPES = {
@@ -1596,6 +1610,8 @@ def auto_review_once(
                 "stage": stage,
                 "exceptionType": type(error).__name__,
             }
+            if stage in {"codex_exec", "retry_malformed_response"}:
+                diagnostic["startupFlags"] = _codex_exec_failure_flags(error)
             if response_length:
                 diagnostic["responseLength"] = response_length
             if isinstance(error, json.JSONDecodeError):

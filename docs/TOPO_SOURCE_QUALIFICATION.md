@@ -154,6 +154,26 @@ authoritative persisted operation and verifies an altered replay returns
 read-only transport fixture; the successful retry uses native QA state.
 Production runtime recovery and Cabo's full qualification remain pending.
 
+The API and web workflow is released from clean main
+`abaad5b966ffb50180c4d9ef06827670a6b4786b`, without migration. The real
+human Firefox appends one native Cabo page-1 runtime retry, confirms Baía's
+approved artifact remains identical, and confirms Cabo export remains 409.
+The receipt is `production-source-runtime-retry-ui-20260928.json`
+(SHA-256 `0be1258f7c5d9a8896ce7363d824a1fe46c5cca5e4f0e437e3b710873fca0085`).
+That retry subsequently fails at `codex_exec`; it does not prove runtime
+recovery or justify retrying all failed pages. No approval or Catalog
+submission is created.
+
+Read-only native configuration inspection confirms runtime and candidate
+controllers have private `/tmp` mode 1777 and the existing named
+`topomare-rockingest-codex` AppArmor profile, which permits sandbox mounts and
+user namespaces. Their host overlay omits the topo controller's
+`systempaths=unconfined` setting. No policy is changed on this inference.
+The runtime diagnostic now emits only boolean startup failure categories,
+without CLI output, error text, credentials or model answers. All 33 focused
+runtime checks pass, including private-material exclusion and distinguishing
+model entitlement from sandbox permission failures.
+
 ### Runtime and candidate controller temporary mounts (2026-09-28)
 
 The native Catalog workflow check found 120 Cabo candidate identities through
