@@ -176,6 +176,7 @@ button, input, textarea, select { font: inherit; }
 .source-stage-toolbar { padding: 4px 0; }
 .source-workflow .ant-steps { margin-bottom: 6px; }
 .source-next-action { margin: 0 !important; }
+.source-workflow .source-next-action { display: block; }
 .source-queue-name { overflow-wrap: anywhere; }
 .source-selected-snapshot { background: #f0f8f5; }
 .source-detail-tabs, .source-page-selector { display: flex; flex-wrap: wrap; gap: 8px; }

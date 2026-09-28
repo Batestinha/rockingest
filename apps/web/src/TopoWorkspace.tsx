@@ -35,8 +35,9 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
   const load=useCallback(async()=>{try{setTopo(await get(`/documents/${id}/topo-records`));setError(undefined);}
     catch(reason){setError((reason as Error).message);}},[id]);
   useEffect(()=>{void load();},[load]);
-  useEffect(()=>{if(!topo?.job||!["queued","running","passes_complete","finalizing"].includes(topo.job.state))return;
-    const timer=setInterval(()=>void load(),60000);return()=>clearInterval(timer);},[topo?.job?.state,load]);
+  useEffect(()=>{const preparing=topo?.extractionReady===false;
+    if(!preparing&&(!topo?.job||!["queued","running","passes_complete","finalizing"].includes(topo.job.state)))return;
+    const timer=setInterval(()=>void load(),preparing?30000:60000);return()=>clearInterval(timer);},[topo?.job?.state,topo?.extractionReady,load]);
   useEffect(()=>{if(!topo?.pages?.length)return;
     setPageId(current=>topo.pages.some((page:Row)=>page.id===current)?current:topo.pages[0].id);
   },[topo?.pages]);
@@ -87,7 +88,7 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
     !extractionReady?"Source preparation must finish with readable original pages and images before extraction can start." :
     topo.job?.state==="failed"?"Inspect the extraction failure and source blockers. Rebuild only after its cause is resolved." :
     !topo.revisionId?"Start extraction to build source-bound records and an independent census." :
-    topo.ready?access.review?"All source and review blockers are clear. Approve the immutable export below." :
+    topo.ready?access.review?"All source and review blockers are clear. Approve the immutable export." :
       "A reviewer must approve this revision before it can be downloaded." :
     "Inspect every source page, its cited records and captured images. Record page checks and source-bound corrections until all blockers are clear.";
   return <Space direction="vertical" size="large" className="full-width">
@@ -100,6 +101,14 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
       <Steps size="small" current={step} status={topo.exportReady?"finish":topo.job?.state==="failed"?"error":"process"}
         items={[{title:"Prepare source"},{title:"Extract and verify"},{title:"Review evidence"},{title:"Approve export"},{title:"Download"}]}/>
       <Paragraph className="source-next-action"><Text strong>Next action: </Text>{nextAction}</Paragraph>
+      {topo.exportReady||access.review&&topo.ready&&topo.reviewStatus!=="approved"?<Space wrap>
+        {topo.exportReady?<Button type="primary" icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>
+          Download versioned JSON</Button>:null}
+        {access.review&&topo.ready&&topo.reviewStatus!=="approved"?<Button type="primary" loading={busy}
+          onClick={()=>void mutate("approve",{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
+            reviewSetSha256:topo.reviewSetSha256},"Immutable topo export approved.")}>
+          Approve immutable export</Button>:null}
+      </Space>:null}
     </Space></Card>
     <Space wrap>{topo.receipt?<><Tag>{topo.receipt.counts?.routeRows??0} source route rows</Tag>
       <Tag>{topo.receipt.counts?.verifiedRoutes??0} verified routes</Tag></>:null}
@@ -221,12 +230,6 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
           <Space direction="vertical"><Tag>{record.kind}</Tag>
             <pre className="source-fact-json">{JSON.stringify({fields:record.fields,citations:record.citations},null,2)}</pre>
           </Space></List.Item>}/></section></div></Card>:null}
-    <Space>{topo.exportReady?<Button icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>
-      Download versioned JSON</Button>:null}
-      {access.review&&topo.ready&&topo.reviewStatus!=="approved"?<Button type="primary" loading={busy}
-        onClick={()=>void mutate("approve",{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
-          reviewSetSha256:topo.reviewSetSha256},"Immutable topo export approved.")}>
-        Approve immutable export</Button>:null}</Space>
     {topo.approvedRevisions?.length?<Card title="Approved immutable revisions"><List size="small"
       dataSource={topo.approvedRevisions} renderItem={(revision:Row)=><List.Item
         actions={[<Button key="download" type="link"
