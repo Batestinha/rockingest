@@ -15,6 +15,7 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Protocol
 from urllib.parse import urlsplit
+from .io_budget import EvidenceIoBudget
 
 MAX_SOURCE_PDF_BYTES = 10_000_000_000
 
@@ -407,6 +408,7 @@ def _verify_web_evidence_entry(
     *,
     label: str,
     verified: dict[str, tuple[str, int]],
+    io_budget: EvidenceIoBudget | None = None,
 ) -> dict[str, Any]:
     reference = _web_evidence_ref(value, label=label)
     entry_name = reference["storagePath"]
@@ -434,6 +436,8 @@ def _verify_web_evidence_entry(
             if actual_size > MAX_WEB_SNAPSHOT_ENTRY_BYTES:
                 raise ValueError(f"Web snapshot evidence entry is too large: {entry_name}")
             digest.update(chunk)
+            if io_budget:
+                io_budget.account(len(chunk))
     actual_hash = digest.hexdigest()
     if actual_size != expected_size or actual_hash != expected_hash:
         raise ValueError(f"Web snapshot {label} evidence hash mismatch for {entry_name}.")
@@ -928,6 +932,79 @@ def _web_image_dimensions(path: Path) -> tuple[int | None, int | None]:
         return None, None
 
 
+def _web_snapshot_reference_inventory(manifest: dict[str, Any], archive_entries: dict[str, zipfile.ZipInfo]) -> None:
+    """Check the entire reference graph before yielding any selected page.
+
+    Page bytes are still hashed before that page is yielded. A resumed worker
+    also hashes the entire immutable original before opening this iterator.
+    """
+    references: dict[str, tuple[str, int]] = {}
+
+    def register(value: Any, label: str) -> None:
+        ref = _web_evidence_ref(value, label=label)
+        entry = archive_entries.get(ref["storagePath"])
+        if entry is None:
+            raise ValueError(f"Web snapshot {label} evidence is missing from the archive")
+        if entry.file_size != ref["sizeBytes"]:
+            raise ValueError(f"Web snapshot {label} evidence size mismatch")
+        binding = (ref["sha256"], ref["sizeBytes"])
+        prior = references.setdefault(ref["storagePath"], binding)
+        if prior != binding:
+            raise ValueError("Web snapshot entry is referenced with conflicting evidence metadata")
+
+    discovery = manifest.get("discoveryArtifacts", [])
+    if not isinstance(discovery, list):
+        raise ValueError("Web snapshot discoveryArtifacts must be an array.")
+    for index, value in enumerate(discovery):
+        register(value, f"discovery artifact {index}")
+    numbers: set[int] = set()
+    for fallback, page in enumerate(manifest["pages"], start=1):
+        if not isinstance(page, dict):
+            raise ValueError(f"Web snapshot page {fallback} must be an object")
+        number = _web_positive_int(page.get("pageNumber")) or fallback
+        if number in numbers:
+            raise ValueError(f"Web snapshot contains duplicate pageNumber {number}")
+        numbers.add(number)
+        for key in ("rawHtml", "normalizedHtml"):
+            register(page.get(key), f"page {number} {key}")
+        if page.get("screenshot") is not None and page.get("visualEvidence") is not None:
+            raise ValueError(f"Web snapshot page {number} has conflicting visual evidence")
+        for key in ("screenshot", "visualEvidence"):
+            if page.get(key) is not None:
+                register(page[key], f"page {number} {key}")
+        assets = page.get("relevantAssets", [])
+        if not isinstance(assets, list):
+            raise ValueError(f"Web snapshot page {number} relevantAssets must be an array")
+        for index, value in enumerate(assets):
+            register(value, f"page {number} relevant asset {index}")
+        regions = page.get("imageRegions")
+        if not isinstance(regions, list):
+            links = page.get("links")
+            regions = links.get("assets", []) if isinstance(links, dict) else []
+        for index, value in enumerate(regions if isinstance(regions, list) else []):
+            if isinstance(value, dict) and value.get("storagePath") is not None and value.get("sha256") is not None:
+                register(value, f"page {number} image asset {index}")
+    unreferenced = sorted(set(archive_entries).difference({WEB_SNAPSHOT_MANIFEST_ENTRY, *references}))
+    if unreferenced:
+        raise ValueError(f"Web snapshot archive contains unreferenced evidence entries: {', '.join(unreferenced[:3])}")
+
+
+def web_snapshot_page_count(path: Path) -> int:
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo(WEB_SNAPSHOT_MANIFEST_ENTRY)
+        if info.file_size > MAX_WEB_SNAPSHOT_MANIFEST_BYTES:
+            raise ValueError("Web snapshot manifest is too large")
+        manifest = json.loads(archive.read(info).decode("utf-8"))
+    pages = manifest.get("pages") if isinstance(manifest, dict) else None
+    if not isinstance(pages, list) or not pages or len(pages) > MAX_WEB_SNAPSHOT_ENTRIES:
+        raise ValueError("Web snapshot must contain a bounded nonempty page list")
+    numbers = [(_web_positive_int(page.get("pageNumber")) or index) if isinstance(page, dict) else 0
+               for index, page in enumerate(pages, start=1)]
+    if sorted(numbers) != list(range(1, len(pages) + 1)):
+        raise ValueError("Web snapshot checkpoint requires contiguous unique page numbers")
+    return len(pages)
+
+
 class WebSnapshotParser:
     name = "web-snapshot"
 
@@ -942,6 +1019,13 @@ class WebSnapshotParser:
         source_document_id: str,
         ingestion_run_id: str | None = None,
     ) -> list[PageArtifact]:
+        return list(self.iter_parse(media_type, path, storage_dir, source_document_id, ingestion_run_id))
+
+    def iter_parse(
+        self, media_type: str, path: Path, storage_dir: Path, source_document_id: str,
+        ingestion_run_id: str | None = None, *, page_range: tuple[int, int] | None = None,
+        io_budget: EvidenceIoBudget | None = None,
+    ) -> Iterator[PageArtifact]:
         with zipfile.ZipFile(path, "r") as archive:
             infos = archive.infolist()
             if len(infos) > MAX_WEB_SNAPSHOT_ENTRIES:
@@ -994,6 +1078,7 @@ class WebSnapshotParser:
             pages = manifest.get("pages")
             if not isinstance(pages, list) or not pages:
                 raise ValueError("Web snapshot manifest must contain at least one page.")
+            _web_snapshot_reference_inventory(manifest, archive_entries)
 
             verified: dict[str, tuple[str, int]] = {}
             discovery_artifacts = manifest.get("discoveryArtifacts", [])
@@ -1008,17 +1093,21 @@ class WebSnapshotParser:
                     discovery_artifact,
                     label=f"discovery artifact {discovery_index}",
                     verified=verified,
+                    io_budget=io_budget,
                 )
 
-            artifacts: list[PageArtifact] = []
             used_page_numbers: set[int] = set()
-            for fallback_page_number, raw_page in enumerate(pages, start=1):
+            ordered_pages = sorted(enumerate(pages, start=1),
+                key=lambda pair: _web_positive_int(pair[1].get("pageNumber")) or pair[0])
+            for fallback_page_number, raw_page in ordered_pages:
                 if not isinstance(raw_page, dict):
                     raise ValueError(f"Web snapshot page {fallback_page_number} must be an object.")
                 page_number = _web_positive_int(raw_page.get("pageNumber")) or fallback_page_number
                 if page_number in used_page_numbers:
                     raise ValueError(f"Web snapshot contains duplicate pageNumber {page_number}.")
                 used_page_numbers.add(page_number)
+                if page_range is not None and not page_range[0] <= page_number <= page_range[1]:
+                    continue
 
                 raw_html = _verify_web_evidence_entry(
                     archive,
@@ -1026,6 +1115,7 @@ class WebSnapshotParser:
                     raw_page.get("rawHtml"),
                     label=f"page {page_number} rawHtml",
                     verified=verified,
+                    io_budget=io_budget,
                 )
                 normalized_html = _verify_web_evidence_entry(
                     archive,
@@ -1033,6 +1123,7 @@ class WebSnapshotParser:
                     raw_page.get("normalizedHtml"),
                     label=f"page {page_number} normalizedHtml",
                     verified=verified,
+                    io_budget=io_budget,
                 )
                 screenshot_value = raw_page.get("screenshot")
                 visual_evidence_value = raw_page.get("visualEvidence")
@@ -1049,6 +1140,7 @@ class WebSnapshotParser:
                         screenshot_value if screenshot_value is not None else visual_evidence_value,
                         label=f"page {page_number} visual evidence",
                         verified=verified,
+                        io_budget=io_budget,
                     )
                     rendered_path = page_image_path(
                         storage_dir,
@@ -1065,7 +1157,10 @@ class WebSnapshotParser:
                     else:
                         temporary_path = _new_rendered_temporary_path(rendered_path)
                         with archive.open(archive_entries[screenshot["storagePath"]], "r") as source, temporary_path.open("wb") as target:
-                            shutil.copyfileobj(source, target, length=1024 * 1024)
+                            while chunk := source.read(1024 * 1024):
+                                target.write(chunk)
+                                if io_budget:
+                                    io_budget.account(len(chunk))
                             target.flush()
                             os.fsync(target.fileno())
                         _publish_immutable_rendered_file(
@@ -1133,6 +1228,7 @@ class WebSnapshotParser:
                         raw_asset,
                         label=f"page {page_number} relevant asset {asset_index}",
                         verified=verified,
+                        io_budget=io_budget,
                     )
                     relevant_assets.append({**raw_asset, **asset_reference})
 
@@ -1194,6 +1290,7 @@ class WebSnapshotParser:
                             raw_asset,
                             label=f"page {page_number} image asset {asset_index}",
                             verified=verified,
+                            io_budget=io_budget,
                         )
                         region["archiveStoragePath"] = asset_reference["storagePath"]
                         region["sha256"] = asset_reference["sha256"]
@@ -1237,8 +1334,7 @@ class WebSnapshotParser:
                 if isinstance(status_code, int) and not successful_status:
                     warnings.append(f"Captured page returned HTTP status {status_code}.")
 
-                artifacts.append(
-                    PageArtifact(
+                yield PageArtifact(
                         page_number=page_number,
                         width=image_width,
                         height=image_height,
@@ -1278,17 +1374,7 @@ class WebSnapshotParser:
                                     "captured_screenshot" if screenshot_value is not None else None,
                             },
                         },
-                    )
                 )
-
-            unreferenced_entries = sorted(
-                set(archive_entries).difference({WEB_SNAPSHOT_MANIFEST_ENTRY, *verified})
-            )
-            if unreferenced_entries:
-                preview = ", ".join(unreferenced_entries[:3])
-                raise ValueError(f"Web snapshot archive contains unreferenced evidence entries: {preview}")
-
-            return sorted(artifacts, key=lambda artifact: artifact.page_number)
 
 
 class DoclingParser:
@@ -1742,12 +1828,16 @@ def native_pdf_text(path: Path, page_number: int) -> list[dict[str, Any]]:
 
 def iter_document_pages(media_type: str, path: Path, storage_dir: Path, source_document_id: str,
                         ingestion_run_id: str | None = None, *,
-                        page_range: tuple[int, int] | None = None) -> Iterator[PageArtifact]:
+                        page_range: tuple[int, int] | None = None,
+                        io_budget: EvidenceIoBudget | None = None) -> Iterator[PageArtifact]:
     for parser in default_parsers():
         if parser.can_parse(media_type, path):
             if isinstance(parser, DoclingParser):
                 yield from parser.iter_parse(media_type, path, storage_dir, source_document_id,
                                              ingestion_run_id, page_range=page_range)
+            elif isinstance(parser, WebSnapshotParser):
+                yield from parser.iter_parse(media_type, path, storage_dir, source_document_id,
+                    ingestion_run_id, page_range=page_range, io_budget=io_budget)
             else:
                 if page_range is not None:
                     raise ValueError("Selected source page range requires the Docling parser")

@@ -205,6 +205,49 @@ class SourceEvidenceTest(unittest.TestCase):
             self.assertEqual(database.checkpoints[-1], (258, 257))
             self.assertTrue(database.completed)
 
+    def test_web_snapshot_yields_and_resumes_from_the_native_page_checkpoint(self) -> None:
+        from climbing_ingest_worker.parsers import WEB_SNAPSHOT_MEDIA_TYPE
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'source.web-snapshot.zip'
+            source.write_bytes(b'immutable source')
+            job = IngestionJob('run', 'document', str(source), WEB_SNAPSHOT_MEDIA_TYPE, source.name)
+            config = SimpleNamespace(storage_dir=Path(tmp), work_quantum_seconds=780, poll_interval_seconds=5)
+            visited: list[int] = []
+
+            def pages(*_args, page_range, io_budget):
+                for number in range(page_range[0], page_range[1] + 1):
+                    visited.append(number)
+                    yield PageArtifact(number, None, None, None, '', {})
+
+            with patch('climbing_ingest_worker.main.get_config', return_value=config), \
+                 patch('climbing_ingest_worker.main.web_snapshot_page_count', return_value=2), \
+                 patch('climbing_ingest_worker.main.promote_page_assets', return_value=[]), \
+                 patch('climbing_ingest_worker.main.iter_document_pages', side_effect=pages), \
+                 patch('climbing_ingest_worker.main.extract_candidates', return_value=[]), \
+                 patch('climbing_ingest_worker.main.triage_page_for_runtime_review', return_value=None), \
+                 patch('climbing_ingest_worker.main.time.monotonic', side_effect=[0, 751]):
+                db = _CheckpointDatabase()
+                self.assertFalse(process_job(db, job))
+                self.assertEqual(visited, [1])
+                self.assertEqual(db.checkpoints, [(2, 2)])
+                self.assertTrue(db.yielded)
+                self.assertFalse(db.completed)
+            visited.clear()
+            with patch('climbing_ingest_worker.main.get_config', return_value=config), \
+                 patch('climbing_ingest_worker.main.web_snapshot_page_count', return_value=2), \
+                 patch('climbing_ingest_worker.main.promote_page_assets', return_value=[]), \
+                 patch('climbing_ingest_worker.main.iter_document_pages', side_effect=pages), \
+                 patch('climbing_ingest_worker.main.extract_candidates', return_value=[]), \
+                 patch('climbing_ingest_worker.main.triage_page_for_runtime_review', return_value=None), \
+                 patch('climbing_ingest_worker.main.time.monotonic', return_value=0):
+                db = _CheckpointDatabase()
+                resumed = IngestionJob(**{**job.__dict__, 'next_page_number': 2})
+                self.assertTrue(process_job(db, resumed))
+                self.assertEqual(visited, [2])
+                self.assertEqual(db.checkpoints, [(3, 2)])
+                self.assertFalse(db.cleared)
+                self.assertTrue(db.completed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,8 @@ from .heavy_job import heavy_job_lease
 from .host_pressure import automation_pause_reason
 from .llm import triage_page_for_runtime_review, with_deterministic_provenance
 from .parser_version import DETERMINISTIC_PARSER_VERSION
-from .parsers import iter_document_pages, native_pdf_page_count
+from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, iter_document_pages, native_pdf_page_count, web_snapshot_page_count
+from .io_budget import EvidenceIoBudget
 from .source_asset_storage import promote_page_assets
 from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
@@ -22,11 +23,13 @@ logger = logging.getLogger("climbing_ingest_worker")
 RENDERED_TABLE_PRESSURE_WAIT_SECONDS = 90.0
 
 
-def source_file_sha256(path: Path) -> str:
+def source_file_sha256(path: Path, io_budget: EvidenceIoBudget | None = None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
+            if io_budget:
+                io_budget.account(len(chunk))
     return digest.hexdigest()
 
 
@@ -62,16 +65,18 @@ def wait_for_rendered_table_capacity(runtime_settings: object, poll_interval_sec
 
 
 def process_job(db: Database, job: IngestionJob) -> bool:
+    started_at = time.monotonic()
     source_path = Path(job.storage_path)
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
-    if job.source_sha256 and source_file_sha256(source_path) != job.source_sha256.casefold():
+    io_budget = EvidenceIoBudget.for_source(source_path)
+    if job.source_sha256 and source_file_sha256(source_path, io_budget) != job.source_sha256.casefold():
         raise ValueError(
             f"Immutable source evidence hash mismatch for source document {job.source_document_id}."
         )
 
     config = get_config()
-    quantum_deadline = time.monotonic() + config.work_quantum_seconds
+    quantum_deadline = started_at + config.work_quantum_seconds
     runtime_settings = db.read_worker_runtime_settings()
     db.write_campaign_event(
         job=job,
@@ -96,6 +101,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
         db.clear_pending_candidates(job)
     page_count = job.next_page_number - 1
     is_pdf = job.media_type == "application/pdf" or source_path.suffix.casefold() == ".pdf"
+    is_web = job.media_type == WEB_SNAPSHOT_MEDIA_TYPE or source_path.name.casefold().endswith(".web-snapshot.zip")
     if is_pdf:
         total_page_count = native_pdf_page_count(source_path)
         if job.next_page_number > total_page_count + 1:
@@ -112,6 +118,14 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 )
 
         remaining_artifacts = remaining_pdf_pages()
+    elif is_web:
+        total_page_count = web_snapshot_page_count(source_path)
+        if job.next_page_number > total_page_count + 1:
+            raise ValueError("Ingestion checkpoint exceeds immutable web snapshot page count")
+        remaining_artifacts = iter_document_pages(
+            job.media_type, source_path, config.storage_dir, job.source_document_id, job.run_id,
+            page_range=(job.next_page_number, total_page_count), io_budget=io_budget,
+        )
     else:
         remaining_artifacts = [
             artifact for artifact in iter_document_pages(
@@ -124,8 +138,8 @@ def process_job(db: Database, job: IngestionJob) -> bool:
         if not db.cycle_allowed(job.run_id):
             db.yield_job(job)
             return False
-        if is_pdf and artifact.page_number != page_count + 1:
-            raise RuntimeError("Bounded PDF parser returned an unexpected page identity")
+        if (is_pdf or is_web) and artifact.page_number != page_count + 1:
+            raise RuntimeError("Bounded source parser returned an unexpected page identity")
         page_count += 1
         db.write_campaign_event(
             job=job,
@@ -182,7 +196,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 artifact_type="ocr_region_set_v2", extractor_name="region-grounded-ocr",
                 extractor_version=DETERMINISTIC_PARSER_VERSION,
                 payload={**artifact.artifact["ocrRegionSet"], "sourcePageId": page_id})
-        assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir)
+        assets = promote_page_assets(db, job=job, page=artifact, storage_dir=config.storage_dir, io_budget=io_budget)
         if assets:
             db.write_extraction_artifact(job=job, source_page_id=page_id,
                 artifact_type="source_asset_set_v1", extractor_name="lossless-source-crop",
@@ -273,7 +287,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
             next_page_number=artifact.page_number + 1,
             page_count=total_page_count,
         )
-        has_more_pages = (artifact.page_number < total_page_count if is_pdf
+        has_more_pages = (artifact.page_number < total_page_count if is_pdf or is_web
                           else artifact_index + 1 < len(remaining_artifacts))
         if has_more_pages and time.monotonic() >= quantum_deadline - 30:
             db.yield_job(job)
@@ -292,8 +306,8 @@ def process_job(db: Database, job: IngestionJob) -> bool:
             logger.info("Checkpointed ingestion run %s after page %s", job.run_id, artifact.page_number)
             return False
 
-    if is_pdf and page_count != total_page_count:
-        raise RuntimeError("Bounded PDF parser did not return every expected page")
+    if (is_pdf or is_web) and page_count != total_page_count:
+        raise RuntimeError("Bounded source parser did not return every expected page")
     if not db.cycle_allowed(job.run_id):
         db.yield_job(job)
         return False

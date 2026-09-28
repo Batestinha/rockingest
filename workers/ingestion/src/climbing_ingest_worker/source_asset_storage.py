@@ -11,6 +11,7 @@ from typing import Any, Mapping
 from uuid import NAMESPACE_URL, uuid5
 
 from .evidence import canonical_json, file_sha256, pixel_box
+from .io_budget import EvidenceIoBudget, PacedEvidenceWriter
 
 MAX_ASSET_PIXELS = 25_000_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
@@ -38,7 +39,8 @@ def store_lossless_crop(image: Any, *, box: Mapping[str, float], storage_dir: Pa
     return _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir)
 
 
-def _store_lossless_pixel_crop(image: Any, *, pixels: Any, storage_dir: Path) -> dict[str, Any]:
+def _store_lossless_pixel_crop(image: Any, *, pixels: Any, storage_dir: Path,
+                             io_budget: EvidenceIoBudget | None = None) -> dict[str, Any]:
     if (not isinstance(pixels,(list,tuple)) or len(pixels)!=4
             or any(isinstance(value,bool) or not isinstance(value,int) for value in pixels)
             or not 0 <= pixels[0] < pixels[2] <= image.width
@@ -51,7 +53,7 @@ def _store_lossless_pixel_crop(image: Any, *, pixels: Any, storage_dir: Path) ->
     descriptor, scratch = tempfile.mkstemp(prefix=".crop-", suffix=".png", dir=root)
     try:
         with os.fdopen(descriptor, "wb") as handle:
-            image.crop(pixels).save(handle, format="PNG")
+            image.crop(pixels).save(PacedEvidenceWriter(handle, io_budget) if io_budget else handle, format="PNG")
             handle.flush()
             os.fsync(handle.fileno())
         temporary = Path(scratch)
@@ -111,12 +113,13 @@ def persist_source_asset(db: Any, *, job: Any, source_page_id: str, crop: Mappin
     return {"assetId": asset_id, "evidenceId": evidence_id, **crop, "originalSha256": original_sha256, "sourceLocator": dict(source_locator)}
 
 
-def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> list[dict[str, Any]]:
+def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
+                        io_budget: EvidenceIoBudget | None = None) -> list[dict[str, Any]]:
     from PIL import Image
 
     if not page.source_page_id:
         return []
-    results = promote_captured_assets(db, job=job, page=page, storage_dir=storage_dir)
+    results = promote_captured_assets(db, job=job, page=page, storage_dir=storage_dir, io_budget=io_budget)
     if not page.image_storage_path:
         return results
     source_path = Path(page.image_storage_path)
@@ -176,7 +179,8 @@ def promote_page_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> l
     return results
 
 
-def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) -> list[dict[str, Any]]:
+def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path,
+                           io_budget: EvidenceIoBudget | None = None) -> list[dict[str, Any]]:
     """Promote verified captured image bytes without refetching a live URL."""
     from PIL import Image
     from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, _safe_zip_entry_name
@@ -212,7 +216,15 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) 
                 raise ValueError("Captured raster exceeds bounded decoding bytes; retain original and select a crop")
             # Never extract a caller-selected path. Only verified bytes are
             # decoded; the captured original remains intact in the archive.
-            data = archive.read(info)
+            if io_budget:
+                chunks: list[bytes] = []
+                with archive.open(info) as source:
+                    while chunk := source.read(1024 * 1024):
+                        chunks.append(chunk)
+                        io_budget.account(len(chunk))
+                data = b''.join(chunks)
+            else:
+                data = archive.read(info)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("Captured asset digest changed")
             with Image.open(io.BytesIO(data)) as image:
@@ -220,7 +232,7 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) 
                     raise ValueError("Captured animated image requires a reviewed single-frame asset")
                 boxes = captured_pixel_boxes(image.width, image.height)
                 for tile_index, pixels in enumerate(boxes):
-                    crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir)
+                    crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir, io_budget=io_budget)
                     locator = {**page.artifact.get("source", {}), "documentId":job.source_document_id,
                         "sourcePageId":page.source_page_id, "pageNumber":page.page_number, "pixelSource":"captured_asset",
                         "archiveStoragePath":entry, "originalAssetSha256":digest, "sourceDocumentSha256":job.source_sha256}
