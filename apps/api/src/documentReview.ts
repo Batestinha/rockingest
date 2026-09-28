@@ -10,6 +10,7 @@ import type { WorkspaceActor } from './workspaceAuthorization.js';
 import { webRouteTableCoverageIssues } from './sourceCoverage.js';
 import { CatalogPublicationRequestSchema } from './catalogPublication.js';
 import { SubjectPublicationRequestSchema } from './subjectPublicationProjection.js';
+import { indexCandidatePayloads } from './evidencePayloadIndex.js';
 
 type Row = Record<string, any>;
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -103,8 +104,11 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
     AND r.id=(SELECT latest.id FROM llm_runtime_reviews latest WHERE latest.ingestion_run_id=r.ingestion_run_id
       AND latest.source_page_id=r.source_page_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)
     ORDER BY f.id`, [runId])).rows as Row[];
+  const candidateForPayload = findings.length
+    ? indexCandidatePayloads(candidates as (Row & { id: string; raw_payload: unknown })[])
+    : () => undefined;
   const issues: Row[] = findings.map(f => ({ id: f.id, kind: 'finding', pageId: f.source_page_id,
-    candidateId: candidates.find(c=>evidenceHash(c.raw_payload)===evidenceHash(f.current_value_json))?.id, findingType:f.finding_type, currentValue: f.current_value_json, suggestedValue: f.suggested_value_json, evidence: f.citation_json,
+    candidateId: candidateForPayload(f.current_value_json), findingType:f.finding_type, currentValue: f.current_value_json, suggestedValue: f.suggested_value_json, evidence: f.citation_json,
     citedText: f.evidence_text, rationale: f.reason, revision: evidenceHash(f) }));
   for (const candidate of candidates) {
     if (!candidate.proposal_id || candidate.proposed_decision_json?.decision === 'needs_more_context' || !candidate.source_citations?.length) {

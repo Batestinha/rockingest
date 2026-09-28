@@ -268,6 +268,29 @@ is requested after Cabo completes; its source SHA-256 is
 That source has not yet been imported, and this pending test is not acceptance
 evidence.
 
+### Source review lookup latency (2026-09-28)
+
+Native Cabo source-detail reads returned 200 after 9,261 and 16,902 ms while
+the source remained at 36 prepared pages. Other watcher reads received 502.
+The finding-to-candidate lookup repeatedly hashed both payloads for every
+candidate considered. It now builds a request-local canonical-hash lookup,
+preserves the first candidate in the existing query order and leaves unmatched
+findings unbound. An empty finding list does not build the lookup. No review
+fingerprint, source binding, authorization or approval rule changes.
+
+Two focused tests cover canonical object ordering, duplicate first matches,
+array ordering, null values, unmatched facts and rebuilding for a later read.
+The bounded API type check passes. A synthetic comparison at 371 candidates
+and 272 findings returns identical candidate identities and takes 29 ms rather
+than 3,727 ms for matching alone; this is not a native HTTP latency result.
+A read-only repeatable-read comparison of the approved 121-page QA source
+with 1,506 candidates returns an identical complete workspace and the same
+review-set SHA-256. That QA source has no runtime findings. The receipts are
+`production-cabo-source-detail-timing-before-20260928.json`,
+`review-payload-index-benchmark-20260928.json` and
+`review-payload-index-qa-readonly-20260928.json`. Native verification after an
+API-only release remains pending.
+
 The native QA source stability query reports 121 HTML pages, zero OCR region
 sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
 writes. Its receipt is `qa-cabo-html-evidence-stability-20260928.json`
