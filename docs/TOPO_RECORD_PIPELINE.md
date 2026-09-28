@@ -236,10 +236,11 @@ work. If sign-in, account identity, model access, or either gold gate fails,
 record the blocker and stop before default enablement. A model comparison uses
 the same sealed source bytes and the same verifier and human review gate.
 
-After zero-issue QA downloads, land and release Platform's strict Viewer
-projection, append-only migration 073, backward-compatible five/six-job
-heavy-work dispatcher, and signed topo profile transition first. Preserve the
-currently deployed Platform application and host-tool changes. Then land Rockingest on a clean
+Qualify and release Platform's strict Viewer projection, append-only migration
+073, backward-compatible five/six-job heavy-work dispatcher, and signed topo
+profile transition before releasing Rockingest's new pending-work probe.
+Preserve the currently deployed Platform application and host-tool changes.
+After zero-issue QA downloads, enable the default and land Rockingest on a clean
 `main` commit and use `ops/direct-release/deploy.py` with only changed image
 roles (`api`, `web`, `gateway`, `ingestion`, `web-capture`, `automation`) and `--migrate`
 for pending migrations 047 through 050. The production preflight found the

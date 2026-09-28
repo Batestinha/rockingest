@@ -13,7 +13,7 @@ page/image binding audit passes all 121 original page digests, ordered rows and
 Its 121 page checks and 1,230 image decisions are being appended through the
 normal QA API; Cabo approval and downloaded-v2 gold verification remain pending.
 The default flag stays off. Production sources are staged and hash verified,
-with no database import or release yet.
+with no database import or Rockingest release yet.
 
 Platform qualification exposed a missing Viewer projection in the deployed
 provider. The retained implementation is ported as append-only migration 073,
@@ -27,6 +27,19 @@ The reconciled 073 sequence passes migration-list checks, full native migration
 application/verification, the 056/057/070/073 SQL checks, and 29 real-database
 Viewer/session/logout API checks. Production's applied 070/071 digests match
 the preserved source files exactly.
+
+The independently qualified Platform prerequisite is published on clean `main`
+at `47f5268785cedcb3cf2c106457b09c24d6f9bbff` and released with only its API
+image changed, digest `sha256:777ffa84d7e6d7c9049d493a0c069f7d26ec98ee7d0cc5ec37cf60e2ede26673`.
+A verified private production database backup precedes native migrations
+072/073; full native migration verification passes. Guarded activation passed
+all nine workspace probes, and service/container checks pass. The three changed
+host tools are installed; native provenance verifies all 32 Git-bound files
+against that same commit. The signed topo profile transition passed with profile
+SHA-256 `87943db80308c4116c720270aa6b2a3291800143f3d9f0c24ce5e65d55cdf6f3`
+and signed inventory `b28fc7bbcb21c574e2c47c6e80608e1551d09ebe44560353d3b60845fd2d70cb`.
+All six enabled services verified and the scheduler timer resumed. These
+prerequisites do not enable Rockingest's qualification flag.
 
 ## Retained qualification history
 
