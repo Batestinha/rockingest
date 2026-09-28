@@ -91,14 +91,13 @@ not the qualification source. The exact comparison receipt is
 `/home/sidecar/rockingest-qualification-20260926/exact-source-qualification.json`.
 
 The frozen Cabo manifest contains **zero screenshots and zero captured assets**.
-Its original archive contains HTML blobs only. Therefore the Cabo model run,
-image assessment, full export qualification, default flag enablement, and
-production rollout are blocked. Recovery requires contemporaneous page pixels
-with verifiable capture provenance for all 121 frozen pages, including the two
-blank HTML pages. Current Wix image URLs and new renders do not satisfy this
-gate. Keep the flag off and preserve the frozen manifest while searching
-immutable capture storage or backups. If no matching historical image evidence
-exists, record the blocker and do not publish the v2 Cabo export.
+Its original archive contains HTML blobs only, so that source version remains
+ineligible for full image-based v2 qualification. Recovery would require
+contemporaneous page pixels with verifiable capture provenance for all 121
+frozen pages, including the two blank HTML pages. Current Wix image URLs and
+new renders cannot supply its historical evidence. Preserve that manifest and
+its historical exports. The separately sealed new version below qualifies
+against its own captured bytes and images.
 
 ### New Cabo source version with media
 
@@ -203,8 +202,8 @@ the same isolated stack. A root-only QA auth import succeeded from the second
 user-authorized device sign-in; a SHA-256 fingerprint of its account identifier
 matches the existing production cache. Temporary login and source credential
 files were removed. The first device sign-in timed out, and no token or API
-key was substituted. Model, visual review, approval, export, and rollout gates
-remain open for Cabo and production; Baía's QA gate is recorded below.
+key was substituted. Both full QA gates subsequently passed on 2026-09-28;
+production revisions still require their own source-bound passes and review.
 
 The QA image canary reached Sol through the pinned automation runtime and
 correctly inspected the exact first Baía page at high effort. The Codex
@@ -212,9 +211,9 @@ child needs a writable private `/tmp` mount root for bubblewrap; the topo
 service now supplies one while keeping its read-only root filesystem and
 model-tool credential deny profile. The QA Cabo ingestion also exposed two
 oversized captured photographs; the worker now promotes exact lossless tiles
-while retaining each sealed original. The run passed its former page 18
-failure and continues from checkpoints. The flag stays off until both full
-gold gates and human review pass.
+while retaining each sealed original. That QA run resumed from its page-18
+checkpoint and completed all 121 pages. Default enablement followed the
+completed gold comparisons and human reviews.
 
 The final Baía QA job `79f4361c-3bcf-4f71-ae66-31d27e5187ec` completed both
 passes on all five exact PDF pages. Its one source-only retry restored the
@@ -224,42 +223,52 @@ Visual checks and source-bound image decisions produced revision
 issues, and approved v2 artifact SHA-256
 `d63883c3a69e8e2bf687b26c486f4d3f3ef449e7922c73c2a507a8251a16bbf9`.
 The isolated browser downloaded that v2 JSON and compared it with the API
-response. Export returned `409` before approval and `200` after it. Cabo's
-121-page job remains active; no default enablement or production release has
-occurred.
+response. Export returned `409` before approval and `200` after it.
 
-Complete the isolated current-branch QA stack, apply the
-append-only migrations, and check the Baía and full Cabo passes in the browser
-and downloaded JSON. Confirm exact 76 and 862 route counts, repeated rows,
-shared numbers, blank projects, translations, hierarchy, first ascents, and
-`EXPO!`; exercise partial capture, unreadable image, malformed output, rate
-limit, interrupted lease, stale review, and historical v1 downloads. Only a
-zero-discrepancy, human-approved run can justify switching the default flag on
-and releasing from a clean `main` commit with the direct release procedure.
+Cabo QA job `78d9a673-c55d-4fcf-8dd5-3736e3e3c7d9` completed 121 extraction
+and 121 source-only census passes, followed by the one allowed cycle of 31
+directed pass assignments. Source-bound image corrections and page checks
+produced approved revision `26c6adc8-cd69-4c20-a022-59193b2ab47f`: 862 printed
+route rows, 1,336 records, 2,051 image assessments and zero source, citation,
+image or review issues. Its actual browser download has SHA-256
+`7ffdf56e2139eb7a662d7195e36d062713205e1008d8a86ea6e1b0671177b234`.
+The independent gold comparison covers repeated rows, shared numbers, blank
+projects, translations, hierarchy, first ascents and `EXPO!`.
+
+The isolated qualification also covers partial capture, unreadable images,
+malformed model output, rate limits, interrupted leases, stale reviews,
+diagram-only numbers, ordinary PDF/image/DOCX/ZIP uploads and retained v1
+downloads. Receipts and source-specific decisions are recorded in
+`TOPO_SOURCE_QUALIFICATION.md` and the retained qualification directory.
 
 ## Release gate and rollback
 
-Keep the production flag off while either gold receipt has an unresolved
+Keep the production flag off while either QA gold receipt has an unresolved
 source, citation, image, model, or review issue. Check the commissioned QA
 account fingerprint against the existing production cache before any model
 work. If sign-in, account identity, model access, or either gold gate fails,
 record the blocker and stop before default enablement. A model comparison uses
 the same sealed source bytes and the same verifier and human review gate.
 
-Qualify and release Platform's strict Viewer projection, append-only migration
-073, backward-compatible five/six-job heavy-work dispatcher, and signed topo
-profile transition before releasing Rockingest's new pending-work probe.
-Preserve the currently deployed Platform application and host-tool changes.
-After zero-issue QA downloads, enable the default and land Rockingest on a clean
-`main` commit and use `ops/direct-release/deploy.py` with only changed image
-roles (`api`, `web`, `gateway`, `ingestion`, `web-capture`, `automation`) and `--migrate`
-for pending migrations 047 through 050. The production preflight found the
-retained migration ceiling at 046 and no native topo revisions or export
-approvals; historical QA exports remain separate retained evidence. Preserve the prior direct-release images and all
-immutable approvals. In production, run the exact container-only sealed Cabo
-import and ingest the exact Baía PDF, rerun both source-bound model passes,
+Platform's strict Viewer projection, append-only migration 073,
+backward-compatible five/six-job dispatcher and signed topo profile transition
+were released before Rockingest's new pending-work probe. Rockingest's direct
+release applied migrations 047 through 050 and enabled the default after both
+QA downloads passed. Later releases use clean `main` commits and
+`ops/direct-release/deploy.py` with only changed image roles; migration is
+required only for new schema or access changes. Preserve the deployed Platform
+changes, prior direct-release images and all immutable approvals.
+
+Both exact sources are imported in production. Baía has completed its native
+passes and real-identity review; its approved revision
+`49cf5a8d-b027-4119-b8a7-4a0aa5c3583c` downloaded with zero issues. Its
+RockDB source-copy binding is verified. Cabo's production qualification
+remains pending. Finish its native source ingestion and both model passes,
 inspect and correct source/image issues, and approve under the real Platform
 reviewer identity. Confirm `409` before approval, both downloaded v2 JSON
 files after approval, and retained v1 downloads in the browser. If the
 production canary fails, disable the flag or restore the prior direct release;
-do not delete earlier revisions or images.
+do not delete earlier revisions or images. The agreed scope finishes approved
+exports and RockDB integration without publishing live Catalog records.
+The exact user-supplied 2020 Baía PDF is a follow-up conflict qualification
+after Cabo completes; preserve both source versions and prior approvals.
