@@ -117,6 +117,26 @@ recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
 
+### Native Hub capacity status (2026-09-28)
+
+A native pending ingestion probe was deferred before it received a host request,
+while the Hub reported an idle queue as busy. Published Platform main
+`8998fe5c9d689545f6aa81ee8a900468b92867ab` now includes provider admission
+deferrals in the existing `waiting_for_capacity` state. Resource gates, queued
+counts and the public schema are unchanged; private reasons remain excluded.
+All 15 focused scheduler checks pass. The narrow installer waited for active
+work to end, replaced only the scheduler and verified all 32 source bindings.
+Its prior files and provenance remain available for rollback.
+
+The retained human Firefox verifies the native workload endpoint and rendered
+waiting state without writes. Its receipt is
+`production-hub-capacity-status-ui-20260928.json` (SHA-256
+`8530fb4a43d9ea2fe90dd9aeb44facb4aa5d54073909cec932af77782ab01436`).
+Cabo's first native claim with ingestion image `f9ecaa3` was interrupted by
+the host I/O pressure guard at 17:12 UTC. It retained 13 complete pages and
+12 promoted originals on page 14; it reported no timeout, OOM or source integrity
+failure. The Hub status fix does not establish completed Cabo qualification.
+
 ### RockDB source binding and Catalog review wiring (2026-09-28)
 
 The retained production Firefox reads RockDB capabilities and Catalog search
