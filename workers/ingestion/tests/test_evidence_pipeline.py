@@ -12,7 +12,7 @@ from climbing_ingest_worker.ocr_regions import apply_action
 from climbing_ingest_worker.parsers import DoclingParser, PageArtifact
 from climbing_ingest_worker.db import IngestionJob
 from climbing_ingest_worker.parsers import WEB_SNAPSHOT_MEDIA_TYPE
-from climbing_ingest_worker.source_asset_storage import store_lossless_crop, promote_page_assets
+from climbing_ingest_worker.source_asset_storage import captured_pixel_boxes, store_lossless_crop, promote_page_assets
 
 
 class EvidencePipelineTest(unittest.TestCase):
@@ -92,6 +92,46 @@ class EvidencePipelineTest(unittest.TestCase):
             page.artifact["imageRegions"][0]["sha256"]="b"*64
             with self.assertRaisesRegex(ValueError,"content-addressed"):
                 promote_page_assets(object(),job=job,page=page,storage_dir=root)
+
+    def test_oversized_captured_raster_tiles_cover_original_without_resampling(self):
+        boxes = captured_pixel_boxes(6587, 4392)
+        self.assertEqual(len(boxes), 4)
+        self.assertEqual(boxes, [(0, 0, 3584, 3584), (3584, 0, 6587, 3584),
+                                 (0, 3584, 3584, 4392), (3584, 3584, 6587, 4392)])
+        self.assertEqual(sum((right-left)*(bottom-top) for left,top,right,bottom in boxes), 6587*4392)
+        self.assertTrue(all((right-left)*(bottom-top) <= 25_000_000 for left,top,right,bottom in boxes))
+        self.assertEqual(captured_pixel_boxes(80, 60), [(0, 0, 80, 60)])
+        with self.assertRaisesRegex(ValueError, "40 million"):
+            captured_pixel_boxes(10000, 10000)
+
+    def test_static_captured_gif_promotes_and_animated_gif_requires_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            still=Image.new("RGB",(40,30),"blue")
+            animated=Image.new("RGB",(40,30),"red")
+            single=io.BytesIO();still.save(single,format="GIF")
+            multiple=io.BytesIO();still.save(multiple,format="GIF",save_all=True,
+                append_images=[animated],duration=[100,100],loop=0)
+            blobs=[]
+            archive=root/"capture.zip"
+            with zipfile.ZipFile(archive,"w") as handle:
+                for data in (single.getvalue(),multiple.getvalue()):
+                    digest=hashlib.sha256(data).hexdigest()
+                    entry=f"blobs/sha256/{digest[:2]}/{digest}"
+                    handle.writestr(entry,data)
+                    blobs.append((digest,entry))
+            job=IngestionJob("run","document",str(archive),WEB_SNAPSHOT_MEDIA_TYPE,"capture.zip","a"*64)
+            def page(index):
+                digest,entry=blobs[index]
+                return PageArtifact(1,100,100,None,None,{"imageRegions":[
+                    {"archiveStoragePath":entry,"sha256":digest,"mediaType":"image/gif"}]},"page")
+            with patch("climbing_ingest_worker.source_asset_storage.persist_source_asset",
+                side_effect=lambda db,**args:args):
+                result=promote_page_assets(object(),job=job,page=page(0),storage_dir=root)
+                self.assertEqual(len(result),1)
+                self.assertEqual(result[0]["original_sha256"],blobs[0][0])
+                with self.assertRaisesRegex(ValueError,"animated image"):
+                    promote_page_assets(object(),job=job,page=page(1),storage_dir=root)
 
     def test_uncaptured_web_image_references_do_not_exhaust_asset_limit(self):
         with tempfile.TemporaryDirectory() as directory:

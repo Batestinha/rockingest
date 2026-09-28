@@ -1,0 +1,5 @@
+FROM caddy:2-alpine
+
+# The upstream binary carries a file capability. Development's unprivileged,
+# no-new-privileges services cannot exec it until that capability is removed.
+RUN apk add --no-cache libcap && setcap -r /usr/bin/caddy && apk del libcap

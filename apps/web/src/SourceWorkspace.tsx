@@ -360,7 +360,8 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
   </Card>;
 }
 
-export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;access:WorkspaceAccess;onBack:()=>void}){
+export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument}:{sourceId:string;access:WorkspaceAccess;
+  onBack:()=>void;onOpenDocument:(documentId:string)=>void}){
   const {message,modal}=App.useApp();const [documentId,setDocumentId]=useState<string>();const [cycleId,setCycleId]=useState<string>();
   const [view,setView]=useState<"review"|"history">();
   const [snapshotPage,setSnapshotPage]=useState(1);
@@ -405,6 +406,7 @@ export function SourceDetailScreen({sourceId,access,onBack}:{sourceId:string;acc
     <Button type="link" icon={<ArrowLeft size={16}/>} onClick={onBack}>Source queue</Button>
     <div className="page-heading"><div><Text className="eyebrow">{web?"MONITORED URL":"FILE SOURCE"}</Text><Title level={2}>{web?"Snapshot history":"Processing history"}</Title></div>
       <Space><Button icon={<RefreshCw size={16}/>} onClick={reload}>Refresh</Button>
+        {detail.source.documentId?<Button onClick={()=>onOpenDocument(detail.source.documentId!)}>Review topo records</Button>:null}
         {access.configure&&!detail.retired?<Button danger disabled={busy} onClick={()=>modal.confirm({title:web?"Retire URL?":"Remove source?",
           content:web?"Future checks will stop. Unsubmitted work will be abandoned and live storage purged. Existing RockDB receipts remain.":
             "Unsubmitted work will be abandoned and live storage purged. Existing RockDB receipts remain.",

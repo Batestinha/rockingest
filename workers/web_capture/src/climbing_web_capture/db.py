@@ -628,6 +628,8 @@ class WebCaptureDatabase:
         job: CheckJob,
         result: CaptureResult,
         previous_snapshot_id: str | None,
+        *,
+        queue_pdf_attachments: bool = True,
     ) -> dict[str, str]:
         if not result.changed:
             raise ValueError("finalize_changed requires at least one source change.")
@@ -707,7 +709,8 @@ class WebCaptureDatabase:
                     connection.execute("""INSERT INTO source_versions(workspace_document_id,source_document_id,predecessor_id)
                       VALUES(%s,%s,(SELECT id FROM source_versions WHERE workspace_document_id=%s AND source_document_id=%s ORDER BY created_at DESC,id DESC LIMIT 1)) ON CONFLICT(workspace_document_id,source_document_id) DO NOTHING""",
                       [job.source_id,source_document_id,job.source_id,previous['source_document_id'] if previous else None])
-                    self._queue_pdf_attachments(connection,job,result,snapshot_id)
+                    if queue_pdf_attachments:
+                        self._queue_pdf_attachments(connection,job,result,snapshot_id)
 
                     for change in result.changes:
                         current_page_version_id = page_version_ids.get(str(change["normalizedUrl"]))
@@ -878,6 +881,8 @@ class WebCaptureDatabase:
                 http_status,
                 content_sha256,
                 content_storage_path,
+                screenshot_sha256,
+                screenshot_storage_path,
                 semantic_sha256,
                 relevant_asset_sha256s,
                 change_fingerprint_sha256,
@@ -885,23 +890,25 @@ class WebCaptureDatabase:
                 capture_metadata_json,
                 captured_at
               )
-              VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+              VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
               ON CONFLICT (
                 web_source_id,
                 normalized_url,
                 content_sha256,
-                change_fingerprint_sha256
+                change_fingerprint_sha256,
+                screenshot_sha256
               ) DO NOTHING
-              RETURNING id
+              RETURNING id, screenshot_sha256, screenshot_storage_path
             )
-            SELECT id::text FROM inserted
+            SELECT id::text, screenshot_sha256, screenshot_storage_path FROM inserted
             UNION ALL
-            SELECT existing.id::text
+            SELECT existing.id::text, existing.screenshot_sha256, existing.screenshot_storage_path
             FROM web_page_versions existing
             WHERE existing.web_source_id = %s
               AND existing.normalized_url = %s
               AND existing.content_sha256 = %s
               AND existing.change_fingerprint_sha256 = %s
+              AND existing.screenshot_sha256 IS NOT DISTINCT FROM %s
             LIMIT 1
             """,
             [
@@ -915,6 +922,8 @@ class WebCaptureDatabase:
                 page.http_status,
                 page.raw_sha256,
                 str(page.raw_storage_path),
+                page.screenshot_sha256,
+                str(page.screenshot_storage_path) if page.screenshot_storage_path else None,
                 page.semantic_sha256,
                 page.relevant_asset_sha256s,
                 page.change_fingerprint_sha256,
@@ -925,10 +934,16 @@ class WebCaptureDatabase:
                 page.normalized_url,
                 page.raw_sha256,
                 page.change_fingerprint_sha256,
+                page.screenshot_sha256,
             ],
         ).fetchone()
         if row is None:
             raise RuntimeError(f"Could not persist page version for {page.normalized_url}.")
+        if page.screenshot_sha256 is not None and (
+            row["screenshot_sha256"] != page.screenshot_sha256
+            or row["screenshot_storage_path"] != str(page.screenshot_storage_path)
+        ):
+            raise RuntimeError(f"Existing page version has different image evidence for {page.normalized_url}.")
         return str(row["id"])
 
     @staticmethod

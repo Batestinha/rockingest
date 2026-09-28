@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {evidenceHash} from './evidenceReviewStore.js';
 import {type SourceUnit,type TopoIssue,type TopoPage,type TopoRecord} from './topoRecords.js';
+import {matchesRenderedHtmlNote} from './topoHtmlText.js';
 
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Id=z.string().uuid();
@@ -20,8 +21,8 @@ export interface TopoModelPass { id:string;source_page_id:string;pass_kind:strin
   inventory_sha256:string;image_sha256:string;raw_sha256:string|null;
   model:string;reasoning_effort:string;output_json:unknown;output_sha256:string }
 export interface TopoImageAssessment {pageId:string;imageSha256:string;regionKey:string;
-  decision:'cited_labels'|'no_route_labels'|'unresolved';labels:string[];sourcePassId:string|null;
-  humanCorrectionId?:string}
+  decision:'cited_labels'|'no_route_labels'|'unresolved'|'unlinked_labels';labels:string[];sourcePassId:string|null;
+  humanCorrectionId?:string;sourceAssetSha256?:string}
 
 const routeKinds=new Set(['sport_route','boulder_problem','multipitch_route']);
 const comparableFields=['name','grade','label','sectorName','areaName','subsectorName','type','style',
@@ -29,6 +30,7 @@ const comparableFields=['name','grade','label','sectorName','areaName','subsecto
   'sitStart','classification','safetyWarnings'] as const;
 const printedPdfFields=['name','grade','label','sectorName','description','firstAscent',
   'sitStart','classification','safetyWarnings'] as const;
+// HTML display whitespace is comparison-only; records keep the source values.
 function printedColumns(value:unknown):unknown {
   if(!Array.isArray(value))return null;
   const columns=[];
@@ -39,15 +41,89 @@ function printedColumns(value:unknown):unknown {
       typeof column.header!=='string'||typeof column.rawValue!=='string'||
       Object.keys(column).some(key=>!['columnIndex','header','rawValue','domPath'].includes(key))||
       column.domPath!==undefined&&typeof column.domPath!=='string')return null;
-    columns.push({columnIndex:column.columnIndex,header:column.header,rawValue:column.rawValue});
+    columns.push({columnIndex:column.columnIndex,header:displayText(column.header),
+      rawValue:displayText(column.rawValue)});
   }
   return columns;
+}
+function observedWebColumns(value:unknown,source:NonNullable<SourceUnit['columns']>):unknown {
+  if(!Array.isArray(value)||value.length!==source.length)return null;
+  if(value.every(item=>item&&typeof item==='object'&&!Array.isArray(item)&&
+    ['header,value','header,rawValue'].includes(Object.keys(item).sort().join(','))&&
+    typeof item.header==='string'&&
+    typeof (Object.hasOwn(item,'value')?item.value:item.rawValue)==='string'))
+    return printedColumns(value.map((item,index)=>({columnIndex:source[index]!.columnIndex,
+      header:item.header as string,rawValue:(Object.hasOwn(item,'value')?item.value:item.rawValue) as string})));
+  return printedColumns(value);
 }
 function same(a:unknown,b:unknown):boolean{
   return a!==undefined&&b!==undefined&&evidenceHash(a)===evidenceHash(b);
 }
+function displayText(value:string):string {return value.replace(/[\s\u200b]+/gu,' ').trim();}
+function sameDisplayField(observed:unknown,printed:unknown):boolean {
+  return typeof observed==='string'&&typeof printed==='string'?
+    displayText(observed)===displayText(printed):same(observed,printed);
+}
+function sameDisplayHeadings(observed:string[],printed:string[]):boolean {
+  return same(observed.map(displayText),printed.map(displayText));
+}
+function sameDisplayNotes(observed:{heading:string;text:string}[],printed:{heading:string;text:string}[]):boolean {
+  const normalized=(notes:typeof observed)=>notes.map(note=>({heading:displayText(note.heading),text:displayText(note.text)}));
+  return same(normalized(observed),normalized(printed));
+}
+function sameRenderedNotes(observed:{heading:string;text:string}[],records:TopoRecord[],page:TopoPage):boolean {
+  return observed.length===records.length&&records.every((record,index)=>{
+    const note=observed[index]!;
+    return displayText(note.heading)===displayText(String(record.fields.heading??''))&&
+      (sameDisplayField(note.text,record.fields.text)||matchesRenderedHtmlNote(page,
+        record.citations.text?.locator.sectionKey,note.text,record.fields.text));
+  });
+}
+function omitsStandaloneLocationLabel(record:TopoRecord,page:TopoPage,field:string,
+  observed:unknown,expected:unknown):boolean {
+  if(record.kind!=='area'||field!=='description'||typeof observed!=='string'||
+    typeof expected!=='string'||!expected.endsWith('\nLocation')||
+    observed!==expected.slice(0,-'\nLocation'.length))return false;
+  const artifact=page.artifact;
+  if(!artifact||typeof artifact!=='object'||Array.isArray(artifact))return false;
+  const source=artifact as Record<string,unknown>;
+  const sectionKey=record.citations.description?.locator.sectionKey;
+  const section=Array.isArray(source.sections)?source.sections.find(item=>item&&
+    typeof item==='object'&&!Array.isArray(item)&&
+    (item as Record<string,unknown>).sectionKey===sectionKey) as Record<string,unknown>|undefined:undefined;
+  const bodyBlockKeys=section?.bodyBlockKeys;
+  if(section?.bodyText!==expected||!Array.isArray(bodyBlockKeys)||bodyBlockKeys.length<2)return false;
+  const lastKey=bodyBlockKeys[bodyBlockKeys.length-1];
+  return Array.isArray(source.textBlocks)&&source.textBlocks.some(item=>item&&
+    typeof item==='object'&&!Array.isArray(item)&&
+    (item as Record<string,unknown>).blockKey===lastKey&&
+    (item as Record<string,unknown>).text==='Location');
+}
 function issue(code:string,pageId:string,message:string,sourceUnitKey?:string,field?:string):TopoIssue {
   return {code,pageId,message,...(sourceUnitKey?{sourceUnitKey}:{}),...(field?{field}:{})};
+}
+
+/** One retry cycle may rerun each affected pass kind once on a source page. */
+export function planTopoDiscrepancyRetry(issues:readonly TopoIssue[],units:readonly SourceUnit[]) {
+  const extractionCodes=new Set(['model_field_mismatch','model_source_columns','model_route_count',
+    'model_route_kind','model_record_count','model_image_region_mismatch',
+    'unsupported_model_kind','unsupported_model_unit']);
+  const byPage=new Map<string,{extraction:TopoIssue[];source_census:TopoIssue[]}>();
+  for(const issue of issues) {
+    if(!issue.pageId)continue;
+    const kind=extractionCodes.has(issue.code)?'extraction':
+      issue.code.startsWith('source_census_')||['census_record_difference','duplicate_census_row'].includes(issue.code)
+        ?'source_census':null;
+    if(!kind)continue;
+    const page=byPage.get(issue.pageId)??{extraction:[],source_census:[]};
+    page[kind].push(issue);
+    byPage.set(issue.pageId,page);
+  }
+  return [...byPage].flatMap(([pageId,page])=>(['extraction','source_census'] as const)
+    .filter(kind=>page[kind].length).map(kind=>({pageId,kind,issues:page[kind].map(issue=>{
+      const ordinal=units.find(unit=>unit.key===issue.sourceUnitKey)?.locator.routeOrdinal;
+      return {...issue,...(Number.isSafeInteger(ordinal)?{routeOrdinal:ordinal}:{})};
+    })})));
 }
 
 /** Model output is evidence only after both passes match the same immutable input. */
@@ -70,9 +146,16 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
     const pagePasses=input.passes.filter(pass=>pass.source_page_id===page.id);
     const parsed:Record<string,{id:string;result:z.infer<typeof Extraction>|z.infer<typeof Census>}>={};
     for(const kind of ['extraction','source_census'] as const) {
-      const selectedKind=kind==='extraction'&&pagePasses.some(pass=>pass.pass_kind==='discrepancy_retry')?
-        'discrepancy_retry':kind;
-      const candidates=pagePasses.filter(pass=>pass.pass_kind===selectedKind&&pass.pass_number===1);
+      const retry=pagePasses.find(pass=>pass.pass_kind==='discrepancy_retry'&&
+        pass.pass_number===(kind==='extraction'?1:2))??
+        pagePasses.find(pass=>pass.pass_kind==='discrepancy_retry'&&pass.pass_number===1);
+      const retryEnvelope=retry?Envelope.safeParse(retry.output_json):null;
+      const retryResult=retryEnvelope?.success?retryEnvelope.data.result:null;
+      const retryMatches=kind==='extraction'?Extraction.safeParse(retryResult).success:
+        Census.safeParse(retryResult).success;
+      const selectedKind=retry&&retryMatches?'discrepancy_retry':kind;
+      const candidates=pagePasses.filter(pass=>pass.pass_kind===selectedKind&&
+        pass.pass_number===(selectedKind==='discrepancy_retry'?retry!.pass_number:1));
       if(candidates.length!==1) {issues.push(issue('model_pass_missing',page.id,`Page ${page.pageNumber} needs one ${kind} pass`));continue;}
       const pass=candidates[0]!;
       const envelope=Envelope.safeParse(pass.output_json);
@@ -109,13 +192,23 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         if(seen.length!==1) {issues.push(issue('model_route_count',page.id,`Model extraction has ${seen.length} observations for a printed row`,unit.key));continue;}
         const record=records.find(candidate=>candidate.sourceUnitKey===unit.key&&routeKinds.has(candidate.kind));
         if(!record||seen[0]!.kind!==record.kind) {issues.push(issue('model_route_kind',page.id,'Model route kind differs from printed source',unit.key));continue;}
+        const columnsMatch=!unit.columns||same(observedWebColumns(seen[0]!.fields.sourceColumns,unit.columns),
+          printedColumns(unit.columns));
+        if(!columnsMatch) {
+          issues.push(issue('model_source_columns',page.id,'Model extraction did not reproduce every printed table cell',unit.key));
+          continue;
+        }
+        // The independent model may return raw ordered cells instead of the
+        // parser's named projection. Infer absent named fields only after all
+        // ordered displayed cells match; an explicit conflicting value still fails.
+        const observedFields=unit.columns?{...record.fields,...seen[0]!.fields}:seen[0]!.fields;
         for(const field of comparableFields) {
           const expected=record.fields[field];
           if(expected===undefined)continue;
-          const actual=seen[0]!.fields[field];
-          if(actual===undefined||!same(actual,expected))
+          const actual=observedFields[field];
+          if(actual===undefined||!(unit.columns?sameDisplayField(actual,expected):same(actual,expected)))
             issues.push(issue('model_field_mismatch',page.id,`Model ${field} differs from printed source`,unit.key,field));
-          else record.fields[field]=actual;
+          else record.fields[field]=unit.columns?expected:actual;
         }
         record.extraction='codex';
       }
@@ -130,7 +223,10 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
           issues.push(issue('model_record_count',page.id,`Model extraction has ${seen.length} observations for a printed place or note`,record.sourceUnitKey));
           continue;
         }
-        for(const [field,value] of Object.entries(record.fields))if(!same(seen[0]!.fields[field],value))
+        for(const [field,value] of Object.entries(record.fields))if(!same(seen[0]!.fields[field],value)&&
+          !omitsStandaloneLocationLabel(record,page,field,seen[0]!.fields[field],value)&&
+          !(field==='text'&&['access_note','safety_note'].includes(record.kind)&&
+            matchesRenderedHtmlNote(page,record.citations.text?.locator.sectionKey,seen[0]!.fields[field],value)))
           issues.push(issue('model_field_mismatch',page.id,`Model ${field} differs from printed source`,record.sourceUnitKey,field));
         record.extraction='codex';
       }
@@ -151,8 +247,9 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         }
         const record=records.find(candidate=>candidate.sourceUnitKey===unit.key&&routeKinds.has(candidate.kind));
         if(!record)continue;
+        const columnsMatch=!unit.columns||same(printedColumns(entry.fields.sourceColumns),printedColumns(unit.columns));
         if(unit.columns) {
-          if(!same(printedColumns(entry.fields.sourceColumns),printedColumns(unit.columns)))
+          if(!columnsMatch)
             issues.push(issue('source_census_columns',page.id,'Census did not reproduce every printed table cell',unit.key));
         } else {
           for(const field of printedPdfFields) {
@@ -163,21 +260,43 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         }
         if(!same(entry.fields.routeKind,record.kind))
           issues.push(issue('source_census_route_kind',page.id,'Independent route kind differs from the source record',unit.key));
+        // A web census can report only ordered source cells. A cell mismatch is
+        // already blocking above; it must not invent missing normalized-field
+        // differences. Explicit normalized fields still override and compare.
+        const observedFields=unit.columns?{...record.fields,...entry.fields}:entry.fields;
         for(const field of comparableFields)if(record.fields[field]!==undefined&&
-          !same(entry.fields[field],record.fields[field]))
+          !(unit.columns?sameDisplayField(observedFields[field],record.fields[field]):
+            same(observedFields[field],record.fields[field])))
           issues.push(issue('census_record_difference',page.id,`Independent ${field} differs from the record`,unit.key,field));
       }
       for(let ordinal=0;ordinal<rows.length;ordinal++)if(!ordinals.has(ordinal))
         issues.push(issue('source_census_missing_row',page.id,
           `Source census omitted printed row ${ordinal+1}`,rows[ordinal]!.key));
       const headings=pageUnits.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText);
-      if(!same(census.headings,headings))issues.push(issue('source_census_headings',page.id,'Printed headings differ from the independent census'));
-      const notes=records.filter(record=>['access_note','safety_note'].includes(record.kind)&&
-        byUnit.get(record.sourceUnitKey)?.pageId===page.id).map(record=>({heading:String(record.fields.heading??''),
+      const webPage=(page.artifact as {source?:{kind?:string}})?.source?.kind==='web_snapshot';
+      if(!(webPage?sameDisplayHeadings(census.headings,headings):same(census.headings,headings)))
+        issues.push(issue('source_census_headings',page.id,'Printed headings differ from the independent census'));
+      const noteRecords=records.filter(record=>['access_note','safety_note'].includes(record.kind)&&
+        byUnit.get(record.sourceUnitKey)?.pageId===page.id);
+      const notes=noteRecords.map(record=>({heading:String(record.fields.heading??''),
           text:String(record.fields.text??'')}));
-      if(!same(census.notes,notes))issues.push(issue('source_census_notes',page.id,'Access or safety notes differ from the independent source census'));
+      if(!(webPage?(sameDisplayNotes(census.notes,notes)||sameRenderedNotes(census.notes,noteRecords,page)):
+        same(census.notes,notes)))
+        issues.push(issue('source_census_notes',page.id,'Access or safety notes differ from the independent source census'));
       const expectedRegions=pageUnits.filter(unit=>unit.kind==='image_region').map(unit=>String(unit.locator.imageRegionIndex));
       const regions=expectedRegions.length?expectedRegions:['page'];
+      const extractionRegions=new Map<string,z.infer<typeof Region>>();
+      if(extraction) {
+        for(const region of extraction.imageRegions) {
+          if(!regions.includes(region.regionKey)||extractionRegions.has(region.regionKey))
+            issues.push(issue('model_image_region_mismatch',page.id,
+              'Extraction image assessment has an unknown or repeated region',undefined,region.regionKey));
+          else extractionRegions.set(region.regionKey,region);
+        }
+        for(const regionKey of regions)if(!extractionRegions.has(regionKey))
+          issues.push(issue('model_image_region_mismatch',page.id,
+            `Extraction omitted source image region ${regionKey}`,undefined,regionKey));
+      }
       const observed=new Set<string>();
       for(const region of census.imageRegions) {
         if(observed.has(region.regionKey)||!regions.includes(region.regionKey)) {
@@ -185,6 +304,11 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
           continue;
         }
         observed.add(region.regionKey);
+        const extractedRegion=extractionRegions.get(region.regionKey);
+        if(extractedRegion&&(extractedRegion.decision!==region.decision||
+          !same([...extractedRegion.labels].sort(),[...region.labels].sort())))
+          issues.push(issue('image_pass_disagreement',page.id,
+            `Independent passes disagree about source image region ${region.regionKey}`,undefined,region.regionKey));
         if(region.decision==='unresolved')issues.push(issue('image_unresolved',page.id,
           `Source image region ${region.regionKey} remains unresolved`,undefined,region.regionKey));
         if(region.decision==='no_route_labels'&&region.labels.length)
@@ -217,4 +341,32 @@ export function citedImageLabelLinked(units:readonly SourceUnit[],records:readon
   return matching.length===1&&matching.some(unit=>records.some(record=>record.kind==='image_label'&&
     record.sourceUnitKey===unit.key&&typeof record.fields.routeRecordKey==='string'&&
     records.some(route=>route.key===record.fields.routeRecordKey&&routeKinds.has(route.kind))));
+}
+
+/** A human may bind a visually checked PDF diagram label to cited printed rows. */
+export function citedPrintedRouteLabelLinked(units:readonly SourceUnit[],records:readonly TopoRecord[],
+  pageId:string,label:string):boolean {
+  if(!label.trim())return false;
+  const routeUnits=units.filter(unit=>unit.pageId===pageId&&unit.kind==='route_row');
+  const matching=records.filter(record=>routeKinds.has(record.kind)&&record.fields.label===label&&
+    routeUnits.some(unit=>unit.key===record.sourceUnitKey));
+  if(!matching.length)return false;
+  const linked=matching.map(record=>{
+    const unit=routeUnits.find(candidate=>candidate.key===record.sourceUnitKey)!;
+    const citation=record.citations.label;
+    return {unit,valid:Boolean(citation&&citation.sourceUnitKey===unit.key&&citation.pageId===pageId&&
+      citation.sourceText===unit.rawText&&evidenceHash(citation.locator)===evidenceHash(unit.locator))};
+  });
+  if(linked.some(item=>!item.valid))return false;
+  // Web galleries can repeat unrelated route photos across pages; matching a table number is insufficient.
+  if(linked.some(({unit})=>unit.columns))return false;
+  if(matching.length===1)return true;
+  // A PDF may print one number in a merged cell spanning adjacent route rows.
+  if(linked.some(({unit})=>unit.fieldHints?.label!==label||
+    unit.fieldHints?.labelState!=='printed'))return false;
+  if(new Set(linked.map(({unit})=>unit.fieldHints?.sectorName)).size!==1)return false;
+  const ordinals=linked.map(({unit})=>unit.locator.routeOrdinal);
+  if(ordinals.some(ordinal=>!Number.isSafeInteger(ordinal)))return false;
+  const sorted=(ordinals as number[]).sort((a,b)=>a-b);
+  return sorted.every((ordinal,index)=>index===0||ordinal===sorted[index-1]!+1);
 }

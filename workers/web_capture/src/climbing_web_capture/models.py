@@ -119,6 +119,8 @@ class CapturedPage:
     warnings: list[str] = field(default_factory=list)
     previous_page_version_id: str | None = None
     page_version_id: str | None = None
+    screenshot_sha256: str | None = None
+    screenshot_storage_path: Path | None = None
 
     @property
     def page_key(self) -> str:

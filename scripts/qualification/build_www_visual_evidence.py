@@ -51,7 +51,10 @@ def selected_image_assets(page: dict) -> list[dict]:
         key = image_key(asset["url"])
         if key not in selected or int(asset["sizeBytes"]) > int(selected[key]["sizeBytes"]):
             selected[key] = asset
-    return list(selected.values())
+    # Ingestion sorts captured renditions by size before assigning region keys.
+    # Keep the derived sheet in that same order so its Region N caption points
+    # to the original image staged for ingested region N.
+    return sorted(selected.values(), key=lambda asset: int(asset["sizeBytes"]), reverse=True)
 
 
 def verified_entry(archive: ZipFile, item: dict, *, max_bytes: int) -> bytes:
@@ -162,7 +165,7 @@ def main() -> int:
     source = json.loads(manifest_bytes)
     source["derivedFrom"] = {"manifestSha256": original_manifest_sha,
                              "archiveSha256": original_archive_sha,
-                             "method": "offline-source-evidence-sheet-v1"}
+                             "method": "offline-source-evidence-sheet-v2"}
     sheets: dict[str, bytes] = {}
     reuse_manifest = json.loads(args.reuse_manifest.read_bytes()) if args.reuse_manifest else None
     reuse_pages = {page["normalizedUrl"]: page for page in reuse_manifest["pages"]} if reuse_manifest else {}
@@ -191,7 +194,7 @@ def main() -> int:
             previous_image = previous.get("visualEvidence") if previous else None
             selected_hashes = sorted({asset["sha256"] for asset in selected_image_assets(page)})
             if previous_image and reuse_archive:
-                if (previous_image.get("renderMethod") != "offline-source-evidence-sheet-v1" or
+                if (previous_image.get("renderMethod") != "offline-source-evidence-sheet-v2" or
                     previous_image.get("derivedFromRawHtmlSha256") != page["rawHtml"]["sha256"] or
                     previous_image.get("derivedFromAssetSha256s") != selected_hashes or
                     selected_image_assets(previous) != selected_image_assets(page) or
@@ -206,7 +209,7 @@ def main() -> int:
             path = f"blobs/sha256/{sha[:2]}/{sha}"
             sheets[path] = image
             page["visualEvidence"] = {"kind": "source_derived_evidence_sheet",
-                                      "renderMethod": "offline-source-evidence-sheet-v1",
+                                      "renderMethod": "offline-source-evidence-sheet-v2",
                                       "derivedFromRawHtmlSha256": page["rawHtml"]["sha256"],
                                       "derivedFromAssetSha256s": selected_hashes,
                                       "mediaType": "image/png", "sha256": sha,
@@ -255,7 +258,7 @@ def main() -> int:
               "archiveSha256": archive_sha, "archivePath": str(archive_path),
               "pages": len(source["pages"]), "visualEvidenceImages": len(source["pages"]),
               "uniqueVisualEvidenceBlobs": len(sheets),
-              "method": "offline-source-evidence-sheet-v1"}
+              "method": "offline-source-evidence-sheet-v2"}
     (args.output_root / "derivation.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report))
     return 0

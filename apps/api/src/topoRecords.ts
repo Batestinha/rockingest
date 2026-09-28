@@ -7,7 +7,8 @@ const str = (value: unknown): string => typeof value === 'string' ? value : '';
 const norm = (value: unknown): string => str(value).normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase().replace(/\s+/gu, ' ').trim();
 
 export interface TopoPage { id: string; pageNumber: number; sourceUrl?: string | null; text?: string | null; artifact: unknown;
-  imageStoragePath?: string | null; rawStoragePath?: string | null; rawSha256?: string | null; sourceMember?: string | null }
+  imageStoragePath?: string | null; rawStoragePath?: string | null; rawSha256?: string | null; sourceMember?: string | null;
+  rawHtmlBytes?:Buffer }
 export interface SourceUnit {
   key: string; pageId: string; pageNumber: number; kind: 'route_row' | 'place_heading' | 'text_region' | 'image_region' | 'image_label';
   rawText: string; locator: Json; columns?: { columnIndex: number; header: string; rawValue: string; domPath?: string }[];
@@ -36,9 +37,9 @@ function routeKind(type: string, style: string, url: string): TopoRecord['kind']
 const routeTypeHeaders=['type','tipo','route type','single/multipitch','single multipitch',
   'single/multipitch/boulder'];
 function sectionNoteKind(heading: unknown): 'access_note'|'safety_note'|null {
-  const value=norm(heading);
-  if(/\b(?:how to get there|approach|access|acesso|como chegar)\b/iu.test(value))return 'access_note';
-  if(/\b(?:restrictions?|restricao|hazards?|danger|safety|seguranca|warnings?|bolt conditions|estado das chapas|estado da equipagem)\b/iu.test(value))return 'safety_note';
+  const value=norm(heading).normalize('NFD').replace(/\p{M}/gu,'');
+  if(/\b(?:how to get there|approach|aproximacao|access|acesso|como chegar|transport|transportation|transporte)\b/iu.test(value))return 'access_note';
+  if(/\b(?:restrictions?|restricoes?|restricao|hazards?|danger|safety|seguranca|warnings?|avisos?|bolt conditions|anchor conditions|anchor points|pontos de ancoragem|condicoes das ancoragens|condicoes de ancoragem|estado das chapas|estado da equipagem|contactos? de emergencia|contatos? de emergencia|emergency contacts|melhor estacao|melhor epoca|best season)\b/iu.test(value))return 'safety_note';
   return null;
 }
 function tableColumns(table: Json, row: Json): NonNullable<SourceUnit['columns']> {
@@ -87,8 +88,8 @@ function pdfRows(page: TopoPage, text: string): SourceUnit[] {
     const locator={lineIndex:index,source:'native_pdf_layout',sector,routeOrdinal:units.length,
       tableBoundingBox:tableRegion?.boundingBox??null,sourceMember:page.sourceMember??null};
     units.push({key:key(page.id,'route_row',locator),pageId:page.id,pageNumber:page.pageNumber,kind:'route_row',
-      rawText:line,locator,fieldHints:{name:name||'?',nameState:name&&name!=='?'?'printed':'source_placeholder',grade:parts[gradeAt]??'',label,
-        gradeState:parts[gradeAt]?'printed':parts.includes('?')?'illegible':'absent',
+      rawText:line,locator,fieldHints:{name,nameState:name?name==='?'?'source_placeholder':'printed':'printed_blank',grade:parts[gradeAt]??'',label,
+        gradeState:parts[gradeAt]?'printed':'printed_blank',
         firstAscentState:firstAscent?'printed':'absent',descriptionState:description?'printed':'absent',
         labelState:label?'printed':'absent',sitStart,classification:stars,description,firstAscent,sectorName:sector,
         safetyWarnings:/\bEXPO!/iu.test(description)?['EXPO']:[]}});
@@ -151,24 +152,47 @@ export function enumerateTopoUnits(pages: readonly TopoPage[]): SourceUnit[] {
     }
     if(!isWeb && str(artifact.nativeLayoutText)) {
       const layout=str(artifact.nativeLayoutText);
+      const layoutLines=layout.split(/\r?\n/u);
       units.push(...pdfRows(page,layout));
-      for(const [index,line] of layout.split(/\r?\n/u).entries()) {
-        const heading=/^\s*SECTOR\s+\d+\s*:\s*(.+?)\s*$/iu.exec(line);
+      for(const [index,line] of layoutLines.entries()) {
+        const overviewTitle=/^\s*(BLOCOS DA\s+.+?)\s*$/iu.exec(line);
+        if(overviewTitle) {
+          const name=overviewTitle[1]!.trim();
+          const locator={lineIndex:index,source:'native_pdf_overview',sourceMember:page.sourceMember??null};
+          units.push({key:key(page.id,'place_heading',locator),pageId:page.id,pageNumber:page.pageNumber,
+            kind:'place_heading',rawText:name,locator,fieldHints:{name,placeKind:'area'}});
+        }
+        const overviewSectors=/^\s*SECTOR:\s{2,}(.+?)\s*$/iu.exec(line);
+        if(overviewSectors) {
+          const names=overviewSectors[1]!.split(/\s{2,}/u).map(value=>value.trim()).filter(Boolean);
+          const numberLine=layoutLines[index-1]??'';
+          const numbers=/^\s*\d{1,2}(?:\s{2,}\d{1,2})+\s*$/u.test(numberLine)?
+            numberLine.trim().split(/\s{2,}/u):[];
+          for(const [columnIndex,name] of names.entries()) {
+            const sectorNumber=numbers.length===names.length?numbers[columnIndex]:undefined;
+            const locator={lineIndex:index,...(sectorNumber?{numberLineIndex:index-1}:{}),columnIndex,
+              source:'native_pdf_overview',sourceMember:page.sourceMember??null};
+            units.push({key:key(page.id,'place_heading',locator),pageId:page.id,pageNumber:page.pageNumber,
+              kind:'place_heading',rawText:sectorNumber?`${sectorNumber} ${name}`:name,locator,
+              fieldHints:{name,placeKind:'sector',...(sectorNumber?{sectorNumber}:{})}});
+          }
+        }
+        const heading=/^\s*SECTOR\s+(\d+)\s*:\s*(.+?)\s*$/iu.exec(line);
         if(!heading)continue;
         const locator={lineIndex:index,source:'native_pdf_layout',sourceMember:page.sourceMember??null};
         units.push({key:key(page.id,'place_heading',locator),pageId:page.id,pageNumber:page.pageNumber,
-          kind:'place_heading',rawText:line.trim(),locator,fieldHints:{name:heading[1]!.trim(),placeKind:'sector'}});
+          kind:'place_heading',rawText:line.trim(),locator,
+          fieldHints:{name:heading[2]!.trim(),placeKind:'sector',sectorNumber:heading[1]}});
       }
-      const layoutLines=layout.split(/\r?\n/u);
       for(let index=0;index<layoutLines.length;index++) {
         const first=/^\s*ACESSO:\s*(.*)$/iu.exec(layoutLines[index]??'');
         if(!first)continue;
         const words=[`ACESSO: ${first[1]!.trim()}`];let end=index;
         while(end+1<layoutLines.length&&layoutLines[end+1]!.trim())words.push(layoutLines[++end]!.trim());
-        const locator={lineStart:index,lineEnd:end,source:'native_pdf_layout',heading:'ACESSO',sourceMember:page.sourceMember??null};
+        const locator={lineStart:index,lineEnd:end,source:'native_pdf_layout',heading:'ACESSO:',sourceMember:page.sourceMember??null};
         units.push({key:key(page.id,'text_region',locator),pageId:page.id,pageNumber:page.pageNumber,
           kind:'text_region',rawText:words.filter(Boolean).join('\n'),locator,
-          fieldHints:{noteKind:'access_note',sectionHeading:'ACESSO'}});
+          fieldHints:{noteKind:'access_note',sectionHeading:'ACESSO:'}});
       }
     }
     for(const [index,value] of arr(artifact.textBlocks).entries()) {
@@ -246,14 +270,25 @@ export function extractTopoRecords(units: readonly SourceUnit[], pages: readonly
         str(other.fieldHints?.sectionKey)===str(unit.locator.sectionKey)&&str(other.fieldHints?.sectionHeading)===unit.rawText);
       const fields:Json={name:str(unit.fieldHints!.name)};
       const citations:TopoRecord['citations']={name:citation(unit)};
+      if(str(unit.fieldHints?.sectorNumber)) {
+        fields.sectorNumber=str(unit.fieldHints?.sectorNumber);
+        citations.sectorNumber=citation(unit);
+      }
       if(bodyUnit) {fields.description=bodyUnit.rawText;citations.description=citation(bodyUnit);}
       records.push({key:evidenceHash({unit:unit.key,kind}),kind,sourceUnitKey:unit.key,fields,
         citations,extraction:'deterministic'});
     }
     if(unit.kind==='text_region'&&str(unit.fieldHints?.noteKind)==='access_note') {
       records.push({key:evidenceHash({unit:unit.key,kind:'access_note'}),kind:'access_note',sourceUnitKey:unit.key,
-        fields:{text:unit.rawText,heading:'ACESSO'},citations:{text:citation(unit),heading:citation(unit)},extraction:'deterministic'});
+        fields:{text:unit.rawText,heading:str(unit.fieldHints?.sectionHeading)},
+        citations:{text:citation(unit),heading:citation(unit)},extraction:'deterministic'});
     } else if(unit.kind==='text_region'&&str(unit.fieldHints?.sectionHeading)) {
+      const sectionIndex=Number(unit.locator.sectionIndex);
+      const sourceSection=Number.isSafeInteger(sectionIndex)?
+        obj(arr(obj(pageById.get(unit.pageId)?.artifact).sections)[sectionIndex]):{};
+      // Captured h4+ captions remain source text. Only h1–h3 sections can
+      // introduce access or safety notes in the independent web census.
+      if(Number(sourceSection.headingLevel)>3)continue;
       const kind=sectionNoteKind(unit.fieldHints?.sectionHeading);
       const headingUnit=units.find(other=>other.pageId===unit.pageId&&other.kind==='place_heading'&&
         str(other.locator.sectionKey)===str(unit.fieldHints?.sectionKey));
@@ -397,6 +432,12 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
     if(records.filter(r=>r.sourceUnitKey===unit.key&&r.kind===unit.fieldHints?.placeKind).length!==1)
       issues.push({code:'missing_place_heading',sourceUnitKey:unit.key,message:'Place heading has no unique record'});
   for(const unit of units.filter(u=>u.kind==='text_region')) {
+    if(str(unit.fieldHints?.noteKind)!=='access_note') {
+      const sectionIndex=Number(unit.locator.sectionIndex);
+      const sourceSection=Number.isSafeInteger(sectionIndex)?
+        obj(arr(obj(input.pages.find(page=>page.id===unit.pageId)?.artifact).sections)[sectionIndex]):{};
+      if(Number(sourceSection.headingLevel)>3)continue;
+    }
     const kind=str(unit.fieldHints?.noteKind)==='access_note'?'access_note':sectionNoteKind(unit.fieldHints?.sectionHeading);
     if(kind&&records.filter(record=>record.sourceUnitKey===unit.key&&record.kind===kind).length!==1)
       issues.push({code:'missing_note',pageId:unit.pageId,sourceUnitKey:unit.key,message:'Printed access or safety text has no unique typed record'});
@@ -422,7 +463,7 @@ export function verifyTopoRecords(units: readonly SourceUnit[], records: readonl
       const cite=record.citations[field],citedUnit=cite?byKey.get(cite.sourceUnitKey):undefined;
       if(!unit||!cite||!citedUnit||cite.pageId!==citedUnit.pageId||cite.sourceText!==citedUnit.rawText||evidenceHash(cite.locator)!==evidenceHash(citedUnit.locator))
         issues.push({code:'invalid_field_citation',recordKey:record.key,field,message:'Field citation does not bind the exact source unit'});
-      else if(['name','grade','firstAscent','sectorName','areaName','subsectorName','heading','labelText'].includes(field)&&
+      else if(['name','grade','firstAscent','sectorName','areaName','subsectorName','sectorNumber','heading','labelText'].includes(field)&&
         !(field==='name'&&record.fields.nameState==='source_placeholder'&&citedUnit.kind==='route_row'&&!citedUnit.columns)&&
         !norm(citedUnit.rawText).includes(norm(value)))
         issues.push({code:'unsupported_field_value',recordKey:record.key,field,message:'Field wording is absent from its cited source unit'});

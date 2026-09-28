@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {evidenceHash} from './evidenceReviewStore.js';
 import {enumerateTopoUnits,extractTopoRecords,type TopoPage} from './topoRecords.js';
-import {compareTopoPasses,type TopoModelPass} from './topoSourceVerifier.js';
+import {citedPrintedRouteLabelLinked,compareTopoPasses,planTopoDiscrepancyRetry,type TopoModelPass} from './topoSourceVerifier.js';
 
 const pageId='00000000-0000-4000-8000-000000000001';
 const sourceHash='a'.repeat(64),runHash='b'.repeat(64),evidenceHashValue='c'.repeat(64),imageHash='d'.repeat(64);
@@ -36,11 +37,199 @@ const census=pass('source_census',{rows:routeUnits.map((unit,ordinal)=>({ordinal
 const input={units,records,pages:[page],passes:[extraction,census],sourceEvidenceSha256:evidenceHashValue,
   sourceSha256:sourceHash,runSha256:runHash,inventorySha256:inventoryHash,imageSha256ByPage:{[pageId]:imageHash}};
 
+test('one retry cycle directs both independent passes when the same page needs both',()=>{
+  const secondPage='00000000-0000-4000-8000-000000000002';
+  const plan=planTopoDiscrepancyRetry([
+    {code:'source_census_notes',pageId,message:'Printed note differs'},
+    {code:'model_field_mismatch',pageId:secondPage,field:'description',message:'Printed field differs'},
+    {code:'source_census_headings',pageId:secondPage,message:'Printed heading differs'}],units);
+  assert.deepEqual(plan.map(item=>({pageId:item.pageId,kind:item.kind,issueCodes:item.issues.map(issue=>issue.code)})),[
+    {pageId,kind:'source_census',issueCodes:['source_census_notes']},
+    {pageId:secondPage,kind:'extraction',issueCodes:['model_field_mismatch']},
+    {pageId:secondPage,kind:'source_census',issueCodes:['source_census_headings']}]);
+});
+
 test('independent passes preserve repeated printed rows and assess the page image',()=>{
   const result=compareTopoPasses(input);
   assert.deepEqual(result.issues,[]);
   assert.equal(result.records.filter(record=>record.kind==='sport_route').length,2);
   assert.equal(result.assessments[0]?.decision,'no_route_labels');
+});
+
+test('a census no-label decision cannot hide an extraction image-label finding',()=>{
+  const changed=pass('extraction',{...(extraction.output_json as any).result,
+    imageRegions:[{regionKey:'page',decision:'cited_labels',labels:['1']}]});
+  const result=compareTopoPasses({...input,passes:[changed,census]});
+  assert.ok(result.issues.some(issue=>issue.code==='image_pass_disagreement'&&
+    issue.pageId===pageId&&issue.field==='page'));
+  assert.equal(result.assessments[0]?.decision,'no_route_labels');
+  const missing=pass('extraction',{...(extraction.output_json as any).result,imageRegions:[]});
+  const missingResult=compareTopoPasses({...input,passes:[missing,census]});
+  assert.ok(missingResult.issues.some(issue=>issue.code==='model_image_region_mismatch'&&
+    issue.field==='page'));
+  assert.deepEqual(planTopoDiscrepancyRetry(missingResult.issues,units).map(item=>item.kind),['extraction']);
+});
+
+test('raw ordered web cells support named fields only after exact source comparison',()=>{
+  const compact=routeRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,kind:record.kind,
+    fields:{sourceColumns:(record.fields.sourceColumns as any[]).map(column=>({
+      header:column.header,value:column.rawValue}))}}));
+  const extracted=pass('extraction',{observations:[...compact,...placeRecords.map(record=>({
+    sourceUnitKey:record.sourceUnitKey,kind:record.kind,fields:record.fields}))],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const counted=pass('source_census',{rows:routeRecords.map((record,ordinal)=>({ordinal,
+    fields:{sourceColumns:record.fields.sourceColumns,routeKind:record.kind}})),
+    headings:units.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText),notes:[],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  assert.deepEqual(compareTopoPasses({...input,passes:[extracted,counted]}).issues,[]);
+  const rawValues=pass('extraction',{...(extracted.output_json as any).result,
+    observations:[...compact.map(observation=>({...observation,fields:{sourceColumns:
+      observation.fields.sourceColumns.map(column=>({header:column.header,rawValue:column.value}))}})),
+      ...placeRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,
+        kind:record.kind,fields:record.fields}))]});
+  assert.deepEqual(compareTopoPasses({...input,passes:[rawValues,counted]}).issues,[]);
+  const changed=pass('extraction',{...(extracted.output_json as any).result,
+    observations:[{...compact[0],fields:{sourceColumns:compact[0]!.fields.sourceColumns.map(
+      (column,index)=>index===1?{...column,value:'Invented'}:column)}},
+      compact[1],...placeRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,
+        kind:record.kind,fields:record.fields}))]});
+  assert.ok(compareTopoPasses({...input,passes:[changed,counted]}).issues.some(issue=>
+    issue.code==='model_source_columns'));
+  const contradiction=pass('extraction',{...(extracted.output_json as any).result,
+    observations:[{...compact[0],fields:{...compact[0]!.fields,grade:'Invented'}},
+      compact[1],...placeRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,
+        kind:record.kind,fields:record.fields}))]});
+  assert.ok(compareTopoPasses({...input,passes:[contradiction,counted]}).issues.some(issue=>
+    issue.code==='model_field_mismatch'&&issue.field==='grade'));
+});
+
+test('web cell display whitespace is compared while retained fields stay source-exact',()=>{
+  const spacedColumns=(record:typeof routeRecords[number])=>(record.fields.sourceColumns as any[])
+    .map(column=>({...column,header:` ${column.header}\n`,rawValue:` ${column.rawValue}  `}));
+  const extracted=pass('extraction',{observations:[...routeRecords.map(record=>({
+    sourceUnitKey:record.sourceUnitKey,kind:record.kind,
+    fields:{...record.fields,name:' Same ',sourceColumns:spacedColumns(record)}})),
+    ...placeRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,kind:record.kind,fields:record.fields}))],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const counted=pass('source_census',{rows:routeRecords.map((record,ordinal)=>({ordinal,
+    fields:{...record.fields,name:' Same ',sourceColumns:spacedColumns(record),routeKind:record.kind}})),
+    headings:units.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText),notes:[],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const result=compareTopoPasses({...input,records:structuredClone(records),passes:[extracted,counted]});
+  assert.deepEqual(result.issues,[]);
+  const retained=result.records.find(record=>record.kind==='sport_route')!;
+  assert.equal(retained.fields.name,'Same');
+  assert.deepEqual(retained.fields.sourceColumns,routeRecords[0]!.fields.sourceColumns);
+  const changed=pass('source_census',{...(counted.output_json as any).result,
+    rows:routeRecords.map((record,ordinal)=>({ordinal,fields:{...record.fields,
+      sourceColumns:spacedColumns(record).map((column,index)=>index===1?{
+        ...column,rawValue:'Same!'}:column),routeKind:record.kind}}))});
+  assert.ok(compareTopoPasses({...input,passes:[extracted,changed]}).issues.some(issue=>
+    issue.code==='source_census_columns'));
+  const conflicting=pass('extraction',{...(extracted.output_json as any).result,
+    observations:(extracted.output_json as any).result.observations.map((observation:any)=>
+      observation.kind==='sport_route'?{...observation,fields:{...observation.fields,name:'Same!'}}:observation)});
+  assert.ok(compareTopoPasses({...input,passes:[conflicting,counted]}).issues.some(issue=>
+    issue.code==='model_field_mismatch'&&issue.field==='name'));
+});
+
+test('a standalone captured Location map label can be omitted from an area model observation',()=>{
+  const locationPage:TopoPage={...page,artifact:{...(page.artifact as object),sections:[
+    {heading:'Sector One',headingLevel:1,sectionKey:'h1',bodyText:'Area prose\nLocation',
+      bodyBlockKeys:['body','map']}],textBlocks:[{blockKey:'body',text:'Area prose'},
+      {blockKey:'map',text:'Location'}]}};
+  const locationUnits=enumerateTopoUnits([locationPage]);
+  const locationRecords=extractTopoRecords(locationUnits,[locationPage]);
+  const locationInventoryHash=evidenceHash(locationUnits);
+  const makePass=(kind:'extraction'|'source_census',result:unknown):TopoModelPass=>{
+    const original=pass(kind,result);
+    const output_json={...(original.output_json as object),inventorySha256:locationInventoryHash};
+    return {...original,inventory_sha256:locationInventoryHash,output_json,
+      output_sha256:evidenceHash(output_json)};
+  };
+  const observed=locationRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,kind:record.kind,
+    fields:record.kind==='area'?{...record.fields,description:'Area prose'}:record.fields}));
+  const extracted=makePass('extraction',{observations:observed,
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const counted=makePass('source_census',{rows:locationRecords.filter(record=>record.kind==='sport_route')
+    .map((record,ordinal)=>({ordinal,fields:{...record.fields,routeKind:record.kind}})),
+    headings:['Sector One'],notes:[],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const changed={...input,units:locationUnits,records:locationRecords,pages:[locationPage],
+    inventorySha256:locationInventoryHash,passes:[extracted,counted]};
+  const checked=compareTopoPasses(changed);
+  assert.ok(!checked.issues.some(issue=>issue.code==='model_field_mismatch'));
+  assert.equal(checked.records.find(record=>record.kind==='area')?.fields.description,
+    'Area prose\nLocation','the deterministic record retains the complete cited source text');
+  const withoutBlock:TopoPage={...locationPage,artifact:{...(locationPage.artifact as object),textBlocks:[]}};
+  assert.ok(compareTopoPasses({...changed,pages:[withoutBlock]}).issues.some(issue=>
+    issue.code==='model_field_mismatch'&&issue.field==='description'));
+  const shortened=makePass('extraction',{observations:observed.map(item=>item.kind==='area'?{
+    ...item,fields:{...item.fields,description:'Area'}}:item),
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  assert.ok(compareTopoPasses({...changed,passes:[shortened,counted]}).issues.some(issue=>
+    issue.code==='model_field_mismatch'&&issue.field==='description'));
+});
+
+test('original HTML inline boundaries verify a complete note without accepting missing content',()=>{
+  const rawHtmlBytes=Buffer.from('<p>There may be <b>error</b>s<span>.</span></p><p>Keep the full warning.</p>');
+  const notePage:TopoPage={...page,rawHtmlBytes,
+    rawSha256:createHash('sha256').update(rawHtmlBytes).digest('hex'),
+    artifact:{...(page.artifact as object),textBlocks:[
+      {blockKey:'first',tag:'p',text:'There may be error s .'},
+      {blockKey:'last',tag:'p',text:'Keep the full warning.'}],sections:[
+      {heading:'Sector One',headingLevel:1,sectionKey:'h1'},
+      {heading:'Restrictions',headingLevel:2,sectionKey:'restriction',
+        bodyText:'There may be error s .\nKeep the full warning.',bodyBlockKeys:['first','last']}]}};
+  const noteUnits=enumerateTopoUnits([notePage]),noteRecords=extractTopoRecords(noteUnits,[notePage]);
+  const makePass=(kind:'extraction'|'source_census',result:unknown):TopoModelPass=>{
+    const original=pass(kind,result),inventory=evidenceHash(noteUnits);
+    const output_json={...(original.output_json as object),inventorySha256:inventory};
+    return {...original,inventory_sha256:inventory,raw_sha256:notePage.rawSha256!,output_json,
+      output_sha256:evidenceHash(output_json)};
+  };
+  const extracted=makePass('extraction',{observations:noteRecords.map(record=>({
+    sourceUnitKey:record.sourceUnitKey,kind:record.kind,fields:record.fields})),
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const base=(census.output_json as {result:{rows:unknown[]}}).result;
+  const counted=makePass('source_census',{rows:base.rows,headings:['Sector One','Restrictions'],
+    notes:[{heading:'Restrictions',text:'There may be errors. Keep the full warning.'}],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const changed={...input,units:noteUnits,records:noteRecords,pages:[notePage],
+    inventorySha256:evidenceHash(noteUnits),passes:[extracted,counted]};
+  const checked=compareTopoPasses(changed);
+  assert.deepEqual(checked.issues,[]);
+  assert.equal(checked.records.find(record=>record.fields.heading==='Restrictions')?.fields.text,
+    'There may be error s .\nKeep the full warning.');
+  const omitted=makePass('source_census',{...(counted.output_json as any).result,
+    notes:[{heading:'Restrictions',text:'There may be errors.'}]});
+  assert.ok(compareTopoPasses({...changed,passes:[extracted,omitted]}).issues.some(issue=>
+    issue.code==='source_census_notes'));
+  const withoutBytes={...notePage};delete withoutBytes.rawHtmlBytes;
+  assert.ok(compareTopoPasses({...changed,pages:[withoutBytes]}).issues.some(issue=>
+    issue.code==='source_census_notes'));
+});
+
+test('web census ignores display whitespace but retains every word in headings and safety notes',()=>{
+  const notePage:TopoPage={...page,artifact:{...(page.artifact as object),sections:[
+    {heading:'Sector One',headingLevel:1,sectionKey:'h1'},
+    {heading:'Restrictions',headingLevel:2,sectionKey:'restriction',
+      bodyText:'No restrictions.\u200b No more than 12 climbers.'}]}};
+  const noteUnits=enumerateTopoUnits([notePage]);
+  const noteRecords=extractTopoRecords(noteUnits,[notePage]);
+  const observed=pass('extraction',{observations:noteRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,
+    kind:record.kind,fields:record.fields})),imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const base=(census.output_json as {result:{rows:unknown[]}}).result;
+  const checked=pass('source_census',{rows:base.rows,headings:['Sector\nOne','Restrictions'],
+    notes:[{heading:'Restrictions',text:'No restrictions.\nNo more than 12 climbers.'}],
+    imageRegions:[{regionKey:'page',decision:'no_route_labels',labels:[]}]});
+  const changed={...input,units:noteUnits,records:noteRecords,pages:[notePage],passes:[observed,checked]};
+  assert.ok(!compareTopoPasses(changed).issues.some(issue=>
+    ['source_census_headings','source_census_notes'].includes(issue.code)));
+  const incorrect=pass('source_census',{...(checked.output_json as any).result,
+    notes:[{heading:'Restrictions',text:'Climbing is forbidden.'}]});
+  assert.ok(compareTopoPasses({...changed,passes:[observed,incorrect]}).issues.some(issue=>
+    issue.code==='source_census_notes'));
 });
 
 test('a pass from another image cannot verify the current source',()=>{
@@ -65,6 +254,54 @@ test('source census checks every printed table cell',()=>{
       (census.output_json as any).result.rows[1]]});
   const result=compareTopoPasses({...input,passes:[extraction,changed]});
   assert.ok(result.issues.some(issue=>issue.code==='source_census_columns'));
+  assert.ok(!result.issues.some(issue=>issue.code==='census_record_difference'),
+    'missing normalized fields must not cascade from an ordered-cell mismatch');
+  const explicit=pass('source_census',{...(census.output_json as any).result,
+    rows:[{ordinal:0,fields:{sourceColumns:[{columnIndex:0,header:'#',rawValue:'8'}],
+      grade:'Invented'}},(census.output_json as any).result.rows[1]]});
+  assert.ok(compareTopoPasses({...input,passes:[extraction,explicit]}).issues.some(issue=>
+    issue.code==='census_record_difference'&&issue.field==='grade'));
+});
+
+test('a missing census route kind remains a blocking source discrepancy',()=>{
+  const changed=pass('source_census',{...(census.output_json as any).result,
+    rows:(census.output_json as any).result.rows.map((row:any,index:number)=>{
+      if(index!==0)return row;
+      const {routeKind:_routeKind,...fields}=row.fields;
+      return {...row,fields};
+    })});
+  const result=compareTopoPasses({...input,passes:[extraction,changed]});
+  assert.ok(result.issues.some(issue=>issue.code==='source_census_route_kind'&&
+    issue.sourceUnitKey===routeUnits[0]!.key));
+});
+
+test('one source-only census retry supersedes its erroneous first census',()=>{
+  const rows=(census.output_json as any).result.rows;
+  const wrong=pass('source_census',{...(census.output_json as any).result,
+    rows:[{...rows[0],fields:{...rows[0].fields,name:'Changed'}},rows[1]]});
+  assert.ok(compareTopoPasses({...input,passes:[extraction,wrong]}).issues
+    .some(issue=>issue.code==='census_record_difference'));
+  const retry={...pass('source_census',(census.output_json as any).result),
+    id:'00000000-0000-4000-8000-000000000013',pass_kind:'discrepancy_retry'};
+  assert.deepEqual(compareTopoPasses({...input,passes:[extraction,wrong,retry]}).issues,[]);
+});
+
+test('one retry cycle can replace extraction and census independently on the same page',()=>{
+  const originalExtraction=(extraction.output_json as any).result;
+  const originalCensus=(census.output_json as any).result;
+  const wrongExtraction=pass('extraction',{...originalExtraction,observations:
+    originalExtraction.observations.map((item:any,index:number)=>index===0?{
+      ...item,fields:{...item.fields,grade:'Invented'}}:item)});
+  const wrongCensus=pass('source_census',{...originalCensus,headings:['Invented heading']});
+  const issues=compareTopoPasses({...input,passes:[wrongExtraction,wrongCensus]}).issues;
+  assert.ok(issues.some(issue=>issue.code==='model_field_mismatch'));
+  assert.ok(issues.some(issue=>issue.code==='source_census_headings'));
+  const extractionRetry={...pass('extraction',originalExtraction),
+    id:'00000000-0000-4000-8000-000000000014',pass_kind:'discrepancy_retry'};
+  const censusRetry={...pass('source_census',originalCensus),
+    id:'00000000-0000-4000-8000-000000000015',pass_kind:'discrepancy_retry',pass_number:2};
+  assert.deepEqual(compareTopoPasses({...input,passes:[wrongExtraction,wrongCensus,
+    extractionRetry,censusRetry]}).issues,[]);
 });
 
 test('source census compares printed cells without requiring parser DOM paths',()=>{
@@ -103,4 +340,34 @@ test('an unassessed image region has a source-bound key for human review',()=>{
   const result=compareTopoPasses({...input,passes:[extraction,changed]});
   assert.ok(result.issues.some(issue=>issue.code==='image_region_unassessed'&&
     issue.pageId===pageId&&issue.field==='page'));
+});
+
+test('a human diagram label requires one cited printed route on the checked page',()=>{
+  assert.equal(citedPrintedRouteLabelLinked(units,records,pageId,'7'),false,
+    'the repeated printed number is ambiguous');
+  assert.equal(citedPrintedRouteLabelLinked([routeUnits[0]!],[routeRecords[0]!],pageId,'7'),false,
+    'a web table number cannot identify a reused gallery image');
+  const {columns:_columns,...pdfUnit}=routeUnits[0]!;
+  const pdfRecord={...routeRecords[0]!,citations:{...routeRecords[0]!.citations,
+    label:{...routeRecords[0]!.citations.label!,sourceText:pdfUnit.rawText,locator:pdfUnit.locator}}};
+  assert.equal(citedPrintedRouteLabelLinked([pdfUnit],[pdfRecord],pageId,'7'),true);
+  assert.equal(citedPrintedRouteLabelLinked([routeUnits[0]!],[routeRecords[0]!],
+    '00000000-0000-4000-8000-000000000002','7'),false);
+  const {label:_label,...citations}=pdfRecord.citations;
+  const uncited={...pdfRecord,citations};
+  assert.equal(citedPrintedRouteLabelLinked([pdfUnit],[uncited],pageId,'7'),false);
+});
+
+test('a visually checked PDF diagram label may cite adjacent rows sharing one printed number',()=>{
+  const sharedUnits=routeUnits.map(({columns:_columns,...unit},index)=>({...unit,
+    locator:{routeOrdinal:index,source:'native_pdf_layout'},
+    fieldHints:{label:'7',labelState:'printed',sectorName:'Sector One'}}));
+  const sharedRecords=routeRecords.map((record,index)=>({...record,
+    citations:{...record.citations,label:{sourceUnitKey:sharedUnits[index]!.key,pageId,
+      sourceText:sharedUnits[index]!.rawText,locator:sharedUnits[index]!.locator}}}));
+  assert.equal(citedPrintedRouteLabelLinked(sharedUnits,sharedRecords,pageId,'7'),true);
+  const separate=[sharedUnits[0]!,{...sharedUnits[1]!,locator:{routeOrdinal:3,source:'native_pdf_layout'}}];
+  const separateRecords=[sharedRecords[0]!,{...sharedRecords[1]!,citations:{...sharedRecords[1]!.citations,
+    label:{...sharedRecords[1]!.citations.label!,locator:separate[1]!.locator}}}];
+  assert.equal(citedPrintedRouteLabelLinked(separate,separateRecords,pageId,'7'),false);
 });

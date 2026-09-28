@@ -7,6 +7,10 @@ submission.
 
 ## Workflow
 
+- Source detail opens a dedicated topo workspace for its selected source
+  version. It loads one source image at a time and exposes page checks,
+  corrections, approvals, and versioned downloads through the existing
+  workspace endpoints.
 - `GET /api/workspace/v1/documents/:id/topo-records` returns the source inventory,
   typed records, field citations, queued job progress, structured issues, and
   approved revisions.
@@ -21,15 +25,28 @@ submission.
   at Codex reasoning effort `high`. One pass runs per host work quantum. The
   worker checks the staged image and original HTML or PDF layout before asking
   the model. A pass records source, run, inventory, page image, raw HTML, prompt,
-  and output hashes. A single discrepancy-directed extraction retry is allowed.
+  and output hashes. A single discrepancy-directed retry cycle can rerun each
+  affected pass kind once per page. When both passes differ, extraction runs
+  first, followed by the source-only census; any remaining independent
+  discrepancy still blocks export.
 - The verifier compares every printed row, column, heading, note, route type,
-  parent, warning, and image region with the records. A diagram number alone
-  cannot create a route. Malformed, stale, missing, or unresolved evidence
-  stays a blocker. Model completion and parser patch outcomes cannot clear it.
+  parent, warning, and image region with the records. It also compares both
+  independent image assessments; a disagreement blocks until a source-bound
+  human decision. A diagram number alone cannot create a route. Malformed,
+  stale, missing, or unresolved evidence stays a blocker. Model completion and
+  parser patch outcomes cannot clear it.
 - `POST .../topo-records/issues/resolve`, `POST .../topo-records/images/resolve`,
   and `POST .../topo-records/pages/:pageId/visual-check` append source-bound
   review revisions. A human image assessment can also fill a census region that
-  was left unassessed. Structural census differences remain blocked until the
+  was left unassessed. For a PDF, a human may link a diagram label directly to
+  a cited printed route row only after verifying that exact page image and record set.
+  Adjacent PDF rows sharing one printed number can form a cited group; separate
+  repeated numbers remain ambiguous. A matching number in a web table cannot
+  authenticate a reused gallery image. For a web capture, a human who has
+  verified the exact page may record visible but unlinked labels against the
+  original captured asset SHA-256. That decision keeps the labels in v2 without
+  creating or citing a route. It requires an existing captured asset evidence
+  row, a reason, and an append-only correction. Structural census differences remain blocked until the
   source is rechecked and corrected; the field editor cannot waive a missing
   route or heading.
 - `POST .../topo-records/approve` appends an immutable human-approved artifact
@@ -150,16 +167,58 @@ differences. A full ingestion parse of the enriched archive verified 121 page
 images, 102 route tables, 862 printed data rows, and 2,049 source image
 regions. Table header rows are excluded from the printed route count.
 
-As checked on 2026-09-26, the root-owned auth importer executable is installed
-at `/usr/local/libexec/topomare-rockingest-codex-auth-import`, but its systemd
-unit is not loaded on this QA host, and the canonical commissioned subscription
-cache at `/etc/topomare/rockingest/secrets/codex-subscription/auth.json` is
-absent. The importer is a credential commissioning helper, not the topo model
-runner. The required `gpt-5.6-sol` passes therefore have not run against either
-gold source. The new Cabo source is ready for model and human qualification,
-but no v2 export, default flag change, or release is qualified yet.
+### Sealed snapshot import
 
-After image recovery, run an isolated current-branch QA stack, apply the
+Use the one-shot `sealed-snapshot-import` Compose service after migration 049.
+Stage the four exact original and visual manifest/archive files beneath
+`ROCKINGEST_SEALED_SOURCE_ROOT` with the relative paths expected by
+`import_sealed_snapshot.py`. The source mount must be read-only in the
+container; each file must be a direct regular file readable by UID 62005.
+The command checks the four pinned hashes, canonical manifests, original
+capture binding, 121 native page identities, exact archive membership, and
+every referenced blob before recording anything in the database. It then
+registers a native `web_snapshot`, page versions, source document, and
+ingestion run against the immutable evidence volume. Repeating the same
+archive is idempotent. Ordinary ZIP upload expands the archive and cannot
+register this snapshot. The new image digest in a page version's identity
+keeps two unchanged `/logistics` HTML pages distinct from the frozen capture
+without editing historical rows.
+
+On 2026-09-27, the isolated `rockingest-topo-qa` stack imported this exact
+enriched Cabo archive through the native `web_snapshot` lifecycle. The QA
+snapshot is `ef9c5eb3-085f-454b-b405-f7db22119862`, its source document is
+`64825894-477e-4ebf-b84f-9f7a596b8446`, and its ingestion run is
+`8c2aa967-71ab-4072-a15d-7f56a4aa7df9`. The exact Baía PDF was uploaded to
+the same isolated stack. A root-only QA auth import succeeded from the second
+user-authorized device sign-in; a SHA-256 fingerprint of its account identifier
+matches the existing production cache. Temporary login and source credential
+files were removed. The first device sign-in timed out, and no token or API
+key was substituted. Model, visual review, approval, export, and rollout gates
+remain open for Cabo and production; Baía's QA gate is recorded below.
+
+The QA image canary reached Sol through the pinned automation runtime and
+correctly inspected the exact first Baía page at high effort. The Codex
+child needs a writable private `/tmp` mount root for bubblewrap; the topo
+service now supplies one while keeping its read-only root filesystem and
+model-tool credential deny profile. The QA Cabo ingestion also exposed two
+oversized captured photographs; the worker now promotes exact lossless tiles
+while retaining each sealed original. The run passed its former page 18
+failure and continues from checkpoints. The flag stays off until both full
+gold gates and human review pass.
+
+The final Baía QA job `79f4361c-3bcf-4f71-ae66-31d27e5187ec` completed both
+passes on all five exact PDF pages. Its one source-only retry restored the
+verbatim access note; the independent receipt then had no text discrepancies.
+Visual checks and source-bound image decisions produced revision
+`798de8dc-a85c-433a-8fab-42319316c8f8`: 76 verified route rows, zero
+issues, and approved v2 artifact SHA-256
+`d63883c3a69e8e2bf687b26c486f4d3f3ef449e7922c73c2a507a8251a16bbf9`.
+The isolated browser downloaded that v2 JSON and compared it with the API
+response. Export returned `409` before approval and `200` after it. Cabo's
+121-page job remains active; no default enablement or production release has
+occurred.
+
+Complete the isolated current-branch QA stack, apply the
 append-only migrations, and check the Baía and full Cabo passes in the browser
 and downloaded JSON. Confirm exact 76 and 862 route counts, repeated rows,
 shared numbers, blank projects, translations, hierarchy, first ascents, and
@@ -167,3 +226,29 @@ shared numbers, blank projects, translations, hierarchy, first ascents, and
 limit, interrupted lease, stale review, and historical v1 downloads. Only a
 zero-discrepancy, human-approved run can justify switching the default flag on
 and releasing from a clean `main` commit with the direct release procedure.
+
+## Release gate and rollback
+
+Keep the production flag off while either gold receipt has an unresolved
+source, citation, image, model, or review issue. Check the commissioned QA
+account fingerprint against the existing production cache before any model
+work. If sign-in, account identity, model access, or either gold gate fails,
+record the blocker and stop before default enablement. A model comparison uses
+the same sealed source bytes and the same verifier and human review gate.
+
+After zero-issue QA downloads, land and release Platform's strict Viewer
+projection, append-only migration 073, backward-compatible five/six-job
+heavy-work dispatcher, and signed topo profile transition first. Preserve the
+currently deployed Platform application and host-tool changes. Then land Rockingest on a clean
+`main` commit and use `ops/direct-release/deploy.py` with only changed image
+roles (`api`, `web`, `gateway`, `ingestion`, `web-capture`, `automation`) and `--migrate`
+for pending migrations 047 through 050. The production preflight found the
+retained migration ceiling at 046 and no native topo revisions or export
+approvals; historical QA exports remain separate retained evidence. Preserve the prior direct-release images and all
+immutable approvals. In production, run the exact container-only sealed Cabo
+import and ingest the exact Baía PDF, rerun both source-bound model passes,
+inspect and correct source/image issues, and approve under the real Platform
+reviewer identity. Confirm `409` before approval, both downloaded v2 JSON
+files after approval, and retained v1 downloads in the browser. If the
+production canary fails, disable the flag or restore the prior direct release;
+do not delete earlier revisions or images.

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from climbing_ingest_worker.topo_record_jobs import _stage_archive_evidence, parse_output, pass_timeout_seconds
+from climbing_ingest_worker.topo_record_jobs import _prompt, _retry_assignments, _stage_archive_evidence, parse_output, pass_timeout_seconds
 
 
 class TopoRecordPassTest(unittest.TestCase):
@@ -64,7 +64,53 @@ class TopoRecordPassTest(unittest.TestCase):
                   "headings": ["Sector"], "notes": [], "imageRegions": extraction["imageRegions"]}
         self.assertEqual(parse_output(json.dumps(extraction), "extraction"), extraction)
         self.assertEqual(parse_output(json.dumps(census), "source_census"), census)
+        missing_kind = json.loads(json.dumps(census))
+        del missing_kind["rows"][0]["fields"]["routeKind"]
+        self.assertEqual(parse_output(json.dumps(missing_kind), "source_census"), missing_kind)
         self.assertEqual(parse_output(json.dumps(extraction), "discrepancy_retry"), extraction)
+
+    def test_discrepancy_retry_can_recheck_the_source_only_census(self) -> None:
+        prompt = _prompt("discrepancy_retry", {"pageNumber": 3, "retryKind": "source_census",
+                "imageRegions": [{"regionKey": "0"}], "retryIssues": [{"field": "name", "routeOrdinal": 7}]},
+                "page.png", "layout.txt", [])
+        instruction, context = prompt.split("\n", 1)
+        self.assertIn("Return exactly JSON {rows:", instruction)
+        self.assertIn("single discrepancy-directed retry", instruction)
+        self.assertIsNone(json.loads(context)["units"])
+        self.assertEqual(json.loads(context)["discrepancies"][0]["routeOrdinal"], 7)
+
+    def test_both_passes_cover_captured_access_headings_and_link_labels(self) -> None:
+        page = {"pageNumber": 11, "imageRegions": []}
+        for kind in ("extraction", "source_census"):
+            with self.subTest(kind=kind):
+                instruction = _prompt(kind, page, "page.png", "source.html", []).split("\n", 1)[0]
+                self.assertIn("How to Get There", instruction)
+                self.assertIn("Anchor Safety Guidelines", instruction)
+                self.assertIn("Acesso e Restrições", instruction)
+        census = _prompt("source_census", page, "page.png", "source.html", []).split("\n", 1)[0]
+        self.assertIn("'mais info'", census)
+        self.assertIn("COMMENTS, and Legends when they are h1–h3", census)
+        self.assertIn("For PDFs, do not count map scale, legend", census)
+        extraction = _prompt("extraction", page, "page.png", "source.html", []).split("\n", 1)[0]
+        self.assertIn("Sport, Boulder and SECTORS index pages", extraction)
+        self.assertIn("without placeKind", extraction)
+
+    def test_single_retry_cycle_directs_each_affected_page_to_its_own_pass(self) -> None:
+        job_input = {"retryPlan": [
+            {"pageId": "page-1", "kind": "source_census", "issues": [
+                {"pageId": "page-1", "code": "source_census_notes"}]},
+            {"pageId": "page-7", "kind": "extraction", "issues": [
+                {"pageId": "page-7", "code": "model_field_mismatch"}]}]}
+        self.assertEqual(_retry_assignments(job_input, "page-1")[0][0], "source_census")
+        self.assertEqual(_retry_assignments(job_input, "page-7")[0][0], "extraction")
+        self.assertEqual(_retry_assignments(job_input, "page-2"), [])
+        combined = {"retryPlan": [job_input["retryPlan"][0],
+                                  {"pageId": "page-1", "kind": "extraction", "issues": [
+                                      {"pageId": "page-1", "code": "unsupported_model_kind"}]}]}
+        self.assertEqual({kind for kind, _ in _retry_assignments(combined, "page-1")},
+                         {"extraction", "source_census"})
+        with self.assertRaisesRegex(ValueError, "repeats a pass kind"):
+            _retry_assignments({"retryPlan": [job_input["retryPlan"][0]] * 2}, "page-1")
 
     def test_malformed_output_cannot_be_recorded_as_a_pass(self) -> None:
         for text in ('```json\n{}\n```', '{"observations":[]}',

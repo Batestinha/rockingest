@@ -4,6 +4,7 @@ dist/
 .env
 .env.*
 !.env.example
+.topo-qa/
 __pycache__/
 *.pyc
 *.tsbuildinfo

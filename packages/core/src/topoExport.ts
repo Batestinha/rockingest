@@ -60,8 +60,8 @@ export const TopoExportV2Schema=TopoExportBaseSchema.extend({
     issues:z.array(z.object({code:z.string(),pageId:Id.optional(),sourceUnitKey:Hash.optional(),
       recordKey:Hash.optional(),field:z.string().optional(),message:z.string()}).strict())}).strict(),
   imageAssessments:z.array(z.object({pageId:Id,imageSha256:Hash,regionKey:z.string(),
-    decision:z.enum(['cited_labels','no_route_labels','unresolved']),labels:z.array(z.string()),
-    sourcePassId:Id.nullable(),humanCorrectionId:Id.optional()}).strict())
+    decision:z.enum(['cited_labels','no_route_labels','unresolved','unlinked_labels']),labels:z.array(z.string()),
+    sourcePassId:Id.nullable(),humanCorrectionId:Id.optional(),sourceAssetSha256:Hash.optional()}).strict())
 }).superRefine((artifact,ctx)=>{
   validateExport(artifact,ctx);
   if(artifact.independentReceipt.sourceEvidenceSha256!==artifact.source.evidenceSha256||
@@ -76,7 +76,11 @@ export const TopoExportV2Schema=TopoExportBaseSchema.extend({
     const key=`${assessment.pageId}:${assessment.regionKey}`;
     if(regionKeys.has(key)||assessment.decision==='unresolved'&&artifact.verification.ready||
       assessment.decision==='no_route_labels'&&assessment.labels.length>0||
-      assessment.decision==='cited_labels'&&assessment.labels.length===0)
+      assessment.decision==='cited_labels'&&assessment.labels.length===0||
+      assessment.decision==='unlinked_labels'&&(
+        !assessment.labels.length||!assessment.humanCorrectionId||!assessment.sourceAssetSha256||
+        assessment.labels.some(label=>!label.trim()))||
+      assessment.decision!=='unlinked_labels'&&Boolean(assessment.sourceAssetSha256))
       ctx.addIssue({code:'custom',message:'Image assessments contradict export readiness or repeat a region'});
     regionKeys.add(key);
   }

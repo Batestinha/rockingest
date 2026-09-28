@@ -14,6 +14,23 @@ from .evidence import canonical_json, file_sha256, pixel_box
 
 MAX_ASSET_PIXELS = 25_000_000
 MAX_ASSET_BYTES = 64 * 1024 * 1024
+MAX_CAPTURED_RASTER_PIXELS = 40_000_000
+CAPTURED_TILE_EDGE = 3584
+
+
+def captured_pixel_boxes(width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """Cover a captured raster with bounded, lossless source-coordinate tiles."""
+    if width <= 0 or height <= 0:
+        raise ValueError("Captured raster has invalid dimensions")
+    if width * height > MAX_CAPTURED_RASTER_PIXELS:
+        raise ValueError("Captured raster exceeds 40 million decode pixels; retain original and select a crop")
+    if width * height <= MAX_ASSET_PIXELS:
+        return [(0, 0, width, height)]
+    return [
+        (left, top, min(left + CAPTURED_TILE_EDGE, width), min(top + CAPTURED_TILE_EDGE, height))
+        for top in range(0, height, CAPTURED_TILE_EDGE)
+        for left in range(0, width, CAPTURED_TILE_EDGE)
+    ]
 
 
 def store_lossless_crop(image: Any, *, box: Mapping[str, float], storage_dir: Path) -> dict[str, Any]:
@@ -188,6 +205,9 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) 
             if not isinstance(digest, str) or entry != f"blobs/sha256/{digest[:2]}/{digest}":
                 raise ValueError("Captured source asset lost its content-addressed identity")
             info = archive.getinfo(entry)
+            media_type = str(region.get("mediaType") or "")
+            if media_type and media_type not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
+                continue
             if info.file_size > MAX_ASSET_BYTES:
                 raise ValueError("Captured raster exceeds bounded decoding bytes; retain original and select a crop")
             # Never extract a caller-selected path. Only verified bytes are
@@ -195,21 +215,21 @@ def promote_captured_assets(db: Any, *, job: Any, page: Any, storage_dir: Path) 
             data = archive.read(info)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("Captured asset digest changed")
-            media_type = str(region.get("mediaType") or "")
-            if media_type and media_type not in {"image/jpeg", "image/png", "image/webp"}:
-                continue
             with Image.open(io.BytesIO(data)) as image:
                 if getattr(image, "n_frames", 1) != 1:
                     raise ValueError("Captured animated image requires a reviewed single-frame asset")
-                if image.width * image.height > MAX_ASSET_PIXELS:
-                    raise ValueError("Captured raster exceeds 25 million pixels; retain original and select a crop")
-                crop = store_lossless_crop(image, box={"x":0,"y":0,"width":1,"height":1}, storage_dir=storage_dir)
-            locator = {**page.artifact.get("source", {}), "documentId":job.source_document_id,
-                "sourcePageId":page.source_page_id, "pageNumber":page.page_number, "pixelSource":"captured_asset",
-                "archiveStoragePath":entry, "originalAssetSha256":digest, "sourceDocumentSha256":job.source_sha256}
-            for field in ("sourceUrl","finalUrl","domPath","cssSelector","alt","title"):
-                if field in region:
-                    locator["asset" + field[0].upper() + field[1:]] = region[field]
-            results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
-                original_sha256=digest, source_locator=locator, asset_type="captured_image"))
+                boxes = captured_pixel_boxes(image.width, image.height)
+                for tile_index, pixels in enumerate(boxes):
+                    crop = _store_lossless_pixel_crop(image, pixels=pixels, storage_dir=storage_dir)
+                    locator = {**page.artifact.get("source", {}), "documentId":job.source_document_id,
+                        "sourcePageId":page.source_page_id, "pageNumber":page.page_number, "pixelSource":"captured_asset",
+                        "archiveStoragePath":entry, "originalAssetSha256":digest, "sourceDocumentSha256":job.source_sha256}
+                    if len(boxes) > 1:
+                        locator.update({"sourcePixelBox":list(pixels), "sourceDimensions":[image.width,image.height],
+                                        "tileIndex":tile_index,"tileCount":len(boxes)})
+                    for field in ("sourceUrl","finalUrl","domPath","cssSelector","alt","title"):
+                        if field in region:
+                            locator["asset" + field[0].upper() + field[1:]] = region[field]
+                    results.append(persist_source_asset(db, job=job, source_page_id=page.source_page_id, crop=crop,
+                        original_sha256=digest, source_locator=locator, asset_type="captured_image"))
     return results

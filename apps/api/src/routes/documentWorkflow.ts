@@ -68,7 +68,8 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     topoEnabled();const {id}=Params.parse(request.params),actor=evidenceActor(request);
     const input=z.object({requestId:Id,revisionId:Id,sourceEvidenceSha256:Hash,
       issueSha256:Hash,pageId:Id,regionKey:z.string().min(1).max(200),
-      decision:z.enum(['cited_labels','no_route_labels']),labels:z.array(z.string().min(1).max(200)).max(100),
+      decision:z.enum(['cited_labels','no_route_labels','unlinked_labels']),
+      sourceAssetSha256:Hash.optional(),labels:z.array(z.string().min(1).max(200)).max(100),
       reason:z.string().trim().min(1).max(4000)}).strict().parse(request.body);
     return evidenceOperation(pool,actor,`document.topo.image_resolve:${id}`,input,async client=>{
       await lockDocument(client,id);

@@ -49,4 +49,13 @@ test('v2 keeps the source-only receipt and image assessment bound to the exporte
   assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[{
     ...v2.imageAssessments[0],sourcePassId:null,
     humanCorrectionId:'00000000-0000-4000-8000-000000000007'}]}).success,true);
+  const unlinked={...v2.imageAssessments[0],decision:'unlinked_labels',labels:['3','7C','7C'],
+    sourceAssetSha256:hash,humanCorrectionId:'00000000-0000-4000-8000-000000000007'};
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[unlinked]}).success,true);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[
+    {...unlinked,humanCorrectionId:undefined}]}).success,false);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[
+    {...unlinked,sourceAssetSha256:undefined}]}).success,false);
+  assert.equal(TopoExportArtifactSchema.safeParse({...v2,imageAssessments:[
+    {...unlinked,labels:[]}]}).success,false);
 });

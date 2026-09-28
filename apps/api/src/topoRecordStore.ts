@@ -6,7 +6,8 @@ import { openStorageFileInsideRoot } from './routes/documents.js';
 import { config } from './config.js';
 import { TopoExportArtifactSchema } from '@topomare/rockingest-core';
 import { enumerateTopoUnits, extractTopoRecords, pageRecordsSha256, verifyTopoRecords, type TopoIssue, type TopoPage } from './topoRecords.js';
-import {citedImageLabelLinked,compareTopoPasses,type TopoModelPass,type TopoImageAssessment} from './topoSourceVerifier.js';
+import {citedImageLabelLinked,citedPrintedRouteLabelLinked,compareTopoPasses,planTopoDiscrepancyRetry,
+  type TopoModelPass,type TopoImageAssessment} from './topoSourceVerifier.js';
 
 type Row = Record<string, any>;
 
@@ -43,7 +44,8 @@ async function readableImageHash(path:unknown,expectedSha256:unknown):Promise<bo
   }catch{return false;}finally{await handle?.close().catch(()=>undefined);}
 }
 
-export async function currentTopoSource(client: EvidenceClient,id:string) {
+export async function currentTopoSource(client: EvidenceClient,id:string,
+  options:{verifySourceArchive?:boolean;includeRawHtmlForTextComparison?:boolean}={}) {
   const source=await documentSource(client,id);
   const run=(await client.query(`SELECT id,status,page_count,created_at FROM ingestion_runs
     WHERE source_document_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`,[source.id])).rows[0] as Row|undefined;
@@ -67,7 +69,10 @@ export async function currentTopoSource(client: EvidenceClient,id:string) {
     }):[];
   const snapshot=source.source_kind==='web_snapshot'?(await client.query(`SELECT status,page_count,manifest_sha256
     FROM web_snapshots WHERE source_document_id=$1 ORDER BY captured_at DESC,id DESC LIMIT 1`,[source.id])).rows[0] as Row|undefined:undefined;
-  const sourceReadable=!source.metadata?.originalDeletedAt && await readableHash(source.storage_path,source.sha256);
+  // Progress reads still check that the stored source exists. The full archive
+  // digest is required by enqueue, finalization, review, approval and export.
+  const sourceReadable=!source.metadata?.originalDeletedAt && await (
+    options.verifySourceArchive===false?readable(source.storage_path):readableHash(source.storage_path,source.sha256));
   const rawPagesReadable=source.source_kind==='web_snapshot'?(await Promise.all(pages.map(async p=>{
     if(p.rawStoragePath)return readableHash(p.rawStoragePath,p.rawSha256);
     const raw=(p.artifact as Row)?.webSnapshot?.rawHtml as Row|undefined;
@@ -80,6 +85,19 @@ export async function currentTopoSource(client: EvidenceClient,id:string) {
   }));
   const pageImagesReadable=source.media_type==='application/pdf'||source.media_type?.startsWith('image/')
     ?imageHashes.every(Boolean):true;
+  if(options.includeRawHtmlForTextComparison&&source.source_kind==='web_snapshot')
+    for(const page of pages) {
+      if(!page.rawStoragePath)continue;
+      let handle:Awaited<ReturnType<typeof openStorageFileInsideRoot>>|undefined;
+      try {
+        handle=await openStorageFileInsideRoot(config.STORAGE_DIR,page.rawStoragePath);
+        const stat=await handle.stat();
+        if(!stat.isFile()||stat.size>8*1024*1024)continue;
+        const bytes=await handle.readFile();
+        if(createHash('sha256').update(bytes).digest('hex')===page.rawSha256)page.rawHtmlBytes=bytes;
+      }catch { /* Missing or changed bytes cannot supply a comparison variant. */ }
+      finally {await handle?.close().catch(()=>undefined);}
+    }
   const runEvidence={runId:run?.id??null,runStatus:run?.status??null,
     expectedPageCount:snapshot?.page_count??run?.page_count??null,snapshotStatus:snapshot?.status??null,
     sourceMember:sourceMember??null,
@@ -179,7 +197,8 @@ export async function enqueueTopoRecords(client:EvidenceClient,id:string) {
 
 /** Called by the API coordinator only after both immutable passes exist for every page. */
 export async function materializeTopoJob(client:EvidenceClient,job:Row) {
-  const current=await currentTopoSource(client,String(job.source_document_id));
+  const current=await currentTopoSource(client,String(job.source_document_id),
+    {includeRawHtmlForTextComparison:true});
   if(!current.run||current.sourceEvidenceSha256!==job.source_evidence_sha256||current.runEvidenceSha256!==job.run_sha256||
     current.source.sha256!==job.source_sha256||!current.captureComplete||!current.sourceReadable)
     throw new EvidenceReviewError(409,'stale_topo_job','Source or run evidence changed while the topo job was queued');
@@ -192,12 +211,11 @@ export async function materializeTopoJob(client:EvidenceClient,job:Row) {
     passes,sourceEvidenceSha256:current.sourceEvidenceSha256,inventorySha256:job.inventory_sha256,
     sourceSha256:current.source.sha256,runSha256:current.runEvidenceSha256,
     imageSha256ByPage:current.imageSha256ByPage as Record<string,string>});
-  const retryIssues=comparison.issues.filter(issue=>['model_field_mismatch','model_route_count',
-    'model_route_kind','model_record_count'].includes(issue.code));
-  if(retryIssues.length&&Number(job.discrepancy_retry_count)===0&&Number(job.attempt_count)<4) {
+  const retryPlan=planTopoDiscrepancyRetry(comparison.issues,units);
+  if(retryPlan.length&&Number(job.discrepancy_retry_count)===0&&Number(job.attempt_count)<4) {
     await client.query(`UPDATE topo_record_jobs SET state='queued',discrepancy_retry_count=1,
-      input_json=jsonb_set(input_json,'{retryIssues}',$2::jsonb),next_retry_at=now(),updated_at=now()
-      WHERE id=$1`,[job.id,JSON.stringify(retryIssues)]);
+      input_json=input_json || jsonb_build_object('retryPlan',$2::jsonb),
+      next_retry_at=now(),updated_at=now() WHERE id=$1`,[job.id,JSON.stringify(retryPlan)]);
     return null;
   }
   const records=comparison.records;
@@ -397,7 +415,8 @@ export async function resolveTopoIssue(client:EvidenceClient,id:string,input:{re
 
 export async function resolveTopoImageIssue(client:EvidenceClient,id:string,input:{requestId:string;
   revisionId:string;sourceEvidenceSha256:string;issueSha256:string;pageId:string;
-  regionKey:string;decision:'cited_labels'|'no_route_labels';labels:string[];reason:string},reviewerUserId:string) {
+  regionKey:string;decision:'cited_labels'|'no_route_labels'|'unlinked_labels';
+  sourceAssetSha256?:string|undefined;labels:string[];reason:string},reviewerUserId:string) {
   const current=await currentTopoSource(client,id);
   const prior=await latestTopoRevision(client,String(current.source.id));
   if(!prior||prior.id!==input.revisionId||!prior.independent_receipt||
@@ -406,37 +425,78 @@ export async function resolveTopoImageIssue(client:EvidenceClient,id:string,inpu
     throw new EvidenceReviewError(409,'stale_topo_review','Source or record revision changed; reload before resolving the image');
   const target=(prior.verification_receipt.issues as TopoIssue[]).find(issue=>
     evidenceHash(issue)===input.issueSha256&&
-    ['image_unresolved','image_assessment_contradiction','uncited_image_label','image_region_unassessed'].includes(issue.code)&&
+    ['image_unresolved','image_assessment_contradiction','uncited_image_label','image_region_unassessed',
+      'image_pass_disagreement','model_image_region_mismatch'].includes(issue.code)&&
     issue.pageId===input.pageId&&issue.field===input.regionKey);
   const assessment=(prior.image_assessments as TopoImageAssessment[]).find(item=>
     item.pageId===input.pageId&&item.regionKey===input.regionKey);
+  // A model can call a gallery photo "no_route_labels" when it contains
+  // numbered marks that are unrelated to the printed table. Let a reviewer
+  // challenge that assessment by its hash after checking the original asset.
+  const assessmentChallenge=!target&&input.decision==='unlinked_labels'&&
+    assessment?.decision==='no_route_labels'&&evidenceHash(assessment)===input.issueSha256;
   const page=current.pages.find(item=>item.id===input.pageId);
-  const expectedRegions=(prior.source_units as ReturnType<typeof enumerateTopoUnits>)
+  const units=prior.source_units as ReturnType<typeof enumerateTopoUnits>;
+  const records=prior.records as ReturnType<typeof extractTopoRecords>;
+  const expectedRegions=units
     .filter(unit=>unit.pageId===input.pageId&&unit.kind==='image_region')
     .map(unit=>String(unit.locator.imageRegionIndex));
   const regionExists=(expectedRegions.length?expectedRegions:['page']).includes(input.regionKey);
-  if(!target||!page||!regionExists||assessment?.humanCorrectionId||
-    (target.code==='image_region_unassessed')!==!assessment||
+  if(!target&&!assessmentChallenge||!page||!regionExists||assessment?.humanCorrectionId||
+    target&&(target.code==='image_region_unassessed')!==!assessment||
     assessment&&assessment.imageSha256!==current.imageSha256ByPage[input.pageId]||
     !await readableImageHash(current.pages.find(page=>page.id===input.pageId)?.imageStoragePath,
       current.imageSha256ByPage[input.pageId]))
     throw new EvidenceReviewError(409,'stale_topo_image','The selected image region or its exact pixels changed');
+  if(input.decision==='cited_labels'||input.decision==='unlinked_labels') {
+    const visual=(await client.query(`SELECT decision,source_evidence_sha256,page_records_sha256
+      FROM topo_page_visual_checks WHERE source_document_id=$1 AND source_page_id=$2
+      ORDER BY created_at DESC,id DESC LIMIT 1`,[current.source.id,input.pageId])).rows[0];
+    if(visual?.decision!=='verified'||visual.source_evidence_sha256!==current.sourceEvidenceSha256||
+      visual.page_records_sha256!==pageRecordsSha256(units,records,input.pageId))
+      throw new EvidenceReviewError(409,'topo_visual_check_required',
+        'Verify the exact page image and printed route records before assessing diagram labels');
+  }
+  const pageUnits=units.filter(unit=>unit.pageId===input.pageId);
+  if(input.decision==='unlinked_labels') {
+    const regionIndex=Number(input.regionKey);
+    const region=Array.isArray((page.artifact as Row)?.imageRegions)&&
+      Number.isSafeInteger(regionIndex)&&String(regionIndex)===input.regionKey?
+      (page.artifact as Row).imageRegions[regionIndex] as Row|undefined:undefined;
+    const assetSha256=region?.sha256;
+    const assetPath=region?.archiveStoragePath;
+    if(current.source.source_kind!=='web_snapshot'||!assetSha256||
+      input.sourceAssetSha256!==assetSha256||
+      assetPath!==`blobs/sha256/${assetSha256.slice(0,2)}/${assetSha256}`||
+      !(await client.query(`SELECT 1 FROM source_asset_evidence
+        WHERE source_document_id=$1 AND source_page_id=$2
+        AND source_locator->>'originalAssetSha256'=$3 LIMIT 1`,
+      [current.source.id,input.pageId,assetSha256])).rows.length)
+      throw new EvidenceReviewError(409,'topo_image_asset_unbound',
+        'The exact captured image asset is not bound to this page and region');
+  }
   if(input.decision==='no_route_labels'&&(input.labels.length||input.regionKey==='page'&&
-    (prior.source_units as ReturnType<typeof enumerateTopoUnits>).some(unit=>
+    units.some(unit=>
       unit.pageId===input.pageId&&unit.kind==='image_label'))||
-    input.decision==='cited_labels'&&(!input.labels.length||input.labels.some(label=>
-      !citedImageLabelLinked((prior.source_units as ReturnType<typeof enumerateTopoUnits>).filter(
-        unit=>unit.pageId===input.pageId),prior.records,label))))
+    input.decision==='cited_labels'&&(!input.labels.length||
+      new Set(input.labels).size!==input.labels.length||input.labels.some(label=>
+        !label.trim()||!citedImageLabelLinked(pageUnits,records,label)&&
+        !citedPrintedRouteLabelLinked(pageUnits,records,input.pageId,label)))||
+    input.decision==='unlinked_labels'&&(!input.labels.length||
+      input.labels.some(label=>!label.trim()))||
+    input.decision!=='unlinked_labels'&&input.sourceAssetSha256!==undefined)
     throw new EvidenceReviewError(400,'topo_image_labels_invalid',
-      'Image labels must link uniquely to cited printed route rows');
+      'Image labels must be supported by the selected source image decision');
   const correctionId=randomUUID();
   const imageAssessments=assessment?(prior.image_assessments as TopoImageAssessment[]).map(item=>
-    item===assessment?{...item,decision:input.decision,labels:input.labels,humanCorrectionId:correctionId}:item):
+    item===assessment?{...item,decision:input.decision,labels:input.labels,humanCorrectionId:correctionId,
+      ...(input.sourceAssetSha256?{sourceAssetSha256:input.sourceAssetSha256}:{})}:item):
     [...(prior.image_assessments as TopoImageAssessment[]),{pageId:input.pageId,
       imageSha256:current.imageSha256ByPage[input.pageId]!,regionKey:input.regionKey,
-      decision:input.decision,labels:input.labels,sourcePassId:null,humanCorrectionId:correctionId}];
+      decision:input.decision,labels:input.labels,sourcePassId:null,humanCorrectionId:correctionId,
+      ...(input.sourceAssetSha256?{sourceAssetSha256:input.sourceAssetSha256}:{})}];
   const correctedImageCodes=new Set(['image_unresolved','image_assessment_contradiction','uncited_image_label',
-    'image_region_unassessed']);
+    'image_region_unassessed','image_pass_disagreement','model_image_region_mismatch']);
   const correctedIssueHashes=(prior.independent_receipt.issues as TopoIssue[]).filter(issue=>
     correctedImageCodes.has(issue.code)&&issue.pageId===input.pageId&&issue.field===input.regionKey)
     .map(evidenceHash);
@@ -444,8 +504,6 @@ export async function resolveTopoImageIssue(client:EvidenceClient,id:string,inpu
     !correctedIssueHashes.includes(evidenceHash(issue)));
   const independentReceipt={...prior.independent_receipt,issues:independentIssues,
     resolvedIssueHashes:[...new Set([...(prior.independent_receipt.resolvedIssueHashes??[]),...correctedIssueHashes])]};
-  const units=prior.source_units as ReturnType<typeof enumerateTopoUnits>;
-  const records=prior.records as ReturnType<typeof extractTopoRecords>;
   const visualRows=(await client.query(`SELECT DISTINCT ON(source_page_id) source_page_id,page_records_sha256,decision
     FROM topo_page_visual_checks WHERE source_document_id=$1 AND source_evidence_sha256=$2
     ORDER BY source_page_id,created_at DESC,id DESC`,[current.source.id,current.sourceEvidenceSha256])).rows as Row[];
@@ -468,25 +526,41 @@ export async function resolveTopoImageIssue(client:EvidenceClient,id:string,inpu
       JSON.stringify(records),JSON.stringify(receipt),prior.topo_job_id,JSON.stringify(independentReceipt),
       JSON.stringify(imageAssessments)])).rows[0]!;
   await client.query(`INSERT INTO topo_image_corrections(id,from_revision_id,to_revision_id,
-    source_evidence_sha256,issue_sha256,source_page_id,image_sha256,region_key,decision,labels,
+    source_evidence_sha256,issue_sha256,source_page_id,image_sha256,region_key,decision,labels,source_asset_sha256,
     reason,reviewer_user_id,request_id)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13)`,
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)`,
     [correctionId,prior.id,row.id,current.sourceEvidenceSha256,input.issueSha256,input.pageId,
-      current.imageSha256ByPage[input.pageId],input.regionKey,input.decision,JSON.stringify(input.labels),input.reason,
+      current.imageSha256ByPage[input.pageId],input.regionKey,input.decision,JSON.stringify(input.labels),
+      input.sourceAssetSha256??null,input.reason,
       reviewerUserId,input.requestId]);
   return {revisionId:row.id,receipt};
 }
 
 export async function topoWorkspaceProjection(client: EvidenceClient,id:string) {
-  const current=await currentTopoSource(client,id);
-  const revision=await latestTopoRevision(client,String(current.source.id));
+  const source=await documentSource(client,id);
+  const revision=await latestTopoRevision(client,String(source.id));
   const job=(await client.query(`SELECT id,state,completed_pages AS "completedPages",
     total_pages AS "totalPages",attempt_count AS "attemptCount",error_code AS "errorCode",
     created_at AS "createdAt" FROM topo_record_jobs WHERE source_document_id=$1
-    ORDER BY created_at DESC,id DESC LIMIT 1`,[current.source.id])).rows[0]??null;
+    ORDER BY created_at DESC,id DESC LIMIT 1`,[source.id])).rows[0]??null;
+  const jobActive=Boolean(job&&['queued','running','passes_complete','finalizing'].includes(String(job.state)));
+  const current=await currentTopoSource(client,id,{verifySourceArchive:Boolean(revision)&&!jobActive});
   const approvedRevisions=(await client.query(`SELECT revision_id AS "revisionId",artifact_sha256 AS "artifactSha256",
     created_at AS "createdAt" FROM topo_export_approvals WHERE source_document_id=$1
     ORDER BY created_at DESC,id DESC LIMIT 20`,[current.source.id])).rows;
+  const capturedAssets=current.source.source_kind==='web_snapshot'?(await client.query(`
+    SELECT e.source_page_id AS "pageId",e.source_locator->>'originalAssetSha256' AS "sha256",
+      e.source_asset_id AS "assetId"
+    FROM source_asset_evidence e JOIN source_assets a ON a.id=e.source_asset_id
+    WHERE e.source_document_id=$1 AND a.asset_type='captured_image'
+      AND e.source_page_id=ANY($2::uuid[])
+    ORDER BY e.source_page_id,e.source_locator->>'originalAssetSha256',e.source_locator->>'tileIndex',e.id`,
+    [current.source.id,current.pages.map(page=>page.id)])).rows as Row[]:[];
+  const assetIdsByRegion=new Map<string,string[]>();
+  for(const asset of capturedAssets) {
+    const key=`${asset.pageId}:${asset.sha256}`;
+    assetIdsByRegion.set(key,[...(assetIdsByRegion.get(key)??[]),String(asset.assetId)]);
+  }
   const blockers:string[]=[];
   if(!current.captureComplete)blockers.push('Source capture or ingestion run is incomplete');
   if(!current.sourceReadable)blockers.push('Original source bytes or captured page bytes are unreadable');
@@ -494,7 +568,7 @@ export async function topoWorkspaceProjection(client: EvidenceClient,id:string) 
   if(missingImages.length)blockers.push(`${missingImages.length} source page images are unavailable for extraction`);
   if(current.expectedPageCount!=null&&current.expectedPageCount!==current.pages.length)
     blockers.push(`Captured ${current.pages.length} of ${current.expectedPageCount} expected pages`);
-  if(job&&['queued','running','passes_complete','finalizing'].includes(String(job.state)))
+  if(jobActive&&job)
     blockers.push(`Topo extraction is ${job.state} (${job.completedPages}/${job.totalPages} pages)`);
   if(job?.state==='failed')blockers.push(`Topo extraction failed: ${job.errorCode??'inspect the job'}`);
   if(!revision)blockers.push('Source inventory and records have not been built');
@@ -503,12 +577,20 @@ export async function topoWorkspaceProjection(client: EvidenceClient,id:string) 
     if(!revision.independent_receipt)blockers.push('Independent source census and image assessments are required');
     for(const issue of (revision.verification_receipt?.issues??[]) as {message:string}[])blockers.push(issue.message);
   }
-  return {enabled:true,documentId:current.source.id,sourceSha256:current.source.sha256,
+  return {enabled:true,documentId:current.source.id,sourceKind:current.source.source_kind,
+    sourceSha256:current.source.sha256,
     sourceEvidenceSha256:current.sourceEvidenceSha256,
+    pages:current.pages.map(page=>({id:page.id,pageNumber:page.pageNumber,
+      imageRegions:Array.isArray((page.artifact as Row)?.imageRegions)?
+        (page.artifact as Row).imageRegions.map((region:Row,index:number)=>({regionKey:String(index),
+          sourceAssetSha256:region.sha256??null,
+          assetIds:assetIdsByRegion.get(`${page.id}:${region.sha256}`)??[]})):[]})),
     revisionId:revision?.id??null,reviewSetSha256:revision?topoReviewSetSha256(revision):null,
     reviewStatus:revision?.approval_id?'approved':'pending',ready:blockers.length===0,
     exportReady:blockers.length===0&&Boolean(revision?.approval_id),blockers,
     job,issues:(revision?.verification_receipt?.issues??[]).map((issue:Row)=>({...issue,sha256:evidenceHash(issue)})),
+    imageAssessments:(revision?.image_assessments??[]).map((assessment:Row)=>({
+      ...assessment,sha256:evidenceHash(assessment)})),
     receipt:revision?.verification_receipt??null,units:revision?.source_units??[],records:revision?.records??[],
     approvedRevisions};
 }

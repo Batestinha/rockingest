@@ -270,6 +270,39 @@ services:
     mem_limit: 768m
     cpus: 0.5
 
+  sealed-snapshot-import:
+    <<: *hardened
+    security_opt: [no-new-privileges:true, label=disable]
+    image: "${ROCKINGEST_WEB_CAPTURE_IMAGE:?set digest-pinned Rockingest capture image}"
+    profiles: [sealed-import]
+    restart: "no"
+    user: "62005:62005"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec python -m climbing_web_capture.import_sealed_snapshot
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+      - type: bind
+        source: "${ROCKINGEST_SEALED_SOURCE_ROOT:-/run/rockingest-sealed-input-unset}"
+        target: /run/sealed-sources
+        read_only: true
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 64
+    mem_limit: 768m
+    cpus: 1.0
+
   auto-patch:
     <<: *hardened
     # The packaged bwrap sandbox needs nested namespaces and a private /proc.
@@ -374,6 +407,9 @@ services:
 
   codex-topo-records:
     <<: *hardened
+    # Codex bwrap creates its mount registry under /tmp as the child UID.
+    # Credential access remains constrained by the private staged home and
+    # the model-tool filesystem deny profile.
     security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [heavy]
@@ -407,7 +443,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0

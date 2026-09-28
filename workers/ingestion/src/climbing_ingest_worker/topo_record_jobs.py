@@ -101,8 +101,9 @@ def parse_output(text: str, kind: str) -> dict[str, Any]:
         if kind == "source_census":
             if type(entry["ordinal"]) is not int or not 0 <= entry["ordinal"] < 2000:
                 raise ValueError("Topo census ordinals must be bounded nonnegative integers")
-            if entry["fields"].get("routeKind") not in ("sport_route", "boulder_problem", "multipitch_route"):
-                raise ValueError("Topo census row must state a route kind")
+            # A missing or wrong route kind is a source discrepancy. Retain the
+            # bounded observation so the verifier can request its one directed
+            # retry instead of discarding the entire page pass.
             columns = entry["fields"].get("sourceColumns")
             if columns is not None and (not isinstance(columns, list) or any(
                 not isinstance(column, dict) or not {"columnIndex", "header", "rawValue"} <= set(column)
@@ -262,37 +263,149 @@ def _staged_page(page: dict[str, Any], workspace: Path) -> tuple[str, str | None
 
 def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | None,
             staged_regions: list[dict[str, str]]) -> str:
+    census_mode = kind == "source_census" or (kind == "discrepancy_retry" and
+                                             page.get("retryKind") == "source_census")
     instruction = (
-        "Extract every printed route, place, note and warning on this page. Inspect the page image and every "
-        "staged region image at full resolution. Use only those images and "
-        "layout/DOM. For each printed route row, place heading, access note and safety note emit "
-        "{sourceUnitKey,kind,fields} using the supplied source unit key. Do not emit generic text or image "
-        "regions as records; assess image regions separately. Preserve printed strings "
-        "including blank cells and repeated numbers. Do not invent routes from bare diagram numbers. "
-        "Return exactly JSON {observations:[...],imageRegions:[{regionKey,decision,labels}]} with no prose."
-        if kind != "source_census" else
-        "Independently enumerate every printed route row and place/section heading (HTML h1–h3) "
-        "directly from the original page and image. Lower heading levels on this site contain prose. "
+        "Inspect the page image, every staged region image at full resolution, and the original layout/DOM. "
+        "Use context.units as a closed inventory for observations: every sourceUnitKey must be copied exactly "
+        "from one supplied unit.key, and no observation may be invented without a matching unit. "
+        "Emit one observation for each printed route_row, applicable place_heading, access or safety text_region, "
+        "and linked image_label unit. Never emit an observation for an image_region or generic text_region. "
+        "If this page has no route_row unit, return no route observations, even if a diagram contains numbers. "
+        "Allowed observation kinds are area, sector, sport_route, boulder_problem, multipitch_route, "
+        "access_note, safety_note, and image_label. A PDF route_row is a boulder_problem; for a web route_row "
+        "choose the printed route kind from its Style and Type columns. Observe a place_heading only when "
+        "context.units supplies placeKind:'area' or 'sector'; a generic h1–h3 heading without placeKind "
+        "is not an area or sector record. In particular, the Sport, Boulder and SECTORS index pages "
+        "list named places as navigation headings without placeKind. Copy no area or sector observations "
+        "for those headings, even when their names match a climbing place on another page. "
+        "An access or safety text_region uses the corresponding note kind. "
+        "Web sections headed "
+        "Restrictions, Restrições, Bolt Conditions, Condições das Ancoragens, Warning, Aviso, "
+        "Contactos de Emergência, Contatos de emergência, Emergency Contacts, Melhor Estação, "
+        "Melhor época, Best Season, Anchor Safety Guidelines, Diretrizes de segurança para os pontos "
+        "de ancoragem, Fixed Anchor Points, or Pontos de ancoragem fixos are safety_note; sections "
+        "headed Access, How to Get There, Approach, APROXIMAÇÃO, Como Chegar, Transport, "
+        "Transportation, or Transporte are access_note. "
+        "A combined Access and Restrictions or Acesso e Restrições heading is one access_note. "
+        "Do not classify Restrictions as access_note. Only observe a web note when its h1–h3 section "
+        "heading belongs to those categories; generic site introduction text is not an access or safety note. "
+        "For each route observation reproduce its printed fields exactly, including blank cells, repeated "
+        "numbers, the complete ordered sourceColumns of a web route, and every supplied fieldHints entry "
+        "of a PDF route. For an access_note or safety_note use fields {text:unit.rawText,"
+        "heading:unit.fieldHints.sectionHeading}; for a place heading use its printed name and description, "
+        "and include sectorNumber as a string when that fieldHint is supplied. "
+        "Assess every context.imageRegions entry once with its exact regionKey and a decision of "
+        "cited_labels, no_route_labels, or unresolved. Use no_route_labels only when the image has no "
+        "visible climbing route numbers, grade marks, or route line annotations. If such marks are visible "
+        "but cannot be uniquely linked to a printed route row on this page, use unresolved; a matching "
+        "table number alone does not link a reused gallery photo. Use labels:[] unless the decision is "
+        "cited_labels, then list only printed labels uniquely linked to a route row. "
+        "Bare diagram numbers are not routes. "
+        "Return exactly JSON {observations:[{sourceUnitKey,kind,fields}],"
+        "imageRegions:[{regionKey,decision,labels}]} with no prose."
+        if not census_mode else
+        "Independently enumerate every printed route row and climbing place heading directly from the original "
+        "page and image. On web pages, copy every HTML h1–h3 heading in DOM order, including "
+        "HOW TO GET THERE, APPROACH, COMMENTS, and Legends when they are h1–h3; lower levels "
+        "contain prose. On PDF pages, "
+        "headings are the printed climbing area title and named sector entries in an overview, or the "
+        "SECTOR number and name heading on a route page. For PDFs, do not count map scale, legend, direction labels, "
+        "SECTOR: column label, ACESSO: note label, route-table headers, or page footers as place headings. "
+        "In a PDF overview the sector numbers are printed directly above the names: pair each number with "
+        "its name as one heading in the form '<number> <name>' and preserve their reading order. "
         "Inspect every staged region image at full resolution before assessing its labels. "
         "Do not use any extraction result or route inventory. Keep duplicate rows, exact column text, blank cells, "
         "parent headings, route types, warnings, translations and first ascents. Number rows from zero in reading "
         "order. Each web row fields object must include sourceColumns as an ordered array of "
-        "{columnIndex,header,rawValue,domPath?}; each PDF row fields object must include every printed "
-        "label, name, grade, sectorName, description, firstAscent, sitStart, classification and safetyWarnings. "
+        "{columnIndex,header,rawValue,domPath?} and a routeKind chosen from the printed Style and Type. "
+        "Every PDF row fields object must include routeKind:'boulder_problem' and every printed label, "
+        "name, grade, sectorName, description, firstAscent, sitStart, classification and safetyWarnings. "
+        "Do not omit any of those keys on any row, including rows with blank cells. "
+        "Set sitStart to the boolean true exactly when the row prints CS, otherwise false. Set classification "
+        "to the exact printed Unicode star glyph sequence from the original layout (∗, not ASCII *), "
+        "or an empty string when blank. Set safetyWarnings to an array: ['EXPO'] only when the description "
+        "prints EXPO!, otherwise []. Do not return CS or warning text as a string in those typed fields. "
+        "Copy PDF names, grades, descriptions, and first ascents character-for-character from the original "
+        "layout, confirming against the page image. Preserve uncommon source spelling and diacritics; "
+        "never autocorrect a printed word to a more familiar word. If the PDF name cell is visibly "
+        "blank, return name:''; if it prints a question mark, return name:'?'. Never replace a blank "
+        "project name with a question mark or an invented name. "
+        "Count a '?' project with CS even when its grade is blank. A table line containing only a number "
+        "with no name, '?' marker, grade, description, or first ascent is not a route row; exclude it just "
+        "as you exclude bare numbers in the diagram. "
+        "A printed route number in a merged table cell may apply to two adjacent named rows; check the "
+        "cell boundaries in the page image and repeat that printed label for both rows when it spans them. "
         "For printed EXPO! keep that spelling in description and use EXPO in safetyWarnings. "
-        "For each row include routeKind and every visible field, including exact blank cells. Include all "
-        "access and safety notes as {heading,text} and all printed headings in reading order. "
-        "Assess each image region as cited_labels, no_route_labels, or unresolved. A bare diagram number is "
+        "For each row include routeKind and every visible field, including exact blank cells. "
+        "Each rows[i].fields.routeKind is mandatory and must be exactly sport_route, boulder_problem, "
+        "or multipitch_route. Never emit a header line or blank row as a route. "
+        "Include access and safety notes only from h1–h3 web sections headed Restrictions, Restrições, "
+        "Bolt Conditions, Condições das Ancoragens, Warning, Aviso, Contactos de Emergência, "
+        "Contatos de emergência, Emergency Contacts, Melhor Estação, Melhor época, Best Season, "
+        "Anchor Safety Guidelines, Diretrizes de segurança para os pontos de ancoragem, "
+        "Fixed Anchor Points, Pontos de ancoragem fixos, Access, How to Get There, Approach, "
+        "APROXIMAÇÃO, Como Chegar, Transport, Transportation, or Transporte; "
+        "a combined Access and Restrictions or Acesso e Restrições heading is one access note. "
+        "Include all printed PDF access "
+        "and safety notes as {heading,text}. Include visible link labels such as 'mais info' inside the "
+        "section text instead of dropping them. "
+        "Keep source wording and punctuation. For web heading and note text, collapse runs of display whitespace "
+        "to one space; do not add paragraph line breaks, proofread, or paraphrase. Preserve even unusual "
+        "spacing around punctuation from the DOM, such as 'perigosa .' when it appears that way. "
+        "Include all printed place headings "
+        "in reading order. "
+        "For a PDF note, preserve the exact printed heading including its colon in heading and at the start "
+        "of text; copy the remaining note from the original layout and confirm it against the image. "
+        "Preserve every accent, spelling, punctuation mark, and line in reading order; do not remove "
+        "diacritics or paraphrase. "
+        "Assess each image region as cited_labels, no_route_labels, or unresolved. Use no_route_labels "
+        "only when the image has no visible climbing route numbers, grade marks, or route line annotations. "
+        "If such marks are visible but their route identity is uncertain, use unresolved; a matching "
+        "table number alone does not link a reused gallery photo. A bare diagram number is "
         "not a route. Return exactly JSON {rows:[{ordinal,fields}],headings:[...],notes:[{heading,text}],"
         "imageRegions:[{regionKey,decision,labels}]} with no prose."
     )
+    if kind == "discrepancy_retry":
+        instruction += (" This is the single discrepancy-directed retry for this page. Reinspect each listed "
+                        "heading, note, row ordinal, and field in the original page image and layout. "
+                        "Return the complete page result in the "
+                        "same schema; do not return only the changed rows. Preserve source spelling exactly.")
     context = {"pageNumber": page["pageNumber"], "sourceUrl": page.get("sourceUrl"),
                "imagePath": image_name, "sourcePath": raw_name,
                "imageRegions": page.get("imageRegions") or [{"regionKey": "page"}],
                "stagedRegionImages": staged_regions,
-               "units": page.get("units", []) if kind != "source_census" else None,
+               "units": page.get("units", []) if not census_mode else None,
                "discrepancies": page.get("retryIssues", []) if kind == "discrepancy_retry" else None}
     return instruction + "\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+
+
+def _retry_assignments(input_json: dict[str, Any], page_id: str) -> list[tuple[str, list[dict[str, Any]]]]:
+    plan = input_json.get("retryPlan")
+    if plan is None:
+        # Retained jobs created before the per-page planner used one pass kind
+        # for the whole retry cycle. Keep their immutable input executable.
+        issues = [item for item in input_json.get("retryIssues", [])
+                  if item.get("pageId") == page_id]
+        kind = input_json.get("retryKind")
+        if not issues:
+            return []
+        matching = [{"pageId": page_id, "kind": kind, "issues": issues}]
+    else:
+        if not isinstance(plan, list):
+            raise ValueError("Topo retry plan must be an array")
+        matching = [item for item in plan if isinstance(item, dict) and item.get("pageId") == page_id]
+        if not matching:
+            return []
+    if len(matching) > 2 or len({item.get("kind") for item in matching}) != len(matching):
+        raise ValueError("Topo retry plan repeats a pass kind on a page")
+    for item in matching:
+        kind, issues = item.get("kind"), item.get("issues")
+        if kind not in ("extraction", "source_census") or not isinstance(issues, list) or not issues or any(
+            not isinstance(issue, dict) or issue.get("pageId") != page_id for issue in issues
+        ):
+            raise ValueError("Topo retry assignment is invalid")
+    return [(item["kind"], item["issues"]) for item in matching]
 
 
 def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
@@ -311,9 +424,10 @@ def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
         return row
 
 
-def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, Any], kind: str) -> None:
+def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, Any], kind: str,
+               pass_number: int = 1) -> None:
     prior = conn.execute("""SELECT 1 FROM topo_model_passes WHERE job_id=%s AND source_page_id=%s
-        AND pass_kind=%s AND pass_number=1""", [job["id"], page["id"], kind]).fetchone()
+        AND pass_kind=%s AND pass_number=%s""", [job["id"], page["id"], kind, pass_number]).fetchone()
     if prior:
         return
     with disposable_codex_directory(prefix="codex-topo-page-") as workspace:
@@ -323,19 +437,27 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
         text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
                                       run_id=str(job["id"]), model_override=MODEL,
                                       reasoning_effort=EFFORT)
-    output = parse_output(text, kind)
+    try:
+        output = parse_output(text, "source_census" if kind == "discrepancy_retry" and
+                              page.get("retryKind") == "source_census" else kind)
+    except (ValueError, json.JSONDecodeError) as error:
+        if os.environ.get("TOPO_QA_MALFORMED_DIAGNOSTICS") == "true":
+            # Parser errors contain a fixed reason or JSON offset, never the
+            # model response or any subscription credential.
+            print(f"Topo QA {kind} parse failure: {type(error).__name__}: {str(error)[:180]}", file=sys.stderr)
+        raise
     payload = {"schemaVersion": 1, "pageId": page["id"],
                "sourceEvidenceSha256": job["source_evidence_sha256"],
                "sourceSha256": job["source_sha256"], "runSha256": job["run_sha256"],
                "inventorySha256": job["inventory_sha256"],
                "imageSha256": page["imageSha256"], "result": output}
     with conn.transaction():
-        conn.execute("""INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,
+        conn.execute("""INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,pass_number,
             source_evidence_sha256,source_sha256,run_sha256,inventory_sha256,image_sha256,
             raw_sha256,model,reasoning_effort,
             prompt_sha256,output_json,output_sha256)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            [job["id"], page["id"], kind, job["source_evidence_sha256"], job["source_sha256"],
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            [job["id"], page["id"], kind, pass_number, job["source_evidence_sha256"], job["source_sha256"],
              job["run_sha256"],job["inventory_sha256"],
              page["imageSha256"], page.get("rawSha256"), MODEL, EFFORT, sha256(prompt.encode()),
              Jsonb(payload), sha256(canonical(payload))])
@@ -360,26 +482,28 @@ def run_once(database_url: str) -> bool:
             try:
                 todo = []
                 for original_page in job["input_json"]["pages"]:
-                    retry_issues = [item for item in job["input_json"].get("retryIssues", [])
-                                    if item.get("pageId") == original_page["id"]]
-                    if job["discrepancy_retry_count"] and not retry_issues:
-                        continue
-                    page = {**original_page, "retryIssues": retry_issues}
-                    kinds = (("discrepancy_retry",) if job["discrepancy_retry_count"] else
-                             ("extraction", "source_census"))
-                    missing = [kind for kind in kinds if not conn.execute("""SELECT 1 FROM topo_model_passes
-                        WHERE job_id=%s AND source_page_id=%s AND pass_kind=%s AND pass_number=1""",
-                        [job["id"], page["id"], kind]).fetchone()]
-                    if missing:
-                        todo.append((page, missing))
+                    if job["discrepancy_retry_count"]:
+                        assignments = _retry_assignments(job["input_json"], original_page["id"])
+                        assignments = sorted(assignments, key=lambda item: item[0] != "extraction")
+                        candidates = [("discrepancy_retry", 1 if len(assignments) == 1 or
+                                       retry_kind == "extraction" else 2,
+                                       {**original_page, "retryIssues": issues, "retryKind": retry_kind})
+                                      for retry_kind, issues in assignments]
+                    else:
+                        candidates = [(kind, 1, original_page) for kind in ("extraction", "source_census")]
+                    for kind, pass_number, page in candidates:
+                        if not conn.execute("""SELECT 1 FROM topo_model_passes
+                            WHERE job_id=%s AND source_page_id=%s AND pass_kind=%s AND pass_number=%s""",
+                            [job["id"], page["id"], kind, pass_number]).fetchone():
+                            todo.append((page, kind, pass_number))
                 if todo:
-                    page, kinds = todo[0]
-                    _page_pass(conn, job, page, kinds[0])
+                    page, kind, pass_number = todo[0]
+                    _page_pass(conn, job, page, kind, pass_number)
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET completed_pages=(SELECT count(DISTINCT source_page_id)
                         FROM topo_model_passes WHERE job_id=%s AND pass_kind='source_census'),updated_at=now()
                         WHERE id=%s""", [job["id"], job["id"]])
-                remaining = sum(len(kinds) for _, kinds in todo) - (1 if todo else 0)
+                remaining = len(todo) - (1 if todo else 0)
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET state=%s,attempt_count=0,
                         lease_expires_at=NULL,next_retry_at=now(),updated_at=now()

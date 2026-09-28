@@ -209,7 +209,7 @@ export function DocumentWorkspace({id,access}:{id:string;access:WorkspaceAccess}
   }},[id]);
   useEffect(()=>{void loadTopo();},[loadTopo]);
   useEffect(()=>{if(!topo?.job||!['queued','running','passes_complete','finalizing'].includes(topo.job.state))return;
-    const timer=setInterval(()=>void loadTopo(),5000);return()=>clearInterval(timer);},[topo?.job?.state,loadTopo]);
+    const timer=setInterval(()=>void loadTopo(),60000);return()=>clearInterval(timer);},[topo?.job?.state,loadTopo]);
   const [editingFact,setEditingFact]=useState<Row>();
   const [matchingFields,setMatchingFields]=useState<Row[]>([]);const [expanded,setExpanded]=useState<string[]>([]);
   const [selected,setSelected]=useState<Row>(),[zoom,setZoom]=useState(1),[rotation,setRotation]=useState(0),[timeline,setTimeline]=useState<Row[]>([]);

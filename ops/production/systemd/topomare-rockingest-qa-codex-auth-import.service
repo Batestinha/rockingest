@@ -1,0 +1,21 @@
+[Unit]
+Description=Import isolated QA Codex subscription authentication for Rockingest
+ConditionPathIsDirectory=/etc/topomare/rockingest/secrets
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+LoadCredential=source-auth:/etc/topomare/rockingest/secrets/qa-import-source/auth.json
+ExecStart=/usr/local/libexec/topomare-rockingest-codex-auth-import
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/etc/topomare/rockingest/secrets/codex-subscription
