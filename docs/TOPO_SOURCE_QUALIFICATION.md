@@ -288,8 +288,18 @@ with 1,506 candidates returns an identical complete workspace and the same
 review-set SHA-256. That QA source has no runtime findings. The receipts are
 `production-cabo-source-detail-timing-before-20260928.json`,
 `review-payload-index-benchmark-20260928.json` and
-`review-payload-index-qa-readonly-20260928.json`. Native verification after an
-API-only release remains pending.
+`review-payload-index-qa-readonly-20260928.json`.
+
+The API-only direct release from clean `main` commit
+`44251f4192187d9a418fd3f58258fb3c67bac45e` activates image
+`sha256:fb9f7efe96f01951a264f721de871e2383286234e5b6575e5ec7a89e8f8f3756`.
+Native source-detail reads then return 200 after 974 and 1,114 ms. The real
+Firefox page-23 UI shows its retained timeout, enabled retry control and no
+source-load failure. Its single physical retry returns 200 and appends job
+`93b4e6e1-b32d-44dd-b92e-e3f2c351e746`; no human approval or Catalog proposal
+is created. Other images and both verified security-policy hashes are retained.
+The release receipt is `production-review-payload-index-release-20260928.json`.
+Cabo's production source, model, review and download gates remain pending.
 
 The native QA source stability query reports 121 HTML pages, zero OCR region
 sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
