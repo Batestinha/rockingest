@@ -367,6 +367,7 @@ services:
 
   codex-runtime-review:
     <<: *hardened
+    # The unprivileged Codex sandbox creates its registry in private /tmp.
     security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [heavy]
@@ -400,7 +401,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0
@@ -450,6 +451,7 @@ services:
 
   codex-candidate-review:
     <<: *hardened
+    # Match the qualified topo/runtime sandbox's private temporary mount.
     security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
     image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
     profiles: [heavy]
@@ -483,7 +485,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
-      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=0711"
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
     pids_limit: 128
     mem_limit: 1536m
     cpus: 1.0

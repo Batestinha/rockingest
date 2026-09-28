@@ -117,6 +117,31 @@ recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
 
+### Runtime and candidate controller temporary mounts (2026-09-28)
+
+The native Catalog workflow check found 120 Cabo candidate identities through
+page 17, but 17 failed page runtime reviews. Baía's five runtime reviews also
+failed, leaving its candidate controller queued behind page adjudication.
+Filtered native executor receipts identify `RuntimeError` at `codex_exec`;
+they do not establish an account or model entitlement failure.
+
+An isolated QA controller reproduced the sandbox permission failure with the
+production runtime controller's private `/tmp` mode `0711`. The same commissioned
+cache, image, child identity and bounded Luna text canary succeeded with mode
+`1777`, which the qualified topo controller already uses. The receipt is
+`runtime-controller-temporary-mount-check-20260928.json`; the canary script
+SHA-256 is `a9d1d2a8c347d5ef84bc5fe040219404db7204a6b4fd3deda018787a985098ea`.
+It creates no source revision, review, approval or sign-in.
+
+The runtime and candidate controllers now use that private temporary mount.
+Its size, `noexec`, `nosuid`, `nodev`, read-only container filesystem, capabilities,
+resource limits, child identities, network boundary and credential deny profile
+are retained. The change requires no new image or migration. Three focused
+container checks verify the strict review arguments, recursive credential-tool
+read denial, and child denial of controller files and the parent environment.
+Production recovery and Cabo's complete source/model/review/download gates
+remain pending.
+
 ### Native Hub capacity status (2026-09-28)
 
 A native pending ingestion probe was deferred before it received a host request,
