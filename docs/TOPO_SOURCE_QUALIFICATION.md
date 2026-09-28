@@ -181,7 +181,42 @@ category, using only boolean flags from its permission-error lines. It emits
 no CLI output, error text, paths, credentials or model answers. All 34 focused
 runtime checks pass, including private-material exclusion, distinguishing
 model entitlement from sandbox permission failures, and excluding configured
-deny paths from failure classification. Execution policy remains unchanged.
+deny paths from failure classification. The diagnostic-only release leaves
+execution policy unchanged.
+
+The refined diagnostic is released from clean main
+`34cf0908fd3e6595a67eebbef8651adab1576971`, changing only automation
+(image `sha256:e7309b1011af64be7b3ca17aadb65cd7b348c23052766822dc80ba845b1a97a1`).
+Its native permission failure identifies bubblewrap's sandbox mount operation.
+After explicit user authorization, a credential-free native container check
+reproduces that failure under the current policy. The candidate adds only
+`systempaths=unconfined` and passes all seven checks: public input reads,
+source write denial, denied-file reads, root-controller environment isolation,
+kernel and system write denial, and network syscall denial. No account cache
+or source data is mounted and no model is invoked. The first candidate's PID-1
+environment check was invalid for a new PID namespace; its failed receipt is
+retained. The revised check identifies the actual controller by PID, process
+name and start time and proves that it is absent from the sandbox namespace.
+
+The reviewed, root-only consumer applies that option only to
+`codex-runtime-review` and `codex-candidate-review`, compares every service's
+projected Compose policy, and retains the prior root-owned policy for rollback.
+AppArmor bytes, read-only filesystems, capabilities, limits, secrets, other
+services and application images remain identical. Platform retains the scoped
+consumer, checks and receipts in
+`ops/host-portability/qualified-rockingest-systempaths-20260928/`;
+the broad host policy renderer was not installed over this qualified policy.
+The policy receipt is `production-runtime-systempaths-policy-20260928.json`
+(SHA-256 `ca383f5f8933b8a4ba8d0d8cde00a332ee7ea5e6c49069a40e9ff1634e77c8df`).
+
+The retained human Firefox then appends one native Cabo page-1 retry through
+the source workspace button. Job `1ef46151-98fc-46fe-b078-fdfedb1ed8dc`
+succeeds at 20:31:02 UTC with one imported native review, no job error and no
+OCR region set on the HTML page. This proves runtime execution and import,
+not human approval or Catalog publication. Its result receipt is
+`production-runtime-systempaths-canary-result-20260928.json`
+(SHA-256 `08d62144e19391d13deaf4be9a0ac66c110c394ff499af5a2a17d34de520dfe4`).
+Cabo's full source, topo, human review and download gates remain pending.
 
 The native QA source stability query reports 121 HTML pages, zero OCR region
 sets and zero OCR-adjudicated artifacts for the sealed Cabo source, with no
