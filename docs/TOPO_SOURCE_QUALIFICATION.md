@@ -156,7 +156,10 @@ passes four checks in `production-pending-lease-release-ui-20260928.json`
 (SHA-256 `b94bc3ba9dfcdad562e0a5d64bcba967a6c0c8c052a29629f6c27f6a21c879fe`):
 real identity, native source progress, Cabo export 409 and Baía's unchanged
 approved artifact. The live probe advertises the queued Cabo run for dispatch;
-an observation during its next valid native lease remains pending.
+the native 17:42 UTC observation verifies its next valid lease through
+17:56 UTC and zero queued ingestion work. The exact deployed API image and
+probe file hash were checked before the read-only observation. Its receipt
+is `production-native-pending-ingestion-lease-check-20260928.json`.
 
 The resumed paced worker completed page 14 at 17:30 UTC, retaining all 24
 captured originals in its native asset set, then checkpointed page 15 at
