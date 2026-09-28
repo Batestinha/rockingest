@@ -117,6 +117,38 @@ recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
 
+### Current source-workflow UI follow-up (2026-09-28)
+
+A further native preparation-state check showed that source detail presented
+page approval and empty proposed facts while Cabo was still preparing pages.
+The current UI now displays the durable ingestion checkpoint and total page
+count, preparation and extraction separately, and an explicit next action.
+Catalog page approval and fact grouping wait for completed ingestion. Intake
+receipts open the newly created native source; successful items cannot be
+selected for another upload. The selected page, snapshot, processing cycle and
+history tab are retained in the URL. A topo job cannot be duplicated through
+the extraction button while active or while original source preparation is
+incomplete. Rebuilding an existing revision requires confirmation and retains
+prior immutable downloads. Issue actions select their exact source page and
+clear notes from the previously selected page.
+
+The full API build, web type check and production web build pass in containers.
+Native isolated QA verifies all five Baía images and 86 cited records, the
+checkpoint projection, source-page refresh, selected topo-page refresh,
+approved browser download, history and an unresolved 409. Its receipt is
+`qa-ui-workflow-journey-20260928.json` (SHA-256
+`1850d298e5abce07540b0bf87d7efc24465197fe0ea81644badc7a497223b03e`).
+The native intake handoff, successful-item selection guard, URL controls and
+source reopen pass in `qa-native-ui-workflow-intake-20260928.json` (SHA-256
+`6db401181f47c972c90b7c742a10f6b597338d8e5a85e549d1e5c84e2c9daeaf`).
+The controlled Catalog grouping, review, retry and retained-receipt regression
+also passes after these workflow changes. Nine controlled current-workflow
+checks additionally cover preparation, active extraction, issue-to-page
+navigation, source review, approval, retained downloads and changed-source
+blocking (`current-source-workflow-ui-final-20260928.json`). These controlled and native QA checks
+do not replace Cabo's remaining production model, review and download gate.
+
+
 Baía's approved QA download passes the 76-route gold check. Cabo job
 `78d9a673-c55d-4fcf-8dd5-3736e3e3c7d9` has completed both passes on all 121
 pages and the complete one-cycle retry of 31 pass assignments. The final source

@@ -13,29 +13,31 @@ grants.
 
 ## Complete operator workflow
 
-The responsive Ant Design workspace at `https://rockingest.topomare.de` has
-four areas:
+The responsive Ant Design workspace at `https://rockingest.topomare.de` follows
+the source through preparation, extraction, review and its final result.
 
-- **Dashboard** shows every source across capture, parse, Codex, human Final
-  Stamp, and submission, with an explicit next action. Active work polls every
-  five seconds and idle work every thirty seconds.
-- **Sources** accepts PDF, PNG, JPEG, WebP, TIFF, and BMP uploads up to 10 GB
-  through a sequential, resumable browser queue with pause and retry. It also creates daily monitored URLs
-  with an immediate first check and sitemap discovery capped at 100 pages.
-- **Review** opens a source journey: capture and extraction → Codex review →
-  evidence checks → human Final Stamp → Catalog submission and receipt. Source,
-  stage, and selected proposal stay in the URL for refresh and back/forward
-  navigation. Evidence, reconciliation, and edition tools keep the source
-  selected. Codex proposals are required before candidate Final Stamp.
-  Photos support inspection of extracted features and reviewed target links;
-  operators do not draw route lines on rock photos. Access-map interpretation
-  is available when the source contains geographic evidence.
-- **Operations** exposes Codex subscription readiness and backlog, runtime
-  findings, deterministic feedback, parser gaps, training campaigns, patch
-  runs, allowlisted safety settings, and opaque-UUID audit history.
+- **Source queue** stages PDF, DOCX, ZIP and supported image files, or monitored
+  URLs, then starts ingestion. It shows current processing, review and completion
+  states, search and filters, with reversible automation controls.
+- **Source detail** keeps the selected source's pages, printed tables, extracted
+  text, cited facts, processing cycles and snapshot history together. Its workflow
+  shows durable preparation progress and the next action. Preparation does not
+  count as completed extraction or human review.
+- **Topo workspace** runs separate extraction and source census passes, exposes
+  source-bound corrections and image checks, then accepts immutable approval
+  only after every blocker clears. Approved versioned JSON and prior approved
+  downloads remain available. Source and page selection survive refresh and
+  browser back/forward navigation.
+- **Catalog review** uses the page facts and their groups in source detail.
+  Every page must be approved and parent dependencies resolved before submitting
+  strict V1 proposals to RockDB. Failed attempts, retries and receipts remain
+  visible. A topo export approval does not submit a Catalog proposal.
+- **Settings** shows the commissioned Codex subscription's readiness and the
+  explicit device-login controls. Platform grants control the displayed actions.
 
 Source originals, rendered evidence, web manifests, captured assets, snapshots,
-and page versions are append-only. There is no browser delete operation.
+page versions and approvals are immutable. Ending or removing a source requires
+confirmation; its recorded history and submitted receipts remain available.
 
 ## Trust flow
 

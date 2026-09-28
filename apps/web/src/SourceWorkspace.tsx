@@ -1,10 +1,11 @@
-import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Progress, Select, Space, Spin, Table, Tag, Timeline, Typography } from "antd";
+import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Progress, Select, Space, Spin, Steps, Table, Tag, Timeline, Typography } from "antd";
 import { ArrowLeft, FilePlus2, Globe2, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ingestApi, uploadDocument, type CodexAuthStatus, type SourceDetail, type SourceQueueItem, type SourceSettingsStatus, type WorkspaceAccess } from "./api.js";
 
 const { Text, Title, Paragraph } = Typography;
-type Staged = { id:string;kind:"file"|"url";label:string;selected:boolean;file?:File;url?:string;result?:string|undefined;error?:string|undefined };
+type Staged = { id:string;kind:"file"|"url";label:string;selected:boolean;file?:File;url?:string;sourceId?:string|undefined;result?:string|undefined;error?:string|undefined };
+export type SourceSelection={documentId?:string|undefined;cycleId?:string|undefined;pageId?:string|undefined;tab?:"review"|"history"|undefined};
 const friendly = (value:string) => value.replace(/([a-z])([A-Z])/gu,'$1 $2').replaceAll("_"," ").replace(/^./u,letter=>letter.toUpperCase());
 const date = (value:string) => new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
 const err = (reason:unknown) => reason instanceof Error ? reason.message : "The request failed.";
@@ -44,7 +45,7 @@ function CycleTimeline({events}:{events:SourceDetail["timeline"]}){
   </Card>;
 }
 
-function AddSources({onFinished}:{onFinished:()=>void}) {
+function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:string)=>void}) {
   const {message}=App.useApp();
   const [staged,setStaged]=useState<Staged[]>([]);
   const [urlText,setUrlText]=useState("");
@@ -60,18 +61,18 @@ function AddSources({onFinished}:{onFinished:()=>void}) {
   };
   const begin=async()=>{
     setBusy(true);
-    const selected=staged.filter(item=>item.selected);
+    const selected=staged.filter(item=>item.selected&&!item.sourceId);
     let succeeded=0;
     for(const item of selected){
       setStaged(items=>items.map(current=>current.id===item.id?{...current,result:"Starting",error:undefined}:current));
       try{
         if(item.kind==="file"&&item.file){
           const result=await uploadDocument(item.file);
-          setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,result:`Queued capture ${result.capture.id}`}:current));
+          setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,sourceId:result.capture.id,result:`Queued capture ${result.capture.id}`}:current));
           succeeded++;
         }else if(item.url){
           const result=await ingestApi.createWebSource({startUrl:item.url});
-          setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,result:`Monitoring ${result.webSource.id}`}:current));
+          setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,sourceId:result.webSource.id,result:`Monitoring ${result.webSource.id}`}:current));
           succeeded++;
         }
       }catch(reason){
@@ -88,15 +89,17 @@ function AddSources({onFinished}:{onFinished:()=>void}) {
         <div style={{minWidth:280,flex:1}}><Input.TextArea aria-label="URLs to monitor" placeholder="Paste one URL per line" rows={2} value={urlText} onChange={event=>setUrlText(event.target.value)}/><Button icon={<Globe2 size={15}/>} onClick={addUrls} disabled={!urlText.trim()}>Add URLs</Button></div>
       </Space>
       {staged.length?<><div className="source-stage-toolbar"><Text strong>{staged.length} staged source{staged.length===1?"":"s"}</Text>
-        <Space><Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:true})))}>Select all</Button>
+        <Space><Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:!item.sourceId})))}>Select all</Button>
           <Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:false})))}>Clear selection</Button></Space></div>
-        <List size="small" dataSource={staged} renderItem={item=><List.Item actions={[<Button key="remove" type="link" disabled={busy} onClick={()=>setStaged(items=>items.filter(current=>current.id!==item.id))}>Remove</Button>]}>
-        <Checkbox checked={item.selected} disabled={busy} onChange={event=>setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:event.target.checked}:current))} />
+        <List size="small" dataSource={staged} renderItem={item=><List.Item actions={[
+          ...(item.sourceId?[<Button key="open" type="link" onClick={()=>onOpen(item.sourceId!)}>Open source</Button>]:[]),
+          <Button key="remove" type="link" disabled={busy} onClick={()=>setStaged(items=>items.filter(current=>current.id!==item.id))}>Remove</Button>]}>
+        <Checkbox checked={item.selected} disabled={busy||Boolean(item.sourceId)} onChange={event=>setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:event.target.checked}:current))} />
         <Space direction="vertical" size={0} style={{flex:1,marginLeft:12,minWidth:0}}><Text ellipsis>{item.label}</Text>
           {item.result?<Text type="success">{item.result}</Text>:null}{item.error?<Text type="danger">{item.error}</Text>:null}
         </Space><Tag>{item.kind==="file"?"File":"URL"}</Tag>
       </List.Item>}/></>:null}
-      <Button type="primary" loading={busy} disabled={!staged.some(item=>item.selected)} onClick={()=>void begin()}>Begin ingestion</Button>
+      <Button type="primary" loading={busy} disabled={!staged.some(item=>item.selected&&!item.sourceId)} onClick={()=>void begin()}>Begin ingestion</Button>
     </Space>
   </Card>;
 }
@@ -143,7 +146,7 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
   return <Space direction="vertical" size="large" className="full-width">
     <div className="page-heading"><div><Text className="eyebrow">ROCKINGEST</Text><Title level={2}>Source queue</Title></div>
       <Button icon={<RefreshCw size={16}/>} onClick={()=>setRevision(value=>value+1)}>Refresh</Button></div>
-    {access.operate?<AddSources onFinished={()=>setRevision(value=>value+1)}/>:null}
+    {access.operate?<AddSources onFinished={()=>setRevision(value=>value+1)} onOpen={onOpen}/>:null}
     <GlobalControls access={access}/>
     {loadError?<Alert type="error" message="Source queue could not be loaded" description={loadError}
       action={<Button onClick={()=>setRevision(value=>value+1)}>Retry</Button>}/>:null}
@@ -164,13 +167,15 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
   </Space>;
 }
 
-function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo}:{detail:SourceDetail;sourceId:string;reload:()=>void;access:WorkspaceAccess;readOnly:boolean;onOpenTopo:(pageId:string)=>void}){
+function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPageId,onPageChange}:{detail:SourceDetail;sourceId:string;reload:()=>void;access:WorkspaceAccess;readOnly:boolean;onOpenTopo:(pageId:string)=>void;
+  initialPageId?:string|undefined;onPageChange:(pageId?:string)=>void}){
   const {message}=App.useApp();const [feedback,setFeedback]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState<string>();
-  const [selectedPageId,setSelectedPageId]=useState<string>();
+  const [selectedPageId,setSelectedPageId]=useState<string|undefined>(initialPageId);
   const [factQuery,setFactQuery]=useState("");
   const [factPage,setFactPage]=useState(1);
   const [imageFailed,setImageFailed]=useState<string>();
+  useEffect(()=>{setSelectedPageId(initialPageId);setFactQuery("");setFactPage(1);},[initialPageId]);
   const page=detail.pages.find(item=>item.id===selectedPageId)??detail.pages.find(item=>item.decision==="pending")??detail.pages[0];
   if(!page)return null;
   const decide=async(page:SourceDetail["pages"][number],decision:"approved"|"sent_back")=>{
@@ -180,6 +185,7 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo}:{detail:
       evidenceSha256:page.evidenceSha256,proposedOutputSha256:page.proposedOutputSha256,decision,
       ...(decision==="sent_back"?{feedbackPrompt:feedback[page.id]!.trim()}: {})});
       setSelectedPageId(undefined);
+      onPageChange();
       reload();
       if(result.publication?.state==="failed")
         void message.error(`Page approved. Catalog submission needs attention (${result.publication.code??"failed"}).`);
@@ -189,17 +195,19 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo}:{detail:
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(undefined);}
   };
   const canDecide=!detail.topo&&access.review&&!readOnly&&detail.cycle?.state==="active"&&detail.copyReady&&
-    !detail.readiness?.processing&&!detail.batches.length;
+    detail.cycle.runStatus==="completed"&&!detail.readiness?.processing&&!detail.batches.length;
+  const preparing=["queued","processing"].includes(detail.cycle?.runStatus??"");
   const sourceTables=page.sourceTables.map(record).filter(table=>Array.isArray(table.headers)&&Array.isArray(table.rows));
   const decision=(item:SourceDetail["pages"][number])=>detail.topo?
     detail.topo.reviewStatus==="approved"?"Approved":item.topoReview?.visualStatus==="verified"?"Image reviewed":
-      item.topoReview?.visualStatus==="needs_correction"?"Needs correction":"Review pending":friendly(item.decision);
+      item.topoReview?.visualStatus==="needs_correction"?"Needs correction":"Review pending":preparing?"Preparing":friendly(item.decision);
   return <Card title="Page review" extra={<Text type="secondary">{detail.topo?
     `${detail.pages.filter(item=>item.topoReview?.visualStatus==="verified").length} of ${detail.pages.length} images reviewed · ${detail.topo.reviewStatus==="approved"?"Export approved":"Export approval pending"}`:
+    preparing?`${detail.ingestion?.completedPages??detail.pages.length} pages prepared · review starts after extraction`:
     `${detail.pages.filter(item=>item.decision==="approved").length} of ${detail.pages.length} approved`}</Text>}>
     <div className="source-page-selector" role="group" aria-label="Pages to review">
       {detail.pages.map(item=><Button key={item.id} type={item.id===page.id?"primary":"default"}
-        onClick={()=>{setSelectedPageId(item.id);setFactQuery("");setFactPage(1);}} aria-current={item.id===page.id?"page":undefined}>
+        onClick={()=>{setSelectedPageId(item.id);setFactQuery("");setFactPage(1);onPageChange(item.id);}} aria-current={item.id===page.id?"page":undefined}>
         Page {item.pageNumber} <span className="source-page-decision">{decision(item)}</span></Button>)}
     </div>
     <div className="source-page-review">
@@ -282,13 +290,61 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo}:{detail:
                   <details><summary>Full citation</summary><pre className="source-fact-json">{JSON.stringify(citation,null,2)}</pre></details></div>;})
                 :<Text type="secondary">No citations supplied</Text>}</div>
             <details><summary>Complete proposed output</summary><pre className="source-fact-json">{JSON.stringify(fact.payload,null,2)}</pre></details>
-          </div></List.Item>}/>:!detail.topo?<Empty description="No facts proposed for this page"/>:null}
+          </div></List.Item>}/>:!detail.topo?<Empty description={preparing||detail.readiness?.processing?
+            "Facts appear after source processing and automated extraction":"No Catalog facts proposed for this page"}/>:null}
         {page.decision==="sent_back"&&page.feedbackPrompt?<Alert type="info" message="Feedback sent" description={page.feedbackPrompt}/>:null}
         {canDecide?<div className="source-page-actions"><Button type="primary" disabled={Boolean(detail.workflowBlockers.length)} loading={busy===page.id} onClick={()=>void decide(page,"approved")}>Approve page</Button>
           <Input.TextArea aria-label={`Feedback for page ${page.pageNumber}`} value={feedback[page.id]??""} onChange={event=>setFeedback(value=>({...value,[page.id]:event.target.value}))} placeholder="Describe what Codex should correct, with the evidence on this page." rows={3}/>
           <Button disabled={!feedback[page.id]?.trim()} loading={busy===page.id} onClick={()=>void decide(page,"sent_back")}>Send back with feedback</Button></div>:null}
       </div>
     </div>
+  </Card>;
+}
+
+function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detail:SourceDetail;historical:boolean;
+  onReview:()=>void;onHistory:()=>void;onOpenTopo:()=>void}){
+  const processing=["queued","processing"].includes(detail.cycle?.runStatus??"");
+  const prepared=detail.ingestion?.completedPages??detail.pages.length;
+  const total=detail.ingestion?.totalPages;
+  const preparation=total?`${prepared} of ${total} pages prepared`:`${prepared} pages prepared`;
+  const reviewed=detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus==="verified":page.decision==="approved").length;
+  const batchDone=detail.batches.length>0&&detail.batches.every(batch=>batch.succeeded===batch.total);
+  const failedBatch=detail.batches.some(batch=>batch.succeeded<batch.total);
+  const topo=detail.topo;
+  const current=!detail.cycle?0:processing?1:topo?["processing","failed"].includes(topo.state)?2:topo.reviewStatus==="approved"?5:
+    topo.revisionCurrent&&topo.issueCount===0?4:3:
+    detail.readiness?.processing?2:batchDone?5:failedBatch?4:3;
+  const ended=detail.retired||detail.cycle?.state==="ended"||detail.purgeReceipt;
+  const next=historical?"You are viewing a retained version. Select the current cycle or latest snapshot to continue." :
+    ended?"This cycle is retained for its history and receipts." :detail.cycle?.state==="suspended"?
+    "Continue processing to resume this cycle." :!detail.cycle?"Capture is preparing the source. Its first pages will appear here." :
+    processing?"Preparation is queued or running. You can inspect available source pages while the remaining pages and images are stored." :
+    detail.cycle.runStatus==="failed"?"Preparation failed. Inspect processing history before retrying extraction." :
+    topo?topo.state==="processing"?"Both source extraction and the independent census must finish before review and approval." :
+      topo.reviewStatus==="approved"?"The immutable topo export is approved and ready to download. The original source and prior approved versions remain available." :
+      topo.state==="failed"?"Inspect the failed extraction job in the topo workspace." :
+      topo.revisionCurrent&&topo.issueCount===0?"Every recorded source and review issue is clear. Open the topo workspace to approve the immutable export." :
+      "Review cited facts and source images, resolve every blocker, then approve the immutable export in the topo workspace." :
+    detail.readiness?.processing?"Automated fact review is running. Page approval becomes available when it finishes." :
+    batchDone?"RockDB submission is complete. The recorded receipts are retained below and in processing history." :
+    failedBatch?"Review the failed Catalog batch and retry its submission. Previous attempts remain in processing history." :
+    "For a topo export, open the topo workspace and start extraction. For Catalog publication, review each page and its fact groups; submission starts when all pages and groups are ready.";
+  return <Card title="Source workflow" className="source-workflow">
+    <Space direction="vertical" className="full-width" size="middle">
+      <Steps size="small" current={current} status={detail.cycle?.runStatus==="failed"||topo?.state==="failed"?"error":topo?.reviewStatus==="approved"||batchDone?"finish":"process"} items={[
+        {title:"Capture"},{title:"Prepare pages",description:detail.cycle?preparation:undefined},
+        {title:topo?"Extract records":"Extract facts"},{title:"Review evidence",description:detail.pages.length?`${reviewed} of ${detail.pages.length} pages reviewed`:undefined},
+        {title:topo?"Approve export":"Submit Catalog"},{title:topo?"Download":"Receipt"}]}/>
+      {processing&&total?<Progress percent={Math.min(100,Math.round(100*prepared/Math.max(1,total)))} aria-label="Source preparation progress"/>:null}
+      {processing&&detail.ingestion?.checkpointAt?<Text type="secondary">Last completed-page checkpoint: {date(detail.ingestion.checkpointAt)}</Text>:null}
+      <Paragraph className="source-next-action"><Text strong>Next action: </Text>{next}</Paragraph>
+      <Space wrap>
+        {detail.source.documentId&&!historical?<Button type={topo&&topo.state!=="processing"?"primary":"default"} onClick={onOpenTopo}>
+          {topo?.reviewStatus==="approved"?"Open approved topo export":topo?"Continue topo review":"Open topo workspace"}</Button>:null}
+        {detail.pages.length&&!historical?<Button onClick={onReview}>Inspect source pages</Button>:null}
+        <Button onClick={onHistory}>Inspect processing history</Button>
+      </Space>
+    </Space>
   </Card>;
 }
 
@@ -396,10 +452,10 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
   </Card>;
 }
 
-export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument}:{sourceId:string;access:WorkspaceAccess;
-  onBack:()=>void;onOpenDocument:(documentId:string,pageId?:string)=>void}){
-  const {message,modal}=App.useApp();const [documentId,setDocumentId]=useState<string>();const [cycleId,setCycleId]=useState<string>();
-  const [view,setView]=useState<"review"|"history">();
+export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,selection,onSelectionChange}:{sourceId:string;access:WorkspaceAccess;
+  onBack:()=>void;onOpenDocument:(documentId:string,pageId?:string)=>void;selection:SourceSelection;onSelectionChange:(selection:SourceSelection)=>void}){
+  const {message,modal}=App.useApp();const {documentId,cycleId,pageId,tab:view}=selection;
+  const setView=(tab:"review"|"history")=>onSelectionChange({...selection,tab});
   const [snapshotPage,setSnapshotPage]=useState(1);
   const [detail,setDetail]=useState<SourceDetail>();const [loading,setLoading]=useState(true);const [revision,setRevision]=useState(0);
   const [loadError,setLoadError]=useState<string>();
@@ -434,7 +490,8 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument}:{sour
     catch(reason){void message.error(err(reason));reload();}finally{setBusy(false);}
   };
   if(loading&&!detail)return <Spin/>;
-  if(!detail)return <Alert type="error" message="Source detail is unavailable" description={loadError} action={<Button onClick={reload}>Retry</Button>}/>;
+  if(!detail)return <Space direction="vertical" className="full-width"><Button type="link" icon={<ArrowLeft size={16}/>} onClick={onBack}>Source queue</Button>
+    <Alert type="error" message="Source detail is unavailable" description={loadError} action={<Button onClick={reload}>Retry</Button>}/></Space>;
   const web=detail.source.kind==="web";
   const historical=Boolean((detail.cycle&&detail.cycle.id!==detail.currentCycleId)||
     (web&&detail.source.currentDocumentId!==detail.source.documentId));
@@ -453,16 +510,18 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument}:{sour
           okText:web?"Retire URL":"Remove source",okButtonProps:{danger:true},onOk:remove})}>{web?"Retire URL":"Remove source"}</Button>:null}</Space></div>
     {detail.retired?<Alert type="warning" message={detail.purgeReceipt?"Source removed":"Source removal in progress"}/>:null}
     {detail.purgeReceipt&&!detail.retired?<Alert type="success" message="Live storage purged" description="The source receipt, cycle history, and Catalog submission receipts remain."/>:null}
-    {web?<Card title="Snapshot history" extra={documentId?<Button onClick={()=>{setDocumentId(undefined);setCycleId(undefined);setView(undefined);}}>Latest snapshot</Button>:null}>
+    <SourceWorkflow detail={detail} historical={historical} onReview={()=>setView("review")} onHistory={()=>setView("history")}
+      onOpenTopo={()=>onOpenDocument(detail.source.documentId!)}/>
+    {web?<Card title="Snapshot history" extra={documentId?<Button onClick={()=>onSelectionChange({})}>Latest snapshot</Button>:null}>
       <List dataSource={detail.snapshots} locale={{emptyText:"No changed snapshots captured yet"}} renderItem={snapshot=><List.Item
         className={snapshot.documentId===detail.source.documentId?"source-selected-snapshot":""}
-        actions={[<Button key="open" onClick={()=>{setDocumentId(snapshot.documentId??undefined);setCycleId(undefined);setView(undefined);}} disabled={!snapshot.documentId}>Open snapshot</Button>]}>
+        actions={[<Button key="open" onClick={()=>onSelectionChange({documentId:snapshot.documentId??undefined})} disabled={!snapshot.documentId}>Open snapshot</Button>]}>
       <List.Item.Meta title={date(snapshot.capturedAt)} description={<Space wrap><Tag>{friendly(snapshot.status)}</Tag>{snapshot.purgeReason?<Text>Storage purged · receipt retained</Text>:null}
         {snapshot.archiveSha256?<Text type="secondary">SHA-256 {snapshot.archiveSha256.slice(0,12)}…</Text>:null}</Space>}/></List.Item>}/>
       {detail.snapshotTotal>50?<Pagination current={snapshotPage} pageSize={50} total={detail.snapshotTotal}
         showSizeChanger={false} onChange={setSnapshotPage}/>:null}</Card>:null}
     {detail.cycles.length>1?<Card size="small" title="Processing cycles"><Select aria-label="Processing cycle" style={{minWidth:300}}
-      value={detail.cycle?.id} onChange={value=>setCycleId(value)}
+      value={detail.cycle?.id} onChange={value=>onSelectionChange({documentId,cycleId:value})}
       options={detail.cycles.map((cycle,index)=>({value:cycle.id,
         label:`${index===0?"Current cycle":"Earlier cycle"} · ${date(cycle.createdAt)} · ${friendly(cycle.state)}`}))}/></Card>:null}
     {detail.cycle?<><Card title="Processing cycle" extra={<Text type="secondary">Started {date(detail.cycle.createdAt)}</Text>}><Space wrap><Tag color={detail.cycle.state==="active"?"blue":"orange"}>{friendly(detail.cycle.state)}</Tag>
@@ -486,7 +545,7 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument}:{sour
           {detail.topo.job.errorCode?<Alert type="error" message="Topo extraction failed" description={detail.topo.job.errorCode}/>:null}</>:null}
         {detail.topo.reviewStatus==="approved"?<Text>Topo export approval is complete. Catalog submission receipts are shown separately below.</Text>:null}
       </Space></Card>:null}
-      {!detail.topo&&!detail.copyReady&&!historical&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Page approval starts after RockDB verifies the source hash and size."/>:null}
+      {!detail.topo&&!detail.copyReady&&!historical&&detail.cycle.runStatus==="completed"&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Catalog page approval starts after RockDB verifies the source hash and size. Topo export review uses the retained original source."/>:null}
       {!detail.topo&&detail.workflowBlockers.length?<Alert type="warning" message="Review needs attention" description={detail.workflowBlockers.join("; ")}/>:null}
       {!detail.pages.length?<Alert type={!historical&&detail.cycle.runStatus==="failed"?"error":"info"}
         message={historical?"Historical cycle":detail.cycle.runStatus==="failed"?"No source pages were produced":"Source pages are still being prepared"}
@@ -496,9 +555,10 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument}:{sour
         <Button type={activeView==="review"?"primary":"default"} onClick={()=>setView("review")}>Review pages <Tag>{detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus!=="verified":page.decision==="pending").length} pending</Tag></Button>
         <Button type={activeView==="history"?"primary":"default"} onClick={()=>setView("history")}>Processing history</Button></div>:null}
       {activeView==="review"&&detail.pages.length?<PageReview detail={detail} sourceId={sourceId} reload={reload} access={access} readOnly={historical}
+        initialPageId={pageId} onPageChange={pageId=>onSelectionChange({...selection,pageId})}
         onOpenTopo={pageId=>onOpenDocument(detail.source.documentId!,pageId)}/>:null}
       {activeView==="review"&&!detail.topo&&access.operate&&access.review&&!historical&&detail.cycle.state==="active"&&detail.pages.length&&
-        !detail.readiness?.processing&&!detail.workflowBlockers.length&&!detail.batches.length?<GroupEditor
+        detail.cycle.runStatus==="completed"&&!detail.readiness?.processing&&!detail.workflowBlockers.length&&!detail.batches.length?<GroupEditor
         key={`${detail.cycle.id}:${detail.grouping?.revision??0}:${detail.pages.map(page=>page.proposedOutputSha256).join(":")}`}
         detail={detail} sourceId={sourceId} reload={reload}/>:null}
       {detail.batches.length?<Card title="Catalog batches"><List dataSource={detail.batches} renderItem={batch=><List.Item actions={access.review&&

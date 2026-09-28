@@ -578,6 +578,8 @@ export async function topoWorkspaceProjection(client: EvidenceClient,id:string) 
     for(const issue of (revision.verification_receipt?.issues??[]) as {message:string}[])blockers.push(issue.message);
   }
   return {enabled:true,documentId:current.source.id,sourceKind:current.source.source_kind,
+    extractionReady:current.captureComplete&&current.sourceReadable&&missingImages.length===0&&
+      (current.expectedPageCount==null||current.expectedPageCount===current.pages.length),
     sourceSha256:current.source.sha256,
     sourceEvidenceSha256:current.sourceEvidenceSha256,
     pages:current.pages.map(page=>({id:page.id,pageNumber:page.pageNumber,

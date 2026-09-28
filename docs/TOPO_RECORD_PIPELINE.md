@@ -1,11 +1,21 @@
 # Source record pipeline (qualification flag)
 
-`TOPO_RECORD_PIPELINE_ENABLED=false` remains the default until both gold sources
-pass the source, image, model, independent census, and human review gates. This
+`TOPO_RECORD_PIPELINE_ENABLED=true` is the default after both sealed QA gold
+sources passed the source, image, model, independent census and human review
+gates. Each production revision still requires its own qualification and
+immutable approval before download. This
 workflow is separate from parser candidates, document Final Stamps, and RockDB
 submission.
 
 ## Workflow
+
+The source screen displays native completed-page checkpoints during preparation,
+then extracted facts, source review and the final result. Page, processing-cycle,
+snapshot and history-tab selection remain in the URL. The topo workspace shows
+preparation, extraction and independent verification, evidence review, approval
+and download as distinct stages with a next action. Incomplete sources and
+active jobs cannot start another extraction through the UI. Rebuilding an
+existing revision requires confirmation and retains its approved downloads.
 
 - Source detail opens a dedicated topo workspace for its selected source
   version. It loads one source image at a time and exposes page checks,

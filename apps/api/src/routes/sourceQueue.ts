@@ -75,7 +75,7 @@ async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind
 }
 
 async function currentCycle(client:EvidenceClient, documentId:string,requestedCycleId?:string):Promise<Row|null> {
-  return (await client.query(`SELECT c.*,r.status AS run_status FROM source_cycles c
+  return (await client.query(`SELECT c.*,r.status AS run_status,r.next_page_number,r.page_count,r.checkpoint_at FROM source_cycles c
     JOIN ingestion_runs r ON r.id=c.id WHERE c.source_document_id=$1
       AND ($2::uuid IS NULL OR c.id=$2)
     ORDER BY c.created_at DESC,c.id DESC LIMIT 1`,[documentId,requestedCycleId??null])).rows[0]??null;
@@ -195,7 +195,7 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
   if(!documentId)return {source:{...publicIdentity,currentDocumentId:identity.documentId},cycle:null,
     revision:evidenceHash({sourceId:id,monitorState:identity.monitorState,snapshotTotal,retired:retired?.id??null,
       preparation:preparation?.state??null,purgeReceipt:capturePurge?.created_at??null}),
-    pages:[],cycles:[],currentCycleId:null,topo:null,
+    pages:[],cycles:[],currentCycleId:null,topo:null,ingestion:null,
     workflowBlockers:identity.latestCheckStatus==="failed"?[`Web capture failed: ${identity.latestCheckError??"inspect the failed check"}`]:[],
     issues:[],coverageIssues:[],timeline:preparation?[{id,kind:"capture",at:preparation.createdAt,
       details:preparation},...(capturePurge?[{id:capturePurge.id,kind:"capture_purged",at:capturePurge.created_at,
@@ -305,7 +305,10 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
       page.proposedOutputSha256,page.decision,page.decisionActorId])}):
     evidenceHash({sourceId:id,documentId,monitorState:identity.monitorState,retired:retired?.id??null});
   return {source:{...publicIdentity,documentId,snapshotStatus:selectedSnapshotStatus,currentDocumentId:identity.documentId},cycle:cycle?{id:cycle.id,state:cycle.state,runStatus:cycle.run_status,
-    createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages:topoPages,topo:topo?.summary??null,workflowBlockers,timeline,snapshots,snapshotTotal,batches,grouping,copyReady,
+    createdAt:cycle.created_at}:null,cycles,currentCycleId,revision,pages:topoPages,topo:topo?.summary??null,
+    ingestion:cycle?{completedPages:Math.max(0,Number(cycle.next_page_number??1)-1),
+      totalPages:cycle.page_count==null?null:Number(cycle.page_count),checkpointAt:cycle.checkpoint_at??null}:null,
+    workflowBlockers,timeline,snapshots,snapshotTotal,batches,grouping,copyReady,
     issues,coverageIssues:view?.coverageIssues??[],reviewSetSha256:view?.reviewSetSha256??null,readiness:view?.readiness??null,
     purgeReceipt,retired};
 }

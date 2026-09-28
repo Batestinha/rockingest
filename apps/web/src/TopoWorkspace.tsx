@@ -1,4 +1,4 @@
-import { Alert, App, Button, Card, Empty, Input, InputNumber, List, Progress, Select, Space, Spin, Switch, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Empty, Input, InputNumber, List, Progress, Select, Space, Spin, Steps, Switch, Tag, Typography } from "antd";
 import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
@@ -26,7 +26,7 @@ function SourceValueEditor({value,onChange,name}:{value:any;onChange:(value:any)
 }
 
 export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;access:WorkspaceAccess;initialPageId?:string|undefined;onPageChange?:(id:string)=>void}) {
-  const {message}=App.useApp();
+  const {message,modal}=App.useApp();
   const [topo,setTopo]=useState<Row>();const [error,setError]=useState<string>();
   const [busy,setBusy]=useState(false);const [pageId,setPageId]=useState<string|undefined>(initialPageId);
   const [unitKey,setUnitKey]=useState<string>();
@@ -40,7 +40,12 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
   useEffect(()=>{if(!topo?.pages?.length)return;
     setPageId(current=>topo.pages.some((page:Row)=>page.id===current)?current:topo.pages[0].id);
   },[topo?.pages]);
-  useEffect(()=>{if(initialPageId)setPageId(initialPageId);},[initialPageId]);
+  useEffect(()=>{if(initialPageId&&initialPageId!==pageId){setPageId(initialPageId);setUnitKey(undefined);
+    setPageNote("");setCorrection(undefined);setImageCorrection(undefined);}},[initialPageId]);
+  const selectPage=(selectedId:string)=>{
+    setPageId(selectedId);setUnitKey(undefined);setPageNote("");setCorrection(undefined);setImageCorrection(undefined);
+    onPageChange?.(selectedId);
+  };
   const mutate=async(path:string,body:unknown,success:string):Promise<boolean>=>{setBusy(true);try{
     await post(`/documents/${id}/topo-records/${path}`,body);await load();void message.success(success);return true;
   }catch(reason){void message.error((reason as Error).message);return false;}finally{setBusy(false);}};
@@ -49,6 +54,7 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
   const focusedRecords:Row[]=(topo?.records??[]).filter((record:Row)=>record.sourceUnitKey===focused?.key);
   const selectedPage=(topo?.pages??[]).find((page:Row)=>page.id===pageId);
   const pageAssessments:Row[]=(topo?.imageAssessments??[]).filter((assessment:Row)=>assessment.pageId===pageId);
+  const extracting=Boolean(topo?.job&&["queued","running","passes_complete","finalizing"].includes(topo.job.state));
   const visualCheck=(topo?.issues??[]).some((issue:Row)=>issue.pageId===pageId&&
     ["visual_verification_required","image_unresolved","image_assessment_contradiction",
       "uncited_image_label","image_region_unassessed","image_pass_disagreement",
@@ -61,23 +67,47 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
         ["sport_route","multipitch_route","boulder_problem"].includes(item.kind));
     if(!record)return;
     const fieldName=issue.field&&Object.hasOwn(record.fields,issue.field)?issue.field:"name";
-    setPageId(issue.pageId);setCorrection({issue,record,fieldName,sourceUnitKey:record.sourceUnitKey,
+    selectPage(issue.pageId);setCorrection({issue,record,fieldName,sourceUnitKey:record.sourceUnitKey,
       value:record.fields[fieldName],reason:""});
   };
   if(error&&!topo)return <Alert type="error" message="Structured topo records unavailable" description={error}
     action={<Button onClick={()=>void load()}>Retry</Button>}/>;
   if(!topo)return <Spin/>;
+  const extractionReady=topo.extractionReady??topo.pages.length>0;
+  const startExtraction=()=>{
+    const rebuild=()=>mutate("rebuild",{requestId:crypto.randomUUID()},"Source record extraction queued.");
+    if(topo.revisionId)modal.confirm({title:"Rebuild topo records from this source?",
+      content:"A new extraction needs its own review and approval. Existing approved downloads remain available.",
+      okText:"Rebuild from source",onOk:async()=>{await rebuild();}});
+    else void rebuild();
+  };
+  const step=topo.exportReady?4:extracting?1:!topo.revisionId?extractionReady?1:0:topo.ready?3:2;
+  const nextAction=topo.exportReady?"Download the approved JSON. Earlier approved revisions remain available below." :
+    extracting?"Wait for both model passes and the independent census to finish. Job progress updates automatically." :
+    !extractionReady?"Source preparation must finish with readable original pages and images before extraction can start." :
+    topo.job?.state==="failed"?"Inspect the extraction failure and source blockers. Rebuild only after its cause is resolved." :
+    !topo.revisionId?"Start extraction to build source-bound records and an independent census." :
+    topo.ready?access.review?"All source and review blockers are clear. Approve the immutable export below." :
+      "A reviewer must approve this revision before it can be downloaded." :
+    "Inspect every source page, its cited records and captured images. Record page checks and source-bound corrections until all blockers are clear.";
   return <Space direction="vertical" size="large" className="full-width">
     <div className="page-heading"><div><Text className="eyebrow">SOURCE RECORD REVIEW</Text><Title level={2}>Structured topo records</Title></div>
       <Space><Button icon={<RefreshCw size={16}/>} onClick={()=>void load()}>Refresh</Button>
-        {access.operate?<Button loading={busy} onClick={()=>void mutate("rebuild",{requestId:crypto.randomUUID()},
-          "Source record extraction queued.")}>Rebuild from source</Button>:null}</Space></div>
+        {access.operate?<Button loading={busy} disabled={extracting||!extractionReady} onClick={startExtraction}>
+          {topo.revisionId||topo.job?"Rebuild from source":"Start extraction"}</Button>:null}</Space></div>
     {error?<Alert type="error" message={error}/>:null}
-    <Space wrap><Tag>{topo.receipt?.counts?.routeRows??0} source route rows</Tag>
-      <Tag>{topo.receipt?.counts?.verifiedRoutes??0} verified routes</Tag>
+    <Card title="Topo export workflow" className="source-workflow"><Space direction="vertical" className="full-width" size="middle">
+      <Steps size="small" current={step} status={topo.exportReady?"finish":topo.job?.state==="failed"?"error":"process"}
+        items={[{title:"Prepare source"},{title:"Extract and verify"},{title:"Review evidence"},{title:"Approve export"},{title:"Download"}]}/>
+      <Paragraph className="source-next-action"><Text strong>Next action: </Text>{nextAction}</Paragraph>
+    </Space></Card>
+    <Space wrap>{topo.receipt?<><Tag>{topo.receipt.counts?.routeRows??0} source route rows</Tag>
+      <Tag>{topo.receipt.counts?.verifiedRoutes??0} verified routes</Tag></>:null}
       <Tag>{topo.records.length} records</Tag><Tag color={topo.ready?"green":"orange"}>
-        {topo.ready?"Ready for approval":"Needs source review"}</Tag>
-      <Tag>{topo.reviewStatus==="approved"?"Human approved":"Review pending"}</Tag></Space>
+        {topo.exportReady?"Approved export ready":extracting?"Extraction in progress":topo.ready?"Ready for approval":
+          topo.revisionId?"Needs source review":extractionReady?"Extraction not started":"Source preparation in progress"}</Tag>
+      {topo.revisionId?<Tag>{topo.exportReady?"Human approved":topo.reviewStatus==="approved"?
+        "Approved revision · current source check blocked":"Review pending"}</Tag>:null}</Space>
     {topo.job?<Card size="small" title={`Extraction job · ${topo.job.state}`}>
       <Progress percent={Math.round(100*(topo.job.completedPages??0)/Math.max(1,topo.job.totalPages??1))}/>
       <Text>{topo.job.completedPages}/{topo.job.totalPages} pages · attempt {topo.job.attemptCount}</Text>
@@ -86,9 +116,9 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
       description={<List size="small" dataSource={topo.blockers.slice(0,50)} renderItem={(blocker:string)=><List.Item>{blocker}</List.Item>}/>}/>:null}
     <Card title="Original page image" extra={selectedPage?<a href={imageUrl(selectedPage.id)} target="_blank" rel="noreferrer">Open full image</a>:null}>
       <Space direction="vertical" className="full-width">
-        <Select aria-label="Source page" value={pageId} style={{minWidth:220}}
+        <Select aria-label="Source page" value={pageId??null} style={{minWidth:220}}
           options={topo.pages.map((page:Row)=>({value:page.id,label:`Page ${page.pageNumber}`}))}
-          onChange={value=>{setPageId(value);setUnitKey(undefined);if(value)onPageChange?.(value);}}/>
+          onChange={selectPage}/>
         {selectedPage?<img src={imageUrl(selectedPage.id)} alt={`Immutable source page ${selectedPage.pageNumber}`}
           style={{maxWidth:"100%",maxHeight:"75vh",objectFit:"contain",objectPosition:"left top"}}/>:
           <Empty description="Pages appear after source ingestion"/>}
@@ -130,7 +160,7 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
       pagination={{pageSize:20}} dataSource={topo.issues} renderItem={(issue:Row)=><List.Item
       actions={access.review&&["image_unresolved","image_assessment_contradiction","uncited_image_label",
         "image_region_unassessed","image_pass_disagreement","model_image_region_mismatch"].includes(issue.code)?[<Button key="image" onClick={()=>{
-          setPageId(issue.pageId);setImageCorrection({issue,decision:undefined,labelsText:"",reason:""});
+          selectPage(issue.pageId);setImageCorrection({issue,decision:undefined,labelsText:"",reason:""});
         }}>Assess image</Button>]:access.review&&issue.sourceUnitKey||access.review&&issue.code==="page_needs_correction"?
         [<Button key="correct" onClick={()=>beginCorrection(issue)}>Correct from source</Button>]:[]}>
         <Space direction="vertical"><Text code>{issue.code} · {topo.pages.find((page:Row)=>page.id===issue.pageId)?.pageNumber??"?"}</Text>

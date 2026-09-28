@@ -59,6 +59,8 @@ export const SourceDetailSchema = z.object({
   cycles:z.array(z.object({id:UuidSchema,state:z.enum(["active","suspended","ended"]),runStatus:z.string(),createdAt:IsoDateSchema}).strict()),
   currentCycleId:UuidSchema.nullable(),
   topo:SourceTopoSummarySchema.nullable().optional(),
+  ingestion:z.object({completedPages:z.number().int().nonnegative(),totalPages:z.number().int().nonnegative().nullable(),
+    checkpointAt:NullableIsoDateSchema}).strict().nullable().optional(),
   copyReady:z.boolean(),
   workflowBlockers:z.array(z.string()),
   issues:z.array(z.object({id:UuidSchema,pageId:UuidSchema.nullable(),candidateId:UuidSchema.nullable(),

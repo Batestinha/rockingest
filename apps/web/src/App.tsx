@@ -9,16 +9,20 @@ import "./styles.css";
 
 const {Header,Content}=Layout;
 const {Text,Title}=Typography;
-type Location={view:"queue"|"settings"|"source"|"document";sourceId?:string;documentId?:string;pageId?:string};
+type Location={view:"queue"|"settings"|"source"|"document";sourceId?:string;documentId?:string;pageId?:string;cycleId?:string;tab?:"review"|"history"};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 function currentLocation():Location {
   const query=new URLSearchParams(window.location.search);
   const sourceId=query.get("source");
   const documentId=query.get("document");
   const pageId=query.get("page");
+  const cycleId=query.get("cycle");
+  const tab=query.get("tab");
   if(query.get("view")==="document"&&documentId&&uuid.test(documentId))return {
     view:"document",documentId,...(sourceId&&uuid.test(sourceId)?{sourceId}:{}),...(pageId&&uuid.test(pageId)?{pageId}:{})};
-  if(query.get("view")==="source"&&sourceId&&uuid.test(sourceId))return {view:"source",sourceId};
+  if(query.get("view")==="source"&&sourceId&&uuid.test(sourceId))return {view:"source",sourceId,
+    ...(documentId&&uuid.test(documentId)?{documentId}:{}),...(pageId&&uuid.test(pageId)?{pageId}:{}),
+    ...(cycleId&&uuid.test(cycleId)?{cycleId}:{}),...(tab==="review"||tab==="history"?{tab}:{})};
   return {view:query.get("view")==="settings"?"settings":"queue"};
 }
 function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
@@ -30,6 +34,8 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
     const query=new URLSearchParams({view:next.view});if(next.sourceId)query.set("source",next.sourceId);
     if(next.documentId)query.set("document",next.documentId);
     if(next.pageId)query.set("page",next.pageId);
+    if(next.cycleId)query.set("cycle",next.cycleId);
+    if(next.tab)query.set("tab",next.tab);
     window.history.pushState({},"",`?${query}`);setLocation(next);
   };
   const logout=async()=>{try{await ingestApi.logout();}catch(reason){void message.error(reason instanceof Error?reason.message:"Logout failed.");}};
@@ -48,9 +54,13 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
       {visibleView==="queue"?<SourceQueueScreen access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
       {visibleView==="source"&&location.sourceId?<SourceDetailScreen key={location.sourceId} sourceId={location.sourceId} access={access}
         onBack={()=>navigate({view:"queue"})}
+        selection={location} onSelectionChange={selection=>navigate({view:"source",sourceId:location.sourceId!,
+          ...(selection.documentId?{documentId:selection.documentId}:{}),...(selection.pageId?{pageId:selection.pageId}:{}),
+          ...(selection.cycleId?{cycleId:selection.cycleId}:{}),...(selection.tab?{tab:selection.tab}:{})})}
         onOpenDocument={(documentId,pageId)=>navigate({view:"document",...(location.sourceId?{sourceId:location.sourceId}:{}),documentId,...(pageId?{pageId}:{})})}/>:null}
       {visibleView==="document"&&location.documentId?<>
-        <Button type="link" onClick={()=>navigate(location.sourceId?{view:"source",sourceId:location.sourceId}:{view:"queue"})}>
+        <Button type="link" onClick={()=>navigate(location.sourceId?{view:"source",sourceId:location.sourceId,
+          ...(location.pageId?{pageId:location.pageId}:{}),...(location.documentId?{documentId:location.documentId}:{})}:{view:"queue"})}>
           {location.sourceId?"Source detail":"Source queue"}
         </Button>
         <TopoWorkspace key={location.documentId} id={location.documentId} access={access} initialPageId={location.pageId}

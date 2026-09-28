@@ -141,7 +141,7 @@ try {
   assert.deepEqual(errors,[]);
   const result={schemaVersion:'rockingest.controlled-current-ui-regression.v1',checkedAt:new Date().toISOString(),
     syntheticResponses:true,nativeServiceWrites:0,realCodexSignins:0,checks,mutationCount:mutations.length};
-  await writeFile('/qualification/current-source-workspace-ui-20260928.json',JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'});
+  await writeFile(process.env.ROCKINGEST_UI_RECEIPT??'/qualification/current-source-workspace-ui-20260928.json',JSON.stringify(result,null,2)+'\n',{mode:0o600,flag:'wx'});
   console.log(JSON.stringify(result));
 } catch(error) {console.error(JSON.stringify({phase:'controlled_current_ui_failed',stage,type:error.name,message:error.message?.slice(0,350)}));process.exitCode=1;}
 finally {await browser.close();}
