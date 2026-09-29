@@ -15,6 +15,8 @@ revision; a stale save must be rechecked against current evidence. Open it from
 “Compare source editions” on a completed source or “Compare sources” in reviewer
 navigation. “Works and editions” records cited edition assertions. Catalog
 submission controls require Platform's separate submission grant.
+Preparing candidates uses only the selected source documents. The action stays
+disabled until a source is selected; it never defaults to the whole workspace.
 
 ## Workflow
 

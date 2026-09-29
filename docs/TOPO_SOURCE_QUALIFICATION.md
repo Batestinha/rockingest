@@ -145,6 +145,34 @@ Cabo production completion. The initial standalone form bundle did not include
 the unused reconciliation component in the current app; it is superseded by
 the wired app build and must not be activated.
 
+The wired `39f242b` web bundle is now active in isolated QA. Its actual app and
+native QA API pass source/page/cycle/history navigation, refresh, edition access,
+return-to-source and global comparison checks. The retained Baía approved export
+is unchanged. Only QA web was restarted; API, database, worker and pass-runner
+container identities and start times are retained. Receipts are
+`qa-source-comparison-ui-activation-20260929.json` and
+`production-browser-output/qa-source-comparison-native-navigation-20260929.json`.
+
+A further actual QA browser check demonstrated that “Prepare historical
+candidates” omitted the displayed source selection from its backfill request.
+The request was intercepted before any backend write; the approved original
+export stayed unchanged. The receipt is
+`production-browser-output/qa-source-preparation-unscoped-20260929.json`
+(SHA-256 `7da8a474ea6362ac8a6e88a66f5277caf6f4d08e72c3b522b1319292ed7f7efd`).
+The action now includes the selected source UUIDs and is disabled for an empty
+selection. This uses the existing source-filtered API; native UI activation
+still waits for production Cabo approval.
+
+The exact 2020 conflict source remains unimported. Its prepared intake guard
+requires production Cabo's real UI approval, actual browser download, matching
+gold receipt and still-approved live revision before opening that PDF. A
+container check with no network, browser or PDF mount stopped at the missing
+acceptance files as expected. Preparation receipt:
+`baia-2020-guarded-intake-preparation-20260929.json`. This guard check creates no
+capture, review, approval, proposal or canonical record and is not the conflict
+exercise. The original Baía QA source currently has zero Catalog candidates;
+its approved topo export remains separate from candidate reconciliation.
+
 ### Source page runtime retry workflow (2026-09-28)
 
 Native Cabo Catalog page reviews failed before the controller temporary mount
