@@ -270,7 +270,14 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
   if(!page)return null;
   const preparing=["queued","processing"].includes(detail.cycle?.runStatus??"");
   const captureComplete=detail.source.kind!=="web"||detail.source.snapshotStatus==="completed";
-  const catalogFeedbackReady=!detail.topo&&captureComplete&&!preparing&&page.runtimeReview?.state==="succeeded";
+  const catalogFeedbackReady=!detail.topo&&captureComplete&&page.runtimeReview?.state==="succeeded";
+  const aiReviewedPages=detail.pages.filter(item=>item.runtimeReview?.state==="succeeded").length;
+  const aiRunningPages=detail.pages.filter(item=>item.runtimeReview?.state==="running").length;
+  const aiQueuedPages=detail.pages.filter(item=>item.runtimeReview?.state==="queued").length;
+  const aiWaitingPages=detail.pages.filter(item=>item.runtimeReview?.state==="rate_limited").length;
+  const aiFailedPages=detail.pages.filter(item=>["failed","cancelled"].includes(item.runtimeReview?.state??"")).length;
+  const preparationProgress=`Extraction: ${detail.ingestion?.completedPages??detail.pages.length}${detail.ingestion?.totalPages?`/${detail.ingestion.totalPages}`:""} pages stored`;
+  const aiProgress=`Catalog AI page review: ${aiReviewedPages} complete${aiRunningPages?`, ${aiRunningPages} running`:""}${aiQueuedPages?`, ${aiQueuedPages} queued`:""}${aiWaitingPages?`, ${aiWaitingPages} rate limited`:""}${aiFailedPages?`, ${aiFailedPages} failed`:""}`;
   const decide=async(page:SourceDetail["pages"][number],decision:"approved"|"sent_back")=>{
     if(!detail.revision)return;
     setBusy(page.id);
@@ -303,11 +310,13 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
   const aiDecisions=catalogFeedbackReady?page.unresolvedFacts.filter(fact=>fact.agentReview):[];
   const decision=(item:SourceDetail["pages"][number])=>detail.topo?
     detail.topo.reviewStatus==="approved"?"Approved":item.topoReview?.visualStatus==="verified"?"Image reviewed":
-      item.topoReview?.visualStatus==="needs_correction"?"Needs correction":"Review pending":preparing?"Extracting":
-      item.runtimeReview?.state!=="succeeded"?`AI review ${friendly(item.runtimeReview?.state??"pending").toLowerCase()}`:friendly(item.decision);
-  return <Card title={detail.topo?"Topo page review":catalogFeedbackReady?"Page review":"Source extraction"} extra={<Text type="secondary">{detail.topo?
+      item.topoReview?.visualStatus==="needs_correction"?"Needs correction":"Review pending":
+      item.runtimeReview?.state==="succeeded"?preparing?"AI reviewed · extraction ongoing":item.decision==="pending"?"AI reviewed · human decision pending":friendly(item.decision):
+      item.runtimeReview?.state?`AI review ${friendly(item.runtimeReview.state).toLowerCase()}`:preparing?"Extracting":"AI review pending";
+  return <Card title={detail.topo?"Topo page review":preparing&&aiReviewedPages+aiRunningPages+aiQueuedPages+aiWaitingPages+aiFailedPages>0?
+    "Extraction and AI page review":catalogFeedbackReady?"Page review":"Source extraction"} extra={<Text type="secondary">{detail.topo?
     `${detail.pages.filter(item=>item.topoReview?.visualStatus==="verified").length} of ${detail.pages.length} images reviewed · ${detail.topo.reviewStatus==="approved"?"Export approved":"Export approval pending"}`:
-    !catalogFeedbackReady?`${detail.ingestion?.completedPages??detail.pages.length} pages read and stored · AI feedback pending`:
+    preparing?`${preparationProgress} · ${aiProgress}`:!catalogFeedbackReady?`${detail.ingestion?.completedPages??detail.pages.length} pages read and stored · AI feedback pending`:
     `${detail.pages.filter(item=>item.decision==="approved").length} of ${detail.pages.length} approved`}</Text>}>
     <div className="source-page-selector" role="group" aria-label="Pages to review">
       {detail.pages.map(item=><Button key={item.id} type={item.id===page.id?"primary":"default"}
@@ -323,8 +332,10 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
           description="The visual source evidence is unavailable. Refresh or inspect the processing history."/>:null}
         {!page.imageUrl?<Empty description="No source image for this page. See the extracted text below."/>:null}
       </div>
-      <div className="source-page-facts" role="region" aria-label="AI review" tabIndex={0}><div className="source-review-heading"><Title level={5}>{detail.topo?"Topo records":catalogFeedbackReady?"Reviewer results":"Extraction"}</Title>
+      <div className="source-page-facts" role="region" aria-label="AI review" tabIndex={0}><div className="source-review-heading"><Title level={5}>{detail.topo?"Topo records":catalogFeedbackReady?"AI reviewer results":"AI page review"}</Title>
         <Tag>{detail.topo||catalogFeedbackReady?decision(page):!captureComplete?"Partial capture":preparing?"In progress":"Waiting for AI review"}</Tag></div>
+        {preparing&&catalogFeedbackReady?<Alert type="info" message="AI reviewed this page while extraction continues"
+          description="Reviewer findings are available below. Human page decisions become available after the remaining source pages finish."/>:null}
         {!detail.topo&&page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
           <Alert className="source-runtime-review" type={['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
             message={`AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
@@ -333,8 +344,8 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
               disabled={!access.operate||readOnly||Boolean(detail.batches.length)||Boolean(busy)} onClick={()=>void retryRuntime()}>Retry automated page review</Button>:undefined}/>:null}
         {!detail.topo&&!catalogFeedbackReady?<Paragraph>
           {!captureComplete?"This capture is partial. Available source pages are shown on the left.":
-            preparing?"Source pages and images are being read and stored.":"The source pages have been read and stored."}
-          {" "}AI reviewer feedback will appear here when the review finishes.
+            preparing?"Extraction of the remaining pages continues.":"The source pages have been read and stored."}
+          {" "}This page's AI reviewer findings will appear here when its review finishes.
         </Paragraph>:null}
         {detail.topo?<Space direction="vertical" className="full-width">
           <Alert type={detail.topo.revisionCurrent?"info":"warning"} message={detail.topo.revisionCurrent?
@@ -421,6 +432,13 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
   const prepared=detail.ingestion?.completedPages??detail.pages.length;
   const total=detail.ingestion?.totalPages;
   const preparation=total?`${prepared} of ${total} pages prepared`:`${prepared} pages prepared`;
+  const catalogReviewed=detail.pages.filter(page=>page.runtimeReview?.state==="succeeded").length;
+  const catalogRunning=detail.pages.filter(page=>page.runtimeReview?.state==="running").length;
+  const catalogQueued=detail.pages.filter(page=>page.runtimeReview?.state==="queued").length;
+  const catalogRateLimited=detail.pages.filter(page=>page.runtimeReview?.state==="rate_limited").length;
+  const catalogFailed=detail.pages.filter(page=>["failed","cancelled"].includes(page.runtimeReview?.state??"")).length;
+  const catalogReviewStarted=catalogReviewed+catalogRunning+catalogQueued+catalogRateLimited+catalogFailed>0;
+  const catalogProgress=`${catalogReviewed} of ${total??detail.pages.length} pages AI reviewed${catalogRunning?`, ${catalogRunning} running`:""}${catalogQueued?`, ${catalogQueued} queued`:""}${catalogRateLimited?`, ${catalogRateLimited} rate limited`:""}${catalogFailed?`, ${catalogFailed} failed`:""}`;
   const reviewed=detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus==="verified":page.decision==="approved").length;
   const batchDone=detail.batches.length>0&&detail.batches.every(batch=>batch.succeeded===batch.total);
   const failedBatch=detail.batches.some(batch=>batch.succeeded<batch.total);
@@ -434,7 +452,9 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
     ended?"This cycle is retained for its history and receipts." :detail.cycle?.state==="suspended"?
     "Continue processing to resume this cycle." :!detail.cycle?"Capture is preparing the source. Its first pages will appear here." :
     captureIncomplete?"This capture is partial. Inspect retained complete captures in Snapshot history." :
-    processing?"Preparation is queued or running. You can inspect available source pages while the remaining pages and images are stored." :
+    processing?catalogReviewStarted?
+      "Extraction and Catalog AI page review are running together. Inspect completed pages and their AI findings now; human decisions open after extraction finishes." :
+      "Extraction is queued or running. You can inspect available source pages while the remaining pages and images are stored." :
     detail.cycle.runStatus==="failed"?"Preparation failed. Inspect processing history before retrying extraction." :
     topo?topo.state==="processing"?"Both source extraction and the independent census must finish before review and approval." :
       topo.reviewStatus==="approved"?"The immutable topo export is approved and ready to download. The original source and prior approved versions remain available." :
@@ -450,8 +470,12 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
     <Space direction="vertical" className="full-width" size="middle">
       <Steps size="small" current={current} status={detail.cycle?.runStatus==="failed"||topo?.state==="failed"||(!topo&&!processing&&failedRuntime)?"error":topo?.reviewStatus==="approved"||batchDone?"finish":"process"} items={[
         {title:"Capture"},{title:"Extraction",description:detail.cycle?preparation:undefined},
-        {title:topo?"Extract records":"AI review"},{title:"Human review",description:detail.pages.length?`${reviewed} of ${detail.pages.length} pages reviewed`:undefined},
+        {title:topo?"Extract records":"Catalog AI review",...(!topo&&processing&&catalogReviewStarted?{status:"process" as const}:{}),
+          description:!topo&&catalogReviewStarted?catalogProgress:undefined},
+        {title:"Human review",description:detail.pages.length?`${reviewed} of ${detail.pages.length} pages reviewed`:undefined},
         {title:topo?"Approve export":"Submit Catalog"},{title:topo?"Download":"Receipt"}]}/>
+      {processing&&catalogReviewStarted?<Alert type="info" message="Extraction and Catalog AI page review are active together"
+        description={`${preparation}. ${catalogProgress}. Completed pages can already show AI reviewer findings. Human page decisions wait for the full source.`}/>:null}
       {processing&&total?<Progress percent={Math.min(100,Math.round(100*prepared/Math.max(1,total)))} aria-label="Source preparation progress"/>:null}
       {processing&&detail.ingestion?.checkpointAt?<Text type="secondary">Last completed-page checkpoint: {date(detail.ingestion.checkpointAt)}</Text>:null}
       <Paragraph className="source-next-action"><Text strong>Next action: </Text>{next}</Paragraph>
