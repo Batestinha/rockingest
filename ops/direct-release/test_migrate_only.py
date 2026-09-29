@@ -2,7 +2,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, ANY
 
 spec = importlib.util.spec_from_file_location('direct_release', Path(__file__).with_name('deploy.py'))
 deploy = importlib.util.module_from_spec(spec)
@@ -10,6 +10,24 @@ spec.loader.exec_module(deploy)
 
 
 class MigrationOnlyTest(unittest.TestCase):
+    def test_only_migration_uses_a_shared_release_lease(self):
+        for action, mode in [('migrate', deploy.fcntl.LOCK_SH), ('build', deploy.fcntl.LOCK_EX)]:
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with patch.object(deploy.sys, 'argv', ['deploy.py', action, '--source', directory]), \
+                        patch.object(deploy.os, 'geteuid', return_value=0), \
+                        patch.object(deploy, 'source_identity', return_value=('a' * 40, 'b' * 40)), \
+                        patch.object(deploy, 'stage_source', return_value=(root, root / 'source.bundle')), \
+                        patch.object(deploy, 'migrate_only') as migrate, \
+                        patch.object(deploy, 'LOCK', root / 'release.lock'), \
+                        patch.object(deploy.fcntl, 'flock') as flock, \
+                        patch.object(deploy, 'activate') as activate:
+                    deploy.main()
+                    flock.assert_called_once_with(ANY, mode)
+                    activate.assert_not_called()
+                    if action == 'migrate': migrate.assert_called_once_with(root, 'a' * 40)
+                    else: migrate.assert_not_called()
+
     def test_uses_clean_source_sql_without_activation_and_reuses_completed_migration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -23,6 +23,9 @@ runs the installed bounded migration service with that checkpoint's migration
 directory mounted read only. It does not change the active release, images or
 environment, restart application services, or reconcile general runtime grants.
 Maintenance migrations must therefore grant their own narrowly scoped access.
+They share the release lease with running heavy jobs; the migration ledger
+independently serializes SQL. Image builds and activation still take the
+exclusive release lock.
 Use a normal `deploy --migrate` when application behavior or runtime access must
 change together with the schema.
 

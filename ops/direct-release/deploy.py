@@ -335,7 +335,10 @@ def main():
         return
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with LOCK.open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Additive maintenance keeps the running images and release intact.
+        # Share the same release lease as heavy jobs; the database migration
+        # ledger serializes SQL independently. Activation remains exclusive.
+        fcntl.flock(lock, fcntl.LOCK_SH if args.action == "migrate" else fcntl.LOCK_EX)
         source_dir, bundle = stage_source(source, commit, tree)
         if args.action == "migrate":
             migrate_only(source_dir, commit)

@@ -13,7 +13,7 @@ done
 test "$(sha256sum "$stage/check-partial-cabo-maintenance.mjs" | cut -d' ' -f1)" = c1b2de2d3902ddff294b114212d453ef58cd392a3ed9d827ab4343c68f929028
 test "$(sha256sum "$stage/discard-partial-cabo.sql" | cut -d' ' -f1)" = 83b5ce8d3107189666289860f373639af641477e10cdfbab85f05b4962c10308
 exec 8>/run/lock/rockingest-direct-release.lock
-flock --exclusive --wait 30 8
+flock --shared --wait 30 8
 test "$(docker inspect --format '{{.Image}}' rockingest-api-1)" = sha256:fb9f7efe96f01951a264f721de871e2383286234e5b6575e5ec7a89e8f8f3756
 test "$(readlink -f /opt/topomare/rockingest/direct-current)" = /opt/topomare/rockingest/releases/44251f4192187d9a418fd3f58258fb3c67bac45e
 scratch=$(docker exec rockingest-api-1 mktemp -d /tmp/partial-cabo-maintenance-20260929.XXXXXX)
