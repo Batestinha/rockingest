@@ -12,6 +12,7 @@ import { CatalogPublicationRequestSchema } from './catalogPublication.js';
 import { SubjectPublicationRequestSchema } from './subjectPublicationProjection.js';
 import { indexCandidatePayloads } from './evidencePayloadIndex.js';
 import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
+import { jsonNormalizedEvidenceHash } from './jsonNormalizedEvidenceHash.js';
 
 type Row = Record<string, any>;
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -212,7 +213,7 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
   const priorCorrections = (await client.query(`SELECT r.*,d.original_filename FROM document_issue_resolutions r JOIN source_documents d ON d.id=r.source_document_id
     WHERE (r.source_document_id=$1 OR r.source_document_id IN(SELECT source_document_id FROM source_versions WHERE workspace_document_id=$2))
     AND r.ingestion_run_id IS DISTINCT FROM $3 ORDER BY r.created_at DESC LIMIT 200`,[documentId,source.workspace_document_id??null,runId])).rows;
-  const reviewSetSha256 = evidenceHash(JSON.parse(JSON.stringify(bound)));
+  const reviewSetSha256 = jsonNormalizedEvidenceHash(bound);
   const stamp = (await client.query(`SELECT * FROM document_final_stamps WHERE source_document_id=$1 AND ingestion_run_id=$2
     AND approved_set_sha256=$3 ORDER BY created_at DESC LIMIT 1`, [documentId,runId,reviewSetSha256])).rows[0] ?? null;
   const submission=stamp?(await client.query(`SELECT b.id,jsonb_array_length(b.sealed_members) AS total,
