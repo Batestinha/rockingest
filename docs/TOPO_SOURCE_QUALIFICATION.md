@@ -47,6 +47,41 @@ code was published to isolated branch
 explicitly records the remaining production gates. Canonical main remains
 `eb6933315317e64b7db25d8431fbd0736ad880b3`.
 
+## API memory recovery and native receipt reuse (2026-09-29)
+
+The retained API image exited twice with JavaScript heap exhaustion while Cabo
+was at page 100; it had not reached a native topo job. An isolated read of one
+source workspace succeeded, but four concurrent reads of the same sealed
+workspace reproduced the failure under the API's 512 MiB limit. The API fix
+coalesces identical authorized reads, serializes different large reads, and
+calculates the existing JSON-normalized review fingerprint without cloning the
+entire evidence set. It does not change the review fingerprint or permit a
+read to bypass Platform authorization. Twenty-two focused source/auth tests
+and eight digest-equivalence tests passed.
+
+A read-only probe against the same production Cabo document and 100 completed
+pages ran four identical reads through one native load, then four distinct
+reads in sequence. Both completed within 512 MiB and the prior source revision
+remained unchanged. This bounded probe does not establish memory use for the
+final 121-page workspace; that remains part of production qualification.
+
+Clean local main commit `b2b151cff6deef882f9cc0998626094ebe791b55` was
+released with only the API image role, no migration or resource/security
+policy change. Its image is
+`sha256:deb49315048d8f953dd869b81af15ea40e4faf5046f1a95c3d69de7551d751f9`.
+The web, ingestion, database and gateway identities remained in place. Eight
+native topo/Core/source-copy modules match the preceding API image byte for
+byte. The failed temporary proof and source-copy watchers were reinstalled
+against the verified new API image; their prior scripts remain sealed in the
+root-owned artifact directory. Both were running at 16:45 UTC.
+
+At 16:46 UTC, Cabo had completed 101 of 121 pages. The source verification
+ledger still contained exactly one verified receipt, created at 15:50:02 UTC,
+with valid source bindings. That confirms native reuse across a later slice.
+The native topo job and both production model passes remain pending; no Cabo
+approval or Catalog proposal was made. The API fix is in draft PR #1 with the
+qualified source tree `ed11813c61c5b5aefeeda7281a42687f0d6a5eba`.
+
 ## Machine continuation (2026-09-29)
 
 At 10:59 UTC, production Cabo's exact run
