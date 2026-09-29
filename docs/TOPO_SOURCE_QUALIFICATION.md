@@ -1,5 +1,44 @@
 # Topo source qualification (2026-09-26)
 
+## Production extraction layout and source verification (2026-09-29)
+
+At 15:40 UTC, clean local main commit
+`49e66e9ad854ac41e339792b23b3270ba352c772` was directly released with only the
+web and ingestion image roles. The original preview and AI review have separate
+scroll areas side by side; extracted tables and text occupy a separate full-width
+scroll area below. Queued AI review status remains inside the review pane.
+Preliminary parser findings are hidden until actual review results are available.
+Actual-application Chromium checks cover independent wheel scrolling, focus,
+mobile stacking and the absence of preliminary boxes. The public HTTPS HTML,
+JavaScript and CSS match the native web container byte for byte.
+
+The worker now stores an append-only machine verification receipt for large
+source files. Its exact binding includes the run, document, expected digest,
+path and file identity. Unchanged files reuse this receipt between slices;
+replacement, metadata changes or changed bytes require fresh verification.
+File identity is also checked before page artifacts, checkpoints and completion.
+Small inputs, per-blob checks and final original-byte/source-gold verification
+retain their checks. Sixteen behavior/worker tests, eight streaming/IO checks
+and one actual PostgreSQL runtime test pass. See
+`INGESTION_SOURCE_VERIFICATION.md` for the binding and limits.
+
+No migration or security/resource policy changes were made in this release.
+The API, database and gateway image and container identities were retained;
+service reload restarted the same healthy API container. The selected native
+ingestion image is
+`sha256:acf5ab2ee324b8fe8ac0b1d568212dd2016846d3e6748ad84742ba12726a3513`.
+The release receipt is `source-scroll-verification-release-20260929.json` in
+the qualification workspace. These commits are clean local main checkpoints;
+canonical repository publication remains pending.
+
+At 15:45 UTC, Cabo's native run was processing with 99 of 121 pages complete
+and an unexpired lease. Its first new slice still needed the full archive check;
+receipt reuse was not yet observed. The model, retained-pass proof and RockDB
+source-copy watchers were confirmed running. Full production passes, source
+comparison, genuine browser review/approval, v2 download and the subsequent
+2020 conflict exercise remain required. This release does not establish Cabo
+acceptance.
+
 ## Machine continuation (2026-09-29)
 
 At 10:59 UTC, production Cabo's exact run
