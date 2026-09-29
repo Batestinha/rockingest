@@ -266,6 +266,26 @@ class Database:
                     )
                 return jobs
 
+    def read_source_verification(self, job: IngestionJob) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("""SELECT evidence FROM processing_checkpoints
+                WHERE resource_type='ingestion' AND resource_id=%s
+                  AND phase='source_bytes_verified' AND state='verified'
+                ORDER BY created_at DESC,id DESC LIMIT 1""", [job.run_id]).fetchone()
+            return row['evidence'] if row else None
+
+    def write_source_verification(self, job: IngestionJob, evidence: dict[str, Any]) -> None:
+        from psycopg.types.json import Jsonb
+        with self.connect() as conn, conn.transaction():
+            result = conn.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+                SELECT 'ingestion',r.id,'source_bytes_verified','verified',%s
+                FROM ingestion_runs r JOIN source_documents d ON d.id=r.source_document_id
+                WHERE r.id=%s AND r.source_document_id=%s AND r.status='processing'
+                  AND d.sha256=%s AND d.storage_path=%s AND rockingest_cycle_allowed(r.id)""",
+                [Jsonb(evidence),job.run_id,job.source_document_id,job.source_sha256,job.storage_path])
+            if result.rowcount != 1:
+                raise RuntimeError("Ingestion source verification lost its active source binding")
+
     def checkpoint_job(self, job: IngestionJob, *, next_page_number: int, page_count: int) -> None:
         with self.connect() as conn:
             with conn.transaction():

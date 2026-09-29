@@ -18,6 +18,7 @@ import type { WorkspaceActor } from "../workspaceAuthorization.js";
 import { submitSealedGroup, type SourceGroupBatch } from "../sourceGroupSubmission.js";
 import {sourceTopoProjection} from '../topoQueueProjection.js';
 import {sourceRuntimeJobs,enqueueSourceRuntimeRetry} from '../sourceRuntimeRetry.js';
+import {availableWebSnapshotSql} from '../webSnapshotDisposition.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -53,10 +54,10 @@ async function sourceIdentity(client: EvidenceClient, id: string): Promise<{kind
   displayName:string;
   monitorState:string|null; snapshotStatus:string|null; latestCheckStatus:string|null; latestCheckError:string|null; preparation?:Row}> {
   const web=(await client.query(`SELECT s.id,s.display_name,s.monitoring_status,
-    (SELECT source_document_id FROM web_snapshots WHERE web_source_id=s.id AND source_document_id IS NOT NULL
-      ORDER BY captured_at DESC,id DESC LIMIT 1) AS document_id,
-    (SELECT status FROM web_snapshots WHERE web_source_id=s.id AND source_document_id IS NOT NULL
-      ORDER BY captured_at DESC,id DESC LIMIT 1) AS snapshot_status,
+    (SELECT source_document_id FROM web_snapshots sn WHERE web_source_id=s.id AND source_document_id IS NOT NULL
+      AND ${availableWebSnapshotSql("sn")} ORDER BY captured_at DESC,id DESC LIMIT 1) AS document_id,
+    (SELECT status FROM web_snapshots sn WHERE web_source_id=s.id AND source_document_id IS NOT NULL
+      AND ${availableWebSnapshotSql("sn")} ORDER BY captured_at DESC,id DESC LIMIT 1) AS snapshot_status,
     (SELECT status FROM web_source_checks WHERE web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_check_status,
     (SELECT error_message FROM web_source_checks WHERE web_source_id=s.id ORDER BY created_at DESC,id DESC LIMIT 1) AS latest_check_error
     FROM web_sources s WHERE s.id=$1`,[id])).rows[0] as Row|undefined;
@@ -187,8 +188,11 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
       ORDER BY captured_at DESC,id DESC LIMIT 1`,[id,documentId])).rows[0]?.status??null:null;
   const snapshots=identity.kind==="web"?(await client.query(`SELECT sn.id,sn.source_document_id AS "documentId",
     sn.captured_at AS "capturedAt",sn.archive_sha256 AS "archiveSha256",sn.status,
-    (SELECT reason FROM source_purge_receipts p WHERE p.source_document_id=sn.source_document_id) AS "purgeReason"
-    FROM web_snapshots sn WHERE sn.web_source_id=$1 ORDER BY sn.captured_at DESC,sn.id DESC LIMIT $2 OFFSET $3`,
+    COALESCE((SELECT reason FROM source_purge_receipts p
+      WHERE p.source_document_id=COALESCE(sn.source_document_id,discarded.source_document_id)),
+      CASE WHEN discarded.id IS NOT NULL THEN 'maintenance_discard_pending' END) AS "purgeReason"
+    FROM web_snapshots sn LEFT JOIN source_snapshot_maintenance_discards discarded ON discarded.snapshot_id=sn.id
+    WHERE sn.web_source_id=$1 ORDER BY sn.captured_at DESC,sn.id DESC LIMIT $2 OFFSET $3`,
     [id,snapshotLimit,snapshotOffset])).rows:[];
   const snapshotTotal=identity.kind==="web"?Number((await client.query(`SELECT count(*)::int AS total FROM web_snapshots WHERE web_source_id=$1`,[id])).rows[0]?.total??0):0;
   const retired=(await client.query("SELECT id,created_at FROM source_retirements WHERE source_id=$1",[id])).rows[0]??null;
@@ -400,10 +404,12 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       UNION ALL
       SELECT w.id,'web',w.display_name,w.start_url,
         (SELECT sn.source_document_id FROM web_snapshots sn WHERE sn.web_source_id=w.id
-          AND sn.source_document_id IS NOT NULL ORDER BY sn.captured_at DESC,sn.id DESC LIMIT 1),
+          AND sn.source_document_id IS NOT NULL AND ${availableWebSnapshotSql("sn")}
+          ORDER BY sn.captured_at DESC,sn.id DESC LIMIT 1),
         w.monitoring_status,
         (SELECT sn.status FROM web_snapshots sn WHERE sn.web_source_id=w.id
-          AND sn.source_document_id IS NOT NULL ORDER BY sn.captured_at DESC,sn.id DESC LIMIT 1),
+          AND sn.source_document_id IS NOT NULL AND ${availableWebSnapshotSql("sn")}
+          ORDER BY sn.captured_at DESC,sn.id DESC LIMIT 1),
         (SELECT check_row.status FROM web_source_checks check_row WHERE check_row.web_source_id=w.id
           ORDER BY check_row.created_at DESC,check_row.id DESC LIMIT 1),
         w.created_at FROM web_sources w
@@ -436,7 +442,8 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
             AND COALESCE((prerequisites.value->>'ocr')::int,0)=0
             AND COALESCE((prerequisites.value->>'review')::int,0)=0 THEN 'review'
           ELSE 'processing' END AS queue_status,
-        (SELECT count(*)::int FROM web_snapshots sn WHERE sn.web_source_id=s.id) AS snapshot_count
+        (SELECT count(*)::int FROM web_snapshots sn WHERE sn.web_source_id=s.id
+          AND ${availableWebSnapshotSql("sn")}) AS snapshot_count
       FROM sources s LEFT JOIN LATERAL(SELECT * FROM source_cycles
         WHERE source_document_id=s.document_id ORDER BY created_at DESC,id DESC LIMIT 1)c ON true
       LEFT JOIN ingestion_runs r ON r.id=c.id

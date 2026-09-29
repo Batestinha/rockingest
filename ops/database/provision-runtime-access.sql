@@ -703,6 +703,15 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Maintenance authorization records are created only by root database
+-- maintenance, never by a browser request or an application identity.
+DO $$ BEGIN
+  IF to_regclass('public.source_snapshot_maintenance_discards') IS NOT NULL THEN
+    REVOKE ALL ON source_snapshot_maintenance_discards FROM climbing_api,climbing_runtime;
+    GRANT SELECT ON source_snapshot_maintenance_discards TO climbing_api,climbing_runtime,climbing_backup;
+  END IF;
+END $$;
+
 DO $$ BEGIN
   IF to_regclass('public.document_review_epochs') IS NOT NULL THEN
     REVOKE ALL ON document_review_epochs,submission_batch_seals FROM climbing_api,climbing_runtime;

@@ -46,8 +46,8 @@ class WebCaptureConfig:
     write_timeout_seconds: float = 10.0
     pool_timeout_seconds: float = 10.0
     max_redirects: int = 5
-    max_response_bytes: int = 8 * 1024 * 1024
-    max_total_bytes: int = 256 * 1024 * 1024
+    max_response_bytes: int = 128 * 1024 * 1024
+    max_total_bytes: int = 2 * 1024 * 1024 * 1024
     max_pages: int = 5000
     max_sitemaps: int = 32
     max_sitemap_depth: int = 3
@@ -84,13 +84,13 @@ class WebCaptureConfig:
             max_redirects=_integer("WEB_CAPTURE_MAX_REDIRECTS", 5, 0, 10),
             max_response_bytes=_integer(
                 "WEB_CAPTURE_MAX_RESPONSE_BYTES",
-                8 * 1024 * 1024,
+                128 * 1024 * 1024,
                 64 * 1024,
                 128 * 1024 * 1024,
             ),
             max_total_bytes=_integer(
                 "WEB_CAPTURE_MAX_TOTAL_BYTES",
-                256 * 1024 * 1024,
+                2 * 1024 * 1024 * 1024,
                 1024 * 1024,
                 2 * 1024 * 1024 * 1024,
             ),

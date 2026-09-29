@@ -11,6 +11,7 @@ import { webRouteTableCoverageIssues } from './sourceCoverage.js';
 import { CatalogPublicationRequestSchema } from './catalogPublication.js';
 import { SubjectPublicationRequestSchema } from './subjectPublicationProjection.js';
 import { indexCandidatePayloads } from './evidencePayloadIndex.js';
+import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
 
 type Row = Record<string, any>;
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -37,7 +38,11 @@ export async function documentSource(client: EvidenceClient, id: string): Promis
   const row = (await client.query(`SELECT d.*,v.workspace_document_id,v.cleanup_receipt_id
     FROM source_documents d LEFT JOIN LATERAL (SELECT * FROM source_versions v WHERE v.source_document_id=d.id
       ORDER BY (v.workspace_document_id=$1) DESC,v.created_at DESC,v.id DESC LIMIT 1) v ON true
-    WHERE d.id=$1 OR d.id=(SELECT source_document_id FROM web_snapshots WHERE web_source_id=$1 ORDER BY captured_at DESC,id DESC LIMIT 1) OR d.id=(SELECT source_document_id FROM source_versions WHERE workspace_document_id=$1
+    WHERE d.id=$1 OR d.id=(SELECT source_document_id FROM web_snapshots sn WHERE web_source_id=$1
+      AND source_document_id IS NOT NULL AND ${availableWebSnapshotSql("sn")}
+      ORDER BY captured_at DESC,id DESC LIMIT 1) OR d.id=(SELECT source_document_id FROM source_versions version WHERE workspace_document_id=$1
+      AND NOT EXISTS(SELECT 1 FROM source_snapshot_maintenance_discards discarded
+        WHERE discarded.source_document_id=version.source_document_id)
       ORDER BY created_at DESC,id DESC LIMIT 1) ORDER BY v.created_at DESC NULLS LAST LIMIT 1`, [id])).rows[0];
   if (!row) throw new EvidenceReviewError(404, 'document_not_found', 'Document not found');
   return row;

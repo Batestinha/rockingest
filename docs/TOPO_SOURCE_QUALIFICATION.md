@@ -1,5 +1,83 @@
 # Topo source qualification (2026-09-26)
 
+## Production extraction layout and source verification (2026-09-29)
+
+At 15:40 UTC, clean local main commit
+`49e66e9ad854ac41e339792b23b3270ba352c772` was directly released with only the
+web and ingestion image roles. The original preview and AI review have separate
+scroll areas side by side; extracted tables and text occupy a separate full-width
+scroll area below. Queued AI review status remains inside the review pane.
+Preliminary parser findings are hidden until actual review results are available.
+Actual-application Chromium checks cover independent wheel scrolling, focus,
+mobile stacking and the absence of preliminary boxes. The public HTTPS HTML,
+JavaScript and CSS match the native web container byte for byte.
+
+The worker now stores an append-only machine verification receipt for large
+source files. Its exact binding includes the run, document, expected digest,
+path and file identity. Unchanged files reuse this receipt between slices;
+replacement, metadata changes or changed bytes require fresh verification.
+File identity is also checked before page artifacts, checkpoints and completion.
+Small inputs, per-blob checks and final original-byte/source-gold verification
+retain their checks. Sixteen behavior/worker tests, eight streaming/IO checks
+and one actual PostgreSQL runtime test pass. See
+`INGESTION_SOURCE_VERIFICATION.md` for the binding and limits.
+
+No migration or security/resource policy changes were made in this release.
+The API, database and gateway image and container identities were retained;
+service reload restarted the same healthy API container. The selected native
+ingestion image is
+`sha256:acf5ab2ee324b8fe8ac0b1d568212dd2016846d3e6748ad84742ba12726a3513`.
+The release receipt is `source-scroll-verification-release-20260929.json` in
+the qualification workspace. These commits are clean local main checkpoints;
+canonical repository publication remains pending.
+
+At 15:45 UTC, Cabo's native run was processing with 99 of 121 pages complete
+and an unexpired lease. Its first new slice still needed the full archive check;
+receipt reuse was not yet observed. The model, retained-pass proof and RockDB
+source-copy watchers were confirmed running. Full production passes, source
+comparison, genuine browser review/approval, v2 download and the subsequent
+2020 conflict exercise remain required. This release does not establish Cabo
+acceptance.
+
+## Machine continuation (2026-09-29)
+
+At 10:59 UTC, production Cabo's exact run
+`ee74c735-c87c-41bc-ae29-36f095750f0f` had 94 complete pages and an unexpired
+lease processing page 95. The source digest remains `c6bfbf52a390c77c7a02fa37b37d62421e5eef33041d920e72c043afad1f53c3`.
+No native Cabo topo job exists yet. Native ingestion continues with its existing
+2,048 MiB reservation, host admission, I/O pacing, quantum and lease policies.
+
+The internal command in `ops/topo-qualification/` schedules one source-specific
+machine job only after all 121 pages finish. It calls the released native
+`enqueueTopoRecords`, verifies the fixed document/run/digest and 862-row inventory,
+and preserves existing jobs. Nine focused tests pass. A real read-only check
+against the completed QA source rehashed the original and verified the stored
+page, row and image bindings, reusing its successful job without review writes.
+
+Three bounded root-owned temporary services are active on the production host:
+the source-completion/model watcher, the retained-pass proof watcher, and the
+RockDB source-copy receipt watcher. The model worker remains the existing
+background heavy-lane worker. The proof watcher runs the full original-byte and
+independent-inventory verifier only after both native passes succeed. These
+machine actions grant no human review, Final Stamp or approval authority.
+The activation receipt is `cabo-machine-qualification-continuation-20260929.json`
+in the qualification workspace's `production-browser-output` directory.
+
+Normal file-based Docker checks now work without a socket permission change.
+Direct session checks in the retained real Firefox profile returned
+`401 authentication_required` for both Rockingest and the canonical Hub. Normal
+browser autofill found no saved login. No credential was extracted or entered,
+and no IAM identity was manufactured. An existing approved unattended sign-in
+consumer or protected credential path is still needed for final browser review.
+Production Cabo's native proof, corrections, approval, downloaded v2 gold check,
+and the following 2020 conflict exercise remain unfinished.
+
+The selected scope remains exports and integration. RockDB source copies and
+their receipts are independent of Catalog publication; an empty canonical
+Catalog is expected until separately authorized reviewed proposals are submitted.
+The qualified selected-source UI remains staged for its web-only release after
+Cabo acceptance. The exact 2020 PDF remains unimported.
+
 ## Current gate (2026-09-28)
 
 The latest production Baía job `764f9a7b-4c77-48f4-907a-97a6a620ad3f`

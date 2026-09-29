@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool } from "../db.js";
 import { findOrCreateReviewer } from "../reviewers.js";
 import { workspaceActorForRequest } from "../workspaceFacade.js";
+import { availableWebSnapshotSql } from "../webSnapshotDisposition.js";
 
 const WebSourceParamsSchema = z.object({ id: z.string().uuid() });
 
@@ -20,13 +21,13 @@ export const WebCrawlConfigSchema = z.object({
   maxSitemaps: z.coerce.number().int().positive().max(200).default(32),
   maxSitemapDepth: z.coerce.number().int().nonnegative().max(8).default(3),
   maxResponseBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(8_388_608),
-  maxTotalBytes: z.coerce.number().int().positive().max(2_147_483_648).default(250_000_000),
+  maxTotalBytes: z.coerce.number().int().positive().max(2_147_483_648).default(2_147_483_648),
   captureAssets: z.boolean().default(true),
   allowUnavailableAssetRobots: z.boolean().default(false),
   wixOriginalFallback: z.boolean().default(false),
-  maxAssetsPerPage: z.coerce.number().int().nonnegative().max(200).default(24),
-  maxAssetBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(8_388_608),
-  maxTotalAssetBytes: z.coerce.number().int().nonnegative().max(2_147_483_648).default(100_000_000),
+  maxAssetsPerPage: z.coerce.number().int().nonnegative().max(200).default(128),
+  maxAssetBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(134_217_728),
+  maxTotalAssetBytes: z.coerce.number().int().nonnegative().max(2_147_483_648).default(2_013_265_920),
   captureMode: z.literal("http_ssr").default("http_ssr")
 }).strict();
 
@@ -34,7 +35,7 @@ export const CreateWebSourceBodySchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
   startUrl: z.string().trim().min(1).max(2000),
   monitoringStatus: z.enum(["active", "paused"]).default("active"),
-  checkIntervalMinutes: z.coerce.number().int().min(5).max(525600).default(1440),
+  checkIntervalMinutes: z.coerce.number().int().min(5).max(525600).default(43200),
   crawlConfig: WebCrawlConfigSchema.default({}),
   sourceRights: z.string().trim().min(1).max(120).default("unknown"),
   enqueueInitialCheck: z.boolean().default(true)
@@ -377,15 +378,16 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
         ) latest_check ON true
         LEFT JOIN LATERAL (
           SELECT id, status, captured_at, archive_sha256
-          FROM web_snapshots
-          WHERE web_source_id = s.id
+          FROM web_snapshots sn
+          WHERE web_source_id = s.id AND ${availableWebSnapshotSql("sn")}
           ORDER BY captured_at DESC, id DESC
           LIMIT 1
         ) latest_snapshot ON true
         LEFT JOIN LATERAL (
           SELECT
             (SELECT COUNT(*) FROM web_source_checks c WHERE c.web_source_id = s.id) AS check_count,
-            (SELECT COUNT(*) FROM web_snapshots sn WHERE sn.web_source_id = s.id) AS snapshot_count,
+            (SELECT COUNT(*) FROM web_snapshots sn WHERE sn.web_source_id = s.id
+              AND ${availableWebSnapshotSql("sn")}) AS snapshot_count,
             (SELECT COUNT(*) FROM web_source_changes ch WHERE ch.web_source_id = s.id) AS change_count
         ) counts ON true
         ${whereSql}
@@ -431,8 +433,8 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
         ) latest_check ON true
         LEFT JOIN LATERAL (
           SELECT id, status, source_document_id, captured_at, page_count, change_count, archive_sha256
-          FROM web_snapshots
-          WHERE web_source_id = s.id
+          FROM web_snapshots sn
+          WHERE web_source_id = s.id AND ${availableWebSnapshotSql("sn")}
           ORDER BY captured_at DESC, id DESC
           LIMIT 1
         ) latest_snapshot ON true
@@ -541,7 +543,8 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
             crawl_config_json = $5,
             next_check_at = CASE
               WHEN $3 = 'paused' THEN NULL
-              WHEN monitoring_status = 'paused' THEN now()
+              WHEN monitoring_status = 'paused' OR check_interval_minutes <> $4
+                THEN GREATEST(now(), COALESCE(last_checked_at, now()) + make_interval(mins => $4))
               ELSE next_check_at
             END,
             updated_at = now()
@@ -677,7 +680,8 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
     const values: unknown[] = [params.id];
     const statusSql = query.status === "all" ? "" : `AND sn.status = $${values.push(query.status)}`;
     const count = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM web_snapshots sn WHERE sn.web_source_id = $1 ${statusSql}`,
+      `SELECT COUNT(*)::int AS total FROM web_snapshots sn WHERE sn.web_source_id = $1
+        AND ${availableWebSnapshotSql("sn")} ${statusSql}`,
       values
     );
     values.push(query.limit);
@@ -704,7 +708,7 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
         FROM web_snapshots sn
         JOIN web_source_checks c ON c.id = sn.web_source_check_id
         LEFT JOIN source_documents d ON d.id = sn.source_document_id
-        WHERE sn.web_source_id = $1 ${statusSql}
+        WHERE sn.web_source_id = $1 AND ${availableWebSnapshotSql("sn")} ${statusSql}
         ORDER BY sn.captured_at DESC, sn.id DESC
         LIMIT ${limitParam}
         OFFSET $${values.length}

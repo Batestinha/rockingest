@@ -285,9 +285,31 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
         raise
 
 
+def migrate_only(source_dir, commit):
+    """Apply additive maintenance migrations using the running migration image.
+
+    Keep the active source, images, environment and application services intact.
+    The reviewed migration SQL comes from the exact clean main checkpoint.
+    """
+    attempt = STATE / commit / "migration-only"
+    attempt.mkdir(parents=True, exist_ok=True)
+    migrations = sorted((source_dir / "db/migrations").glob("*.sql"))
+    if not migrations:
+        raise RuntimeError("source has no migrations")
+    backup_database(commit, attempt)
+    if not (attempt / "migration.done").exists():
+        compose("--profile", "migration", "run", "--rm", "--volume",
+                f"{source_dir / 'db/migrations'}:/app/db/migrations:ro,z",
+                "--env", f"ROCKINGEST_MIGRATION_CEILING={migrations[-1].name}", "migration")
+        atomic_text(attempt / "migration.done", "done\n")
+    print(json.dumps({"commit": commit, "migrationCeiling": migrations[-1].name,
+                      "migrationOnly": True, "applicationServicesRestarted": False,
+                      "activeReleaseChanged": False}), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("plan", "build", "deploy"))
+    parser.add_argument("action", choices=("plan", "build", "deploy", "migrate"))
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--role", action="append", choices=ROLES, default=[])
     parser.add_argument("--reuse", action="append", default=[], metavar="ROLE=IMAGE")
@@ -305,14 +327,22 @@ def main():
         reused[role] = reference
     if set(reused) & set(args.role):
         parser.error("a role cannot be built and reused in one attempt")
+    if args.action == "migrate" and (args.role or reused or args.migrate):
+        parser.error("migration-only execution accepts no image roles or --migrate")
     if args.action == "plan":
         print(json.dumps({"commit": commit, "tree": tree, "build": args.role,
                           "reuse": reused, "migrate": args.migrate}, indent=2))
         return
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with LOCK.open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Additive maintenance keeps the running images and release intact.
+        # Share the same release lease as heavy jobs; the database migration
+        # ledger serializes SQL independently. Activation remains exclusive.
+        fcntl.flock(lock, fcntl.LOCK_SH if args.action == "migrate" else fcntl.LOCK_EX)
         source_dir, bundle = stage_source(source, commit, tree)
+        if args.action == "migrate":
+            migrate_only(source_dir, commit)
+            return
         images = dict(reused)
         for role in dict.fromkeys(args.role):
             images[role] = build_role(role, commit, source_dir, bundle)

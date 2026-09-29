@@ -15,6 +15,7 @@ from .llm import triage_page_for_runtime_review, with_deterministic_provenance
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import WEB_SNAPSHOT_MEDIA_TYPE, iter_document_pages, native_pdf_page_count, web_snapshot_page_count
 from .io_budget import EvidenceIoBudget
+from .source_verification import assert_source_file_identity, verify_ingestion_source
 from .source_asset_storage import promote_page_assets
 from .evidence_computation import next_computation, process_computation, requeue_interrupted_computations
 from .rendered_tables import extract_rendered_tables, should_extract_rendered_tables, with_rendered_tables
@@ -70,10 +71,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
     if not source_path.exists():
         raise FileNotFoundError(f"Source file does not exist: {source_path}")
     io_budget = EvidenceIoBudget.for_source(source_path)
-    if job.source_sha256 and source_file_sha256(source_path, io_budget) != job.source_sha256.casefold():
-        raise ValueError(
-            f"Immutable source evidence hash mismatch for source document {job.source_document_id}."
-        )
+    source_identity = verify_ingestion_source(db, job, source_path, source_file_sha256, io_budget)
 
     config = get_config()
     quantum_deadline = started_at + config.work_quantum_seconds
@@ -181,6 +179,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
                 rendered_payload["tableCount"] = len(artifact.artifact.get("tables", [])) if isinstance(artifact.artifact, dict) and isinstance(artifact.artifact.get("tables"), list) else 0
                 rendered_table_pages += 1
 
+        assert_source_file_identity(source_path, source_identity)
         page_id = db.write_page_artifact(
             job=job,
             page_number=artifact.page_number,
@@ -282,6 +281,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
             ):
                 queued_runtime_reviews += 1
 
+        assert_source_file_identity(source_path, source_identity)
         db.checkpoint_job(
             job,
             next_page_number=artifact.page_number + 1,
@@ -308,6 +308,7 @@ def process_job(db: Database, job: IngestionJob) -> bool:
 
     if (is_pdf or is_web) and page_count != total_page_count:
         raise RuntimeError("Bounded source parser did not return every expected page")
+    assert_source_file_identity(source_path, source_identity)
     if not db.cycle_allowed(job.run_id):
         db.yield_job(job)
         return False

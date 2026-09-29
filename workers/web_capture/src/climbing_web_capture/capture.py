@@ -98,7 +98,7 @@ class CaptureLimits:
             capture_assets=_boolean(crawl_config.get("captureAssets"), True),
             allow_unavailable_asset_robots=_boolean(crawl_config.get("allowUnavailableAssetRobots"), False),
             wix_original_fallback=_boolean(crawl_config.get("wixOriginalFallback"), False),
-            max_pages=_bounded_integer(crawl_config.get("maxPages"), config.max_pages, 1, config.max_pages),
+            max_pages=_bounded_integer(crawl_config.get("maxPages"), min(500, config.max_pages), 1, config.max_pages),
             max_sitemaps=_bounded_integer(
                 crawl_config.get("maxSitemaps"),
                 config.max_sitemaps,
@@ -113,7 +113,7 @@ class CaptureLimits:
             ),
             max_response_bytes=_bounded_integer(
                 crawl_config.get("maxResponseBytes"),
-                config.max_response_bytes,
+                min(8 * 1024 * 1024, config.max_response_bytes),
                 64 * 1024,
                 config.max_response_bytes,
             ),
@@ -123,16 +123,16 @@ class CaptureLimits:
                 1024 * 1024,
                 config.max_total_bytes,
             ),
-            max_assets_per_page=_bounded_integer(crawl_config.get("maxAssetsPerPage"), 24, 0, 200),
+            max_assets_per_page=_bounded_integer(crawl_config.get("maxAssetsPerPage"), 128, 0, 200),
             max_asset_bytes=_bounded_integer(
                 crawl_config.get("maxAssetBytes"),
-                min(12 * 1024 * 1024, config.max_response_bytes),
+                min(128 * 1024 * 1024, config.max_response_bytes),
                 64 * 1024,
                 max(config.max_response_bytes, 64 * 1024),
             ),
             max_total_asset_bytes=_bounded_integer(
                 crawl_config.get("maxTotalAssetBytes"),
-                min(128 * 1024 * 1024, config.max_total_bytes),
+                min(1920 * 1024 * 1024, config.max_total_bytes),
                 0,
                 config.max_total_bytes,
             ),
@@ -190,7 +190,7 @@ class WebCaptureEngine:
         page_policy = UrlPolicy.for_start_url(start_url, sorted(page_hosts), **policy_kwargs)
         asset_policy = UrlPolicy.for_start_url(start_url, sorted(asset_hosts), **policy_kwargs)
         page_fetcher = self._fetcher(page_policy, limits)
-        asset_fetcher = self._fetcher(asset_policy, limits)
+        asset_fetcher = self._fetcher(asset_policy, limits, asset=True)
         try:
             return self._capture_with_fetcher(
                 job,
@@ -207,7 +207,7 @@ class WebCaptureEngine:
             page_fetcher.close()
             asset_fetcher.close()
 
-    def _fetcher(self, policy: UrlPolicy, limits: CaptureLimits) -> SafeHttpFetcher:
+    def _fetcher(self, policy: UrlPolicy, limits: CaptureLimits, *, asset: bool = False) -> SafeHttpFetcher:
         client = self.client_factory(policy) if self.client_factory else None
         fetcher_kwargs: dict[str, Any] = {}
         if self.sleeper is not None:
@@ -215,7 +215,7 @@ class WebCaptureEngine:
         return SafeHttpFetcher(
             policy=policy,
             user_agent=self.config.user_agent,
-            max_response_bytes=limits.max_response_bytes,
+            max_response_bytes=limits.max_asset_bytes if asset else limits.max_response_bytes,
             max_redirects=self.config.max_redirects,
             minimum_request_interval_seconds=self.config.minimum_request_interval_seconds,
             connect_timeout_seconds=self.config.connect_timeout_seconds,
@@ -912,6 +912,12 @@ class WebCaptureEngine:
                 "maxResponseBytes": limits.max_response_bytes,
                 "maxTotalBytes": limits.max_total_bytes,
                 "maxTotalAssetBytes": limits.max_total_asset_bytes,
+                "maxAssetsPerPage": limits.max_assets_per_page,
+                "maxAssetBytes": limits.max_asset_bytes,
+                "maxSitemaps": limits.max_sitemaps,
+                "maxSitemapDepth": limits.max_sitemap_depth,
+                "allowedHosts": self._configured_hosts(job.crawl_config.get("allowedHosts")),
+                "allowedAssetHosts": self._configured_hosts(job.crawl_config.get("allowedAssetHosts")),
             },
             "rights": {"classification": job.source_rights},
             "discoveryArtifacts": [self._manifest_discovery(item) for item in result.discovery_artifacts],
