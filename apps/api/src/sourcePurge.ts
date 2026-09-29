@@ -47,10 +47,12 @@ async function hasOtherLiveReference(path: string, documentId: string): Promise<
     UNION ALL SELECT a.source_document_id FROM source_assets a WHERE a.storage_path=$1
     UNION ALL SELECT r.source_document_id FROM extraction_artifacts a JOIN ingestion_runs r ON r.id=a.ingestion_run_id
       WHERE a.storage_path=$1
-    UNION ALL SELECT s.source_document_id FROM web_snapshots s
+    UNION ALL SELECT COALESCE(s.source_document_id,discarded.source_document_id) FROM web_snapshots s
+      LEFT JOIN source_snapshot_maintenance_discards discarded ON discarded.snapshot_id=s.id
       WHERE s.manifest_storage_path=$1 OR s.archive_storage_path=$1
-    UNION ALL SELECT s.source_document_id FROM web_page_versions v JOIN web_snapshot_pages p ON p.web_page_version_id=v.id
+    UNION ALL SELECT COALESCE(s.source_document_id,discarded.source_document_id) FROM web_page_versions v JOIN web_snapshot_pages p ON p.web_page_version_id=v.id
       JOIN web_snapshots s ON s.id=p.web_snapshot_id
+      LEFT JOIN source_snapshot_maintenance_discards discarded ON discarded.snapshot_id=s.id
       WHERE v.content_storage_path=$1 OR v.screenshot_storage_path=$1
   ) SELECT EXISTS(SELECT 1 FROM referenced r WHERE r.document_id IS DISTINCT FROM $2::uuid
     AND (r.document_id IS NULL OR NOT EXISTS(SELECT 1 FROM source_purge_receipts done

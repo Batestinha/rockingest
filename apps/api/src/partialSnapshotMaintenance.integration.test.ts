@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile,readdir,writeFile,mkdir,stat} from 'node:fs/promises';
 import test from 'node:test';
 import pg from 'pg';
+import Fastify from 'fastify';
 
 const databaseUrl=process.env.SNAPSHOT_MAINTENANCE_TEST_DATABASE_URL;
 const databaseTest=databaseUrl?test:test.skip;
@@ -15,6 +16,7 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
   const url=new URL(databaseUrl!);url.pathname=`/${name}`;
   const db=new pg.Pool({connectionString:url.toString()});
   let nativePool:pg.Pool|undefined;
+  const app=Fastify();
   const target='95c0af1d-d2f4-4a89-8fb8-5f8d3d1edaeb',keep='862f3dfa-b0c0-4d60-9716-3f63a608f3ad';
   const source='dc6996da-9767-4c42-a62e-4ff7fb78e6e3';
   const partial='58701b9a-1163-4526-bc9c-9c2ba31a2367',retained='0587ff71-3153-45eb-b1f2-ca70e419a07e';
@@ -50,6 +52,17 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
     for(const [doc,file] of [[target,'shared.png'],[keep,'shared.png'],[target,'partial.png']])
       await db.query(`INSERT INTO source_assets(source_document_id,asset_type,media_type,storage_path)
         VALUES($1,'image','image/png',$2)`,[doc,`${root}/${file}`]);
+    // The same captured page exists in both snapshots. Its null live document
+    // link after cleanup must not protect this file forever as an unknown source.
+    const version=(await db.query(`INSERT INTO web_page_versions(web_source_id,requested_url,normalized_url,final_url,
+      http_status,content_sha256,semantic_sha256,change_fingerprint_sha256,content_storage_path,captured_at)
+      VALUES($1,'https://example.test/page','https://example.test/page','https://example.test/page',200,$2,$2,$2,$3,now())
+      RETURNING id`,[source,keepSha,`${root}/shared.png`])).rows[0].id;
+    for(const snapshot of [partial,retained])await db.query(`INSERT INTO web_snapshot_pages(web_snapshot_id,
+      web_page_version_id,page_number,page_key,source_url) VALUES($1,$2,1,'fixture-page','https://example.test/page')`,[snapshot,version]);
+    await db.query('INSERT INTO workspace_documents(id) VALUES($1)',[source]);
+    await db.query(`INSERT INTO source_versions(workspace_document_id,source_document_id,created_at)
+      VALUES($1,$2,now()-interval '2 days'),($1,$3,now()-interval '1 day')`,[source,keep,target]);
     const before=(await db.query('SELECT to_jsonb(s) AS value FROM web_snapshots s WHERE id=$1',[retained])).rows[0].value;
     const operationSql=await readFile(new URL('../../../ops/topo-qualification/discard-partial-cabo.sql',import.meta.url),'utf8');
     // No receipt, no unlink; captured evidence remains immutable.
@@ -94,6 +107,24 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
     for(const file of ['retained.zip','retained.json','shared.png'])assert.equal(await readFile(`${root}/${file}`,'utf8'),`fixture:${file}`);
     assert.equal((await db.query('SELECT image_storage_path,text_content FROM source_pages WHERE source_document_id=$1',[target])).rows[0].text_content,null);
     await db.query('UPDATE web_snapshots SET source_document_id=NULL WHERE id=$1',[partial]);
+    const {registerWebSourceRoutes}=await import('./routes/webSources.js');
+    await registerWebSourceRoutes(app);
+    const get=await app.inject({method:'GET',url:`/api/web-sources/${source}`});
+    assert.equal(get.statusCode,200);assert.equal(get.json().webSource.latestSnapshotId,retained);
+    assert.equal(get.json().webSource.latestSourceDocumentId,keep);
+    const list=await app.inject({method:'GET',url:'/api/web-sources'});
+    assert.equal(list.json().webSources[0].snapshotCount,1);
+    assert.equal(list.json().webSources[0].latestSnapshotId,retained);
+    const history=await app.inject({method:'GET',url:`/api/web-sources/${source}/snapshots`});
+    assert.equal(history.json().pagination.total,1);assert.equal(history.json().snapshots[0].id,retained);
+    const {documentSource}=await import('./documentReview.js');
+    assert.equal((await documentSource(pool,source)).id,keep,'legacy review resolves the retained source, including source versions');
+    const {sourceDetail}=await import('./routes/sourceQueue.js');
+    const detail=await sourceDetail(pool,source);
+    assert.equal(detail.source.documentId,keep);assert.equal(detail.snapshotTotal,2,'audit history remains immutable');
+    const discardedSnapshot=detail.snapshots.find(s=>s.id===partial);
+    assert.ok(discardedSnapshot);
+    assert.equal(discardedSnapshot.purgeReason,'maintenance_discarded');
     assert.equal((await db.query(`SELECT source_document_id FROM web_snapshots WHERE web_source_id=$1
       AND source_document_id IS NOT NULL ORDER BY captured_at DESC,id DESC LIMIT 1`,[source])).rows[0].source_document_id,keep);
     assert.deepEqual((await db.query('SELECT to_jsonb(s) AS value FROM web_snapshots s WHERE id=$1',[retained])).rows[0].value,before);
@@ -101,11 +132,17 @@ databaseTest('partial cleanup preserves retained evidence, rejects approvals and
     await assert.rejects(db.query('UPDATE web_snapshots SET source_document_id=NULL WHERE id=$1',[retained]),/immutable/);
     assert.equal(Number((await db.query('SELECT count(*) AS n FROM topo_export_approvals')).rows[0].n),0);
     assert.equal(Number((await db.query('SELECT count(*) AS n FROM document_final_stamps')).rows[0].n),0);
+    // Separate future admin removal in the disposable fixture proves that the
+    // already-deleted capture's audit links do not leak a shared file forever.
+    await db.query(`INSERT INTO source_purge_intents(source_document_id,reason,actor_user_id)
+      VALUES($1,'admin_removed',$2)`,[keep,randomUUID()]);
+    await advanceSourcePurgeOnce(false);
+    await assert.rejects(stat(`${root}/shared.png`),{code:'ENOENT'});
   } catch(error){
     console.error('Isolated cleanup fixture failure:',error);
     throw error;
   } finally{
-    await nativePool?.end();await db.end();
+    await app.close();await nativePool?.end();await db.end();
     await admin.query(`DROP DATABASE ${name} WITH(FORCE)`);await admin.end();
   }
 });

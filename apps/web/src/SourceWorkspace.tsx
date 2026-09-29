@@ -661,11 +661,13 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,onComp
     <SourceWorkflow detail={detail} historical={historical} onReview={()=>setView("review")} onHistory={()=>setView("history")}
       onOpenTopo={()=>onOpenDocument(detail.source.documentId!)}/>
     {web?<Card title="Snapshot history" extra={documentId?<Button onClick={()=>onSelectionChange({})}>Latest snapshot</Button>:null}>
-      <List dataSource={detail.snapshots} locale={{emptyText:"No changed snapshots captured yet"}} renderItem={snapshot=><List.Item
+      <List dataSource={detail.snapshots} locale={{emptyText:"No changed snapshots captured yet"}} renderItem={snapshot=>{
+        const discarded=["snapshot_discarded","maintenance_discarded","maintenance_discard_pending"].includes(snapshot.purgeReason??"");
+        return <List.Item
         className={snapshot.documentId===detail.source.documentId?"source-selected-snapshot":""}
-        actions={[<Button key="open" onClick={()=>onSelectionChange({documentId:snapshot.documentId??undefined})} disabled={!snapshot.documentId}>Open snapshot</Button>]}>
-      <List.Item.Meta title={date(snapshot.capturedAt)} description={<Space wrap><Tag>{snapshot.status==="completed"?"Capture complete":`${friendly(snapshot.status)} capture`}</Tag>{snapshot.purgeReason?<Text>Storage purged · receipt retained</Text>:null}
-        {snapshot.archiveSha256?<Text type="secondary">SHA-256 {snapshot.archiveSha256.slice(0,12)}…</Text>:null}</Space>}/></List.Item>}/>
+        actions={discarded?[]:[<Button key="open" onClick={()=>onSelectionChange({documentId:snapshot.documentId??undefined})} disabled={!snapshot.documentId}>Open snapshot</Button>]}>
+      <List.Item.Meta title={date(snapshot.capturedAt)} description={<Space wrap><Tag>{discarded?"Discarded · audit record":snapshot.status==="completed"?"Capture complete":`${friendly(snapshot.status)} capture`}</Tag>{snapshot.purgeReason?<Text>{snapshot.purgeReason==="maintenance_discard_pending"?"Cleanup queued": "Storage purged · receipt retained"}</Text>:null}
+        {snapshot.archiveSha256?<Text type="secondary">SHA-256 {snapshot.archiveSha256.slice(0,12)}…</Text>:null}</Space>}/></List.Item>}}/>
       {detail.snapshotTotal>50?<Pagination current={snapshotPage} pageSize={50} total={detail.snapshotTotal}
         showSizeChanger={false} onChange={setSnapshotPage}/>:null}</Card>:null}
     {detail.cycles.length>1?<Card size="small" title="Processing cycles"><Select aria-label="Processing cycle" style={{minWidth:300}}

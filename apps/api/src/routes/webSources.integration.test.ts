@@ -24,7 +24,8 @@ databaseTest("capture defaults, rescheduling, and manual checks use the real dat
       await client.query(`SET search_path TO ${schema}, public`);
       await client.query(`CREATE TABLE source_documents(id uuid PRIMARY KEY, sha256 text, storage_path text);
         CREATE TABLE reviewers(id uuid PRIMARY KEY);
-        CREATE TABLE source_pages(id uuid PRIMARY KEY)`);
+        CREATE TABLE source_pages(id uuid PRIMARY KEY);
+        CREATE TABLE source_snapshot_maintenance_discards(snapshot_id uuid PRIMARY KEY)`);
       for (const name of ["018_monitored_web_sources.sql", "020_web_capture_observation_leases.sql"])
         await client.query(await readFile(new URL(`../../../../db/migrations/${name}`, import.meta.url), "utf8"));
       oldSourceId = (await client.query(`INSERT INTO web_sources(display_name,start_url,normalized_url)
