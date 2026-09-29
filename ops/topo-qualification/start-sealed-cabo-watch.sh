@@ -10,7 +10,7 @@ test ! -e "$stage"
 test ! -e /run/rockingest-sealed-source-job-20260929
 test "$(systemctl show "$unit" -p LoadState --value)" = not-found
 files=(rockingest-sealed-source-job-20260929.mjs rockingest-enqueue-sealed-cabo-20260929.sh rockingest-watch-sealed-cabo-20260929.sh read_cabo_checkpoint_bounded_20260929.sh)
-hashes=(f4c273f4492b691aded9c61dd91fec9af3d45ea03462df80d63ae1e436b98c90 8099541504e126a06a6c90536c4ca2664bd52be8e4528da6f986d4226653989f 1c4001277b355c313904c0dea1059ca38eb3f94dbad624e97617a53ec75abbe6 4cf3b05ae5c6f773829804a40dca8cb14d8b864965916224b221f106c7e6ac3f)
+hashes=(d24c86aa32b6489d5cf6649f44fb1fa60afc6539d57cee5718ccf9b62fcd9478 0e48074e711045f8d6a060ad1054a50402eb165eec7d0d0288d7f47a1ef9769a 1c4001277b355c313904c0dea1059ca38eb3f94dbad624e97617a53ec75abbe6 4cf3b05ae5c6f773829804a40dca8cb14d8b864965916224b221f106c7e6ac3f)
 names=(sealed-source-job.mjs enqueue.sh watch.sh checkpoint.sh)
 for index in 0 1 2 3; do
   incoming="/home/strongsidecar/${files[$index]}"

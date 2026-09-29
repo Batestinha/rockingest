@@ -8,7 +8,8 @@ background worker. It adds no public API route or Platform identity.
 The fixed document, run and C6 digest are in `sealed-source-job.mjs`. Scheduling
 requires a processed web snapshot, the exact completed 121-page run, 862 route
 rows and 2,049 immutable image regions. Existing jobs are checked against current
-source evidence, row inventory, page IDs, raw HTML and original image bindings.
+source evidence, row inventory, page IDs, raw HTML, layout text, storage paths,
+source URLs and complete original image metadata, including bounding boxes.
 A failed, stale or differently bound job is rejected. Successful jobs are reused.
 
 `enqueue-sealed-cabo.sh` is root-only and accepts no arguments. It pins the released
@@ -35,8 +36,9 @@ gates remain required for production acceptance.
 
 Run `node --test sealed-source-job.test.mjs` in the bounded Node test container.
 The read-only QA mode uses the isolated QA fixture credentials and the same
-native source functions. QA cannot enqueue. On 2026-09-29 the nine focused tests
+native source functions. QA cannot enqueue. On 2026-09-29 the ten focused tests
 passed, and a real QA check reused job `78d9a673-c55d-4fcf-8dd5-3736e3e3c7d9`
 without writes. Its source evidence digest was
 `5af247603f5a5664a17648bf54fc84ebfff26cbf1836105c45158407e8d3be74`.
-Production scheduling and acceptance have not yet been verified.
+The complete metadata check also passed against the same successful QA job at
+11:22 UTC. Production scheduling and acceptance have not yet been verified.

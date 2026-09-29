@@ -9,7 +9,7 @@ test "$(stat -c '%u:%g:%a' "$stage")" = 0:0:700
 probe="$stage/sealed-source-job.mjs"
 test -f "$probe" && test ! -L "$probe"
 test "$(stat -c '%u:%g:%a' "$probe")" = 0:0:400
-test "$(sha256sum "$probe" | cut -d' ' -f1)" = f4c273f4492b691aded9c61dd91fec9af3d45ea03462df80d63ae1e436b98c90
+test "$(sha256sum "$probe" | cut -d' ' -f1)" = d24c86aa32b6489d5cf6649f44fb1fa60afc6539d57cee5718ccf9b62fcd9478
 exec 9>/run/topomare/heavy-work.lock
 flock --exclusive --wait 900 9
 waited=0
@@ -22,6 +22,7 @@ while systemctl is-active --quiet topomare-heavy-job.service ||
 done
 exec 8>/run/lock/rockingest-direct-release.lock
 flock --shared --wait 900 8
+test "$(sha256sum "$probe" | cut -d' ' -f1)" = d24c86aa32b6489d5cf6649f44fb1fa60afc6539d57cee5718ccf9b62fcd9478
 test "$(readlink -f /opt/topomare/rockingest/direct-current)" = /opt/topomare/rockingest/releases/44251f4192187d9a418fd3f58258fb3c67bac45e
 image=sha256:fb9f7efe96f01951a264f721de871e2383286234e5b6575e5ec7a89e8f8f3756
 test "$(docker inspect --format '{{.Image}}' rockingest-api-1)" = "$image"
@@ -64,6 +65,7 @@ cleanup() {
 }
 trap cleanup EXIT
 install -o root -g root -m 0444 "$probe" "$scratch/job.mjs"
+test "$(sha256sum "$scratch/job.mjs" | cut -d' ' -f1)" = d24c86aa32b6489d5cf6649f44fb1fa60afc6539d57cee5718ccf9b62fcd9478
 created=1
 set +e
 timeout --signal=TERM --kill-after=5s 3600s docker run --rm --pull never --name topomare-heavy-job \

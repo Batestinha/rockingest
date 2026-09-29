@@ -7,15 +7,21 @@ function fixture({environment='production',existing=false}={}) {
   const expected=sealedSources[environment],statements=[];
   const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
   const digest=n=>n.toString(16).padStart(64,'0');
+  const sourcePath='/var/lib/rockingest/evidence/sealed-cabo.zip',mediaType='application/zip';
   const evidenceHash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const pages=Array.from({length:121},(_,i)=>({id:id(i+1),pageNumber:i+1,
     sourceSha256:expected.sourceSha256,imageSha256:digest(i+1),rawSha256:digest(i+200),
+    sourceUrl:`https://example.invalid/page-${i+1}`,sourceStoragePath:sourcePath,sourceMediaType:mediaType,
+    imageStoragePath:`/var/lib/rockingest/evidence/page-${i+1}.png`,
+    rawStoragePath:`/var/lib/rockingest/evidence/page-${i+1}.html`,rawArchiveStoragePath:null,
+    text:`Printed page ${i+1}`,layoutText:`Printed page ${i+1}`,
     artifact:{source:{kind:'web_snapshot'},mode:'http_ssr_dom'},
     units:Array.from({length:i<15?8:7},()=>({kind:'route_row',pageId:id(i+1)})),
     imageRegions:Array.from({length:i<8?16:17},(_,index)=>({regionKey:String(index),
       sha256:digest(index+1000),archiveStoragePath:`blobs/${index}`}))}));
   for(const page of pages)page.artifact.imageRegions=structuredClone(page.imageRegions);
   const source={...expected,id:expected.documentId,sha256:expected.sourceSha256,source_kind:'web_snapshot',
+    storage_path:sourcePath,media_type:mediaType,
     source_status:'processed',run_id:expected.runId,run_status:'completed',next_page_number:122,
     page_count:121,cycle_allowed:true};
   const current={source,run:{id:expected.runId},captureComplete:true,sourceReadable:true,
@@ -139,6 +145,22 @@ test('tampered retained page, row and original-image bindings block reuse',async
     job=>job.input_json.pages[0].imageRegions[0].archiveStoragePath='another blob',
     job=>job.inventory_sha256='c'.repeat(64)]) {
     const f=fixture({existing:true});change(f.job);
+    await assert.rejects(runSealedSourceJob(f.deps,{action:'enqueue'}));
+    assert.equal(f.counters.nativeEnqueues,0);assert.equal(f.statements.at(-1).sql,'ROLLBACK');
+  }
+});
+
+test('retained layout, storage paths and original-image metadata must match native source context',async()=>{
+  const changes=[page=>page.sourceUrl='https://example.invalid/other',
+    page=>page.sourceStoragePath='/var/lib/rockingest/evidence/other.zip',
+    page=>page.sourceMediaType='application/pdf',page=>page.imageStoragePath='/other.png',
+    page=>page.rawStoragePath='/other.html',page=>page.rawArchiveStoragePath='another blob',
+    page=>page.layoutText='Different printed layout',
+    page=>page.imageRegions[0].boundingBox={x:1,y:2,width:3,height:4},
+    page=>page.imageRegions[0].mediaType='image/png',
+    page=>page.imageRegions[0].sourceUrl='https://example.invalid/other-image'];
+  for(const change of changes) {
+    const f=fixture({existing:true});change(f.job.input_json.pages[0]);
     await assert.rejects(runSealedSourceJob(f.deps,{action:'enqueue'}));
     assert.equal(f.counters.nativeEnqueues,0);assert.equal(f.statements.at(-1).sql,'ROLLBACK');
   }

@@ -65,6 +65,11 @@ export async function runSealedSourceJob({pool,currentTopoSource,enqueueTopoReco
         for(let i=0;i<current.pages.length;i++) {
           const page=current.pages[i],bound=input[i];
           if(bound.id!==page.id||bound.pageNumber!==page.pageNumber||
+            bound.sourceUrl!==(page.sourceUrl??null)||bound.sourceStoragePath!==current.source.storage_path||
+            bound.sourceMediaType!==current.source.media_type||bound.imageStoragePath!==page.imageStoragePath||
+            bound.rawStoragePath!==(page.rawStoragePath??null)||
+            bound.rawArchiveStoragePath!==(page.artifact?.webSnapshot?.rawHtml?.storagePath??null)||
+            bound.layoutText!==(typeof page.artifact?.nativeLayoutText==='string'?page.artifact.nativeLayoutText:page.text??'')||
             bound.imageSha256!==current.imageSha256ByPage[page.id]||
             bound.rawSha256!==(page.rawSha256??page.artifact?.webSnapshot?.rawHtml?.sha256??null)||
             evidenceHash(bound.units)!==evidenceHash(units.filter(unit=>unit.pageId===page.id)))
@@ -72,7 +77,10 @@ export async function runSealedSourceJob({pool,currentTopoSource,enqueueTopoReco
           const regions=page.artifact?.imageRegions??[];
           if(!Array.isArray(bound.imageRegions)||bound.imageRegions.length!==regions.length||
             bound.imageRegions.some((region,index)=>region.regionKey!==String(index)||
-              region.sha256!==regions[index].sha256||region.archiveStoragePath!==regions[index].archiveStoragePath))
+              region.sha256!==regions[index].sha256||region.archiveStoragePath!==regions[index].archiveStoragePath||
+              evidenceHash(region.boundingBox??null)!==evidenceHash(regions[index].boundingBox??null)||
+              (region.mediaType??null)!==(regions[index].mediaType??null)||
+              (region.sourceUrl??null)!==(regions[index].sourceUrl??null)))
             fail('existing_image_input_stale');
         }
       }
