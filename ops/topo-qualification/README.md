@@ -42,3 +42,10 @@ without writes. Its source evidence digest was
 `5af247603f5a5664a17648bf54fc84ebfff26cbf1836105c45158407e8d3be74`.
 The complete metadata check also passed against the same successful QA job at
 11:22 UTC. Production scheduling and acceptance have not yet been verified.
+
+`start-cabo-context-upgrade.sh` installs a temporary, root-owned retry for the
+already staged context-check upgrade. It retries only exit 75 lock deferrals,
+every 30 seconds for at most four hours. All source and integrity checks remain
+in `upgrade-sealed-cabo-watch.sh`; any other failure stops the retry. It does not
+interrupt native workers. The service has no network, 128 MiB memory and 5% CPU.
+It stops when the new command and launcher hashes match or a model job is queued.
