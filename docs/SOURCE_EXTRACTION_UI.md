@@ -1,0 +1,32 @@
+# Source extraction and reviewer feedback
+
+The source page shows **Source extraction** while pages are being read or the
+page's automated review has not succeeded. It displays the original source,
+extracted tables and text, and the current review queue state. It does not
+present preliminary parser coverage checks or unreviewed candidates as review
+feedback.
+
+After successful automated page review, **Reviewer results** shows findings
+from that review and the decisions and rationale attached to reviewed facts.
+Human approval remains a separate action. Topo records use their own review
+flow; Catalog reviewer findings are not mixed into that view.
+
+Capture completeness, pages read and stored, review completion, and export
+approval have separate labels. Snapshot selection binds these labels and page
+results to the selected source document, including retained captures.
+
+This presentation change does not modify API responses, deterministic
+verification, source evidence, approval rules, or export blockers.
+
+## Verification
+
+The actual application entry was exercised in an isolated Chromium fixture
+with no credentials, backend writes, or external requests. It covered a partial
+capture, a retained complete capture whose ingestion is still running, a
+successful AI review, and a topo view containing legacy Catalog review data.
+The checks confirmed that preliminary boxes and approval actions are absent
+before review, actual reviewer findings and decisions appear after review, and
+Catalog reviewer feedback is absent from the topo view.
+
+These are local qualification checks. They do not establish production
+deployment, production approval, or completion of Cabo's commissioned passes.
