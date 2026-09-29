@@ -54,7 +54,20 @@ ROLLBACK;
 }
 assert_waiting_source
 systemctl stop "$unit"
-restart_watcher() { systemctl start "$unit"; }
+restart_watcher() {
+  if [ "$(systemctl show "$unit" -p LoadState --value)" = not-found ]; then
+    systemd-run --quiet --unit "$unit" --service-type=exec \
+      --property=User=root --property=UMask=0077 \
+      --property=RuntimeMaxSec=172800 --property=MemoryMax=268435456 \
+      --property=CPUQuota=10% --property=Nice=19 \
+      --property=NoNewPrivileges=yes --property=PrivateTmp=yes \
+      --property=PrivateNetwork=yes --property=ProtectHome=read-only \
+      --property=ProtectSystem=strict \
+      --property="ReadWritePaths=$stage /run/rockingest-sealed-source-job-20260929 /run/topomare /run/lock" \
+      --property=RestrictAddressFamilies=AF_UNIX \
+      --setenv=PATH=/usr/bin:/bin /usr/bin/bash "$stage/watch.sh"
+  else systemctl start "$unit"; fi
+}
 trap restart_watcher EXIT
 assert_waiting_source
 for index in 0 1; do
@@ -64,7 +77,7 @@ for index in 0 1; do
   test "$(sha256sum "$stage/${names[$index]}.next" | cut -d' ' -f1)" = "${hashes[$index]}"
 done
 for index in 0 1; do mv "$stage/${names[$index]}.next" "$stage/${names[$index]}"; done
-systemctl start "$unit"
+restart_watcher
 trap - EXIT
 systemctl is-active --quiet "$unit"
 printf '{"phase":"cabo_model_watch_context_guard_upgraded","nativeJobsQueued":0,"reviewWrites":0,"approvalsCreated":0,"catalogProposalWrites":0,"productionAcceptance":false}\n'
