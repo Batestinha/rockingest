@@ -7,7 +7,7 @@ At 15:40 UTC, clean local main commit
 web and ingestion image roles. The original preview and AI review have separate
 scroll areas side by side; extracted tables and text occupy a separate full-width
 scroll area below. Queued AI review status remains inside the review pane.
-Preliminary parser findings are hidden until actual review results are available.
+Preliminary parser findings are not presented as reviewer feedback.
 Actual-application Chromium checks cover independent wheel scrolling, focus,
 mobile stacking and the absence of preliminary boxes. The public HTTPS HTML,
 JavaScript and CSS match the native web container byte for byte.
@@ -38,6 +38,14 @@ source-copy watchers were confirmed running. Full production passes, source
 comparison, genuine browser review/approval, v2 download and the subsequent
 2020 conflict exercise remain required. This release does not establish Cabo
 acceptance.
+
+The first native archive verification receipt was stored at 15:50:02 UTC. A
+subsequent read verified its schema, run/document/digest/path bindings and file
+identity. Reuse across a later native slice is still to be observed. The tested
+code was published to isolated branch
+`codex/cabo-qualification-maintenance-20260929`; draft PR #1 targets `main` and
+explicitly records the remaining production gates. Canonical main remains
+`eb6933315317e64b7db25d8431fbd0736ad880b3`.
 
 ## Machine continuation (2026-09-29)
 
