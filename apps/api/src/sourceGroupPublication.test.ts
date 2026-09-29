@@ -57,6 +57,31 @@ test("an external parent requires its exact Catalog version",()=>{
   assert.match(sourceGroupBlockers([route],[{...group,parents:[]}]).join(" "),/needs a reviewed/u);
 });
 
+test("unnamed source climbs retain an empty name in their sealed proposals",()=>{
+  for(const entityType of ["sport_route","boulder_problem"] as const){
+    const fact:SourceFact={id:randomUUID(),entityType,payload:{entityType,name:field(""),grade:field("6a")},citations:["page 4"]};
+    const group={id:fact.id,memberIds:[fact.id],parents:[{factId:fact.id,catalogEntityId:randomUUID(),catalogVersion:2}]};
+    assert.deepEqual(sourceGroupBlockers([fact],[group]),[]);
+    const envelope=sealSourceGroup({cycleId:randomUUID(),group,facts:[fact],sourceDocumentId:randomUUID(),
+      sourceSha256:"a".repeat(64),evidenceRevision:"b".repeat(64),actorUserId:randomUUID()});
+    const change=envelope.changes[0];
+    assert.ok(change?.entityKind==="ROUTE"||change?.entityKind==="PROBLEM");
+    assert.equal(change.name,"");
+  }
+  const unnamedPlace:SourceFact={id:randomUUID(),entityType:"area",payload:{entityType:"area",name:field("")},citations:[]};
+  assert.match(sourceGroupBlockers([unnamedPlace],[{id:unnamedPlace.id,memberIds:[unnamedPlace.id],parents:[]}]).join(" "),
+    /missing a name/u);
+  const first:SourceFact={id:randomUUID(),entityType:"sport_route",payload:{entityType:"sport_route",grade:field("6a")},
+    citations:["page 4 row 1"]};
+  const second:SourceFact={...first,id:randomUUID(),citations:["page 4 row 2"]};
+  const parent={catalogEntityId:randomUUID(),catalogVersion:2};
+  const repeatedGroup={id:randomUUID(),memberIds:[first.id,second.id],parents:[
+    {factId:first.id,...parent},{factId:second.id,...parent}]};
+  assert.deepEqual(sourceGroupBlockers([first,second],[repeatedGroup]),[]);
+  assert.ok(sourceGroupBlockers([first,{...second,citations:first.citations}],[repeatedGroup])
+    .includes("duplicate_logical_fact"));
+});
+
 test("a later cycle can propose an exact versioned Catalog update without duplicating its target",()=>{
   const area=facts[0]!,targetId=randomUUID();
   const group={id:area.id,memberIds:[area.id],parents:[],targets:[{factId:area.id,catalogEntityId:targetId,baseCatalogVersion:4}]};

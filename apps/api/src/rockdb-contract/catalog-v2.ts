@@ -11,6 +11,8 @@ export const CatalogPlaceKindV2Schema = z.enum(["REGION", "AREA", "CRAG", "SECTO
 export const CatalogRouteTypeSchema = z.enum(["SPORT", "MULTIPITCH"]);
 const Version = z.number().int().positive().safe();
 const Name = z.string().trim().min(1).max(240);
+// Preserve an unnamed source climb as an empty name, rather than inventing one.
+const SourceClimbName = z.string().trim().max(240);
 const Grade = { gradeSystem: z.string().trim().min(1).max(50).optional(),
   gradeValue: z.string().trim().min(1).max(50).optional() };
 const CommonChange = { localRef: NonEmptyIdentifierSchema, targetCatalogEntityId: UuidSchema.optional(),
@@ -37,11 +39,11 @@ export const CatalogProblemSafetyV2Schema = z.object({
 }).strict();
 export type CatalogProblemSafetyV2 = z.infer<typeof CatalogProblemSafetyV2Schema>;
 export const CatalogProblemChangeV2Schema = z.object({ ...CommonChange, ...Grade, entityKind: z.literal("PROBLEM"),
-  boulder: CatalogEntityReferenceV2Schema, name: Name, description: z.string().trim().max(10_000).optional(),
+  boulder: CatalogEntityReferenceV2Schema, name: SourceClimbName, description: z.string().trim().max(10_000).optional(),
   safety: CatalogProblemSafetyV2Schema.optional(),
 }).strict();
 export const CatalogRouteChangeV2Schema = z.object({ ...CommonChange, ...Grade, entityKind: z.literal("ROUTE"),
-  routeType: CatalogRouteTypeSchema, place: CatalogEntityReferenceV2Schema, name: Name,
+  routeType: CatalogRouteTypeSchema, place: CatalogEntityReferenceV2Schema, name: SourceClimbName,
   lengthMetres: z.number().finite().positive().max(100_000).optional(),
   description: z.string().trim().max(10_000).optional(),
 }).strict();
@@ -110,6 +112,9 @@ export const CatalogProposalEnvelopeV2Schema = z.object({ schemaVersion: z.liter
   const acceptedVersions = new Map<string, number>();
   const pitchNumbers = new Set<string>();
   envelope.changes.forEach((change, index) => {
+    if ((change.entityKind === "PROBLEM" || change.entityKind === "ROUTE")
+      && change.name === "" && envelope.sourceSystem !== "CLIMBING_INGEST")
+      issue("unnamed climbs require Rockingest source evidence", ["changes", index, "name"]);
     if ((change.targetCatalogEntityId === undefined) !== (change.baseCatalogVersion === undefined)) {
       issue("catalog target and base version must be supplied together", ["changes", index]);
     }

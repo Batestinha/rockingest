@@ -127,7 +127,12 @@ export function sourceGroupBlockers(facts: readonly SourceFact[], groups: readon
         const {localRef: _localRef,visibility: _visibility,
           targetCatalogEntityId: _targetCatalogEntityId,baseCatalogVersion: _baseCatalogVersion,
           ...meaning} = projected;
-        const identity = evidenceHash(meaning);
+        // Repeated printed climbs can legitimately share a name, grade and
+        // parent. Their distinct source citations keep them separate; an
+        // identical citation and projection remains a duplicate.
+        const identity = evidenceHash([meaning,
+          ["boulder_problem","sport_route","multipitch_route"].includes(fact.entityType)
+            ? {citations:fact.citations,sourcePageIds:fact.sourcePageIds??[]} : null]);
         if (identities.has(identity)) errors.push("duplicate_logical_fact");
         identities.add(identity);
       }
@@ -159,7 +164,8 @@ function parentReference(fact: SourceFact, all: readonly SourceFact[], selected:
 function change(fact: SourceFact, all: readonly SourceFact[], selected: CatalogParentSelection | undefined,
   target: CatalogTargetSelection | undefined): CatalogProposalChangeV2 {
   const data = fields(fact), name = factName(fact);
-  if (!name && fact.entityType !== "pitch") throw new Error(`Fact ${fact.id} is missing a name`);
+  if (!name && !["pitch","boulder_problem","sport_route","multipitch_route"].includes(fact.entityType))
+    throw new Error(`Fact ${fact.id} is missing a name`);
   const common = { localRef: `fact:${fact.id}`, visibility: "MEMBERS" as const,
     ...(target?{targetCatalogEntityId:target.catalogEntityId,baseCatalogVersion:target.baseCatalogVersion}:{}) };
   const parent = parentReference(fact, all, selected);
@@ -182,12 +188,12 @@ function change(fact: SourceFact, all: readonly SourceFact[], selected: CatalogP
       return { ...common, entityKind: "PLACE", placeKind: "BOULDER", name: name!, aliases, parent };
     case "boulder_problem":
       if (!parent) throw new Error(`Fact ${fact.id} needs a reviewed boulder`);
-      return { ...common, ...graded, entityKind: "PROBLEM", name: name!, boulder: parent,
+      return { ...common, ...graded, entityKind: "PROBLEM", name: name??"", boulder: parent,
         ...(description ? {description} : {}) };
     case "sport_route": case "multipitch_route":
       if (!parent) throw new Error(`Fact ${fact.id} needs a reviewed crag, sector or wall`);
       return { ...common, ...graded, entityKind: "ROUTE", routeType: fact.entityType === "sport_route" ? "SPORT" : "MULTIPITCH",
-        name: name!, place: parent, ...(description ? {description} : {}), ...(lengthMetres ? {lengthMetres} : {}) };
+        name: name??"", place: parent, ...(description ? {description} : {}), ...(lengthMetres ? {lengthMetres} : {}) };
     case "pitch":
       if (!parent) throw new Error(`Fact ${fact.id} needs a reviewed multipitch route`);
       return { ...common, ...graded, entityKind: "PITCH", pitchNumber: number(data.pitchNumber) ?? 0, route: parent,
