@@ -314,35 +314,23 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
         onClick={()=>{setSelectedPageId(item.id);setFactQuery("");setFactPage(1);onPageChange(item.id);}} aria-current={item.id===page.id?"page":undefined}>
         Page {item.pageNumber} <span className="source-page-decision">{decision(item)}</span></Button>)}
     </div>
-      {!detail.topo&&page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
-        <Alert className="source-runtime-review" type={['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
-          message={`AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
-          description={page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:'Reviewer results will appear when this page review finishes.'}
-          action={page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
-            disabled={!access.operate||readOnly||Boolean(detail.batches.length)||Boolean(busy)} onClick={()=>void retryRuntime()}>Retry automated page review</Button>:undefined}/>:null}
-    <div className="source-page-review">
-      <div className="source-page-evidence"><Title level={5}>Source page {page.pageNumber}</Title>
+    <div className="source-page-review" key={`review-${page.id}`}>
+      <div className="source-page-evidence" role="region" aria-label="Original source page" tabIndex={0}><Title level={5}>Source page {page.pageNumber}</Title>
         {page.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">Open source URL</a>:null}
         {page.imageUrl?<Image src={page.imageUrl} alt={`Source page ${page.pageNumber}`} width="100%"
           fallback="" onError={()=>setImageFailed(page.id)} />:null}
         {imageFailed===page.id?<Alert type="error" message="Page image could not be loaded"
           description="The visual source evidence is unavailable. Refresh or inspect the processing history."/>:null}
-        {sourceTables.map((table,index)=>{
-          const headers=(table.headers as unknown[]).map(value=>typeof value==="string"?value:String(record(value).text??""));
-          const rows=(table.rows as unknown[]).map((value,rowIndex)=>{
-            const row=record(value),cells=Array.isArray(row.cells)?row.cells.map(record):[];
-            return {key:String(row.rowIndex??rowIndex),...Object.fromEntries(headers.map((_header,columnIndex)=>
-              [String(columnIndex),String(cells.find(cell=>Number(cell.columnIndex)===columnIndex)?.text??"")]))};
-          });
-          return <Table key={String(table.tableKey??index)} size="small" pagination={false} scroll={{x:"max-content"}}
-            columns={headers.map((header,columnIndex)=>({title:header,dataIndex:String(columnIndex),key:String(columnIndex)}))}
-            dataSource={rows}/>;
-        })}
-        {page.imageUrl||sourceTables.length?<details><summary>Extracted page text</summary><Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></details>
-          :<Paragraph className="source-text">{page.text||"No page text was extracted. Inspect the processing history."}</Paragraph>}
+        {!page.imageUrl?<Empty description="No source image for this page. See the extracted text below."/>:null}
       </div>
-      <div className="source-page-facts"><div className="source-review-heading"><Title level={5}>{detail.topo?"Topo records":catalogFeedbackReady?"Reviewer results":"Extraction"}</Title>
+      <div className="source-page-facts" role="region" aria-label="AI review" tabIndex={0}><div className="source-review-heading"><Title level={5}>{detail.topo?"Topo records":catalogFeedbackReady?"Reviewer results":"Extraction"}</Title>
         <Tag>{detail.topo||catalogFeedbackReady?decision(page):!captureComplete?"Partial capture":preparing?"In progress":"Waiting for AI review"}</Tag></div>
+        {!detail.topo&&page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
+          <Alert className="source-runtime-review" type={['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
+            message={`AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
+            description={page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:'Reviewer results will appear when this page review finishes.'}
+            action={page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
+              disabled={!access.operate||readOnly||Boolean(detail.batches.length)||Boolean(busy)} onClick={()=>void retryRuntime()}>Retry automated page review</Button>:undefined}/>:null}
         {!detail.topo&&!catalogFeedbackReady?<Paragraph>
           {!captureComplete?"This capture is partial. Available source pages are shown on the left.":
             preparing?"Source pages and images are being read and stored.":"The source pages have been read and stored."}
@@ -406,6 +394,22 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
           <Input.TextArea aria-label={`Feedback for page ${page.pageNumber}`} value={feedback[page.id]??""} onChange={event=>setFeedback(value=>({...value,[page.id]:event.target.value}))} placeholder="Describe what Codex should correct, with the evidence on this page." rows={3}/>
           <Button aria-label="Send back with feedback" disabled={!feedback[page.id]?.trim()} loading={busy===page.id} onClick={()=>void decide(page,"sent_back")}>Send back with feedback</Button></div>:null}
       </div>
+    </div>
+    <div className="source-page-extraction" key={`extraction-${page.id}`} role="region" aria-label="Extracted source" tabIndex={0}>
+      <Title level={5}>Extracted source</Title>
+      {sourceTables.map((table,index)=>{
+        const headers=(table.headers as unknown[]).map(value=>typeof value==="string"?value:String(record(value).text??""));
+        const rows=(table.rows as unknown[]).map((value,rowIndex)=>{
+          const row=record(value),cells=Array.isArray(row.cells)?row.cells.map(record):[];
+          return {key:String(row.rowIndex??rowIndex),...Object.fromEntries(headers.map((_header,columnIndex)=>
+            [String(columnIndex),String(cells.find(cell=>Number(cell.columnIndex)===columnIndex)?.text??"")]))};
+        });
+        return <Table key={String(table.tableKey??index)} size="small" pagination={false} scroll={{x:"max-content"}}
+          columns={headers.map((header,columnIndex)=>({title:header,dataIndex:String(columnIndex),key:String(columnIndex)}))}
+          dataSource={rows}/>;
+      })}
+      {page.imageUrl||sourceTables.length?<details><summary>Extracted page text</summary><Paragraph className="source-text">{page.text||"No extracted text."}</Paragraph></details>
+        :<Paragraph className="source-text">{page.text||"No page text was extracted. Inspect the processing history."}</Paragraph>}
     </div>
   </Card>;
 }
