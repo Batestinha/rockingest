@@ -12,6 +12,13 @@ Actual-application Chromium checks cover independent wheel scrolling, focus,
 mobile stacking and the absence of preliminary boxes. The public HTTPS HTML,
 JavaScript and CSS match the native web container byte for byte.
 
+The source preview and AI review now each use 88% of the desktop viewport
+height, with a larger cap for reduced browser zoom. The full-width extracted
+table uses up to 72% of the viewport height. Narrow layouts give each stacked
+source and review pane 75% of the viewport height. All three retain independent
+scrolling. An actual-application Chromium fixture checked desktop, narrow and
+40% zoom-equivalent viewport geometry, scrolling and zero unexpected requests.
+
 The worker now stores an append-only machine verification receipt for large
 source files. Its exact binding includes the run, document, expected digest,
 path and file identity. Unchanged files reuse this receipt between slices;
