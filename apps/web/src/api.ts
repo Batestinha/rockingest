@@ -44,7 +44,11 @@ export const SourceQueueItemSchema = z.object({
   cycleState: z.string().nullable(), monitorState: z.string().nullable(),
   status: z.enum(["processing","needs_attention","review","completed","suspended","ended","failed","removed"]),
   snapshotCount: z.number().int().nonnegative(), createdAt: IsoDateSchema,
-  topo:SourceTopoSummarySchema.nullable().optional()
+  topo:SourceTopoSummarySchema.nullable().optional(),
+  activity:z.object({preparedPages:z.number().int().nonnegative(),totalPages:z.number().int().nonnegative().nullable(),
+    runStatus:z.string().nullable(),aiReviewed:z.number().int().nonnegative(),aiRunning:z.number().int().nonnegative(),
+    aiQueued:z.number().int().nonnegative(),aiRateLimited:z.number().int().nonnegative(),
+    aiFailed:z.number().int().nonnegative()}).strict().nullable().optional()
 }).strict();
 export const SourceQueuePageSchema = z.object({items:z.array(SourceQueueItemSchema),total:z.number().int().nonnegative(),pollAfterMs:z.number()}).strict();
 export const SourceSettingsSchema=z.object({
@@ -657,7 +661,7 @@ export const ingestApi = {
   operationAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/operation-authorization", OperationAuthorizationSchema),
   submissionAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/submission-authorization", SubmissionAuthorizationSchema),
   configurationAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/configuration-authorization", ConfigurationAuthorizationSchema),
-  sourceQueue: (q="",status="all",limit=30,offset=0) => requestJson(`${WORKSPACE}/source-queue?${queryString({q,status,limit,offset})}`,SourceQueuePageSchema),
+  sourceQueue: (q="",status="all",limit=30,offset=0) => requestJson(`${WORKSPACE}/source-queue/v2?${queryString({q,status,limit,offset})}`,SourceQueuePageSchema),
   sourceSettings: () => requestJson(`${WORKSPACE}/source-settings`,SourceSettingsSchema),
   sourceDetail: (id:string,documentId?:string,cycleId?:string,snapshotOffset=0) => requestJson(`${WORKSPACE}/sources/${encodeURIComponent(id)}/detail?${queryString({documentId,cycleId,snapshotOffset})}`,SourceDetailSchema),
   sourceControl: (id:string,input:{requestId:string;expectedRevision:string;action:"suspend"|"continue"|"end"}) => mutationJson("POST",`${WORKSPACE}/sources/${encodeURIComponent(id)}/control`,z.object({state:z.string()}).passthrough(),input),

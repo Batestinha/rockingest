@@ -174,7 +174,9 @@ button, input, textarea, select { font: inherit; }
 
 .source-stage-toolbar, .source-review-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .source-stage-toolbar { padding: 4px 0; }
-.source-workflow .ant-steps { margin-bottom: 6px; }
+.source-activity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; width: 100%; }
+.source-activity { display: grid; align-content: start; gap: 5px; padding: 14px 16px; border: 1px solid #e5e1d8; border-radius: 10px; background: #fbfaf7; min-width: 0; overflow-wrap: anywhere; }
+.source-activity .ant-tag { margin: 0; }
 .source-next-action { margin: 0 !important; }
 .source-workflow .source-next-action { display: block; }
 .source-queue-name { overflow-wrap: anywhere; }
@@ -182,6 +184,7 @@ button, input, textarea, select { font: inherit; }
 .source-detail-tabs, .source-page-selector { display: flex; flex-wrap: wrap; gap: 8px; }
 .source-detail-tabs .ant-tag { margin-inline: 8px 0; }
 .source-page-selector { padding-bottom: 18px; margin-bottom: 22px; border-bottom: 1px solid #e8e4dc; }
+.source-page-statuses { margin-bottom: 16px; }
 .source-page-decision { margin-left: 6px; font-size: 0.78rem; opacity: .82; }
 .source-page-review { align-items: start; }
 .source-page-evidence, .source-page-facts { min-width: 0; height: clamp(24rem, 88vh, 120rem); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }

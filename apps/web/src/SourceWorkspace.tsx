@@ -1,4 +1,4 @@
-import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Progress, Select, Space, Spin, Steps, Table, Tag, Timeline, Typography } from "antd";
+import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Progress, Select, Space, Spin, Table, Tag, Timeline, Typography } from "antd";
 import { ArrowLeft, FilePlus2, Globe2, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ingestApi, uploadDocument, type CodexAuthStatus, type SourceDetail, type SourceQueueItem, type SourceSettingsStatus, type WebSource, type WorkspaceAccess } from "./api.js";
@@ -247,9 +247,19 @@ export function SourceQueueScreen({access,onOpen}:{access:WorkspaceAccess;onOpen
           <List.Item.Meta title={<Space wrap><Text strong className="source-queue-name">{item.displayName}</Text><Tag>{item.sourceKind==="file"?"File":"URL"}</Tag></Space>}
             description={<Space wrap><Tag color={item.status==="failed"?"red":item.status==="needs_attention"?"orange":item.status==="review"?"gold":item.status==="completed"?"green":"blue"}>{friendly(item.status)}</Tag>
               {item.sourceKind==="web"?<Text>{item.snapshotCount} {item.snapshotCount===1?"snapshot":"snapshots"} · {friendly(item.monitorState??"active")} monitoring</Text>:
-                <Text>{item.topo?item.topo.reviewStatus==="approved"?"Topo export approved · source retained":"Topo review":item.status==="completed"?"Receipt retained · live storage purged":item.cycleState?friendly(item.cycleState)+" cycle":"Preparing"}</Text>}
-              {item.topo?<Text>{item.topo.recordCount} records · {item.topo.routeRows} source routes
-                {item.topo.job?` · ${item.topo.job.completedPages}/${item.topo.job.totalPages} model pages · ${friendly(item.topo.job.state)}`:""}</Text>:null}
+                <Text>{item.status==="completed"?"Receipt retained":item.cycleState?friendly(item.cycleState)+" cycle":"Preparing"}</Text>}
+              {item.activity?.runStatus?<Tag color={item.activity.runStatus==="completed"?"green":item.activity.runStatus==="failed"?"orange":"blue"}>
+                Source pages {item.activity.preparedPages}{item.activity.totalPages!=null?`/${item.activity.totalPages}`:""} · {friendly(item.activity.runStatus)}</Tag>:null}
+              {item.activity&&item.activity.aiReviewed+item.activity.aiRunning+item.activity.aiQueued+
+                item.activity.aiRateLimited+item.activity.aiFailed>0?<Tag color={item.activity.aiFailed?"orange":
+                item.activity.aiRunning+item.activity.aiQueued+item.activity.aiRateLimited?"blue":"green"}>
+                Catalog AI {item.activity.aiReviewed} reviewed{item.activity.aiRunning?` · ${item.activity.aiRunning} running`:""}
+                {item.activity.aiQueued?` · ${item.activity.aiQueued} queued`:""}
+                {item.activity.aiRateLimited?` · ${item.activity.aiRateLimited} rate limited`:""}
+                {item.activity.aiFailed?` · ${item.activity.aiFailed} failed`:""}</Tag>:null}
+              {item.topo?<Tag color={item.topo.state==="completed"?"green":item.topo.state==="failed"?"orange":"blue"}>
+                Topo records {item.topo.job?`${item.topo.job.completedPages}/${item.topo.job.totalPages} model pages`:friendly(item.topo.state)}
+                {item.topo.reviewStatus==="approved"?" · Final Stamp recorded":""}</Tag>:null}
               <Text type="secondary">{date(item.createdAt)}</Text></Space>}/>
         </List.Item>}/>
       {total>30?<Pagination current={page} pageSize={30} total={total} showSizeChanger={false} onChange={setPage}/>:null}
@@ -270,7 +280,7 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
   if(!page)return null;
   const preparing=["queued","processing"].includes(detail.cycle?.runStatus??"");
   const captureComplete=detail.source.kind!=="web"||detail.source.snapshotStatus==="completed";
-  const catalogFeedbackReady=!detail.topo&&captureComplete&&page.runtimeReview?.state==="succeeded";
+  const catalogFeedbackReady=captureComplete&&page.runtimeReview?.state==="succeeded";
   const aiReviewedPages=detail.pages.filter(item=>item.runtimeReview?.state==="succeeded").length;
   const aiRunningPages=detail.pages.filter(item=>item.runtimeReview?.state==="running").length;
   const aiQueuedPages=detail.pages.filter(item=>item.runtimeReview?.state==="queued").length;
@@ -309,13 +319,13 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
   const aiFindings=catalogFeedbackReady?detail.issues.filter(issue=>issue.pageId===page.id&&issue.kind==="finding"):[];
   const aiDecisions=catalogFeedbackReady?page.unresolvedFacts.filter(fact=>fact.agentReview):[];
   const decision=(item:SourceDetail["pages"][number])=>detail.topo?
-    detail.topo.reviewStatus==="approved"?"Approved":item.topoReview?.visualStatus==="verified"?"Image reviewed":
+    detail.topo.state==="completed"?"Approved":item.topoReview?.visualStatus==="verified"?"Image reviewed":
       item.topoReview?.visualStatus==="needs_correction"?"Needs correction":"Review pending":
       item.runtimeReview?.state==="succeeded"?preparing?"AI reviewed · extraction ongoing":item.decision==="pending"?"AI reviewed · human decision pending":friendly(item.decision):
       item.runtimeReview?.state?`AI review ${friendly(item.runtimeReview.state).toLowerCase()}`:preparing?"Extracting":"AI review pending";
   return <Card title={detail.topo?"Topo page review":preparing&&aiReviewedPages+aiRunningPages+aiQueuedPages+aiWaitingPages+aiFailedPages>0?
     "Extraction and AI page review":catalogFeedbackReady?"Page review":"Source extraction"} extra={<Text type="secondary">{detail.topo?
-    `${detail.pages.filter(item=>item.topoReview?.visualStatus==="verified").length} of ${detail.pages.length} images reviewed · ${detail.topo.reviewStatus==="approved"?"Export approved":"Export approval pending"}`:
+    `${detail.pages.filter(item=>item.topoReview?.visualStatus==="verified").length} of ${detail.pages.length} images reviewed · ${detail.topo.state==="completed"?"Export approved":"Export approval pending"}`:
     preparing?`${preparationProgress} · ${aiProgress}`:!catalogFeedbackReady?`${detail.ingestion?.completedPages??detail.pages.length} pages read and stored · AI feedback pending`:
     `${detail.pages.filter(item=>item.decision==="approved").length} of ${detail.pages.length} approved`}</Text>}>
     <div className="source-page-selector" role="group" aria-label="Pages to review">
@@ -323,6 +333,15 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
         onClick={()=>{setSelectedPageId(item.id);setFactQuery("");setFactPage(1);onPageChange(item.id);}} aria-current={item.id===page.id?"page":undefined}>
         Page {item.pageNumber} <span className="source-page-decision">{decision(item)}</span></Button>)}
     </div>
+    <Space wrap className="source-page-statuses" aria-label={`Page ${page.pageNumber} activity`}>
+      <Tag color="green">Source page stored</Tag>
+      <Tag color={page.runtimeReview?.state==="succeeded"?"green":page.runtimeReview?.state==="failed"?"orange":"blue"}>
+        Catalog AI: {page.runtimeReview?friendly(page.runtimeReview.state):"Waiting"}</Tag>
+      {detail.topo?<Tag color={detail.topo.revisionCurrent?"green":detail.topo.state==="failed"?"orange":"blue"}>
+        Topo records: {detail.topo.revisionCurrent?"Current revision":friendly(detail.topo.state)}</Tag>:null}
+      <Tag color={detail.topo?page.topoReview?.visualStatus==="verified"?"green":"default":page.decision==="approved"?"green":"default"}>
+        Human check: {detail.topo?friendly(page.topoReview?.visualStatus??"pending"):friendly(page.decision)}</Tag>
+    </Space>
     <div className="source-page-review" key={`review-${page.id}`}>
       <div className="source-page-evidence" role="region" aria-label="Original source page" tabIndex={0}><Title level={5}>Source page {page.pageNumber}</Title>
         {page.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">Open source URL</a>:null}
@@ -332,15 +351,16 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
           description="The visual source evidence is unavailable. Refresh or inspect the processing history."/>:null}
         {!page.imageUrl?<Empty description="No source image for this page. See the extracted text below."/>:null}
       </div>
-      <div className="source-page-facts" role="region" aria-label="AI review" tabIndex={0}><div className="source-review-heading"><Title level={5}>{detail.topo?"Topo records":catalogFeedbackReady?"AI reviewer results":"AI page review"}</Title>
+      <div className="source-page-facts" role="region" aria-label="Page records and review" tabIndex={0}><div className="source-review-heading"><Title level={5}>{detail.topo?"Topo records and Catalog AI review":catalogFeedbackReady?"AI reviewer results":"AI page review"}</Title>
         <Tag>{detail.topo||catalogFeedbackReady?decision(page):!captureComplete?"Partial capture":preparing?"In progress":"Waiting for AI review"}</Tag></div>
-        {preparing&&catalogFeedbackReady?<Alert type="info" message="AI reviewed this page while extraction continues"
+        {preparing&&catalogFeedbackReady&&!detail.topo?<Alert type="info" message="AI reviewed this page while extraction continues"
           description="Reviewer findings are available below. Human page decisions become available after the remaining source pages finish."/>:null}
-        {!detail.topo&&page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
+        {page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
           <Alert className="source-runtime-review" type={['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
-            message={`AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
-            description={page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:'Reviewer results will appear when this page review finishes.'}
-            action={page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
+            message={`Catalog AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
+            description={page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:
+              'This review checks Catalog candidates independently of topo record verification.'}
+            action={!detail.topo&&page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
               disabled={!access.operate||readOnly||Boolean(detail.batches.length)||Boolean(busy)} onClick={()=>void retryRuntime()}>Retry automated page review</Button>:undefined}/>:null}
         {!detail.topo&&!catalogFeedbackReady?<Paragraph>
           {!captureComplete?"This capture is partial. Available source pages are shown on the left.":
@@ -370,6 +390,9 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
               <details><summary>Complete retained record</summary><pre className="source-fact-json">{JSON.stringify(fact,null,2)}</pre></details>
             </div></List.Item>}/></>:<Empty description={detail.topo.job?.state==="succeeded"?"No topo facts are cited to this page":"Topo facts appear when the independent model passes finish"}/>}
         </Space>:null}
+        {detail.topo&&catalogFeedbackReady?<Alert type="info" className="source-runtime-review"
+          message="Catalog candidate AI results · separate from topo records"
+          description="These findings concern Catalog candidates. Topo record issues, image checks and Final Stamp are handled in the topo workspace."/>:null}
         {aiFindings.length?<List header={<Text strong>AI reviewer feedback</Text>} size="small" dataSource={aiFindings} renderItem={issue=><List.Item>
             <Space direction="vertical"><Text strong>{friendly(issue.findingType??issue.kind)}</Text><Text>{issue.rationale}</Text>
               {issue.citedText?<Text type="secondary">Source: {issue.citedText}</Text>:null}</Space></List.Item>}/>:null}
@@ -429,6 +452,8 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
   onReview:()=>void;onHistory:()=>void;onOpenTopo:()=>void}){
   const processing=["queued","processing"].includes(detail.cycle?.runStatus??"");
   const captureIncomplete=detail.source.kind==="web"&&detail.source.snapshotStatus!=="completed";
+  const capturePartial=captureIncomplete&&Boolean(detail.source.documentId);
+  const topoSourceReady=Boolean(detail.source.documentId)&&detail.cycle?.runStatus==="completed"&&!captureIncomplete;
   const prepared=detail.ingestion?.completedPages??detail.pages.length;
   const total=detail.ingestion?.totalPages;
   const preparation=total?`${prepared} of ${total} pages prepared`:`${prepared} pages prepared`;
@@ -438,50 +463,69 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
   const catalogRateLimited=detail.pages.filter(page=>page.runtimeReview?.state==="rate_limited").length;
   const catalogFailed=detail.pages.filter(page=>["failed","cancelled"].includes(page.runtimeReview?.state??"")).length;
   const catalogReviewStarted=catalogReviewed+catalogRunning+catalogQueued+catalogRateLimited+catalogFailed>0;
-  const catalogProgress=`${catalogReviewed} of ${total??detail.pages.length} pages AI reviewed${catalogRunning?`, ${catalogRunning} running`:""}${catalogQueued?`, ${catalogQueued} queued`:""}${catalogRateLimited?`, ${catalogRateLimited} rate limited`:""}${catalogFailed?`, ${catalogFailed} failed`:""}`;
+  const catalogProgress=`${catalogReviewed} reviewed${catalogRunning?` · ${catalogRunning} running`:""}${catalogQueued?` · ${catalogQueued} queued`:""}${catalogRateLimited?` · ${catalogRateLimited} rate limited`:""}${catalogFailed?` · ${catalogFailed} failed`:""}`;
   const reviewed=detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus==="verified":page.decision==="approved").length;
   const batchDone=detail.batches.length>0&&detail.batches.every(batch=>batch.succeeded===batch.total);
-  const failedBatch=detail.batches.some(batch=>batch.succeeded<batch.total);
   const failedRuntime=detail.pages.some(page=>page.runtimeReview?.retryable);
   const topo=detail.topo;
-  const current=!detail.cycle||captureIncomplete?0:processing?1:topo?["processing","failed"].includes(topo.state)?2:topo.reviewStatus==="approved"?5:
-    topo.revisionCurrent&&topo.issueCount===0?4:3:
-    detail.readiness?.processing?2:batchDone?5:failedBatch?4:3;
   const ended=detail.retired||detail.cycle?.state==="ended"||detail.purgeReceipt;
-  const next=historical?"You are viewing a retained version. Select the current cycle or latest snapshot to continue." :
-    ended?"This cycle is retained for its history and receipts." :detail.cycle?.state==="suspended"?
-    "Continue processing to resume this cycle." :!detail.cycle?"Capture is preparing the source. Its first pages will appear here." :
-    captureIncomplete?"This capture is partial. Inspect retained complete captures in Snapshot history." :
-    processing?catalogReviewStarted?
-      "Extraction and Catalog AI page review are running together. Inspect completed pages and their AI findings now; human decisions open after extraction finishes." :
-      "Extraction is queued or running. You can inspect available source pages while the remaining pages and images are stored." :
-    detail.cycle.runStatus==="failed"?"Preparation failed. Inspect processing history before retrying extraction." :
-    topo?topo.state==="processing"?"Both source extraction and the independent census must finish before review and approval." :
-      topo.reviewStatus==="approved"?"The immutable topo export is approved and ready to download. The original source and prior approved versions remain available." :
-      topo.state==="failed"?"Inspect the failed extraction job in the topo workspace." :
-      topo.revisionCurrent&&topo.issueCount===0?"Every recorded source and review issue is clear. Open the topo workspace to approve the immutable export." :
-      "Review cited facts and source images, resolve every blocker, then approve the immutable export in the topo workspace." :
-    failedRuntime?"An automated Catalog page review failed. Inspect the source pages and retry the failed review before comparing and approving its results." :
-    detail.readiness?.processing?"Automated Catalog fact review is running. Page approval becomes available when it finishes." :
-    batchDone?"RockDB submission is complete. The recorded receipts are retained below and in processing history." :
-    failedBatch?"Review the failed Catalog batch and retry its submission. Previous attempts remain in processing history." :
-    "For a topo export, open the topo workspace and start extraction. For Catalog publication, review each page and its fact groups; submission starts when all pages and groups are ready.";
-  return <Card title="Source workflow" className="source-workflow">
+  type WorkState="running"|"complete"|"waiting"|"attention"|"ready";
+  const work:Array<{label:string;state:WorkState;detail:string;note?:string}>= [
+    {label:"Capture",state:capturePartial?"attention":detail.source.documentId?"complete":"running",
+      detail:capturePartial?"Partial capture":detail.source.documentId?"Original retained":"Waiting for source"},
+    {label:"Read and store pages",state:detail.cycle?.runStatus==="failed"?"attention":processing?"running":
+      detail.cycle?.runStatus==="completed"?"complete":"waiting",detail:preparation},
+    {label:"Catalog AI page review",state:catalogFailed?"attention":catalogRunning||catalogQueued||catalogRateLimited?"running":
+      catalogReviewStarted&&catalogReviewed===detail.pages.length&&!processing?"complete":"waiting",
+      detail:catalogReviewStarted?catalogProgress:"Waiting for prepared pages",
+      note:"Reviews Catalog candidates page by page; this is separate from topo record verification."},
+    {label:"Topo record model passes",state:topo?.state==="failed"?"attention":topo?.state==="processing"?"running":
+      topo?.revisionCurrent?"complete":topoSourceReady?"ready":"waiting",
+      detail:topo?.job?`${topo.job.completedPages}/${topo.job.totalPages} pages · ${friendly(topo.job.state)}`:
+        topoSourceReady?"Ready to start from the complete source":"Waits for every source page"},
+    {label:"Human evidence review",state:topo?.state==="completed"?"complete":topo?.state==="needs_attention"||
+      topo?.state==="failed"?"attention":topo?.state==="review"?"ready":
+      catalogFailed||!processing&&Boolean(detail.workflowBlockers.length)?"attention":
+      !processing&&detail.pages.length>0&&catalogReviewed===detail.pages.length&&detail.copyReady&&
+        !detail.readiness?.processing?"ready":"waiting",
+      detail:topo?`${reviewed}/${detail.pages.length} page images checked · ${topo.issueCount} structured findings`:
+        `${reviewed}/${detail.pages.length} Catalog pages approved`,
+      note:topo?"The Final Stamp is available only when the topo workspace reports this revision ready.":
+        "Catalog page decisions open after source preparation and AI review finish."},
+    {label:"RockDB source copy",state:detail.copyReady?"complete":"waiting",
+      detail:detail.copyReady?"Source hash and size verified":"Source copy pending",
+      note:topo?"Approved topo records remain available as Rockingest downloads. This rollout does not publish them to the live Catalog.":
+        "Catalog proposals, when requested, have separate submission receipts."},
+    ...(detail.batches.length?[{label:"Catalog proposals",state:batchDone?"complete":"waiting" as WorkState,
+      detail:`${detail.batches.reduce((sum,batch)=>sum+batch.succeeded,0)} of ${detail.batches.reduce((sum,batch)=>sum+batch.total,0)} submission receipts recorded`}] : [])
+  ];
+  const color:Record<WorkState,string>={running:"blue",complete:"green",waiting:"default",attention:"orange",ready:"cyan"};
+  const attentionNeeded=topo?topo.state==="needs_attention"||topo.state==="failed":
+    Boolean(detail.workflowBlockers.length||failedRuntime);
+  const attention=historical?"This is a retained snapshot. Select the current snapshot to act on it.":
+    ended?"This cycle is retained for its history and receipts.":detail.cycle?.state==="suspended"?
+      "Processing is suspended.":capturePartial?"Inspect another complete capture or retry this capture.":
+      !detail.source.documentId?"Waiting for the first captured source.":
+      attentionNeeded?
+        "Review the source-bound issues below and open the affected page or topo record.":
+      topo?.state==="completed"?"Source review is complete. Download the approved topo records below.":
+      processing||catalogRunning||catalogQueued||topo?.state==="processing"?
+        "No action needed while background work continues. Completed pages can already be inspected.":
+      topo?.revisionCurrent?"Open topo records to complete the source review and Final Stamp.":
+      "Open the relevant work item when evidence becomes available.";
+  return <Card title="Work on this source" className="source-workflow">
     <Space direction="vertical" className="full-width" size="middle">
-      <Steps size="small" current={current} status={detail.cycle?.runStatus==="failed"||topo?.state==="failed"||(!topo&&!processing&&failedRuntime)?"error":topo?.reviewStatus==="approved"||batchDone?"finish":"process"} items={[
-        {title:"Capture"},{title:"Extraction",description:detail.cycle?preparation:undefined},
-        {title:topo?"Extract records":"Catalog AI review",...(!topo&&processing&&catalogReviewStarted?{status:"process" as const}:{}),
-          description:!topo&&catalogReviewStarted?catalogProgress:undefined},
-        {title:"Human review",description:detail.pages.length?`${reviewed} of ${detail.pages.length} pages reviewed`:undefined},
-        {title:topo?"Approve export":"Submit Catalog"},{title:topo?"Download":"Receipt"}]}/>
-      {processing&&catalogReviewStarted?<Alert type="info" message="Extraction and Catalog AI page review are active together"
-        description={`${preparation}. ${catalogProgress}. Completed pages can already show AI reviewer findings. Human page decisions wait for the full source.`}/>:null}
+      <Text type="secondary">These activities have separate status. Catalog AI review may finish on one page while other pages are still being read.</Text>
+      <div className="source-activity-grid">{work.map(item=><div className="source-activity" key={item.label}>
+        <Space wrap><Text strong>{item.label}</Text><Tag color={color[item.state]}>{friendly(item.state)}</Tag></Space>
+        <Text>{item.detail}</Text>{item.note?<Text type="secondary">{item.note}</Text>:null}
+      </div>)}</div>
       {processing&&total?<Progress percent={Math.min(100,Math.round(100*prepared/Math.max(1,total)))} aria-label="Source preparation progress"/>:null}
       {processing&&detail.ingestion?.checkpointAt?<Text type="secondary">Last completed-page checkpoint: {date(detail.ingestion.checkpointAt)}</Text>:null}
-      <Paragraph className="source-next-action"><Text strong>Next action: </Text>{next}</Paragraph>
+      <Paragraph className="source-next-action"><Text strong>Your attention: </Text>{attention}</Paragraph>
       <Space wrap>
         {detail.source.documentId&&!historical?<Button type={topo&&topo.state!=="processing"?"primary":"default"} onClick={onOpenTopo}>
-          {topo?.reviewStatus==="approved"?"Open approved topo export":topo?"Continue topo review":"Open topo workspace"}</Button>:null}
+          {topo?.state==="completed"?"Open approved topo records":topo?"Continue topo review":"Open topo workspace"}</Button>:null}
         {detail.pages.length&&!historical?<Button onClick={onReview}>Inspect source pages</Button>:null}
         <Button onClick={onHistory}>Inspect processing history</Button>
       </Space>
@@ -493,16 +537,14 @@ function RockdbSourceStatus({detail}:{detail:SourceDetail}){
   const receipt=currentSourceCopyReceipt(detail);
   const total=detail.batches.reduce((sum,batch)=>sum+batch.total,0),submitted=detail.batches.reduce((sum,batch)=>sum+batch.succeeded,0);
   const preparing=detail.cycle?.runStatus!=="completed";
-  return <Card title="RockDB source and proposals"><Space direction="vertical" className="full-width">
+  return <Card title="RockDB source copy"><Space direction="vertical" className="full-width">
     <Space wrap><Tag color={detail.copyReady?"green":"orange"}>{detail.copyReady?"Source copy verified":preparing?"Waiting for source preparation":"Source copy pending"}</Tag>
-      <Text>{submitted} of {total} Catalog proposals submitted in recorded batches</Text></Space>
+      {total>0?<Text>{submitted} of {total} Catalog proposals submitted in recorded batches</Text>:null}</Space>
     {receipt?<><Text>RockDB verified {receipt.sizeBytes.toLocaleString()} bytes · {date(receipt.verifiedAt)}</Text>
       <Text type="secondary" style={{overflowWrap:"anywhere"}}>Source SHA-256 {receipt.sha256}</Text>
       <Text type="secondary" style={{overflowWrap:"anywhere"}}>Receipt SHA-256 {receipt.receiptSha256}</Text></>:null}
-    {detail.topo&&!total?<Text>{detail.topo.reviewStatus==="approved"?
-      "Catalog proposal pending. Topo export approval is recorded; a reviewed Catalog proposal is required for RockDB publication.":
-      "Catalog proposal pending. Source review and a reviewed Catalog proposal are required for RockDB publication."}</Text>:null}
-    {!detail.copyReady&&!preparing?<Text>Catalog submission waits for RockDB to verify the prepared source hash and size.</Text>:null}
+    {detail.topo?<Text>RockDB verifies the retained source copy. Topo record review, Final Stamp, and approved downloads stay in Rockingest; this rollout does not publish these records to the live Catalog.</Text>:null}
+    {!detail.copyReady&&!preparing?<Text>RockDB source copy verification is pending.</Text>:null}
   </Space></Card>;
 }
 

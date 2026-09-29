@@ -395,7 +395,7 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       await authorizeWorkspaceRequest(platform,request.headers,{permission,mutation});
       return handler(request,reply);
     });
-  app.get("/api/internal/source-queue",authorized("read",false,async request=>{
+  const sourceQueuePage=async(request:FastifyRequest,includeActivity:boolean)=>{
     evidenceActor(request);const query=ListQuery.parse(request.query);
     const result=await pool.query(`WITH sources AS(
       SELECT d.id,'file'::text AS kind,d.original_filename AS name,NULL::text AS url,
@@ -421,6 +421,7 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
             SELECT 1 FROM source_retirements ret WHERE ret.source_id=c.id))
     ), projected AS(
       SELECT s.*,c.id AS cycle_id,c.state AS cycle_state,r.status AS run_status,
+        r.next_page_number,r.page_count,
         topo_summary.value AS topo,
         p.reason AS purge_reason,t.id AS retirement_id,
         CASE WHEN t.id IS NOT NULL OR p.reason='admin_removed' OR s.monitor_state='archived' THEN 'removed'
@@ -538,15 +539,37 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       LEFT JOIN source_documents prepared ON prepared.id=s.document_id
       LEFT JOIN source_copy_receipts copy ON copy.source_document_id=prepared.id AND copy.prepared_sha256=prepared.sha256
     ), filtered AS(SELECT * FROM projected WHERE (name ILIKE $1 OR id::text ILIKE $1 OR url ILIKE $1)
-      AND ($2='all' OR queue_status=$2))
+      AND ($2='all' OR queue_status=$2)),
+    paged AS(SELECT * FROM filtered ORDER BY created_at DESC,id LIMIT $3 OFFSET $4)
     SELECT COALESCE((SELECT jsonb_agg(row_to_json(x)) FROM (
       SELECT id AS "sourceId",kind AS "sourceKind",name AS "displayName",url AS "sourceUrl",
         document_id AS "documentId",cycle_id AS "cycleId",cycle_state AS "cycleState",
         monitor_state AS "monitorState",queue_status AS status,snapshot_count AS "snapshotCount",
-        topo,created_at AS "createdAt" FROM filtered ORDER BY created_at DESC,id LIMIT $3 OFFSET $4)x),'[]'::jsonb) AS items,
-      (SELECT count(*)::int FROM filtered) AS total`,[`%${query.q}%`,query.status,query.limit,query.offset]);
-    return {...result.rows[0],pollAfterMs:5000};
+        topo,activity.value AS activity,created_at AS "createdAt" FROM paged f
+        LEFT JOIN LATERAL(SELECT jsonb_build_object('preparedPages',GREATEST(0,COALESCE(f.next_page_number,1)-1),
+          'totalPages',f.page_count,'runStatus',f.run_status,
+          'aiReviewed',count(*) FILTER(WHERE latest.state='succeeded'),
+          'aiRunning',count(*) FILTER(WHERE latest.state='running'),
+          'aiQueued',count(*) FILTER(WHERE latest.state='queued'),
+          'aiRateLimited',count(*) FILTER(WHERE latest.state='rate_limited'),
+          'aiFailed',count(*) FILTER(WHERE latest.state IN('failed','cancelled'))) AS value
+          FROM (SELECT DISTINCT ON(j.resource_id) j.state FROM codex_jobs j
+            JOIN source_pages p ON p.id=j.resource_id
+            WHERE p.ingestion_run_id=f.cycle_id AND j.workload='runtime_review'
+              AND j.resource_type='source_page'
+            ORDER BY j.resource_id,j.created_at DESC,j.id DESC) latest
+          WHERE $5::boolean) activity ON true
+        ORDER BY created_at DESC,id)x),'[]'::jsonb) AS items,
+      (SELECT count(*)::int FROM filtered) AS total`,[`%${query.q}%`,query.status,query.limit,query.offset,includeActivity]);
+    return {...result.rows[0],pollAfterMs:5000} as {items:Row[];total:number;pollAfterMs:number};
+  };
+  // The existing queue response is strict in already-open web clients. Keep
+  // its shape stable while the activity projection is introduced on v2.
+  app.get("/api/internal/source-queue",authorized("read",false,async request=>{
+    const {items,...page}=await sourceQueuePage(request,false);
+    return {...page,items:items.map(({activity:_activity,...item})=>item)};
   }));
+  app.get("/api/internal/source-queue/v2",authorized("read",false,request=>sourceQueuePage(request,true)));
   const sourceDetailReads = new CoalescedJsonReader();
   app.get("/api/internal/sources/:id/detail",authorized("read",false,async (request,reply)=>{
     evidenceActor(request);const {id}=Params.parse(request.params);

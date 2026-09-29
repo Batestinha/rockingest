@@ -1,4 +1,4 @@
-import { Alert, App, Button, Card, Empty, Input, InputNumber, List, Progress, Select, Space, Spin, Steps, Switch, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Empty, Input, InputNumber, List, Progress, Select, Space, Spin, Switch, Tag, Typography } from "antd";
 import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
@@ -82,32 +82,50 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
       okText:"Rebuild from source",onOk:async()=>{await rebuild();}});
     else void rebuild();
   };
-  const step=topo.exportReady?4:extracting?1:!topo.revisionId?extractionReady?1:0:topo.ready?3:2;
-  const nextAction=topo.exportReady?"Download the approved JSON. Earlier approved revisions remain available below." :
-    extracting?"Wait for both model passes and the independent census to finish. Job progress updates automatically." :
+  const attention=topo.exportReady?"This revision has its immutable approval. Earlier approved revisions remain in history below." :
+    extracting?"No action needed while the model passes and independent census run. Job progress updates automatically." :
     !extractionReady?"Source preparation must finish with readable original pages and images before extraction can start." :
     topo.job?.state==="failed"?"Inspect the extraction failure and source blockers. Rebuild only after its cause is resolved." :
     !topo.revisionId?"Start extraction to build source-bound records and an independent census." :
-    topo.ready?access.review?"All source and review blockers are clear. Approve the immutable export." :
-      "A reviewer must approve this revision before it can be downloaded." :
+    topo.ready?access.review?"All source and review blockers are clear. Record the immutable Final Stamp." :
+      "A reviewer must record the Final Stamp for this revision." :
     "Inspect every source page, its cited records and captured images. Record page checks and source-bound corrections until all blockers are clear.";
+  const work=[
+    {label:"Source pages",state:extractionReady?"Complete":topo.pages.length?"Needs attention":"Running",
+      detail:extractionReady?`${topo.pages.length} pages and original images ready`:topo.pages.length?
+        `${topo.pages.length} pages present · source readiness blocked`:"Reading and storing original pages and images"},
+    {label:"Topo model passes",state:topo.job?.state==="failed"?"Needs attention":extracting?"Running":
+      topo.revisionId?"Complete":"Waiting",detail:topo.job?
+      `${topo.job.completedPages??0}/${topo.job.totalPages??0} pages · ${topo.job.state}`:
+      extractionReady?"Ready to start":"Starts after the complete source is available"},
+    {label:"Evidence checks",state:extracting?"Waiting":topo.ready?"Complete":topo.revisionId?"Needs attention":"Waiting",
+      detail:extracting?"Waiting for the current model revision":topo.revisionId?
+        `${topo.blockers.length} blockers · ${topo.issues?.length??0} structured issues`:
+      "Starts when the model revision is available"},
+    {label:"Rockingest Final Stamp",state:topo.exportReady?"Complete":topo.ready?"Ready":"Waiting",
+      detail:topo.exportReady?"Immutable approval recorded":
+      topo.ready?"Ready for a human decision":"Waits for source and evidence checks"}
+  ];
   return <Space direction="vertical" size="large" className="full-width">
     <div className="page-heading"><div><Text className="eyebrow">SOURCE RECORD REVIEW</Text><Title level={2}>Structured topo records</Title></div>
       <Space><Button icon={<RefreshCw size={16}/>} onClick={()=>void load()}>Refresh</Button>
         {access.operate?<Button loading={busy} disabled={extracting||!extractionReady} onClick={startExtraction}>
           {topo.revisionId||topo.job?"Rebuild from source":"Start extraction"}</Button>:null}</Space></div>
     {error?<Alert type="error" message={error}/>:null}
-    <Card title="Topo export workflow" className="source-workflow"><Space direction="vertical" className="full-width" size="middle">
-      <Steps size="small" current={step} status={topo.exportReady?"finish":topo.job?.state==="failed"?"error":"process"}
-        items={[{title:"Prepare source"},{title:"Extract and verify"},{title:"Review evidence"},{title:"Approve export"},{title:"Download"}]}/>
-      <Paragraph className="source-next-action"><Text strong>Next action: </Text>{nextAction}</Paragraph>
+    <Card title="Topo record work" className="source-workflow"><Space direction="vertical" className="full-width" size="middle">
+      <Text type="secondary">Each activity reports its own state. The model works on pages after source preparation; human checks follow the verified revision.</Text>
+      <div className="source-activity-grid">{work.map(item=><div className="source-activity" key={item.label}>
+        <Space wrap><Text strong>{item.label}</Text><Tag color={item.state==="Complete"?"green":item.state==="Running"?"blue":item.state==="Needs attention"?"orange":item.state==="Ready"?"cyan":"default"}>{item.state}</Tag></Space>
+        <Text>{item.detail}</Text>
+      </div>)}</div>
+      <Paragraph className="source-next-action"><Text strong>Your attention: </Text>{attention}</Paragraph>
       {topo.exportReady||access.review&&topo.ready&&topo.reviewStatus!=="approved"?<Space wrap>
-        {topo.exportReady?<Button type="primary" icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>
-          Download versioned JSON</Button>:null}
+        {topo.exportReady?<Button icon={<Download size={16}/>} href={`${base}/documents/${id}/topo-export`}>
+          Download approved records</Button>:null}
         {access.review&&topo.ready&&topo.reviewStatus!=="approved"?<Button type="primary" loading={busy}
           onClick={()=>void mutate("approve",{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
-            reviewSetSha256:topo.reviewSetSha256},"Immutable topo export approved.")}>
-          Approve immutable export</Button>:null}
+            reviewSetSha256:topo.reviewSetSha256},"Immutable source records approved.")}>
+          Record Final Stamp</Button>:null}
       </Space>:null}
     </Space></Card>
     <Space wrap>{topo.receipt?<><Tag>{topo.receipt.counts?.routeRows??0} source route rows</Tag>
