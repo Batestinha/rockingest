@@ -71,7 +71,9 @@ const pinnedMigrationHashes = [
   ["047_source_record_exports.sql", "772af2977bd0acc52e5aa460cf16938382ed657f8604370e5cf69e4c9e3c6024"],
   ["048_topo_source_jobs.sql", "11011f361fd3f8abd4c97db5ccbf28e61545fd06d267f6b5997f72dd670f7257"],
   ["049_web_page_image_evidence_identity.sql", "780265e30c4ed59f4aa9640f0d4e6d9313ac2cf711de29ac5003c0c72c2236f1"],
-  ["050_unlinked_captured_image_labels.sql", "0e4fd2d12125eb9ebe94de8783fc1c29e848ed8237193b4ffe9e0b3da3016693"]
+  ["050_unlinked_captured_image_labels.sql", "0e4fd2d12125eb9ebe94de8783fc1c29e848ed8237193b4ffe9e0b3da3016693"],
+  ["051_monthly_web_capture_default.sql", "3d290fbf39fdd4bd43d60bced2f01b3524e5c918e9eed41b7b1c94ccdb7962c0"],
+  ["052_partial_snapshot_maintenance.sql", "c94ca1d162f2b448d7d6a24747780f6311e1c3af2270e748261238efd17e2c3d"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

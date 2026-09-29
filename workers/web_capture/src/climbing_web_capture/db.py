@@ -125,7 +125,7 @@ class WebCaptureDatabase:
                    )
                    AND source.monitoring_status <> 'archived'
                    AND rockingest_automation_allowed()
-                   AND source.monitoring_status = 'active'
+                   AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
                    AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
                      OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
                  ORDER BY CASE WHEN check_row.status = 'processing' THEN 0 ELSE 1 END,
@@ -224,7 +224,7 @@ class WebCaptureDatabase:
                         )
                         AND source.monitoring_status <> 'archived'
                         AND rockingest_automation_allowed()
-                        AND source.monitoring_status = 'active'
+                        AND (source.monitoring_status = 'active' OR check_row.trigger_kind = 'manual')
                         AND ((%s = 'foreground' AND check_row.trigger_kind IN ('initial', 'manual'))
                           OR (%s = 'background' AND check_row.trigger_kind = 'scheduled'))
                       ORDER BY
@@ -302,7 +302,7 @@ class WebCaptureDatabase:
                   AND EXISTS (
                     SELECT 1 FROM web_sources source
                     WHERE source.id = web_source_checks.web_source_id
-                      AND source.monitoring_status = 'active'
+                      AND (source.monitoring_status = 'active' OR web_source_checks.trigger_kind = 'manual')
                   )
                 """,
                 [self.lease_duration_seconds, job.check_id, job.lease_token],

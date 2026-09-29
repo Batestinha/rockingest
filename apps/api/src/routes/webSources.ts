@@ -20,13 +20,13 @@ export const WebCrawlConfigSchema = z.object({
   maxSitemaps: z.coerce.number().int().positive().max(200).default(32),
   maxSitemapDepth: z.coerce.number().int().nonnegative().max(8).default(3),
   maxResponseBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(8_388_608),
-  maxTotalBytes: z.coerce.number().int().positive().max(2_147_483_648).default(250_000_000),
+  maxTotalBytes: z.coerce.number().int().positive().max(2_147_483_648).default(2_147_483_648),
   captureAssets: z.boolean().default(true),
   allowUnavailableAssetRobots: z.boolean().default(false),
   wixOriginalFallback: z.boolean().default(false),
-  maxAssetsPerPage: z.coerce.number().int().nonnegative().max(200).default(24),
-  maxAssetBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(8_388_608),
-  maxTotalAssetBytes: z.coerce.number().int().nonnegative().max(2_147_483_648).default(100_000_000),
+  maxAssetsPerPage: z.coerce.number().int().nonnegative().max(200).default(128),
+  maxAssetBytes: z.coerce.number().int().min(65_536).max(134_217_728).default(134_217_728),
+  maxTotalAssetBytes: z.coerce.number().int().nonnegative().max(2_147_483_648).default(2_013_265_920),
   captureMode: z.literal("http_ssr").default("http_ssr")
 }).strict();
 
@@ -34,7 +34,7 @@ export const CreateWebSourceBodySchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
   startUrl: z.string().trim().min(1).max(2000),
   monitoringStatus: z.enum(["active", "paused"]).default("active"),
-  checkIntervalMinutes: z.coerce.number().int().min(5).max(525600).default(1440),
+  checkIntervalMinutes: z.coerce.number().int().min(5).max(525600).default(43200),
   crawlConfig: WebCrawlConfigSchema.default({}),
   sourceRights: z.string().trim().min(1).max(120).default("unknown"),
   enqueueInitialCheck: z.boolean().default(true)
@@ -541,7 +541,8 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
             crawl_config_json = $5,
             next_check_at = CASE
               WHEN $3 = 'paused' THEN NULL
-              WHEN monitoring_status = 'paused' THEN now()
+              WHEN monitoring_status = 'paused' OR check_interval_minutes <> $4
+                THEN GREATEST(now(), COALESCE(last_checked_at, now()) + make_interval(mins => $4))
               ELSE next_check_at
             END,
             updated_at = now()

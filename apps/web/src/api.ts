@@ -677,11 +677,12 @@ export const ingestApi = {
   documentPages: (documentId: string, offset = 0, runId?: string, limit = 200) => requestJson(`${WORKSPACE}/documents/${encodeURIComponent(documentId)}/pages?${queryString({ limit, offset, runId })}`, DocumentPagesSchema),
   reingestDocument: (documentId: string) => mutationJson("POST", `${WORKSPACE}/documents/${encodeURIComponent(documentId)}/reingest`, DocumentMutationSchema, {}),
   webSources: () => requestJson(`${WORKSPACE}/web-sources?limit=100&offset=0`, WebSourceListSchema),
-  createWebSource: (input: { displayName?: string; startUrl: string; sourceRights?: string }) => mutationJson(
+  webSource: (id: string) => requestJson(`${WORKSPACE}/web-sources/${encodeURIComponent(id)}`, WebSourceMutationSchema),
+  createWebSource: (input: { displayName?: string; startUrl: string; sourceRights?: string; checkIntervalMinutes?: number }) => mutationJson(
     "POST", `${WORKSPACE}/web-sources`, z.object({ webSource: WebSourceSchema, check: GenericItemSchema.nullable() }).strict(),
-    { ...input, monitoringStatus: "active", checkIntervalMinutes: 1440, crawlConfig: { discoveryMode: "sitemap", maxPages: 500 }, enqueueInitialCheck: true }
+    { ...input, monitoringStatus: "active", checkIntervalMinutes: input.checkIntervalMinutes ?? 43200, crawlConfig: { discoveryMode: "sitemap", maxPages: 500 }, enqueueInitialCheck: true }
   ),
-  updateWebSource: (id: string, input: { monitoringStatus?: "active" | "paused"; checkIntervalMinutes?: number }) => mutationJson("PATCH", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}`, WebSourceMutationSchema, input),
+  updateWebSource: (id: string, input: { monitoringStatus?: "active" | "paused"; checkIntervalMinutes?: number; crawlConfig?: Record<string,unknown> }) => mutationJson("PATCH", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}`, WebSourceMutationSchema, input),
   checkWebSource: (id: string) => mutationJson("POST", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}/checks`, EntityMutationSchema, {}),
   webSourceChecks: (id: string) => requestJson(`${WORKSPACE}/web-sources/${encodeURIComponent(id)}/checks?limit=100&offset=0`, HistorySchemas.checks),
   webSourceSnapshots: (id: string) => requestJson(`${WORKSPACE}/web-sources/${encodeURIComponent(id)}/snapshots?limit=100&offset=0`, HistorySchemas.snapshots),

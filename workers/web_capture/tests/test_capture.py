@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from climbing_web_capture.capture import CaptureFailure, WebCaptureEngine
+from climbing_web_capture.capture import CaptureFailure, CaptureLimits, WebCaptureEngine
 from climbing_web_capture.config import WebCaptureConfig
 from climbing_web_capture.models import CheckJob, PreviousPage
 from climbing_web_capture.storage import ContentAddressedStore, canonical_json_bytes
@@ -143,6 +143,23 @@ def previous_pages_from(result: object) -> list[PreviousPage]:
 
 
 class CaptureTests(unittest.TestCase):
+    def test_default_limits_cover_large_guides_and_respect_worker_overrides(self) -> None:
+        config = WebCaptureConfig(database_url="postgresql://unused", storage_dir=Path("/unused"))
+        limits = CaptureLimits.from_job(config, {})
+        self.assertEqual(limits.max_pages, 500)
+        self.assertEqual(limits.max_response_bytes, 8 * 1024 * 1024)
+        self.assertEqual(limits.max_assets_per_page, 128)
+        self.assertEqual(limits.max_asset_bytes, 128 * 1024 * 1024)
+        self.assertEqual(limits.max_total_bytes, 2 * 1024 * 1024 * 1024)
+        self.assertEqual(limits.max_total_asset_bytes, 1920 * 1024 * 1024)
+        self.assertFalse(limits.allow_unavailable_asset_robots)
+        bounded = CaptureLimits.from_job(replace(config, max_pages=100, max_response_bytes=1024 * 1024,
+            max_total_bytes=32 * 1024 * 1024), {"maxPages":5000,"maxAssetBytes":134217728,"maxTotalBytes":2147483648})
+        self.assertEqual(bounded.max_pages, 100)
+        self.assertEqual(bounded.max_asset_bytes, 1024 * 1024)
+        self.assertEqual(bounded.max_total_bytes, 32 * 1024 * 1024)
+        self.assertEqual(bounded.max_total_asset_bytes, 32 * 1024 * 1024)
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.storage_dir = Path(self.temporary.name)

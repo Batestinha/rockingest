@@ -56,6 +56,10 @@ test("applies bounded crawl defaults and restricts capture to the start host", (
   assert.equal(config.discoveryMode, "sitemap");
   assert.equal(config.followNext, true);
   assert.equal(config.captureAssets, true);
+  assert.equal(config.maxAssetsPerPage, 128);
+  assert.equal(config.maxAssetBytes, 134_217_728);
+  assert.equal(config.maxTotalBytes, 2_147_483_648);
+  assert.equal(config.maxTotalAssetBytes, 2_013_265_920);
   assert.equal(config.allowUnavailableAssetRobots, false);
   assert.equal(config.wixOriginalFallback, false);
   assert.equal(config.captureMode, "http_ssr");
@@ -65,10 +69,10 @@ test("applies bounded crawl defaults and restricts capture to the start host", (
   );
 });
 
-test("new URLs default to active daily sitemap monitoring and an immediate check", () => {
+test("new URLs default to monthly sitemap monitoring and an immediate initial check", () => {
   const input = CreateWebSourceBodySchema.parse({ startUrl: "https://example.com/guide" });
   assert.equal(input.monitoringStatus, "active");
-  assert.equal(input.checkIntervalMinutes, 1440);
+  assert.equal(input.checkIntervalMinutes, 43200);
   assert.equal(input.enqueueInitialCheck, true);
   assert.equal(input.crawlConfig.discoveryMode, "sitemap");
   assert.equal(input.crawlConfig.maxPages, 500);

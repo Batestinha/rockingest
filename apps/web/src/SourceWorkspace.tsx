@@ -1,7 +1,7 @@
 import { Alert, App, Button, Card, Checkbox, Descriptions, Empty, Image, Input, InputNumber, List, Modal, Pagination, Progress, Select, Space, Spin, Steps, Table, Tag, Timeline, Typography } from "antd";
 import { ArrowLeft, FilePlus2, Globe2, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { ingestApi, uploadDocument, type CodexAuthStatus, type SourceDetail, type SourceQueueItem, type SourceSettingsStatus, type WorkspaceAccess } from "./api.js";
+import { ingestApi, uploadDocument, type CodexAuthStatus, type SourceDetail, type SourceQueueItem, type SourceSettingsStatus, type WebSource, type WorkspaceAccess } from "./api.js";
 import { CatalogReferencePicker } from "./CatalogReferencePicker.js";
 import { CatalogProposalReview } from "./CatalogProposalReview.js";
 import { currentSourceCopyReceipt } from "./catalogReferences.js";
@@ -52,6 +52,7 @@ function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:st
   const {message}=App.useApp();
   const [staged,setStaged]=useState<Staged[]>([]);
   const [urlText,setUrlText]=useState("");
+  const [captureDays,setCaptureDays]=useState(30);
   const [busy,setBusy]=useState(false);
   const addFiles=(files:FileList|null)=>{
     if(!files)return;
@@ -74,7 +75,7 @@ function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:st
           setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,sourceId:result.capture.id,result:`Queued capture ${result.capture.id}`}:current));
           succeeded++;
         }else if(item.url){
-          const result=await ingestApi.createWebSource({startUrl:item.url});
+          const result=await ingestApi.createWebSource({startUrl:item.url,checkIntervalMinutes:Math.round(captureDays*1440)});
           setStaged(items=>items.map(current=>current.id===item.id?{...current,selected:false,sourceId:result.webSource.id,result:`Monitoring ${result.webSource.id}`}:current));
           succeeded++;
         }
@@ -91,6 +92,9 @@ function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:st
         <label className="source-file-picker"><FilePlus2 size={16}/> Choose files<input type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp" onChange={event=>{addFiles(event.target.files);event.target.value="";}} /></label>
         <div style={{minWidth:280,flex:1}}><Input.TextArea aria-label="URLs to monitor" placeholder="Paste one URL per line" rows={2} value={urlText} onChange={event=>setUrlText(event.target.value)}/><Button icon={<Globe2 size={15}/>} onClick={addUrls} disabled={!urlText.trim()}>Add URLs</Button></div>
       </Space>
+      <Space wrap><Text>Capture URLs every</Text><InputNumber aria-label="New URL capture interval in days" value={captureDays}
+        min={5/1440} max={365} precision={6} disabled={busy} onChange={value=>{if(value!==null)setCaptureDays(value);}}/><Text>days</Text>
+        <Text type="secondary">Monthly by default (30 days). Manual capture is also available.</Text></Space>
       {staged.length?<><div className="source-stage-toolbar"><Text strong>{staged.length} staged source{staged.length===1?"":"s"}</Text>
         <Space><Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:!item.sourceId})))}>Select all</Button>
           <Button size="small" disabled={busy} onClick={()=>setStaged(items=>items.map(item=>({...item,selected:false})))}>Clear selection</Button></Space></div>
@@ -104,6 +108,89 @@ function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:st
       </List.Item>}/></>:null}
       <Button type="primary" loading={busy} disabled={!staged.some(item=>item.selected&&!item.sourceId)} onClick={()=>void begin()}>Begin ingestion</Button>
     </Space>
+  </Card>;
+}
+
+function WebCaptureControls({sourceId,access,onCaptureQueued}:{sourceId:string;access:WorkspaceAccess;onCaptureQueued:()=>void}){
+  const {message}=App.useApp();
+  const [source,setSource]=useState<WebSource>();
+  const [loadError,setLoadError]=useState<string>();
+  const [days,setDays]=useState(30);
+  const [automatic,setAutomatic]=useState(true);
+  const [maxPages,setMaxPages]=useState(500);
+  const [maxAssets,setMaxAssets]=useState(128);
+  const [assetMiB,setAssetMiB]=useState(128);
+  const [totalMiB,setTotalMiB]=useState(2048);
+  const [totalAssetMiB,setTotalAssetMiB]=useState(1920);
+  const [assetHostsText,setAssetHostsText]=useState("");
+  const [busy,setBusy]=useState(false);
+  const load=useCallback(async()=>{
+    try{const {webSource}=await ingestApi.webSource(sourceId);setSource(webSource);
+      setDays(webSource.checkIntervalMinutes/1440);setAutomatic(webSource.monitoringStatus==="active");
+      setMaxPages(typeof webSource.crawlConfig.maxPages==="number"?webSource.crawlConfig.maxPages:500);setLoadError(undefined);
+      setMaxAssets(Number(webSource.crawlConfig.maxAssetsPerPage??128));
+      setAssetMiB(Number(webSource.crawlConfig.maxAssetBytes??134217728)/1048576);
+      setTotalMiB(Number(webSource.crawlConfig.maxTotalBytes??2147483648)/1048576);
+      setTotalAssetMiB(Number(webSource.crawlConfig.maxTotalAssetBytes??2013265920)/1048576);
+      setAssetHostsText(Array.isArray(webSource.crawlConfig.allowedAssetHosts)?webSource.crawlConfig.allowedAssetHosts.join("\n"):"");
+    }catch(reason){setLoadError(err(reason));}
+  },[sourceId]);
+  useEffect(()=>{setSource(undefined);void load();},[load]);
+  const save=async()=>{
+    if(!source)return;setBusy(true);
+    try{await ingestApi.updateWebSource(sourceId,{monitoringStatus:automatic?"active":"paused",
+      checkIntervalMinutes:Math.round(days*1440),crawlConfig:{...source.crawlConfig,maxPages,
+        maxAssetsPerPage:maxAssets,maxAssetBytes:Math.round(assetMiB*1048576),
+        maxTotalBytes:Math.round(totalMiB*1048576),maxTotalAssetBytes:Math.round(totalAssetMiB*1048576),
+        allowedAssetHosts:assetHostsText.split(/[,\s]+/u).filter(Boolean)}});
+      await load();onCaptureQueued();void message.success("Capture settings saved.");
+    }catch(reason){void message.error(err(reason));}finally{setBusy(false);}
+  };
+  const capture=async()=>{
+    setBusy(true);
+    try{await ingestApi.checkWebSource(sourceId);await load();onCaptureQueued();void message.success("Manual capture queued.");}
+    catch(reason){void message.error(err(reason));}finally{setBusy(false);}
+  };
+  const archived=source?.monitoringStatus==="archived";
+  const interval=Math.round(days*1440);
+  const valid=interval>=5&&interval<=525600&&Number.isInteger(maxPages)&&maxPages>=1&&maxPages<=5000&&
+    Number.isInteger(maxAssets)&&maxAssets>=0&&maxAssets<=200&&assetMiB>=0.0625&&assetMiB<=128&&
+    totalMiB>=1&&totalMiB<=2048&&totalAssetMiB>=0&&totalAssetMiB<=totalMiB;
+  const changed=Boolean(source&&(interval!==source.checkIntervalMinutes||automatic!==(source.monitoringStatus==="active")||
+    maxPages!==(source.crawlConfig.maxPages??500)||maxAssets!==(source.crawlConfig.maxAssetsPerPage??128)||
+    Math.round(assetMiB*1048576)!==(source.crawlConfig.maxAssetBytes??134217728)||
+    Math.round(totalMiB*1048576)!==(source.crawlConfig.maxTotalBytes??2147483648)||
+    Math.round(totalAssetMiB*1048576)!==(source.crawlConfig.maxTotalAssetBytes??2013265920)||
+    JSON.stringify(assetHostsText.split(/[,\s]+/u).filter(Boolean))!==JSON.stringify(source.crawlConfig.allowedAssetHosts??[])));
+  return <Card title="URL capture settings">
+    {loadError?<Alert type="error" message="Capture settings unavailable" description={loadError} action={<Button onClick={()=>void load()}>Retry</Button>}/>:!source?<Spin/>:
+      <Space direction="vertical" size="middle" className="full-width">
+        <Space wrap><Checkbox checked={automatic} disabled={!access.operate||busy||archived} onChange={event=>setAutomatic(event.target.checked)}>Automatic captures</Checkbox>
+          <Text>Every</Text><InputNumber aria-label="URL capture interval in days" value={days} min={5/1440} max={365} precision={6}
+            disabled={!access.operate||busy||archived} onChange={value=>{if(value!==null)setDays(value);}}/><Text>days</Text>
+          {interval===43200?<Tag>Monthly</Tag>:null}</Space>
+        <Space wrap><Text>Maximum pages per capture</Text><InputNumber aria-label="Maximum pages per capture" value={maxPages} min={1} max={5000} precision={0}
+          disabled={!access.operate||busy||archived} onChange={value=>{if(value!==null)setMaxPages(value);}}/></Space>
+        <details><summary>Image and download limits</summary><Space direction="vertical" className="full-width">
+          <Space wrap><Text>Assets per page</Text><InputNumber aria-label="Maximum assets per page" value={maxAssets} min={0} max={200} precision={0}
+            disabled={!access.operate||busy||archived} onChange={value=>{if(value!==null)setMaxAssets(value);}}/></Space>
+          <Space wrap><Text>Largest asset (MiB)</Text><InputNumber aria-label="Maximum asset size in MiB" value={assetMiB} min={0.0625} max={128} precision={6}
+            disabled={!access.operate||busy||archived} onChange={value=>{if(value!==null)setAssetMiB(value);}}/></Space>
+          <Space wrap><Text>Total capture (MiB)</Text><InputNumber aria-label="Maximum capture size in MiB" value={totalMiB} min={1} max={2048} precision={6}
+            disabled={!access.operate||busy||archived} onChange={value=>{if(value!==null)setTotalMiB(value);}}/></Space>
+          <Space wrap><Text>All assets combined (MiB)</Text><InputNumber aria-label="Maximum combined asset size in MiB" value={totalAssetMiB} min={0} max={totalMiB} precision={6}
+            disabled={!access.operate||busy||archived} onChange={value=>{if(value!==null)setTotalAssetMiB(value);}}/></Space>
+          <div><Text>External asset hosts</Text><Input.TextArea aria-label="Allowed external asset hosts" value={assetHostsText} rows={2}
+            placeholder="One hostname per line, such as images.example.com" disabled={!access.operate||busy||archived}
+            onChange={event=>setAssetHostsText(event.target.value)}/></div>
+          <Text type="secondary">The total capture limit includes downloaded assets. Worker limits may impose a lower ceiling. External asset hosts require an explicit source allowlist.</Text>
+        </Space></details>
+        <Text type="secondary">Monthly means every 30 days. You can run a manual capture with automatic captures turned off. A capture that hits its page, byte, or time limits is retained as partial.</Text>
+        <Text>Next automatic capture: {source.monitoringStatus==="active"&&source.nextCheckAt?date(source.nextCheckAt):"Not scheduled"}</Text>
+        {access.operate&&!archived?<Space wrap><Button loading={busy} disabled={!changed||!valid} onClick={()=>void save()}>Save capture settings</Button>
+          <Button disabled={busy||changed||["queued","processing"].includes(source.latestCheckStatus??"")} onClick={()=>void capture()}>Capture now</Button>
+          {changed?<Text type="secondary">Save the settings before capturing.</Text>:null}</Space>:null}
+      </Space>}
   </Card>;
 }
 
@@ -562,6 +649,7 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,onComp
           okText:web?"Retire URL":"Remove source",okButtonProps:{danger:true},onOk:remove})}>{web?"Retire URL":"Remove source"}</Button>:null}</Space></div>
     {detail.retired?<Alert type="warning" message={detail.purgeReceipt?"Source removed":"Source removal in progress"}/>:null}
     {detail.purgeReceipt&&!detail.retired?<Alert type="success" message="Live storage purged" description="The source receipt, cycle history, and Catalog submission receipts remain."/>:null}
+    {web&&!detail.retired&&!detail.purgeReceipt?<WebCaptureControls key={sourceId} sourceId={sourceId} access={access} onCaptureQueued={reload}/>:null}
     {web&&detail.source.documentId?<Alert type={detail.source.snapshotStatus==="completed"?"info":"warning"}
       message={`${detail.source.documentId===detail.source.currentDocumentId?"Latest":"Retained"} snapshot · ${detail.source.snapshotStatus==="completed"?"Capture complete":`${friendly(detail.source.snapshotStatus??"unknown")} capture`}`}
       description={<Space direction="vertical" size={2}>
