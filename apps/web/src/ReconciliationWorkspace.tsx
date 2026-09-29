@@ -2,28 +2,32 @@ import { Alert, App, Button, Card, Checkbox, Collapse, Descriptions, Drawer, Emp
 import { GitMerge, GitFork, Plus, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { FieldResolution } from "@topomare/rockingest-core";
-import { displayEvidenceValue, evidenceApi, evidenceLabel, type ClusterDetail, type ClusterSummary } from "./evidenceApi.js";
+import { displayEvidenceValue, evidenceApi, evidenceLabel, EVIDENCE_API, type ClusterDetail, type ClusterSummary } from "./evidenceApi.js";
 import { SubjectStampPanel } from "./SubjectStampPanel.js";
 import { SubjectPublicationPanel } from "./SubjectPublicationPanel.js";
 import { ReconciliationMatchReview } from "./ReconciliationMatchReview.js";
 import { CandidateIdentityEditor } from "./CandidateIdentityEditor.js";
+import { EvidenceValueEditor } from "./EvidenceValueEditor.js";
 
 const { Text, Title, Paragraph } = Typography;
 const pretty = (value: unknown) => JSON.stringify(value, null, 2);
 
-function FieldReview({ cluster, field, onChanged }: { cluster: ClusterDetail; field: FieldResolution; onChanged: () => Promise<void> }) {
+function FieldReview({ cluster, field, documents, onChanged }: {
+  cluster: ClusterDetail; field: FieldResolution; documents: Array<{ id: string; originalFilename: string }>; onChanged: () => Promise<void>;
+}) {
   const { message } = App.useApp();
   const [chosen, setChosen] = useState<string>();
-  const [value, setValue] = useState(pretty(field.value) ?? "null");
+  const [value, setValue] = useState<unknown>(field.value ?? null);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
+  const sourceName = (id: string) => documents.find((document) => document.id === id)?.originalFilename ?? `Source ${id.slice(0, 8)}`;
   const save = async () => {
     const observation = field.alternatives.find((item) => item.id === chosen);
     if (!observation) return;
     setSaving(true);
     try {
       await evidenceApi.clusterMutation(cluster.subjectId, "override", { requestId: crypto.randomUUID(), expectedRevision: cluster.revision, reason,
-        safetyAcknowledged: false, changes: [{ field: field.field, value: JSON.parse(value), citationIds: observation.citationIds }] });
+        safetyAcknowledged: false, changes: [{ field: field.field, value, citationIds: observation.citationIds }] });
       await onChanged();
       void message.success("Field decision appended with source citations.");
     } catch (error) { void message.error(error instanceof Error ? error.message : "Could not save the field decision."); }
@@ -32,19 +36,28 @@ function FieldReview({ cluster, field, onChanged }: { cluster: ClusterDetail; fi
   return <Space direction="vertical" className="full-width">
     <Space wrap><Tag color={field.status === "resolved" ? "green" : "orange"}>{field.status}</Tag><Text>{field.basis.replaceAll("_", " ")}</Text></Space>
     <Paragraph><Text strong>Selected value: </Text>{displayEvidenceValue(field.value)}</Paragraph>
-    <List size="small" dataSource={field.alternatives} renderItem={(observation) => <List.Item>
+    <List size="small" dataSource={field.alternatives} renderItem={(observation) => {
+      const member = cluster.members.find((candidate) => candidate.id === observation.candidateId);
+      const sourceText = observation.citationIds.map((id) => cluster.citations.find((citation) => citation.id === id)?.citation.sourceText)
+        .filter((text): text is string => typeof text === "string" && Boolean(text.trim()));
+      return <List.Item>
       <Space direction="vertical" size={2} className="full-width">
         <Space wrap><Text strong>{displayEvidenceValue(observation.value)}</Text>{field.selectedObservationIds.includes(observation.id) ? <Tag color="green">Selected</Tag> : null}</Space>
-        <Text type="secondary">Source {observation.sourceDocumentId} · {observation.confirmedDate ? `${observation.confirmedDate.value} (${observation.confirmedDate.precision})` : "Edition date unconfirmed"} · {observation.origin}</Text>
-        <Text copyable>{observation.citationIds.join(" · ")}</Text>
+        <Text type="secondary">{sourceName(observation.sourceDocumentId)} · {observation.confirmedDate ? `${observation.confirmedDate.value} (${observation.confirmedDate.precision})` : "Edition date unconfirmed"} · {observation.origin.replaceAll("_", " ")}</Text>
+        {member?.sourcePageId ? <a href={`${EVIDENCE_API}/source-pages/${member.sourcePageId}/image`} target="_blank" rel="noreferrer">Open source page for {member.name}</a> : null}
+        {sourceText.map((text, index) => <Paragraph key={index} ellipsis={{ rows: 3, expandable: true, symbol: "Show full citation" }}>{text}</Paragraph>)}
+        <details><summary>Citation references</summary><Text copyable>{observation.citationIds.join(" · ")}</Text></details>
       </Space>
-    </List.Item>} />
+    </List.Item>;
+    }} />
     <Collapse items={[{ key: "override", label: "Record a human field decision", children: <Space direction="vertical" className="full-width">
       <Select className="full-width" aria-label={`Evidence supporting ${field.field}`} value={chosen} placeholder="Choose supporting source evidence"
-        options={field.alternatives.map((observation) => ({ value: observation.id, label: `${displayEvidenceValue(observation.value)} · ${observation.sourceDocumentId.slice(0, 8)}` }))}
-        onChange={(id) => { setChosen(id); setValue(pretty(field.alternatives.find((item) => item.id === id)?.value) ?? "null"); }} />
-      <Input.TextArea aria-label={`Chosen value for ${field.field}`} rows={3} value={value} onChange={(event) => setValue(event.target.value)} />
-      <Text type="secondary">Use a quoted string, number, true/false, list, or null for an unknown value.</Text>
+        options={field.alternatives.map((observation) => ({ value: observation.id, label: `${displayEvidenceValue(observation.value)} · ${sourceName(observation.sourceDocumentId)}` }))}
+        onChange={(id) => { setChosen(id); setValue(field.alternatives.find((item) => item.id === id)?.value ?? null); }} />
+      {chosen ? <Form layout="vertical"><Form.Item label="Chosen source value">
+        <EvidenceValueEditor key={chosen} label={`Chosen value for ${field.field}`} value={value} onChange={setValue} />
+      </Form.Item></Form> : null}
+      <Text type="secondary">Check this value against the selected source. Any correction keeps that source's citations and your reason.</Text>
       <Input.TextArea aria-label="Field decision reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Why this source supports the chosen value" maxLength={4000} />
       <Button type="primary" disabled={!chosen || !reason.trim()} loading={saving} onClick={() => void save()}>Save field decision</Button>
     </Space> }]} />
@@ -179,7 +192,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentI
           <Button icon={<GitFork size={16} />} disabled={selected.members.length < 2 || selected.payload.state !== "active"} onClick={() => setSplitOpen(true)}>Split cluster</Button></Space>
         <Tabs items={[
           { key: "identities", label: "Identity contexts", children: <Collapse items={selected.members.map((member) => ({ key: member.id, label: member.name, children: <CandidateIdentityEditor candidateId={member.id} onChanged={refreshDetail} /> }))} /> },
-          { key: "fields", label: "Field decisions", children: <Collapse items={selected.payload.resolutions.map((field) => ({ key: field.field, label: <Space><Text strong>{field.field}</Text><Tag color={field.status === "unresolved" ? "orange" : "green"}>{field.status}</Tag></Space>, children: <FieldReview key={`${selected.revision}:${field.field}`} cluster={selected} field={field} onChanged={refreshDetail} /> }))} /> },
+          { key: "fields", label: "Field decisions", children: <Collapse items={selected.payload.resolutions.map((field) => ({ key: field.field, label: <Space><Text strong>{field.field}</Text><Tag color={field.status === "unresolved" ? "orange" : "green"}>{field.status}</Tag></Space>, children: <FieldReview key={`${selected.revision}:${field.field}`} cluster={selected} field={field} documents={documents} onChanged={refreshDetail} /> }))} /> },
           { key: "sources", label: "Source candidates", children: <List dataSource={selected.members} renderItem={(member) => <List.Item><Space direction="vertical" className="full-width"><Text strong>{member.name}</Text><Text>Source {documents.find((document) => document.id === member.sourceDocumentId)?.originalFilename ?? member.sourceDocumentId}</Text>{member.sourcePageId ? <a href={`/api/workspace/v1/source-pages/${member.sourcePageId}/image`} target="_blank" rel="noreferrer">View source page</a> : null}<pre className="json-evidence">{pretty(member.payload)}</pre></Space></List.Item>} /> },
           { key: "history", label: "Lineage and citations", children: <Collapse items={[{ key: "citations", label: "Source citations", children: <pre className="json-evidence">{pretty(selected.citations)}</pre> }, { key: "lineage", label: "Merge and split history", children: <pre className="json-evidence">{pretty(selected.lineage)}</pre> }]} /> },
           { key: "stamp", label: "Final Stamp", children: <SubjectStampPanel key={`${selected.subjectId}:${selected.revision}`} subject={selected} onChanged={refreshDetail} /> },

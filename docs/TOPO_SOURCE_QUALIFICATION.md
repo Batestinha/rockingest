@@ -117,6 +117,24 @@ recorded separately as they complete.
 
 ## Retained qualification and release checkpoints
 
+### Conflict field review forms (2026-09-29)
+
+The reconciliation field workflow now presents source filenames, cited wording
+and links to each candidate's immutable source page. Choosing an observation
+fills ordinary text, number, yes/no, list and structured form controls. Reviewers
+can correct the chosen value or mark it unknown, then record their reason;
+editing JSON is no longer required. The existing override request still carries
+the displayed cluster revision and the selected observation's citation IDs.
+
+The container web type check passes. A separate browser fixture verifies value
+types, source names, citations, page links, the required reason and exact cited
+override request. A simulated stale save displays the rejection without a
+success message. Its credential-free receipt is
+`/home/sidecar/rockingest-qualification-20260926/conflict-ui-check-20260929/browser-check-receipt.json`.
+This fixture creates no production review, model pass or approval; native UI
+activation and the requested exact 2020 Baía conflict exercise remain pending
+Cabo production completion.
+
 ### Source page runtime retry workflow (2026-09-28)
 
 Native Cabo Catalog page reviews failed before the controller temporary mount

@@ -7,6 +7,12 @@ immutable approval before download. This
 workflow is separate from parser candidates, document Final Stamps, and RockDB
 submission.
 
+For conflicts between source editions, the separate reconciliation workspace
+shows each field's source alternatives, cited text and original page link.
+Reviewers choose supporting evidence, use form controls for the selected value,
+and record a reason. The decision retains its citations and exact reviewed
+revision; a stale save must be rechecked against current evidence.
+
 ## Workflow
 
 The source screen displays native completed-page checkpoints during preparation,
