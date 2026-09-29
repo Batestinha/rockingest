@@ -71,9 +71,10 @@ policy change. Its image is
 `sha256:deb49315048d8f953dd869b81af15ea40e4faf5046f1a95c3d69de7551d751f9`.
 The web, ingestion, database and gateway identities remained in place. Eight
 native topo/Core/source-copy modules match the preceding API image byte for
-byte. The failed temporary proof and source-copy watchers were reinstalled
-against the verified new API image; their prior scripts remain sealed in the
-root-owned artifact directory. Both were running at 16:45 UTC.
+byte. The failed temporary proof, source-copy and model-scheduling watchers
+were reinstalled against the verified new API image; their prior scripts remain
+sealed in the root-owned artifact directory. All three were running at
+16:50 UTC. The model job is still gated on all 121 source pages.
 
 At 16:46 UTC, Cabo had completed 101 of 121 pages. The source verification
 ledger still contained exactly one verified receipt, created at 15:50:02 UTC,
