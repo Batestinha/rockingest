@@ -11,7 +11,10 @@ For conflicts between source editions, the separate reconciliation workspace
 shows each field's source alternatives, cited text and original page link.
 Reviewers choose supporting evidence, use form controls for the selected value,
 and record a reason. The decision retains its citations and exact reviewed
-revision; a stale save must be rechecked against current evidence.
+revision; a stale save must be rechecked against current evidence. Open it from
+“Compare source editions” on a completed source or “Compare sources” in reviewer
+navigation. “Works and editions” records cited edition assertions. Catalog
+submission controls require Platform's separate submission grant.
 
 ## Workflow
 

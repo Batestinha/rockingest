@@ -99,7 +99,9 @@ function SplitCluster({ cluster, onClose, onChanged }: { cluster: ClusterDetail;
   </Modal>;
 }
 
-export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentId, initialSubjectId }: { canOperate: boolean; canSubmit: boolean; sourceDocumentId?: string; initialSubjectId?: string }) {
+export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentId, initialSubjectId, onSubjectChange }: {
+  canOperate: boolean; canSubmit: boolean; sourceDocumentId?: string; initialSubjectId?: string; onSubjectChange?: (subjectId?: string) => void;
+}) {
   const { message } = App.useApp();
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [documents, setDocuments] = useState<Array<{ id: string; originalFilename: string }>>([]);
@@ -136,10 +138,10 @@ export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentI
   const loadCandidates = async (at = 0) => { const result = await evidenceApi.candidates(at, sourceDocumentId); setCandidates((current) => at ? [...current, ...result.candidates] : result.candidates); setCandidateOffset(at); setMoreCandidates(at + result.candidates.length < result.pagination.total); };
   useEffect(() => { void loadDocuments().catch((error) => void message.error(error instanceof Error ? error.message : "Could not load source documents.")); }, []);
   const inspect = async (id: string) => {
-    try { setSelected(await evidenceApi.cluster(id)); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not load cluster."); }
+    try { setSelected(await evidenceApi.cluster(id)); if (id !== initialSubjectId) onSubjectChange?.(id); } catch (error) { void message.error(error instanceof Error ? error.message : "Could not load cluster."); }
   };
   useEffect(() => {
-    if (!initialSubjectId) return;
+    if (!initialSubjectId) { setSelected(undefined); return; }
     let stopped = false;
     void evidenceApi.cluster(initialSubjectId).then((cluster) => {
       if (sourceDocumentId && !cluster.sourceDocumentIds.includes(sourceDocumentId)) throw new Error("This cluster does not belong to the selected source snapshot.");
@@ -184,7 +186,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentI
           { title: "Review", render: (_, row) => <Space><Tag>{row.state}</Tag><Tag color={row.identityReviewRequired ? "orange" : "default"}>{row.identityReviewRequired ? "Identity review needed" : `Revision ${row.revision}`}</Tag></Space> }]} />
       <Pagination className="evidence-pagination" current={page} pageSize={50} total={(page - 1) * 50 + clusters.length + (clusters.length === 50 ? 1 : 0)} showSizeChanger={false} onChange={setPage} />
     </Card>
-    <Drawer open={Boolean(selected)} width={1000} onClose={() => setSelected(undefined)} title={selected ? evidenceLabel(selected) : "Cluster evidence"}>
+    <Drawer open={Boolean(selected)} width={1000} onClose={() => { setSelected(undefined); onSubjectChange?.(); }} title={selected ? evidenceLabel(selected) : "Cluster evidence"}>
       {selected ? <Space direction="vertical" className="full-width" size="large">
         <Space wrap><Tag>{selected.payload.entityType}</Tag><Text>{selected.payload.hierarchy.map((item) => item.name).join(" › ")}</Text><Text copyable>{selected.subjectId}</Text></Space>
         {selected.payload.identityReviewRequired ? <Alert type="warning" showIcon message="Identity needs an explicit review" /> : null}

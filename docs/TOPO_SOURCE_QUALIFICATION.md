@@ -119,6 +119,12 @@ recorded separately as they complete.
 
 ### Conflict field review forms (2026-09-29)
 
+The current source screen now opens comparison for a completed source, and the
+reviewer navigation offers comparison across sources. Matches, field decisions
+and edition assertions use the existing workspace endpoints. Source document,
+page, cycle, history tab and selected cluster survive URL navigation. Platform's
+submission grant is checked independently from its review grant.
+
 The reconciliation field workflow now presents source filenames, cited wording
 and links to each candidate's immutable source page. Choosing an observation
 fills ordinary text, number, yes/no, list and structured form controls. Reviewers
@@ -129,11 +135,15 @@ the displayed cluster revision and the selected observation's citation IDs.
 The container web type check passes. A separate browser fixture verifies value
 types, source names, citations, page links, the required reason and exact cited
 override request. A simulated stale save displays the rejection without a
-success message. Its credential-free receipt is
-`/home/sidecar/rockingest-qualification-20260926/conflict-ui-check-20260929/browser-check-receipt.json`.
+success message. The actual app entry also passes source-detail navigation,
+cluster Back/Forward navigation, edition-review access and denial of submission
+controls without the submission grant. Its credential-free receipt is
+`/home/sidecar/rockingest-qualification-20260926/conflict-ui-check-20260929/browser-wiring-check-receipt.json`.
 This fixture creates no production review, model pass or approval; native UI
 activation and the requested exact 2020 Baía conflict exercise remain pending
-Cabo production completion.
+Cabo production completion. The initial standalone form bundle did not include
+the unused reconciliation component in the current app; it is superseded by
+the wired app build and must not be activated.
 
 ### Source page runtime retry workflow (2026-09-28)
 

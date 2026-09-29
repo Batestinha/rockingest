@@ -493,8 +493,8 @@ function GroupEditor({detail,sourceId,reload}:{detail:SourceDetail;sourceId:stri
   </Card>;
 }
 
-export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,selection,onSelectionChange}:{sourceId:string;access:WorkspaceAccess;
-  onBack:()=>void;onOpenDocument:(documentId:string,pageId?:string)=>void;selection:SourceSelection;onSelectionChange:(selection:SourceSelection)=>void}){
+export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,onCompareSource,selection,onSelectionChange}:{sourceId:string;access:WorkspaceAccess;
+  onBack:()=>void;onOpenDocument:(documentId:string,pageId?:string)=>void;onCompareSource?:(documentId:string)=>void;selection:SourceSelection;onSelectionChange:(selection:SourceSelection)=>void}){
   const {message,modal}=App.useApp();const {documentId,cycleId,pageId,tab:view}=selection;
   const setView=(tab:"review"|"history")=>onSelectionChange({...selection,tab});
   const [snapshotPage,setSnapshotPage]=useState(1);
@@ -545,6 +545,8 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,select
       <Space><Button icon={<RefreshCw size={16}/>} onClick={reload}>Refresh</Button>
         {detail.source.documentId?<Button onClick={()=>onOpenDocument(detail.source.documentId!)}>
           {historical&&detail.cycle?.id!==detail.currentCycleId?"Review current topo records":"Review topo records"}</Button>:null}
+        {onCompareSource&&access.review&&detail.source.documentId&&!detail.retired&&!detail.purgeReceipt&&!historical?
+          <Button disabled={detail.cycle?.runStatus!=="completed"} onClick={()=>onCompareSource(detail.source.documentId!)}>Compare source editions</Button>:null}
         {access.configure&&!detail.retired?<Button danger disabled={busy} onClick={()=>modal.confirm({title:web?"Retire URL?":"Remove source?",
           content:web?"Future checks will stop. Unsubmitted work will be abandoned and live storage purged. Existing RockDB receipts remain.":
             "Unsubmitted work will be abandoned and live storage purged. Existing RockDB receipts remain.",
