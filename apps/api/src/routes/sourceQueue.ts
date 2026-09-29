@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { pool } from "../db.js";
 import { evidenceHash, evidenceOperation, EvidenceReviewError, type EvidenceClient } from "../evidenceReviewStore.js";
@@ -19,6 +19,7 @@ import { submitSealedGroup, type SourceGroupBatch } from "../sourceGroupSubmissi
 import {sourceTopoProjection} from '../topoQueueProjection.js';
 import {sourceRuntimeJobs,enqueueSourceRuntimeRetry} from '../sourceRuntimeRetry.js';
 import {availableWebSnapshotSql} from '../webSnapshotDisposition.js';
+import { CoalescedJsonReader } from '../coalescedJsonReader.js';
 
 type Row = Record<string, any>;
 const Id = z.string().uuid();
@@ -390,9 +391,9 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
   const automaticSubmissionEnabled=["1","true","yes","on"].includes(
     String(process.env.SOURCE_AUTOMATIC_SUBMISSION_ENABLED??"").toLowerCase());
   const authorized=(permission:WorkspacePermission,mutation:boolean,
-    handler:(request:FastifyRequest)=>Promise<unknown>)=>evidenceHandler(async request=>{
+    handler:(request:FastifyRequest,reply:FastifyReply)=>Promise<unknown>)=>evidenceHandler(async (request,reply)=>{
       await authorizeWorkspaceRequest(platform,request.headers,{permission,mutation});
-      return handler(request);
+      return handler(request,reply);
     });
   app.get("/api/internal/source-queue",authorized("read",false,async request=>{
     evidenceActor(request);const query=ListQuery.parse(request.query);
@@ -546,10 +547,14 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
       (SELECT count(*)::int FROM filtered) AS total`,[`%${query.q}%`,query.status,query.limit,query.offset]);
     return {...result.rows[0],pollAfterMs:5000};
   }));
-  app.get("/api/internal/sources/:id/detail",authorized("read",false,async request=>{
+  const sourceDetailReads = new CoalescedJsonReader();
+  app.get("/api/internal/sources/:id/detail",authorized("read",false,async (request,reply)=>{
     evidenceActor(request);const {id}=Params.parse(request.params);
     const query=DetailQuery.parse(request.query);
-    return sourceDetail(pool,id,query.documentId,query.cycleId,query.snapshotOffset,query.snapshotLimit);
+    const key=JSON.stringify([id,query.documentId??null,query.cycleId??null,query.snapshotOffset,query.snapshotLimit]);
+    const response=await sourceDetailReads.read(key,()=>
+      sourceDetail(pool,id,query.documentId,query.cycleId,query.snapshotOffset,query.snapshotLimit));
+    return reply.type('application/json; charset=utf-8').send(response);
   }));
   app.post("/api/internal/sources/:id/control",authorized("operate",true,async request=>{
     const {id}=Params.parse(request.params),actor=evidenceActor(request),input=ControlInput.parse(request.body);
