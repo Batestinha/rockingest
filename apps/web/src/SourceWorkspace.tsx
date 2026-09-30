@@ -347,7 +347,7 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
         {!page.imageUrl?<Empty description="No source image for this page. See the extracted text below."/>:null}
       </div>
       <div className="source-page-facts" role="region" aria-label="Page records and review" tabIndex={0}><div className="source-review-heading"><Title level={5}>AI Extraction Review</Title>
-        <Tag>{detail.topo||catalogFeedbackReady?decision(page):!captureComplete?"Partial capture":preparing?"In progress":"Waiting for AI review"}</Tag></div>
+        <Tag>{!captureComplete?"Partial capture":page.runtimeReview?friendly(page.runtimeReview.state):"Waiting for AI review"}</Tag></div>
         {preparing&&catalogFeedbackReady&&!detail.topo?<Alert type="info" message="AI reviewed this page while extraction continues"
           description="Reviewer findings are available below. Human page decisions become available after the remaining source pages finish."/>:null}
         {page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
@@ -469,7 +469,6 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
     ["failed","cancelled"].includes(page.runtimeReview?.state??"")).length;
   const catalogReviewStarted=catalogReviewed+catalogRunning+catalogQueued+catalogRateLimited+catalogRetryPending+catalogFailed>0;
   const catalogProgress=`${catalogReviewed} reviewed${catalogRunning?` · ${catalogRunning} running`:""}${catalogQueued?` · ${catalogQueued} queued`:""}${catalogRateLimited?` · ${catalogRateLimited} rate limited`:""}${catalogRetryPending?` · ${catalogRetryPending} retry pending`:""}${catalogFailed?` · ${catalogFailed} failed`:""}`;
-  const reviewed=detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus==="verified":page.decision==="approved").length;
   const proposalFacts=[...new Map(detail.pages.flatMap(page=>[...page.facts,...page.unresolvedFacts])
     .filter(fact=>fact.proposalStatus).map(fact=>[fact.id,fact])).values()];
   const stampedProposals=proposalFacts.filter(fact=>["applied","refused"].includes(fact.proposalStatus??"")).length;

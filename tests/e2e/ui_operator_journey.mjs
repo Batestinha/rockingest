@@ -219,7 +219,10 @@ async function run() {
       await page.getByRole("button", { name: "Review proposals", exact: true }).click();
       const proposalDialog = page.getByRole("dialog", { name: "Review source-bound RockDB proposal" });
       await proposalDialog.waitFor();
-      await proposalDialog.getByLabel("RockDB proposal", { exact: true }).waitFor();
+      const proposalResponse = await api(page, `/api/workspace/v1/review/proposals?status=all&limit=20&offset=0&sourceDocumentId=${source.documentId}`);
+      assert.equal(proposalResponse.status, 200);
+      if (proposalResponse.body.proposals.length) await proposalDialog.getByLabel("RockDB proposal", { exact: true }).waitFor();
+      else await proposalDialog.getByText("No proposals on this page match the selected source cycle", { exact: true }).waitFor();
       const proposed = await proposalDialog.getByRole("button", { name: "Record Final Stamp for this proposal", exact: true }).count();
       assert.equal(await proposalDialog.getByRole("button", { name: "Record Final Stamp", exact: true }).count(), 0);
       assert.equal(await proposalDialog.getByText(/whole revision/u).count(), 0);
