@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { lookup } from "node:dns/promises";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -132,7 +133,8 @@ async function startUrl(page) {
 
 const browser = await chromium.launch({ headless: true,
   executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
-  args: ["--disable-quic", ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
+  args: ["--disable-quic", `--host-resolver-rules=MAP rockingest.topomare.de ${(await lookup("browser-tls")).address}`,
+    ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
 let activePage;
 try {
   // Chromium's local-certificate handling fails after closing the first

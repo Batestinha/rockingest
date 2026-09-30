@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { lookup } from "node:dns/promises";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -49,11 +50,14 @@ async function waitFor(label, timeoutMs, inspect, accept) {
 
 const browser = await chromium.launch({ headless: true,
   executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
-  args: ["--disable-quic", ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
+  args: ["--disable-quic", `--host-resolver-rules=MAP rockingest.topomare.de ${(await lookup("browser-tls")).address}`,
+    ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
 let activePage;
 try {
   const context = await browser.newContext({ ignoreHTTPSErrors: !process.env.QA_TLS_SPKI,
     viewport: { width: 1440, height: 900 } });
+  assert.equal((await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`,
+    { ignoreHTTPSErrors: true })).status(), 401);
   await context.addCookies([
     { name: "__Host-topomare-session", value: "rockingest-e2e-session",
       domain: "rockingest.topomare.de", path: "/", secure: true, httpOnly: true },

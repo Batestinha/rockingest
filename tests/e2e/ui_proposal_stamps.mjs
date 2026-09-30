@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { lookup } from "node:dns/promises";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -12,8 +13,10 @@ const { chromium } = require("@playwright/test");
 const origin = "https://rockingest.topomare.de";
 const output = process.env.QA_UI_OUTPUT_DIR ?? "/results/proposal-stamps";
 await mkdir(output, { recursive: true });
+const qaGateway = (await lookup("browser-tls")).address;
 const browser = await chromium.launch({ headless: true,
   executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium", args: ["--disable-quic",
+    `--host-resolver-rules=MAP rockingest.topomare.de ${qaGateway}`,
     ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
 const errors = [], writes = [];
 let page;
@@ -34,7 +37,9 @@ async function until(label, inspect, accept) {
   throw new Error(`${label}: ${JSON.stringify(last)?.slice(0, 400)}`);
 }
 try {
-  const context = await browser.newContext({ ignoreHTTPSErrors: !process.env.QA_TLS_SPKI, viewport: { width: 1440, height: 1000 } });
+  const context = await browser.newContext({ ignoreHTTPSErrors: !process.env.QA_TLS_SPKI, viewport: { width: 1440, height: 900 } });
+  assert.equal((await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`,
+    { ignoreHTTPSErrors: true })).status(), 401);
   await context.addCookies([
     { name: "__Host-topomare-session", value: "rockingest-e2e-session", domain: "rockingest.topomare.de", path: "/", secure: true, httpOnly: true },
     { name: "__Host-topomare-csrf", value: "rockingest-e2e-csrf", domain: "rockingest.topomare.de", path: "/", secure: true },
@@ -47,13 +52,16 @@ try {
   });
   await page.goto(origin);
   await page.getByRole("heading", { name: "Source queue" }).waitFor();
+  const initial = await api("/api/workspace/v1/source-queue/v2?limit=30&offset=0");
+  assert.equal(initial.status, 200);
+  const existing = new Set(initial.body.items.map(item => item.sourceId));
   await page.locator('input[type="file"]').setInputFiles({ name: "proposal-guide.pdf",
     mimeType: "application/pdf", buffer: await readFile("/real-fixtures/proposal-guide.pdf") });
   await page.getByRole("button", { name: "Begin ingestion" }).click();
   await page.getByText(/Queued capture/u).last().waitFor({ timeout: 120000 });
   const queue = await until("synthetic proposal source", () => api("/api/workspace/v1/source-queue/v2?limit=30&offset=0"),
-    response => response.status === 200 && response.body.items.some(item => item.displayName === "proposal-guide.pdf" && item.documentId));
-  const source = queue.body.items.find(item => item.displayName === "proposal-guide.pdf" && item.documentId);
+    response => response.status === 200 && response.body.items.some(item => item.displayName === "proposal-guide.pdf" && item.documentId && !existing.has(item.sourceId)));
+  const source = queue.body.items.find(item => item.displayName === "proposal-guide.pdf" && item.documentId && !existing.has(item.sourceId));
   assert.ok(source, "Only the named synthetic guide can receive this QA stamp");
   const topo = await api(`/api/workspace/v1/documents/${source.documentId}/topo-records`);
   assert.equal(topo.body.sourceSha256, createHash("sha256").update(await readFile("/real-fixtures/proposal-guide.pdf")).digest("hex"));
@@ -73,9 +81,10 @@ try {
   assert.ok(applied && pending);
   assert.deepEqual(after.body.proposals.map(item => item.id).sort(), before.body.proposals.map(item => item.id).sort());
   assert.equal(pending.finalizedAt, null);
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].method, "POST");
-  assert.equal(writes[0].path, `/api/workspace/v1/review/proposals/${applied.id}/final-stamp`);
+  const stamps = writes.filter(item => item.path.endsWith("/final-stamp"));
+  assert.deepEqual(stamps, [{ method: "POST", path: `/api/workspace/v1/review/proposals/${applied.id}/final-stamp` }]);
+  assert.ok(writes.every(item => item.path.startsWith("/api/workspace/v1/uploads") || stamps.includes(item)),
+    "Only synthetic intake and the selected proposal stamp may write");
   assert.deepEqual(errors, []);
   await page.screenshot({ path: join(output, "one-proposal-stamped.png"), fullPage: true });
   await writeFile(join(output, "proposal-stamps-receipt.json"), JSON.stringify({
@@ -84,7 +93,7 @@ try {
     sourceId: source.sourceId, documentId: source.documentId, appliedProposalId: applied.id,
     pendingProposalId: pending.id, writes, browserErrors: errors,
   }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-  console.log(JSON.stringify({ status: "passed", applied: 1, pending: 1, writes: writes.length }));
+  console.log(JSON.stringify({ status: "passed", applied: 1, pending: 1, stampWrites: stamps.length }));
 } catch (error) {
   await page?.screenshot({ path: join(output, "proposal-stamps-failure.png"), fullPage: true }).catch(() => {});
   await writeFile(join(output, "proposal-stamps-failure.json"), JSON.stringify({ status: "failed",
