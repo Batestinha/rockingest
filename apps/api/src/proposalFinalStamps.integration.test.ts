@@ -16,7 +16,7 @@ const url=process.env.PROPOSAL_STAMP_TEST_DATABASE_URL;
     await client.query("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES($1,$2,'completed')",[runId,documentId]);
     await client.query(`INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content)
       VALUES($1,$2,$3,1,'Area One. Area Two. Area Three.')`,[pageId,documentId,runId]);
-    const ids=[];
+    const ids:Array<{candidateId:string;proposalId:string}>=[];
     for(const name of ["One","Two","Three"]){
       const candidateId=randomUUID(),proposalId=randomUUID();ids.push({candidateId,proposalId});
       const citation={sourceDocumentId:documentId,sourcePageId:pageId,pageNumber:1,sourceText:`Area ${name}`};
