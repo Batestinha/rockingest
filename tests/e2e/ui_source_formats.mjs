@@ -49,10 +49,10 @@ async function waitFor(label, timeoutMs, inspect, accept) {
 
 const browser = await chromium.launch({ headless: true,
   executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
-  args: ["--disable-quic"] });
+  args: ["--disable-quic", ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
 let activePage;
 try {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true,
+  const context = await browser.newContext({ ignoreHTTPSErrors: !process.env.QA_TLS_SPKI,
     viewport: { width: 1440, height: 900 } });
   await context.addCookies([
     { name: "__Host-topomare-session", value: "rockingest-e2e-session",

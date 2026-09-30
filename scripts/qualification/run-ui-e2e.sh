@@ -124,8 +124,16 @@ docker rm "$qa_web_artifact_container" >/dev/null
 # strict auth mount/owner checks with a root-owned synthetic, unusable cache.
 docker run --rm --user 0:0 --entrypoint /bin/sh \
   --volume "$ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:/qa-auth:rw,z" \
+  --volume "$QA_STORAGE_ROOT:/qa-storage:rw,z" \
   "${QA_IMAGE_PREFIX}-automation:local" -euc \
-  'umask 077; printf '\''{"auth_mode":"chatgpt","tokens":{"account_id":"rockingest-ui-e2e-invalid"}}\n'\'' > /qa-auth/auth.json; chmod 0400 /qa-auth/auth.json; chown 0:0 /qa-auth/auth.json'
+  'umask 077; printf '\''{"auth_mode":"chatgpt","tokens":{"account_id":"rockingest-ui-e2e-invalid"}}\n'\'' > /qa-auth/auth.json; chmod 0400 /qa-auth/auth.json; chown 0:0 /qa-auth/auth.json; chown 62005:62005 /qa-storage'
+
+docker run --rm --network none --read-only --user 1000:1000 \
+  --cpus 1 --memory 256m --pids-limit 32 --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --volume "$QA_UI_FIXTURES_ROOT:/fixtures:rw,z" \
+  --volume "$repo_root/tests/e2e/services/proposal_fixture.py:/fixture.py:ro,z" \
+  "${QA_IMAGE_PREFIX}-ingestion:local" python /fixture.py
 
 cleanup() {
   if [[ ${QA_UI_KEEP_RUNNING:-0} != 1 ]]; then
@@ -138,6 +146,13 @@ cleanup() {
 trap cleanup EXIT
 "${compose[@]}" up -d --build
 "${compose[@]}" up -d codex_runtime_review codex_candidate_review
+qa_tls_container=$("${compose[@]}" ps -q browser-tls)
+docker cp "$qa_tls_container:/data/caddy/certificates/local/rockingest.topomare.de/rockingest.topomare.de.crt" "$qa_root/qa-public-tls.crt"
+# Trust only this disposable gateway's public certificate in Chromium. This
+# avoids its flaky per-context exception handling for local certificates.
+export QA_TLS_SPKI=$(openssl x509 -in "$qa_root/qa-public-tls.crt" -pubkey -noout \
+  | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
 "${compose[@]}" --profile ui-test run --rm ui-browser node tests/e2e/ui_intake_recovery.mjs
+"${compose[@]}" --profile ui-test run --rm ui-browser node tests/e2e/ui_proposal_stamps.mjs
 "${compose[@]}" stop codex_runtime_review codex_candidate_review
 "${compose[@]}" --profile ui-test run --rm ui-browser node tests/e2e/ui_source_formats.mjs

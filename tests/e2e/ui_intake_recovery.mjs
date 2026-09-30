@@ -132,13 +132,13 @@ async function startUrl(page) {
 
 const browser = await chromium.launch({ headless: true,
   executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
-  args: ["--disable-quic"] });
+  args: ["--disable-quic", ...(process.env.QA_TLS_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.QA_TLS_SPKI}`] : [])] });
 let activePage;
 try {
   // Chromium's local-certificate handling fails after closing the first
   // context or enabling service-worker interception. Use a fresh single
   // context, check 401 before adding QA cookies, and verify no worker exists.
-  const context = await browser.newContext({ ignoreHTTPSErrors: true,
+  const context = await browser.newContext({ ignoreHTTPSErrors: !process.env.QA_TLS_SPKI,
     viewport: { width: 1440, height: 900 } });
   assert.deepEqual(await context.cookies(), []);
   const denied = await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`);

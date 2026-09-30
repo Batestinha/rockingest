@@ -30,8 +30,8 @@ class NativeReviewJobDatabaseTests(unittest.TestCase):
                 connection.execute("INSERT INTO ingestion_runs(id,source_document_id,status) VALUES(%s,%s,'completed')", [run, document])
                 connection.execute("""INSERT INTO source_pages(id,source_document_id,ingestion_run_id,page_number,text_content)
                     VALUES(%s,%s,%s,1,'1 unnamed 6a')""", [page, document, run])
-                connection.execute("""INSERT INTO codex_jobs(id,workload,resource_type,resource_id,state,input_json)
-                    VALUES(%s,'runtime_review','source_page',%s,'running','{}')""", [job, page])
+                connection.execute("""INSERT INTO codex_jobs(id,workload,resource_type,resource_id,state,input_json,started_at)
+                    VALUES(%s,'runtime_review','source_page',%s,'running','{}',now())""", [job, page])
                 # Keep helper connections inside this rollback-only transaction;
                 # execute every statement through the real psycopg connection.
                 with patch("psycopg.connect", return_value=nullcontext(connection)):

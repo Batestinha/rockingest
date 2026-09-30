@@ -67,6 +67,7 @@ services:
   web_capture:
     image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-web-capture:local
     environment:
+      TOPOMARE_WORK_CLASS: foreground
       STORAGE_DIR: /var/lib/rockingest/evidence
     volumes: !override
       - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
@@ -80,6 +81,7 @@ services:
       context: .
       dockerfile: workers/web_capture/Dockerfile
     environment:
+      TOPOMARE_WORK_CLASS: background
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct QA runtime password}@db:5432/climbing_guide_ingest
       STORAGE_DIR: /var/lib/rockingest/evidence
     volumes: !override
@@ -262,6 +264,7 @@ services:
       QA_ISOLATED_STACK: "1"
       QA_UI_OUTPUT_DIR: /results
       QA_UI_SOURCE_COMMIT: ${QA_UI_SOURCE_COMMIT:-unknown}
+      QA_TLS_SPKI: ${QA_TLS_SPKI:-}
       HOME: /tmp
       XDG_CACHE_HOME: /tmp/cache
       XDG_CONFIG_HOME: /tmp/config
