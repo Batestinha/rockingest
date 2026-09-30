@@ -4,8 +4,8 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$repo_root"
-if [[ $(git branch --show-current) != main ]]; then
-  printf 'UI E2E requires the current Rockingest main checkout.\n' >&2
+if [[ -n $(git status --porcelain) ]]; then
+  printf 'UI E2E requires a clean Rockingest checkout.\n' >&2
   exit 2
 fi
 if ! docker info --format '{{.ServerVersion}}'; then
@@ -26,6 +26,7 @@ export QA_SOURCE_CONTEXT_ROOT="$qa_root/source-context"
 export QA_REVIEW_STATE_ROOT="$qa_root/review-state"
 export QA_UI_RESULTS_ROOT="$qa_root/ui-results"
 export QA_UI_FIXTURES_ROOT="$qa_root/real-fixtures"
+export QA_UI_WEB_DIST_ROOT="$qa_root/compiled-web"
 export ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR="$qa_root/synthetic-auth"
 export QA_BROWSER_NETWORK_NAME="${QA_PROJECT_NAME}-browser-control"
 export QA_RUNTIME_REVIEW_FAULT_ARGUMENT='--fail-first-state /run/qa-review-state/first-failure.marker'
@@ -43,7 +44,7 @@ export CLIMBING_INGEST_BACKUP_PASSWORD=$(openssl rand -hex 24)
 export CLIMBING_INGEST_API_PASSWORD=$(openssl rand -hex 24)
 
 mkdir -p -m 0700 "$QA_SOURCE_CONTEXT_ROOT" "$ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR" \
-  "$QA_UI_RESULTS_ROOT" "$QA_UI_FIXTURES_ROOT"
+  "$QA_UI_RESULTS_ROOT" "$QA_UI_FIXTURES_ROOT" "$QA_UI_WEB_DIST_ROOT"
 mkdir -p -m 0777 "$QA_STORAGE_ROOT" "$QA_REVIEW_STATE_ROOT"
 chmod 0777 "$QA_STORAGE_ROOT" "$QA_REVIEW_STATE_ROOT"
 cp -- '/home/sidecar/mint-home-restore/Syncthing Shared/Escalada/Topos/Baía do Mexilhoeiro 2007.pdf' \
@@ -58,7 +59,11 @@ cp -- '/home/sidecar/mint-home-restore/Syncthing Shared/Escalada/Topos/Mito Alen
   '97a1f62d110a252ff083d2655f3002d2b2929f3256b50a5cead1d37aa251018e  mito-ocr.pdf' \
   | sha256sum --check -)
 (cd "$QA_UI_FIXTURES_ROOT" && sha256sum baia-2007.pdf baia-2020.pdf mito-ocr.pdf > checksums.sha256)
-git bundle create "$QA_SOURCE_CONTEXT_ROOT/source.bundle" refs/heads/main
+# The QA parser workspace expects a main ref. Build it in a separate local
+# clone; never move main in the source/release repository.
+git clone --quiet --no-hardlinks --no-checkout "$repo_root" "$qa_root/source-bundle-repo"
+git -C "$qa_root/source-bundle-repo" branch --force main "$QA_UI_SOURCE_COMMIT"
+git -C "$qa_root/source-bundle-repo" bundle create "$QA_SOURCE_CONTEXT_ROOT/source.bundle" refs/heads/main
 git bundle verify "$QA_SOURCE_CONTEXT_ROOT/source.bundle" >/dev/null
 cat > "$qa_root/qa.env" <<EOF
 QA_PROJECT_NAME=$QA_PROJECT_NAME
@@ -69,6 +74,7 @@ QA_SOURCE_CONTEXT_ROOT=$QA_SOURCE_CONTEXT_ROOT
 QA_REVIEW_STATE_ROOT=$QA_REVIEW_STATE_ROOT
 QA_UI_RESULTS_ROOT=$QA_UI_RESULTS_ROOT
 QA_UI_FIXTURES_ROOT=$QA_UI_FIXTURES_ROOT
+QA_UI_WEB_DIST_ROOT=$QA_UI_WEB_DIST_ROOT
 ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR=$ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR
 QA_BROWSER_NETWORK_NAME=$QA_BROWSER_NETWORK_NAME
 QA_RUNTIME_REVIEW_FAULT_ARGUMENT=$QA_RUNTIME_REVIEW_FAULT_ARGUMENT
@@ -88,6 +94,16 @@ chmod 0600 "$qa_root/qa.env"
 compose=(docker compose -f compose.development.yaml -f tests/e2e/compose.yaml)
 "${compose[@]}" config --quiet
 printf 'Isolated QA evidence: %s\n' "$qa_root"
+qa_web_build_image=${QA_UI_WEB_BUILD_IMAGE:-${QA_IMAGE_PREFIX}-web-build:local}
+if [[ -n ${QA_UI_WEB_BUILD_IMAGE:-} ]]; then
+  docker image inspect "$qa_web_build_image" >/dev/null
+else
+  docker build --target build --tag "$qa_web_build_image" --file apps/web/Dockerfile .
+fi
+qa_web_artifact_container=$(docker create --label "topomare.rockingest.ui-e2e=$QA_PROJECT_NAME" \
+  "$qa_web_build_image")
+docker cp "$qa_web_artifact_container:/app/apps/web/dist/." "$QA_UI_WEB_DIST_ROOT/"
+docker rm "$qa_web_artifact_container" >/dev/null
 "${compose[@]}" build codex_runtime_review ui-browser
 
 # The fixture command never calls OpenAI. It still exercises the runtime's

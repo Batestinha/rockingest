@@ -439,6 +439,8 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
           WHEN p.reason='completed' THEN 'completed'
           WHEN r.status IN ('queued','processing') THEN 'processing'
           WHEN s.snapshot_status IS NOT NULL AND s.snapshot_status<>'completed' THEN 'needs_attention'
+          WHEN NOT COALESCE((prerequisites.value->'completion'->>'complete')::boolean,false)
+            THEN CASE WHEN COALESCE((prerequisites.value->>'reviewFailed')::int,0)>0 THEN 'needs_attention' ELSE 'processing' END
           WHEN topo_summary.value IS NOT NULL THEN topo_summary.value->>'state'
           WHEN COALESCE((prerequisites.value->>'reviewFailed')::int,0)>0
             OR COALESCE(quality.open_findings,false)
@@ -553,12 +555,12 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
         topo,activity.value AS activity,created_at AS "createdAt" FROM paged f
         LEFT JOIN LATERAL(SELECT jsonb_build_object('preparedPages',GREATEST(0,COALESCE(f.next_page_number,1)-1),
           'totalPages',f.page_count,'runStatus',f.run_status,
-          'aiReviewed',count(*) FILTER(WHERE latest.state='succeeded'),
+          'aiReviewed',count(*) FILTER(WHERE latest.state='succeeded' AND rockingest_page_review_complete(latest.resource_id)),
           'aiRunning',count(*) FILTER(WHERE latest.state='running'),
           'aiQueued',count(*) FILTER(WHERE latest.state='queued'),
           'aiRateLimited',count(*) FILTER(WHERE latest.state='rate_limited'),
           'aiFailed',count(*) FILTER(WHERE latest.state IN('failed','cancelled'))) AS value
-          FROM (SELECT DISTINCT ON(j.resource_id) j.state FROM codex_jobs j
+          FROM (SELECT DISTINCT ON(j.resource_id) j.state,j.resource_id FROM codex_jobs j
             JOIN source_pages p ON p.id=j.resource_id
             WHERE p.ingestion_run_id=f.cycle_id AND j.workload='runtime_review'
               AND j.resource_type='source_page'

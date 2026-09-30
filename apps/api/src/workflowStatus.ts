@@ -109,8 +109,9 @@ function codexPhase(row: WorkflowStatusRow, parse: WorkflowPhaseState): Workflow
   if (row.codexRunningCount > 0) return "active";
   if (row.codexRateLimitedCount > 0) return "rate_limited";
   if (row.codexQueuedCount > 0) return "queued";
-  if (row.codexFailedCount > 0 && row.codexSucceededCount === 0) return "failed";
-  if (row.codexSucceededCount > 0 || row.awaitingFinalStampCount > 0 || row.finalStampedCount > 0) return "complete";
+  if (row.codexFailedCount > 0) return "failed";
+  if (parse === "complete" && row.pageCount > 0 && row.codexSucceededCount >= row.pageCount) return "complete";
+  if (parse === "complete" && row.pageCount > row.codexSucceededCount) return "queued";
   if (parse === "complete" && row.candidateCount > 0) return "queued";
   return "not_started";
 }

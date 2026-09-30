@@ -1,6 +1,7 @@
 import { evidenceHash, EvidenceReviewError, type EvidenceClient, type EvidencePool } from './evidenceReviewStore.js';
 import {createHash,randomUUID} from 'node:crypto';
 import sharp from 'sharp';
+import {aiExtractionReviewReadiness} from './aiExtractionReview.js';
 import { documentSource } from './documentReview.js';
 import { openStorageFileInsideRoot } from './routes/documents.js';
 import { config } from './config.js';
@@ -116,7 +117,7 @@ export async function currentTopoSource(client: EvidenceClient,id:string,
 }
 
 export async function latestTopoRevision(client: EvidenceClient,documentId:string): Promise<Row|undefined> {
-  return (await client.query(`SELECT r.*,a.id AS approval_id,a.artifact AS approved_artifact,a.artifact_sha256
+  return (await client.query(`SELECT r.*,a.id AS approval_id,a.artifact AS approved_artifact,a.artifact_sha256,a.review_set_sha256 AS approval_review_set_sha256
     FROM topo_record_revisions r LEFT JOIN topo_export_approvals a ON a.revision_id=r.id
     WHERE r.source_document_id=$1 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId])).rows[0] as Row|undefined;
 }
@@ -125,6 +126,7 @@ export function topoReviewSetSha256(revision:Row):string {
   return evidenceHash({revisionId:revision.id,sourceEvidenceSha256:revision.source_evidence_sha256,
     inventorySha256:revision.inventory_sha256,recordsSha256:revision.records_sha256,
     verificationReceipt:revision.verification_receipt,
+    ...(revision.ai_review_set_sha256?{aiExtractionReviewSha256:revision.ai_review_set_sha256}:{}),
     ...(revision.independent_receipt?{independentReceipt:revision.independent_receipt,
       imageAssessments:revision.image_assessments}: {})});
 }
@@ -561,7 +563,11 @@ export async function topoWorkspaceProjection(client: EvidenceClient,id:string) 
     const key=`${asset.pageId}:${asset.sha256}`;
     assetIdsByRegion.set(key,[...(assetIdsByRegion.get(key)??[]),String(asset.assetId)]);
   }
-  const blockers:string[]=[];
+  const aiReview=await aiExtractionReviewReadiness(client,current.run?.id??null);
+  const blockers:string[]=[...aiReview.blockers];
+  if(revision)revision.ai_review_set_sha256=aiReview.reviewSetSha256;
+  if(revision?.approval_id&&!approvalMatchesReview(revision))
+    blockers.push('AI Extraction Review changed since approval; rebuild and review the revision');
   if(!current.captureComplete)blockers.push('Source capture or ingestion run is incomplete');
   if(!current.sourceReadable)blockers.push('Original source bytes or captured page bytes are unreadable');
   const missingImages=current.pages.filter(page=>!current.imageSha256ByPage[page.id]);
@@ -589,7 +595,7 @@ export async function topoWorkspaceProjection(client: EvidenceClient,id:string) 
           assetIds:assetIdsByRegion.get(`${page.id}:${region.sha256}`)??[]})):[]})),
     revisionId:revision?.id??null,reviewSetSha256:revision?topoReviewSetSha256(revision):null,
     reviewStatus:revision?.approval_id?'approved':'pending',ready:blockers.length===0,
-    exportReady:blockers.length===0&&Boolean(revision?.approval_id),blockers,
+    exportReady:blockers.length===0&&Boolean(revision?.approval_id)&&approvalMatchesReview(revision!),blockers,
     job,issues:(revision?.verification_receipt?.issues??[]).map((issue:Row)=>({...issue,sha256:evidenceHash(issue)})),
     imageAssessments:(revision?.image_assessments??[]).map((assessment:Row)=>({
       ...assessment,sha256:evidenceHash(assessment)})),
@@ -600,7 +606,9 @@ export async function topoWorkspaceProjection(client: EvidenceClient,id:string) 
 export async function readyTopoRevision(client: EvidenceClient,id:string):Promise<Row> {
   const current=await currentTopoSource(client,id);
   const revision=await latestTopoRevision(client,String(current.source.id));
-  const blockers:string[]=[];
+  const aiReview=await aiExtractionReviewReadiness(client,current.run?.id??null);
+  const blockers:string[]=[...aiReview.blockers];
+  if(revision)revision.ai_review_set_sha256=aiReview.reviewSetSha256;
   if(!current.captureComplete)blockers.push('Source capture or ingestion run is incomplete');
   if(!current.sourceReadable||current.pages.some(page=>!current.imageSha256ByPage[page.id]))
     blockers.push('Original source bytes or page images are unavailable');
@@ -616,4 +624,10 @@ export async function readyTopoRevision(client: EvidenceClient,id:string):Promis
   }
   if(blockers.length)throw new EvidenceReviewError(409,'topo_export_blocked',blockers.join('; '));
   return revision!;
+}
+
+function approvalMatchesReview(revision:Row):boolean {
+  const legacy={...revision};delete legacy.ai_review_set_sha256;
+  return revision.approval_review_set_sha256===topoReviewSetSha256(revision)||
+    revision.approval_review_set_sha256===topoReviewSetSha256(legacy);
 }

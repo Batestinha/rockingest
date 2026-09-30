@@ -547,6 +547,8 @@ def codex_review_exec_args(
     model: str,
     reasoning_effort: str | None = None,
     canonical_auth_path: Path = CANONICAL_CODEX_AUTH_FILE,
+    output_schema: Path | None = None,
+    images: tuple[Path, ...] = (),
 ) -> list[str]:
     args = [
         *command,
@@ -574,6 +576,10 @@ def codex_review_exec_args(
     args.extend(["-m", model])
     if reasoning_effort is not None:
         args.extend(["-c", f'model_reasoning_effort="{reasoning_effort}"'])
+    if output_schema is not None:
+        args.extend(["--output-schema", str(output_schema)])
+    for image in images:
+        args.extend(["--image", str(image)])
     args.append("-")
     return args
 

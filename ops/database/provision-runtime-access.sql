@@ -474,13 +474,23 @@ ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
   REVOKE ALL ON FUNCTIONS FROM climbing_runtime, climbing_backup, climbing_api;
 
+DO $$ BEGIN
+  IF to_regclass('public.runtime_review_completion_receipts') IS NOT NULL THEN
+    REVOKE ALL ON public.runtime_review_completion_receipts FROM climbing_runtime,climbing_api;
+    GRANT SELECT,INSERT ON public.runtime_review_completion_receipts TO climbing_runtime;
+    GRANT SELECT ON public.runtime_review_completion_receipts TO climbing_api;
+    GRANT EXECUTE ON FUNCTION rockingest_review_input_sha256(uuid),rockingest_page_review_complete(uuid),
+      rockingest_review_completion(uuid),rockingest_review_recovery_candidates() TO climbing_runtime,climbing_api;
+  END IF;
+END $$;
+
 -- This read-only predicate is shared by every page review/candidate claimer.
 DO $$ BEGIN
   IF to_regprocedure('public.rockingest_page_adjudications_complete(uuid)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_page_adjudications_complete(uuid) TO climbing_runtime, climbing_api;
   END IF;
   IF to_regprocedure('public.rockingest_document_prerequisites(uuid)') IS NOT NULL THEN
-    GRANT EXECUTE ON FUNCTION public.rockingest_document_prerequisites(uuid) TO climbing_runtime, climbing_api, climbing_backup;
+    GRANT EXECUTE ON FUNCTION public.rockingest_document_prerequisites(uuid) TO climbing_runtime, climbing_api;
   END IF;
   IF to_regprocedure('public.rockingest_cycle_allowed(uuid)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.rockingest_cycle_allowed(uuid) TO climbing_runtime, climbing_api;
@@ -563,7 +573,7 @@ BEGIN
   IF to_regprocedure('public.rockingest_document_prerequisites(uuid)') IS NOT NULL AND (
     NOT has_function_privilege('climbing_runtime', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
     OR NOT has_function_privilege('climbing_api', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
-    OR NOT has_function_privilege('climbing_backup', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
+    OR has_function_privilege('climbing_backup', 'public.rockingest_document_prerequisites(uuid)', 'EXECUTE')
     OR EXISTS (SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) acl
       WHERE p.oid=to_regprocedure('public.rockingest_document_prerequisites(uuid)') AND acl.grantee=0 AND acl.privilege_type='EXECUTE')
   ) THEN RAISE EXCEPTION 'Document prerequisite predicate privileges are invalid'; END IF;
@@ -646,6 +656,10 @@ BEGIN
        AND procedure.prokind IN ('f', 'p')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_document_prerequisites(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_input_sha256(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_review_complete(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_completion(uuid)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_recovery_candidates()')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_cycle_allowed(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_automation_allowed()')
        AND (

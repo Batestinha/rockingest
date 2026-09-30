@@ -108,7 +108,7 @@ async function verifyPdf(page, source) {
 async function startUrl(page) {
   await page.goto(origin);
   await page.getByRole("heading", { name: "Source queue" }).waitFor();
-  assert.equal(await page.getByLabel("New URL capture interval in days").inputValue(), "30");
+  assert.equal(Number(await page.getByLabel("New URL capture interval in days").inputValue()), 30);
   await page.getByLabel("URLs to monitor").fill("http://fixture.rockingest.test/guide");
   await page.getByRole("button", { name: "Add URLs" }).click();
   await page.getByRole("button", { name: "Begin ingestion" }).click();

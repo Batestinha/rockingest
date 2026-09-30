@@ -294,7 +294,7 @@ BEGIN
         has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
         OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(procedure.proacl,acldefault('f',procedure.proowner))) acl
           WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
-        OR ((NOT evidence_review_applied OR procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')) AND (
+        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0)]) AND (
           has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
           OR has_function_privilege('climbing_api', procedure.oid, 'EXECUTE')))
       )

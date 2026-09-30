@@ -41,6 +41,9 @@ class CodexJob:
 
 
 def sanitized_error_code(error: BaseException) -> str:
+    typed_code = getattr(error, "error_code", None)
+    if typed_code in {"codex_invalid_output", "codex_invalid_source_fact", "codex_runtime_unavailable"}:
+        return typed_code
     message = str(error).casefold()
     if any(marker in message for marker in (
         "not logged in", "login required", "authentication", "unauthorized", "forbidden",
@@ -52,6 +55,8 @@ def sanitized_error_code(error: BaseException) -> str:
         "429", "rate limit", "rate_limit", "too many requests", "usage limit", "temporarily limited",
     )):
         return "subscription_rate_limited"
+    if any(marker in message for marker in ("bwrap:", "permission denied", "operation not permitted", "no space left on device", "cannot allocate memory", "sandbox preflight")):
+        return "codex_runtime_unavailable"
     if "timed out" in message or "timeout" in message:
         return "codex_timeout"
     if "host pressure" in message or "safe mode" in message:
@@ -152,8 +157,7 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
     with psycopg.connect(database_url, row_factory=dict_row) as conn:
         with conn.transaction():
             if workload == "runtime_review":
-                enqueue_automatic_timeout_retries(conn)
-                enqueue_automatic_run_failure_retries(conn)
+                enqueue_automatic_review_recovery(conn)
             conn.execute(
                 """
                 UPDATE codex_jobs
@@ -180,122 +184,96 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
             return str(row["id"]) if row else None
 
 
-def enqueue_automatic_timeout_retries(conn: Any) -> int:
-    """Append bounded retries for the latest timed-out review of active pages.
-
-    A terminal failure remains in the audit trail. The unique live-job index
-    resolves races with a human retry or another worker.
-    """
+def enqueue_automatic_review_recovery(conn: Any, *, timeout_only: bool | None = None) -> int:
     rows = conn.execute(
         """
-        WITH latest_timeout AS (
-          SELECT j.id, j.resource_id, j.input_json, j.finished_at,
-            CASE
-              WHEN NOT (j.input_json ? 'automaticTimeoutRetry') THEN 0
-              WHEN j.input_json->>'automaticTimeoutRetry' ~ '^[0-2]$'
-                THEN (j.input_json->>'automaticTimeoutRetry')::integer
-              ELSE 3
-            END AS retry_count
-          FROM codex_jobs j
-          JOIN source_pages p ON p.id = j.resource_id
-          JOIN ingestion_runs r ON r.id = p.ingestion_run_id
-          WHERE j.workload = 'runtime_review' AND j.resource_type = 'source_page'
-            AND j.state = 'failed' AND j.last_error_code = 'codex_timeout'
-            AND r.status IN ('queued', 'processing', 'completed')
-            AND p.page_number < r.next_page_number AND p.image_storage_path IS NOT NULL
-            AND rockingest_automation_allowed()
-            AND rockingest_cycle_allowed(p.ingestion_run_id)
-            AND NOT EXISTS (
-              SELECT 1 FROM codex_jobs newer
-              WHERE newer.workload = j.workload AND newer.resource_type = j.resource_type
-                AND newer.resource_id = j.resource_id
-                AND (newer.created_at, newer.id) > (j.created_at, j.id)
-            )
-        )
-        INSERT INTO codex_jobs(workload, resource_type, resource_id, input_json,
-          available_at, last_error_code)
-        SELECT 'runtime_review', 'source_page', resource_id,
-          input_json || jsonb_build_object('retryOfJobId', id,
-            'automaticTimeoutRetry', retry_count + 1),
-          GREATEST(now(), finished_at + (60 * (1 << retry_count)) * interval '1 second'),
-          'codex_timeout'
-        FROM latest_timeout WHERE retry_count < 3
-        ORDER BY finished_at, id LIMIT 20
-        ON CONFLICT(workload, resource_type, resource_id)
-          WHERE state IN ('queued', 'running', 'rate_limited') DO NOTHING
-        RETURNING id, resource_id, available_at,
+        INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json,available_at,last_error_code)
+        SELECT 'runtime_review','source_page',page_id,input_json,available_at,error_code
+        FROM rockingest_review_recovery_candidates()
+        WHERE (%s::boolean IS NULL OR (error_code='codex_timeout')=%s)
+        ORDER BY available_at,page_id LIMIT 20
+        ON CONFLICT(workload,resource_type,resource_id)
+          WHERE state IN('queued','running','rate_limited') DO NOTHING
+        RETURNING id, resource_id, available_at,last_error_code,
           input_json->>'retryOfJobId' AS previous_job_id
-        """
-    ).fetchall()
+        """, [timeout_only, timeout_only]).fetchall()
     for row in rows:
-        _insert_event(
-            conn,
-            workload="runtime_review",
-            job_id=str(row["id"]),
-            run_id=str(row["resource_id"]),
-            event_type="next_retry",
-            status="waiting",
-            error_code="codex_timeout",
-            next_retry_at=row["available_at"],
-            details={"automatic": True, "retryOfJobId": str(row["previous_job_id"])},
-        )
+        _insert_event(conn, workload="runtime_review", job_id=str(row["id"]),
+            run_id=str(row["resource_id"]), event_type="next_retry", status="waiting",
+            error_code=row.get("last_error_code"), next_retry_at=row["available_at"],
+            details={"automatic": True, "retryOfJobId": row["previous_job_id"],
+                     "policyVersion": "ai-extraction-review-v2"})
+    # Persist one maintainer-visible alert per exhausted recovery series. These
+    # pages stay blocked and a new policy release can resume them automatically.
+    exhausted = conn.execute("""
+        SELECT j.id,j.resource_id,j.last_error_code FROM codex_jobs j
+        JOIN source_pages p ON p.id=j.resource_id
+        WHERE j.workload='runtime_review' AND j.resource_type='source_page' AND j.state='failed'
+          AND j.input_json->>'reviewRecoveryPolicy'='ai-extraction-review-v2'
+          AND (j.input_json->>'automaticOutputRetry'='2' OR j.input_json->>'automaticTimeoutRetry'='3'
+            OR j.input_json->>'reviewModelCalls'='6')
+          AND rockingest_cycle_allowed(p.ingestion_run_id)
+          AND NOT EXISTS(SELECT 1 FROM codex_jobs newer WHERE newer.workload=j.workload
+            AND newer.resource_type=j.resource_type AND newer.resource_id=j.resource_id
+            AND (newer.created_at,newer.id)>(j.created_at,j.id))
+          AND NOT EXISTS(SELECT 1 FROM codex_runtime_events e WHERE e.job_id=j.id
+            AND e.event_type='failure' AND e.details_json->>'recoveryExhausted'='true')
+        LIMIT 20
+        """).fetchall()
+    for row in exhausted:
+        _insert_event(conn, workload="runtime_review", job_id=str(row["id"]),
+            run_id=str(row["resource_id"]), event_type="failure", status="failed",
+            error_code=row["last_error_code"], details={"recoveryExhausted": True,
+                "policyVersion": "ai-extraction-review-v2", "requiresMaintainerFix": True})
     return len(rows)
+
+
+def enqueue_automatic_timeout_retries(conn: Any) -> int:
+    return enqueue_automatic_review_recovery(conn, timeout_only=True)
 
 
 def enqueue_automatic_run_failure_retries(conn: Any) -> int:
-    """Give the latest failed page one fresh, source-bound model attempt.
+    return enqueue_automatic_review_recovery(conn, timeout_only=False)
 
-    This also recovers existing generic failures after a model-output repair is
-    released. A second generic failure is terminal until its cause is fixed.
-    """
-    rows = conn.execute(
-        """
-        WITH latest_failure AS (
-          SELECT j.id, j.resource_id, j.input_json, j.finished_at
-          FROM codex_jobs j
-          JOIN source_pages p ON p.id = j.resource_id
-          JOIN ingestion_runs r ON r.id = p.ingestion_run_id
-          WHERE j.workload = 'runtime_review' AND j.resource_type = 'source_page'
-            AND j.state = 'failed' AND j.last_error_code = 'codex_run_failed'
-            AND NOT (j.input_json ? 'automaticRunFailureRetry')
-            AND r.status IN ('queued', 'processing', 'completed')
-            AND p.page_number < r.next_page_number AND p.image_storage_path IS NOT NULL
-            AND rockingest_automation_allowed()
-            AND rockingest_cycle_allowed(p.ingestion_run_id)
-            AND NOT EXISTS (
-              SELECT 1 FROM codex_jobs newer
-              WHERE newer.workload = j.workload AND newer.resource_type = j.resource_type
-                AND newer.resource_id = j.resource_id
-                AND (newer.created_at, newer.id) > (j.created_at, j.id)
-            )
-        )
-        INSERT INTO codex_jobs(workload, resource_type, resource_id, input_json,
-          available_at, last_error_code)
-        SELECT 'runtime_review', 'source_page', resource_id,
-          input_json || jsonb_build_object('retryOfJobId', id,
-            'automaticRunFailureRetry', 1),
-          GREATEST(now(), finished_at + interval '5 minutes'),
-          'codex_run_failed'
-        FROM latest_failure ORDER BY finished_at, id LIMIT 10
-        ON CONFLICT(workload, resource_type, resource_id)
-          WHERE state IN ('queued', 'running', 'rate_limited') DO NOTHING
-        RETURNING id, resource_id, available_at,
-          input_json->>'retryOfJobId' AS previous_job_id
-        """
-    ).fetchall()
-    for row in rows:
-        _insert_event(
-            conn,
-            workload="runtime_review",
-            job_id=str(row["id"]),
-            run_id=str(row["resource_id"]),
-            event_type="next_retry",
-            status="waiting",
-            error_code="codex_run_failed",
-            next_retry_at=row["available_at"],
-            details={"automatic": True, "retryOfJobId": str(row["previous_job_id"])},
-        )
-    return len(rows)
+
+def review_input_sha256(database_url: str, page_id: str, *, job_id: str | None = None) -> str:
+    import psycopg
+    with psycopg.connect(database_url) as conn:
+        value = conn.execute("SELECT rockingest_review_input_sha256(%s)", [page_id]).fetchone()
+        if not value or not value[0]:
+            raise RuntimeError("Review source page is unavailable")
+        if job_id is not None:
+            updated=conn.execute("""UPDATE codex_jobs SET input_json=input_json||jsonb_build_object(
+                'reviewInputSha256',%s,'reviewRecoveryPolicy','ai-extraction-review-v2',
+                'reviewModelCalls',CASE WHEN input_json->>'reviewRecoveryPolicy'='ai-extraction-review-v2'
+                  AND input_json->>'reviewInputSha256'=%s THEN COALESCE(input_json->'reviewModelCalls','0'::jsonb) ELSE '0'::jsonb END),
+                updated_at=now() WHERE id=%s AND state='running'""",[value[0],value[0],job_id])
+            if updated.rowcount != 1:
+                raise RuntimeError("Review source snapshot lost its running job")
+        return str(value[0])
+
+
+def start_review_model_call(database_url: str, job_id: str) -> None:
+    import psycopg
+    from .review_response import ReviewResponseError
+    with psycopg.connect(database_url) as conn:
+        row=conn.execute("""UPDATE codex_jobs SET input_json=jsonb_set(input_json,'{reviewModelCalls}',
+            to_jsonb(COALESCE((input_json->>'reviewModelCalls')::int,0)+1))
+              ||'{"reviewModelCallInFlight":true}'::jsonb,updated_at=now()
+            WHERE id=%s AND state='running' AND COALESCE((input_json->>'reviewModelCalls')::int,0)<6
+            RETURNING id""",[job_id]).fetchone()
+        if row is None:
+            raise ReviewResponseError("The automatic review model call budget is exhausted")
+
+
+def finish_review_model_call(database_url: str, job_id: str) -> None:
+    """Retain the output budget charge once the subprocess returns a response."""
+    import psycopg
+    with psycopg.connect(database_url) as conn:
+        row=conn.execute("""UPDATE codex_jobs SET input_json=input_json-'reviewModelCallInFlight',updated_at=now()
+            WHERE id=%s AND state='running' RETURNING id""",[job_id]).fetchone()
+        if row is None:
+            raise RuntimeError("Review model response lost its running job")
 
 
 def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:
@@ -354,15 +332,35 @@ def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:
             )
 
 
-def succeed_job(database_url: str, job: CodexJob, *, details: Mapping[str, Any] | None = None) -> None:
+def succeed_job(database_url: str, job: CodexJob, *, details: Mapping[str, Any] | None = None,
+                review_receipt: Mapping[str, Any] | None = None) -> None:
     import psycopg
 
     with psycopg.connect(database_url) as conn:
         with conn.transaction():
+            if job.workload == "runtime_review":
+                if review_receipt is None:
+                    raise RuntimeError("AI Extraction Review cannot succeed without a native completion receipt")
+                receipt = conn.execute("""
+                    INSERT INTO runtime_review_completion_receipts(job_id,review_id,source_document_id,
+                      ingestion_run_id,source_page_id,parser_version,validator_version,
+                      input_sha256,context_sha256,result_sha256)
+                    SELECT %s,rr.id,rr.source_document_id,rr.ingestion_run_id,rr.source_page_id,%s,
+                      'ai-extraction-review-v2',%s,%s,
+                      encode(sha256(convert_to((a.payload->'result')::text,'UTF8')),'hex')
+                    FROM llm_runtime_reviews rr JOIN extraction_artifacts a
+                      ON a.artifact_type='llm_runtime_review' AND a.payload->>'reviewId'=rr.id::text
+                      AND a.source_page_id=rr.source_page_id AND a.ingestion_run_id=rr.ingestion_run_id
+                    WHERE rr.id=%s AND rr.source_page_id=%s RETURNING id
+                    """, [job.id, review_receipt["parserVersion"], review_receipt["inputSha256"],
+                        review_receipt["contextSha256"], review_receipt["reviewId"], job.resource_id]).fetchone()
+                if not receipt:
+                    raise RuntimeError("Review completion receipt could not be issued")
             updated = conn.execute(
                 """
                 UPDATE codex_jobs
-                SET state = 'succeeded', finished_at = now(), updated_at = now()
+                SET input_json=input_json-'reviewModelCallInFlight',
+                    state = 'succeeded', finished_at = now(), updated_at = now()
                 WHERE id = %s AND state = 'running'
                 """,
                 [job.id],
@@ -389,7 +387,8 @@ def fail_job(database_url: str, job: CodexJob, error: BaseException) -> str:
             conn.execute(
                 """
                 UPDATE codex_jobs
-                SET state = 'failed', finished_at = now(), last_error_code = %s, updated_at = now()
+                SET input_json=input_json-'reviewModelCallInFlight',
+                    state = 'failed', finished_at = now(), last_error_code = %s, updated_at = now()
                 WHERE id = %s AND state = 'running'
                 """,
                 [code, job.id],
@@ -416,7 +415,9 @@ def rate_limit_job(database_url: str, job: CodexJob, error: BaseException) -> da
             conn.execute(
                 """
                 UPDATE codex_jobs
-                SET state = 'rate_limited',
+                SET input_json=(CASE WHEN workload='runtime_review' AND input_json->>'reviewModelCallInFlight'='true'
+                      THEN jsonb_set(input_json,'{reviewModelCalls}',to_jsonb(GREATEST(0,(input_json->>'reviewModelCalls')::int-1)))
+                      ELSE input_json END)-'reviewModelCallInFlight', state = 'rate_limited',
                     available_at = %s,
                     next_retry_at = %s,
                     started_at = NULL,
@@ -461,7 +462,9 @@ def defer_job_for_auth(database_url: str, job: CodexJob, error: BaseException) -
             updated = conn.execute(
                 """
                 UPDATE codex_jobs
-                SET state = 'queued',
+                SET input_json=(CASE WHEN workload='runtime_review' AND input_json->>'reviewModelCallInFlight'='true'
+                      THEN jsonb_set(input_json,'{reviewModelCalls}',to_jsonb(GREATEST(0,(input_json->>'reviewModelCalls')::int-1)))
+                      ELSE input_json END)-'reviewModelCallInFlight', state = 'queued',
                     available_at = %s,
                     started_at = NULL,
                     finished_at = NULL,
@@ -495,15 +498,40 @@ def defer_job_for_auth(database_url: str, job: CodexJob, error: BaseException) -
     return retry_at
 
 
+
+def defer_job_for_runtime(database_url: str, job: CodexJob, code: str, *, refund_model_call: bool = False) -> datetime:
+    import psycopg
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+    with psycopg.connect(database_url) as conn:
+        with conn.transaction():
+            updated = conn.execute("""UPDATE codex_jobs SET input_json=(CASE WHEN %s AND input_json->>'reviewModelCallInFlight'='true'
+                THEN jsonb_set(input_json,'{reviewModelCalls}',to_jsonb(GREATEST(0,(input_json->>'reviewModelCalls')::int-1))) ELSE input_json END)-'reviewModelCallInFlight',
+                state='queued',available_at=%s,
+                started_at=NULL,finished_at=NULL,next_retry_at=NULL,last_error_code=%s,updated_at=now()
+                WHERE id=%s AND state='running'""", [refund_model_call, retry_at, code, job.id])
+            if updated.rowcount != 1:
+                raise RuntimeError("Codex job lost its running-state claim")
+            _insert_event(conn, workload=job.workload,job_id=job.id,run_id=job.resource_id,
+                event_type="next_retry",status="waiting",error_code=code,next_retry_at=retry_at)
+    return retry_at
+
 def requeue_interrupted_jobs(database_url: str, workload: CodexWorkload) -> int:
     import psycopg
 
     with psycopg.connect(database_url) as conn:
         with conn.transaction():
+            if workload == "runtime_review":
+                from .heavy_job import INGESTION_WORK_ADVISORY_LOCK
+                if not conn.execute("SELECT pg_try_advisory_xact_lock(%s)",
+                                    [INGESTION_WORK_ADVISORY_LOCK]).fetchone()[0]:
+                    return 0
             rows = conn.execute(
                 """
                 UPDATE codex_jobs
-                SET state = 'queued',
+                SET input_json=(CASE WHEN workload='runtime_review' AND input_json->>'reviewModelCallInFlight'='true'
+                      THEN jsonb_set(input_json,'{reviewModelCalls}',to_jsonb(GREATEST(0,(input_json->>'reviewModelCalls')::int-1)))
+                      ELSE input_json END)-'reviewModelCallInFlight',
+                    state = 'queued',
                     available_at = now(),
                     started_at = NULL,
                     finished_at = NULL,

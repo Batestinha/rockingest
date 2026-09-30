@@ -1,3 +1,4 @@
+import {aiExtractionReviewReadiness} from '../aiExtractionReview.js';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -120,6 +121,10 @@ export async function registerDocumentWorkflowRoutes(app: FastifyInstance, candi
     topoEnabled();evidenceActor(request);
     const {id,revisionId}=z.object({id:Id,revisionId:Id}).strict().parse(request.params);
     const source=await documentSource(pool,id);
+    const run=(await pool.query(`SELECT id FROM ingestion_runs WHERE source_document_id=$1
+      ORDER BY created_at DESC,id DESC LIMIT 1`,[source.id])).rows[0];
+    const aiReview=await aiExtractionReviewReadiness(pool,run?.id??null);
+    if(aiReview.blockers.length)return reply.code(409).send({code:'topo_export_blocked',blockers:aiReview.blockers});
     const approved=(await pool.query(`SELECT a.artifact,a.artifact_sha256 FROM topo_export_approvals a
       JOIN topo_record_revisions r ON r.id=a.revision_id
       WHERE a.revision_id=$1 AND a.source_document_id=$2 AND r.source_document_id=$2`,

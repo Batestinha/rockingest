@@ -1,3 +1,4 @@
+import {aiExtractionReviewReadiness} from './aiExtractionReview.js';
 import type {EvidenceClient} from './evidenceReviewStore.js';
 import {pageRecordsSha256} from './topoRecords.js';
 
@@ -33,6 +34,11 @@ export async function sourceTopoProjection(client:EvidenceClient,documentId:stri
   if(!job&&!revision)return null;
   const source=(await client.query('SELECT sha256 FROM source_documents WHERE id=$1',[documentId])).rows[0];
   const summary=projectTopoSummary(job,revision,runId,String(source?.sha256));
+  const aiReview=await aiExtractionReviewReadiness(client,runId);
+  if(summary&&aiReview.blockers.length) {
+    summary.state=summary.state==='processing'?'processing':'needs_attention';
+    summary.reviewStatus='pending';
+  }
   const units:Row[]=revision?.source_units??[],records:Row[]=revision?.records??[];
   const checks=(await client.query(`SELECT source_page_id,source_evidence_sha256,page_records_sha256,
     decision,reviewer_user_id FROM topo_page_visual_checks WHERE source_document_id=$1

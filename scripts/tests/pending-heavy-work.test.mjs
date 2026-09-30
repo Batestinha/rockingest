@@ -22,15 +22,10 @@ test("a failed page review wakes the background worker for automatic retry", asy
   const queries = [];
   const database = { query: async (sql) => {
     queries.push(sql);
-    return { rows: [{ pending: sql.includes("last_error_code='codex_timeout'") }] };
+    return { rows: [{ pending: sql.includes("rockingest_review_recovery_candidates()") }] };
   } };
   const jobs = await pendingHeavyWork(database);
   assert.equal(jobs["rockingest-runtime-review"].background.queued, 1);
-  const recovery = queries.find(sql => sql.includes("last_error_code='codex_timeout'"));
-  assert.match(recovery, /rockingest_cycle_allowed\(p\.ingestion_run_id\)/u);
-  assert.match(recovery, /p\.page_number<r\.next_page_number/u);
-  assert.match(recovery, /NOT EXISTS \(SELECT 1 FROM codex_jobs newer/u);
-  assert.match(recovery, /automaticTimeoutRetry/u);
-  assert.match(recovery, /automaticRunFailureRetry/u);
-  assert.match(recovery, /last_error_code='codex_run_failed'/u);
+  const recovery=queries.find(sql=>sql.includes("rockingest_review_recovery_candidates()"));
+  assert.ok(recovery,"The probe must use the same native recovery policy as the controller and API");
 });

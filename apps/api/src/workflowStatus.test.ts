@@ -17,7 +17,7 @@ const base: WorkflowStatusRow = {
   codexRunningCount: 0,
   codexRateLimitedCount: 0,
   codexFailedCount: 0,
-  codexSucceededCount: 1,
+  codexSucceededCount: 10,
   pageCount: 10,
   candidateCount: 4,
   awaitingFinalStampCount: 1,
@@ -105,4 +105,13 @@ test("non-publishable final decisions complete review without demanding a Catalo
   assert.equal(status.phases.humanReview, "complete");
   assert.equal(status.phases.submission, "complete");
   assert.equal(status.nextAction, "inspect_final_decisions");
+});
+
+test("successful pages cannot hide one failed or missing required review",()=>{
+  const failed=buildSourceWorkflowStatus({...base,codexSucceededCount:9,codexFailedCount:1});
+  assert.equal(failed.phases.codex,"failed");
+  assert.notEqual(failed.currentActivity,"complete");
+  const missing=buildSourceWorkflowStatus({...base,codexSucceededCount:9});
+  assert.equal(missing.phases.codex,"queued");
+  assert.notEqual(missing.currentActivity,"complete");
 });

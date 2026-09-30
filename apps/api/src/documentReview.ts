@@ -162,7 +162,7 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
   if (source.source_kind === 'web_snapshot' && webSnapshot?.status !== 'completed')
     blockers.push(`Web capture is ${webSnapshot?.status ?? 'missing'}; finish the full source snapshot`);
   if (processing) blockers.push(pending.ocr > 0 ? 'Waiting for prerequisite OCR' : 'Processing and automated review must finish');
-  if (pending.reviewFailed > 0 && !processing) {
+  if (pending.reviewFailed > 0) {
     const runtimeJobs=await sourceRuntimeJobs(client,pages.map(page=>String(page.id)));
     const failure=reviewFailureMessage(Number(pending.reviewFailed),
       runtimeJobs.filter(job=>job.automaticRetryPending).length);

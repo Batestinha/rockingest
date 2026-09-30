@@ -20,8 +20,21 @@ def main() -> None:
             os.close(marker)
             raise RuntimeError("QA fixture: one deliberate model process failure")
     prompt = sys.stdin.read()
-    context = json.loads(prompt.split("\nContext JSON:\n", 1)[1])
+    context, _ = json.JSONDecoder().raw_decode(prompt.split("\nContext JSON:\n", 1)[1])
     reviews = []
+    schema = json.loads(pathlib.Path(args[args.index("--output-schema") + 1]).read_text())
+    def fill_nullable(value, spec):
+        if "$ref" in spec:
+            spec = schema["$defs"][spec["$ref"].rsplit("/", 1)[1]]
+        if "anyOf" in spec:
+            if value is None and any(option.get("type") == "null" for option in spec["anyOf"]):
+                return None
+            spec = next(option for option in spec["anyOf"] if option.get("type") != "null")
+        if isinstance(value, dict):
+            return {key: fill_nullable(value.get(key), field) for key, field in spec["properties"].items()}
+        if isinstance(value, list):
+            return [fill_nullable(item, spec["items"]) for item in value]
+        return value
     for page in context["contexts"]:
         text = page.get("text") or page.get("textContent") or page.get("sourceText") or ""
         image = page.get("codexImagePath")
@@ -55,7 +68,35 @@ def main() -> None:
                 "mustReviewCandidateIds": [], "confidence": 1
             }
         })
-    output.write_text(json.dumps({"schemaVersion": "codex-runtime-review-import-v1", "reviews": reviews}))
+    assert len(reviews) == 1
+    result = reviews[0]["result"]
+    del result["candidateAudit"]["deterministicCandidateCount"]
+    result["visualReadings"] = []
+    result["checklist"]["notes"] = []
+    assert "--image" in args and pathlib.Path(args[args.index("--image") + 1]).is_file()
+    result = fill_nullable(result, schema)
+    fault = args[args.index("--fault") + 1] if "--fault" in args else None
+    if fault == "invalid_json":
+        output.write_text("{not json")
+        return
+    if fault == "missing_review":
+        result = {}
+    elif fault == "wrong_schema":
+        result["findings"] = "not an array"
+    elif fault == "missing_audit":
+        del result["candidateAudit"]
+    elif fault == "foreign_candidate":
+        result["mustReviewCandidateIds"] = ["foreign-source-candidate"]
+    elif fault == "invalid_ocr_binding" and result["ocrActions"]:
+        result["ocrActions"][0]["cropSha256"] = "0" * 64
+    elif fault == "timeout":
+        import time
+        time.sleep(1900)
+    elif fault == "rate_limit":
+        raise RuntimeError("429 subscription rate limit retry-after: 5")
+    elif fault == "runtime_unavailable":
+        raise RuntimeError("bwrap: Operation not permitted")
+    output.write_text(json.dumps(result))
 
 
 if __name__ == "__main__":

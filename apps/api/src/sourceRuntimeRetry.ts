@@ -8,10 +8,10 @@ export interface SourceRuntimeJob {
 export function reviewFailureMessage(failedReviews:number,automaticRetries:number):string|null {
   if(failedReviews<=0)return null;
   if(automaticRetries>=failedReviews)
-    return 'Automated page review failed; Rockingest will retry automatically';
+    return 'AI Extraction Review is recovering automatically';
   if(automaticRetries>0)
-    return 'Rockingest is retrying failed pages; inspect other failed automated reviews';
-  return 'Automated review failed; inspect and retry the agent job';
+    return 'AI Extraction Review is recovering some pages; other pages await a maintainer fix';
+  return 'AI Extraction Review recovery is exhausted; a maintainer fix is required';
 }
 
 // Ingestion advances this checkpoint only after promoting the page's assets.
@@ -22,15 +22,10 @@ const PAGE_READY=`r.status IN('queued','processing','completed') AND p.page_numb
 export async function sourceRuntimeJobs(client:EvidenceClient,pageIds:string[]):Promise<SourceRuntimeJob[]> {
   if(!pageIds.length)return [];
   return (await client.query(`SELECT DISTINCT ON(j.resource_id) j.id AS "jobId",j.resource_id AS "pageId",
-    j.state,j.last_error_code AS "errorCode",(${PAGE_READY}) AS "checkpointReady",
-    (j.input_json ? 'automaticTimeoutRetry' OR j.input_json ? 'automaticRunFailureRetry') AS "automaticRetry",
-    (j.state='failed' AND ((j.last_error_code='codex_timeout'
-      AND (NOT (j.input_json ? 'automaticTimeoutRetry')
-        OR j.input_json->>'automaticTimeoutRetry' IN ('0','1','2')))
-      OR (j.last_error_code='codex_run_failed'
-        AND NOT (j.input_json ? 'automaticRunFailureRetry')))
-      AND ${PAGE_READY}
-      AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id))
+    CASE WHEN j.state='succeeded' AND NOT rockingest_page_review_complete(j.resource_id) THEN 'queued' ELSE j.state END AS state,j.last_error_code AS "errorCode",(${PAGE_READY}) AS "checkpointReady",
+    (j.input_json ? 'automaticTimeoutRetry' OR j.input_json ? 'automaticRunFailureRetry' OR j.input_json ? 'reviewRecoveryPolicy') AS "automaticRetry",
+    EXISTS(SELECT 1 FROM rockingest_review_recovery_candidates() recovery
+      WHERE recovery.page_id=j.resource_id AND recovery.previous_job_id=j.id)
       AS "automaticRetryPending" FROM codex_jobs j
     JOIN source_pages p ON p.id=j.resource_id JOIN ingestion_runs r ON r.id=p.ingestion_run_id
     WHERE j.workload='runtime_review' AND j.resource_type='source_page' AND j.resource_id=ANY($1::uuid[])
@@ -57,6 +52,8 @@ export async function enqueueSourceRuntimeRetry(client:EvidenceClient,
   const retryInput={...job.input_json};
   delete retryInput.automaticTimeoutRetry;
   delete retryInput.automaticRunFailureRetry;
+  delete retryInput.automaticOutputRetry;
+  delete retryInput.reviewRecoveryPolicy;
   // API authority is append-only for jobs. The enclosing source transaction
   // serializes human operations; the native unique index rejects a live race.
   const inserted=(await client.query(`INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)

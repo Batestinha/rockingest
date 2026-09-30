@@ -73,7 +73,7 @@ test('a generic page failure awaiting one worker retry is projected as automatic
 });
 test('review failure wording distinguishes pending recovery from terminal failures',()=>{
   assert.equal(reviewFailureMessage(0,0),null);
-  assert.match(reviewFailureMessage(1,1)!,/retry automatically/u);
-  assert.match(reviewFailureMessage(2,1)!,/other failed automated reviews/u);
-  assert.match(reviewFailureMessage(1,0)!,/inspect and retry/u);
+  assert.match(reviewFailureMessage(1,1)!,/recovering automatically/u);
+  assert.match(reviewFailureMessage(2,1)!,/await a maintainer fix/u);
+  assert.match(reviewFailureMessage(1,0)!,/maintainer fix is required/u);
 });

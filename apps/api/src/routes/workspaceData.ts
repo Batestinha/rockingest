@@ -158,9 +158,11 @@ const workflowSql = `
       COUNT(*) FILTER (WHERE job.state = 'running')::int AS running_count,
       COUNT(*) FILTER (WHERE job.state = 'rate_limited')::int AS rate_limited_count,
       COUNT(*) FILTER (WHERE job.state = 'failed')::int AS failed_count,
-      COUNT(*) FILTER (WHERE job.state = 'succeeded')::int AS succeeded_count
-    FROM codex_jobs job
-    WHERE
+      (SELECT count(*) FROM source_pages p WHERE p.ingestion_run_id=run.id
+        AND rockingest_page_review_complete(p.id))::int AS succeeded_count
+    FROM (SELECT DISTINCT ON(workload,resource_type,resource_id) * FROM codex_jobs
+      ORDER BY workload,resource_type,resource_id,created_at DESC,id DESC) job
+    WHERE job.workload IN('runtime_review','candidate_review') AND (
       (job.resource_type = 'ingestion_run' AND job.resource_id = run.id)
       OR (
         source.document_id IS NOT NULL
@@ -184,6 +186,7 @@ const workflowSql = `
             AND candidate.ingestion_run_id = run.id
         )
       )
+    )
   ) job_counts ON true
 `;
 

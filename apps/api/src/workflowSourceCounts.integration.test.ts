@@ -156,7 +156,7 @@ databaseTest("workflow SQL counts only the latest run and sealed receipts across
     const startedAt = performance.now(); const result = await client.query(sql, [documentId]); const elapsedMs = performance.now() - startedAt;
     assert.equal(result.rowCount, 1); const row = result.rows[0];
     for (const [field, expected] of Object.entries({ pageCount: 120, candidateCount: 1200, awaitingFinalStampCount: 1250, finalStampedCount: 600,
-      submissionCount: 2, codexQueuedCount: 8, codexRunningCount: 3, codexRateLimitedCount: 4, codexFailedCount: 2, codexSucceededCount: 1 })) assert.equal(row[field], expected, field);
+      submissionCount: 2, codexQueuedCount: 8, codexRunningCount: 3, codexRateLimitedCount: 4, codexFailedCount: 2, codexSucceededCount: 0 })) assert.equal(row[field], expected, field);
     assert.equal(row.runStatus, "completed"); assert.equal(row.lastActivityAt.toISOString(), "2030-01-02T00:00:00.000Z");
     const explain = (await client.query(`EXPLAIN(ANALYZE,FORMAT JSON) ${sql}`, [documentId])).rows[0]["QUERY PLAN"][0];
     assert.ok(elapsedMs < 5000); assert.ok(explain["Execution Time"] < 5000);

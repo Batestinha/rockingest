@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import shutil
 import json
 import os
 import re
@@ -45,7 +47,12 @@ from .codex_jobs import (
     requeue_interrupted_jobs,
     sanitized_error_code,
     succeed_job,
+    review_input_sha256,
+    start_review_model_call,
+    finish_review_model_call,
+    defer_job_for_runtime,
 )
+from .review_response import ReviewResponseError, response_schema, validate_response
 from .codex_auth import run_pending_auth_session
 from .db import Database, IngestionJob
 from .llm import build_runtime_review_request, triage_page_for_runtime_review, validate_runtime_review_result
@@ -55,7 +62,7 @@ from .parsers import PageArtifact
 
 CODEX_REVIEW_PROVIDER = "codex-local"
 CODEX_REVIEW_MODEL = "gpt-5.6-luna"
-CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v1"
+CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v2"
 
 
 def automatic_review_timeout_seconds(base_seconds: int, retry: Any) -> int:
@@ -121,6 +128,8 @@ ALLOWED_PASS_RECOMMENDATIONS = {"pass", "pass_with_manual_review", "fail"}
 class InvalidReviewFactError(ValueError):
     """An agent fact contradicts the selected immutable review context."""
 
+    error_code = "codex_invalid_source_fact"
+
 
 class UnboundReviewFactError(InvalidReviewFactError):
     """The agent used an ID or parser revision other than the selected source."""
@@ -156,25 +165,30 @@ def _bind_review_facts_with_exact_source_text(result: dict[str, Any],
             fact = value.get("expectedFact") if isinstance(value, Mapping) else None
             if not isinstance(fact, dict):
                 continue
-            if (fact.get("sourcePageId") == source_page_id
-                    and fact.get("extractionVersion") == DETERMINISTIC_PARSER_VERSION):
-                continue
             source_text = fact.get("sourceText")
-            if (not isinstance(source_text, str) or len(source_text.strip()) < 12
+            if (not isinstance(source_text, str) or not source_text.strip()
                     or not any(source_text in evidence_text for evidence_text in source_texts)):
                 raise UnboundReviewFactError(
                     f"{key}.expectedFact is not bound to exact text on the selected source page."
                 )
+            context_text = fact.get("sourceContextText")
+            if context_text is not None and (not context_text.strip() or not any(context_text in text for text in source_texts)):
+                raise UnboundReviewFactError("expectedFact.sourceContextText is not on the selected page")
+            source_rows = [row for table in (artifact or {}).get("tables", []) for row in table.get("rows", [])
+                if row.get("text") == source_text]
+            if len(source_rows) > 1 and (fact.get("tableKey") is None or fact.get("renderedTableRowIndex") is None):
+                raise UnboundReviewFactError("Repeated source rows require exact tableKey and renderedTableRowIndex")
+            if fact.get("tableKey") is not None or fact.get("renderedTableRowIndex") is not None:
+                matching_rows = [row for table in (artifact or {}).get("tables", [])
+                    if table.get("tableKey", table.get("renderedTableKey")) == fact.get("tableKey")
+                    for row in table.get("rows", [])
+                    if row.get("rowIndex") == fact.get("renderedTableRowIndex")
+                    and row.get("text") == source_text]
+                if len(matching_rows) != 1:
+                    raise UnboundReviewFactError("expectedFact table row does not match the selected source")
             fact["sourcePageId"] = source_page_id
             fact["extractionVersion"] = DETERMINISTIC_PARSER_VERSION
             rebound += 1
-    if rebound:
-        result.setdefault("warnings", []).append(
-            f"Rockingest corrected provenance identifiers for {rebound} model fact(s) "
-            "after an exact text match on this source page; inspect those findings."
-        )
-        if result.get("passRecommendation") == "pass":
-            result["passRecommendation"] = "pass_with_manual_review"
     return rebound
 
 
@@ -1070,27 +1084,27 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "For HTML route rows with a printed Opened by value other than '?' or '-', require that value in rawPayload.firstAscent. tableContext.sourceColumns alone does not supply a typed first ascent for the human proposal. Report each omission as normalization_error with expectedFact.firstAscent equal to the exact printed Opened by value and expectedFact.sourceText equal to that row's full text; also include its tableKey and renderedTableRowIndex.",
             "When a route page prints a clear sector heading or a PDF prints SECTOR n: NAME, require each route candidate from that page to preserve the sector as rawPayload.sectorName. For an omission, report normalization_error with a source-grounded expectedFact for the route row, expectedFact.sectorName set to the exact printed sector, and expectedFact.sourceContextText set to the exact heading line visible in page text or nativeLayoutText. Keep expectedFact.sourceText as the route's full source row. Use areaName or cragName only when the source explicitly establishes that parent; do not infer it from a URL slug.",
             "For a web sector page, sourceRouteTableAudit.pageSectorHeading is the captured h1, and routesMissingPageSectorName plus sectorNameSamples are hints to verify. The route's typed sectorName should preserve that h1. A table's Sub Sector cell is a distinct lower-level source fact retained in sourceColumns; do not substitute it for the page sector heading. For at least one verified missing sectorName, include expectedFact.sourceContextText equal to the exact h1 and expectedFact.sourceText equal to the exact route row, with tableKey and renderedTableRowIndex. Give a deterministicFeedback rule that applies to every route row on that sector page.",
-            "Also check named climbing places, not only routes. A clearly printed area heading or sector heading/list entry should have an area or sector candidate with the exact source name and parent context when the source supplies it. For PDF pages, inspect SECTOR headings and the staged page image. For web pages, use the page text and artifact source title together; a URL slug alone is not proof of a place name or parent. Report each source-verified missing place as missing_candidate with entityType area or sector, deterministicFeedback component route_parser, and suggestedValue.expectedFact containing entityType, displayName, sourcePageId, exact sourceText, and extractionVersion. Do not pass a page with a clearly named missing place. If the parent hierarchy is unclear, report that uncertainty and do not invent it.",
+            "Also check named climbing places, not only routes. A clearly printed area heading or sector heading/list entry should have an area or sector candidate with the exact source name and parent context when the source supplies it. For PDF pages, inspect SECTOR headings and the staged page image. For web pages, use the page text and artifact source title together; a URL slug alone is not proof of a place name or parent. Report each source-verified missing place as missing_candidate with entityType area or sector, deterministicFeedback component route_parser, and suggestedValue.expectedFact containing entityType, displayName and exact sourceText. The controller attaches provenance. Do not pass a page with a clearly named missing place. If the parent hierarchy is unclear, report that uncertainty and do not invent it.",
             "On a PDF cover, treat a visually verified climbing-area title as a place fact. In this source, BLOCOS DA BAÍA DO MEXILHOEIRO names the area Baía do Mexilhoeiro; if no area candidate preserves it, report missing_candidate with exact nativeLayoutText title as expectedFact.sourceText and exact area displayName. Check the staged image before asserting it. For each PDF SECTOR heading, also check whether the routes under that heading retain rawPayload.sectorName and report omissions with sourceContextText equal to the exact heading line.",
-            "Check every area and sector candidate against a complete printed place name. A section label, truncated plural word, approach sentence, or descriptive paragraph is not a place name. Report unsupported place candidates as wrong_candidate with currentValue.expectedFact citing the exact parser sourceText and extractionVersion; keep any distinct valid sector name in the same wording as a separate missing_candidate finding when source evidence supports it.",
+            "Check every area and sector candidate against a complete printed place name. A section label, truncated plural word, approach sentence, or descriptive paragraph is not a place name. Report unsupported place candidates as wrong_candidate with currentValue.expectedFact citing the exact parser sourceText; keep any distinct valid sector name in the same wording as a separate missing_candidate finding when source evidence supports it.",
             "Independently inspect every route candidate without a matching rendered source table row, including sourceRouteTableAudit.unmatchedRouteCandidates when provided. It may be a valid prose route, an altered duplicate of a table route, or a false route made from narrative text. Verify its complete printed name, grade, route type, and distinct source route context. A passing table-row audit does not justify extra parser claims. Report unsupported or duplicate claims as wrong_candidate or duplicate_candidate with a cited negative expectedFact. If unmatchedRouteCandidatesTruncated is true and you cannot inspect every remaining route candidate, fail and request a split review.",
-            "Return only valid JSON with schemaVersion codex-runtime-review-import-v1 and a reviews array.",
-            "Each review must include ingestionRunId, sourceDocumentId, sourcePageId, and result.",
-            "For result, include provider codex-local, model gpt-5.6-luna, promptVersion codex-local-runtime-review-v1, summary, findings, deterministicFeedback, warnings, passRecommendation, candidateAudit, checklist, and mustReviewCandidateIds.",
+            "Return the single review result object required by --output-schema, with no wrapper, prose or markdown.",
+            "Rockingest supplies all page/document/run IDs, parser versions and provider provenance. Do not output them.",
+            "Return every schema field explicitly. Use null for inapplicable optional facts. Supply your actual candidate audit and checklist; never claim checks you did not perform.",
             "Each finding must include severity, findingType, evidenceText, and entityType when the source identifies a route type. For a missing route, entityType is required and must be exactly boulder_problem, sport_route, or multipitch_route. Never use the generic value route. A boulder problem remains boulder_problem even when its grade resembles a roped-climbing grade.",
-            "For each visually verified missing route, first search deterministicCandidates for the same entityType, displayName, and full cited source row. If one exists, the route is present: do not call it missing, and correct candidateAudit counts. Otherwise include findingType missing_candidate and suggestedValue.expectedFact with the exact route entityType, displayName, sourcePageId, sourceText, extractionVersion (copy deterministicParserVersion), and grade when printed. sourceText must be an exact full source row present in the page text, rendered table, or nativeLayoutText; never invent it. This typed fact lets the parser repair worker generate a regression fixture.",
-            "For every candidate missing or altering a source-printed route description, first ascent, or EXPO warning, include a normalization_error finding with suggestedValue.expectedFact. Include exact entityType, displayName, sourcePageId, sourceText, extractionVersion and the exact printed description or firstAscent, or safetyWarnings ['EXPO']. Each asserted value must occur in the exact full sourceText row. Do the same for missing_candidate facts when these fields are printed. These field assertions are protected parser fixtures, not inferred summaries.",
+            "For each visually verified missing route, first search deterministicCandidates for the same entityType, displayName, and full cited source row. If one exists, the route is present: do not call it missing, and correct candidateAudit counts. Otherwise include findingType missing_candidate and suggestedValue.expectedFact with the exact route entityType, displayName, sourceText, and grade when printed. sourceText must be an exact full source row present in the page text, rendered table, or nativeLayoutText; never invent it. This typed fact lets the parser repair worker generate a regression fixture.",
+            "For every candidate missing or altering a source-printed route description, first ascent, or EXPO warning, include a normalization_error finding with suggestedValue.expectedFact. Include exact entityType, displayName, sourceText and the exact printed description or firstAscent, or safetyWarnings ['EXPO']. Each asserted value must occur in the exact full sourceText row. Do the same for missing_candidate facts when these fields are printed. These field assertions are protected parser fixtures, not inferred summaries.",
             "For PDF route rows also preserve the printed route number as expectedFact.sourceLabel, CS as expectedFact.sitStart=true, and the exact printed star sequence as expectedFact.classification. Copy these only when verified against the source. A route number shared by merged image cells may use sourceSharedLabelVerified true when the staged page image proves it, even if the layout text omits it from one row. For a visually blank route-name cell, use displayName '?' and sourceNameState 'source_placeholder', sourceBlankNameVerified true only after checking the staged page image; keep its printed row number in sourceLabel. Never fill a blank source name from nearby text.",
             "Check every sourcePdfRouteLabelAudit.candidatesMissingSourceLabel against the staged PDF image. If a visible number belongs to that row, report normalization_error with expectedFact.sourceLabel, exact nativeLayoutText route-line sourceText, and sourceSharedLabelVerified true when the number cell spans multiple rows. If the image does not establish a label, report uncertainty and do not guess. Do not pass with a visually numbered route missing its typed sourceLabel.",
-            "For each route candidate that the source does not support, report wrong_candidate and put currentValue.expectedFact with its exact entityType, displayName, sourcePageId, sourceText, extractionVersion, and grade when present. sourceText must be the exact cited source text of that current candidate. It normally contains the candidate name. If the parser invented a '?' route from a bare map or diagram label with no route row, keep the exact cited text without inserting '?', inspect the staged page image, and set sourceNonRouteAnnotationVerified true. This negative fixture makes false-positive parser claims repairable. Do not manufacture a source row to justify the claim.",
+            "For each route candidate that the source does not support, report wrong_candidate and put currentValue.expectedFact with its exact entityType, displayName, sourceText, and grade when present. sourceText must be the exact cited source text of that current candidate. It normally contains the candidate name. If the parser invented a '?' route from a bare map or diagram label with no route row, keep the exact cited text without inserting '?', inspect the staged page image, and set sourceNonRouteAnnotationVerified true. This negative fixture makes false-positive parser claims repairable. Do not manufacture a source row to justify the claim.",
             "A wrong_candidate finding must put expectedFact directly under finding.currentValue: {\"findingType\":\"wrong_candidate\",\"currentValue\":{\"expectedFact\":{...}}}. Never nest currentValue inside suggestedValue; that loses the typed repair fact.",
-            "For a route candidate that loses or alters any captured HTML table column, report normalization_error with suggestedValue.expectedFact.sourceColumns. Include the complete ordered array of {columnIndex, header, rawValue} copied from that exact immutable table row, plus entityType, displayName, sourcePageId, exact full-row sourceText, extractionVersion, and printed grade if any. Keep blank cell rawValue as an empty string. This is a parser regression fact; do not substitute narrative context_gap for a specific row or column mismatch.",
+            "For a route candidate that loses or alters any captured HTML table column, report normalization_error with suggestedValue.expectedFact.sourceColumns. Include the complete ordered array of {columnIndex, header, rawValue} copied from that exact immutable table row, plus entityType, displayName, exact full-row sourceText, and printed grade if any. Keep blank cell rawValue as an empty string. This is a parser regression fact; do not substitute narrative context_gap for a specific row or column mismatch.",
             "For each HTML route table finding, include expectedFact.tableKey and expectedFact.renderedTableRowIndex copied from the exact pageArtifact table and row. These two fields are mandatory when source rows have identical text, names or grades. Never infer a row identity from its route number alone.",
             "For a PDF route number spanning multiple rows, inspect its position in the staged image. Do not inherit the preceding row's number. If the shared number is unclear, omit sourceSharedLabelVerified and state the uncertainty.",
             "For a PDF row whose printed name cell is blank but whose candidate displayName is '?', inspect the staged image and preserve it as a real numbered route. In every finding about that row, including sectorName normalization errors, set expectedFact.sourceBlankNameVerified true, expectedFact.sourceNameState to source_placeholder, and expectedFact.sourceLabel to the exact printed row number. Keep expectedFact.sourceText as the unchanged nativeLayoutText row with its blank name cell. Do not confuse this with a diagram-only number.",
             "When an image shows a merged route-number cell but nativeLayoutText prints that number on a separate line, keep expectedFact.sourceText exactly as the nativeLayoutText route line without inserting the number. Put the visually verified number only in expectedFact.sourceLabel and set sourceSharedLabelVerified true. Never rewrite the source row to make a fixture pass.",
             "Each deterministicFeedback item must include severity, component, problem, and suggestedRule. When route rows are missing, include at least one item with component route_parser, an exact source row in evidenceText, and a rule to emit every source-grounded route row while retaining grades, descriptions, first ascents, and safety warnings.",
-            "For every pageArtifact.ocrRegionSet region, return exactly one result.ocrActions item with action, regionId, cropSha256 and reason. Actions: retain, suppress, retry_with_recipe, select_hypothesis, ai_transcription, uncertain.",
+            "For every pageArtifact.ocrRegionSet region, return exactly one ocrActions item with action, regionId, cropSha256 and reason. Actions: retain, suppress, retry_with_recipe, select_hypothesis, ai_transcription, uncertain.",
             "retry_with_recipe requires exactly one of: deskew_gray_psm6, contrast_psm6, adaptive_psm6, sparse_psm11, label_psm7, rotate90_psm6, rotate270_psm6, table_rules_gray_psm6, table_rules_contrast_psm6, table_rules_adaptive_psm6. No region may be retried more than twice. select_hypothesis requires an existing hypothesisId.",
             "Use retry_with_recipe only when the selected context has ocrRetryAvailable true. Otherwise mark unresolved text uncertain or transcribe it from the staged image with source-grounded evidence.",
             "ai_transcription requires visually read text, its source-normalized boundingBox contained within the crop, and role text/table/topo_label/map_label/legend/coordinate_text/chart. Preserve every diacritic and never infer missing grades.",
@@ -1101,12 +1115,12 @@ def _runtime_review_prompt(context: Mapping[str, Any]) -> str:
             "Unknown legend meanings must literally remain unknown; absent pictograms never mean false. Preserve partial/empty stars, publisher-specific rating criteria/scales, exact versus estimated chart values (estimates need nonzero uncertainty), contradictory totals, source units and duration start points. Chart totals never create routes. Never include target IDs, stamps or acceptance decisions.",
             "Use passRecommendation pass only when every parser claim on the page is source-grounded and no parser change is needed.",
             "Source-authored placeholder names such as '?' are acceptable when the parser preserves sourceNameState=source_placeholder and the source citation/table row supports the placeholder.",
-            "When codexImagePath is present and imageReadableByCodex is true, inspect that staged image before setting checkedPageImage or imagePathReviewed true.",
-            "Set result.checklist.checkedPageImage to true only after inspecting the staged image; otherwise set it to false. This exact key controls whether visually verified PDF facts can enter protected parser fixtures.",
+            "Inspect the image supplied through --image before setting checklist.checkedPageImage true. codexImagePath identifies that same staged image. Do not output an imagePathReviewed field.",
+            "Set checklist.checkedPageImage to true only after inspecting the staged image; otherwise set it to false. This exact key controls whether visually verified PDF facts can enter protected parser fixtures.",
             "Do not fail or require manual review solely because the original imageStoragePath is outside the Codex sandbox when codexImagePath is readable.",
-            "Do not create findings for cover-photo captions, photo credits, ambiguous map/approach annotations, or incidental route-style text that is not part of a route table/list/sector list or promoted candidate; record that as a warning and use pass_with_manual_review at most.",
+            "Do not create findings for cover-photo captions, photo credits, ambiguous map/approach annotations, or incidental route-style text that is not part of a route table/list/sector list or promoted candidate; record that as a warning. If it does not affect any required extracted fact and every required check is complete, it alone does not prevent pass.",
             "If the page has parser mistakes, add findings and deterministicFeedback with concrete evidenceText and suggestedRule.",
-            "If evidence is ambiguous, fail closed with pass_with_manual_review or fail.",
+            "If evidence affecting an extracted fact is ambiguous, include an explicit source-bound finding and use pass_with_manual_review or fail. Every negative recommendation must identify at least one actual finding.",
             "",
             "Context JSON:",
             json.dumps(_jsonable(context), ensure_ascii=False, separators=(",", ":")),
@@ -1185,6 +1199,8 @@ def _run_codex_exec_locked(
     run_id: str,
     model_override: str | None = None,
     reasoning_effort: str | None = None,
+    output_schema: Path | None = None,
+    images: tuple[Path, ...] = (),
 ) -> str:
     cwd = cwd or Path.cwd()
     command = _codex_command()
@@ -1202,6 +1218,8 @@ def _run_codex_exec_locked(
             codex_home=Path(child_environment["CODEX_HOME"]),
             model=model,
             reasoning_effort=reasoning_effort,
+            output_schema=output_schema,
+            images=images,
         )
         process: subprocess.Popen[str] | None = None
         try:
@@ -1255,7 +1273,7 @@ def _run_codex_exec_locked(
             else stdout
         )
         if not text.strip():
-            raise RuntimeError("Codex runtime review returned an empty response.")
+            raise ReviewResponseError("Codex runtime review returned an empty response.")
         return text.strip()
 
 
@@ -1290,242 +1308,82 @@ def _review_contexts_for_events(context: Mapping[str, Any]) -> list[Mapping[str,
     return [item for item in contexts if isinstance(item, Mapping)] if isinstance(contexts, list) else []
 
 
-def _missing_runtime_review_record(review_context: Mapping[str, Any], *, reason: str) -> dict[str, Any]:
-    deterministic_count = review_context.get("deterministicCandidateCount")
-    if not isinstance(deterministic_count, int) or deterministic_count < 0:
-        deterministic_count = 0
-    page_number = _context_page_number(review_context)
-    page_label = f"page {page_number}" if page_number else "the selected page"
-    summary = f"Codex runtime review did not return a review for {page_label}. {reason}"
-    return {
-        "ingestionRunId": str(review_context["ingestionRunId"]),
-        "sourceDocumentId": str(review_context["sourceDocumentId"]),
-        "sourcePageId": str(review_context["sourcePageId"]),
-        "deterministicCandidateCount": deterministic_count,
-        "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
-        "result": {
-            "provider": CODEX_REVIEW_PROVIDER,
-            "model": CODEX_REVIEW_MODEL,
-            "promptVersion": CODEX_REVIEW_PROMPT_VERSION,
-            "summary": {"overallAssessment": summary},
-            "findings": [
-                {
-                    "severity": "medium",
-                    "findingType": "other",
-                    "evidenceText": summary,
-                }
-            ],
-            "deterministicFeedback": [],
-            "warnings": [summary],
-            "passRecommendation": "fail",
-            "candidateAudit": {
-                "deterministicCandidateCount": deterministic_count,
-                "reviewedCandidateCount": 0,
-                "acceptedCandidateCount": 0,
-                "suspectCandidateCount": deterministic_count,
-                "rejectedCandidateCount": 0,
-                "notes": [summary],
-            },
-            "checklist": {
-                "checkedEveryCandidate": False,
-                "checkedPageImage": False,
-                "checkedFalsePositiveRoutes": False,
-                "checkedWrongGrades": False,
-                "checkedMalformedOcr": False,
-                "checkedMissingRows": False,
-                "checkedPlaceholderRows": False,
-                "notes": [summary],
-            },
-            "mustReviewCandidateIds": [],
-            "confidence": 0,
-        },
-    }
-
-
 def _normalize_auto_review_records(payload: Any, review_contexts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    try:
-        return normalize_review_records(payload)
-    except (TypeError, ValueError):
-        # A malformed model response cannot be imported as evidence. Record a
-        # bounded failed review for each selected page so its OCR regions remain
-        # explicit human work rather than silently blocking the whole run.
-        return [
-            _missing_runtime_review_record(
-                review_context,
-                reason="The Codex response did not conform to the review import schema; manual review is required.",
-            )
-            for review_context in review_contexts
-        ]
+    if len(review_contexts) != 1:
+        raise ReviewResponseError("Automatic review requires exactly one selected page")
+    context = dict(review_contexts[0])
+    result = validate_response(payload, context)
+    return [{"ingestionRunId": context["ingestionRunId"],
+             "sourceDocumentId": context["sourceDocumentId"],
+             "sourcePageId": context["sourcePageId"],
+             "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
+             "deterministicCandidateCount": context["deterministicCandidateCount"],
+             "result": result}]
 
 
 def _coerce_auto_review_records(
     review_records: Sequence[dict[str, Any]],
     review_contexts: Sequence[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    contexts_by_page_id = {
-        str(review_context["sourcePageId"]): review_context
-        for review_context in review_contexts
-        if isinstance(review_context.get("sourcePageId"), str) and review_context.get("sourcePageId")
-    }
-    records_by_page_id: dict[str, dict[str, Any]] = {}
-    duplicate_count = 0
-    unexpected_count = 0
+    if len(review_records) != len(review_contexts) or not review_records:
+        raise ReviewResponseError("The model did not return every selected page review")
+    contexts = {str(context["sourcePageId"]): context for context in review_contexts}
+    seen: set[str] = set()
+    rebound = 0
     for record in review_records:
-        source_page_id = str(record.get("sourcePageId") or "")
-        if source_page_id not in contexts_by_page_id:
-            unexpected_count += 1
-            continue
-        if source_page_id in records_by_page_id:
-            duplicate_count += 1
-        records_by_page_id[source_page_id] = record
-
-    synthesized_count = 0
-    synthesized_ocr_action_count = 0
-    rebound_fact_count = 0
-    coerced: list[dict[str, Any]] = []
-    for review_context in review_contexts:
-        source_page_id = str(review_context.get("sourcePageId") or "")
-        record = records_by_page_id.get(source_page_id)
-        if record is None:
-            reason_parts = ["A failed diagnostic review was inserted so campaign automation can leave the missing-review state."]
-            if not review_records:
-                reason_parts.insert(0, "The Codex response contained no review records.")
-            if unexpected_count:
-                reason_parts.insert(0, f"The Codex response contained {unexpected_count} review record(s) for unselected page(s).")
-            record = _missing_runtime_review_record(review_context, reason=" ".join(reason_parts))
-            synthesized_count += 1
-        # The selected immutable page owns runtime provenance. A model can
-        # mistype a UUID while still identifying the selected page correctly.
-        record["ingestionRunId"] = str(review_context.get("ingestionRunId") or record.get("ingestionRunId") or "")
-        record["sourceDocumentId"] = str(review_context.get("sourceDocumentId") or record.get("sourceDocumentId") or "")
-        record["sourcePageId"] = source_page_id
+        page_id = str(record.get("sourcePageId") or "")
+        if page_id not in contexts or page_id in seen:
+            raise ReviewResponseError("The model returned an unselected or duplicate page review")
+        seen.add(page_id)
+        context = contexts[page_id]
+        for key in ("ingestionRunId", "sourceDocumentId"):
+            record[key] = context.get(key, record.get(key))
         record["deterministicParserVersion"] = DETERMINISTIC_PARSER_VERSION
-        record["deterministicCandidateCount"] = review_context.get(
-            "deterministicCandidateCount", record.get("deterministicCandidateCount", 0)
-        )
-        page_artifact = review_context.get("pageArtifact")
-        region_set = page_artifact.get("ocrRegionSet") if isinstance(page_artifact, Mapping) else None
-        regions = region_set.get("regions") if isinstance(region_set, Mapping) else None
-        # Keep the validated result in the record. Otherwise an unsafe action
-        # survives this pass, gets counted as covering its region, and is only
-        # discarded during import after the missing-action repair has run.
-        result = normalize_review_result(record)
-        rebound_fact_count += _bind_review_facts_with_exact_source_text(result, review_context, source_page_id)
-        _assert_review_fact_bindings(result, source_page_id, DETERMINISTIC_PARSER_VERSION)
-        _assert_review_fact_consistency(result, review_context)
-        record["result"] = result
-        if isinstance(regions, list):
-            existing_actions = result.get("ocrActions") if isinstance(result.get("ocrActions"), list) else []
-            actions_by_region = {
-                str(action.get("regionId")): action
-                for action in existing_actions
-                if isinstance(action, dict) and isinstance(action.get("regionId"), str)
-            }
-            complete_actions: list[dict[str, Any]] = []
-            missing_actions = 0
-            unavailable_retries = 0
-            invalid_actions = 0
-            for region in regions:
-                if not isinstance(region, Mapping):
-                    continue
-                region_id = region.get("regionId")
-                crop_sha256 = region.get("cropSha256")
-                if not isinstance(region_id, str) or not isinstance(crop_sha256, str):
-                    continue
-                action = actions_by_region.get(region_id)
-                prior_action = region.get("adjudication")
-                repeated_retry = (
-                    isinstance(action, dict)
-                    and action.get("action") == "retry_with_recipe"
-                    and (
-                        isinstance(region.get("retryCount"), int) and region["retryCount"] >= 2
-                        or isinstance(prior_action, Mapping)
-                        and prior_action.get("action") == "retry_with_recipe"
-                        and prior_action.get("recipe") == action.get("recipe")
-                    )
-                )
-                if (isinstance(action, dict) and action.get("cropSha256") == crop_sha256
-                        and action.get("action") == "retry_with_recipe"
-                        and review_context.get("ocrRetryAvailable") is False):
-                    unavailable_retries += 1
-                    complete_actions.append({
-                        "action": "uncertain", "regionId": region_id,
-                        "cropSha256": crop_sha256,
-                        "reason": "Codex requested an OCR retry, but this source has no processing generation; manual review is required.",
-                    })
-                    continue
-                if isinstance(action, dict) and action.get("cropSha256") == crop_sha256 and not repeated_retry:
-                    from .ocr_regions import apply_action
-                    try:
-                        apply_action(region, action, runtime_review_id="source-binding-preflight",
-                                     previous_retry_count=int(region.get("retryCount", 0)))
-                    except (KeyError, TypeError, ValueError):
-                        invalid_actions += 1
-                    else:
-                        complete_actions.append(action)
-                        continue
-                missing_actions += 1
-                complete_actions.append({
-                    "action": "uncertain",
-                    "regionId": region_id,
-                    "cropSha256": crop_sha256,
-                    "reason": "Codex returned no safe evidence-bound action for this region; manual review is required.",
-                })
-            if missing_actions or unavailable_retries:
-                result["ocrActions"] = complete_actions
-                result["passRecommendation"] = "pass_with_manual_review"
-                warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
-                if missing_actions:
-                    warnings.append(
-                        f"Synthesized {missing_actions} explicit uncertain OCR action(s) for uncovered source regions."
-                    )
-                if unavailable_retries:
-                    warnings.append(
-                        f"Deferred {unavailable_retries} Codex OCR retry request(s) because this source has no processing generation; manual review is required."
-                    )
-                if invalid_actions:
-                    warnings.append(
-                        f"Discarded {invalid_actions} OCR action(s) that failed immutable source binding; manual review remains required."
-                    )
-                result["warnings"] = warnings
-                checklist = result.get("checklist")
-                if isinstance(checklist, dict):
-                    checklist["checkedMalformedOcr"] = False
-                synthesized_ocr_action_count += missing_actions + unavailable_retries
-        readings = result.get("visualReadings")
-        if isinstance(readings, list) and readings:
-            from .visual_observations import validate_visual_reading_binding
-            retry_regions = {
-                action.get("regionId") for action in result.get("ocrActions", [])
-                if isinstance(action, dict) and action.get("action") == "retry_with_recipe"
-            }
-            supported: list[dict[str, Any]] = []
-            rejected = 0
-            for reading in readings:
-                try:
-                    if not isinstance(region_set, Mapping) or reading["regionId"] in retry_regions:
-                        raise ValueError("Visual reading has no final immutable source crop")
-                    validate_visual_reading_binding(reading, region_set)
-                except (KeyError, TypeError, ValueError):
-                    rejected += 1
-                    continue
-                supported.append(reading)
-            if rejected:
-                result["visualReadings"] = supported
-                result.setdefault("warnings", []).append(
-                    f"Discarded {rejected} visual reading(s) outside final immutable source crops; manual review remains required."
-                )
-                if result.get("passRecommendation") == "pass":
-                    result["passRecommendation"] = "pass_with_manual_review"
-        coerced.append(record)
-
-    return coerced, {
-        "synthesizedReviewCount": synthesized_count,
-        "unexpectedReviewCount": unexpected_count,
-        "duplicateReviewCount": duplicate_count,
-        "synthesizedOcrActionCount": synthesized_ocr_action_count,
-        "reboundFactCount": rebound_fact_count,
-    }
+        record["deterministicCandidateCount"] = context.get("deterministicCandidateCount", 0)
+        result = record["result"]
+        rebound += _bind_review_facts_with_exact_source_text(result, context, page_id)
+        _assert_review_fact_bindings(result, page_id, DETERMINISTIC_PARSER_VERSION)
+        _assert_review_fact_consistency(result, context)
+        from .ocr_regions import apply_action, validate_action
+        from .visual_observations import validate_visual_reading, validate_visual_reading_binding
+        region_set = (context.get("pageArtifact") or {}).get("ocrRegionSet") or {}
+        regions = {region["regionId"]: region for region in region_set.get("regions", [])}
+        actions = result.get("ocrActions", [])
+        if len(actions) > 256 or len(actions) != len(regions):
+            raise ReviewResponseError("Every source region requires one explicit OCR action")
+        action_ids: set[str] = set()
+        for action in actions:
+            try:
+                validate_action(action)
+                region = regions[action["regionId"]]
+                if action["regionId"] in action_ids:
+                    raise ValueError("Duplicate OCR action")
+                action_ids.add(action["regionId"])
+                if action["action"] == "retry_with_recipe" and context.get("ocrRetryAvailable") is False:
+                    raise ValueError("OCR retry is unavailable; inspect the image and return an explicit assessment")
+                prior_action = region.get("adjudication") or {}
+                if action["action"] == "retry_with_recipe" and prior_action.get("action") == "retry_with_recipe" and prior_action.get("recipe") == action.get("recipe"):
+                    raise ValueError("The same OCR retry recipe has already failed")
+                apply_action(region, action, runtime_review_id="source-binding-preflight",
+                             previous_retry_count=int(region.get("retryCount", 0)))
+            except (KeyError, TypeError, ValueError) as error:
+                raise ReviewResponseError("Invalid OCR action or source region binding") from error
+        readings = result.get("visualReadings", [])
+        if len(readings) > 250:
+            raise ReviewResponseError("Visual reading count exceeds the source feature bound")
+        for reading in readings:
+            try:
+                validate_visual_reading(reading)
+                validate_visual_reading_binding(reading, region_set)
+                if any(action["regionId"] == reading["regionId"] and action["action"] == "retry_with_recipe" for action in actions):
+                    raise ValueError("Visual reading requires a final immutable crop")
+            except (KeyError, TypeError, ValueError) as error:
+                raise ReviewResponseError("Invalid visual reading or immutable crop binding") from error
+        # Manual imports retain their compatibility adapter. Automatic imports
+        # reach it only after all model-owned fields have passed strict checks.
+        record["result"] = normalize_review_result(record)
+    return list(review_records), {"synthesizedReviewCount": 0, "unexpectedReviewCount": 0,
+        "duplicateReviewCount": 0, "synthesizedOcrActionCount": 0, "reboundFactCount": rebound}
 
 
 def _write_runtime_review_campaign_event(
@@ -1560,12 +1418,35 @@ def _write_runtime_review_campaign_event(
     )
 
 
+
+def runtime_review_preflight() -> None:
+    child = codex_child_process_config()
+    if not shutil.which(_codex_command()[0]) or not shutil.which("bwrap"):
+        raise RuntimeError("Review runtime executable is unavailable")
+    with disposable_codex_directory(prefix="codex-review-preflight-") as workspace:
+        workspace.chmod(0o711)
+        probe = workspace / "probe"
+        probe.write_text("ready", encoding="ascii")
+        probe.chmod(0o444)
+        process = subprocess.run(["bwrap", "--unshare-all", "--die-with-parent",
+            "--ro-bind", "/", "/", "--ro-bind", str(workspace), "/evidence", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--", "/bin/sh", "-c", 'test "$(cat "$1")" = ready && test -w /tmp', "preflight", "/evidence/probe"],
+            timeout=15, capture_output=True, **codex_popen_kwargs(child))
+        if process.returncode:
+            raise RuntimeError("Review runtime sandbox preflight failed")
+
 def auto_review_once(
     database_url: str,
     *,
     timeout_seconds: int,
     mode: ReviewMode = "all_pages",
 ) -> dict[str, Any]:
+    try:
+        runtime_review_preflight()
+    except Exception:
+        record_readiness(database_url, ready=False, error_code="codex_runtime_unavailable")
+        return {"action": "runtime_unavailable", "errorCode": "codex_runtime_unavailable"}
+    record_readiness(database_url, ready=True)
     pending_id = next_job_id(database_url, "runtime_review")
     if not pending_id:
         return {"action": "idle"}
@@ -1585,22 +1466,32 @@ def auto_review_once(
             fail_job(database_url, queue_job, error)
             return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
 
-        context = export_review_contexts(
-            database_url,
-            ingestion_run_id=document["ingestion_run_id"],
-            source_page_id=queue_job.resource_id,
-            limit=1,
-            mode=mode,
-            include_reviewed=bool(queue_job.input_payload.get("ocrRetry") or queue_job.input_payload.get("postAdjudicationReview")),
-        )
+        try:
+            input_sha256 = review_input_sha256(database_url, queue_job.resource_id, job_id=queue_job.id)
+            context = export_review_contexts(
+                database_url,
+                ingestion_run_id=document["ingestion_run_id"],
+                source_page_id=queue_job.resource_id,
+                limit=1,
+                mode=mode,
+                include_reviewed=True,
+            )
+            if review_input_sha256(database_url, queue_job.resource_id) != input_sha256:
+                raise RuntimeError("Review runtime evidence changed during context preparation")
+        except Exception as error:
+            defer_job_for_runtime(database_url, queue_job, "codex_runtime_unavailable")
+            return {"action": "runtime_unavailable", "jobId": queue_job.id,
+                    "errorCode": "codex_runtime_unavailable"}
+        context.pop("instructions", None)
         context["postAdjudicationReview"] = bool(queue_job.input_payload.get("postAdjudicationReview"))
         context["contexts"] = [
             item for item in context["contexts"]
             if isinstance(item, Mapping) and str(item.get("sourcePageId")) == queue_job.resource_id
         ]
         if not context["contexts"]:
-            succeed_job(database_url, queue_job, details={"result": "already_reviewed"})
-            return {"action": "already_reviewed", "jobId": queue_job.id}
+            error = ReviewResponseError("The selected source page context is unavailable")
+            fail_job(database_url, queue_job, error)
+            return {"action": "failed", "jobId": queue_job.id, "errorCode": sanitized_error_code(error)}
 
         db = Database(database_url)
         ingestion_job = _runtime_review_document_job(document)
@@ -1624,61 +1515,54 @@ def auto_review_once(
         try:
             with disposable_codex_directory(prefix="codex-runtime-review-workspace-") as workspace:
                 staged_context = _stage_runtime_review_images(context, workspace)
+                if any(not item.get("imageReadableByCodex") for item in staged_context["contexts"]):
+                    raise ReviewResponseError("The immutable source page image could not be staged")
+                schema_path = workspace / "review-response.schema.json"
+                schema_path.write_text(json.dumps(response_schema()), encoding="utf-8")
+                schema_path.chmod(0o444)
+                image_digests = []
+                for item in staged_context["contexts"]:
+                    with Path(item["codexImagePath"]).open("rb") as image_file:
+                        image_digests.append(hashlib.file_digest(image_file, "sha256").hexdigest())
+                context_sha256 = hashlib.sha256(json.dumps({"context": context, "images": image_digests},
+                    sort_keys=True, default=_jsonable).encode()).hexdigest()
                 prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
-                stage = "codex_exec"
-                response_text = _run_codex_exec_locked(
-                    _runtime_review_prompt(staged_context),
-                    timeout_seconds=review_timeout_seconds,
-                    cwd=workspace,
-                    run_id=queue_job.id,
-                )
-                response_length = len(response_text)
-                stage = "parse_response"
-                try:
-                    payload = json.loads(_extract_json_object_text(response_text))
-                except json.JSONDecodeError as first_error:
-                    # A malformed handoff is a model output failure, not an
-                    # assessment of the source page. Give the built-in agent
-                    # one fresh attempt with the same staged evidence.
-                    stage = "retry_malformed_response"
-                    response_text = _run_codex_exec_locked(
-                        _runtime_review_prompt(staged_context)
-                        + f"\nYour previous response was invalid JSON at line {first_error.lineno}, column {first_error.colno}."
-                        + " Review the source again and return one complete valid JSON object with no prose or markdown.",
-                        timeout_seconds=review_timeout_seconds,
-                        cwd=workspace,
-                        run_id=queue_job.id,
-                    )
-                    response_length = len(response_text)
-                    stage = "parse_response"
-                    payload = json.loads(_extract_json_object_text(response_text))
-                stage = "normalize_review"
-                review_records = _normalize_auto_review_records(payload, review_contexts)
-                try:
-                    review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
-                except InvalidReviewFactError as first_error:
-                    # Contradictory facts cannot become parser fixtures. Let
-                    # the built-in reviewer correct its own source assessment.
-                    stage = "retry_invalid_fact"
-                    response_text = _run_codex_exec_locked(
-                        _runtime_review_prompt(staged_context)
-                        + f"\nYour previous response had an invalid source fact: {first_error}"
-                        + " Reinspect the source and deterministicCandidates. Correct or withdraw the claim;"
-                        + " copy the exact selected page ID and parser version into every expectedFact."
-                        + " Return one complete valid JSON object.",
-                        timeout_seconds=review_timeout_seconds,
-                        cwd=workspace,
-                        run_id=queue_job.id,
-                    )
-                    response_length = len(response_text)
-                    stage = "parse_response"
-                    payload = json.loads(_extract_json_object_text(response_text))
-                    stage = "normalize_review"
-                    review_records = _normalize_auto_review_records(payload, review_contexts)
-                    review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
+                prompt = _runtime_review_prompt(staged_context)
+                for attempt in range(2):
+                    try:
+                        stage = "codex_exec"
+                        start_review_model_call(database_url, queue_job.id)
+                        response_text = _run_codex_exec_locked(prompt,
+                            timeout_seconds=review_timeout_seconds, cwd=workspace, run_id=queue_job.id,
+                            output_schema=schema_path, images=images)
+                        finish_review_model_call(database_url, queue_job.id)
+                        response_length = len(response_text)
+                        stage = "parse_response"
+                        payload = json.loads(response_text)
+                        stage = "validate_review"
+                        review_records = _normalize_auto_review_records(payload, review_contexts)
+                        review_records, record_stats = _coerce_auto_review_records(review_records, review_contexts)
+                        break
+                    except (json.JSONDecodeError, ReviewResponseError, InvalidReviewFactError) as error:
+                        if attempt:
+                            if isinstance(error, json.JSONDecodeError):
+                                raise ReviewResponseError("The reviewer returned malformed JSON twice") from error
+                            raise
+                        # One focused correction per job, including both schema
+                        # and source-fact errors. Never three calls in one job.
+                        correction = "Malformed JSON" if isinstance(error, json.JSONDecodeError) else str(error)
+                        prompt = _runtime_review_prompt(staged_context) + "\nCorrection required: " + correction
+                        prompt += "\nReinspect the same source. Return the complete object required by the output schema."
             stage = "import_review"
             review_ids = import_reviews(database_url, {"reviews": review_records},
                 review_only=bool(queue_job.input_payload.get("postAdjudicationReview")))
+            if len(review_ids) != 1:
+                raise ReviewResponseError("Native import did not return exactly one review")
+            stage = "record_completion"
+            succeed_job(database_url, queue_job, details={"reviewCount": len(review_ids)},
+                review_receipt={"reviewId": review_ids[0], "inputSha256": input_sha256,
+                    "contextSha256": context_sha256, "parserVersion": DETERMINISTIC_PARSER_VERSION})
         except Exception as error:
             code = sanitized_error_code(error)
             diagnostic: dict[str, Any] = {
@@ -1702,6 +1586,9 @@ def auto_review_once(
             if code == "subscription_rate_limited":
                 retry_at = rate_limit_job(database_url, queue_job, error)
                 action = "rate_limited"
+            elif code in {"codex_runtime_unavailable", "host_pressure"}:
+                retry_at = defer_job_for_runtime(database_url, queue_job, code, refund_model_call=stage=="codex_exec")
+                action = "runtime_unavailable"
             elif code == "codex_auth_unavailable":
                 retry_at = defer_job_for_auth(database_url, queue_job, error)
                 record_readiness(database_url, ready=False, error_code=code)
@@ -1753,7 +1640,6 @@ def auto_review_once(
                     "confidence": result.get("confidence"),
                 },
             )
-        succeed_job(database_url, queue_job, details={"reviewCount": len(review_ids)})
         if not queue_job.input_payload.get("postAdjudicationReview"):
             enqueue_post_adjudication_review(database_url, queue_job, document)
         return {
@@ -1774,8 +1660,8 @@ def auto_review_loop(
     run_once: bool,
     mode: ReviewMode,
 ) -> None:
-    requeue_interrupted_jobs(database_url, "runtime_review")
     while True:
+        requeue_interrupted_jobs(database_url, "runtime_review")
         auth_result = run_pending_auth_session(database_url)
         if auth_result.get("action") != "idle":
             print(json.dumps(_jsonable(auth_result), sort_keys=True), flush=True)
@@ -1785,7 +1671,6 @@ def auto_review_loop(
             continue
         try:
             validate_codex_auth_file(CANONICAL_CODEX_AUTH_FILE)
-            record_readiness(database_url, ready=True)
         except Exception:
             record_readiness(database_url, ready=False, error_code="codex_auth_unavailable")
             if run_once:

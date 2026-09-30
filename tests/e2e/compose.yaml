@@ -11,7 +11,7 @@ services:
       dockerfile: tests/e2e/Dockerfile.caddy
     volumes:
       - ./apps/web/Caddyfile:/etc/caddy/Caddyfile:ro,z
-      - ./apps/web/dist:/srv:ro,z
+      - ${QA_UI_WEB_DIST_ROOT:-./apps/web/dist}:/srv:ro,z
 
   console:
     image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-caddy:local
@@ -202,6 +202,8 @@ services:
       - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:ro,z
       - ./workers/ingestion/src/climbing_ingest_worker/codex_environment.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_environment.py:ro,z
       - ./workers/ingestion/src/climbing_ingest_worker/codex_review.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_review.py:ro,z
+      - ./workers/ingestion/src/climbing_ingest_worker/review_response.py:/app/workers/ingestion/src/climbing_ingest_worker/review_response.py:ro,z
+      - ./workers/ingestion/src/climbing_ingest_worker/codex_jobs.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_jobs.py:ro,z
       - ./tests/e2e/services/runtime_model.py:/app/tests/e2e/services/runtime_model.py:ro,z
       - ${QA_REVIEW_STATE_ROOT:-./.topo-qa/review-state}:/run/qa-review-state:rw,z
 

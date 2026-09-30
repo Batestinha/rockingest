@@ -65,6 +65,10 @@ test('native HTTP exports reject every unresolved source, model, citation, image
        options.independent===false?null:JSON.stringify({issues:[]})]);
   }
   try {
+    await blocked('missing_ai_review','AI Extraction Review is incomplete');
+    const historical=await app.inject({method:'GET',url:`${exportPath}/${randomUUID()}`,headers:{host:context.host,cookie:context.cookie}});
+    assert.equal(historical.statusCode,409);assert.equal(historical.json().code,'topo_export_blocked');
+    reports.push({gate:'historical_export_missing_ai_review',status:historical.statusCode});
     await blocked('missing_inventory','Source inventory and records have not been built');
     await revision(undefined,{independent:false});
     await blocked('missing_independent_passes','Independent source census');

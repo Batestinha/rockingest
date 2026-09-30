@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from climbing_ingest_worker.db import IngestionJob, _runtime_review_checked_every_candidate
+from climbing_ingest_worker.review_response import ReviewResponseError
 from climbing_ingest_worker.codex_review import (
     CODEX_REVIEW_MODEL,
     CODEX_REVIEW_PROMPT_VERSION,
@@ -353,11 +354,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             })
         }
 
-        records, stats = _coerce_auto_review_records([record], [context])
-
-        self.assertEqual(records[0]["result"]["ocrActions"][0]["action"], "uncertain")
-        self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
-        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records([record], [context])
 
     def test_auto_review_defers_retry_without_processing_generation(self) -> None:
         context = {
@@ -378,14 +376,10 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                 }],
             },
         }
-        records, stats = _coerce_auto_review_records([record], [context])
-        result = normalize_review_result(records[0])
-        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
-        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
-        self.assertIn("no processing generation", result["warnings"][-1])
-        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records([record], [context])
 
-    def test_malformed_auto_review_becomes_explicit_manual_ocr_review(self) -> None:
+    def test_malformed_auto_review_is_rejected_without_synthetic_import(self) -> None:
         context = {
             "ingestionRunId": "run-1",
             "sourceDocumentId": "document-1",
@@ -394,13 +388,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                 "regionId": "region-1", "cropSha256": "a" * 64,
             }]}},
         }
-        records = _normalize_auto_review_records({"reviews": [{"result": {"summary": {}}}]}, [context])
-        coerced, stats = _coerce_auto_review_records(records, [context])
-        result = normalize_review_result(coerced[0])
-        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
-        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
-        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
-        self.assertIn("did not conform", result["summary"]["overallAssessment"])
+        with self.assertRaises(ReviewResponseError):
+            _normalize_auto_review_records({"reviews": [{"result": {"summary": {}}}]}, [context])
 
     def test_invalid_visual_reading_is_discarded_with_manual_review(self) -> None:
         result = normalize_review_result({"result": {
@@ -428,12 +417,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                       "ocrActions": [{"action": "retain", "regionId": "region-1",
                                       "cropSha256": "a" * 64, "reason": "The printed text is legible."}],
                   }}
-        records, _ = _coerce_auto_review_records([record], [context])
-        result = records[0]["result"]
-        self.assertEqual(result["visualReadings"], [good])
-        self.assertEqual(result["ocrActions"][0]["action"], "retain")
-        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
-        self.assertIn("Discarded 1 visual reading", result["warnings"][-1])
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records([record], [context])
 
     def test_auto_review_coercion_replaces_unsafe_action_before_import(self) -> None:
         context = {
@@ -462,13 +447,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             },
         }
 
-        records, stats = _coerce_auto_review_records([record], [context])
-        result = normalize_review_result(records[0])
-
-        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
-        self.assertEqual(len(result["ocrActions"]), 1)
-        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
-        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records([record], [context])
 
     def test_auto_review_discards_hypothesis_not_bound_to_region(self) -> None:
         context = {"ingestionRunId": "run-1", "sourceDocumentId": "document-1",
@@ -485,12 +465,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                           "reason": "Claimed to be the selected source text.",
                       }],
                   }}
-        records, stats = _coerce_auto_review_records([record], [context])
-        result = records[0]["result"]
-        self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
-        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
-        self.assertEqual(stats["synthesizedOcrActionCount"], 1)
-        self.assertTrue(any("immutable source binding" in warning for warning in result["warnings"]))
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records([record], [context])
 
     def test_auto_review_coercion_replaces_repeated_or_exhausted_ocr_retry(self) -> None:
         for retry_count, proposed_recipe in ((1, "table_rules_contrast_psm6"), (2, "contrast_psm6")):
@@ -524,12 +500,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                     },
                 }
 
-                records, stats = _coerce_auto_review_records([record], [context])
-                result = normalize_review_result(records[0])
-
-                self.assertEqual(stats["synthesizedOcrActionCount"], 1)
-                self.assertEqual(result["ocrActions"][0]["action"], "uncertain")
-                self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+                with self.assertRaises(ReviewResponseError):
+                    _coerce_auto_review_records([record], [context])
 
     def test_run_codex_exec_reports_timeouts(self) -> None:
         child = CodexChildProcessConfig(12002, 12003, {
@@ -666,26 +638,19 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(events, ["communicated", "reaped", "synchronized"])
 
     def test_coerce_auto_review_records_synthesizes_missing_selected_page(self) -> None:
-        records, stats = _coerce_auto_review_records(
-            [],
-            [
-                {
-                    "ingestionRunId": "run-1",
-                    "sourceDocumentId": "doc-1",
-                    "sourcePageId": "page-9",
-                    "pageNumber": 9,
-                    "deterministicCandidateCount": 0,
-                }
-            ],
-        )
-
-        self.assertEqual(stats["synthesizedReviewCount"], 1)
-        self.assertEqual(records[0]["sourcePageId"], "page-9")
-        result = normalize_review_result(records[0])
-        self.assertEqual(result["passRecommendation"], "fail")
-        self.assertEqual(result["deterministicFeedback"], [])
-        self.assertIn("did not return a review for page 9", result["summary"]["overallAssessment"])
-
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records(
+                [],
+                [
+                    {
+                        "ingestionRunId": "run-1",
+                        "sourceDocumentId": "doc-1",
+                        "sourcePageId": "page-9",
+                        "pageNumber": 9,
+                        "deterministicCandidateCount": 0,
+                    }
+                ],
+            )
     def test_coerce_auto_review_records_binds_immutable_provenance(self) -> None:
         record = {
             "ingestionRunId": "typo-run", "sourceDocumentId": "typo-document",
@@ -697,6 +662,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             "ingestionRunId": "run-1", "sourceDocumentId": "doc-1",
             "sourcePageId": "page-9", "deterministicCandidateCount": 0,
         }
+        record["result"] = normalize_review_result(record)
         records, _ = _coerce_auto_review_records([record], [context])
         self.assertEqual(records[0]["ingestionRunId"], "run-1")
         self.assertEqual(records[0]["sourceDocumentId"], "doc-1")
@@ -740,9 +706,9 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertEqual(fact["sourcePageId"], "page-1")
         self.assertEqual(fact["extractionVersion"], DETERMINISTIC_PARSER_VERSION)
         self.assertEqual(fact["sourceText"], source_row)
-        self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
+        self.assertEqual(records[0]["result"]["passRecommendation"], "pass")
         self.assertEqual(stats["reboundFactCount"], 1)
-        self.assertTrue(any("exact text match" in warning for warning in records[0]["result"]["warnings"]))
+        self.assertFalse(any("exact text match" in warning for warning in records[0]["result"]["warnings"]))
 
     def test_coerce_auto_review_rejects_fact_text_from_another_page(self) -> None:
         record = {
@@ -776,6 +742,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1,
                    "deterministicCandidates": [{"entityType": "boulder_problem",
                        "displayName": "Filigrama", "sourceCitations": [{"sourceText": source_row}]}]}
+        context["text"] = source_row
         with self.assertRaisesRegex(InvalidReviewFactError, "already exists"):
             _coerce_auto_review_records([record], [context])
 
@@ -791,6 +758,10 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                                "sourceText": "1    3", "sourcePageId": "page-1",
                                "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
         context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        context["text"] = "\n".join(str(fact.get("sourceText", ""))
+            for finding in record["result"]["findings"]
+            for value in (finding.get("currentValue"), finding.get("suggestedValue"))
+            if isinstance(value, dict) for fact in [value.get("expectedFact") or {}])
         with self.assertRaisesRegex(InvalidReviewFactError, "image verification"):
             _coerce_auto_review_records([record], [context])
 
@@ -807,6 +778,10 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                            "entityType": "boulder_problem", "evidenceText": "1    3",
                            "suggestedValue": {"currentValue": {"expectedFact": fact}}}]}}
         context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        context["text"] = "\n".join(str(fact.get("sourceText", ""))
+            for finding in record["result"]["findings"]
+            for value in (finding.get("currentValue"), finding.get("suggestedValue"))
+            if isinstance(value, dict) for fact in [value.get("expectedFact") or {}])
         with self.assertRaisesRegex(InvalidReviewFactError, "directly in finding.currentValue"):
             _coerce_auto_review_records([record], [context])
 
@@ -824,40 +799,37 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                                "sourcePageId": "page-1",
                                "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
         context = {"sourcePageId": "page-1", "deterministicCandidateCount": 1}
+        context["text"] = "\n".join(str(fact.get("sourceText", ""))
+            for finding in record["result"]["findings"]
+            for value in (finding.get("currentValue"), finding.get("suggestedValue"))
+            if isinstance(value, dict) for fact in [value.get("expectedFact") or {}])
         with self.assertRaisesRegex(InvalidReviewFactError, "blank-name route row"):
             _coerce_auto_review_records([record], [context])
 
     def test_coerce_auto_review_records_drops_unselected_pages(self) -> None:
-        records, stats = _coerce_auto_review_records(
-            [
-                {
-                    "ingestionRunId": "run-1",
-                    "sourceDocumentId": "doc-1",
-                    "sourcePageId": "other-page",
-                    "summary": {},
-                    "findings": [],
-                    "deterministicFeedback": [],
-                    "warnings": [],
-                }
-            ],
-            [
-                {
-                    "ingestionRunId": "run-1",
-                    "sourceDocumentId": "doc-1",
-                    "sourcePageId": "page-9",
-                    "pageNumber": 9,
-                    "deterministicCandidateCount": 3,
-                }
-            ],
-        )
-
-        self.assertEqual(stats["unexpectedReviewCount"], 1)
-        self.assertEqual(stats["synthesizedReviewCount"], 1)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]["sourcePageId"], "page-9")
-        result = normalize_review_result(records[0])
-        self.assertEqual(result["candidateAudit"]["deterministicCandidateCount"], 3)
-        self.assertEqual(result["candidateAudit"]["reviewedCandidateCount"], 0)
+        with self.assertRaises(ReviewResponseError):
+            _coerce_auto_review_records(
+                [
+                    {
+                        "ingestionRunId": "run-1",
+                        "sourceDocumentId": "doc-1",
+                        "sourcePageId": "other-page",
+                        "summary": {},
+                        "findings": [],
+                        "deterministicFeedback": [],
+                        "warnings": [],
+                    }
+                ],
+                [
+                    {
+                        "ingestionRunId": "run-1",
+                        "sourceDocumentId": "doc-1",
+                        "sourcePageId": "page-9",
+                        "pageNumber": 9,
+                        "deterministicCandidateCount": 3,
+                    }
+                ],
+            )
 
 
 if __name__ == "__main__":
