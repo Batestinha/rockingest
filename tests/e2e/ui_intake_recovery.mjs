@@ -131,7 +131,8 @@ async function startUrl(page) {
 }
 
 const browser = await chromium.launch({ headless: true,
-  executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium" });
+  executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
+  args: ["--disable-quic"] });
 let activePage;
 try {
   const unauthenticated = await browser.newContext({ ignoreHTTPSErrors: true });
