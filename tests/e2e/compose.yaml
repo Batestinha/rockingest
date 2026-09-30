@@ -206,6 +206,7 @@ services:
       - ./workers/ingestion/src/climbing_ingest_worker/codex_jobs.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_jobs.py:ro,z
       - ./tests/e2e/services/runtime_model.py:/app/tests/e2e/services/runtime_model.py:ro,z
       - ${QA_REVIEW_STATE_ROOT:-./.topo-qa/review-state}:/run/qa-review-state:rw,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the QA Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription:ro
 
   codex_candidate_review:
     image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-automation:local
@@ -223,6 +224,7 @@ services:
     volumes: !override
       - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:ro,z
       - ./tests/e2e/services/candidate-model.mjs:/app/tests/e2e/services/candidate-model.mjs:ro,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the QA Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription:ro
 
   browser-tls:
     image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-caddy:local
