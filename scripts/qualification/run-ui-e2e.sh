@@ -135,6 +135,14 @@ docker run --rm --network none --read-only --user 1000:1000 \
   --volume "$repo_root/tests/e2e/services/proposal_fixture.py:/fixture.py:ro,z" \
   "${QA_IMAGE_PREFIX}-ingestion:local" python /fixture.py
 
+docker run --rm --network none --read-only --user 1000:1000 \
+  --cpus 1 --memory 256m --pids-limit 32 --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --volume "$QA_UI_FIXTURES_ROOT:/fixtures:rw,z" \
+  --volume "$repo_root/tests/e2e/fixtures/guide.pdf:/source/guide.pdf:ro,z" \
+  --volume "$repo_root/tests/e2e/services/transport_fixtures.py:/fixture.py:ro,z" \
+  "${QA_IMAGE_PREFIX}-ingestion:local" python /fixture.py
+
 cleanup() {
   if [[ ${QA_UI_KEEP_RUNNING:-0} != 1 ]]; then
     "${compose[@]}" stop codex_runtime_review codex_candidate_review >/dev/null 2>&1 || true
@@ -156,3 +164,6 @@ export QA_TLS_SPKI=$(openssl x509 -in "$qa_root/qa-public-tls.crt" -pubkey -noou
 "${compose[@]}" --profile ui-test run --rm ui-browser node tests/e2e/ui_proposal_stamps.mjs
 "${compose[@]}" stop codex_runtime_review codex_candidate_review
 "${compose[@]}" --profile ui-test run --rm ui-browser node tests/e2e/ui_source_formats.mjs
+"${compose[@]}" --profile ui-test run --rm \
+  -e QA_SYNTHETIC_FORMATS=1 -e QA_UI_OUTPUT_DIR=/results/transport-formats \
+  ui-browser node tests/e2e/ui_source_formats.mjs

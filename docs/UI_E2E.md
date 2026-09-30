@@ -14,7 +14,20 @@ the sandbox can read evidence, then verifies recursive credential reads,
 evidence writes, controller files and the controller's process environment are
 denied. No host policy or production container setting is changed.
 
-The runner then stops the test AI reviewers and uploads three byte-for-byte copies of local topos through the UI: the exact five-page Baía 2007 PDF, the 20-page Baía 2020 PDF, and the one-page Mito Alentejano OCR PDF. It checks the original SHA-256 through Rockingest's topo projection, all rendered page images, the editions UI entry point, and `409` for each unapproved export. It does **not** assert an edition relationship or Catalog conflict: those need source-bound human assertions and the deferred RockDB work. The original files are never mounted into a worker or modified. Their copied hashes are in `real-fixtures/checksums.sha256`.
+Before stopping the test reviewers, the runner uploads a two-route synthetic
+guide and records one proposal's Final Stamp through the actual page UI. It
+verifies the other proposal stays pending and no document stamp is created.
+The stamp belongs only to the synthetic QA Platform actor.
+
+The runner then stops the test AI reviewers and uploads three byte-for-byte copies of local topos through the UI: the exact five-page Baía 2007 PDF, the 20-page Baía 2020 PDF, and the one-page Mito Alentejano OCR PDF. It verifies the input and output SHA-256 against the capture and cleanup receipts, cleanup validation, all 26 rendered page images, the editions UI entry point, and `409` for each unapproved export. Baía's original and prepared hashes are equal. Mito's validated OCR PDF has a new hash; the existing replaced-PDF policy deletes only its received intake copy and records that deletion receipt. The original local files and fixture copies are unchanged. Their copied hashes are in `real-fixtures/checksums.sha256`.
+
+Small synthetic PNG, DOCX and ZIP inputs also exercise ordinary format intake.
+The DOCX receipt binds the retained original to its converted PDF. ZIP expansion
+retains the transport and binds each child capture to the archive hash and entry
+path, including deduplication to a previously ingested source. This is separate
+from the sealed-snapshot importer; never upload the sealed Cabo archive as ZIP
+transport. The tests do not assert an edition relationship or RockDB conflict:
+those need source-bound human assertions and the deferred RockDB work.
 
 Run from a clean checkout at the exact commit under test. Topic branches are allowed for QA; direct releases still require clean `main`:
 
@@ -40,4 +53,12 @@ This is a container test. The runner requires access to the Docker daemon and ex
 
 To run it in a retained isolated QA Compose project, set `QA_UI_CABO_DOCUMENT_ID` and `QA_UI_BAIA_DOCUMENT_ID` to that project's IDs, give `QA_UI_OUTPUT_DIR` a new writable receipt directory, and run the `ui-browser` service with `node tests/e2e/ui_operator_journey.mjs`. The service uses `QA_DIRECT_BROWSER=1` and the QA-only Platform cookie. Never point this test cookie at the production gateway. An approved source must return the exact v2 JSON the browser downloads; a historical approval must return v1. The separate database-backed `topoExportBlockers.integration.test.ts` covers every unresolved source, model, citation, image, review, rate-limit, and interrupted-lease `409` state.
 
-Production browser acceptance remains a separate read-only smoke under a **real** signed-in Platform identity. A synthetic QA cookie or machine service client cannot supply a human Final Stamp. This suite does not record one, publish to RockDB, rerun the paid model passes, or claim a production rollout.
+Production browser acceptance remains a separate read-only smoke under a **real** signed-in Platform identity. A synthetic QA cookie or machine service client cannot supply a production human Final Stamp. This suite records only the synthetic proposal fixture stamp, does not publish to RockDB, rerun the paid model passes, or claim a production rollout.
+
+Chromium pins the disposable QA gateway's public certificate SPKI and resolves
+its hostname to the QA TLS container. Node's separate initial `401` check uses
+its own local-certificate option. Neither setting applies to production browsers.
+Foreground/background capture queues and fresh evidence ownership are explicit
+in the harness. Read-only resumption of an already completed format audit may
+set `QA_EXISTING_SOURCES=1`; the original intake/recovery journey requires an
+empty database.

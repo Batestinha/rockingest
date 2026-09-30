@@ -43,8 +43,14 @@ This backend change is **not release qualified**. Container checks passed for
 49 worker tests, 34 targeted API tests, 11 database role checks, native completion
 and recovery behavior, and 21 export blocker states. The separate UI release
 passed its web tests, native individual proposal stamp test and retained-source
-browser audit. Fresh-stack recovery E2E and real subscription qualification
-remain required. No production migration, review rerun, approval or flag change
+browser audit. Fresh-stack browser recovery now passes: an injected failure
+automatically recovers with native receipts, including subsequent OCR review.
+The individual proposal UI stamp and PDF/image/DOCX/ZIP intake checks also pass
+in that isolated stack. The model fixture does not qualify extraction quality.
+Real subscription and all 5/121 native page receipts remain required. Ordinary
+URL capture currently lacks the visual input required by the strict reviewer;
+it does not receive a completion receipt. This capture-input gap also needs a
+source-bound fix before default enablement. No production migration, review rerun, approval or flag change
 has been performed by this backend change.
 
 Regression coverage is prepared in `test_review_response.py`,

@@ -1,4 +1,4 @@
-/** Real PDF intake and page-image audit after the synthetic reviewer has stopped. */
+/** Intake and page-image audit after the synthetic reviewer has stopped. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -12,10 +12,16 @@ const require = createRequire(process.env.QA_TEST_PACKAGE_JSON);
 const { chromium } = require("@playwright/test");
 const origin = "https://rockingest.topomare.de";
 const output = process.env.QA_UI_OUTPUT_DIR ?? "/results";
-const fixtures = [
+const syntheticFormats = process.env.QA_SYNTHETIC_FORMATS === "1";
+const fixtures = syntheticFormats ? [
+  { path: "/real-fixtures/guide-image.png", name: "guide-image.png", pages: 1, mimeType: "image/png" },
+  { path: "/real-fixtures/guide.docx", name: "guide.docx", pages: 1, prepared: true,
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+] : [
   { path: "/real-fixtures/baia-2007.pdf", name: "Baía do Mexilhoeiro 2007.pdf", pages: 5 },
   { path: "/real-fixtures/baia-2020.pdf", name: "Baia do Mexilhoeiro 2020.pdf", pages: 20 },
-  { path: "/real-fixtures/mito-ocr.pdf", name: "mito-alentejano-croqui-ocr.pdf", pages: 1 },
+  { path: "/real-fixtures/mito-ocr.pdf", name: "mito-alentejano-croqui-ocr.pdf", pages: 1,
+    prepared: true, inputDeletionPolicy: "replaced-pdf-v1" },
 ];
 const checks = [];
 const errors = [];
@@ -76,16 +82,18 @@ try {
   for (const fixture of fixtures) {
     const bytes = await readFile(fixture.path);
     const digest = createHash("sha256").update(bytes).digest("hex");
-    await page.locator('input[type="file"]').setInputFiles({
-      name: fixture.name, mimeType: "application/pdf", buffer: bytes });
-    await page.getByRole("button", { name: "Begin ingestion" }).click();
-    await page.getByText(/Queued capture/u).last().waitFor({ timeout: 180000 });
+    if (process.env.QA_EXISTING_SOURCES !== "1") {
+      await page.locator('input[type="file"]').setInputFiles({
+        name: fixture.name, mimeType: fixture.mimeType ?? "application/pdf", buffer: bytes });
+      await page.getByRole("button", { name: "Begin ingestion" }).click();
+      await page.getByText(/Queued capture/u).last().waitFor({ timeout: 180000 });
+    }
     const result = await waitFor(`${fixture.name} source`, 180000,
       () => api(page, "/api/workspace/v1/source-queue/v2?limit=30&offset=0"),
       response => response.status === 200 && response.body.items.some(item => item.displayName === fixture.name && item.documentId));
     const source = result.body.items.find(item => item.displayName === fixture.name && item.documentId);
     const detailPath = `/api/workspace/v1/sources/${source.sourceId}/detail`;
-    const detail = await waitFor(`${fixture.name} ingestion`, 900000,
+    const detail = await waitFor(`${fixture.name} ingestion`, Math.max(900000, fixture.pages * 120000),
       () => api(page, detailPath), response => response.status === 200
         && response.body.pages?.length === fixture.pages
         && response.body.cycle?.runStatus === "completed");
@@ -93,7 +101,29 @@ try {
     assert.ok(documentId);
     const topo = await api(page, `/api/workspace/v1/documents/${documentId}/topo-records`);
     assert.equal(topo.status, 200);
-    assert.equal(topo.body.sourceSha256, digest);
+    const timeline = await api(page, `/api/workspace/v1/documents/${documentId}/timeline`);
+    assert.equal(timeline.status, 200);
+    const captureEvent = timeline.body.events.find(item => item.kind === "capture"
+      && item.details.inputSha256 === digest);
+    assert.ok(captureEvent, `${fixture.name}: original capture missing`);
+    const capture = await api(page, `/api/workspace/v1/captures/${captureEvent.id}`);
+    assert.equal(capture.status, 200);
+    assert.equal(capture.body.inputSha256, digest);
+    if (fixture.inputDeletionPolicy) {
+      assert.equal(capture.body.deletionState, "deleted");
+      assert.equal(capture.body.deletionReceipt.policy, fixture.inputDeletionPolicy);
+      assert.equal(capture.body.deletionReceipt.inputSha256, digest);
+      assert.equal(capture.body.deletionReceipt.cleanupReceiptId, capture.body.cleanupReceiptId);
+    } else assert.equal(capture.body.deletionState, "retained");
+    assert.equal(capture.body.validation.passed, true);
+    assert.equal(capture.body.cleanedSha256, topo.body.sourceSha256);
+    const cleanupEvent = timeline.body.events.find(item => item.kind === "cleanup"
+      && item.id === capture.body.cleanupReceiptId);
+    assert.ok(cleanupEvent, `${fixture.name}: cleanup receipt missing`);
+    assert.equal(cleanupEvent.details.inputSha256, digest);
+    assert.equal(cleanupEvent.details.outputSha256, topo.body.sourceSha256);
+    if (fixture.prepared) assert.notEqual(topo.body.sourceSha256, digest);
+    else assert.equal(topo.body.sourceSha256, digest);
     const blocked = await api(page, `/api/workspace/v1/documents/${documentId}/topo-export`);
     assert.equal(blocked.status, 409);
     assert.equal(blocked.body.code, "topo_export_blocked");
@@ -109,18 +139,69 @@ try {
         `${fixture.name} page ${number} image did not decode`);
     }
     await page.getByRole("button", { name: "Compare source editions" }).click();
+    await page.getByRole("tab", { name: "Works and editions", exact: true }).click();
     await page.getByText("Confirm editions from the guidebook").waitFor();
+    const fixtureSha256AfterAudit = createHash("sha256").update(await readFile(fixture.path)).digest("hex");
+    assert.equal(fixtureSha256AfterAudit, digest);
     checks.push({ name: fixture.name, pages: fixture.pages, originalSha256: digest,
+      preparedSha256: topo.body.sourceSha256, cleanupReceiptId: capture.body.cleanupReceiptId,
+      receivedInputState: capture.body.deletionState, cleanupValidated: true,
+      fixtureSha256AfterAudit,
       documentId, sourceId: source.sourceId, exportStatus: blocked.status,
       editionsView: "opened_without_assertion" });
     await page.goto(origin);
     await page.getByRole("heading", { name: "Source queue" }).waitFor();
   }
+  if (syntheticFormats) {
+    const bytes = await readFile("/real-fixtures/guide.zip");
+    const inputSha256 = createHash("sha256").update(bytes).digest("hex");
+    const childSha256 = createHash("sha256").update(await readFile("/fixtures/guide.pdf")).digest("hex");
+    await page.locator('input[type="file"]').setInputFiles({ name: "guide.zip", mimeType: "application/zip", buffer: bytes });
+    const completed = page.waitForResponse(response => response.url().endsWith("/complete")
+      && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Begin ingestion" }).click();
+    const upload = await completed;
+    assert.equal(upload.status(), 200);
+    const captureId = (await upload.json()).capture.id;
+    const capture = await waitFor("ZIP expansion", 180000,
+      () => api(page, `/api/workspace/v1/captures/${captureId}`),
+      response => response.status === 200 && response.body.state === "expanded");
+    assert.equal(capture.body.inputSha256, inputSha256);
+    assert.equal(capture.body.deletionState, "retained");
+    // Uploads from Add sources have no ingest-batch ID. The child deduplicates
+    // to guide.pdf, while its capture preserves the exact archive membership.
+    const queue = await waitFor("ZIP child source", 180000,
+      () => api(page, "/api/workspace/v1/source-queue/v2?limit=30&offset=0"),
+      response => response.status === 200 && response.body.items.some(item => item.displayName === "guide.pdf" && item.documentId));
+    const documentId = queue.body.items.find(item => item.displayName === "guide.pdf" && item.documentId).documentId;
+    const timeline = await waitFor("ZIP child promotion", 180000,
+      () => api(page, `/api/workspace/v1/documents/${documentId}/timeline`),
+      response => response.status === 200 && response.body.events.some(item => item.kind === "capture"
+        && item.details.filename === "zip-guide.pdf" && item.details.inputSha256 === childSha256));
+    const childEvent = timeline.body.events.filter(item => item.kind === "capture"
+      && item.details.filename === "zip-guide.pdf" && item.details.inputSha256 === childSha256).at(-1);
+    const child = await api(page, `/api/workspace/v1/captures/${childEvent.id}`);
+    assert.equal(child.status, 200);
+    assert.equal(child.body.documentId, documentId);
+    assert.equal(child.body.inputSha256, childSha256);
+    assert.equal(child.body.origin.archiveSha256, inputSha256);
+    assert.equal(child.body.origin.entryPath, "zip-guide.pdf");
+    const topo = await api(page, `/api/workspace/v1/documents/${documentId}/topo-records`);
+    assert.equal(topo.status, 200);
+    assert.equal(topo.body.sourceSha256, childSha256);
+    const blocked = await api(page, `/api/workspace/v1/documents/${documentId}/topo-export`);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.code, "topo_export_blocked");
+    checks.push({ name: "guide.zip", originalSha256: inputSha256, childSha256,
+      childDocumentId: documentId, childCaptureId: child.body.id, captureId,
+      originalRetained: true, expandedMembershipVerified: true, exportStatus: blocked.status });
+  }
   assert.deepEqual(errors, []);
   await writeFile(join(output, "source-formats-receipt.json"), JSON.stringify({
     schemaVersion: "rockingest.ui-source-formats-e2e.v1", checkedAt: new Date().toISOString(),
     sourceCommit: process.env.QA_UI_SOURCE_COMMIT,
-    qaOnly: true, aiReviewerStopped: true, checks, browserErrors: errors,
+    harnessSha256: createHash("sha256").update(await readFile(new URL(import.meta.url))).digest("hex"),
+    qaOnly: true, aiReviewerStopped: true, syntheticFormats, checks, browserErrors: errors,
   }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   console.log(JSON.stringify({ status: "passed", checks: checks.map(item => item.name) }));
   await context.close();
