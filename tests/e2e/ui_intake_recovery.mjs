@@ -141,7 +141,8 @@ try {
   const context = await browser.newContext({ ignoreHTTPSErrors: !process.env.QA_TLS_SPKI,
     viewport: { width: 1440, height: 900 } });
   assert.deepEqual(await context.cookies(), []);
-  const denied = await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`);
+  // APIRequestContext uses Node TLS, independently of Chromium's SPKI pin.
+  const denied = await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`, { ignoreHTTPSErrors: true });
   assert.equal(denied.status(), 401);
   checks.push({ name: "missing_platform_session_rejected" });
   await context.addCookies([

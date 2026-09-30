@@ -75,7 +75,7 @@ try {
   assert.equal(pending.finalizedAt, null);
   assert.equal(writes.length, 1);
   assert.equal(writes[0].method, "POST");
-  assert.equal(writes[0].path, `/api/workspace/v1/review/proposals/${applied.id}/finalize`);
+  assert.equal(writes[0].path, `/api/workspace/v1/review/proposals/${applied.id}/final-stamp`);
   assert.deepEqual(errors, []);
   await page.screenshot({ path: join(output, "one-proposal-stamped.png"), fullPage: true });
   await writeFile(join(output, "proposal-stamps-receipt.json"), JSON.stringify({
