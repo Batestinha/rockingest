@@ -10,6 +10,11 @@ const { Text, Title, Paragraph } = Typography;
 type Staged = { id:string;kind:"file"|"url";label:string;selected:boolean;file?:File;url?:string;sourceId?:string|undefined;result?:string|undefined;error?:string|undefined };
 export type SourceSelection={documentId?:string|undefined;cycleId?:string|undefined;pageId?:string|undefined;tab?:"review"|"history"|undefined};
 const friendly = (value:string) => value.replace(/([a-z])([A-Z])/gu,'$1 $2').replaceAll("_"," ").replace(/^./u,letter=>letter.toUpperCase());
+const backgroundReviewBlockers=new Set([
+  "Processing and automated review are still running",
+  "Automated page review timed out; Rockingest will retry automatically"
+]);
+const operatorReviewBlockers=(detail:SourceDetail)=>detail.workflowBlockers.filter(blocker=>!backgroundReviewBlockers.has(blocker));
 const date = (value:string) => new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
 const err = (reason:unknown) => reason instanceof Error ? reason.message : "The request failed.";
 const record = (value:unknown):Record<string,unknown> => value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:{};
@@ -285,9 +290,12 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
   const aiRunningPages=detail.pages.filter(item=>item.runtimeReview?.state==="running").length;
   const aiQueuedPages=detail.pages.filter(item=>item.runtimeReview?.state==="queued").length;
   const aiWaitingPages=detail.pages.filter(item=>item.runtimeReview?.state==="rate_limited").length;
-  const aiFailedPages=detail.pages.filter(item=>["failed","cancelled"].includes(item.runtimeReview?.state??"")).length;
+  const aiRetryPendingPages=detail.pages.filter(item=>item.runtimeReview?.automaticRetryPending).length;
+  const aiFailedPages=detail.pages.filter(item=>!item.runtimeReview?.automaticRetryPending&&
+    ["failed","cancelled"].includes(item.runtimeReview?.state??"")).length;
   const preparationProgress=`Extraction: ${detail.ingestion?.completedPages??detail.pages.length}${detail.ingestion?.totalPages?`/${detail.ingestion.totalPages}`:""} pages stored`;
-  const aiProgress=`Catalog AI page review: ${aiReviewedPages} complete${aiRunningPages?`, ${aiRunningPages} running`:""}${aiQueuedPages?`, ${aiQueuedPages} queued`:""}${aiWaitingPages?`, ${aiWaitingPages} rate limited`:""}${aiFailedPages?`, ${aiFailedPages} failed`:""}`;
+  const aiProgress=`Catalog AI page review: ${aiReviewedPages} complete${aiRunningPages?`, ${aiRunningPages} running`:""}${aiQueuedPages?`, ${aiQueuedPages} queued`:""}${aiWaitingPages?`, ${aiWaitingPages} rate limited`:""}${aiRetryPendingPages?`, ${aiRetryPendingPages} retry pending`:""}${aiFailedPages?`, ${aiFailedPages} failed`:""}`;
+  const aiActivity=aiReviewedPages+aiRunningPages+aiQueuedPages+aiWaitingPages+aiRetryPendingPages+aiFailedPages>0;
   const decide=async(page:SourceDetail["pages"][number],decision:"approved"|"sent_back")=>{
     if(!detail.revision)return;
     setBusy(page.id);
@@ -325,11 +333,11 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
       item.runtimeReview?.state==="queued"&&item.runtimeReview.automaticRetry?"AI retry scheduled":
       item.runtimeReview?.automaticRetryPending?"AI retry pending":
       item.runtimeReview?.state?`AI review ${friendly(item.runtimeReview.state).toLowerCase()}`:preparing?"Extracting":"AI review pending";
-  return <Card title={detail.topo?"Topo page review":preparing&&aiReviewedPages+aiRunningPages+aiQueuedPages+aiWaitingPages+aiFailedPages>0?
-    "Extraction and AI page review":catalogFeedbackReady?"Page review":"Source extraction"} extra={<Text type="secondary">{detail.topo?
+  return <Card title={detail.topo?"Topo page review":aiActivity?
+    "Extraction and AI page review":"Source extraction"} extra={<Text type="secondary">{detail.topo?
     `${detail.pages.filter(item=>item.topoReview?.visualStatus==="verified").length} of ${detail.pages.length} images reviewed · ${detail.topo.state==="completed"?"Export approved":"Export approval pending"}`:
-    preparing?`${preparationProgress} · ${aiProgress}`:!catalogFeedbackReady?`${detail.ingestion?.completedPages??detail.pages.length} pages read and stored · AI feedback pending`:
-    `${detail.pages.filter(item=>item.decision==="approved").length} of ${detail.pages.length} approved`}</Text>}>
+    aiActivity?`${preparationProgress} · ${aiProgress} · ${detail.pages.filter(item=>item.decision==="approved").length} human approved`:
+    `${preparationProgress} · AI feedback pending`}</Text>}>
     <div className="source-page-selector" role="group" aria-label="Pages to review">
       {detail.pages.map(item=><Button key={item.id} type={item.id===page.id?"primary":"default"}
         onClick={()=>{setSelectedPageId(item.id);setFactQuery("");setFactPage(1);onPageChange(item.id);}} aria-current={item.id===page.id?"page":undefined}>
@@ -337,7 +345,8 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
     </div>
     <Space wrap className="source-page-statuses" aria-label={`Page ${page.pageNumber} activity`}>
       <Tag color="green">Source page stored</Tag>
-      <Tag color={page.runtimeReview?.state==="succeeded"?"green":page.runtimeReview?.state==="failed"?"orange":"blue"}>
+      <Tag color={page.runtimeReview?.state==="succeeded"?"green":
+        page.runtimeReview?.state==="failed"&&!page.runtimeReview.automaticRetryPending?"orange":"blue"}>
         Catalog AI: {page.runtimeReview?.state==="queued"&&page.runtimeReview.automaticRetry?
           "Retry scheduled":page.runtimeReview?.automaticRetryPending?"Retry pending":
           page.runtimeReview?friendly(page.runtimeReview.state):"Waiting"}</Tag>
@@ -472,12 +481,15 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
   const catalogRunning=detail.pages.filter(page=>page.runtimeReview?.state==="running").length;
   const catalogQueued=detail.pages.filter(page=>page.runtimeReview?.state==="queued").length;
   const catalogRateLimited=detail.pages.filter(page=>page.runtimeReview?.state==="rate_limited").length;
-  const catalogFailed=detail.pages.filter(page=>["failed","cancelled"].includes(page.runtimeReview?.state??"")).length;
-  const catalogReviewStarted=catalogReviewed+catalogRunning+catalogQueued+catalogRateLimited+catalogFailed>0;
-  const catalogProgress=`${catalogReviewed} reviewed${catalogRunning?` · ${catalogRunning} running`:""}${catalogQueued?` · ${catalogQueued} queued`:""}${catalogRateLimited?` · ${catalogRateLimited} rate limited`:""}${catalogFailed?` · ${catalogFailed} failed`:""}`;
+  const catalogRetryPending=detail.pages.filter(page=>page.runtimeReview?.automaticRetryPending).length;
+  const catalogFailed=detail.pages.filter(page=>!page.runtimeReview?.automaticRetryPending&&
+    ["failed","cancelled"].includes(page.runtimeReview?.state??"")).length;
+  const catalogReviewStarted=catalogReviewed+catalogRunning+catalogQueued+catalogRateLimited+catalogRetryPending+catalogFailed>0;
+  const catalogProgress=`${catalogReviewed} reviewed${catalogRunning?` · ${catalogRunning} running`:""}${catalogQueued?` · ${catalogQueued} queued`:""}${catalogRateLimited?` · ${catalogRateLimited} rate limited`:""}${catalogRetryPending?` · ${catalogRetryPending} retry pending`:""}${catalogFailed?` · ${catalogFailed} failed`:""}`;
   const reviewed=detail.pages.filter(page=>detail.topo?page.topoReview?.visualStatus==="verified":page.decision==="approved").length;
   const batchDone=detail.batches.length>0&&detail.batches.every(batch=>batch.succeeded===batch.total);
   const failedRuntime=detail.pages.some(page=>page.runtimeReview?.retryable);
+  const actionableBlockers=operatorReviewBlockers(detail);
   const topo=detail.topo;
   const ended=detail.retired||detail.cycle?.state==="ended"||detail.purgeReceipt;
   type WorkState="running"|"complete"|"waiting"|"attention"|"ready";
@@ -486,7 +498,7 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
       detail:capturePartial?"Partial capture":detail.source.documentId?"Original retained":"Waiting for source"},
     {label:"Read and store pages",state:detail.cycle?.runStatus==="failed"?"attention":processing?"running":
       detail.cycle?.runStatus==="completed"?"complete":"waiting",detail:preparation},
-    {label:"Catalog AI page review",state:catalogFailed?"attention":catalogRunning||catalogQueued||catalogRateLimited?"running":
+    {label:"Catalog AI page review",state:catalogFailed?"attention":catalogRunning||catalogQueued||catalogRateLimited||catalogRetryPending?"running":
       catalogReviewStarted&&catalogReviewed===detail.pages.length&&!processing?"complete":"waiting",
       detail:catalogReviewStarted?catalogProgress:"Waiting for prepared pages",
       note:"Reviews Catalog candidates page by page; this is separate from topo record verification."},
@@ -496,7 +508,7 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
         topoSourceReady?"Ready to start from the complete source":"Waits for every source page"},
     {label:"Human evidence review",state:topo?.state==="completed"?"complete":topo?.state==="needs_attention"||
       topo?.state==="failed"?"attention":topo?.state==="review"?"ready":
-      catalogFailed||!processing&&Boolean(detail.workflowBlockers.length)?"attention":
+      catalogFailed||!processing&&Boolean(actionableBlockers.length)?"attention":
       !processing&&detail.pages.length>0&&catalogReviewed===detail.pages.length&&detail.copyReady&&
         !detail.readiness?.processing?"ready":"waiting",
       detail:topo?`${reviewed}/${detail.pages.length} page images checked · ${topo.issueCount} structured findings`:
@@ -512,7 +524,7 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
   ];
   const color:Record<WorkState,string>={running:"blue",complete:"green",waiting:"default",attention:"orange",ready:"cyan"};
   const attentionNeeded=topo?topo.state==="needs_attention"||topo.state==="failed":
-    Boolean(detail.workflowBlockers.length||failedRuntime);
+    Boolean(actionableBlockers.length||failedRuntime);
   const attention=historical?"This is a retained snapshot. Select the current snapshot to act on it.":
     ended?"This cycle is retained for its history and receipts.":detail.cycle?.state==="suspended"?
       "Processing is suspended.":capturePartial?"Inspect another complete capture or retry this capture.":
@@ -520,7 +532,7 @@ function SourceWorkflow({detail,historical,onReview,onHistory,onOpenTopo}:{detai
       attentionNeeded?
         "Review the source-bound issues below and open the affected page or topo record.":
       topo?.state==="completed"?"Source review is complete. Download the approved topo records below.":
-      processing||catalogRunning||catalogQueued||topo?.state==="processing"?
+      processing||catalogRunning||catalogQueued||catalogRateLimited||catalogRetryPending||topo?.state==="processing"?
         "No action needed while background work continues. Completed pages can already be inspected.":
       topo?.revisionCurrent?"Open topo records to complete the source review and Final Stamp.":
       "Open the relevant work item when evidence becomes available.";
@@ -780,7 +792,7 @@ export function SourceDetailScreen({sourceId,access,onBack,onOpenDocument,onComp
       {!awaitingAiReview?<CatalogProposalReview key={`${detail.source.documentId}:${detail.cycle.id}`} detail={detail} sourceId={sourceId} access={access}
         reload={reload} onInspectPage={pageId=>{setView("review");onSelectionChange({...selection,pageId});}}/>:null}
       {!detail.topo&&!detail.copyReady&&!historical&&detail.cycle.runStatus==="completed"&&detail.cycle.state!=="ended"?<Alert type="info" message="Copying prepared source to RockDB" description="Catalog page approval starts after RockDB verifies the source hash and size. Topo export review uses the retained original source."/>:null}
-      {!detail.topo&&!awaitingAiReview&&detail.workflowBlockers.length?<Alert type="warning" message="Review needs attention" description={detail.workflowBlockers.join("; ")}/>:null}
+      {!detail.topo&&!awaitingAiReview&&operatorReviewBlockers(detail).length?<Alert type="warning" message="Review needs attention" description={operatorReviewBlockers(detail).join("; ")}/>:null}
       {!detail.pages.length?<Alert type={!historical&&detail.cycle.runStatus==="failed"?"error":"info"}
         message={historical?"Historical cycle":detail.cycle.runStatus==="failed"?"No source pages were produced":"Source pages are still being prepared"}
         description={historical?"This retained cycle shows its recorded processing history. Select the current cycle to review current source pages.":

@@ -5,6 +5,15 @@ export interface SourceRuntimeJob {
   automaticRetry:boolean;automaticRetryPending:boolean;
 }
 
+export function reviewFailureMessage(failedReviews:number,automaticRetries:number):string|null {
+  if(failedReviews<=0)return null;
+  if(automaticRetries>=failedReviews)
+    return 'Automated page review timed out; Rockingest will retry automatically';
+  if(automaticRetries>0)
+    return 'Rockingest is retrying timed-out pages; inspect other failed automated reviews';
+  return 'Automated review failed; inspect and retry the agent job';
+}
+
 // Ingestion advances this checkpoint only after promoting the page's assets.
 // Pages without crop/asset regions legitimately have no asset-set artifact.
 const PAGE_READY=`r.status IN('queued','processing','completed') AND p.page_number<r.next_page_number

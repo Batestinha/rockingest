@@ -17,7 +17,7 @@ import { canonicalJson } from "../rockdb-contract/canonical-json.js";
 import type { WorkspaceActor } from "../workspaceAuthorization.js";
 import { submitSealedGroup, type SourceGroupBatch } from "../sourceGroupSubmission.js";
 import {sourceTopoProjection} from '../topoQueueProjection.js';
-import {sourceRuntimeJobs,enqueueSourceRuntimeRetry} from '../sourceRuntimeRetry.js';
+import {sourceRuntimeJobs,enqueueSourceRuntimeRetry,reviewFailureMessage} from '../sourceRuntimeRetry.js';
 import {availableWebSnapshotSql} from '../webSnapshotDisposition.js';
 import { CoalescedJsonReader } from '../coalescedJsonReader.js';
 
@@ -225,6 +225,9 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     ?pageProjection(view):[];
   const topo=!purgeReceipt&&isCurrent&&cycle?await sourceTopoProjection(client,documentId,String(cycle.id)):null;
   const runtimeJobs=await sourceRuntimeJobs(client,pages.map(page=>page.id));
+  const automaticReviewRetries=runtimeJobs.filter(job=>job.automaticRetryPending).length;
+  const failedReviews=Number(view?.bound.pending.reviewFailed??0);
+  const reviewFailure=reviewFailureMessage(failedReviews,automaticReviewRetries);
   const projectPages=()=>pages.map(page=>{
     const check=topo?.pageCheck(page.id);
     const localUnits=new Set(topo?.units.filter(unit=>unit.pageId===page.id).map(unit=>unit.key)??[]);
@@ -242,7 +245,7 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     ...(selectedSnapshotStatus&&selectedSnapshotStatus!=="completed"?[`Web capture is ${selectedSnapshotStatus}; finish the full site snapshot before review`]:[]),
     ...(identity.kind==="web"&&identity.latestCheckStatus==="failed"&&(!requestedDocumentId||requestedDocumentId===identity.documentId)
       ?[`Latest web capture failed: ${identity.latestCheckError??"inspect the failed check"}`]:[]),
-    ...(view?.bound.pending.reviewFailed>0?["Automated review failed; inspect and retry the agent job"]:[]),
+    ...(reviewFailure?[reviewFailure]:[]),
     ...(view?.readiness.processing?["Processing and automated review are still running"]:[]),
     ...(view?.coverageIssues.length?[`${view.coverageIssues.length} source route table rows are missing, duplicated, or misnamed`]:[]),
     ...(view?[

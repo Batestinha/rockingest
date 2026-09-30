@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {enqueueSourceRuntimeRetry,sourceRuntimeJobs} from './sourceRuntimeRetry.js';
+import {enqueueSourceRuntimeRetry,reviewFailureMessage,sourceRuntimeJobs} from './sourceRuntimeRetry.js';
 import type {EvidenceClient} from './evidenceReviewStore.js';
 
 const input={documentId:'document',cycleId:'cycle',pageId:'page',jobId:'failed-job'};
@@ -64,4 +64,10 @@ test('a failed timeout awaiting the worker is projected as automatic recovery',a
     errorCode:'codex_timeout',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}],rowCount:1})} as EvidenceClient;
   assert.deepEqual(await sourceRuntimeJobs(client,['page']),[{jobId:'failed-job',pageId:'page',
     state:'failed',errorCode:'codex_timeout',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}]);
+});
+test('review failure wording distinguishes pending recovery from terminal failures',()=>{
+  assert.equal(reviewFailureMessage(0,0),null);
+  assert.match(reviewFailureMessage(1,1)!,/retry automatically/u);
+  assert.match(reviewFailureMessage(2,1)!,/other failed automated reviews/u);
+  assert.match(reviewFailureMessage(1,0)!,/inspect and retry/u);
 });

@@ -13,6 +13,7 @@ import { SubjectPublicationRequestSchema } from './subjectPublicationProjection.
 import { indexCandidatePayloads } from './evidencePayloadIndex.js';
 import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
 import { jsonNormalizedEvidenceHash } from './jsonNormalizedEvidenceHash.js';
+import {reviewFailureMessage,sourceRuntimeJobs} from './sourceRuntimeRetry.js';
 
 type Row = Record<string, any>;
 const Hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -161,7 +162,12 @@ export async function loadReviewWorkspace(client: EvidenceClient, id: string) {
   if (source.source_kind === 'web_snapshot' && webSnapshot?.status !== 'completed')
     blockers.push(`Web capture is ${webSnapshot?.status ?? 'missing'}; finish the full source snapshot`);
   if (processing) blockers.push(pending.ocr > 0 ? 'Waiting for prerequisite OCR' : 'Processing and automated review must finish');
-  if (pending.reviewFailed > 0 && !processing) blockers.push('Automated review failed; inspect and retry it from Runs');
+  if (pending.reviewFailed > 0 && !processing) {
+    const runtimeJobs=await sourceRuntimeJobs(client,pages.map(page=>String(page.id)));
+    const failure=reviewFailureMessage(Number(pending.reviewFailed),
+      runtimeJobs.filter(job=>job.automaticRetryPending).length);
+    if(failure)blockers.push(failure);
+  }
   if (coverageIssues.length) blockers.push(`${coverageIssues.length} web route table row(s) are missing, duplicated, or misnamed in parser output`);
   if (issues.some(i => !i.resolution)) blockers.push('Resolve open issues');
   if (subjects.some(s => s.stale)) blockers.push('Review changed subject dependencies');
