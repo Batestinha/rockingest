@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Mapping
+from uuid import UUID
 
 CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair", "parser_patch"]
 ADJUDICATION_GATE_SQL = """(
@@ -150,10 +151,21 @@ def record_host_pressure_pause(database_url: str, workload: CodexWorkload) -> No
             )
 
 
-def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
+def _source_scope(workload: CodexWorkload, source_document_id: str | None) -> tuple[str, list[str]]:
+    if source_document_id is None:
+        return "", []
+    if workload != "runtime_review":
+        raise ValueError("Source selection applies only to native page review")
+    document = str(UUID(source_document_id))
+    return """AND resource_type='source_page' AND EXISTS(SELECT 1 FROM source_pages scoped_page
+        WHERE scoped_page.id=codex_jobs.resource_id AND scoped_page.source_document_id=%s)""", [document]
+
+
+def next_job_id(database_url: str, workload: CodexWorkload, *, source_document_id: str | None = None) -> str | None:
     import psycopg
     from psycopg.rows import dict_row
 
+    scope_sql, scope_values = _source_scope(workload, source_document_id)
     with psycopg.connect(database_url, row_factory=dict_row) as conn:
         with conn.transaction():
             if workload == "runtime_review":
@@ -176,10 +188,11 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
                   AND state = 'queued'
                   AND available_at <= now()
                   AND {ADJUDICATION_GATE_SQL}
+                  {scope_sql}
                 ORDER BY available_at ASC, created_at ASC, id ASC
                 LIMIT 1
                 """,
-                [workload],
+                [workload, *scope_values],
             ).fetchone()
             return str(row["id"]) if row else None
 
@@ -276,10 +289,11 @@ def finish_review_model_call(database_url: str, job_id: str) -> None:
             raise RuntimeError("Review model response lost its running job")
 
 
-def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:
+def claim_job(database_url: str, workload: CodexWorkload, *, source_document_id: str | None = None) -> CodexJob | None:
     import psycopg
     from psycopg.rows import dict_row
 
+    scope_sql, scope_values = _source_scope(workload, source_document_id)
     with psycopg.connect(database_url, row_factory=dict_row) as conn:
         with conn.transaction():
             row = conn.execute(
@@ -290,11 +304,12 @@ def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:
                   AND state = 'queued'
                   AND available_at <= now()
                   AND {ADJUDICATION_GATE_SQL}
+                  {scope_sql}
                 ORDER BY available_at ASC, created_at ASC, id ASC
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
                 """,
-                [workload],
+                [workload, *scope_values],
             ).fetchone()
             if row is None:
                 return None

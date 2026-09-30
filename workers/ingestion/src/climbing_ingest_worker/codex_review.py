@@ -1441,6 +1441,7 @@ def auto_review_once(
     *,
     timeout_seconds: int,
     mode: ReviewMode = "all_pages",
+    source_document_id: str | None = None,
 ) -> dict[str, Any]:
     try:
         runtime_review_preflight()
@@ -1448,14 +1449,14 @@ def auto_review_once(
         record_readiness(database_url, ready=False, error_code="codex_runtime_unavailable")
         return {"action": "runtime_unavailable", "errorCode": "codex_runtime_unavailable"}
     record_readiness(database_url, ready=True)
-    pending_id = next_job_id(database_url, "runtime_review")
+    pending_id = next_job_id(database_url, "runtime_review", source_document_id=source_document_id)
     if not pending_id:
         return {"action": "idle"}
     with heavy_job_lease(database_url, workload="runtime_review", run_id=pending_id) as acquired:
         if not acquired:
             record_host_pressure_pause(database_url, "runtime_review")
             return {"action": "lease_busy"}
-        queue_job = claim_job(database_url, "runtime_review")
+        queue_job = claim_job(database_url, "runtime_review", source_document_id=source_document_id)
         if queue_job is None:
             return {"action": "idle"}
         automatic_retry = queue_job.input_payload.get("automaticTimeoutRetry")
@@ -1660,6 +1661,7 @@ def auto_review_loop(
     timeout_seconds: int,
     run_once: bool,
     mode: ReviewMode,
+    source_document_id: str | None = None,
 ) -> None:
     while True:
         requeue_interrupted_jobs(database_url, "runtime_review")
@@ -1679,7 +1681,8 @@ def auto_review_loop(
             time.sleep(poll_interval_seconds)
             continue
         try:
-            result = auto_review_once(database_url, timeout_seconds=timeout_seconds, mode=mode)
+            result = auto_review_once(database_url, timeout_seconds=timeout_seconds, mode=mode,
+                                      source_document_id=source_document_id)
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
         except Exception as error:
             print(json.dumps({"action": "error", "errorCode": sanitized_error_code(error)}), file=sys.stderr, flush=True)
@@ -1713,6 +1716,8 @@ def build_parser() -> argparse.ArgumentParser:
     auto_parser.add_argument("--timeout-seconds", type=int, default=_env_int("CODEX_REVIEW_TIMEOUT_SECONDS", 900, 60))
     auto_parser.add_argument("--run-once", action=argparse.BooleanOptionalAction, default=_env_bool("CODEX_REVIEW_RUN_ONCE"))
     auto_parser.add_argument("--mode", choices=("selective", "all_pages"), default="all_pages")
+    auto_parser.add_argument("--source-document-id", type=lambda value: str(UUID(value)),
+                            help="Select one source's native page jobs for bounded qualification.")
     auto_parser.set_defaults(func=_cmd_auto)
 
     return parser
@@ -1743,6 +1748,7 @@ def _cmd_auto(args: argparse.Namespace) -> None:
         timeout_seconds=max(60, args.timeout_seconds),
         run_once=bool(args.run_once),
         mode=args.mode,
+        source_document_id=args.source_document_id,
     )
 
 
