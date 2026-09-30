@@ -78,8 +78,8 @@ try {
     await page.getByText(/Queued capture/u).last().waitFor({ timeout: 180000 });
     const result = await waitFor(`${fixture.name} source`, 180000,
       () => api(page, "/api/workspace/v1/source-queue/v2?limit=30&offset=0"),
-      response => response.status === 200 && response.body.items.some(item => item.displayName === fixture.name));
-    const source = result.body.items.find(item => item.displayName === fixture.name);
+      response => response.status === 200 && response.body.items.some(item => item.displayName === fixture.name && item.documentId));
+    const source = result.body.items.find(item => item.displayName === fixture.name && item.documentId);
     const detailPath = `/api/workspace/v1/sources/${source.sourceId}/detail`;
     const detail = await waitFor(`${fixture.name} ingestion`, 900000,
       () => api(page, detailPath), response => response.status === 200

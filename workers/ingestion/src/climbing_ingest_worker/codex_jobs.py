@@ -244,7 +244,7 @@ def review_input_sha256(database_url: str, page_id: str, *, job_id: str | None =
             raise RuntimeError("Review source page is unavailable")
         if job_id is not None:
             updated=conn.execute("""UPDATE codex_jobs SET input_json=input_json||jsonb_build_object(
-                'reviewInputSha256',%s,'reviewRecoveryPolicy','ai-extraction-review-v2',
+                'reviewInputSha256',%s::text,'reviewRecoveryPolicy','ai-extraction-review-v2',
                 'reviewModelCalls',CASE WHEN input_json->>'reviewRecoveryPolicy'='ai-extraction-review-v2'
                   AND input_json->>'reviewInputSha256'=%s THEN COALESCE(input_json->'reviewModelCalls','0'::jsonb) ELSE '0'::jsonb END),
                 updated_at=now() WHERE id=%s AND state='running'""",[value[0],value[0],job_id])

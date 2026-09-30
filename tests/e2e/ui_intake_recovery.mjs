@@ -56,8 +56,8 @@ async function startPdf(page) {
   await page.getByRole("button", { name: "Begin ingestion" }).click();
   await page.getByText(/Queued capture/u).waitFor({ timeout: 120000 });
   const source = await until("PDF source creation", 120000, () => queue(page),
-    items => items.some(item => item.displayName === "guide.pdf"));
-  return source.find(item => item.displayName === "guide.pdf");
+    items => items.some(item => item.displayName === "guide.pdf" && item.documentId));
+  return source.find(item => item.displayName === "guide.pdf" && item.documentId);
 }
 
 async function verifyPdf(page, source) {
