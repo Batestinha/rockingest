@@ -8,9 +8,9 @@ export interface SourceRuntimeJob {
 export function reviewFailureMessage(failedReviews:number,automaticRetries:number):string|null {
   if(failedReviews<=0)return null;
   if(automaticRetries>=failedReviews)
-    return 'Automated page review timed out; Rockingest will retry automatically';
+    return 'Automated page review failed; Rockingest will retry automatically';
   if(automaticRetries>0)
-    return 'Rockingest is retrying timed-out pages; inspect other failed automated reviews';
+    return 'Rockingest is retrying failed pages; inspect other failed automated reviews';
   return 'Automated review failed; inspect and retry the agent job';
 }
 
@@ -23,10 +23,12 @@ export async function sourceRuntimeJobs(client:EvidenceClient,pageIds:string[]):
   if(!pageIds.length)return [];
   return (await client.query(`SELECT DISTINCT ON(j.resource_id) j.id AS "jobId",j.resource_id AS "pageId",
     j.state,j.last_error_code AS "errorCode",(${PAGE_READY}) AS "checkpointReady",
-    (j.input_json ? 'automaticTimeoutRetry') AS "automaticRetry",
-    (j.state='failed' AND j.last_error_code='codex_timeout'
+    (j.input_json ? 'automaticTimeoutRetry' OR j.input_json ? 'automaticRunFailureRetry') AS "automaticRetry",
+    (j.state='failed' AND ((j.last_error_code='codex_timeout'
       AND (NOT (j.input_json ? 'automaticTimeoutRetry')
-        OR j.input_json->>'automaticTimeoutRetry' IN ('0','1','2'))
+        OR j.input_json->>'automaticTimeoutRetry' IN ('0','1','2')))
+      OR (j.last_error_code='codex_run_failed'
+        AND NOT (j.input_json ? 'automaticRunFailureRetry')))
       AND ${PAGE_READY}
       AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id))
       AS "automaticRetryPending" FROM codex_jobs j
@@ -54,6 +56,7 @@ export async function enqueueSourceRuntimeRetry(client:EvidenceClient,
     throw new EvidenceReviewError(409,'stale_runtime_review','Refresh this page before retrying its current failed review');
   const retryInput={...job.input_json};
   delete retryInput.automaticTimeoutRetry;
+  delete retryInput.automaticRunFailureRetry;
   // API authority is append-only for jobs. The enclosing source transaction
   // serializes human operations; the native unique index rejects a live race.
   const inserted=(await client.query(`INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)

@@ -7,7 +7,7 @@ const input={documentId:'document',cycleId:'cycle',pageId:'page',jobId:'failed-j
 function fixture({ready=true,state='failed',jobId=input.jobId,concurrent=false}={}) {
   const calls:Array<{sql:string;values:unknown[]}> = [];
   const prior={id:jobId,state,input_json:{ingestionRunId:'old-cycle',sourceDocumentId:'old-document',includeImage:true,
-    automaticTimeoutRetry:2}};
+    automaticTimeoutRetry:2,automaticRunFailureRetry:1}};
   const client={query:async(sql:string,values:unknown[]=[])=>{
     calls.push({sql,values});
     if(sql.includes('FROM source_pages'))return {rows:ready?[{id:input.pageId}]:[],rowCount:ready?1:0};
@@ -64,6 +64,12 @@ test('a failed timeout awaiting the worker is projected as automatic recovery',a
     errorCode:'codex_timeout',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}],rowCount:1})} as EvidenceClient;
   assert.deepEqual(await sourceRuntimeJobs(client,['page']),[{jobId:'failed-job',pageId:'page',
     state:'failed',errorCode:'codex_timeout',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}]);
+});
+test('a generic page failure awaiting one worker retry is projected as automatic recovery',async()=>{
+  const client={query:async()=>({rows:[{jobId:'failed-job',pageId:'page',state:'failed',
+    errorCode:'codex_run_failed',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}],rowCount:1})} as EvidenceClient;
+  assert.deepEqual(await sourceRuntimeJobs(client,['page']),[{jobId:'failed-job',pageId:'page',
+    state:'failed',errorCode:'codex_run_failed',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}]);
 });
 test('review failure wording distinguishes pending recovery from terminal failures',()=>{
   assert.equal(reviewFailureMessage(0,0),null);

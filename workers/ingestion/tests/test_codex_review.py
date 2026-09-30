@@ -720,6 +720,47 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         with self.assertRaises(UnboundReviewFactError):
             _coerce_auto_review_records([record], [context])
 
+    def test_coerce_auto_review_rebinds_metadata_only_for_exact_selected_source_text(self) -> None:
+        source_row = "1 Traverse under the overhang 6b"
+        record = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "doc-1", "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "pass", "findings": [{
+                           "severity": "high", "findingType": "normalization_error",
+                           "entityType": "boulder_problem", "evidenceText": source_row,
+                           "suggestedValue": {"expectedFact": {
+                               "entityType": "boulder_problem", "displayName": "Traverse",
+                               "sourceText": source_row, "sourcePageId": "page-typo",
+                               "extractionVersion": "model-typo"}}}]}}
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "doc-1",
+                   "sourcePageId": "page-1", "deterministicCandidateCount": 1,
+                   "text": "Praia da Ursa\n" + source_row + "\nOther text"}
+        records, stats = _coerce_auto_review_records([record], [context])
+        fact = records[0]["result"]["findings"][0]["suggestedValue"]["expectedFact"]
+        self.assertEqual(fact["sourcePageId"], "page-1")
+        self.assertEqual(fact["extractionVersion"], DETERMINISTIC_PARSER_VERSION)
+        self.assertEqual(fact["sourceText"], source_row)
+        self.assertEqual(records[0]["result"]["passRecommendation"], "pass_with_manual_review")
+        self.assertEqual(stats["reboundFactCount"], 1)
+        self.assertTrue(any("exact text match" in warning for warning in records[0]["result"]["warnings"]))
+
+    def test_coerce_auto_review_rejects_fact_text_from_another_page(self) -> None:
+        record = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "doc-1", "sourcePageId": "page-1",
+            "result": {"summary": {}, "warnings": [], "deterministicFeedback": [],
+                       "passRecommendation": "fail", "findings": [{
+                           "severity": "high", "findingType": "normalization_error",
+                           "entityType": "boulder_problem", "evidenceText": "1 Foreign route 6b",
+                           "suggestedValue": {"expectedFact": {
+                               "entityType": "boulder_problem", "displayName": "Foreign route",
+                               "sourceText": "1 Foreign route 6b", "sourcePageId": "page-2",
+                               "extractionVersion": DETERMINISTIC_PARSER_VERSION}}}]}}
+        context = {"ingestionRunId": "run-1", "sourceDocumentId": "doc-1",
+                   "sourcePageId": "page-1", "deterministicCandidateCount": 0,
+                   "text": "1 Selected route 5c"}
+        with self.assertRaises(UnboundReviewFactError):
+            _coerce_auto_review_records([record], [context])
+
     def test_coerce_auto_review_rejects_already_present_route_claimed_missing(self) -> None:
         source_row = "3 Filigrama CS 6c EXPO!"
         record = {

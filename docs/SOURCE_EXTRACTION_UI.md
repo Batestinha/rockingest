@@ -17,11 +17,12 @@ Capture completeness, pages read and stored, review completion, and export
 approval have separate labels. Snapshot selection binds these labels and page
 results to the selected source document, including retained captures.
 
-A timed-out page review is shown as **retry pending** until the worker queues
-its bounded automatic retry, then as **retry scheduled**. It remains background
-work in the activity summary. Final Stamp stays blocked until the review
-succeeds. If the retry budget is exhausted, the failure becomes an operator
-issue and the affected page offers the existing manual retry action.
+A timed-out or failed page review is shown as **retry pending**
+until the worker queues its bounded automatic retry, then as **retry scheduled**.
+It remains background work in the activity summary. Final Stamp stays blocked
+until the review succeeds. If the retry budget is exhausted, the failure
+becomes an operator issue and the affected page offers the existing manual
+retry action.
 
 The presentation keeps deterministic verification, source evidence, approval
 rules, and export blockers intact. The API source blocker text reflects the

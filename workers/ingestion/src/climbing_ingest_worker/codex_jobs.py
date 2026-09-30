@@ -153,6 +153,7 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
         with conn.transaction():
             if workload == "runtime_review":
                 enqueue_automatic_timeout_retries(conn)
+                enqueue_automatic_run_failure_retries(conn)
             conn.execute(
                 """
                 UPDATE codex_jobs
@@ -235,6 +236,62 @@ def enqueue_automatic_timeout_retries(conn: Any) -> int:
             event_type="next_retry",
             status="waiting",
             error_code="codex_timeout",
+            next_retry_at=row["available_at"],
+            details={"automatic": True, "retryOfJobId": str(row["previous_job_id"])},
+        )
+    return len(rows)
+
+
+def enqueue_automatic_run_failure_retries(conn: Any) -> int:
+    """Give the latest failed page one fresh, source-bound model attempt.
+
+    This also recovers existing generic failures after a model-output repair is
+    released. A second generic failure is terminal until its cause is fixed.
+    """
+    rows = conn.execute(
+        """
+        WITH latest_failure AS (
+          SELECT j.id, j.resource_id, j.input_json, j.finished_at
+          FROM codex_jobs j
+          JOIN source_pages p ON p.id = j.resource_id
+          JOIN ingestion_runs r ON r.id = p.ingestion_run_id
+          WHERE j.workload = 'runtime_review' AND j.resource_type = 'source_page'
+            AND j.state = 'failed' AND j.last_error_code = 'codex_run_failed'
+            AND NOT (j.input_json ? 'automaticRunFailureRetry')
+            AND r.status IN ('queued', 'processing', 'completed')
+            AND p.page_number < r.next_page_number AND p.image_storage_path IS NOT NULL
+            AND rockingest_automation_allowed()
+            AND rockingest_cycle_allowed(p.ingestion_run_id)
+            AND NOT EXISTS (
+              SELECT 1 FROM codex_jobs newer
+              WHERE newer.workload = j.workload AND newer.resource_type = j.resource_type
+                AND newer.resource_id = j.resource_id
+                AND (newer.created_at, newer.id) > (j.created_at, j.id)
+            )
+        )
+        INSERT INTO codex_jobs(workload, resource_type, resource_id, input_json,
+          available_at, last_error_code)
+        SELECT 'runtime_review', 'source_page', resource_id,
+          input_json || jsonb_build_object('retryOfJobId', id,
+            'automaticRunFailureRetry', 1),
+          GREATEST(now(), finished_at + interval '5 minutes'),
+          'codex_run_failed'
+        FROM latest_failure ORDER BY finished_at, id LIMIT 10
+        ON CONFLICT(workload, resource_type, resource_id)
+          WHERE state IN ('queued', 'running', 'rate_limited') DO NOTHING
+        RETURNING id, resource_id, available_at,
+          input_json->>'retryOfJobId' AS previous_job_id
+        """
+    ).fetchall()
+    for row in rows:
+        _insert_event(
+            conn,
+            workload="runtime_review",
+            job_id=str(row["id"]),
+            run_id=str(row["resource_id"]),
+            event_type="next_retry",
+            status="waiting",
+            error_code="codex_run_failed",
             next_retry_at=row["available_at"],
             details={"automatic": True, "retryOfJobId": str(row["previous_job_id"])},
         )

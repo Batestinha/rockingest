@@ -126,6 +126,58 @@ class UnboundReviewFactError(InvalidReviewFactError):
     """The agent used an ID or parser revision other than the selected source."""
 
 
+def _bind_review_facts_with_exact_source_text(result: dict[str, Any],
+                                               review_context: Mapping[str, Any],
+                                               source_page_id: str) -> int:
+    """Correct provenance metadata only when the selected source proves the text.
+
+    The model cannot choose an ID or parser version. An unbound fact without
+    an exact text match remains invalid, including claims about another page.
+    """
+    evidence = [review_context.get("text")]
+    artifact = review_context.get("pageArtifact")
+    if isinstance(artifact, Mapping):
+        evidence.append(artifact.get("nativeLayoutText"))
+        tables = artifact.get("tables")
+        if isinstance(tables, list):
+            for table in tables:
+                if not isinstance(table, Mapping):
+                    continue
+                rows = table.get("rows")
+                if isinstance(rows, list):
+                    evidence.extend(row.get("text") for row in rows if isinstance(row, Mapping))
+    source_texts = [value for value in evidence if isinstance(value, str)]
+    rebound = 0
+    for finding in result.get("findings", []):
+        if not isinstance(finding, Mapping):
+            continue
+        for key in ("currentValue", "suggestedValue"):
+            value = finding.get(key)
+            fact = value.get("expectedFact") if isinstance(value, Mapping) else None
+            if not isinstance(fact, dict):
+                continue
+            if (fact.get("sourcePageId") == source_page_id
+                    and fact.get("extractionVersion") == DETERMINISTIC_PARSER_VERSION):
+                continue
+            source_text = fact.get("sourceText")
+            if (not isinstance(source_text, str) or len(source_text.strip()) < 12
+                    or not any(source_text in evidence_text for evidence_text in source_texts)):
+                raise UnboundReviewFactError(
+                    f"{key}.expectedFact is not bound to exact text on the selected source page."
+                )
+            fact["sourcePageId"] = source_page_id
+            fact["extractionVersion"] = DETERMINISTIC_PARSER_VERSION
+            rebound += 1
+    if rebound:
+        result.setdefault("warnings", []).append(
+            f"Rockingest corrected provenance identifiers for {rebound} model fact(s) "
+            "after an exact text match on this source page; inspect those findings."
+        )
+        if result.get("passRecommendation") == "pass":
+            result["passRecommendation"] = "pass_with_manual_review"
+    return rebound
+
+
 def _assert_review_fact_bindings(result: Mapping[str, Any], source_page_id: str,
                                  parser_version: str) -> None:
     for finding in result.get("findings", []):
@@ -1329,6 +1381,7 @@ def _coerce_auto_review_records(
 
     synthesized_count = 0
     synthesized_ocr_action_count = 0
+    rebound_fact_count = 0
     coerced: list[dict[str, Any]] = []
     for review_context in review_contexts:
         source_page_id = str(review_context.get("sourcePageId") or "")
@@ -1357,6 +1410,7 @@ def _coerce_auto_review_records(
         # survives this pass, gets counted as covering its region, and is only
         # discarded during import after the missing-action repair has run.
         result = normalize_review_result(record)
+        rebound_fact_count += _bind_review_facts_with_exact_source_text(result, review_context, source_page_id)
         _assert_review_fact_bindings(result, source_page_id, DETERMINISTIC_PARSER_VERSION)
         _assert_review_fact_consistency(result, review_context)
         record["result"] = result
@@ -1470,6 +1524,7 @@ def _coerce_auto_review_records(
         "unexpectedReviewCount": unexpected_count,
         "duplicateReviewCount": duplicate_count,
         "synthesizedOcrActionCount": synthesized_ocr_action_count,
+        "reboundFactCount": rebound_fact_count,
     }
 
 

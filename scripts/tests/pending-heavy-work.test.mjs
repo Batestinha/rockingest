@@ -18,7 +18,7 @@ test("pending topo jobs advertise only background heavy work", async () => {
     /state='running' AND lease_expires_at<now\(\)/u);
 });
 
-test("a failed page review timeout wakes the background worker for automatic retry", async () => {
+test("a failed page review wakes the background worker for automatic retry", async () => {
   const queries = [];
   const database = { query: async (sql) => {
     queries.push(sql);
@@ -31,4 +31,6 @@ test("a failed page review timeout wakes the background worker for automatic ret
   assert.match(recovery, /p\.page_number<r\.next_page_number/u);
   assert.match(recovery, /NOT EXISTS \(SELECT 1 FROM codex_jobs newer/u);
   assert.match(recovery, /automaticTimeoutRetry/u);
+  assert.match(recovery, /automaticRunFailureRetry/u);
+  assert.match(recovery, /last_error_code='codex_run_failed'/u);
 });

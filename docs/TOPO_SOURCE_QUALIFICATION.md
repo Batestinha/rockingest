@@ -323,6 +323,21 @@ other jobs that require inspection. The isolated 2026-09-30 checks passed
 API and web type checking and all 12 targeted runtime retry tests. A live
 Cabo recovery receipt and production release remain pending.
 
+The production read-only audit then found a different current failure: the
+complete 121-page Cabo capture had 120 successful latest Catalog page reviews
+and one failed page, page 99. Both retained page-99 attempts failed with
+`UnboundReviewFactError` after the model supplied an expected fact with the
+wrong source binding, despite its built-in correction attempt. The new worker
+corrects only provenance IDs whose exact source text occurs on the selected
+page; otherwise the finding stays rejected. It gives a latest
+`codex_run_failed` source-page job one automatic retry after five minutes,
+preserving the old job and respecting the same page checkpoint and cycle
+controls as timeout recovery. A second generic failure is terminal. This
+change awaits a native production retry receipt and human review; the
+approved QA topo artifact is independent of these Catalog reviews.
+The isolated 2026-09-30 checks passed 37 review tests, five job-policy tests,
+13 API retry tests, two pending-work probe tests, and web type checking.
+
 Native Cabo Catalog page reviews failed before the controller temporary mount
 fix, and the source workspace displayed a retry instruction without a retry
 action. The source detail now projects the latest page runtime job and offers

@@ -12,7 +12,7 @@ export type SourceSelection={documentId?:string|undefined;cycleId?:string|undefi
 const friendly = (value:string) => value.replace(/([a-z])([A-Z])/gu,'$1 $2').replaceAll("_"," ").replace(/^./u,letter=>letter.toUpperCase());
 const backgroundReviewBlockers=new Set([
   "Processing and automated review are still running",
-  "Automated page review timed out; Rockingest will retry automatically"
+  "Automated page review failed; Rockingest will retry automatically"
 ]);
 const operatorReviewBlockers=(detail:SourceDetail)=>detail.workflowBlockers.filter(blocker=>!backgroundReviewBlockers.has(blocker));
 const date = (value:string) => new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
@@ -375,9 +375,10 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
               'Catalog AI review retry scheduled':page.runtimeReview.automaticRetryPending?
               'Catalog AI review retry pending':`Catalog AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
             description={page.runtimeReview.automaticRetryPending?
-              'The previous attempt timed out. Rockingest will queue another attempt automatically.':
+              `The previous attempt ${page.runtimeReview.errorCode==='codex_timeout'?'timed out':
+                page.runtimeReview.errorCode==='codex_run_failed'?'did not complete':'failed'}. Rockingest will queue another attempt automatically.`:
               page.runtimeReview.state==='queued'&&page.runtimeReview.automaticRetry?
-              'The previous attempt timed out. Rockingest will retry this page automatically.':
+              'Rockingest is retrying this page automatically.':
               page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:
               'This review checks Catalog candidates independently of topo record verification.'}
             action={!detail.topo&&page.runtimeReview.retryable?<Button aria-label="Retry automated page review" loading={busy===page.id}
