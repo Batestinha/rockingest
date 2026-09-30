@@ -1,4 +1,5 @@
 import { Alert, App, Button, Card, Empty, Input, InputNumber, List, Progress, Select, Space, Spin, Switch, Tag, Typography } from "antd";
+import {IssueCard} from "./ExceptionWorkspace.js";
 import { Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
@@ -27,15 +28,18 @@ function SourceValueEditor({value,onChange,name}:{value:any;onChange:(value:any)
 
 export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;access:WorkspaceAccess;initialPageId?:string|undefined;onPageChange?:(id:string)=>void}) {
   const {message,modal}=App.useApp();
+  const [review,setReview]=useState<Row>();
   const [topo,setTopo]=useState<Row>();const [error,setError]=useState<string>();
   const [busy,setBusy]=useState(false);const [pageId,setPageId]=useState<string|undefined>(initialPageId);
   const [unitKey,setUnitKey]=useState<string>();
   const [correction,setCorrection]=useState<Row>();const [imageCorrection,setImageCorrection]=useState<Row>();
   const [pageNote,setPageNote]=useState("");
-  const load=useCallback(async()=>{try{setTopo(await get(`/documents/${id}/topo-records`));setError(undefined);}
+  const load=useCallback(async()=>{try{const [nextTopo,nextReview]=await Promise.all([
+    get(`/documents/${id}/topo-records`),get(`/documents/${id}/review-workspace`)]);
+    setTopo(nextTopo);setReview(nextReview);setError(undefined);}
     catch(reason){setError((reason as Error).message);}},[id]);
   useEffect(()=>{void load();},[load]);
-  useEffect(()=>{const preparing=topo?.extractionReady===false;
+  useEffect(()=>{const preparing=topo?.extractionReady===false||topo?.blockers?.some((blocker:string)=>blocker.startsWith("AI Extraction Review is incomplete"));
     if(!preparing&&(!topo?.job||!["queued","running","passes_complete","finalizing"].includes(topo.job.state)))return;
     const timer=setInterval(()=>void load(),preparing?30000:60000);return()=>clearInterval(timer);},[topo?.job?.state,topo?.extractionReady,load]);
   useEffect(()=>{if(!topo?.pages?.length)return;
@@ -87,8 +91,8 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
     !extractionReady?"Source preparation must finish with readable original pages and images before extraction can start." :
     topo.job?.state==="failed"?"Inspect the extraction failure and source blockers. Rebuild only after its cause is resolved." :
     !topo.revisionId?"Start extraction to build source-bound records and an independent census." :
-    topo.ready?access.review?"All source and review blockers are clear. Record the immutable Final Stamp." :
-      "A reviewer must record the Final Stamp for this revision." :
+    topo.ready?access.review?"All source and evidence blockers are clear. You can approve the optional topo archive. Record proposal Final Stamps in the source screen." :
+      "A reviewer can approve this topo archive. Proposal Final Stamps are recorded individually in the source screen." :
     "Inspect every source page, its cited records and captured images. Record page checks and source-bound corrections until all blockers are clear.";
   const work=[
     {label:"Source pages",state:extractionReady?"Complete":topo.pages.length?"Needs attention":"Running",
@@ -102,7 +106,7 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
       detail:extracting?"Waiting for the current model revision":topo.revisionId?
         `${topo.blockers.length} blockers · ${topo.issues?.length??0} structured issues`:
       "Starts when the model revision is available"},
-    {label:"Rockingest Final Stamp",state:topo.exportReady?"Complete":topo.ready?"Ready":"Waiting",
+    {label:"Topo archive approval",state:topo.exportReady?"Complete":topo.ready?"Ready":"Waiting",
       detail:topo.exportReady?"Immutable approval recorded":
       topo.ready?"Ready for a human decision":"Waits for source and evidence checks"}
   ];
@@ -113,7 +117,7 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
           {topo.revisionId||topo.job?"Rebuild from source":"Start extraction"}</Button>:null}</Space></div>
     {error?<Alert type="error" message={error}/>:null}
     <Card title="Topo record work" className="source-workflow"><Space direction="vertical" className="full-width" size="middle">
-      <Text type="secondary">Each activity reports its own state. The model works on pages after source preparation; human checks follow the verified revision.</Text>
+      <Text type="secondary">Review the original image and cited facts for each page below. Record required image checks beside the image. Proposal Final Stamps are recorded individually through Review this page on the source screen.</Text>
       <div className="source-activity-grid">{work.map(item=><div className="source-activity" key={item.label}>
         <Space wrap><Text strong>{item.label}</Text><Tag color={item.state==="Complete"?"green":item.state==="Running"?"blue":item.state==="Needs attention"?"orange":item.state==="Ready"?"cyan":"default"}>{item.state}</Tag></Space>
         <Text>{item.detail}</Text>
@@ -125,7 +129,7 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
         {access.review&&topo.ready&&topo.reviewStatus!=="approved"?<Button type="primary" loading={busy}
           onClick={()=>void mutate("approve",{requestId:crypto.randomUUID(),revisionId:topo.revisionId,
             reviewSetSha256:topo.reviewSetSha256},"Immutable source records approved.")}>
-          Record Final Stamp</Button>:null}
+          Approve topo archive</Button>:null}
       </Space>:null}
     </Space></Card>
     <Space wrap>{topo.receipt?<><Tag>{topo.receipt.counts?.routeRows??0} source route rows</Tag>
@@ -141,6 +145,14 @@ export function TopoWorkspace({id,access,initialPageId,onPageChange}:{id:string;
       {topo.job.errorCode?<Alert type="error" message={topo.job.errorCode}/>:null}</Card>:null}
     {topo.blockers.length?<Alert type="warning" message={`${topo.blockers.length} readiness blockers`}
       description={<List size="small" dataSource={topo.blockers.slice(0,50)} renderItem={(blocker:string)=><List.Item>{blocker}</List.Item>}/>}/>:null}
+    {review?.issues?.some((issue:Row)=>issue.kind==="finding")?<Card title="AI Extraction Review findings">
+      <Paragraph>Compare these findings with the original page. Keep the extracted value or record a source-bound correction. Your decision is separate from the AI assessment.</Paragraph>
+      <List dataSource={review.issues.filter((issue:Row)=>issue.kind==="finding"&&(!pageId||issue.pageId===pageId))}
+        locale={{emptyText:"No AI findings on the selected page"}} renderItem={(issue:Row)=><List.Item>
+          <IssueCard key={`${issue.id}:${issue.revision}`} issue={issue} view={review} onChanged={load}
+            onFocus={()=>{if(issue.pageId)selectPage(issue.pageId);}} canReview={access.review}/>
+        </List.Item>}/>
+    </Card>:null}
     <Card title="Original page image" extra={selectedPage?<a href={imageUrl(selectedPage.id)} target="_blank" rel="noreferrer">Open full image</a>:null}>
       <Space direction="vertical" className="full-width">
         <Select aria-label="Source page" value={pageId??null} style={{minWidth:220}}

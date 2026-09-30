@@ -198,7 +198,7 @@ export function ReconciliationWorkspace({ canOperate, canSubmit, sourceDocumentI
           { key: "sources", label: "Source candidates", children: <List dataSource={selected.members} renderItem={(member) => <List.Item><Space direction="vertical" className="full-width"><Text strong>{member.name}</Text><Text>Source {documents.find((document) => document.id === member.sourceDocumentId)?.originalFilename ?? member.sourceDocumentId}</Text>{member.sourcePageId ? <a href={`/api/workspace/v1/source-pages/${member.sourcePageId}/image`} target="_blank" rel="noreferrer">View source page</a> : null}<pre className="json-evidence">{pretty(member.payload)}</pre></Space></List.Item>} /> },
           { key: "history", label: "Lineage and citations", children: <Collapse items={[{ key: "citations", label: "Source citations", children: <pre className="json-evidence">{pretty(selected.citations)}</pre> }, { key: "lineage", label: "Merge and split history", children: <pre className="json-evidence">{pretty(selected.lineage)}</pre> }]} /> },
           { key: "stamp", label: "Final Stamp", children: <SubjectStampPanel key={`${selected.subjectId}:${selected.revision}`} subject={selected} onChanged={refreshDetail} /> },
-          ...(canSubmit ? [{ key: "submission", label: "Catalog submission", children: <SubjectPublicationPanel key={`${selected.subjectId}:${selected.revision}:${selected.stamp?.id ?? "none"}`} subject={selected} /> }] : [])
+          ...(canSubmit ? [{ key: "submission", label: "RockDB submission", children: <SubjectPublicationPanel key={`${selected.subjectId}:${selected.revision}:${selected.stamp?.id ?? "none"}`} subject={selected} /> }] : [])
         ]} />
       </Space> : <Empty />}
     </Drawer>

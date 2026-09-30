@@ -9,6 +9,7 @@ import { SourceEditions } from './SourceEditions.js';
 import { CatalogEntitySelect } from './CatalogEntitySelect.js';
 import { useUnsavedNavigationGuard } from './workflowNavigation.js';
 import { SubjectCatalogSelect } from './SubjectCatalogSelect.js';
+import { editableReviewFact, reviewFactEditorValue } from './reviewIssueValues.js';
 
 const { Text,Title,Paragraph }=Typography;
 type Row=Record<string,any>;
@@ -104,8 +105,11 @@ function citations(value:any):Row[] {
   if(Array.isArray(value))return value.flatMap(citations);
   return [...(value.citation?[value.citation]:[]),...(value.boundingBox&&value.sourcePageId?[value]:[]),...Object.entries(value).filter(([k])=>k!=='citation').flatMap(([,v])=>citations(v))];
 }
-function IssueCard({issue,view,onChanged,onFocus,canReview}:{issue:Row;view:Row;onChanged:()=>Promise<void>;onFocus:()=>void;canReview:boolean}) {
-  const {message}=App.useApp();const [editing,setEditing]=useState(false),[value,setValue]=useState(issue.suggestedValue??issue.currentValue),[reason,setReason]=useState(''),[targetId,setTargetId]=useState<string|undefined>(issue.candidateId);
+export function IssueCard({issue,view,onChanged,onFocus,canReview}:{issue:Row;view:Row;onChanged:()=>Promise<void>;onFocus:()=>void;canReview:boolean}) {
+  const {message}=App.useApp();const [editing,setEditing]=useState(false),[reason,setReason]=useState(''),[targetId,setTargetId]=useState<string|undefined>(issue.candidateId);
+  const initialCandidate=view.candidates.find((candidate:Row)=>candidate.id===issue.candidateId);
+  const [value,setValue]=useState(()=>reviewFactEditorValue(issue.suggestedValue,issue.currentValue,initialCandidate?.effectivePayload??initialCandidate?.raw_payload));
+  const usableSuggestion=editableReviewFact(issue.suggestedValue);
   const resolve=async(action:string)=>{try{await post(`/documents/${view.documentId}/issues/${issue.id}/resolutions`,{requestId:crypto.randomUUID(),reviewSetSha256:view.reviewSetSha256,issueSha256:issue.revision,action,
     ...(action==='edit_value'?{value}:{}),...(targetId?{candidateId:targetId}:{}),reason:reason|| (action==='keep_extracted'?'Reviewed cited evidence; keep extracted value':'Reviewed cited evidence; apply correction')});setReason('');setEditing(false);await onChanged();}catch(error){void message.error((error as Error).message);}};
   useUnsavedNavigationGuard(Boolean(editing||reason));
@@ -114,10 +118,10 @@ function IssueCard({issue,view,onChanged,onFocus,canReview}:{issue:Row;view:Row;
     {issue.suggestedValue!==undefined?<Paragraph><Text strong>Suggested: </Text>{label(issue.suggestedValue)}</Paragraph>:null}
     {issue.citedText?<blockquote>{issue.citedText}</blockquote>:null}<Button icon={<Eye size={14}/>} onClick={onFocus}>Locate evidence</Button>
     {canReview&&!issue.resolution?<Space direction="vertical" className="full-width">
-      {issue.kind==='finding'&&!issue.candidateId&&issue.findingType!=='missing_candidate'?<Select aria-label="Fact to correct" value={targetId} onChange={setTargetId} placeholder="Select the extracted fact" options={view.candidates.map((c:Row)=>({value:c.id,label:c.display_name??c.entity_type}))}/>:null}
+      {issue.kind==='finding'&&!issue.candidateId&&issue.findingType!=='missing_candidate'?<Select aria-label="Fact to correct" value={targetId} onChange={id=>{setTargetId(id);const candidate=view.candidates.find((c:Row)=>c.id===id);setValue(reviewFactEditorValue(issue.suggestedValue,issue.currentValue,candidate?.effectivePayload??candidate?.raw_payload));}} placeholder="Select the extracted fact" options={view.candidates.filter((c:Row)=>!issue.pageId||c.source_page_id===issue.pageId).map((c:Row)=>({value:c.id,label:c.display_name??c.entity_type}))}/>:null}
       <Input.TextArea aria-label="Resolution reason" value={reason} onChange={event=>setReason(event.target.value)} placeholder="Reason for this decision"/>
-      {editing?<Form layout="vertical"><StructuredValue value={value} onChange={setValue}/><Button onClick={()=>void resolve('edit_value')}>Save correction</Button></Form>:null}
-      <Space wrap>{issue.suggestedValue!==undefined?<Button onClick={()=>void resolve('use_suggestion')}>Use suggestion</Button>:null}<Button onClick={()=>void resolve('keep_extracted')}>Keep extracted</Button>{issue.currentValue!=null?<Button onClick={()=>setEditing(true)}>Edit value</Button>:null}</Space>
+      {editing&&value?<Form layout="vertical"><StructuredValue value={value} onChange={setValue}/><Button onClick={()=>void resolve('edit_value')}>Save correction</Button></Form>:null}
+      <Space wrap>{usableSuggestion?<Button onClick={()=>void resolve('use_suggestion')}>Use suggestion</Button>:null}<Button onClick={()=>void resolve('keep_extracted')}>Keep extracted</Button>{value?<Button onClick={()=>setEditing(true)}>Edit value</Button>:null}</Space>
     </Space>:null}
   </Card>;
 }

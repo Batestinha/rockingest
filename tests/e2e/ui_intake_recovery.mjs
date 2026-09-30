@@ -83,20 +83,21 @@ async function verifyPdf(page, source) {
   await image.waitFor();
   assert.ok(await imageDecoded(image));
 
-  const failure = await until("deliberate first Catalog AI failure", 180000,
+  const failure = await until("deliberate first AI Extraction Review failure", 180000,
     () => api(page, detailPath), response => {
       const review = response.body.pages?.[0]?.runtimeReview;
-      return review?.state === "failed" && review.automaticRetryPending;
+      return review?.state === "failed" && review.automaticRetryPending ||
+        review?.state === "queued" && review.automaticRetry;
     });
   assert.equal(failure.body.pages[0].runtimeReview.errorCode, "codex_run_failed");
-  await page.getByText("Catalog AI review retry pending", { exact: true }).waitFor({ timeout: 30000 });
-  await page.getByText(/Rockingest will queue another attempt automatically/u).waitFor();
+  await page.getByText(/AI Extraction Review retry (pending|scheduled)/u).waitFor({ timeout: 30000 });
+  await page.getByText(/Rockingest (will queue another attempt automatically|is retrying this page automatically)/u).waitFor();
   checks.push({ name: "failed_review_is_visible_and_auto_retry_pending" });
 
-  const recovered = await until("automatic Catalog AI retry", 480000,
+  const recovered = await until("automatic AI Extraction Review retry", 480000,
     () => api(page, detailPath), response => response.body.pages?.[0]?.runtimeReview?.state === "succeeded");
   assert.equal(recovered.body.pages[0].runtimeReview.automaticRetryPending, false);
-  await page.getByLabel("Page 1 activity").getByText("Catalog AI: Succeeded").waitFor({ timeout: 30000 });
+  await page.getByLabel("Page 1 activity").getByText("AI Extraction Review: Succeeded").waitFor({ timeout: 30000 });
   assert.equal(await page.getByRole("button", { name: "Retry automated page review" }).count(), 0);
   const history = recovered.body.timeline.filter(event =>
     event.kind === "codex_interpretation" || event.kind === "diagnosis");

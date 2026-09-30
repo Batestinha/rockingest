@@ -45,7 +45,7 @@ const RULES: Record<SupportedEntityType, CatalogMappingRule> = {
   boulder_problem: {
     targetLabel: "Existing problem to update",
     targetEntityKind: "PROBLEM",
-    parentLabel: "Catalog boulder",
+    parentLabel: "RockDB boulder",
     parentRequired: true,
     parentPlaceKinds: ["BOULDER"]
   }
@@ -82,13 +82,13 @@ export function buildCatalogSelection(
 } {
   const rule = catalogMappingRule(entityType);
   if (state.target && !validTarget(state.target, rule)) {
-    throw new Error("The selected update target has the wrong Catalog kind.");
+    throw new Error("The selected update target has the wrong RockDB kind.");
   }
   if (state.parent && !validParent(state.parent, rule)) {
-    throw new Error("The selected parent has the wrong Catalog hierarchy kind.");
+    throw new Error("The selected parent has the wrong RockDB hierarchy kind.");
   }
   if (rule.parentRequired && !state.parent) {
-    throw new Error(`${rule.parentLabel ?? "Catalog parent"} is required.`);
+    throw new Error(`${rule.parentLabel ?? "RockDB parent"} is required.`);
   }
   return {
     visibility: state.visibility,

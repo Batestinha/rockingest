@@ -64,7 +64,7 @@ export function CatalogEntitySelect(props: CatalogEntitySelectProps) {
         .catch((reason: unknown) => {
           if (sequence !== requestSequence.current) return;
           setResults([]);
-          setError(reason instanceof ApiError ? reason.message : "Catalog search failed.");
+          setError(reason instanceof ApiError ? reason.message : "RockDB search failed.");
         })
         .finally(() => {
           if (sequence === requestSequence.current) setLoading(false);
@@ -97,7 +97,7 @@ export function CatalogEntitySelect(props: CatalogEntitySelectProps) {
         onClear={() => props.onChange(undefined)}
         onChange={(value) => props.onChange(options.find((option) => option.value === value)?.result)}
         options={options}
-        placeholder={<Space size={6}><Search size={15} />Search the canonical Catalog</Space>}
+        placeholder={<Space size={6}><Search size={15} />Search the canonical RockDB</Space>}
         value={props.selected?.id}
       />
       {error ? <Alert type="error" showIcon message={error} /> : null}

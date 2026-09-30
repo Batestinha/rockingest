@@ -17,7 +17,7 @@ function result(overrides: Partial<CatalogSearchResult>): CatalogSearchResult {
   };
 }
 
-describe("Catalog mapping", () => {
+describe("RockDB mapping", () => {
   it("defines only the four version-one ingest entity mappings", () => {
     expect(supportedEntityType("area")).toBe(true);
     expect(supportedEntityType("boulder_problem")).toBe(true);
@@ -48,10 +48,10 @@ describe("Catalog mapping", () => {
     expect(() => buildCatalogSelection("boulder_problem", {
       visibility: "MEMBERS",
       parent: result({ placeKind: "AREA" })
-    })).toThrow(/wrong Catalog hierarchy/u);
+    })).toThrow(/wrong RockDB hierarchy/u);
     expect(() => buildCatalogSelection("area", {
       visibility: "MEMBERS",
       target: result({ entityKind: "PROBLEM", placeKind: undefined })
-    })).toThrow(/wrong Catalog kind/u);
+    })).toThrow(/wrong RockDB kind/u);
   });
 });

@@ -11,7 +11,7 @@ import { nextSourceStage, sourceEvidencePhase, type SourceStage, type WorkspaceL
 const { Text, Title, Paragraph } = Typography;
 const readable = (value: string) => value.replaceAll("_", " ").replace(/^./u, (letter) => letter.toUpperCase());
 const stages = ["intake", "codex", "evidence", "stamp", "submit"] as const;
-const titles = ["Capture & extract", "Codex review", "Check evidence", "Final Stamp", "Catalog submission"];
+const titles = ["Capture & extract", "Codex review", "Check evidence", "Final Stamp", "RockDB submission"];
 
 function useSources(canOperate: boolean, sourceId?: string, offset = 0, documentId?: string) {
   const [sources, setSources] = useState<SourceWorkflow[]>([]);
@@ -101,7 +101,7 @@ function SourceSubjects({ documentId, onOpen }: { documentId: string; onOpen: (s
     return () => { stopped = true; };
   }, [documentId, offset]);
   return <Card title="Evidence and reconciled facts">
-    <Paragraph>These source subjects have their own Final Stamp and Catalog submission. Open a subject to inspect its review state, complete its stamp, or view its receipt.</Paragraph>
+    <Paragraph>These source subjects have their own Final Stamp and RockDB submission. Open a subject to inspect its review state, complete its stamp, or view its receipt.</Paragraph>
     {error ? <Alert type="error" message={error} /> : null}
     <List loading={loading} dataSource={subjects} renderItem={(subject) => <List.Item extra={<Button onClick={() => onOpen(subject)}>Open review</Button>}>
       <List.Item.Meta title={evidenceLabel(subject)} description={`${readable(subject.subjectKind)} · revision ${subject.revision}`} />
@@ -143,12 +143,12 @@ export function SourceJourney({ sourceId, stage, subjectId, itemId, documentId: 
     finally { setBusy(false); }
   };
   const retryAction = ["resume_monitoring", "retry_capture", "reingest"].includes(source.nextAction);
-  const nextLabel = source.nextAction === "map_and_submit" ? "Choose Catalog destination and submit" : source.nextAction === "inspect_receipt" ? "View submission receipts" : source.nextAction === "reingest" ? "Retry extraction" : source.nextAction === "wait" ? "Refresh progress" : readable(source.nextAction);
+  const nextLabel = source.nextAction === "map_and_submit" ? "Choose RockDB destination and submit" : source.nextAction === "inspect_receipt" ? "View submission receipts" : source.nextAction === "reingest" ? "Retry extraction" : source.nextAction === "wait" ? "Refresh progress" : readable(source.nextAction);
   return <Space direction="vertical" size="large" className="full-width source-journey">
     <Button type="link" icon={<ArrowLeft size={16} />} onClick={() => navigate({ view: access.operate ? "dashboard" : "review" })}>All sources</Button>
     <div className="page-heading"><div><Text className="eyebrow">SOURCE WORKFLOW</Text><Title level={2}>{source.displayName}</Title><Text type="secondary">{source.sourceKind === "file" ? "Immutable file" : source.sourceUrl}</Text></div><Button icon={<RefreshCw size={16} />} onClick={refresh}>Refresh</Button></div>
     {error ? <Alert type="error" showIcon message="Status refresh failed" description={error} /> : null}
-    {source.latestDocumentId && source.latestDocumentId !== source.documentId ? <Alert type="info" showIcon message="A newer capture is available" description="This review stays with its original snapshot, including unsaved edits and Catalog choices."
+    {source.latestDocumentId && source.latestDocumentId !== source.documentId ? <Alert type="info" showIcon message="A newer capture is available" description="This review stays with its original snapshot, including unsaved edits and RockDB choices."
       action={<Button onClick={() => navigate({ view: "source", sourceId, stage, documentId: source.latestDocumentId! })}>Open latest snapshot</Button>} /> : null}
     <Steps current={currentStep} onChange={(index) => go(stages[index]!)} items={titles.map((title, index) => ({ title,
       disabled: index >= 2 && !canReview,

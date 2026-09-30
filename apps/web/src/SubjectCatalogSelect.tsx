@@ -40,7 +40,7 @@ export function SubjectCatalogSelect({ label, entityKind, value, onChange, sourc
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams({ q: query.trim(), sort: "RELEVANCE", direction: "DESC", limit: "20", offset: "0", ...(entityKind ? { entityKind } : {}) });
       void requestJson(`${EVIDENCE_API}/catalog/search?${params}`, Page).then((result) => { if (generation === sequence.current) { setResults(result.results); setMore(result.total > result.results.length); setError(undefined); } })
-        .catch((cause) => { if (generation === sequence.current) setError(cause instanceof Error ? cause.message : "Catalog search failed."); })
+        .catch((cause) => { if (generation === sequence.current) setError(cause instanceof Error ? cause.message : "RockDB search failed."); })
         .finally(() => { if (generation === sequence.current) setBusy(false); });
     }, 300);
     return () => { window.clearTimeout(timer); ++sequence.current; };
@@ -56,16 +56,16 @@ export function SubjectCatalogSelect({ label, entityKind, value, onChange, sourc
       if (generation !== sequence.current) return;
       setResults(current => [...current, ...result.results.filter(item => !current.some(previous => previous.id === item.id))]);
       setOffset(nextOffset); setMore(result.total > nextOffset + result.results.length); setError(undefined);
-    } catch (cause) { if (generation === sequence.current) setError(cause instanceof Error ? cause.message : "Catalog search failed."); }
+    } catch (cause) { if (generation === sequence.current) setError(cause instanceof Error ? cause.message : "RockDB search failed."); }
     finally { if (generation === sequence.current) setBusy(false); }
   };
   return <Space direction="vertical" className="full-width">
     <label className="field-label">{label}</label>
     <Select className="full-width" aria-label={label} allowClear showSearch filterOption={false} loading={busy} value={value?.catalogEntityId} searchValue={query} autoClearSearchValue={false} onSearch={setQuery}
-      popupRender={(menu) => <>{menu}{more ? <div style={{ padding: 8 }} onMouseDown={(event) => event.preventDefault()}><Button block size="small" loading={busy} onClick={() => void loadMore()}>Load more Catalog matches</Button></div> : null}</>}
+      popupRender={(menu) => <>{menu}{more ? <div style={{ padding: 8 }} onMouseDown={(event) => event.preventDefault()}><Button block size="small" loading={busy} onClick={() => void loadMore()}>Load more RockDB matches</Button></div> : null}</>}
       options={choices.map((item) => ({ value: item.id, label: <Space wrap>{[...item.ancestors.map((ancestor) => ancestor.name), item.name].join(" › ")}<Tag>{item.placeKind ?? item.entityKind} · v{item.version}</Tag>{item.gradeValue ? <Tag>{item.gradeSystem} {item.gradeValue}</Tag> : null}{item.id === acceptedEntityId ? <Tag color="blue">Previously accepted</Tag> : null}</Space> }))}
-      onChange={(id) => { const result = choices.find((item) => item.id === id); setChosen(result); onChange(result ? { kind: "CATALOG", catalogEntityId: result.id, catalogVersion: result.version } : undefined); }} placeholder="Search accepted Catalog entries" notFoundContent={query.trim().length < 2 ? "Type at least two characters" : "No accepted matches"} />
-    {value ? <Tag>Accepted Catalog version {value.catalogVersion}</Tag> : null}{error ? <Alert type="error" message={error} /> : null}
+      onChange={(id) => { const result = choices.find((item) => item.id === id); setChosen(result); onChange(result ? { kind: "CATALOG", catalogEntityId: result.id, catalogVersion: result.version } : undefined); }} placeholder="Search accepted RockDB entries" notFoundContent={query.trim().length < 2 ? "Type at least two characters" : "No accepted matches"} />
+    {value ? <Tag>Accepted RockDB version {value.catalogVersion}</Tag> : null}{error ? <Alert type="error" message={error} /> : null}
     {matching?.name ? <Typography.Text type="secondary">Source: {matching.name}{matching.ancestors?.length ? ` · ${matching.ancestors.join(" › ")}` : ""}. Choose the matching identity explicitly; grades are shown for context.</Typography.Text> : null}
   </Space>;
 }

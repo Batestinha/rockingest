@@ -35,7 +35,7 @@ export function SourceAssetReviewCreate({ assetId, onCreated }: { assetId: strin
     {error ? <Alert type="error" showIcon message={error} /> : null}
     <img className="evidence-preview" src={`${EVIDENCE_API}/evidence/assets/${assetId}/image`} alt="Immutable source raster for review" />
     {attestation ? <><Space wrap><Tag>{String(attestation.mimeType)}</Tag><Typography.Text>{String(attestation.width)} × {String(attestation.height)} pixels · {String(attestation.orientationDegrees)}°</Typography.Text></Space><Typography.Text copyable>{String(attestation.sha256)}</Typography.Text>
-      <Input.TextArea aria-label="Permitted use of source raster" rows={3} value={usage} onChange={(event) => setUsage(event.target.value)} placeholder="Describe why this exact source image may be used in the members Catalog" maxLength={4000} />
+      <Input.TextArea aria-label="Permitted use of source raster" rows={3} value={usage} onChange={(event) => setUsage(event.target.value)} placeholder="Describe why this exact source image may be used in the members RockDB" maxLength={4000} />
       <Checkbox checked={allowed} onChange={(event) => setAllowed(event.target.checked)}>This source raster may be shared with members under the stated permission.</Checkbox>
       <Input.TextArea aria-label="Asset preparation reason" rows={2} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Identify the source crop and any orientation corrections" maxLength={4000} />
       <Button type="primary" disabled={!allowed || !usage.trim() || !reason.trim()} loading={busy} onClick={() => void save()}>Prepare Asset Stamp review</Button>

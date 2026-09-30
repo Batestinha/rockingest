@@ -53,6 +53,12 @@ export function sourceAllowsCatalogReview(detail:SourceDetail):boolean {
 }
 
 export type ReferencePurpose="parent"|"target";
+/** A human stamp is local to Rockingest; the RockDB copy gates submission. */
+export function sourceAllowsProposalStamp(detail:SourceDetail):boolean {
+  return !detail.retired&&!detail.purgeReceipt&&Boolean(detail.revision)&&
+    detail.cycle?.id===detail.currentCycleId&&detail.cycle?.state==="active"&&detail.cycle.runStatus==="completed"&&
+    (detail.source.kind!=="web"||detail.source.documentId===detail.source.currentDocumentId&&detail.source.snapshotStatus==="completed");
+}
 export function catalogReferenceSearchKind(entityType:string,purpose:ReferencePurpose):"PLACE"|"PROBLEM"|"ROUTE"|"PITCH" {
   if(purpose==="parent")return entityType==="pitch"?"ROUTE":"PLACE";
   if(entityType==="boulder_problem")return "PROBLEM";

@@ -70,7 +70,7 @@ export function Dashboard({ onNavigate, onOpenSource }: { onNavigate: (view: "so
         <div>
           <Text className="eyebrow">WORKSPACE</Text>
           <Title level={2}>Ingestion dashboard</Title>
-          <Text type="secondary">Immutable evidence from capture through Catalog receipt.</Text>
+          <Text type="secondary">Immutable evidence from capture through RockDB receipt.</Text>
         </div>
         <Badge status={sources.some((source) => source.active) ? "processing" : "success"} text={sources.some((source) => source.active) ? "Work in progress · 5 s refresh" : "Idle · 30 s refresh"} />
       </div>
@@ -85,7 +85,7 @@ export function Dashboard({ onNavigate, onOpenSource }: { onNavigate: (view: "so
         <Card className={(counts?.failures ?? 0) > 0 ? "metric-danger" : ""} hoverable onClick={() => onNavigate("operations")}><Statistic title="Failures" value={counts?.failures ?? 0} prefix={<AlertTriangle size={18} />} /></Card>
       </div>
 
-      <Card title="Source workflows" extra={<Text type="secondary">Capture → parse → Codex → human → Catalog</Text>}>
+      <Card title="Source workflows" extra={<Text type="secondary">Capture, extraction, AI review and human checks</Text>}>
         {sources.length ? (
           <List
             dataSource={sources}

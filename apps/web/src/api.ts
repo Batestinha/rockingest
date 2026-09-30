@@ -81,8 +81,8 @@ export const SourceDetailSchema = z.object({
     evidenceSha256:z.string(),proposedOutputSha256:z.string(),decision:z.enum(["approved","sent_back","pending"]),feedbackPrompt:z.string().nullable(),
     decisionActorId:UuidSchema.nullable(),
     runtimeReview:z.object({jobId:UuidSchema,state:z.enum(['queued','running','rate_limited','succeeded','failed','cancelled']),
-      errorCode:z.string().nullable(),retryable:z.boolean(),automaticRetry:z.boolean(),
-      automaticRetryPending:z.boolean()}).strict().nullable().optional(),
+      errorCode:z.string().nullable(),retryable:z.boolean(),automaticRetry:z.boolean().default(false),
+      automaticRetryPending:z.boolean().default(false)}).strict().nullable().optional(),
     topoFacts:z.array(z.object({key:z.string(),kind:z.string(),sourceUnitKey:z.string(),fields:LooseRecordSchema,
       citations:LooseRecordSchema,extraction:z.string()}).strict()).optional(),
     topoReview:z.object({visualStatus:z.enum(['verified','needs_correction','pending']),reviewerUserId:UuidSchema.nullable()}).strict().nullable().optional(),
@@ -360,7 +360,7 @@ export const CatalogSearchResultSchema = z.object({
 }).strict().refine(result=>(result.entityKind==="PLACE")===(result.placeKind!==undefined)&&
   (result.entityKind==="ROUTE")===(result.routeType!==undefined)&&
   (result.entityKind==="PITCH")===(result.pitchNumber!==undefined)&&
-  (result.lengthMetres===undefined||["ROUTE","PITCH"].includes(result.entityKind)),"Catalog result fields must match its entity kind");
+  (result.lengthMetres===undefined||["ROUTE","PITCH"].includes(result.entityKind)),"RockDB result fields must match its entity kind");
 const CatalogSearchPageSchema = z.object({
   results: z.array(CatalogSearchResultSchema),
   total: z.number().int().nonnegative(),

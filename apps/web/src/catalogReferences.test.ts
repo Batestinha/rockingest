@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CatalogSearchResultSchema, type ReviewProposal, type SourceDetail } from "./api.js";
-import { catalogReferenceMatches, currentSourceCopyReceipt, proposalBelongsToSource, sourceAllowsCatalogReview } from "./catalogReferences.js";
+import { catalogReferenceMatches, currentSourceCopyReceipt, proposalBelongsToSource, sourceAllowsCatalogReview, sourceAllowsProposalStamp } from "./catalogReferences.js";
 
 const id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",other="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const hash="a".repeat(64),now="2026-09-28T00:00:00Z";
@@ -49,6 +49,19 @@ describe("source-bound Catalog review",()=>{
       {...detail,readiness:{processing:true}},{...detail,source:{...detail.source,currentDocumentId:other}},
       {...detail,retired:{}},{...detail,purgeReceipt:{}},{...detail,batches:[{}]}])
       expect(sourceAllowsCatalogReview(changed as SourceDetail)).toBe(false);
+  });
+  it("allows individual stamps while other reviews or the RockDB source copy remain pending",()=>{
+    const prepared={...detail,source:{...detail.source,snapshotStatus:"completed"},copyReady:false,
+      readiness:{processing:true},batches:[{}]} as unknown as SourceDetail;
+    expect(sourceAllowsProposalStamp(prepared)).toBe(true);
+    expect(sourceAllowsCatalogReview(prepared)).toBe(false);
+    for(const changed of [{...prepared,revision:null},{...prepared,currentCycleId:other},
+      {...prepared,cycle:{...prepared.cycle!,state:"suspended"}},
+      {...prepared,cycle:{...prepared.cycle!,runStatus:"processing"}},
+      {...prepared,source:{...prepared.source,currentDocumentId:other}},
+      {...prepared,source:{...prepared.source,snapshotStatus:"partial"}},
+      {...prepared,retired:{}},{...prepared,purgeReceipt:{}}])
+      expect(sourceAllowsProposalStamp(changed as SourceDetail)).toBe(false);
   });
 });
 describe("source-copy receipt presentation",()=>{

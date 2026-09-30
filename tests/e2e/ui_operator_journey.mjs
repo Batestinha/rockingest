@@ -170,7 +170,7 @@ async function run() {
       reason: request.failure()?.errorText ?? "unknown" }));
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Source queue" }).waitFor();
-    assert.equal(await page.getByLabel("New URL capture interval in days").inputValue(), "30");
+    assert.equal(Number(await page.getByLabel("New URL capture interval in days").inputValue()), 30);
     checks.push({ name: "queue_and_monthly_default", passed: true });
     const queue = await sourceQueue(page);
     sources = expectedSources.map(expected => {
@@ -210,12 +210,21 @@ async function run() {
             const state = expectedPage.runtimeReview.automaticRetryPending ? "Retry pending" :
               expectedPage.runtimeReview.state === "queued" && expectedPage.runtimeReview.automaticRetry ? "Retry scheduled" :
                 expectedPage.runtimeReview.state.replaceAll("_", " ").replace(/^./u, letter => letter.toUpperCase());
-            await page.getByLabel("Page 99 activity").getByText(`Catalog AI: ${state}`).waitFor();
+            await page.getByLabel("Page 99 activity").getByText(`AI Extraction Review: ${state}`).waitFor();
           }
           await page.screenshot({ path: join(output, `${source.label.toLowerCase()}-page-${number}.png`), fullPage: true });
         }
       }
       checks.push({ name: `${source.label.toLowerCase()}_page_sweep`, passed: true, pages: source.pages });
+      await page.getByRole("button", { name: "Review proposals", exact: true }).click();
+      const proposalDialog = page.getByRole("dialog", { name: "Review source-bound RockDB proposal" });
+      await proposalDialog.waitFor();
+      await proposalDialog.getByLabel("RockDB proposal", { exact: true }).waitFor();
+      const proposed = await proposalDialog.getByRole("button", { name: "Record Final Stamp for this proposal", exact: true }).count();
+      assert.equal(await proposalDialog.getByRole("button", { name: "Record Final Stamp", exact: true }).count(), 0);
+      assert.equal(await proposalDialog.getByText(/whole revision/u).count(), 0);
+      checks.push({ name: `${source.label.toLowerCase()}_individual_proposal_review`, passed: true, proposed: Boolean(proposed) });
+      await proposalDialog.getByRole("button", { name: "Close review", exact: true }).click();
       await page.getByRole("button", { name: "Review topo records", exact: true }).click();
       await page.getByRole("heading", { name: "Structured topo records" }).waitFor();
       const topo = await api(page, `/api/workspace/v1/documents/${source.documentId}/topo-records`);
