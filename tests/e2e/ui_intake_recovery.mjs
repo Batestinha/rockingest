@@ -131,18 +131,18 @@ async function startUrl(page) {
 }
 
 const browser = await chromium.launch({ headless: true,
-  executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
-  args: ["--disable-quic"] });
+  executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium" });
 let activePage;
 try {
-  const unauthenticated = await browser.newContext({ ignoreHTTPSErrors: true });
-  const denied = await unauthenticated.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`);
-  assert.equal(denied.status(), 401);
-  await unauthenticated.close();
-  checks.push({ name: "missing_platform_session_rejected" });
-
+  // Chromium's local-certificate handling fails after closing the first
+  // context. Test the unauthenticated boundary before adding any QA cookie to
+  // this same context, then continue the signed-in operator journey.
   const context = await browser.newContext({ ignoreHTTPSErrors: true,
     viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  assert.deepEqual(await context.cookies(), []);
+  const denied = await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`);
+  assert.equal(denied.status(), 401);
+  checks.push({ name: "missing_platform_session_rejected" });
   await context.addCookies([
     { name: "__Host-topomare-session", value: "rockingest-e2e-session",
       domain: "rockingest.topomare.de", path: "/", secure: true, httpOnly: true },

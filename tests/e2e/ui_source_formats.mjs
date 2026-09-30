@@ -48,8 +48,7 @@ async function waitFor(label, timeoutMs, inspect, accept) {
 }
 
 const browser = await chromium.launch({ headless: true,
-  executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium",
-  args: ["--disable-quic"] });
+  executablePath: process.env.QA_CHROMIUM_PATH ?? "/usr/bin/chromium" });
 let activePage;
 try {
   const context = await browser.newContext({ ignoreHTTPSErrors: true,
