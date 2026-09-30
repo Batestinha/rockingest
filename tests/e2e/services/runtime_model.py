@@ -1,5 +1,6 @@
 """External deterministic model fixture. The Rockingest controller still owns import and persistence."""
 import json
+import os
 import pathlib
 import sys
 
@@ -7,6 +8,17 @@ import sys
 def main() -> None:
     args = sys.argv[1:]
     output = pathlib.Path(args[args.index("--output-last-message") + 1])
+    if "--fail-first-state" in args:
+        state = pathlib.Path(args[args.index("--fail-first-state") + 1])
+        if state.parent != pathlib.Path("/run/qa-review-state"):
+            raise ValueError("The QA fault state must be in its isolated fixture volume")
+        try:
+            marker = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(marker)
+            raise RuntimeError("QA fixture: one deliberate model process failure")
     prompt = sys.stdin.read()
     context = json.loads(prompt.split("\nContext JSON:\n", 1)[1])
     reviews = []

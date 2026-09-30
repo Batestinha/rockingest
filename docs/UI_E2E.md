@@ -1,0 +1,21 @@
+# Rockingest operator UI E2E
+
+`scripts/qualification/run-ui-e2e.sh` builds the current `main` checkout into a fresh QA Compose project. It creates a separate PostgreSQL volume, evidence directory, browser network, capture fixture network, and test Platform and RockDB services. It never connects to production services. Each run keeps its data and receipts under a new private `/home/sidecar/rockingest-qa-ui-runs/run-*` directory; it stops the containers on exit without deleting that data. Set `QA_UI_KEEP_RUNNING=1` only when the isolated stack needs inspection after the test.
+
+The first browser journey uploads the small deterministic guide PDF through the actual UI and captures the fixture URL with the 30-day default. The native ingestion and Catalog AI workers run. The test model deliberately exits once, verifies that the page shows an automatic retry pending, waits for the worker's built-in five-minute retry, and confirms that review succeeds without an operator click. The model fixture uses a root-owned, syntactically valid **fake** ChatGPT cache and makes no model call. It cannot qualify subscription access or extraction quality. Missing Platform sessions must return `401`, and an unapproved topo export must return `409`.
+
+The runner then stops the test AI reviewers and uploads three byte-for-byte copies of local topos through the UI: the exact five-page Baía 2007 PDF, the 20-page Baía 2020 PDF, and the one-page Mito Alentejano OCR PDF. It checks the original SHA-256 through Rockingest's topo projection, all rendered page images, the editions UI entry point, and `409` for each unapproved export. It does **not** assert an edition relationship or Catalog conflict: those need source-bound human assertions and the deferred RockDB work. The original files are never mounted into a worker or modified. Their copied hashes are in `real-fixtures/checksums.sha256`.
+
+Run from a checkout whose `main` points at the code under test:
+
+```sh
+scripts/qualification/run-ui-e2e.sh
+```
+
+This is a container test. The runner requires access to the Docker daemon and exits before creating a QA run if it cannot reach it. It builds the browser image with Chromium and Playwright, then runs the browser inside the QA network so `rockingest.topomare.de` resolves only to the QA gateway. A failure leaves the database and source evidence for diagnosis. Do not reuse a run for the next mutable test; it asserts an initially empty source queue.
+
+`tests/e2e/ui_operator_journey.mjs` is a second, **read-only** browser audit for an isolated QA stack that already contains the approved, sealed Cabo and Baía artifacts plus a historical v1 approval. Supply that stack's exact document IDs; the script discovers their source IDs, visits all 121 Cabo and five Baía pages, checks the original images and extracted tables, independent scroll areas and full-width table, topo workspace links, approved v2 browser downloads, a retained v1 browser download, and a narrow layout. It refuses browser writes. The approved-source audit is separate because the deterministic fresh-stack fixture cannot recreate the sealed model and human approvals.
+
+To run it in a retained isolated QA Compose project, set `QA_UI_CABO_DOCUMENT_ID` and `QA_UI_BAIA_DOCUMENT_ID` to that project's IDs, give `QA_UI_OUTPUT_DIR` a new writable receipt directory, and run the `ui-browser` service with `node tests/e2e/ui_operator_journey.mjs`. The service uses `QA_DIRECT_BROWSER=1` and the QA-only Platform cookie. Never point this test cookie at the production gateway. An approved source must return the exact v2 JSON the browser downloads; a historical approval must return v1. The separate database-backed `topoExportBlockers.integration.test.ts` covers every unresolved source, model, citation, image, review, rate-limit, and interrupted-lease `409` state.
+
+Production browser acceptance remains a separate read-only smoke under a **real** signed-in Platform identity. A synthetic QA cookie or machine service client cannot supply a human Final Stamp. This suite does not record one, publish to RockDB, rerun the paid model passes, or claim a production rollout.

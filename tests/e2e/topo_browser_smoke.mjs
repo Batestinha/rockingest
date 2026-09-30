@@ -62,13 +62,13 @@ try {
   if (!approved) {
     assert.equal(response.status,409);
     assert.equal(response.body.code,"topo_export_blocked");
-    assert.equal(await page.getByRole("link",{name:"Download versioned JSON"}).count(),0);
+    assert.equal(await page.getByRole("link",{name:"Download approved records"}).count(),0);
     console.log(JSON.stringify({browser:"passed",exportStatus:409,documentId,directBrowser}));
   } else {
     assert.equal(response.status,200);
     assert.equal(response.body.schemaVersion,"rockingest.topo-export.v2");
     assert.equal(response.body.review.status,"approved");
-    const link=page.getByRole("link",{name:"Download versioned JSON"});
+    const link=page.getByRole("link",{name:"Download approved records"});
     await link.waitFor({timeout:180000});
     const [download]=await Promise.all([page.waitForEvent("download"),link.click()]);
     const downloadedBytes=await readFile(await download.path());
