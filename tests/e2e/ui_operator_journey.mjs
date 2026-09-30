@@ -202,7 +202,7 @@ async function run() {
           const expectedPage = detail.body.pages.find(item => item.pageNumber === number);
           assert.ok(expectedPage);
           const expectedRows = expectedPage.sourceTables.reduce((sum, table) => sum + table.rows.length, 0);
-          const renderedRows = await page.locator(".source-page-extraction .ant-table-tbody tr:not(.ant-table-placeholder)").count();
+          const renderedRows = await page.locator(".source-page-extraction .ant-table-tbody tr:not(.ant-table-placeholder):not(.ant-table-measure-row)").count();
           assert.equal(renderedRows, expectedRows);
           if (source.label === "Cabo" && number === 69) checks.push({ name: "independent_scroll", passed: true,
             detail: await independentScroll(page) });
