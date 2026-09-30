@@ -316,7 +316,12 @@ existing separate behavior. This change is qualified locally but awaits a
 production release and a live Cabo retry receipt.
 The source workspace shows an automatic retry as pending before the worker
 queues it, then scheduled while it waits; it does not ask an operator to
-retry either state.
+retry either state. The source activity summary counts these pages as retry
+pending background work and keeps human approval blocked. API source blockers
+and the workspace use the same wording; mixed failures still identify the
+other jobs that require inspection. The isolated 2026-09-30 checks passed
+API and web type checking and all 12 targeted runtime retry tests. A live
+Cabo recovery receipt and production release remain pending.
 
 Native Cabo Catalog page reviews failed before the controller temporary mount
 fix, and the source workspace displayed a retry instruction without a retry

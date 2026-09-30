@@ -1,12 +1,14 @@
 # Source extraction and reviewer feedback
 
-The source page shows **Source extraction** while pages are being read or the
-page's automated review has not succeeded. It displays the original source,
-extracted tables and text, and the current review queue state. It does not
+The source page shows **Source extraction** before any page review starts, then
+**Extraction and AI page review** as soon as a page review is queued, running,
+finished, or waiting for an automatic retry. Its summary lists stored pages,
+AI review states, and human approvals independently. It displays the original
+source, extracted tables and text, and the current review queue state. It does not
 present preliminary parser coverage checks or unreviewed candidates as review
 feedback.
 
-After successful automated page review, **Reviewer results** shows findings
+After successful automated page review, **AI reviewer results** shows findings
 from that review and the decisions and rationale attached to reviewed facts.
 Human approval remains a separate action. Topo records use their own review
 flow; Catalog reviewer findings are not mixed into that view.
@@ -15,8 +17,15 @@ Capture completeness, pages read and stored, review completion, and export
 approval have separate labels. Snapshot selection binds these labels and page
 results to the selected source document, including retained captures.
 
-This presentation change does not modify API responses, deterministic
-verification, source evidence, approval rules, or export blockers.
+A timed-out page review is shown as **retry pending** until the worker queues
+its bounded automatic retry, then as **retry scheduled**. It remains background
+work in the activity summary. Final Stamp stays blocked until the review
+succeeds. If the retry budget is exhausted, the failure becomes an operator
+issue and the affected page offers the existing manual retry action.
+
+The presentation keeps deterministic verification, source evidence, approval
+rules, and export blockers intact. The API source blocker text reflects the
+current automatic retry state.
 
 ## Verification
 
