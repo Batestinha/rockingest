@@ -93,6 +93,7 @@ function AddSources({onFinished,onOpen}:{onFinished:()=>void;onOpen:(sourceId:st
   };
   return <Card title="Add sources">
     <Space direction="vertical" className="full-width" size="middle">
+      <Paragraph type="secondary">Our promise: add files or monitored URLs, and Rockingest handles capture, preparation, extraction, automated verification and recovery fully unattended. You review, correct and approve the extracted facts.</Paragraph>
       <Space wrap align="start">
         <label className="source-file-picker"><FilePlus2 size={16}/> Choose files<input type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp" onChange={event=>{addFiles(event.target.files);event.target.value="";}} /></label>
         <div style={{minWidth:280,flex:1}}><Input.TextArea aria-label="URLs to monitor" placeholder="Paste one URL per line" rows={2} value={urlText} onChange={event=>setUrlText(event.target.value)}/><Button icon={<Globe2 size={15}/>} onClick={addUrls} disabled={!urlText.trim()}>Add URLs</Button></div>

@@ -7,6 +7,15 @@ parser improvement, sealed proposal evidence, and submission receipts. RockDB
 alone owns canonical Catalog entities and proposal disposition. Platform alone
 owns users, sessions, application roles, and grants.
 
+The [product promise](../README.md#product-promise) requires fully unattended
+technical processing from source addition until the facts are ready for human
+review and approval. Capture, preparation, extraction, automated checks, queue
+progression, recovery, and technical remediation belong to the application.
+Human factual corrections can trigger automatic reprocessing; monitored source
+versions repeat the same workflow. Human Final Stamp remains the approval
+boundary. The [acceptance contract](CAPTURE_AND_DOCUMENT_REVIEW.md#unattended-processing-contract)
+records the required behavior and current implementation gaps separately.
+
 ```text
 human browser at https://rockingest.topomare.de
        | exact __Host-* cookies, Host, Origin, CSRF; never bearer auth

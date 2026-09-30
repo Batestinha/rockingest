@@ -6,6 +6,30 @@ cited candidate climbing facts, supports deterministic and Codex-assisted
 review, improves parsers through a bounded pull-request workflow, and submits
 only sealed, human-final-stamped proposals to RockDB.
 
+## Product promise
+
+Add supported files or monitored URLs. Rockingest processes each accepted source
+fully unattended until its extracted facts are ready for human review and
+approval. Humans add sources, review and correct the extracted facts, and
+approve or refuse them. Rockingest owns every technical step between those
+actions: capture, preparation and OCR, parsing, extraction, automated review and
+verification, scheduling, retries, recovery, and any required technical repair.
+Users do not need to keep the browser open or manually start, advance, retry,
+repair, or resume processing. Monitored URLs repeat that workflow for each new
+source version. Review feedback that requires reprocessing also resumes it
+automatically.
+
+Technical failures remain the application's responsibility. They must stay
+visible and retain durable work while automatic recovery or remediation
+continues. Missing evidence or unfinished processing never counts as completed
+review. Human Final Stamp remains required; the application never supplies human
+approval. Existing evidence, safety, authorization, export, and RockDB submission
+rules continue to apply.
+
+This is the required product contract. Current implementation gaps and the
+acceptance criteria are recorded in
+[Capture and document review](docs/CAPTURE_AND_DOCUMENT_REVIEW.md#unattended-processing-contract).
+
 RockDB alone owns canonical Catalog state. Rockingest never creates canonical
 tables or writes Catalog SQL; its only publication boundary is strict V1
 `POST /v1/catalog/proposals`. Platform alone owns users, sessions, roles, and

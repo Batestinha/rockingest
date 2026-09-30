@@ -23,6 +23,20 @@
   required before sealing/submission. Safety-sensitive facts stay explicit.
 - Source originals, rendered evidence, and web snapshots are immutable.
 
+## Product promise
+
+- Follow the unattended-processing contract in `README.md` and
+  `docs/CAPTURE_AND_DOCUMENT_REVIEW.md`. After source addition, humans review,
+  correct, approve, or refuse extracted facts; the application owns technical
+  processing and recovery until those facts are ready for approval.
+- Required manual start, advance, retry, repair, or resume actions are product
+  gaps, not acceptable prerequisites for source reviewers. Automation must also
+  resume technical work caused by review feedback and process new monitored
+  source versions without another processing action.
+- Preserve bounded execution, durable work, source evidence, authorization, and
+  human Final Stamp. Report implementation gaps honestly; never mark missing
+  evidence, failed jobs, or incomplete review as success to satisfy the promise.
+
 ## Runtime
 
 - `ops/production/compose.yaml` is the state-host application Compose input.

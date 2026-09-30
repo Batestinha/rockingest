@@ -1,5 +1,12 @@
 # Source extraction and reviewer feedback
 
+The [product promise](../README.md#product-promise) is fully unattended processing
+from source addition until the extracted facts are ready for human review and
+approval. Intake wording assigns capture, preparation, extraction, automated
+verification, and technical recovery to Rockingest. Reviewers supply factual
+corrections and approvals; technical processing must not depend on another
+user action or an open browser.
+
 The source page shows **Source extraction** before any page review starts, then
 **Extraction and AI page review** as soon as a page review is queued, running,
 finished, or waiting for an automatic retry. Its summary lists stored pages,
@@ -20,9 +27,14 @@ results to the selected source document, including retained captures.
 A timed-out or failed page review is shown as **retry pending**
 until the worker queues its bounded automatic retry, then as **retry scheduled**.
 It remains background work in the activity summary. Final Stamp stays blocked
-until the review succeeds. If the retry budget is exhausted, the failure
-becomes an operator issue and the affected page offers the existing manual
-retry action.
+until the review succeeds. Under the product contract, exhausting a per-job
+retry budget must transfer the work to automatic remediation and keep it visible
+as a technical blocker. Human attention is reserved for factual review and
+approval. Review feedback that needs reprocessing resumes that work automatically.
+
+The current implementation still offers a manual retry action after exhaustion.
+That dependency is an implementation gap; changing the intake wording does not
+establish that automatic remediation is implemented or release qualified.
 
 The presentation keeps deterministic verification, source evidence, approval
 rules, and export blockers intact. The API source blocker text reflects the

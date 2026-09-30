@@ -1,5 +1,57 @@
 # Capture and document review
 
+## Unattended processing contract
+
+Rockingest's product promise is fully unattended processing from addition of a
+supported source until its extracted facts are ready for human review and
+approval. Human input in that interval consists of adding the source and
+reviewing, correcting, approving, or refusing its facts. Review includes cited
+text, images, safety-sensitive information, and conflicting source evidence.
+Human Final Stamp and the separate topo approval remain explicit human decisions.
+
+The application owns capture, validation, conversion and OCR, ingestion,
+extraction, automated checks, source evidence needed by those checks, queue
+progression, retries, restart recovery, and technical remediation. Technical
+repair must use the existing isolated verification and release boundaries.
+An exhausted job budget transfers work to automatic remediation; it must not
+require a source reviewer to operate a retry button, repair a parser, or deploy
+code. Upstream outages, authentication interruptions, rate limits, and host
+pressure retain durable work and resume automatically when their prerequisites
+are available. Unresolved technical blockers remain visible and block approval.
+They cannot be turned into a factual review decision or silently waived.
+
+Monitored URLs run this workflow for every new source version. A factual
+correction or refusal that requires reprocessing queues the technical work
+automatically and returns current evidence for another human review. Intentional
+pause, cancellation, source removal, and optional diagnostic controls remain
+available. Closing the browser does not suspend accepted processing.
+
+Acceptance requires:
+
+- File and URL sources reach reviewable facts after a single accepted source
+  addition, without a later processing action or an open browser.
+- Every required capture, preparation, extraction, automated review, and
+  verification stage queues and advances automatically.
+- Interrupted work, transient failures, and exhausted per-job retries recover
+  or enter automatic remediation without human technical intervention; required
+  evidence and immutable history survive every transition.
+- New monitored snapshots and reprocessing caused by review feedback follow the
+  same unattended path.
+- Human attention requests identify actual factual decisions. Technical work
+  reports its own status and never requests a factual approval to bypass failure.
+- Approval remains unavailable until the current source's required evidence and
+  automated checks are complete; only the authenticated human can approve.
+
+This contract is a requirement, not a claim that the current release has passed
+these checks. Existing manual technical retry paths, explicit extraction starts,
+parser-promotion handoffs, and incomplete URL visual evidence are implementation
+gaps to close. The pending native review-completion QA work also needs end-to-end
+qualification. Changing the promise does not complete or deploy those changes.
+Post-approval export and RockDB submission retain their existing contracts and
+separate authorization requirements.
+
+## Current workflow
+
 The workspace defaults to Inbox. Runs contains capture batches, monitored URLs
 and runtime controls; Parsers contains repair work; Submissions contains sealed
 RockDB proposals and their receipts. `?legacy=1` retains the previous workspace

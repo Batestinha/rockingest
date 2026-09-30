@@ -8,6 +8,14 @@ assistance, not runtime self-modification: ingestion containers never edit their
 own code, generated patches never deploy themselves, and parser/model output
 never becomes Catalog truth.
 
+The [product promise](../README.md#product-promise) assigns technical repair
+needed to bring an accepted source to human review and approval to the
+application. That includes arranging independent verification, merge, release,
+and resumption through the existing controlled boundaries without a human
+technical task. A generated patch still cannot deploy itself or modify running
+application code. The current `promotion_queued` handoff below has no automatic
+consumer and remains an implementation gap against that promise.
+
 ## Evidence-to-release flow
 
 1. Human-reviewed deterministic/model feedback is clustered into a parser gap.
