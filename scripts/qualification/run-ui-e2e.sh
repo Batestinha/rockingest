@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Build and exercise one fresh, isolated QA project. Retain its data on exit.
 set -euo pipefail
+qa_prepare_only=0
+if [[ ${1:-} == --prepare-only && $# == 1 ]]; then
+  qa_prepare_only=1
+elif [[ $# != 0 ]]; then
+  printf 'Usage: run-ui-e2e.sh [--prepare-only]\n' >&2
+  exit 2
+fi
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$repo_root"
@@ -8,7 +15,7 @@ if [[ -n $(git status --porcelain) ]]; then
   printf 'UI E2E requires a clean Rockingest checkout.\n' >&2
   exit 2
 fi
-if ! docker info --format '{{.ServerVersion}}'; then
+if [[ $qa_prepare_only == 0 ]] && ! docker info --format '{{.ServerVersion}}'; then
   printf 'Docker access for this QA run is denied; no browser/database tests started.\n' >&2
   exit 2
 fi
@@ -90,6 +97,10 @@ CLIMBING_INGEST_BACKUP_PASSWORD=$CLIMBING_INGEST_BACKUP_PASSWORD
 CLIMBING_INGEST_API_PASSWORD=$CLIMBING_INGEST_API_PASSWORD
 EOF
 chmod 0600 "$qa_root/qa.env"
+if [[ $qa_prepare_only == 1 ]]; then
+  printf 'Prepared isolated QA evidence: %s\nQA environment: %s\n' "$qa_root" "$qa_root/qa.env"
+  exit 0
+fi
 
 compose=(docker compose -f compose.development.yaml -f tests/e2e/compose.yaml)
 "${compose[@]}" config --quiet

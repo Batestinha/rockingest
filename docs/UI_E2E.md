@@ -15,6 +15,10 @@ When the exact web source has already been built and verified, set
 `QA_UI_WEB_BUILD_IMAGE` to that retained build-stage image to reuse its bundle.
 The runner checks the image exists and copies its compiled bytes; verify the
 web source matches the retained build before selecting this option.
+`--prepare-only` creates the private run inputs and environment file without
+calling Docker. A container orchestrator can then use the same Compose inputs
+and that `qa.env` file through its permitted Docker calls. Keep the synthetic
+cache private and stop only this run's containers when the checks finish.
 
 ```sh
 scripts/qualification/run-ui-e2e.sh
