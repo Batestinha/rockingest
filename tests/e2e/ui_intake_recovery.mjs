@@ -136,10 +136,10 @@ const browser = await chromium.launch({ headless: true,
 let activePage;
 try {
   // Chromium's local-certificate handling fails after closing the first
-  // context. Test the unauthenticated boundary before adding any QA cookie to
-  // this same context, then continue the signed-in operator journey.
+  // context or enabling service-worker interception. Use a fresh single
+  // context, check 401 before adding QA cookies, and verify no worker exists.
   const context = await browser.newContext({ ignoreHTTPSErrors: true,
-    viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+    viewport: { width: 1440, height: 900 } });
   assert.deepEqual(await context.cookies(), []);
   const denied = await context.request.get(`${origin}/api/workspace/v1/source-queue/v2?limit=1&offset=0`);
   assert.equal(denied.status(), 401);
@@ -157,6 +157,7 @@ try {
   await page.goto(origin);
   await page.getByRole("heading", { name: "Source queue" }).waitFor();
   await page.getByText("E2E Operator", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(async()=> (await navigator.serviceWorker.getRegistrations()).length),0);
   assert.deepEqual(await queue(page), [], "This test requires a fresh empty QA database");
   const source = await startPdf(page);
   await verifyPdf(page, source);

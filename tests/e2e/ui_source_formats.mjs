@@ -53,7 +53,7 @@ const browser = await chromium.launch({ headless: true,
 let activePage;
 try {
   const context = await browser.newContext({ ignoreHTTPSErrors: true,
-    viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+    viewport: { width: 1440, height: 900 } });
   await context.addCookies([
     { name: "__Host-topomare-session", value: "rockingest-e2e-session",
       domain: "rockingest.topomare.de", path: "/", secure: true, httpOnly: true },
@@ -67,6 +67,7 @@ try {
   await page.goto(origin);
   await page.getByRole("heading", { name: "Source queue" }).waitFor();
   await page.getByText("E2E Operator", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(async()=> (await navigator.serviceWorker.getRegistrations()).length),0);
 
   for (const fixture of fixtures) {
     const bytes = await readFile(fixture.path);
