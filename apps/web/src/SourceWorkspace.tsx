@@ -323,6 +323,7 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
       item.topoReview?.visualStatus==="needs_correction"?"Needs correction":"Review pending":
       item.runtimeReview?.state==="succeeded"?preparing?"AI reviewed · extraction ongoing":item.decision==="pending"?"AI reviewed · human decision pending":friendly(item.decision):
       item.runtimeReview?.state==="queued"&&item.runtimeReview.automaticRetry?"AI retry scheduled":
+      item.runtimeReview?.automaticRetryPending?"AI retry pending":
       item.runtimeReview?.state?`AI review ${friendly(item.runtimeReview.state).toLowerCase()}`:preparing?"Extracting":"AI review pending";
   return <Card title={detail.topo?"Topo page review":preparing&&aiReviewedPages+aiRunningPages+aiQueuedPages+aiWaitingPages+aiFailedPages>0?
     "Extraction and AI page review":catalogFeedbackReady?"Page review":"Source extraction"} extra={<Text type="secondary">{detail.topo?
@@ -338,7 +339,8 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
       <Tag color="green">Source page stored</Tag>
       <Tag color={page.runtimeReview?.state==="succeeded"?"green":page.runtimeReview?.state==="failed"?"orange":"blue"}>
         Catalog AI: {page.runtimeReview?.state==="queued"&&page.runtimeReview.automaticRetry?
-          "Retry scheduled":page.runtimeReview?friendly(page.runtimeReview.state):"Waiting"}</Tag>
+          "Retry scheduled":page.runtimeReview?.automaticRetryPending?"Retry pending":
+          page.runtimeReview?friendly(page.runtimeReview.state):"Waiting"}</Tag>
       {detail.topo?<Tag color={detail.topo.revisionCurrent?"green":detail.topo.state==="failed"?"orange":"blue"}>
         Topo records: {detail.topo.revisionCurrent?"Current revision":friendly(detail.topo.state)}</Tag>:null}
       <Tag color={detail.topo?page.topoReview?.visualStatus==="verified"?"green":"default":page.decision==="approved"?"green":"default"}>
@@ -358,10 +360,14 @@ function PageReview({detail,sourceId,reload,access,readOnly,onOpenTopo,initialPa
         {preparing&&catalogFeedbackReady&&!detail.topo?<Alert type="info" message="AI reviewed this page while extraction continues"
           description="Reviewer findings are available below. Human page decisions become available after the remaining source pages finish."/>:null}
         {page.runtimeReview&&['failed','cancelled','queued','running','rate_limited'].includes(page.runtimeReview.state)?
-          <Alert className="source-runtime-review" type={['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
+          <Alert className="source-runtime-review" type={page.runtimeReview.automaticRetryPending?'info':
+            ['failed','cancelled'].includes(page.runtimeReview.state)?'warning':'info'}
             message={page.runtimeReview.state==='queued'&&page.runtimeReview.automaticRetry?
-              'Catalog AI review retry scheduled':`Catalog AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
-            description={page.runtimeReview.state==='queued'&&page.runtimeReview.automaticRetry?
+              'Catalog AI review retry scheduled':page.runtimeReview.automaticRetryPending?
+              'Catalog AI review retry pending':`Catalog AI page review ${friendly(page.runtimeReview.state).toLowerCase()}`}
+            description={page.runtimeReview.automaticRetryPending?
+              'The previous attempt timed out. Rockingest will queue another attempt automatically.':
+              page.runtimeReview.state==='queued'&&page.runtimeReview.automaticRetry?
               'The previous attempt timed out. Rockingest will retry this page automatically.':
               page.runtimeReview.errorCode?`Recorded code: ${page.runtimeReview.errorCode}`:
               'This review checks Catalog candidates independently of topo record verification.'}

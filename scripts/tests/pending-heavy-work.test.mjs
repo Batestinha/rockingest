@@ -28,6 +28,7 @@ test("a failed page review timeout wakes the background worker for automatic ret
   assert.equal(jobs["rockingest-runtime-review"].background.queued, 1);
   const recovery = queries.find(sql => sql.includes("last_error_code='codex_timeout'"));
   assert.match(recovery, /rockingest_cycle_allowed\(p\.ingestion_run_id\)/u);
+  assert.match(recovery, /p\.page_number<r\.next_page_number/u);
   assert.match(recovery, /NOT EXISTS \(SELECT 1 FROM codex_jobs newer/u);
   assert.match(recovery, /automaticTimeoutRetry/u);
 });

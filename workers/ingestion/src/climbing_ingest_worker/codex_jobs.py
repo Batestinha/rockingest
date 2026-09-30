@@ -197,8 +197,11 @@ def enqueue_automatic_timeout_retries(conn: Any) -> int:
             END AS retry_count
           FROM codex_jobs j
           JOIN source_pages p ON p.id = j.resource_id
+          JOIN ingestion_runs r ON r.id = p.ingestion_run_id
           WHERE j.workload = 'runtime_review' AND j.resource_type = 'source_page'
             AND j.state = 'failed' AND j.last_error_code = 'codex_timeout'
+            AND r.status IN ('queued', 'processing', 'completed')
+            AND p.page_number < r.next_page_number AND p.image_storage_path IS NOT NULL
             AND rockingest_automation_allowed()
             AND rockingest_cycle_allowed(p.ingestion_run_id)
             AND NOT EXISTS (

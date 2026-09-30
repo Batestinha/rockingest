@@ -49,8 +49,11 @@ export async function pendingHeavyWork(database) {
       WHERE status = 'queued' OR (status IN ('running','awaiting_user') AND lease_expires_at <= now())`)
     || await codex(["runtime_review"])
     || await exists(`SELECT 1 FROM codex_jobs j JOIN source_pages p ON p.id=j.resource_id
+      JOIN ingestion_runs r ON r.id=p.ingestion_run_id
       WHERE j.workload='runtime_review' AND j.resource_type='source_page'
         AND j.state='failed' AND j.last_error_code='codex_timeout'
+        AND r.status IN ('queued','processing','completed')
+        AND p.page_number<r.next_page_number AND p.image_storage_path IS NOT NULL
         AND (NOT (j.input_json ? 'automaticTimeoutRetry')
           OR j.input_json->>'automaticTimeoutRetry' IN ('0','1','2'))
         AND rockingest_automation_allowed()

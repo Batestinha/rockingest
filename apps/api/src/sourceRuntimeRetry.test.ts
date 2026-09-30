@@ -55,7 +55,13 @@ test('runtime projection never queries without an actual source page',async()=>{
 });
 test('an automatic timeout retry is visible as queued',async()=>{
   const client={query:async()=>({rows:[{jobId:'retry-job',pageId:'page',state:'queued',
-    errorCode:'codex_timeout',checkpointReady:true,automaticRetry:true}],rowCount:1})} as EvidenceClient;
+    errorCode:'codex_timeout',checkpointReady:true,automaticRetry:true,automaticRetryPending:false}],rowCount:1})} as EvidenceClient;
   assert.deepEqual(await sourceRuntimeJobs(client,['page']),[{jobId:'retry-job',pageId:'page',
-    state:'queued',errorCode:'codex_timeout',checkpointReady:true,automaticRetry:true}]);
+    state:'queued',errorCode:'codex_timeout',checkpointReady:true,automaticRetry:true,automaticRetryPending:false}]);
+});
+test('a failed timeout awaiting the worker is projected as automatic recovery',async()=>{
+  const client={query:async()=>({rows:[{jobId:'failed-job',pageId:'page',state:'failed',
+    errorCode:'codex_timeout',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}],rowCount:1})} as EvidenceClient;
+  assert.deepEqual(await sourceRuntimeJobs(client,['page']),[{jobId:'failed-job',pageId:'page',
+    state:'failed',errorCode:'codex_timeout',checkpointReady:true,automaticRetry:false,automaticRetryPending:true}]);
 });

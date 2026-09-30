@@ -102,6 +102,7 @@ class CodexJobPolicyTests(unittest.TestCase):
         insertion = connection.calls[0][0]
         self.assertIn("j.last_error_code = 'codex_timeout'", insertion)
         self.assertIn("rockingest_cycle_allowed(p.ingestion_run_id)", insertion)
+        self.assertIn("p.page_number < r.next_page_number", insertion)
         self.assertIn("retry_count < 3", insertion)
         self.assertIn("ON CONFLICT(workload, resource_type, resource_id)", insertion)
         self.assertEqual(connection.calls[1][1][3:6], ["next_retry", "waiting", "codex_timeout"])

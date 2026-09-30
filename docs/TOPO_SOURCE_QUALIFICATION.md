@@ -314,6 +314,9 @@ newer successful attempt wins. A fourth timeout stays visible for diagnosis
 and blocks Final Stamp. Authentication and rate-limit recovery keep their
 existing separate behavior. This change is qualified locally but awaits a
 production release and a live Cabo retry receipt.
+The source workspace shows an automatic retry as pending before the worker
+queues it, then scheduled while it waits; it does not ask an operator to
+retry either state.
 
 Native Cabo Catalog page reviews failed before the controller temporary mount
 fix, and the source workspace displayed a retry instruction without a retry

@@ -2,7 +2,7 @@ import {EvidenceReviewError,type EvidenceClient} from './evidenceReviewStore.js'
 
 export interface SourceRuntimeJob {
   jobId:string;pageId:string;state:string;errorCode:string|null;checkpointReady:boolean;
-  automaticRetry:boolean;
+  automaticRetry:boolean;automaticRetryPending:boolean;
 }
 
 // Ingestion advances this checkpoint only after promoting the page's assets.
@@ -14,13 +14,19 @@ export async function sourceRuntimeJobs(client:EvidenceClient,pageIds:string[]):
   if(!pageIds.length)return [];
   return (await client.query(`SELECT DISTINCT ON(j.resource_id) j.id AS "jobId",j.resource_id AS "pageId",
     j.state,j.last_error_code AS "errorCode",(${PAGE_READY}) AS "checkpointReady",
-    (j.input_json ? 'automaticTimeoutRetry') AS "automaticRetry" FROM codex_jobs j
+    (j.input_json ? 'automaticTimeoutRetry') AS "automaticRetry",
+    (j.state='failed' AND j.last_error_code='codex_timeout'
+      AND (NOT (j.input_json ? 'automaticTimeoutRetry')
+        OR j.input_json->>'automaticTimeoutRetry' IN ('0','1','2'))
+      AND ${PAGE_READY}
+      AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id))
+      AS "automaticRetryPending" FROM codex_jobs j
     JOIN source_pages p ON p.id=j.resource_id JOIN ingestion_runs r ON r.id=p.ingestion_run_id
     WHERE j.workload='runtime_review' AND j.resource_type='source_page' AND j.resource_id=ANY($1::uuid[])
     ORDER BY j.resource_id,j.created_at DESC,j.id DESC`,[pageIds])).rows.map(row=>({
       jobId:String(row.jobId),pageId:String(row.pageId),state:String(row.state),
       errorCode:row.errorCode==null?null:String(row.errorCode),checkpointReady:row.checkpointReady===true,
-      automaticRetry:row.automaticRetry===true}));
+      automaticRetry:row.automaticRetry===true,automaticRetryPending:row.automaticRetryPending===true}));
 }
 
 export async function enqueueSourceRuntimeRetry(client:EvidenceClient,
