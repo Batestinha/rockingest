@@ -114,6 +114,9 @@ fi
 qa_web_artifact_container=$(docker create --label "topomare.rockingest.ui-e2e=$QA_PROJECT_NAME" \
   "$qa_web_build_image")
 docker cp "$qa_web_artifact_container:/app/apps/web/dist/." "$QA_UI_WEB_DIST_ROOT/"
+# The static server drops DAC override. Expose only its public bundle inside
+# the bind mount; the enclosing QA run directory remains private (0700).
+chmod 0755 "$QA_UI_WEB_DIST_ROOT"
 docker rm "$qa_web_artifact_container" >/dev/null
 "${compose[@]}" build codex_runtime_review ui-browser
 
