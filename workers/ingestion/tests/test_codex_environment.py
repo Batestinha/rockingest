@@ -21,6 +21,7 @@ from climbing_ingest_worker.codex_environment import (
     codex_review_exec_args,
     copy_storage_file_into_workspace,
     create_child_handoff_file,
+    disposable_codex_directory,
     prepare_codex_workspace,
     reap_child_uid_processes,
     require_child_uid_reaped,
@@ -362,16 +363,15 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 )
             self.assertFalse((workspace / "linked-directory.png").exists())
 
-    @unittest.skipUnless(shutil.which("codex"), "requires the Codex sandbox executable")
+    @unittest.skipUnless(os.geteuid() == 0 and shutil.which("codex"),
+                         "requires the Codex sandbox executable and distinct child UID/GID")
     def test_permission_profile_denies_recursive_tool_reads_of_codex_home(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            auth_root = root / "auth"
+        with disposable_codex_directory(prefix="codex-boundary-auth-") as auth_root, \
+             disposable_codex_directory(prefix="codex-boundary-evidence-") as workspace:
             codex_home = auth_root / "runtime" / "home" / ".codex"
             nested = codex_home / "nested"
-            workspace = root / "workspace"
             nested.mkdir(parents=True)
-            workspace.mkdir()
+            (workspace / "evidence.txt").write_text("public evidence\n", encoding="utf-8")
             secret = nested / "auth-copy.json"
             secret.write_text("must-not-be-readable-by-tools\n", encoding="utf-8")
             override = next(
@@ -379,20 +379,19 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                 for value in codex_review_exec_args(
                     ["codex"],
                     cwd=workspace,
-                    output_path=root / "output.txt",
+                    output_path=workspace / "output.txt",
                     codex_home=codex_home,
                     model="gpt-5.6-luna",
                 )
                 if value.startswith(f"permissions.{CODEX_REVIEW_PERMISSION_PROFILE}=")
             )
             self.assertIn(f'{json.dumps(str(auth_root))}="deny"', override)
-            environment = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": str(root),
-                "CODEX_HOME": str(codex_home),
-            }
-            result = subprocess.run(
-                [
+            child = codex_child_process_config()
+            prepare_codex_workspace(auth_root, child, writable=True)
+            prepare_codex_workspace(workspace, child, writable=False)
+            environment = {**child.environment, "HOME": str(auth_root),
+                           "CODEX_HOME": str(codex_home)}
+            sandbox = [
                     shutil.which("codex") or "codex",
                     "sandbox",
                     "-c",
@@ -401,18 +400,33 @@ class CodexChildEnvironmentTest(unittest.TestCase):
                     CODEX_REVIEW_PERMISSION_PROFILE,
                     "-C",
                     str(workspace),
-                    "/bin/sh",
-                    "-c",
-                    'cat "$CODEX_HOME/nested/auth-copy.json"',
-                ],
-                env=environment,
+                ]
+            kwargs = {**codex_popen_kwargs(child), "env": environment}
+            # A denial is meaningful only after the same sandbox can read
+            # its intended evidence. Runtime initialization failures must fail
+            # this test rather than masquerade as successful credential denial.
+            allowed = subprocess.run(
+                [*sandbox, "/bin/sh", "-c", 'cat "$1/evidence.txt"', "probe", str(workspace)],
+                text=True, capture_output=True, timeout=20, **kwargs,
+            )
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual(allowed.stdout.strip(), "public evidence")
+            result = subprocess.run(
+                [*sandbox, "/bin/sh", "-c", 'cat "$CODEX_HOME/nested/auth-copy.json"'],
                 text=True,
                 capture_output=True,
                 check=False,
+                timeout=20,
+                **kwargs,
             )
 
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("must-not-be-readable-by-tools", result.stdout)
+            denied_write = subprocess.run(
+                [*sandbox, "/bin/sh", "-c", 'printf altered > "$1/evidence.txt"', "probe", str(workspace)],
+                text=True, capture_output=True, timeout=20, **kwargs,
+            )
+            self.assertNotEqual(denied_write.returncode, 0)
 
     def test_uid_reaper_stops_and_kills_every_matching_non_zombie_process(self) -> None:
         with TemporaryDirectory() as temp_dir:

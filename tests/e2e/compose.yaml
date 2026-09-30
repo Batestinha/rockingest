@@ -192,6 +192,9 @@ services:
       additional_contexts:
         rockingest-source: ${QA_SOURCE_CONTEXT_ROOT:-./.topo-qa/source-context}
     command: ["/app/.venv/bin/python", "-m", "climbing_ingest_worker.codex_review", "auto"]
+    # Authorized only for these isolated Fedora QA reviewers. The offline
+    # dummy sandbox and credential-denial checks must pass before use.
+    security_opt: !override [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined, label=disable]
     environment:
       NODE_ENV: test
       STORAGE_DIR: /var/lib/rockingest/evidence
@@ -215,6 +218,7 @@ services:
       dockerfile: workers/auto_patch/Dockerfile
       additional_contexts:
         rockingest-source: ${QA_SOURCE_CONTEXT_ROOT:-./.topo-qa/source-context}
+    security_opt: !override [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined, label=disable]
     environment:
       NODE_ENV: test
       STORAGE_DIR: /var/lib/rockingest/evidence

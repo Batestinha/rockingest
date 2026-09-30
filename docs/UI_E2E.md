@@ -4,6 +4,16 @@
 
 The first browser journey uploads the small deterministic guide PDF through the actual UI and captures the fixture URL with the 30-day default. The native ingestion and AI Extraction Review workers run. The test model deliberately exits once, verifies that the page shows an automatic retry pending, waits for the worker's bounded automatic recovery, and confirms that review succeeds without an operator click. The model fixture uses a root-owned, syntactically valid **fake** ChatGPT cache and makes no model call. It cannot qualify subscription access or extraction quality. Missing Platform sessions must return `401`, and an unapproved topo export must return `409`.
 
+On this Fedora QA host, the two isolated AI reviewer services use
+`label=disable` after explicit authorization and an offline dummy check proved
+SELinux denied their `/proc` mount. This setting is confined to this E2E Compose
+override. The container filesystem remains read-only, privileges remain dropped,
+and the child process retains its distinct UID, environment allowlist, and
+credential-denying Codex permission profile. The offline check first proves
+the sandbox can read evidence, then verifies recursive credential reads,
+evidence writes, controller files and the controller's process environment are
+denied. No host policy or production container setting is changed.
+
 The runner then stops the test AI reviewers and uploads three byte-for-byte copies of local topos through the UI: the exact five-page Baía 2007 PDF, the 20-page Baía 2020 PDF, and the one-page Mito Alentejano OCR PDF. It checks the original SHA-256 through Rockingest's topo projection, all rendered page images, the editions UI entry point, and `409` for each unapproved export. It does **not** assert an edition relationship or Catalog conflict: those need source-bound human assertions and the deferred RockDB work. The original files are never mounted into a worker or modified. Their copied hashes are in `real-fixtures/checksums.sha256`.
 
 Run from a clean checkout at the exact commit under test. Topic branches are allowed for QA; direct releases still require clean `main`:

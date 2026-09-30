@@ -1429,8 +1429,9 @@ def runtime_review_preflight() -> None:
         probe.write_text("ready", encoding="ascii")
         probe.chmod(0o444)
         process = subprocess.run(["bwrap", "--unshare-all", "--die-with-parent",
-            "--ro-bind", "/", "/", "--ro-bind", str(workspace), "/evidence", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-            "--", "/bin/sh", "-c", 'test "$(cat "$1")" = ready && test -w /tmp', "preflight", "/evidence/probe"],
+            "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--ro-bind", str(workspace), "/tmp/evidence",
+            "--", "/bin/sh", "-c", 'test "$(cat "$1")" = ready && test -w /tmp', "preflight", "/tmp/evidence/probe"],
             timeout=15, capture_output=True, **codex_popen_kwargs(child))
         if process.returncode:
             raise RuntimeError("Review runtime sandbox preflight failed")
