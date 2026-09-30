@@ -21,6 +21,7 @@ from climbing_ingest_worker.codex_review import (
     _normalize_auto_review_records,
     _load_page_rows,
     _run_codex_exec,
+    automatic_review_timeout_seconds,
     import_reviews,
     normalize_review_records,
     normalize_review_result,
@@ -29,6 +30,13 @@ from climbing_ingest_worker.codex_environment import CodexChildProcessConfig
 
 
 class CodexRuntimeReviewTest(unittest.TestCase):
+    def test_automatic_timeout_retries_get_bounded_extra_time(self) -> None:
+        self.assertEqual([automatic_review_timeout_seconds(900, n) for n in range(4)],
+                         [900, 1200, 1500, 1800])
+        self.assertEqual(automatic_review_timeout_seconds(900, True), 900)
+        self.assertEqual(automatic_review_timeout_seconds(900, "3"), 900)
+        self.assertEqual(automatic_review_timeout_seconds(900, 99), 900)
+
     def test_startup_failure_flags_never_record_raw_cli_or_credential_material(self) -> None:
         secret = "qualification-dummy-secret-never-record"
         flags = _codex_exec_failure_flags(RuntimeError(

@@ -304,6 +304,17 @@ its approved topo export remains separate from candidate reconciliation.
 
 ### Source page runtime retry workflow (2026-09-28)
 
+The 2026-09-30 timeout recovery update appends a new page review job when the
+latest attempt ended with `codex_timeout`. The background work probe wakes the
+runtime worker even if no other jobs are queued. The worker retries after 60,
+120 and 240 seconds, with a longer per-attempt deadline, up to 30 minutes.
+It checks the current active cycle and the automation authority before every
+retry. The failed attempts remain in history; a concurrent operator retry or
+newer successful attempt wins. A fourth timeout stays visible for diagnosis
+and blocks Final Stamp. Authentication and rate-limit recovery keep their
+existing separate behavior. This change is qualified locally but awaits a
+production release and a live Cabo retry receipt.
+
 Native Cabo Catalog page reviews failed before the controller temporary mount
 fix, and the source workspace displayed a retry instruction without a retry
 action. The source detail now projects the latest page runtime job and offers

@@ -151,6 +151,8 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
 
     with psycopg.connect(database_url, row_factory=dict_row) as conn:
         with conn.transaction():
+            if workload == "runtime_review":
+                enqueue_automatic_timeout_retries(conn)
             conn.execute(
                 """
                 UPDATE codex_jobs
@@ -175,6 +177,65 @@ def next_job_id(database_url: str, workload: CodexWorkload) -> str | None:
                 [workload],
             ).fetchone()
             return str(row["id"]) if row else None
+
+
+def enqueue_automatic_timeout_retries(conn: Any) -> int:
+    """Append bounded retries for the latest timed-out review of active pages.
+
+    A terminal failure remains in the audit trail. The unique live-job index
+    resolves races with a human retry or another worker.
+    """
+    rows = conn.execute(
+        """
+        WITH latest_timeout AS (
+          SELECT j.id, j.resource_id, j.input_json, j.finished_at,
+            CASE
+              WHEN NOT (j.input_json ? 'automaticTimeoutRetry') THEN 0
+              WHEN j.input_json->>'automaticTimeoutRetry' ~ '^[0-2]$'
+                THEN (j.input_json->>'automaticTimeoutRetry')::integer
+              ELSE 3
+            END AS retry_count
+          FROM codex_jobs j
+          JOIN source_pages p ON p.id = j.resource_id
+          WHERE j.workload = 'runtime_review' AND j.resource_type = 'source_page'
+            AND j.state = 'failed' AND j.last_error_code = 'codex_timeout'
+            AND rockingest_automation_allowed()
+            AND rockingest_cycle_allowed(p.ingestion_run_id)
+            AND NOT EXISTS (
+              SELECT 1 FROM codex_jobs newer
+              WHERE newer.workload = j.workload AND newer.resource_type = j.resource_type
+                AND newer.resource_id = j.resource_id
+                AND (newer.created_at, newer.id) > (j.created_at, j.id)
+            )
+        )
+        INSERT INTO codex_jobs(workload, resource_type, resource_id, input_json,
+          available_at, last_error_code)
+        SELECT 'runtime_review', 'source_page', resource_id,
+          input_json || jsonb_build_object('retryOfJobId', id,
+            'automaticTimeoutRetry', retry_count + 1),
+          GREATEST(now(), finished_at + (60 * (1 << retry_count)) * interval '1 second'),
+          'codex_timeout'
+        FROM latest_timeout WHERE retry_count < 3
+        ORDER BY finished_at, id LIMIT 20
+        ON CONFLICT(workload, resource_type, resource_id)
+          WHERE state IN ('queued', 'running', 'rate_limited') DO NOTHING
+        RETURNING id, resource_id, available_at,
+          input_json->>'retryOfJobId' AS previous_job_id
+        """
+    ).fetchall()
+    for row in rows:
+        _insert_event(
+            conn,
+            workload="runtime_review",
+            job_id=str(row["id"]),
+            run_id=str(row["resource_id"]),
+            event_type="next_retry",
+            status="waiting",
+            error_code="codex_timeout",
+            next_retry_at=row["available_at"],
+            details={"automatic": True, "retryOfJobId": str(row["previous_job_id"])},
+        )
+    return len(rows)
 
 
 def claim_job(database_url: str, workload: CodexWorkload) -> CodexJob | None:

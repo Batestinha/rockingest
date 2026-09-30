@@ -6,7 +6,8 @@ import type {EvidenceClient} from './evidenceReviewStore.js';
 const input={documentId:'document',cycleId:'cycle',pageId:'page',jobId:'failed-job'};
 function fixture({ready=true,state='failed',jobId=input.jobId,concurrent=false}={}) {
   const calls:Array<{sql:string;values:unknown[]}> = [];
-  const prior={id:jobId,state,input_json:{ingestionRunId:'old-cycle',sourceDocumentId:'old-document',includeImage:true}};
+  const prior={id:jobId,state,input_json:{ingestionRunId:'old-cycle',sourceDocumentId:'old-document',includeImage:true,
+    automaticTimeoutRetry:2}};
   const client={query:async(sql:string,values:unknown[]=[])=>{
     calls.push({sql,values});
     if(sql.includes('FROM source_pages'))return {rows:ready?[{id:input.pageId}]:[],rowCount:ready?1:0};
@@ -24,7 +25,7 @@ test('retry preserves its failed attempt and enqueues only the native page workl
   const insert=calls.find(call=>call.sql.includes('INSERT INTO'))!;
   assert.match(insert.sql,/VALUES\('runtime_review','source_page'/u);
   assert.deepEqual(JSON.parse(String(insert.values[1])),
-    {...prior.input_json,ingestionRunId:input.cycleId,sourceDocumentId:input.documentId,retryOfJobId:'failed-job'});
+    {includeImage:true,ingestionRunId:input.cycleId,sourceDocumentId:input.documentId,retryOfJobId:'failed-job'});
   assert.ok(!calls.some(call=>/UPDATE|DELETE/u.test(call.sql.replace('FOR UPDATE',''))));
   assert.deepEqual(calls[0]?.values,[input.pageId,input.documentId,input.cycleId]);
 });
@@ -51,4 +52,10 @@ test('a competing live review returns a stale conflict without changing its atte
 test('runtime projection never queries without an actual source page',async()=>{
   const client={query:async()=>{throw new Error('Unexpected query');}} as EvidenceClient;
   assert.deepEqual(await sourceRuntimeJobs(client,[]),[]);
+});
+test('an automatic timeout retry is visible as queued',async()=>{
+  const client={query:async()=>({rows:[{jobId:'retry-job',pageId:'page',state:'queued',
+    errorCode:'codex_timeout',checkpointReady:true,automaticRetry:true}],rowCount:1})} as EvidenceClient;
+  assert.deepEqual(await sourceRuntimeJobs(client,['page']),[{jobId:'retry-job',pageId:'page',
+    state:'queued',errorCode:'codex_timeout',checkpointReady:true,automaticRetry:true}]);
 });

@@ -47,7 +47,18 @@ export async function pendingHeavyWork(database) {
     || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
   const runtimeReview = await exists(`SELECT 1 FROM codex_auth_sessions
       WHERE status = 'queued' OR (status IN ('running','awaiting_user') AND lease_expires_at <= now())`)
-    || await codex(["runtime_review"]);
+    || await codex(["runtime_review"])
+    || await exists(`SELECT 1 FROM codex_jobs j JOIN source_pages p ON p.id=j.resource_id
+      WHERE j.workload='runtime_review' AND j.resource_type='source_page'
+        AND j.state='failed' AND j.last_error_code='codex_timeout'
+        AND (NOT (j.input_json ? 'automaticTimeoutRetry')
+          OR j.input_json->>'automaticTimeoutRetry' IN ('0','1','2'))
+        AND rockingest_automation_allowed()
+        AND rockingest_cycle_allowed(p.ingestion_run_id)
+        AND NOT EXISTS (SELECT 1 FROM codex_jobs newer
+          WHERE newer.workload=j.workload AND newer.resource_type=j.resource_type
+            AND newer.resource_id=j.resource_id
+            AND (newer.created_at,newer.id)>(j.created_at,j.id))`);
   const topoRecords = await exists(`SELECT 1 FROM topo_record_jobs WHERE
     (state='queued' AND next_retry_at<=now()) OR
     (state='running' AND lease_expires_at<now())`);

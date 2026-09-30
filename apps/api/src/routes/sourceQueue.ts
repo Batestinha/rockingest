@@ -230,6 +230,7 @@ export async function sourceDetail(client:EvidenceClient,id:string,requestedDocu
     const localUnits=new Set(topo?.units.filter(unit=>unit.pageId===page.id).map(unit=>unit.key)??[]);
     const runtimeJob=runtimeJobs.find(job=>job.pageId===page.id);
     return {...page,runtimeReview:runtimeJob?{jobId:runtimeJob.jobId,state:runtimeJob.state,errorCode:runtimeJob.errorCode,
+      automaticRetry:runtimeJob.automaticRetry,
       retryable:!retired&&!purgeReceipt&&!batches.length&&cycle?.state==='active'&&
         runtimeJob.checkpointReady&&
         ['failed','cancelled'].includes(runtimeJob.state)}:null,

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from climbing_ingest_worker.codex_jobs import (
     CodexJob,
     defer_job_for_auth,
+    enqueue_automatic_timeout_retries,
     retry_delay_seconds,
     sanitized_error_code,
 )
@@ -76,6 +77,34 @@ class CodexJobPolicyTests(unittest.TestCase):
         self.assertIn("auth_failure", flattened)
         self.assertIn("next_retry", flattened)
         self.assertFalse(any("login required" in str(value) for value in flattened))
+
+    def test_timeout_recovery_appends_a_new_job_and_records_the_retry(self) -> None:
+        class FakeConnection:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, list[object]]] = []
+
+            def execute(self, statement: str, values: list[object] | None = None) -> object:
+                self.calls.append((statement, values or []))
+                if "RETURNING id, resource_id, available_at" in statement:
+                    return types.SimpleNamespace(fetchall=lambda: [{
+                        "id": "retry-job", "resource_id": "source-page",
+                        "available_at": "2026-09-30T12:00:00Z", "previous_job_id": "failed-job",
+                    }])
+                return types.SimpleNamespace()
+
+        connection = FakeConnection()
+        fake_psycopg_types = types.ModuleType("psycopg.types")
+        fake_psycopg_json = types.ModuleType("psycopg.types.json")
+        fake_psycopg_json.Jsonb = lambda value: value  # type: ignore[attr-defined]
+        with patch.dict(sys.modules, {"psycopg.types": fake_psycopg_types,
+                                      "psycopg.types.json": fake_psycopg_json}):
+            self.assertEqual(enqueue_automatic_timeout_retries(connection), 1)
+        insertion = connection.calls[0][0]
+        self.assertIn("j.last_error_code = 'codex_timeout'", insertion)
+        self.assertIn("rockingest_cycle_allowed(p.ingestion_run_id)", insertion)
+        self.assertIn("retry_count < 3", insertion)
+        self.assertIn("ON CONFLICT(workload, resource_type, resource_id)", insertion)
+        self.assertEqual(connection.calls[1][1][3:6], ["next_retry", "waiting", "codex_timeout"])
 
 
 if __name__ == "__main__":

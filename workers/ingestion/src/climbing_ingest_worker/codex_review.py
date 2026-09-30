@@ -57,6 +57,13 @@ CODEX_REVIEW_PROVIDER = "codex-local"
 CODEX_REVIEW_MODEL = "gpt-5.6-luna"
 CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v1"
 
+
+def automatic_review_timeout_seconds(base_seconds: int, retry: Any) -> int:
+    count = retry if type(retry) is int and 0 <= retry <= 3 else 0
+    return min(base_seconds + count * min(300, max(30, base_seconds // 2)),
+               max(base_seconds, 1800))
+
+
 def _codex_exec_failure_flags(error: Exception) -> dict[str, bool]:
     """Classify startup failures without recording CLI output or credentials."""
     text = str(error).casefold()
@@ -1514,6 +1521,9 @@ def auto_review_once(
         queue_job = claim_job(database_url, "runtime_review")
         if queue_job is None:
             return {"action": "idle"}
+        automatic_retry = queue_job.input_payload.get("automaticTimeoutRetry")
+        retry_number = automatic_retry if type(automatic_retry) is int and 0 <= automatic_retry <= 3 else 0
+        review_timeout_seconds = automatic_review_timeout_seconds(timeout_seconds, automatic_retry)
         document = _runtime_review_document_for_job(database_url, queue_job)
         if not document:
             error = RuntimeError("queued runtime-review source page is unavailable")
@@ -1550,7 +1560,8 @@ def auto_review_once(
                 event_type="runtime_review_started",
                 status="processing",
                 message=f"Codex runtime review started for {page_label}.",
-                payload={"mode": mode, "codexJobId": queue_job.id},
+                payload={"mode": mode, "codexJobId": queue_job.id,
+                    "automaticTimeoutRetry": retry_number, "timeoutSeconds": review_timeout_seconds},
             )
 
         stage = "stage_context"
@@ -1562,7 +1573,7 @@ def auto_review_once(
                 stage = "codex_exec"
                 response_text = _run_codex_exec_locked(
                     _runtime_review_prompt(staged_context),
-                    timeout_seconds=timeout_seconds,
+                    timeout_seconds=review_timeout_seconds,
                     cwd=workspace,
                     run_id=queue_job.id,
                 )
@@ -1579,7 +1590,7 @@ def auto_review_once(
                         _runtime_review_prompt(staged_context)
                         + f"\nYour previous response was invalid JSON at line {first_error.lineno}, column {first_error.colno}."
                         + " Review the source again and return one complete valid JSON object with no prose or markdown.",
-                        timeout_seconds=timeout_seconds,
+                        timeout_seconds=review_timeout_seconds,
                         cwd=workspace,
                         run_id=queue_job.id,
                     )
@@ -1600,7 +1611,7 @@ def auto_review_once(
                         + " Reinspect the source and deterministicCandidates. Correct or withdraw the claim;"
                         + " copy the exact selected page ID and parser version into every expectedFact."
                         + " Return one complete valid JSON object.",
-                        timeout_seconds=timeout_seconds,
+                        timeout_seconds=review_timeout_seconds,
                         cwd=workspace,
                         run_id=queue_job.id,
                     )
