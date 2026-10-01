@@ -102,7 +102,7 @@ def finish_delivery(run_id,receipt):
     encoded=json.dumps(receipt,sort_keys=True).replace("'","''")
     candidate=receipt['commit']
     if not re.fullmatch('[a-f0-9]{40}',candidate):raise RuntimeError('promotion_git_identity')
-    sql(f"UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',local_release_id='{candidate}',local_release_report_json=local_release_report_json||'{encoded}'::jsonb,error_message=NULL,updated_at=now() WHERE id='{run_id}'")
+    sql(f"UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',deployment_commit_sha='{candidate}',local_release_id='{candidate}',local_release_report_json=local_release_report_json||'{encoded}'::jsonb,error_message=NULL,updated_at=now() WHERE id='{run_id}'")
     sql(f"UPDATE parser_gap_clusters SET status='merged',updated_at=now() WHERE id=(SELECT cluster_id FROM auto_patch_runs WHERE id='{run_id}')")
 
 def release_checkpoint(active):

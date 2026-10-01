@@ -6,7 +6,7 @@ import {matchesRenderedHtmlNote} from './topoHtmlText.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Id=z.string().uuid();
 const Fields=z.record(z.unknown());
-const Region=z.object({regionKey:z.string().min(1),decision:z.enum(['cited_labels','no_route_labels','unresolved']),
+const Region=z.object({regionKey:z.string().min(1),decision:z.enum(['cited_labels','no_route_labels','unlinked_labels','unresolved']),
   labels:z.array(z.string())}).strict();
 const Extraction=z.object({observations:z.array(z.object({sourceUnitKey:Hash,kind:z.string().min(1),
   fields:Fields}).strict()),imageRegions:z.array(Region)}).strict();
@@ -24,6 +24,19 @@ export interface TopoModelPass { id:string;source_page_id:string;pass_kind:strin
 export interface TopoImageAssessment {pageId:string;imageSha256:string;regionKey:string;
   decision:'cited_labels'|'no_route_labels'|'unresolved'|'unlinked_labels';labels:string[];sourcePassId:string|null;
   humanCorrectionId?:string;sourceAssetSha256?:string}
+
+function capturedRegionAssetSha256(page:TopoPage,regionKey:string):string|undefined {
+  const artifact=page.artifact as {source?:{kind?:unknown};imageRegions?:unknown};
+  if(artifact.source?.kind!=='web_snapshot'||!Array.isArray(artifact.imageRegions))return undefined;
+  const index=Number(regionKey);
+  if(!Number.isSafeInteger(index)||index<0||String(index)!==regionKey)return undefined;
+  const region=artifact.imageRegions[index];
+  if(!region||typeof region!=='object'||Array.isArray(region))return undefined;
+  const value=region as Record<string,unknown>,sha=value.sha256,path=value.archiveStoragePath;
+  if(typeof sha!=='string'||!Hash.safeParse(sha).success||
+    path!==`blobs/sha256/${sha.slice(0,2)}/${sha}`)return undefined;
+  return sha;
+}
 
 const routeKinds=new Set(['sport_route','boulder_problem','multipitch_route']);
 const comparableFields=['name','grade','label','sectorName','areaName','subsectorName','type','style',
@@ -318,8 +331,9 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
         }
         observed.add(region.regionKey);
         const extractedRegion=extractionRegions.get(region.regionKey);
-        if(extractedRegion&&(extractedRegion.decision!==region.decision||
-          !same([...extractedRegion.labels].sort(),[...region.labels].sort())))
+        const independentImageAgreement=extractedRegion?.decision===region.decision&&
+          same([...extractedRegion.labels].sort(),[...region.labels].sort());
+        if(extractedRegion&&!independentImageAgreement)
           issues.push(issue('image_pass_disagreement',page.id,
             `Independent passes disagree about source image region ${region.regionKey}`,undefined,region.regionKey));
         if(region.decision==='unresolved')issues.push(issue('image_unresolved',page.id,
@@ -330,14 +344,19 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
           pageUnits.some(unit=>unit.kind==='image_label'))
           issues.push(issue('image_assessment_contradiction',page.id,
             'A no-label page assessment contradicts cited source image labels',undefined,region.regionKey));
+        const sourceAssetSha256=region.decision==='unlinked_labels'?
+          capturedRegionAssetSha256(page,region.regionKey):undefined;
+        if(region.decision==='unlinked_labels'&&(!region.labels.length||
+          region.labels.some(label=>!label.trim())||!independentImageAgreement||!sourceAssetSha256))
+          issues.push(issue('image_assessment_contradiction',page.id,
+            'Unlinked image labels require two agreeing passes and the exact captured source asset',
+            undefined,region.regionKey));
         if(region.decision==='cited_labels')for(const label of region.labels) {
           // Native PDF tables and diagrams share the same immutable page.
           // Both independently bound image passes must agree before a diagram
           // number can use an exact cited printed row. Web gallery numbers do
           // not establish that relationship, and reused numbers stay ambiguous.
           const pdfRows=pageUnits.filter(unit=>unit.kind==='route_row');
-          const independentImageAgreement=extractedRegion?.decision==='cited_labels'&&
-            same([...extractedRegion.labels].sort(),[...region.labels].sort());
           const citedPdfLabel=independentImageAgreement&&pdfRows.length>0&&
             pdfRows.every(unit=>unit.locator.source==='native_pdf_layout'&&!unit.columns)&&
             citedPrintedRouteLabelLinked(pageUnits,records,page.id,label);
@@ -345,7 +364,8 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
             `Image label ${label} has no cited, uniquely linked source route`,undefined,region.regionKey));
         }
         assessments.push({pageId:page.id,imageSha256:input.imageSha256ByPage[page.id]!,regionKey:region.regionKey,
-          decision:region.decision,labels:region.labels,sourcePassId:parsed.source_census!.id});
+          decision:region.decision,labels:region.labels,sourcePassId:parsed.source_census!.id,
+          ...(sourceAssetSha256?{sourceAssetSha256}:{})});
       }
       for(const region of regions)if(!observed.has(region))
         issues.push(issue('image_region_unassessed',page.id,`Image region ${region} has no assessment`,undefined,region));

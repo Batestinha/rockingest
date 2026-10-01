@@ -55,7 +55,7 @@ command again with only the affected roles. Existing role builds are reused.
 
 Promote the approved-delivery contracts together: Platform migration 075 and
 its browser/private verification routes, RockDB migrations 025–026 and approved-source
-intake/curation, then Rockingest migrations 054–055 with restricted role grants and
+intake/curation, then Rockingest migrations 054–057 with restricted role grants and
 the new API, web, ingestion, capture and automation roles. Migration profiles for
 earlier Hub/Gallery releases remain unchanged. Reuse every completed image.
 
@@ -65,13 +65,20 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 055.
+The recovery verifier accepts exact supported migration prefixes through 057.
 For databases at 045 or later it requires the receipt-bound purge triggers that
 replaced the earlier artifact triggers. At 047 it checks retained topo approvals;
 at 053 it checks native review receipts; at 054 it checks immutable human fact
 decisions, worker authority, original citations and sealed delivery bindings.
 Migration 055 removes the legacy single-model constraint from new topo passes
 without changing any existing model assignment or retained receipt.
+Migration 056 preserves historical deployment receipts while allowing the
+privileged host consumer to acknowledge a verified native parser release and
+its exact rollback. Application roles cannot manufacture that acknowledgement;
+the original deployment and promotion evidence remain immutable after rollback.
+Migration 057 lets two agreeing native passes retain visible labels from an
+exact captured web asset when those labels cannot be linked to the page's route
+rows. The observation creates no route fact and carries no approval authority.
 
 Commission one distinct approved-delivery transport secret privately into the
 Rockingest API and RockDB API secret files. Rockingest consumes its root:62005

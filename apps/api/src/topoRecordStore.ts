@@ -277,9 +277,10 @@ export async function materializeTopoJob(client:EvidenceClient,job:Row) {
       job.inventory_sha256,receipt.recordsSha256,comparison.censusSha256,
       JSON.stringify(comparison.issues)]);
   for(const assessment of comparison.assessments)await client.query(`INSERT INTO topo_image_assessments(
-    job_id,source_page_id,image_sha256,region_key,decision,labels,source_pass_id)
-    VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)`,[job.id,assessment.pageId,assessment.imageSha256,
-      assessment.regionKey,assessment.decision,JSON.stringify(assessment.labels),assessment.sourcePassId]);
+    job_id,source_page_id,image_sha256,region_key,decision,labels,source_pass_id,source_asset_sha256)
+    VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8)`,[job.id,assessment.pageId,assessment.imageSha256,
+      assessment.regionKey,assessment.decision,JSON.stringify(assessment.labels),assessment.sourcePassId,
+      assessment.sourceAssetSha256??null]);
   const row=(await client.query(`INSERT INTO topo_record_revisions(source_document_id,ingestion_run_id,
     source_sha256,run_sha256,source_evidence_sha256,inventory_sha256,records_sha256,
     source_units,records,verification_receipt,topo_job_id,independent_receipt,image_assessments)

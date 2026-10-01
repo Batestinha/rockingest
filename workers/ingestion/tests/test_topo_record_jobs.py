@@ -68,6 +68,9 @@ class TopoRecordPassTest(unittest.TestCase):
         del missing_kind["rows"][0]["fields"]["routeKind"]
         self.assertEqual(parse_output(json.dumps(missing_kind), "source_census"), missing_kind)
         self.assertEqual(parse_output(json.dumps(extraction), "discrepancy_retry"), extraction)
+        unlinked = {"observations": [], "imageRegions": [
+            {"regionKey": "0", "decision": "unlinked_labels", "labels": ["3", "7C"]}]}
+        self.assertEqual(parse_output(json.dumps(unlinked), "extraction"), unlinked)
 
     def test_discrepancy_retry_can_recheck_the_source_only_census(self) -> None:
         prompt = _prompt("discrepancy_retry", {"pageNumber": 3, "retryKind": "source_census",
@@ -94,6 +97,8 @@ class TopoRecordPassTest(unittest.TestCase):
         extraction = _prompt("extraction", page, "page.png", "source.html", []).split("\n", 1)[0]
         self.assertIn("Sport, Boulder and SECTORS index pages", extraction)
         self.assertIn("without placeKind", extraction)
+        self.assertIn("unlinked_labels", extraction)
+        self.assertIn("unlinked_labels", census)
 
     def test_single_retry_cycle_directs_each_affected_page_to_its_own_pass(self) -> None:
         job_input = {"retryPlan": [
@@ -121,6 +126,9 @@ class TopoRecordPassTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_output(json.dumps({"observations": [], "imageRegions": [
                 {"regionKey": "page", "decision": "cited_labels", "labels": []}]}), "extraction")
+        with self.assertRaises(ValueError):
+            parse_output(json.dumps({"observations": [], "imageRegions": [
+                {"regionKey": "0", "decision": "unlinked_labels", "labels": []}]}), "extraction")
         with self.assertRaises(ValueError):
             parse_output('{"observations":[{"sourceUnitKey":"a","kind":"sport_route",'
                          '"fields":{"grade":6.5}}],"imageRegions":[]}', "extraction")

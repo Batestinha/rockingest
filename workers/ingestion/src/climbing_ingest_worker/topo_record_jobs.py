@@ -128,12 +128,14 @@ def parse_output(text: str, kind: str) -> dict[str, Any]:
         if not isinstance(region, dict) or set(region) != {"regionKey", "decision", "labels"}:
             raise ValueError("Topo image assessment has an invalid shape")
         if (not isinstance(region["regionKey"], str) or not region["regionKey"] or
-            region["decision"] not in ("cited_labels", "no_route_labels", "unresolved") or
+            region["decision"] not in ("cited_labels", "no_route_labels", "unlinked_labels", "unresolved") or
             not isinstance(region["labels"], list) or
             any(not isinstance(label, str) or not label for label in region["labels"])):
             raise ValueError("Topo image assessment decision or labels are invalid")
-        if region["decision"] == "cited_labels" and not region["labels"]:
-            raise ValueError("A cited-label image assessment needs labels")
+        if region["decision"] in ("cited_labels", "unlinked_labels") and not region["labels"]:
+            raise ValueError("A label-bearing image assessment needs labels")
+        if region["decision"] in ("no_route_labels", "unresolved") and region["labels"]:
+            raise ValueError("A no-label or unresolved image assessment cannot contain labels")
     return value
 
 
@@ -295,11 +297,13 @@ def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | No
         "heading:unit.fieldHints.sectionHeading}; for a place heading use its printed name and description, "
         "and include sectorNumber as a string when that fieldHint is supplied. "
         "Assess every context.imageRegions entry once with its exact regionKey and a decision of "
-        "cited_labels, no_route_labels, or unresolved. Use no_route_labels only when the image has no "
+        "cited_labels, no_route_labels, unlinked_labels, or unresolved. Use no_route_labels only when the image has no "
         "visible climbing route numbers, grade marks, or route line annotations. If such marks are visible "
-        "but cannot be uniquely linked to a printed route row on this page, use unresolved; a matching "
-        "table number alone does not link a reused gallery photo. Use labels:[] unless the decision is "
-        "cited_labels, then list only printed labels uniquely linked to a route row. "
+        "but cannot be uniquely linked to a printed route row on this page, use unlinked_labels and list "
+        "the exact visible labels; a matching table number alone does not link a reused gallery photo. "
+        "Use unresolved only when the original image cannot be assessed confidently. Use labels:[] unless "
+        "the decision is cited_labels or unlinked_labels; for cited_labels list only printed labels uniquely "
+        "linked to a route row. "
         "Bare diagram numbers are not routes. "
         "Return exactly JSON {observations:[{sourceUnitKey,kind,fields}],"
         "imageRegions:[{regionKey,decision,labels}]} with no prose."
@@ -360,10 +364,12 @@ def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | No
         "of text; copy the remaining note from the original layout and confirm it against the image. "
         "Preserve every accent, spelling, punctuation mark, and line in reading order; do not remove "
         "diacritics or paraphrase. "
-        "Assess each image region as cited_labels, no_route_labels, or unresolved. Use no_route_labels "
+        "Assess each image region as cited_labels, no_route_labels, unlinked_labels, or unresolved. Use no_route_labels "
         "only when the image has no visible climbing route numbers, grade marks, or route line annotations. "
-        "If such marks are visible but their route identity is uncertain, use unresolved; a matching "
-        "table number alone does not link a reused gallery photo. A bare diagram number is "
+        "If such marks are visible in a captured web image but cannot be uniquely linked to a printed route "
+        "row on this page, use unlinked_labels and list the exact visible labels; a matching table number "
+        "alone does not link a reused gallery photo. Use unresolved only when the original image cannot be "
+        "assessed confidently. A bare diagram number is "
         "not a route. Return exactly JSON {rows:[{ordinal,fields}],headings:[...],notes:[{heading,text}],"
         "imageRegions:[{regionKey,decision,labels}]} with no prose."
     )

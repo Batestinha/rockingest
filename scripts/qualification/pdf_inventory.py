@@ -32,7 +32,7 @@ def route(line: str, sector: str, page_number: int, label: str | None = None) ->
         return None
     name = pieces.pop(0)
     if name == "CS":
-        name = "?"
+        name = ""
         sit_start = True
     else:
         sit_start = pieces[0] == "CS" if pieces else False
@@ -40,7 +40,7 @@ def route(line: str, sector: str, page_number: int, label: str | None = None) ->
             pieces.pop(0)
     if GRADE.fullmatch(name):
         pieces.insert(0, name)
-        name = "?"
+        name = ""
     grade = pieces.pop(0) if pieces and GRADE.fullmatch(pieces[0]) else None
     stars = pieces.pop(0) if pieces and STARS.fullmatch(pieces[0]) else None
     first_ascent = pieces.pop() if pieces and re.search(r"\b(?:19|20)\d{2}\b", pieces[-1]) else None

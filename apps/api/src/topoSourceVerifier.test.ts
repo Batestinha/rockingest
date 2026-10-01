@@ -56,6 +56,39 @@ test('independent passes preserve repeated printed rows and assess the page imag
   assert.equal(result.assessments[0]?.decision,'no_route_labels');
 });
 
+test('two agreeing passes retain unlinked web labels against the exact captured asset',()=>{
+  const assetSha='e'.repeat(64);
+  const webPage:TopoPage={...page,artifact:{...(page.artifact as Record<string,unknown>),imageRegions:[{
+    boundingBox:{x:0,y:0,width:1,height:1},sha256:assetSha,
+    archiveStoragePath:`blobs/sha256/${assetSha.slice(0,2)}/${assetSha}`}]}};
+  const webUnits=enumerateTopoUnits([webPage]),webRecords=extractTopoRecords(webUnits,[webPage]);
+  const webInventoryHash=evidenceHash(webUnits);
+  const modelPass=(kind:'extraction'|'source_census',result:unknown):TopoModelPass=>{
+    const output_json={schemaVersion:1,pageId,sourceEvidenceSha256:evidenceHashValue,
+      sourceSha256:sourceHash,runSha256:runHash,inventorySha256:webInventoryHash,imageSha256:imageHash,result};
+    return {...pass(kind,result),inventory_sha256:webInventoryHash,output_json,output_sha256:evidenceHash(output_json)};
+  };
+  const observations=webRecords.map(record=>({sourceUnitKey:record.sourceUnitKey,
+    kind:record.kind,fields:record.fields}));
+  const rows=webUnits.filter(unit=>unit.kind==='route_row').map((unit,ordinal)=>({ordinal,
+    fields:{...webRecords.find(record=>record.sourceUnitKey===unit.key)!.fields,routeKind:'sport_route'}}));
+  const imageRegions=[{regionKey:'0',decision:'unlinked_labels' as const,labels:['3','7C']}];
+  const passes=[modelPass('extraction',{observations,imageRegions}),modelPass('source_census',{rows,
+    headings:webUnits.filter(unit=>unit.kind==='place_heading').map(unit=>unit.rawText),notes:[],imageRegions})];
+  const result=compareTopoPasses({...input,units:webUnits,records:webRecords,pages:[webPage],passes,
+    inventorySha256:webInventoryHash});
+  assert.deepEqual(result.issues,[]);
+  assert.deepEqual(result.assessments[0],{pageId,imageSha256:imageHash,regionKey:'0',
+    decision:'unlinked_labels',labels:['3','7C'],sourcePassId:'00000000-0000-4000-8000-000000000012',
+    sourceAssetSha256:assetSha});
+  const unbound:TopoPage={...webPage,artifact:{...(webPage.artifact as Record<string,unknown>),imageRegions:[{
+    ...(webPage.artifact as any).imageRegions[0],archiveStoragePath:'blobs/incorrect'}]}};
+  const rejected=compareTopoPasses({...input,units:webUnits,records:webRecords,pages:[unbound],passes,
+    inventorySha256:webInventoryHash});
+  assert.ok(rejected.issues.some(issue=>issue.code==='image_assessment_contradiction'));
+  assert.equal(rejected.assessments[0]?.sourceAssetSha256,undefined);
+});
+
 test('a census no-label decision cannot hide an extraction image-label finding',()=>{
   const changed=pass('extraction',{...(extraction.output_json as any).result,
     imageRegions:[{regionKey:'page',decision:'cited_labels',labels:['1']}]});

@@ -468,8 +468,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 55
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55)
+  AND count(*) <= 57
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -484,6 +484,8 @@ SELECT count(*) >= 26
   AND (count(*) < 53 OR bool_or(filename='053_ai_extraction_review_completion.sql'))
   AND (count(*) < 54 OR bool_or(filename='054_unattended_agents_and_fact_decisions.sql'))
   AND (count(*) < 55 OR bool_or(filename='055_provider_neutral_topo_model.sql'))
+  AND (count(*) < 56 OR bool_or(filename='056_native_parser_release_receipts.sql'))
+  AND (count(*) < 57 OR bool_or(filename='057_source_bound_unlinked_image_labels.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

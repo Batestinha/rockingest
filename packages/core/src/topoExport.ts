@@ -78,7 +78,8 @@ export const TopoExportV2Schema=TopoExportBaseSchema.extend({
       assessment.decision==='no_route_labels'&&assessment.labels.length>0||
       assessment.decision==='cited_labels'&&assessment.labels.length===0||
       assessment.decision==='unlinked_labels'&&(
-        !assessment.labels.length||!assessment.humanCorrectionId||!assessment.sourceAssetSha256||
+        !assessment.labels.length||!assessment.sourceAssetSha256||
+        !assessment.humanCorrectionId&&!assessment.sourcePassId||
         assessment.labels.some(label=>!label.trim()))||
       assessment.decision!=='unlinked_labels'&&Boolean(assessment.sourceAssetSha256))
       ctx.addIssue({code:'custom',message:'Image assessments contradict export readiness or repeat a region'});
