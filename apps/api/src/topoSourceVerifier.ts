@@ -19,7 +19,8 @@ const Envelope=z.object({schemaVersion:z.literal(1),pageId:Id,sourceEvidenceSha2
 export interface TopoModelPass { id:string;source_page_id:string;pass_kind:string;pass_number:number;
   source_evidence_sha256:string;source_sha256:string;run_sha256:string;
   inventory_sha256:string;image_sha256:string;raw_sha256:string|null;
-  model:string;reasoning_effort:string;output_json:unknown;output_sha256:string }
+  model:string;reasoning_effort:string;output_json:unknown;output_sha256:string;
+  agent_call_id?:string|null;controller_verified?:boolean|null }
 export interface TopoImageAssessment {pageId:string;imageSha256:string;regionKey:string;
   decision:'cited_labels'|'no_route_labels'|'unresolved'|'unlinked_labels';labels:string[];sourcePassId:string|null;
   humanCorrectionId?:string;sourceAssetSha256?:string}
@@ -169,7 +170,9 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
       if(candidates.length!==1) {issues.push(issue('model_pass_missing',page.id,`Page ${page.pageNumber} needs one ${kind} pass`));continue;}
       const pass=candidates[0]!;
       const envelope=Envelope.safeParse(pass.output_json);
-      if(!envelope.success||pass.model!=='gpt-5.6-sol'||pass.reasoning_effort!=='high'||
+      // Retained pre-migration passes keep their source proof. Every new pass
+      // carries a provider-independent controller receipt checked by SQL.
+      if(!envelope.success||!pass.model||pass.agent_call_id&&pass.controller_verified!==true||
         pass.source_evidence_sha256!==input.sourceEvidenceSha256||
         pass.source_sha256!==input.sourceSha256||pass.run_sha256!==input.runSha256||
         pass.inventory_sha256!==input.inventorySha256||

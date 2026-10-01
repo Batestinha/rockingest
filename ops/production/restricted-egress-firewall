@@ -9,6 +9,7 @@ readonly -a network_specs=(
   'topomare-rockingest-capture-egress-v1|capture|10.252.1.64/28|10.252.1.65|rockingest-cap0'
   'topomare-rockingest-codex-subscription-egress-v1|codex-subscription|10.252.1.128/28|10.252.1.129|rockingest-cdx0'
   'topomare-rockingest-automation-egress-v1|automation|10.252.1.144/28|10.252.1.145|rockingest-aut0'
+  'topomare-rockingest-agent-egress-v1|agent|10.252.1.176/28|10.252.1.177|rockingest-agt0'
 )
 
 codex_ipv4_elements=
@@ -106,14 +107,19 @@ table ${firewall_family} ${firewall_table} {
     iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @api_openai_ipv4 counter drop
     iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @codex_subscription_ipv4 tcp dport 443 ct state new,established counter accept
     iifname "rockingest-aut0" counter drop
+    iifname "rockingest-agt0" ip saddr 10.252.1.176/28 ip daddr != @non_public_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "rockingest-agt0" counter drop
+    iifname "rockingest-lcl0" ip saddr 10.252.1.192/28 ip daddr 10.252.1.192/28 tcp dport 8000 ct state new,established counter accept
+    iifname "rockingest-lcl0" ip saddr 10.252.1.192/28 ip daddr 10.252.1.192/28 tcp sport 8000 ct state established counter accept
+    iifname "rockingest-lcl0" counter drop
     iifname "rockingest-mod0" counter drop
     iifname "rockingest-gh0" counter drop
   }
 
   chain deny_host_input {
     type filter hook input priority -3; policy accept;
-    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-mod0", "rockingest-gh0" } ct direction reply ct state established,related counter accept
-    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-mod0", "rockingest-gh0" } counter drop
+    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-agt0", "rockingest-lcl0", "rockingest-mod0", "rockingest-gh0" } ct direction reply ct state established,related counter accept
+    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-agt0", "rockingest-lcl0", "rockingest-mod0", "rockingest-gh0" } counter drop
   }
 }
 EOF

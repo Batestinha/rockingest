@@ -71,8 +71,7 @@ interface CodexCandidateAutomationConfig {
   pollIntervalSeconds: number;
   limit: number;
   timeoutSeconds: number;
-  model: "gpt-5.6-luna";
-  command: string[];
+  lastAttempt?: Record<string,unknown>;
 }
 
 function envBool(name: string, fallback = false): boolean {
@@ -85,22 +84,12 @@ function envInt(name: string, fallback: number, minimum: number): number {
   return Number.isFinite(parsed) && parsed >= minimum ? parsed : fallback;
 }
 
-function commandFromEnv(): string[] {
-  const raw = process.env.CODEX_CANDIDATE_AUTOMATION_COMMAND
-    ?? process.env.AUTO_PATCH_CODEX_COMMAND
-    ?? "codex";
-  const parts = raw.split(/\s+/).map((part) => part.trim()).filter(Boolean);
-  return parts.length ? parts : ["codex"];
-}
-
 function loadConfig(): CodexCandidateAutomationConfig {
   return {
     runOnce: envBool("CODEX_CANDIDATE_AUTOMATION_RUN_ONCE"),
     pollIntervalSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS", 20, 1),
     limit: Math.min(envInt("CODEX_CANDIDATE_AUTOMATION_LIMIT", 8, 1), 100),
-    timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60),
-    model: "gpt-5.6-luna",
-    command: commandFromEnv()
+    timeoutSeconds: envInt("CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS", 900, 60)
   };
 }
 
@@ -352,156 +341,49 @@ async function stageCandidateReviewImages<T extends { candidates?: unknown }>(
 
 async function runCodexExec(
   config: CodexCandidateAutomationConfig,
-  promptInput: string | ((workspace: string) => Promise<string>)
+  promptInput: string | ((workspace: string) => Promise<string>),
+  attempt: {jobId:string;task:string}
 ): Promise<string> {
-  let isolatedRoot: string | undefined;
-  let authRoot: string | undefined;
+  const workspace = await mkdtemp(path.join(tmpdir(), "agent-candidates-"));
   try {
-    isolatedRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-"));
-    authRoot = await mkdtemp(path.join(tmpdir(), "codex-candidates-auth-"));
-    if (config.model !== "gpt-5.6-luna") {
-      throw new Error("Candidate review is release-locked to gpt-5.6-luna.");
-    }
-    await chmod(isolatedRoot, 0o711);
-    await chmod(authRoot, 0o711);
-    const childOptions = codexChildProcessOptions();
-    const workspace = path.join(isolatedRoot, "workspace");
-    const runtimeRoot = path.join(authRoot, "runtime");
-    const outputPath = path.join(isolatedRoot, "last-message.txt");
-    await mkdir(workspace);
+    delete config.lastAttempt;
     const prompt = typeof promptInput === "string" ? promptInput : await promptInput(workspace);
-    const childEnvironment = await stageCodexHome(childOptions, runtimeRoot);
-    await prepareCodexWorkspace(workspace, childOptions, { writable: false });
-    await createCodexHandoffFile(outputPath, childOptions);
-    const invocation = codexReviewExecCommand({
-      command: config.command,
-      cwd: workspace,
-      outputPath,
-      codexHome: childEnvironment.CODEX_HOME ?? "",
-      model: config.model
+    await prepareCodexWorkspace(workspace, codexChildProcessOptions(), { writable: false });
+    const { readdir } = await import("node:fs/promises");
+    const images = (await readdir(workspace)).filter(name => /\.(png|jpe?g|webp)$/iu.test(name))
+      .map(name => path.join(workspace, name));
+    const response = await new Promise<string>((resolve, reject) => {
+      const child = spawn("/app/.venv/bin/python", ["-m", "climbing_ingest_worker.agent_runtime"], {
+        stdio: ["pipe", "pipe", "pipe"], detached: true,
+        env: { ...process.env, PYTHONPATH: "/app/workers/ingestion/src" }
+      });
+      let output = "";
+      let errorCode = "";
+      const kill = () => { if(child.pid)try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already reaped. */ } };
+      const timeout = setTimeout(() => { kill(); reject(new Error("agent_timeout")); }, (config.timeoutSeconds+30)*1000);
+      child.stdout.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+        if(Buffer.byteLength(output)>MAX_CODEX_OUTPUT_BYTES) { kill(); reject(new Error("agent_output_too_large")); }
+      });
+      child.stderr.on("data", (chunk: Buffer) => { errorCode = (errorCode+chunk.toString()).slice(-200); });
+      child.once("error", error => {clearTimeout(timeout);reject(error);});
+      child.once("close", code => {clearTimeout(timeout); if(code===0)resolve(output); else reject(new Error(
+        /^agent_[a-z_]+$|^subscription_rate_limited$/u.test(errorCode)?errorCode:"agent_execution_failed"));});
+      child.stdin.on("error", error=>{if((error as NodeJS.ErrnoException).code!=="EPIPE")reject(error);});
+      child.stdin.end(JSON.stringify({task:attempt.task,jobId:attempt.jobId,cwd:workspace,prompt,
+        images,timeoutSeconds:config.timeoutSeconds}));
     });
-
-    let result: { code: number | null; stdout: string; stderr: string };
-    try {
-      result = await runWithCodexChildBoundary(
-        childOptions,
-        () => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-        const child = spawn(invocation.executable, invocation.args, {
-          cwd: workspace,
-          stdio: ["pipe", "pipe", "pipe"],
-          detached: true,
-          ...childOptions,
-          env: childEnvironment
-        });
-        let stdout = "";
-        let stderr = "";
-        let stdoutBytes = 0;
-        let stderrBytes = 0;
-        let settled = false;
-        let timeout: NodeJS.Timeout;
-        const finish = (callback: () => void) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimeout(timeout);
-          if (child.pid !== undefined) {
-            try {
-              process.kill(-child.pid, "SIGKILL");
-            } catch (error) {
-              if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-                reject(error);
-                return;
-              }
-            }
-          }
-          callback();
-        };
-        timeout = setTimeout(() => {
-          finish(() => reject(new Error(`Codex candidate automation timed out after ${config.timeoutSeconds} seconds.`)));
-        }, config.timeoutSeconds * 1000);
-        child.stdout.setEncoding("utf-8");
-        child.stderr.setEncoding("utf-8");
-        child.stdout.on("data", (chunk: string) => {
-          if (settled) return;
-          stdoutBytes += Buffer.byteLength(chunk, "utf8");
-          if (stdoutBytes > MAX_CODEX_OUTPUT_BYTES) {
-            finish(() => reject(new Error("Codex JSONL output exceeded its bounded handoff.")));
-            return;
-          }
-          stdout += chunk;
-        });
-        child.stderr.on("data", (chunk: string) => {
-          if (settled) return;
-          stderrBytes += Buffer.byteLength(chunk, "utf8");
-          if (stderrBytes > MAX_CODEX_OUTPUT_BYTES) {
-            finish(() => reject(new Error("Codex stderr exceeded its bounded handoff.")));
-            return;
-          }
-          stderr += chunk;
-        });
-        child.on("error", (error) => {
-          finish(() => reject(error));
-        });
-        child.stdin.on("error", (error: NodeJS.ErrnoException) => {
-          if (error.code === "EPIPE") {
-            return;
-          }
-          finish(() => reject(error));
-        });
-        child.on("close", (code) => {
-          finish(() => resolve({ code, stdout, stderr }));
-        });
-        try {
-          child.stdin.end(prompt);
-        } catch (error) {
-          const code = error instanceof Error && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
-          if (code !== "EPIPE") {
-            finish(() => reject(error));
-          }
-        }
-        })
-      );
-    } finally {
-      await synchronizeRefreshedCodexAuth(childEnvironment, childOptions);
-    }
-
-    if (result.code !== 0) {
-      throw new Error(tailText(result.stderr || result.stdout || `codex exec exited with ${result.code}`, 4000));
-    }
-    const outputStat = await stat(outputPath);
-    const output = (
-      outputStat.size > 0
-        ? await readCodexHandoffFile(outputPath, childOptions)
-        : result.stdout
-    ).trim();
-    if (!output) {
-      throw new Error("Codex candidate automation returned an empty response.");
-    }
-    return output;
-  } catch (error) {
-    throw error;
-  } finally {
-    if (isolatedRoot) {
-      try {
-        await reclaimCodexTree(isolatedRoot);
-      } finally {
-        await rm(isolatedRoot, { recursive: true, force: true });
-      }
-    }
-    if (authRoot) {
-      try {
-        await reclaimCodexTree(authRoot);
-      } finally {
-        await rm(authRoot, { recursive: true, force: true });
-      }
-    }
-  }
+    const result = z.object({text:z.string(),metadata:z.object({provider:z.string(),accessType:z.string(),
+      model:z.string(),connectionId:z.string().uuid(),callId:z.string().uuid(),settingsRevision:z.number()})}).passthrough().parse(JSON.parse(response));
+    config.lastAttempt=result.metadata;
+    return result.text;
+  } finally { await rm(workspace, {recursive:true,force:true}); }
 }
 
 async function runCriteriaOnce(
   config: CodexCandidateAutomationConfig,
-  selectedCampaign?: ActiveCriteriaCampaign
+  selectedCampaign: ActiveCriteriaCampaign | undefined,
+  jobId:string
 ): Promise<Record<string, unknown>> {
   const campaign = selectedCampaign ?? await activeCriteriaCampaign();
   if (!campaign) {
@@ -521,7 +403,7 @@ async function runCriteriaOnce(
     payload: { campaignId: campaign.campaignId }
   });
 
-  const response = await runCodexExec(config, buildCriteriaPrompt(context));
+  const response = await runCodexExec(config, buildCriteriaPrompt(context),{jobId,task:"acceptance_criteria"});
   const payload = JSON.parse(extractJsonObjectText(response)) as unknown;
   const result = await applyCodexAcceptanceCriteriaImport(pool, payload);
   await recordCampaignEvent(pool, {
@@ -628,7 +510,7 @@ async function diagnoseRefusal(config:CodexCandidateAutomationConfig,job:CodexJo
       "Choose parser_gap if extraction must change. Return only JSON {choice,rationale,component?,expectedFact?}.",
       "For parser_gap include a component and expectedFact {entityType,displayName,sourceText} cited verbatim on this page.",
       imagePath?`Inspect page image ${imagePath}.`:"No image is available; rely on source text.",JSON.stringify(evidence)].join("\n");
-  });
+  },{jobId:job.id,task:"targeted_repair"});
   const diagnosis=RefusalDiagnosisSchema.parse(JSON.parse(extractJsonObjectText(response)) as unknown);
   const stillCurrent=async()=>{
     const state=(await pool.query(`SELECT rockingest_cycle_allowed($1::uuid) AS allowed,
@@ -639,7 +521,8 @@ async function diagnoseRefusal(config:CodexCandidateAutomationConfig,job:CodexJo
   if(diagnosis.choice==="successor_interpretation"){
     if(!candidates.length)throw new Error("Successor interpretation requires existing cited candidates");
     const followup=await runCodexExec(config,async workspace=>buildPrompt(await stageCandidateReviewImages(
-      {...context,candidates},workspace))+`\nReviewer feedback: ${String(row.feedback_prompt)}. Correct only these page candidates.`);
+      {...context,candidates},workspace))+`\nReviewer feedback: ${String(row.feedback_prompt)}. Correct only these page candidates.`,
+      {jobId:job.id,task:'targeted_repair'});
     const payload=CodexCandidateDecisionImportSchema.parse(JSON.parse(extractJsonObjectText(followup)) as unknown);
     assertExactCandidateDecisionCoverage(payload.decisions,candidates);
     if(!await stillCurrent())return {state:"superseded"};
@@ -733,7 +616,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
         await heavyLease.release("completed");
         return { action: "no_longer_eligible", jobId: queueJob.id };
       }
-      const criteria = await runCriteriaOnce(config, campaign);
+      const criteria = await runCriteriaOnce(config, campaign,queueJob.id);
       await succeedCodexJob(pool, queueJob, { reviewKind: "acceptance_criteria" });
       await heavyLease.release("completed");
       return { ...criteria, jobId: queueJob.id };
@@ -787,7 +670,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
       payload: {
         codexJobId: queueJob.id,
         candidateCount: context.candidates.length,
-        model: config.model
+        assignment: "processing settings"
       }
     });
     stage = "codex_exec";
@@ -799,7 +682,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
           : "Address this task against the staged source evidence. Retain uncertain readings as unresolved and preserve source citations."}\n`
         : "";
       return buildPrompt(stagedContext) + taskInstructions;
-    });
+    },{jobId:queueJob.id,task:queueJob.workload=== "targeted_repair"?"targeted_repair":"candidate_review"});
     responseLength = response.length;
     stage = "parse_response";
     const raw = JSON.parse(extractJsonObjectText(response)) as unknown;
@@ -813,9 +696,9 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
       eventType: "codex_decisions_imported",
       status: "completed",
       message: "Codex candidate recommendations staged for human Final Stamp.",
-      payload: { codexJobId: queueJob.id, candidateCount: context.candidates.length, result }
+      payload: { codexJobId: queueJob.id, candidateCount: context.candidates.length, attempt:config.lastAttempt, result }
     });
-    await succeedCodexJob(pool, queueJob, { candidateCount: context.candidates.length, ...(repairTask ? { task: repairTask } : {}) });
+    await succeedCodexJob(pool, queueJob, { candidateCount: context.candidates.length,attempt:config.lastAttempt, ...(repairTask ? { task: repairTask } : {}) });
     await heavyLease.release("completed");
     return {
       action: queueJob.workload === "targeted_repair" ? "repaired_candidate" : "reviewed_candidates",
@@ -837,7 +720,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     if (queueJob) {
       if (code === "subscription_rate_limited") {
         nextRetryAt = (await rateLimitCodexJob(pool, queueJob, error)).toISOString();
-      } else if (code === "codex_auth_unavailable") {
+      } else if (code === "codex_auth_unavailable" || ["agent_auth_unavailable","agent_provider_unavailable","agent_subscription_unavailable","agent_connection_disabled","agent_workspace_paused","agent_monthly_budget_wait","agent_budget_pricing_unavailable"].includes(code)) {
         nextRetryAt = (await deferCodexJobForAuth(pool, queueJob, error)).toISOString();
         await recordCodexReadiness(pool, false, code);
       } else {
@@ -866,7 +749,7 @@ async function main(): Promise<void> {
   await requeueInterruptedCodexJobs(pool, "targeted_repair");
   do {
     try {
-      await validateCodexAuthFile(CANONICAL_CODEX_AUTH_FILE);
+      await pool.query("SELECT singleton FROM processing_settings WHERE singleton");
       await recordCodexReadiness(pool, true);
     } catch {
       await recordCodexReadiness(pool, false, "codex_auth_unavailable").catch(() => undefined);

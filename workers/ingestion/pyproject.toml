@@ -16,7 +16,8 @@ dependencies = [
   "pytesseract==0.3.13",
   "pypdfium2==5.13.0",
   "ocrmypdf==17.12.1",
-  "pikepdf==10.13.0.post1"
+  "pikepdf==10.13.0.post1",
+  "jsonschema==4.26.0"
 ]
 
 [project.optional-dependencies]

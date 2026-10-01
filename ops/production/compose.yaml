@@ -112,6 +112,9 @@ services:
         exec node apps/api/dist/server.js
     environment:
       NODE_ENV: production
+      AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      ROCKDB_APPROVED_DELIVERY_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN:?set exact RockDB origin}"
+      ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
       API_HOST: 0.0.0.0
       API_PORT: "4100"
       STORAGE_DIR: /var/lib/rockingest/evidence
@@ -131,6 +134,8 @@ services:
       MONITORING_HOST: 0.0.0.0
       MONITORING_PORT: "4102"
     secrets:
+      - source: approved_delivery_token
+        target: approved-delivery-token
       - source: api_database_url
         target: api-database-url
       - source: internal_mutation_token
@@ -146,6 +151,10 @@ services:
       - source: catalog_provider_tls_key
         target: catalog-provider-tls-key
     volumes:
+      - type: volume
+        source: agent_broker_socket
+        target: /run/agent-broker
+        read_only: true
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
@@ -341,6 +350,10 @@ services:
       - source: runtime_database_url
         target: runtime-database-url
     volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
       - type: volume
         source: automation_git
         target: /app/.git
@@ -356,7 +369,7 @@ services:
         source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
         target: /etc/topomare/rockingest/secrets/codex-subscription
         bind: { create_host_path: false, propagation: rprivate }
-    networks: [database, automation-egress]
+    networks: [database, agent-egress]
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
@@ -389,6 +402,10 @@ services:
       - source: runtime_database_url
         target: runtime-database-url
     volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
@@ -397,7 +414,7 @@ services:
         source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
         target: /etc/topomare/rockingest/secrets/codex-subscription
         bind: { create_host_path: false, propagation: rprivate }
-    networks: [database, codex-subscription-egress]
+    networks: [database, agent-egress]
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
@@ -432,6 +449,10 @@ services:
       - source: runtime_database_url
         target: runtime-database-url
     volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
@@ -440,7 +461,7 @@ services:
         source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
         target: /etc/topomare/rockingest/secrets/codex-subscription
         bind: { create_host_path: false, propagation: rprivate }
-    networks: [database, codex-subscription-egress]
+    networks: [database, agent-egress]
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
@@ -473,6 +494,10 @@ services:
       - source: runtime_database_url
         target: runtime-database-url
     volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence
@@ -481,7 +506,7 @@ services:
         source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
         target: /etc/topomare/rockingest/secrets/codex-subscription
         bind: { create_host_path: false, propagation: rprivate }
-    networks: [database, codex-subscription-egress]
+    networks: [database, agent-egress]
     depends_on:
       database: { condition: service_healthy }
     tmpfs:
@@ -550,7 +575,50 @@ services:
     mem_limit: 512m
     cpus: 0.5
 
+  agent-broker:
+    <<: *hardened
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    restart: on-failure
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.agent_broker
+    environment:
+      AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: volume
+        source: agent_broker_socket
+        target: /run/agent-broker
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed OpenAI subscription directory}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
 secrets:
+  approved_delivery_token:
+    file: "${ROCKINGEST_APPROVED_DELIVERY_TOKEN_FILE:?set distinct private approved delivery transport token}"
   bootstrap_password:
     file: "${ROCKINGEST_BOOTSTRAP_PASSWORD_FILE:?set bootstrap password file}"
   migrator_password:
@@ -589,6 +657,13 @@ secrets:
     file: "${ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE:?set pinned recovery executor host key file}"
 
 volumes:
+  agent_broker_socket:
+    name: "${ROCKINGEST_AGENT_BROKER_SOCKET_VOLUME:?set exact private ephemeral agent socket volume}"
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0770,uid=0,gid=62005"
   database_data:
     name: "${ROCKINGEST_DATABASE_VOLUME:?set exact database volume}"
     external: true
@@ -623,6 +698,9 @@ networks:
     external: true
   capture-egress:
     name: "${ROCKINGEST_CAPTURE_EGRESS_NETWORK:?set restricted capture egress network}"
+    external: true
+  agent-egress:
+    name: "${ROCKINGEST_AGENT_EGRESS_NETWORK:?set provider-neutral HTTPS egress network}"
     external: true
   codex-subscription-egress:
     name: "${ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:?set restricted Codex subscription egress network}"

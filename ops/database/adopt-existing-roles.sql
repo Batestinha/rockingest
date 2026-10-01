@@ -76,7 +76,9 @@ BEGIN
             AND dependency.objid = relation.oid
             AND dependency.deptype = 'e'
        )
-     ORDER BY relation.relkind, relation.relname
+     -- Identity/serial sequences follow their owning table. PostgreSQL rejects
+     -- changing their owner before that table has moved to the same role.
+     ORDER BY CASE WHEN relation.relkind='S' THEN 1 ELSE 0 END, relation.relname
   LOOP
     EXECUTE format(
       'ALTER %s %I.%I OWNER TO climbing_migrator',

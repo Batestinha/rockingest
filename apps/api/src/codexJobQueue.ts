@@ -52,6 +52,7 @@ export function codexRepairTask(job: CodexJob): string | null {
 
 export function codexErrorCode(error: unknown): string {
   const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  if (/^agent_[a-z_]+$|^subscription_rate_limited$/u.test(message)) return message;
   if ([
     "not logged in", "login required", "authentication", "unauthorized", "forbidden",
     "invalid_grant", "account challenge", "account changed", "auth cache",
@@ -140,6 +141,12 @@ export async function recordCodexHostPressurePause(database: Queryable, workload
 }
 
 export async function nextCodexJobId(database: Queryable, workload: CodexWorkload): Promise<string | null> {
+  await database.query(`UPDATE codex_jobs j SET state='queued',attempt_count=0,available_at=now(),next_retry_at=NULL,updated_at=now()
+    WHERE workload=$1 AND workload IN('candidate_review','targeted_repair','acceptance_criteria') AND state='failed'
+      AND finished_at<=now()-interval '24 hours' AND rockingest_automation_allowed()
+      AND NOT EXISTS(SELECT 1 FROM codex_jobs active WHERE active.workload=j.workload
+        AND active.resource_type=j.resource_type AND active.resource_id=j.resource_id AND active.id<>j.id
+        AND (active.state IN('queued','running','rate_limited') OR (active.created_at,active.id)>(j.created_at,j.id)))`,[workload]);
   await database.query(
     `
       UPDATE codex_jobs SET state = 'queued', next_retry_at = NULL, updated_at = now()

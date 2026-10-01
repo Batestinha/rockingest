@@ -46,6 +46,7 @@ install -d -o 62005 -g 62005 -m 0750 -- "$evidence_path"
 install -d -o 0 -g 0 -m 0750 -- "$state_root"
 install -d -o 999 -g 999 -m 0750 -- "$database_path"
 install -d -o 0 -g 0 -m 0700 -- "$automation_git_path" "$automation_work_path"
+install -d -o 0 -g 0 -m 0700 -- /etc/topomare/rockingest/secrets/agent-connections
 install -d -o 0 -g 0 -m 0700 -- "$restore_path"
 install -d -o 0 -g 0 -m 0700 -- "$repository_path"
 # Repair, rather than merely augment, the three reviewed ACLs so a stale named
@@ -211,6 +212,7 @@ fi
 ROCKINGEST_RECOVERY_EXECUTOR_ADDRESS=$recovery_executor_address \
   ROCKINGEST_RECOVERY_EXECUTOR_PORT=$recovery_executor_port \
   "$compute_egress" --prepare
+require_restricted_egress_network topomare-rockingest-agent-egress-v1 agent
 require_restricted_egress_network topomare-rockingest-capture-egress-v1 capture
 require_restricted_egress_network topomare-rockingest-codex-subscription-egress-v1 codex-subscription
 require_restricted_egress_network topomare-rockingest-automation-egress-v1 automation

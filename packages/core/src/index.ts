@@ -8,3 +8,4 @@ export * from "./placeEvidence.js";
 export * from "./placeEvidenceLogic.js";
 export * from "./placeObservationComparison.js";
 export * from "./topoExport.js";
+export * from "./processing.js";

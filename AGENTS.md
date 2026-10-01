@@ -2,25 +2,26 @@
 
 ## Boundaries
 
-- Rockingest owns immutable capture, extraction, candidates, reviews, parser
-  improvement, sealed proposals, and submission receipts.
+- Rockingest owns immutable capture, extraction, candidates, fact reviews,
+  parser improvement, exact approved-fact delivery, sealed proposals and receipts.
 - RockDB alone owns canonical Catalog data. Never add canonical tables, direct
-  Catalog SQL, dual writes, or publication fallback. Submit only strict V1
-  proposals to `POST /v1/catalog/proposals`.
+  Catalog SQL, dual writes, or publication fallback. Preserve strict V1
+  `POST /v1/catalog/proposals`. The separately versioned approved-fact intake
+  at `POST /v1/catalog/approved-deliveries` records source evidence for RockDB
+  curation; it never publishes canonical entities.
 - Platform alone owns IAM/session/grants. Keep the thin, strict session and
   submission-authorization projections; never copy IAM or accept user identity
   from mutable names/request bodies.
 - Preserve the exact human browser credential and bind
   `submittedByUserId` to Platform's opaque UUID. Do not invent service
   delegation for proposal V1.
-- OpenAI provider-secret commissioning is retired. Codex subscription
-  commissioning is not a proposal or a human action and may use only the
-  installed, no-argument root-only `topomare-rockingest-codex-auth-import`
-  consumer. Never attribute that machine action to a Platform user, expose an
-  internal commissioning route at the gateway, or extend it to review, Final
-  Stamp, or submission.
-- Parser/LLM output is candidate evidence, never truth. A human Final Stamp is
-  required before sealing/submission. Safety-sensitive facts stay explicit.
+- Provider connections use native APIs or official subscription clients through
+  the reviewed private agent broker. Commissioning has no human review, IAM or
+  publication authority. Never expose private broker routes at the gateway.
+- Parser/LLM output is candidate evidence, never truth. An authenticated human
+  approves exact values and evidence. Automatic post-approval delivery must bind
+  that actual opaque Platform UUID, immutable payload hash and authorization;
+  a service cannot manufacture an approval. Safety-sensitive facts stay explicit.
 - Source originals, rendered evidence, and web snapshots are immutable.
 
 ## Product promise
@@ -34,7 +35,7 @@
   resume technical work caused by review feedback and process new monitored
   source versions without another processing action.
 - Preserve bounded execution, durable work, source evidence, authorization, and
-  human Final Stamp. Report implementation gaps honestly; never mark missing
+  actual human fact approval. Report implementation gaps honestly; never mark missing
   evidence, failed jobs, or incomplete review as success to satisfy the promise.
 
 ## Runtime
@@ -79,10 +80,16 @@
   root-owned mode `0400` file path under Rockingest's secret directory. Agents
   may invoke the reviewed consumer but must never print, copy into argv or an
   environment variable, or persist plaintext beyond that source file.
-- Codex model work uses only the commissioned ChatGPT subscription cache.
-  Agents may invoke the reviewed consumer, but must never request a pasted
-  credential, browser token, OpenAI API key, or manual IAM/session mutation.
-  Never display either the source or commissioned `auth.json`.
+- Provider and model choices belong to versioned processing settings. Preserve
+  existing assignments until explicitly changed, test new assignments with a
+  native vision/structured-output canary, and pin each attempt and fallback.
+  Official subscription caches refresh only for the same commissioned account.
+  Never display credential/cache bytes, ask for credentials in chat, or mutate
+  IAM/session data to commission a connection.
+- The host parser-promotion consumer may independently verify narrow parser
+  bundles and orchestrate Git/Docker releases. Candidate code and evaluation
+  execute in isolated containers. Promotion requires fresh backup and restore
+  receipts; it has no IAM, fact-approval or Catalog-publication authority.
 
 ## Change hygiene
 

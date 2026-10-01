@@ -24,6 +24,19 @@ function msysPath(value) {
     (_match, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
 }
 
+test("provider-neutral workers use public HTTPS and the optional local boundary cannot reach host services",async()=>{
+  const agent=manifest.networks.find(network=>network.class==='agent');
+  assert.equal(agent.destinationPolicy,'public-https-for-explicitly-configured-providers');
+  assert.ok(agent.exclusiveServices.includes('agent-broker'));
+  assert.match(firewall,/iifname "rockingest-agt0"[^\n]+ip daddr != @non_public_ipv4 tcp dport 443[^\n]+accept/u);
+  assert.match(firewall,/iifname "rockingest-agt0" counter drop/u);
+  assert.match(firewall,/iifname "rockingest-lcl0"[^\n]+ip daddr 10\.252\.1\.192\/28 tcp dport 8000[^\n]+accept/u);
+  assert.match(firewall,/iifname "rockingest-lcl0" counter drop/u);
+  const local=await readFile(new URL('../../ops/production/compose.local-model.yaml',import.meta.url),'utf8');
+  assert.match(local,/internal: true/u);assert.match(local,/enable_ipv6: false/u);
+  assert.match(firewall,/chain deny_host_input[\s\S]+rockingest-lcl0[\s\S]+counter drop/u);
+});
+
 test("restricted egress reload atomically replaces its owned table without destroy", () => {
   assert.match(firewall,
     /add table \$\{firewall_family\} \$\{firewall_table\}[\s\S]*delete table \$\{firewall_family\} \$\{firewall_table\}[\s\S]*table \$\{firewall_family\} \$\{firewall_table\}/u);

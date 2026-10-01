@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Consume controller exports. Candidate code runs only in an isolated container.
+
+This root orchestration has no Platform, review, or Catalog authority. Its
+allowlist and verifier come from the installed release, never the candidate.
+"""
+import ast
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+from uuid import UUID
+
+BASE=Path('/opt/topomare/rockingest')
+CURRENT=BASE/'direct-current'
+STATE=Path('/var/lib/topomare/rockingest/automation-work/verified-promotions')
+RELEASE_ENV=Path('/etc/topomare/rockingest/direct-releases/current.env')
+LOCK=Path('/run/lock/rockingest-parser-promotion.lock')
+LEASE=731058197222968115
+SOURCE_PREFIX='workers/ingestion/src/climbing_ingest_worker/'
+PARSER_FILES={'candidates.py','parsers.py','parser_version.py','rendered_tables.py','ocr_regions.py',
+    'cleanup_ocr_plugin.py','topo_extraction.py','map_extraction.py','pdf_objects.py','guidebook_observations.py'}
+TEST_FILES={'test_candidates.py','test_parsers.py','test_rendered_tables.py','test_ocr_regions.py',
+    'test_ocr_quality.py','test_capture_preparation.py','test_topo_extraction.py','test_map_extraction.py',
+    'test_pdf_objects.py','test_guidebook_observations.py'}
+ALLOWED={SOURCE_PREFIX+name for name in PARSER_FILES}|{'workers/ingestion/tests/'+name for name in TEST_FILES}
+
+def run(*args,cwd=None,input=None,timeout=120):
+    process=subprocess.Popen(args,cwd=cwd,stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+    output=bytearray();size=0;deadline=time.monotonic()+timeout
+    pending=memoryview(input.encode()) if input is not None else None
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream in (process.stdout,process.stderr):
+                os.set_blocking(stream.fileno(),False);selector.register(stream,selectors.EVENT_READ)
+            if pending is not None:
+                os.set_blocking(process.stdin.fileno(),False);selector.register(process.stdin,selectors.EVENT_WRITE)
+            while selector.get_map():
+                if time.monotonic()>=deadline:raise RuntimeError('promotion_command_timeout')
+                for key,_ in selector.select(min(1,max(0,deadline-time.monotonic()))):
+                    stream=key.fileobj
+                    if stream is process.stdin:
+                        if pending:
+                            count=os.write(stream.fileno(),pending[:65536]);pending=pending[count:]
+                        if not pending:selector.unregister(stream);stream.close()
+                    else:
+                        data=os.read(stream.fileno(),65536)
+                        if not data:selector.unregister(stream);stream.close();continue
+                        size+=len(data)
+                        if size>4*1024*1024:raise RuntimeError('promotion_output_bound')
+                        if stream is process.stdout:output.extend(data)
+        if process.wait(timeout=max(0.1,deadline-time.monotonic())):raise RuntimeError('promotion_command_failed')
+        return output.decode('utf-8').strip()
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=10)
+        for stream in (process.stdin,process.stdout,process.stderr):
+            if stream is not None:stream.close()
+
+def git(repo,*args):
+    return run('git','-c','core.hooksPath=/dev/null','-C',str(repo),*args)
+
+def sql(statement):
+    return run('docker','exec','rockingest-database-1','psql','-U','climbing','-d','climbing_guide_ingest',
+               '-X','-At','-v','ON_ERROR_STOP=1','-c',statement)
+
+def private_bytes(path,limit):
+    if path.resolve()!=path or not path.is_file() or path.is_symlink():raise RuntimeError('promotion_input_path')
+    info=path.stat()
+    if info.st_uid!=0 or stat.S_IMODE(info.st_mode)!=0o400 or not 0<info.st_size<=limit:
+        raise RuntimeError('promotion_input_permissions')
+    return path.read_bytes()
+
+def save_receipt(path,value):
+    fd,temporary=tempfile.mkstemp(prefix='.promotion-receipt-',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w') as saved:
+            os.fchmod(saved.fileno(),0o400);saved.write(json.dumps(value,sort_keys=True)+'\n');saved.flush();os.fsync(saved.fileno())
+        os.replace(temporary,path)
+        directory=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(directory)
+        finally:os.close(directory)
+    finally:
+        if os.path.exists(temporary):os.unlink(temporary)
+
+def finish_delivery(run_id,receipt):
+    # JSON is passed as a PostgreSQL literal after ordinary SQL escaping. No
+    # source text is treated as SQL, and this ledger has no human authority.
+    encoded=json.dumps(receipt,sort_keys=True).replace("'","''")
+    candidate=receipt['commit']
+    if not re.fullmatch('[a-f0-9]{40}',candidate):raise RuntimeError('promotion_git_identity')
+    sql(f"UPDATE auto_patch_runs SET status='merged',deployment_status='deployed',local_release_id='{candidate}',local_release_report_json=local_release_report_json||'{encoded}'::jsonb,error_message=NULL,updated_at=now() WHERE id='{run_id}'")
+    sql(f"UPDATE parser_gap_clusters SET status='merged',updated_at=now() WHERE id=(SELECT cluster_id FROM auto_patch_runs WHERE id='{run_id}')")
+
+def validate_request(directory,row,active_commit):
+    request=json.loads(private_bytes(directory/'request.json',65536))
+    if request.get('schemaVersion')!='rockingest.parser-promotion.v1' or request.get('runId')!=row['id']:
+        raise RuntimeError('promotion_identity')
+    UUID(row['id'])
+    for name in ('baseCommit','candidateCommit','candidateTree'):
+        if not re.fullmatch('[a-f0-9]{40}',str(request.get(name,''))):raise RuntimeError('promotion_git_identity')
+    if request['baseCommit']!=active_commit:raise RuntimeError('promotion_stale_base')
+    if (request['candidateCommit'],request['candidateTree'],request['bundleSha256'])!=(row['commit_sha'],row['candidate_tree'],row['promotion_bundle_sha256']):
+        raise RuntimeError('promotion_controller_binding')
+    bundle=private_bytes(directory/'candidate.bundle',32*1024*1024)
+    if len(bundle)!=request['bundleBytes'] or hashlib.sha256(bundle).hexdigest()!=request['bundleSha256']:
+        raise RuntimeError('promotion_bundle_hash')
+    if not request.get('fixtures') or len(request['fixtures'])>200:raise RuntimeError('promotion_fixture_inventory')
+    names=set()
+    for fixture in request['fixtures']:
+        name=fixture['name']
+        if not re.fullmatch(r'fixture-[0-9]+\.json',name) or name in names:raise RuntimeError('promotion_fixture_path')
+        names.add(name);data=private_bytes(directory/'fixtures'/name,8*1024*1024)
+        if len(data)!=fixture['bytes'] or hashlib.sha256(data).hexdigest()!=fixture['sha256']:
+            raise RuntimeError('promotion_fixture_hash')
+        value=json.loads(data)
+        if not isinstance(value,dict) or not value.get('sourceWorkId') or not value.get('editionAssertionId'):
+            raise RuntimeError('promotion_fixture_source_context')
+    return request
+
+def validate_tree(repo,request):
+    candidate=request['candidateCommit'];base=request['baseCommit']
+    parents=git(repo,'rev-list','--parents','-n','1',candidate).split()
+    if parents!=[candidate,base] or git(repo,'rev-parse',candidate+'^{tree}')!=request['candidateTree']:
+        raise RuntimeError('promotion_candidate_parent')
+    paths=git(repo,'diff','--name-only',base,candidate).splitlines()
+    if not paths or set(paths)-ALLOWED or SOURCE_PREFIX+'parser_version.py' not in paths:
+        raise RuntimeError('promotion_changed_path')
+    for path in paths:
+        entry=git(repo,'ls-tree',candidate,'--',path).split()
+        if len(entry)!=4 or entry[0]!='100644' or entry[1]!='blob':raise RuntimeError('promotion_file_type')
+        if path.startswith(SOURCE_PREFIX):
+            source=git(repo,'show',candidate+':'+path)
+            if len(source.encode())>2*1024*1024:raise RuntimeError('promotion_source_bound')
+            tree=ast.parse(source)
+            original=ast.parse(git(repo,'show',base+':'+path))
+            imports=lambda t:{ast.dump(node,include_attributes=False) for node in ast.walk(t) if isinstance(node,(ast.Import,ast.ImportFrom))}
+            if imports(tree)-imports(original):raise RuntimeError('promotion_new_import')
+            for node in ast.walk(tree):
+                if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in {'exec','eval','__import__','compile'}:
+                    raise RuntimeError('promotion_dynamic_execution')
+    before=git(repo,'show',base+':'+SOURCE_PREFIX+'parser_version.py')
+    after=git(repo,'show',candidate+':'+SOURCE_PREFIX+'parser_version.py')
+    version=lambda text:re.search(r'DETERMINISTIC_PARSER_VERSION\s*=\s*[\'"]worker-heuristic-v([0-9]+)[\'"]',text)
+    old,new=version(before),version(after)
+    if not old or not new or int(new[1])!=int(old[1])+1:raise RuntimeError('promotion_parser_version')
+    return paths
+
+def verify_candidate(repo,request,directory,image):
+    # Retain the release's tests. A candidate may add tests, but cannot replace
+    # the independent test suite or protected positive/negative fixtures.
+    with tempfile.TemporaryDirectory(prefix='parser-check-',dir=STATE) as temp:
+        root=Path(temp)
+        archive=root/'candidate.tar'
+        with archive.open('wb') as exported:
+            subprocess.run(['git','-C',str(repo),'archive',request['candidateCommit']],stdout=exported,
+                stderr=subprocess.DEVNULL,check=True,timeout=120)
+        if archive.stat().st_size>128*1024*1024:raise RuntimeError('promotion_archive_bound')
+        name='rockingest-parser-check-'+request['runId']
+        run('docker','create','--name',name,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true',
+            '--cpus','2','--memory','3072m','--pids-limit','256','--tmpfs','/tmp:rw,size=2g,mode=1777',
+            '--tmpfs','/candidate:rw,size=128m,mode=0755','--tmpfs','/fixtures:rw,size=128m,mode=0755',
+            '--mount',f'type=bind,src={archive},dst=/input/candidate.tar,readonly',
+            '--mount',f'type=bind,src={directory / "fixtures"},dst=/input/fixtures,readonly',
+            '--entrypoint','/bin/sleep',image,'3600')
+        try:
+            run('docker','start',name)
+            run('docker','exec',name,'tar','-xf','/input/candidate.tar','-C','/candidate')
+            run('docker','exec',name,'cp','-r','/input/fixtures/.','/fixtures/')
+            run('docker','exec','-e','PYTHONPATH=/candidate/workers/ingestion/src:/app/workers/ingestion/tests',name,
+                '/app/.venv/bin/python','-m','unittest',*[path.removesuffix('.py') for path in sorted(TEST_FILES)],timeout=900)
+            fixtures=['/fixtures/'+item['name'] for item in request['fixtures']]
+            # Use the installed controller evaluator; parser imports are bound
+            # to candidate code, while expectations and evaluator stay trusted.
+            evaluation=run('docker','exec','-e','PYTHONPATH=/candidate/workers/ingestion/src',name,
+                '/app/.venv/bin/python','-m','climbing_ingest_worker.eval_parser',
+                '--require-component-work-context','--fixtures',*fixtures,'--output','/tmp/eval.json',timeout=900)
+            report=json.loads(run('docker','exec',name,'cat','/tmp/eval.json'))
+            if not report.get('ok'):raise RuntimeError('promotion_regression_failed')
+            return {'testSuite':'installed-parser-tests','triggerFixtureCount':len(fixtures),
+                'evaluationSha256':hashlib.sha256(json.dumps(report,sort_keys=True).encode()).hexdigest()}
+        finally:subprocess.run(['docker','rm','--force',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60)
+
+def main():
+    if os.geteuid()!=0:raise RuntimeError('promotion_root_required')
+    if STATE.parent.resolve()!=STATE.parent or STATE.parent.stat().st_uid!=0 or stat.S_IMODE(STATE.parent.stat().st_mode)!=0o700:
+        raise RuntimeError('promotion_storage_permissions')
+    STATE.mkdir(parents=True,mode=0o700,exist_ok=True);LOCK.parent.mkdir(parents=True,exist_ok=True)
+    with LOCK.open('w') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return
+        ready=sql("SELECT rockingest_automation_allowed() AND EXISTS(SELECT 1 FROM backup_recovery_sets WHERE status='completed' AND completed_at>now()-interval '36 hours') AND EXISTS(SELECT 1 FROM restore_rehearsal_receipts WHERE completed_at>now()-interval '30 days')")
+        if ready!='t':return
+        pressure=Path('/proc/loadavg').read_text().split()[0]
+        memory=int(re.search(r'MemAvailable:\s+([0-9]+)',Path('/proc/meminfo').read_text())[1])
+        if float(pressure)>=6 or memory<1572864:return
+        keeper=subprocess.Popen(['docker','exec','-i','rockingest-database-1','psql','-U','climbing','-d','climbing_guide_ingest','-X','-Atq'],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+        try:
+            keeper.stdin.write(f'SELECT pg_try_advisory_lock({LEASE});\n');keeper.stdin.flush()
+            with selectors.DefaultSelector() as selector:
+                selector.register(keeper.stdout,selectors.EVENT_READ)
+                if not selector.select(30):raise RuntimeError('promotion_lease_timeout')
+                if keeper.stdout.readline().strip()!='t':return
+            encoded=sql("SELECT row_to_json(r) FROM (SELECT id,commit_sha,candidate_tree,promotion_bundle_sha256,status,promotion_attempt_count FROM auto_patch_runs WHERE status IN('promotion_queued','promotion_verifying','promotion_committing') AND promotion_next_retry_at<=now() ORDER BY created_at,id LIMIT 1) r")
+            if not encoded:return
+            row=json.loads(encoded);run_id=str(UUID(row['id']))
+            active=json.loads((CURRENT/'.direct-source.json').read_text())['commit']
+            receipt_path=STATE/(run_id+'.receipt.json')
+            if active==row['commit_sha'] and receipt_path.exists():
+                receipt=json.loads(private_bytes(receipt_path,65536))
+                if receipt.get('runId')!=run_id or receipt.get('commit')!=active or receipt.get('bundleSha256')!=row['promotion_bundle_sha256']:
+                    raise RuntimeError('promotion_receipt_binding')
+                receipt['state']='deployed';save_receipt(receipt_path,receipt);finish_delivery(run_id,receipt);return
+            work=Path(run('docker','volume','inspect','topomare-rockingest-automation-work-v1','--format','{{.Mountpoint}}'))
+            directory=work/'promotions'/run_id
+            request=validate_request(directory,row,active)
+            source=STATE/run_id
+            if not source.exists():run('git','clone','--no-checkout',str(BASE/'source.bundle'),str(source))
+            git(source,'fetch',str(directory/'candidate.bundle'),'refs/heads/local-promotion/'+run_id)
+            paths=validate_tree(source,request)
+            sql(f"UPDATE auto_patch_runs SET status='promotion_verifying',updated_at=now() WHERE id='{run_id}'")
+            references=[line.partition('=')[2] for line in RELEASE_ENV.read_text().splitlines() if line.startswith('ROCKINGEST_AUTOMATION_IMAGE=')]
+            if len(references)!=1:raise RuntimeError('promotion_verifier_image')
+            image=run('docker','image','inspect',references[0],'--format','{{.Id}}')
+            if not re.fullmatch('sha256:[a-f0-9]{64}',image):raise RuntimeError('promotion_verifier_image')
+            verification=verify_candidate(source,request,directory,image)
+            if json.loads((CURRENT/'.direct-source.json').read_text())['commit']!=active:raise RuntimeError('promotion_stale_base')
+            git(source,'checkout','-B','main',request['candidateCommit'])
+            receipt={'contract':'rockingest.parser-promotion.receipt.v1','runId':run_id,'commit':request['candidateCommit'],
+                'baseCommit':active,'bundleSha256':request['bundleSha256'],'changedPaths':paths,'verification':verification,
+                'actorKind':'machine','state':'verified'}
+            save_receipt(receipt_path,receipt)
+            sql(f"UPDATE auto_patch_runs SET status='promotion_committing',updated_at=now() WHERE id='{run_id}'")
+            run('/usr/bin/python3',str(CURRENT/'ops/direct-release/deploy.py'),'deploy','--source',str(source),
+                '--role','ingestion','--role','automation',timeout=7200)
+            receipt['state']='deployed';save_receipt(receipt_path,receipt);finish_delivery(run_id,receipt)
+        except Exception as error:
+            code=str(error) if re.fullmatch('promotion_[a-z_]+',str(error)) else 'promotion_failed'
+            if 'run_id' in locals():
+                rejected=code.startswith(('promotion_input_','promotion_fixture_','promotion_candidate_',
+                  'promotion_changed_','promotion_file_','promotion_new_','promotion_dynamic_',
+                  'promotion_parser_','promotion_bundle_','promotion_controller_','promotion_git_','promotion_regression_'))
+                attempts=int(row['promotion_attempt_count'])+1
+                state='failed' if rejected or code=='promotion_stale_base' else 'promotion_queued'
+                delay=min(86400,60*2**min(attempts,11))
+                sql(f"UPDATE auto_patch_runs SET status='{state}',promotion_attempt_count={attempts},promotion_next_retry_at=now()+interval '{delay} seconds',error_message='{code}',updated_at=now() WHERE id='{run_id}' AND deployment_status<>'deployed'")
+            print(code)
+        finally:
+            if keeper.stdin:keeper.stdin.close()
+            try:keeper.wait(timeout=10)
+            except subprocess.TimeoutExpired:keeper.kill();keeper.wait(timeout=10)
+
+if __name__=='__main__':main()

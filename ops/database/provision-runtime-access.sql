@@ -475,12 +475,48 @@ ALTER DEFAULT PRIVILEGES FOR ROLE climbing_migrator IN SCHEMA public
   REVOKE ALL ON FUNCTIONS FROM climbing_runtime, climbing_backup, climbing_api;
 
 DO $$ BEGIN
+  IF to_regclass('public.processing_settings') IS NOT NULL THEN
+    -- Replace the generic legacy worker grants. Processing cannot manufacture
+    -- a human decision, alter an assignment, or rewrite a sealed delivery.
+    REVOKE ALL ON agent_connections,processing_settings,agent_calls,agent_connection_tests,
+      source_pipeline_progress,agent_attempt_receipts,fact_decisions,fact_correction_verifications,
+      fact_correction_jobs,web_capture_checkpoints,source_labels,approved_delivery_outbox
+      FROM climbing_api,climbing_runtime;
+    GRANT SELECT,INSERT,UPDATE ON agent_connections TO climbing_api;
+    GRANT SELECT ON agent_connections TO climbing_runtime;
+    GRANT UPDATE(credential_file,health,capabilities,last_error_code,last_checked_at,updated_at) ON agent_connections TO climbing_runtime;
+    GRANT SELECT,UPDATE ON processing_settings TO climbing_api;
+    GRANT SELECT,UPDATE(singleton) ON processing_settings TO climbing_runtime;
+    GRANT SELECT,INSERT,UPDATE ON agent_calls TO climbing_runtime;
+    GRANT SELECT ON agent_calls TO climbing_api;
+    GRANT SELECT,INSERT,UPDATE ON agent_connection_tests TO climbing_runtime;
+    GRANT SELECT ON agent_connection_tests TO climbing_api;
+    GRANT SELECT,INSERT,UPDATE ON source_pipeline_progress TO climbing_api;
+    GRANT SELECT ON source_pipeline_progress TO climbing_runtime;
+    GRANT SELECT,INSERT ON agent_attempt_receipts TO climbing_runtime;
+    GRANT SELECT ON agent_attempt_receipts TO climbing_api;
+    GRANT SELECT,INSERT ON fact_decisions TO climbing_api;
+    GRANT SELECT ON fact_decisions TO climbing_runtime;
+    GRANT SELECT,INSERT ON fact_correction_verifications TO climbing_runtime;
+    GRANT SELECT,INSERT ON fact_correction_jobs TO climbing_api;
+    GRANT SELECT,UPDATE ON fact_correction_jobs TO climbing_runtime;
+    GRANT SELECT,INSERT,UPDATE ON web_capture_checkpoints TO climbing_runtime;
+    GRANT SELECT ON web_capture_checkpoints TO climbing_api;
+    GRANT SELECT ON fact_correction_verifications TO climbing_api;
+    GRANT SELECT,INSERT,UPDATE ON source_labels TO climbing_api;
+    GRANT SELECT ON source_labels TO climbing_runtime;
+    GRANT SELECT,INSERT,UPDATE ON approved_delivery_outbox TO climbing_api;
+    GRANT SELECT ON approved_delivery_outbox TO climbing_runtime;
+  END IF;
   IF to_regclass('public.runtime_review_completion_receipts') IS NOT NULL THEN
     REVOKE ALL ON public.runtime_review_completion_receipts FROM climbing_runtime,climbing_api;
     GRANT SELECT,INSERT ON public.runtime_review_completion_receipts TO climbing_runtime;
     GRANT SELECT ON public.runtime_review_completion_receipts TO climbing_api;
     GRANT EXECUTE ON FUNCTION rockingest_review_input_sha256(uuid),rockingest_page_review_complete(uuid),
       rockingest_review_completion(uuid),rockingest_review_recovery_candidates() TO climbing_runtime,climbing_api;
+    IF to_regprocedure('public.rockingest_review_recovery_burst_candidates()') IS NOT NULL THEN
+      GRANT EXECUTE ON FUNCTION rockingest_review_recovery_burst_candidates() TO climbing_runtime,climbing_api;
+    END IF;
   END IF;
 END $$;
 
@@ -508,6 +544,24 @@ DECLARE
   retired_control_relation text;
   evidence_relation text;
 BEGIN
+  IF to_regclass('public.fact_decisions') IS NOT NULL THEN
+    IF has_any_column_privilege('climbing_runtime','public.fact_decisions','INSERT')
+       OR has_any_column_privilege('climbing_runtime','public.fact_decisions','UPDATE')
+       OR has_table_privilege('climbing_runtime','public.fact_decisions','DELETE')
+       OR NOT has_table_privilege('climbing_api','public.fact_decisions','INSERT')
+       OR has_any_column_privilege('climbing_api','public.fact_decisions','UPDATE')
+       OR has_table_privilege('climbing_api','public.fact_decisions','DELETE')
+       OR has_any_column_privilege('climbing_runtime','public.approved_delivery_outbox','INSERT')
+       OR has_any_column_privilege('climbing_runtime','public.approved_delivery_outbox','UPDATE')
+       OR has_table_privilege('climbing_runtime','public.approved_delivery_outbox','DELETE')
+       OR has_any_column_privilege('climbing_api','public.agent_attempt_receipts','INSERT')
+       OR NOT has_column_privilege('climbing_runtime','public.processing_settings','singleton','UPDATE')
+       OR has_column_privilege('climbing_runtime','public.processing_settings','assignments','UPDATE')
+       OR has_column_privilege('climbing_runtime','public.processing_settings','fallbacks','UPDATE')
+       OR has_column_privilege('climbing_runtime','public.processing_settings','monthly_api_budget_usd','UPDATE') THEN
+      RAISE EXCEPTION 'Unattended processing retained human approval or assignment authority';
+    END IF;
+  END IF;
   FOREACH role_name IN ARRAY ARRAY['climbing_runtime', 'climbing_backup', 'climbing_api']
   LOOP
     IF has_database_privilege(role_name, current_database(), 'CREATE')

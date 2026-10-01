@@ -32,7 +32,6 @@ from climbing_ingest_worker.auto_patch import (
     cited_table_row_identity_supported,
     changed_files,
     codex_feedback_decision,
-    codex_exec_args,
     commit_verified_changes,
     create_verification_report_file,
     enforce_allowed_changes,
@@ -1235,221 +1234,43 @@ printf '{"ok": true}\n' > "$1"
                 process.kill()
                 process.wait(timeout=5)
 
-    def test_codex_exec_args_use_workspace_write_noninteractive_mode(self) -> None:
+    def test_parser_repair_uses_provider_neutral_read_only_context(self) -> None:
+        from types import SimpleNamespace
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            config = AutoPatchConfig(
-                database_url="postgres://user:pass@localhost:5432/test",
-                repo_root=root,
-                work_dir=root / "work",
-                run_once=True,
-                python_executable="python",
-                codex_command=["codex"],
-                codex_timeout_seconds=60,
-            )
-            output = root / "codex-output.txt"
-            credentials = root / "credentials"
-            credentials.mkdir()
-
-            args = codex_exec_args(
-                config,
-                root,
-                output,
-                denied_read_paths=(credentials,),
-            )
-
-        self.assertEqual(args[:4], ["codex", "--ask-for-approval", "never", "exec"])
-        self.assertNotIn("--sandbox", args)
-        self.assertIn("--ignore-user-config", args)
-        self.assertIn("--strict-config", args)
-        self.assertIn('default_permissions="rockingest-auto-patch"', args)
-        self.assertTrue(
-            any(
-                value.startswith("permissions.rockingest-auto-patch=")
-                and f'{json.dumps(str(credentials.resolve()))}="deny"' in value
-                and "network={ enabled=false }" in value
-                for value in args
-            )
-        )
-        self.assertIn("--ask-for-approval", args)
-        self.assertIn("never", args)
-        self.assertIn("--ephemeral", args)
-        self.assertIn("--skip-git-repo-check", args)
-        self.assertIn("-m", args)
-        self.assertIn("gpt-5.6-sol", args)
-        self.assertEqual(args[-1], "-")
-
-    def test_synthesize_patch_invokes_codex_command(self) -> None:
-        with TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            subprocess.run(
-                ["git", "init"],
-                cwd=root,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            source_path = (
-                root
-                / "workers"
-                / "ingestion"
-                / "src"
-                / "climbing_ingest_worker"
-                / "candidates.py"
-            )
-            source_path.parent.mkdir(parents=True)
-            source_path.write_text("controller-owned source\n", encoding="utf-8")
-            git_marker = root / ".git" / "controller-marker"
-            git_marker.write_text("controller-owned git metadata\n", encoding="utf-8")
-            dependency_shim = root / "node_modules" / ".bin" / "npm"
-            dependency_shim.parent.mkdir(parents=True)
-            dependency_shim.write_text("controller-owned dependency\n", encoding="utf-8")
-            (root / "controller-secret.txt").write_text("untracked controller secret\n", encoding="utf-8")
-            (root / "controller-link").symlink_to(git_marker)
-            subprocess.run(
-                ["git", "add", str(source_path.relative_to(root)), "controller-link"],
-                cwd=root,
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            config = AutoPatchConfig(
-                database_url="postgres://user:pass@localhost:5432/test",
-                repo_root=root,
-                work_dir=root / "work",
-                run_once=True,
-                python_executable="python",
-                codex_command=["codex"],
-                codex_timeout_seconds=60,
-            )
-            child = CodexChildProcessConfig(
-                uid=12002,
-                gid=12003,
-                environment={"PATH": "/usr/bin:/bin"},
-            )
-            canonical_auth_dir = root / "canonical-subscription-auth"
-            canonical_auth_dir.mkdir()
-            canonical_auth_file = canonical_auth_dir / "auth.json"
-            staged_codex_home: Path | None = None
-
-            def fake_stage(
-                _child: CodexChildProcessConfig,
-                runtime_root: Path,
-            ) -> dict[str, str]:
-                codex_home = runtime_root / "home" / ".codex"
-                codex_home.mkdir(parents=True)
-                (codex_home / "auth.json").write_text(
-                    '{"auth_mode":"chatgpt","tokens":{"account_id":"test"}}',
-                    encoding="utf-8",
-                )
-                return {
-                    **_child.environment,
-                    "HOME": str(codex_home.parent),
-                    "CODEX_HOME": str(codex_home),
-                }
-
-            def fake_run(args: list[str], **kwargs: object) -> dict[str, object]:
-                nonlocal staged_codex_home
-                isolated_worktree = Path(str(kwargs["cwd"]))
-                self.assertNotEqual(isolated_worktree, root)
-                self.assertEqual(args[0], "codex")
-                self.assertEqual(Path(args[args.index("-C") + 1]), isolated_worktree)
-                self.assertFalse((isolated_worktree / ".git").exists())
-                self.assertFalse((isolated_worktree / "node_modules").exists())
-                self.assertFalse((isolated_worktree / "controller-link").exists())
-                self.assertFalse((isolated_worktree / "controller-secret.txt").exists())
-                isolated_source = isolated_worktree / source_path.relative_to(root)
-                isolated_source.write_text("untrusted direct edit\n", encoding="utf-8")
-                (isolated_worktree / ".git").mkdir()
-                output_index = args.index("--output-last-message") + 1
-                output_path = Path(args[output_index])
-                self.assertEqual(stat.S_IMODE(output_path.parent.stat().st_mode), 0o711)
-                self.assertNotEqual(output_path.parent, isolated_worktree.parent)
-                self.assertEqual(stat.S_IMODE(isolated_worktree.parent.stat().st_mode), 0o770)
-                output_path.write_text(
-                    """diff --git a/workers/ingestion/tests/test_candidates.py b/workers/ingestion/tests/test_candidates.py
---- a/workers/ingestion/tests/test_candidates.py
-+++ b/workers/ingestion/tests/test_candidates.py
-@@ -1 +1 @@
--old
-+new
-""",
-                    encoding="utf-8",
-                )
-                environment = kwargs["env"]
-                self.assertIsInstance(environment, dict)
-                assert isinstance(environment, dict)
-                staged_codex_home = Path(environment["CODEX_HOME"])
-                self.assertEqual(staged_codex_home.parent, Path(environment["HOME"]))
-                self.assertEqual(Path(environment["TMPDIR"]), isolated_worktree / "agent-scratch")
-                self.assertTrue(Path(environment["TMPDIR"]).is_dir())
-                self.assertEqual(
-                    [path.name for path in staged_codex_home.iterdir()],
-                    ["auth.json"],
-                )
-                self.assertNotIn("ROCKINGEST_MODEL_PROXY_TOKEN", environment)
-                self.assertNotIn("OPENAI_API_KEY", environment)
-                self.assertIn("--json", args)
-                self.assertIn("gpt-5.6-sol", args)
-                self.assertTrue(any(
-                    str(staged_codex_home.resolve()) in value and '="deny"' in value
-                    for value in args
-                ))
-                self.assertTrue(any(
-                    str(canonical_auth_dir.resolve()) in value and '="deny"' in value
-                    for value in args
-                ))
-                self.assertFalse(kwargs["inherit_environment"])
-                self.assertEqual(kwargs["user"], child.uid)
-                self.assertEqual(kwargs["group"], child.gid)
-                self.assertEqual(kwargs["extra_groups"], ())
-                self.assertEqual(kwargs["umask"], 0o077)
-                self.assertTrue(kwargs["kill_process_group_on_exit"])
-                return {"ok": True, "stdout": "", "stderr": "", "exitCode": 0}
-
-            with patch(
-                "climbing_ingest_worker.auto_patch.codex_child_process_config",
-                return_value=child,
-            ), patch(
-                "climbing_ingest_worker.auto_patch.stage_codex_home",
-                side_effect=fake_stage,
-            ), patch(
-                "climbing_ingest_worker.auto_patch.CANONICAL_CODEX_AUTH_FILE",
-                canonical_auth_file,
-            ), patch(
-                "climbing_ingest_worker.auto_patch.prepare_codex_workspace",
-            ), patch(
-                "climbing_ingest_worker.auto_patch.os.fchown",
-            ), patch(
-                "climbing_ingest_worker.auto_patch.os.chown",
-            ), patch(
-                "climbing_ingest_worker.auto_patch.read_child_handoff_file",
-                side_effect=lambda path, _child, **_kwargs: path.read_bytes(),
-            ), patch(
-                "climbing_ingest_worker.auto_patch.require_child_uid_reaped",
-            ), patch(
-                "climbing_ingest_worker.auto_patch.synchronize_refreshed_codex_auth",
-            ), patch("climbing_ingest_worker.auto_patch.run_command", side_effect=fake_run):
-                diff = synthesize_patch(
-                    config,
-                    AutoPatchRuntimeSettings(),
-                    make_patch_run(),
-                    [],
-                    root,
-                    {"ok": False},
-                )
-
-            self.assertEqual(source_path.read_text(encoding="utf-8"), "controller-owned source\n")
-            self.assertIsNotNone(staged_codex_home)
-            assert staged_codex_home is not None
-            self.assertFalse(staged_codex_home.exists())
-            self.assertEqual(git_marker.read_text(encoding="utf-8"), "controller-owned git metadata\n")
-            self.assertEqual(dependency_shim.read_text(encoding="utf-8"), "controller-owned dependency\n")
+            subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
+            relative = "workers/ingestion/src/climbing_ingest_worker/candidates.py"
+            source = root / relative
+            source.parent.mkdir(parents=True)
+            source.write_text("controller-owned source\n")
+            (root / "private.txt").write_text("untracked controller secret")
+            (root / "controller-link").symlink_to(root / ".git")
+            subprocess.run(["git", "-C", str(root), "add", relative, "controller-link"], check=True)
+            config = AutoPatchConfig(database_url="postgres://fixture", repo_root=root,
+                work_dir=root / "work", run_once=True, python_executable="python",
+                codex_command=["unused-provider-specific-command"], codex_timeout_seconds=60)
+            config.work_dir.mkdir()
+            patch_text = "diff --git a/"+relative+" b/"+relative+"\n--- a/"+relative+"\n+++ b/"+relative+"\n@@ -1 +1 @@\n-controller-owned source\n+new\n"
+            workspaces = []
+            def fake_agent(_database, request):
+                self.assertEqual(request.task, "parser_repair")
+                self.assertEqual(request.job_id, make_patch_run().id)
+                self.assertFalse(request.expect_json)
+                self.assertEqual((request.cwd / relative).read_text(), "controller-owned source\n")
+                for denied in (".git", "node_modules", "private.txt", "controller-link"):
+                    self.assertFalse((request.cwd / denied).exists())
+                self.assertIn("controller-owned source", request.prompt)
+                self.assertNotIn("untracked controller secret", request.prompt)
+                workspaces.append(request.cwd)
+                return SimpleNamespace(text=patch_text)
+            with patch("climbing_ingest_worker.auto_patch.prepare_codex_workspace"), patch(
+                "climbing_ingest_worker.agent_runtime.execute_agent", side_effect=fake_agent):
+                result = synthesize_patch(config, AutoPatchRuntimeSettings(), make_patch_run(), [], root, {"ok":False})
+            self.assertEqual(source.read_text(), "controller-owned source\n")
+            self.assertEqual(result.strip(), patch_text.strip())
+            self.assertFalse(workspaces[0].exists())
             artifact = config.work_dir / f"{make_patch_run().id}-codex-diff.txt"
             self.assertEqual(stat.S_IMODE(artifact.stat().st_mode), 0o600)
-
-        self.assertTrue(diff.startswith("diff --git "))
-        self.assertIn("+new", diff)
 
     def test_patch_prompt_includes_prior_apply_error_for_retry(self) -> None:
         with TemporaryDirectory() as temp_dir:

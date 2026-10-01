@@ -50,3 +50,47 @@ publication, and signed release-set steps are not part of this path.
 After a release, check the API and web container status and the relevant app
 workflow. If a feature fails, fix the code in a new commit and invoke the
 command again with only the affected roles. Existing role builds are reused.
+
+## Unattended workspace release
+
+Promote the approved-delivery contracts together: Platform migration 075 and
+its browser/private verification routes, RockDB migration 022 and approved-source
+intake/curation, then Rockingest migration 054 with restricted role grants and
+the new API, web, ingestion, capture and automation roles. Migration profiles for
+earlier Hub/Gallery releases remain unchanged. Reuse every completed image.
+
+Before live promotion, complete a fresh backup and isolated restore using the
+shared `ops/backup/evidence-reference-paths.sql` consumer. It is compatible with
+the pre-054 database and excludes deleted bytes only with native purge evidence.
+Missing unreceipted files must fail qualification. Retain original human approvals
+while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
+
+Commission one distinct approved-delivery transport secret privately into the
+Rockingest API and RockDB API secret files. Rockingest consumes its root:62005
+0440 file; RockDB consumes its UID 62006 0400 file. It carries only sealed
+payloads and cannot issue human approval or IAM grants. Keep the private HTTPS
+source-proof provider and source-copy credentials distinct. RockDB also uses its
+existing service OIDC identity to verify each exact Platform authorization.
+
+Provision the root-only encrypted `agent-connections` credential directory and
+the private broker socket volume, and reconcile the provider egress policy before
+starting provider-neutral workers. Existing model assignments and commissioned
+OpenAI subscription remain the migration defaults. Other connections require
+their own account/API credential and native canary; installation of a CLI alone
+does not commission an account. Optional `compose.local-model.yaml` connects only
+an independently commissioned `rockingest-local-model:8000` service on its
+restricted internal network; it does not install a model server.
+
+Install the parser-promotion service/timer only after isolated promotion and
+rollback drills. Its fixed installed consumer checks protected evidence and
+fresh backup/restore receipts before invoking the direct deployer. Application
+containers never receive the Docker socket or a host source checkout.
+
+The 2026-10-01 isolated checks passed native fact decisions/version carry/removal,
+correction queues, provider receipts and budget gates, Platform real-session/CSRF
+and after-logout authority, RockDB immutable intake, fresh schemas, restricted
+role adoption, evidence references, worker tests and desktop/mobile UI flows.
+The capture image and three installed official CLIs were qualified separately.
+These checks do not establish live extraction quality. Fresh live recovery,
+full parser promotion/rollback, new provider account canaries and the two real
+source regressions remain release gates; the live app has not been promoted.

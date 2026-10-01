@@ -56,6 +56,20 @@ const operationRead = { permission: "operate" as const, resourceType: "workspace
 const reviewRead = { permission: "review" as const, resourceType: "review" };
 
 export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
+  route('GET','/sources-overview','/api/internal/sources-overview',{permission:'read',resourceType:'source'}),
+  route('GET',`/sources/${UUID_PART}/facts`,m=>`/api/internal/sources/${m[1]}/facts`,{permission:'read',resourceType:'source',resourceId:m=>m[1]!}),
+  route('POST',`/sources/${UUID_PART}/fact-decisions`,m=>`/api/internal/sources/${m[1]}/fact-decisions`,{permission:'review',resourceType:'source',resourceId:m=>m[1]!,mutation:true,auditAction:'source.fact.decisions'}),
+  route('PATCH',`/sources/${UUID_PART}/label`,m=>`/api/internal/sources/${m[1]}/label`,{permission:'operate',resourceType:'source',resourceId:m=>m[1]!,mutation:true,auditAction:'source.label'}),
+  route('GET','/source-defaults','/api/internal/source-defaults',{permission:'read',resourceType:'source_defaults'}),
+  route('GET','/processing-settings','/api/internal/processing-settings',{permission:'configure',resourceType:'processing_settings'}),
+  route('PUT','/processing-settings','/api/internal/processing-settings',{permission:'configure',resourceType:'processing_settings',mutation:true,auditAction:'processing.settings.update'}),
+  route('POST','/agent-connections','/api/internal/agent-connections',{permission:'configure',resourceType:'agent_connection',mutation:true,auditAction:'agent.connection.create'}),
+  route('PATCH',`/agent-connections/${UUID_PART}`,m=>`/api/internal/agent-connections/${m[1]}`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.update'}),
+  route('POST',`/agent-connections/${UUID_PART}/test`,m=>`/api/internal/agent-connections/${m[1]}/test`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.test'}),
+  route('PUT',`/agent-connections/${UUID_PART}/pricing`,m=>`/api/internal/agent-connections/${m[1]}/pricing`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.pricing'}),
+  route('GET',`/agent-connections/${UUID_PART}/login`,m=>`/api/internal/agent-connections/${m[1]}/login`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!}),
+  route('POST',`/agent-connections/${UUID_PART}/login`,m=>`/api/internal/agent-connections/${m[1]}/login`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.login'}),
+  route('POST',`/agent-connections/${UUID_PART}/login/code`,m=>`/api/internal/agent-connections/${m[1]}/login/code`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.login_code'}),
   route('GET','/source-queue','/api/internal/source-queue',{permission:'read',resourceType:'source_queue'}),
   route('GET','/source-queue/v2','/api/internal/source-queue/v2',{permission:'read',resourceType:'source_queue'}),
   route('GET','/source-settings','/api/internal/source-settings',{permission:'configure',resourceType:'codex_readiness'}),

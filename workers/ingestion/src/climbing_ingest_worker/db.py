@@ -215,9 +215,11 @@ class Database:
                       r.next_page_number
                     FROM ingestion_runs r
                     JOIN source_documents d ON d.id = r.source_document_id
-                    WHERE r.status = 'processing'
+                    WHERE ((r.status = 'processing' AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= now()))
+                      OR (r.status='failed' AND r.completed_at<=now()-interval '24 hours'))
                       AND rockingest_cycle_allowed(r.id)
-                      AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= now())
+                      AND NOT EXISTS(SELECT 1 FROM ingestion_runs newer WHERE newer.source_document_id=r.source_document_id
+                        AND (newer.created_at,newer.id)>(r.created_at,r.id))
                     ORDER BY r.started_at ASC NULLS FIRST, r.created_at ASC
                     FOR UPDATE OF r
                     """

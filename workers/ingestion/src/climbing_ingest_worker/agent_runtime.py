@@ -1,0 +1,599 @@
+"""Provider-neutral execution. Only controllers validate facts or issue receipts.
+
+Native APIs and subscription clients share assignment, budget, fallback and
+provenance rules. Credentials never enter task prompts, argv, or the ledger.
+"""
+from __future__ import annotations
+
+import base64
+import contextvars
+import hashlib
+import json
+import mimetypes
+import os
+import signal
+import selectors
+import time
+import re
+import stat
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Callable
+from uuid import uuid4
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+MAX_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_BYTES = 32 * 1024 * 1024
+MAX_TOTAL_IMAGE_BYTES = 96 * 1024 * 1024
+TASK_ROLES = {"topo_extraction": "extraction", "topo_verification": "verification",
+              "parser_repair": "recovery", "targeted_repair": "recovery", "fact_correction": "verification"}
+_last_result: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar("agent_result", default={})
+
+
+class AgentError(RuntimeError):
+    def __init__(self, code: str, *, retryable: bool = False):
+        self.error_code = code
+        self.retryable = retryable
+        super().__init__(code)
+
+
+WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable',
+    'agent_connection_disabled','agent_workspace_paused','agent_monthly_budget_wait',
+    'agent_budget_pricing_unavailable','subscription_rate_limited','agent_test_waiting'}
+
+
+def is_waiting_error(error: Exception) -> bool:
+    return getattr(error,'error_code',None) in WAITING_CODES
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    task: str
+    prompt: str
+    job_id: str
+    cwd: Path
+    timeout_seconds: int = 900
+    images: tuple[Path, ...] = ()
+    output_schema: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
+    max_output_tokens: int = 16384
+    expect_json: bool = True
+
+
+@dataclass(frozen=True)
+class AgentResult:
+    text: str
+    usage: dict[str, Any]
+    connection_id: str
+    provider: str
+    access_type: str
+    model: str
+    call_id: str
+    settings_revision: int
+
+    def metadata(self) -> dict[str, Any]:
+        return {"connectionId": self.connection_id, "provider": self.provider,
+                "accessType": self.access_type, "model": self.model,
+                "callId": self.call_id, "settingsRevision": self.settings_revision}
+
+
+def last_attempt_metadata() -> dict[str, Any]:
+    return dict(_last_result.get())
+
+
+def canonical(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def strict_json(text: str) -> Any:
+    if len(text.encode()) > MAX_BYTES:
+        raise AgentError("agent_output_too_large")
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise AgentError("agent_duplicate_json_key")
+            result[key] = value
+        return result
+    try:
+        return json.loads(text, object_pairs_hook=unique,
+                          parse_constant=lambda _: (_ for _ in ()).throw(AgentError("agent_invalid_json")))
+    except (ValueError, RecursionError) as error:
+        raise AgentError("agent_invalid_json", retryable=True) from error
+
+
+def load_credential(file: str | None) -> dict[str, Any]:
+    if not file:
+        raise AgentError("agent_auth_unavailable", retryable=True)
+    path = Path(file)
+    root = Path("/etc/topomare/rockingest/secrets")
+    if not path.is_absolute() or root not in path.parents or path.resolve() != path:
+        raise AgentError("agent_credential_path_rejected")
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o400:
+            raise AgentError("agent_credential_permissions")
+        with os.fdopen(descriptor, "r", closefd=False) as stream:
+            value = strict_json(stream.read(1024 * 1024 + 1))
+        if not isinstance(value, dict):
+            raise AgentError("agent_credential_invalid")
+        return value
+    finally:
+        os.close(descriptor)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: Any, msg: Any, headers: Any, newurl: Any) -> None:
+        raise AgentError("agent_endpoint_redirect_rejected")
+
+
+def api_post(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int) -> dict[str, Any]:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise AgentError("agent_endpoint_invalid")
+    request = urllib.request.Request(url, data=canonical(payload),
+                                    headers={"Content-Type": "application/json", **headers}, method="POST")
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+            value = strict_json(response.read(MAX_BYTES + 1).decode())
+    except urllib.error.HTTPError as error:
+        # Provider bodies can echo source data or credentials; never record them.
+        code = "agent_auth_unavailable" if error.code in {401, 403} else (
+            "subscription_rate_limited" if error.code == 429 else (
+                "agent_provider_unavailable" if error.code >= 500 else "agent_request_rejected"))
+        raise AgentError(code, retryable=error.code in {401, 403, 429} or error.code >= 500) from None
+    except (TimeoutError, urllib.error.URLError):
+        raise AgentError("agent_provider_unavailable", retryable=True) from None
+    if not isinstance(value, dict):
+        raise AgentError("agent_invalid_response", retryable=True)
+    return value
+
+
+def validated_images(request: AgentRequest) -> list[tuple[str, bytes]]:
+    if len(request.images) > 16:
+        raise AgentError("agent_image_size_rejected")
+    result = []
+    total = 0
+    for path in request.images:
+        resolved = path.resolve()
+        if not path.is_absolute() or resolved != path or not resolved.is_relative_to(request.cwd.resolve()):
+            raise AgentError("agent_image_path_rejected")
+        info = resolved.stat()
+        total += info.st_size
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_IMAGE_BYTES or total > MAX_TOTAL_IMAGE_BYTES:
+            raise AgentError("agent_image_size_rejected")
+        with resolved.open("rb") as stream:
+            data = stream.read(MAX_IMAGE_BYTES + 1)
+        if len(data) != info.st_size:
+            raise AgentError("agent_image_size_rejected")
+        media = mimetypes.guess_type(str(path))[0]
+        if media not in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+            raise AgentError("agent_image_format_rejected")
+        result.append((media, data))
+    return result
+
+
+def image_content(request: AgentRequest) -> list[tuple[str, str]]:
+    return [(media, base64.b64encode(data).decode("ascii")) for media, data in validated_images(request)]
+
+
+def native_api(connection: dict[str, Any], model: str, request: AgentRequest) -> tuple[str, dict[str, Any]]:
+    credential = load_credential(connection["credential_file"]) if connection.get("credential_file") else {}
+    key = credential.get("apiKey", "")
+    if not isinstance(key, str) or not key and connection['provider']!='compatible':
+        raise AgentError("agent_auth_unavailable", retryable=True)
+    images = image_content(request)
+    provider = connection["provider"]
+    endpoint = connection.get("endpoint")
+    if endpoint:
+        parsed=urllib.parse.urlsplit(endpoint)
+        local=(provider=='compatible' and parsed.scheme=='http' and parsed.hostname=='rockingest-local-model'
+            and parsed.port==8000 and parsed.path.rstrip('/')=='/v1')
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or (parsed.scheme!='https' and not local):
+            raise AgentError("agent_endpoint_invalid")
+    if provider == "openai":
+        content = [{"type": "input_text", "text": request.prompt}] + [
+            {"type": "input_image", "image_url": f"data:{media};base64,{data}"} for media, data in images]
+        payload: dict[str, Any] = {"model": model, "input": [{"role": "user", "content": content}],
+                                   "max_output_tokens": request.max_output_tokens, "store": False}
+        if request.output_schema:
+            payload["text"] = {"format": {"type": "json_schema", "name": "rockingest_result",
+                                           "schema": request.output_schema, "strict": True}}
+        if request.reasoning_effort:
+            payload["reasoning"] = {"effort": request.reasoning_effort}
+        value = api_post((endpoint or "https://api.openai.com/v1").rstrip("/") + "/responses",
+                         {"Authorization": f"Bearer {key}"}, payload, request.timeout_seconds)
+        if value.get("status") != "completed":
+            raise AgentError("agent_incomplete_output", retryable=True)
+        blocks = [block for item in value.get("output", []) if item.get("type") == "message"
+                  for block in item.get("content", [])]
+        if any(block.get("type") == "refusal" for block in blocks):
+            raise AgentError("agent_refusal")
+        return "".join(block.get("text", "") for block in blocks if block.get("type") == "output_text"), value.get("usage", {})
+    if provider == "anthropic":
+        content = [{"type": "text", "text": request.prompt}] + [
+            {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}} for media, data in images]
+        payload = {"model": model, "max_tokens": request.max_output_tokens,
+                   "messages": [{"role": "user", "content": content}]}
+        if request.output_schema:
+            payload["output_config"] = {"format": {"type": "json_schema", "schema": request.output_schema}}
+        value = api_post((endpoint or "https://api.anthropic.com/v1").rstrip("/") + "/messages",
+                         {"x-api-key": key, "anthropic-version": "2023-06-01"}, payload, request.timeout_seconds)
+        if value.get("stop_reason") != "end_turn":
+            raise AgentError("agent_incomplete_output", retryable=True)
+        return "".join(block.get("text", "") for block in value.get("content", []) if block.get("type") == "text"), value.get("usage", {})
+    if provider == "google":
+        parts = [{"text": request.prompt}] + [{"inlineData": {"mimeType": media, "data": data}} for media, data in images]
+        generation: dict[str, Any] = {"maxOutputTokens": request.max_output_tokens}
+        if request.output_schema:
+            generation.update(responseMimeType="application/json", responseJsonSchema=request.output_schema)
+        value = api_post((endpoint or "https://generativelanguage.googleapis.com/v1beta").rstrip("/") +
+                         "/models/" + urllib.parse.quote(model.removeprefix("models/"), safe="") + ":generateContent",
+                         {"x-goog-api-key": key}, {"contents": [{"role": "user", "parts": parts}],
+                         "generationConfig": generation}, request.timeout_seconds)
+        candidates = value.get("candidates", [])
+        if not candidates or candidates[0].get("finishReason") != "STOP":
+            raise AgentError("agent_incomplete_output", retryable=True)
+        return "".join(part.get("text", "") for part in candidates[0].get("content", {}).get("parts", [])), value.get("usageMetadata", {})
+    if provider == "compatible":
+        content = [{"type": "text", "text": request.prompt}] + [
+            {"type": "image_url", "image_url": {"url": f"data:{media};base64,{data}"}} for media, data in images]
+        payload = {"model": model, "messages": [{"role": "user", "content": content}],
+                   "max_tokens": request.max_output_tokens}
+        if request.output_schema:
+            payload["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": "rockingest_result", "strict": True, "schema": request.output_schema}}
+        value = api_post(str(endpoint).rstrip("/") + "/chat/completions", {"Authorization": f"Bearer {key}"} if key else {},
+                         payload, request.timeout_seconds)
+        choices = value.get("choices", [])
+        if not choices or choices[0].get("finish_reason") != "stop":
+            raise AgentError("agent_incomplete_output", retryable=True)
+        if choices[0].get("message", {}).get("refusal"):
+            raise AgentError("agent_refusal")
+        return choices[0].get("message", {}).get("content", ""), value.get("usage", {})
+    raise AgentError("agent_provider_unsupported")
+
+
+def bounded_communicate(process: subprocess.Popen, prompt: str, timeout: int) -> tuple[str, str]:
+    """Drain both pipes while writing stdin; enforce the limit before buffering."""
+    assert process.stdin and process.stdout and process.stderr
+    started=time.monotonic();output={'stdout':bytearray(),'stderr':bytearray()};pending=memoryview(prompt.encode())
+    with selectors.DefaultSelector() as selector:
+        for stream,label in ((process.stdin,'stdin'),(process.stdout,'stdout'),(process.stderr,'stderr')):
+            os.set_blocking(stream.fileno(),False)
+            selector.register(stream,selectors.EVENT_WRITE if label=='stdin' else selectors.EVENT_READ,label)
+        while selector.get_map():
+            if time.monotonic()-started>=timeout:
+                raise AgentError('agent_timeout',retryable=True)
+            for key,_ in selector.select(min(1,max(.01,timeout-(time.monotonic()-started)))):
+                if key.data=='stdin':
+                    try:written=os.write(key.fileobj.fileno(),pending[:65536])
+                    except BrokenPipeError:written=len(pending)
+                    pending=pending[written:]
+                    if not pending:selector.unregister(key.fileobj);key.fileobj.close()
+                else:
+                    chunk=os.read(key.fileobj.fileno(),65536)
+                    if not chunk:selector.unregister(key.fileobj);key.fileobj.close();continue
+                    output[key.data].extend(chunk)
+                    if sum(map(len,output.values()))>MAX_BYTES:raise AgentError('agent_output_too_large')
+        process.wait(timeout=max(.01,timeout-(time.monotonic()-started)))
+    return bytes(output['stdout']).decode(errors='replace'),bytes(output['stderr']).decode(errors='replace')
+
+
+def credential_account(provider: str, value: dict[str,Any]) -> str | None:
+    if provider=='anthropic':
+        oauth=value.get('claudeAiOauth',{})
+        stable=oauth.get('accountUuid') or value.get('accountUuid')
+        tokens=[oauth.get('accessToken')]
+        refresh=oauth.get('refreshToken')
+    else:
+        stable=value.get('account_id') or value.get('email')
+        tokens=[value.get('id_token'),value.get('access_token')]
+        refresh=value.get('refresh_token')
+    if stable:return str(stable)
+    for token in tokens:
+        if isinstance(token,str) and token.count('.')==2:
+            try:
+                body=token.split('.')[1]
+                claims=strict_json(base64.urlsafe_b64decode(body+'='*(-len(body)%4)).decode())
+                if isinstance(claims,dict) and isinstance(claims.get('sub'),str):return claims['sub']
+            except Exception:pass
+    # A provider that keeps an opaque refresh credential unchanged can refresh
+    # its access token without changing this connection's commissioned account.
+    return 'refresh:'+hashlib.sha256(refresh.encode()).hexdigest() if isinstance(refresh,str) and refresh else None
+
+
+def gemini_read_policy_pattern(root: Path) -> str:
+    path=re.escape(json.dumps(str(root.resolve())+'/')[:-1])+r'(?![^"\n]*(?:\.\.|\\))[^"\n]+"'
+    filename=r'"file_path"\s*:\s*'+path
+    pair=r'(?:'+filename+r'|"(?:start_line|end_line)"\s*:\s*[0-9]+)'
+    return r'^(?=[\s\S]*'+filename+r')\{\s*'+pair+r'(?:\s*,\s*'+pair+r'){0,2}\s*\}$'
+
+
+def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
+                 openai_executor: Callable[..., str] | None) -> tuple[str, dict[str, Any]]:
+    from .codex_environment import (codex_child_process_config, codex_popen_kwargs,
+        disposable_codex_directory, prepare_codex_workspace, require_child_uid_reaped)
+    if connection["provider"] == "openai":
+        if openai_executor is None:
+            from .codex_review import _run_openai_subscription_exec_locked
+            openai_executor = _run_openai_subscription_exec_locked
+        with disposable_codex_directory(prefix="agent-schema-") as directory:
+            schema_path = None
+            if request.output_schema:
+                schema_path = directory / "schema.json"
+                schema_path.write_bytes(canonical(request.output_schema))
+                schema_path.chmod(0o444)
+                prepare_codex_workspace(directory, codex_child_process_config(), writable=False)
+            return openai_executor(request.prompt, timeout_seconds=request.timeout_seconds,
+                cwd=request.cwd, run_id=request.job_id, model_override=model,
+                reasoning_effort=request.reasoning_effort, output_schema=schema_path,
+                images=request.images, credential_file=connection["credential_file"]), {}
+    child = codex_child_process_config()
+    credential = load_credential(connection["credential_file"])
+    provider = connection["provider"]
+    with disposable_codex_directory(prefix="agent-subscription-") as directory:
+        directory.chmod(0o711)
+        home = directory / "home"
+        home.mkdir(mode=0o700)
+        os.chown(home, child.uid, child.gid)
+        env = {**child.env, "HOME": str(home), "NO_BROWSER": "true",
+               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1","DISABLE_AUTOUPDATER":"1",
+               "GEMINI_TELEMETRY_ENABLED":"false","GEMINI_TELEMETRY_LOG_PROMPTS":"false"}
+        prompt = request.prompt + ("\nReturn only the complete JSON result." if request.expect_json else "\nReturn only the requested artifact.")
+        if request.output_schema:
+            prompt += "\nOutput schema: " + canonical(request.output_schema).decode()
+        for image in request.images:
+            if not image.resolve().is_relative_to(request.cwd.resolve()):
+                raise AgentError("agent_image_path_rejected")
+            prompt += f"\nInspect original image: {image}"
+        if provider == "anthropic":
+            cache = home / ".claude"
+            cache.mkdir(mode=0o700)
+            cache_file = cache / ".credentials.json"
+            cache_file.write_bytes(canonical(credential))
+            config_file = home / ".claude.json"
+            config_file.write_text('{"hasCompletedOnboarding":true}')
+            config_file.chmod(0o600)
+            os.chown(config_file, child.uid, child.gid)
+            args = ["claude", "--bare", "-p", "--model", model, "--output-format", "json",
+                    '--tools','Read','--no-session-persistence','--max-turns','24',
+                    "--allowedTools", f"Read({request.cwd}/**)", "--disallowedTools", f'Read({home}/**),Read(/etc/**),Read(/run/**),Read(/proc/**)',
+                    '--permission-prompts','none']
+            if request.output_schema:
+                args += ["--json-schema", canonical(request.output_schema).decode()]
+        elif provider == "google":
+            cache = home / ".gemini"
+            cache.mkdir(mode=0o700)
+            cache_file = cache / "oauth_creds.json"
+            cache_file.write_bytes(canonical(credential))
+            settings = cache / "settings.json"
+            settings.write_text('{"security":{"auth":{"selectedType":"oauth-personal"}},"telemetry":{"enabled":false,"logPrompts":false},"privacy":{"usageStatisticsEnabled":false},"model":{"maxSessionTurns":24}}')
+            settings.chmod(0o600)
+            os.chown(settings, child.uid, child.gid)
+            policies=cache/'policies';policies.mkdir(mode=0o700)
+            # Highest priority denies every tool except source-local reads. The
+            # official client handles OAuth privately; tools cannot read its cache.
+            policy=policies/'rockingest.toml'
+            allowed_pattern=gemini_read_policy_pattern(request.cwd)
+            policy.write_text('[[rule]]\ntoolName="*"\ndecision="deny"\npriority=900\n\n'+
+                '[[rule]]\ntoolName="read_file"\nargsPattern='+json.dumps(allowed_pattern)+
+                '\ndecision="allow"\npriority=999\n')
+            for owned in (policies,policy):os.chown(owned,child.uid,child.gid)
+            policy.chmod(0o400)
+            # -p takes a prompt argument; stdin remains the source of task text.
+            args = ["gemini", "--prompt", 'Follow the source review instructions on stdin.',
+                    "--model", model, "--output-format", "json"]
+        else:
+            raise AgentError("agent_subscription_unsupported")
+        cache_file.chmod(0o600)
+        os.chown(cache, child.uid, child.gid)
+        os.chown(cache_file, child.uid, child.gid)
+        process = None
+        try:
+            process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, start_new_session=True, cwd=request.cwd,
+                **{**codex_popen_kwargs(child), "env": env})
+            stdout, _ = bounded_communicate(process,prompt,request.timeout_seconds)
+            if process.returncode:
+                raise AgentError("agent_subscription_unavailable", retryable=True)
+            result = strict_json(stdout)
+            if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
+                raise AgentError("agent_subscription_unavailable", retryable=True)
+            text = canonical(result["structured_output"]).decode() if "structured_output" in result else result.get("result", result.get("response", ""))
+            # Refresh only this connection's cache. Never synchronize a different account.
+            refreshed = cache_file.read_bytes()
+            target = Path(connection["credential_file"])
+            if refreshed != canonical(credential):
+                refreshed_value=strict_json(refreshed.decode())
+                if not isinstance(refreshed_value, dict):
+                    raise AgentError("agent_credential_invalid")
+                original_account=credential_account(provider,credential)
+                refreshed_account=credential_account(provider,refreshed_value)
+                if original_account!=refreshed_account:
+                    raise AgentError('agent_credential_account_changed')
+                # If the SDK does not report a stable account identifier, retain
+                # the commissioned cache instead of replacing account identity.
+                if not original_account:return text,result.get('usage',{})
+                temp = target.with_name(target.name + "." + str(uuid4()) + ".tmp")
+                fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(refreshed)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp, target)
+                directory_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            return text, result.get("usage", {})
+        except subprocess.TimeoutExpired:
+            raise AgentError("agent_timeout", retryable=True) from None
+        finally:
+            if process and process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=10)
+            require_child_uid_reaped(child)
+
+
+def select_assignments(settings: dict[str, Any], task: str) -> list[dict[str, str]]:
+    assignments = settings["assignments"]
+    role = TASK_ROLES.get(task, task)
+    first = assignments.get("overrides", {}).get(role) or assignments["default"]
+    result = [first]
+    for fallback in settings.get("fallbacks", []):
+        if fallback not in result:
+            result.append(fallback)
+    return result[:4]
+
+
+def budget_reservation(connection: dict[str, Any], model: str, request: AgentRequest) -> Decimal:
+    if connection["access_type"] != "api":
+        return Decimal(0)
+    pricing = connection.get("capabilities", {}).get("pricing", {}).get(model)
+    if not pricing:
+        return Decimal(-1)
+    # A byte is a conservative token upper bound. Include a bounded image allowance.
+    input_bound = len(request.prompt.encode()) + sum(path.stat().st_size for path in request.images)
+    return (Decimal(input_bound) * Decimal(str(pricing["inputPerMillion"])) +
+            Decimal(request.max_output_tokens) * Decimal(str(pricing["outputPerMillion"]))) / Decimal(1000000)
+
+
+def reported_usage(raw: Any) -> dict[str, int]:
+    # Provider responses are untrusted. Keep only bounded counters, never an
+    # arbitrary response field (which could echo prompts or credentials).
+    if not isinstance(raw,dict):return {}
+    names={'input_tokens','output_tokens','prompt_tokens','completion_tokens','total_tokens',
+           'promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount',
+           'cachedContentTokenCount','cache_creation_input_tokens','cache_read_input_tokens'}
+    return {key:value for key,value in raw.items() if key in names and type(value)==int and 0<=value<=10**12}
+
+
+def usage_cost(connection: dict[str,Any],model:str,usage:dict[str,Any]) -> Decimal | None:
+    if connection['access_type']!='api':return Decimal(0)
+    price=connection.get('capabilities',{}).get('pricing',{}).get(model)
+    input_tokens=usage.get('input_tokens',usage.get('prompt_tokens',usage.get('promptTokenCount')))
+    output_tokens=usage.get('output_tokens',usage.get('completion_tokens',usage.get('candidatesTokenCount')))
+    if not price or type(input_tokens)!=int or type(output_tokens)!=int:return None
+    cache_create=usage.get('cache_creation_input_tokens',0);cache_read=usage.get('cache_read_input_tokens',0)
+    # Charge cache and reasoning at the full configured rate; no hidden discounts.
+    input_tokens+=cache_create+cache_read
+    output_tokens+=usage.get('thoughtsTokenCount',0)
+    return (Decimal(input_tokens)*Decimal(str(price['inputPerMillion']))+
+        Decimal(output_tokens)*Decimal(str(price['outputPerMillion'])))/Decimal(1000000)
+
+
+def execute_agent(database_url: str, request: AgentRequest,
+                  openai_executor: Callable[..., str] | None = None,
+                  assignment_override: dict[str, str] | None = None) -> AgentResult:
+    _last_result.set({})
+    if not 1<=request.timeout_seconds<=3600 or not 1<=request.max_output_tokens<=65536 or len(request.prompt.encode())>MAX_BYTES:
+        raise AgentError('agent_input_rejected')
+    images = validated_images(request)
+    with psycopg.connect(database_url, row_factory=dict_row) as conn:
+        settings = conn.execute("SELECT * FROM processing_settings WHERE singleton").fetchone()
+    if not settings:
+        raise AgentError("agent_settings_unavailable", retryable=True)
+    digest = hashlib.sha256(canonical({"task": request.task, "prompt": request.prompt,
+        "schema": request.output_schema, "images": [hashlib.sha256(data).hexdigest() for _, data in images]})).hexdigest()
+    del images
+    last_error: AgentError | None = None
+    for assignment in [assignment_override] if assignment_override else select_assignments(settings, request.task):
+        with psycopg.connect(database_url, row_factory=dict_row) as conn:
+            with conn.transaction():
+                # Serializes admission across providers/fallbacks for this app's monthly budget.
+                admission=conn.execute("SELECT * FROM processing_settings WHERE singleton FOR UPDATE").fetchone()
+                conn.execute("UPDATE agent_calls SET state='interrupted',error_code='agent_interrupted',finished_at=now() WHERE state='running' AND lease_expires_at<now()")
+                paused = conn.execute("SELECT value_json FROM runtime_settings WHERE key='automation.safeModeEnabled'").fetchone()
+                control = conn.execute("SELECT state FROM source_automation_controls WHERE singleton").fetchone()
+                if paused and paused["value_json"] is True or control and control["state"] == "suspended":
+                    raise AgentError("agent_workspace_paused", retryable=True)
+                connection = conn.execute("SELECT * FROM agent_connections WHERE id=%s AND enabled", [assignment["connectionId"]]).fetchone()
+                if not connection:
+                    last_error = AgentError("agent_connection_disabled", retryable=True)
+                    continue
+                model = assignment["model"]
+                if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
+                reservation = budget_reservation(connection, model, request)
+                budget = admission.get("monthly_api_budget_usd")
+                if budget is not None and connection["access_type"] == "api":
+                    if reservation < 0:
+                        last_error = AgentError("agent_budget_pricing_unavailable", retryable=True)
+                        conn.execute("UPDATE agent_connections SET health='waiting',last_error_code=%s WHERE id=%s",[last_error.error_code,connection['id']])
+                        continue
+                    used = conn.execute("""SELECT COALESCE(sum(COALESCE(cost_usd,reserved_usd)),0) AS total
+                        FROM agent_calls WHERE created_at>=date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'""").fetchone()["total"]
+                    if used + reservation > budget:
+                        last_error = AgentError("agent_monthly_budget_wait", retryable=True)
+                        conn.execute("UPDATE agent_connections SET health='waiting',last_error_code=%s WHERE id=%s",[last_error.error_code,connection['id']])
+                        continue
+                call_id = str(uuid4())
+                conn.execute("""INSERT INTO agent_calls(id,task,job_id,connection_id,model,settings_revision,state,
+                    input_sha256,reserved_usd,lease_expires_at) VALUES(%s,%s,%s,%s,%s,%s,'running',%s,%s,
+                    now()+(%s * interval '1 second'))""", [call_id, request.task, request.job_id,
+                    connection["id"], model, settings["revision"], digest, max(Decimal(0), reservation), request.timeout_seconds + 60])
+        try:
+            text, usage = native_api(connection, model, request) if connection["access_type"] == "api" else subscription(connection, model, request, openai_executor)
+            usage=reported_usage(usage)
+            if not isinstance(text, str) or not text.strip():
+                raise AgentError("agent_empty_output", retryable=True)
+            if request.expect_json:
+                strict_json(text)
+            if request.output_schema:
+                from jsonschema import validate, ValidationError
+                try:
+                    validate(strict_json(text), request.output_schema)
+                except ValidationError:
+                    raise AgentError("agent_schema_mismatch", retryable=True) from None
+            with psycopg.connect(database_url) as conn:
+                cost=usage_cost(connection,model,usage)
+                completed=conn.execute("UPDATE agent_calls SET state='succeeded',usage=%s,cost_usd=%s,finished_at=now() WHERE id=%s AND state='running'", [Jsonb(usage),cost,call_id])
+                if completed.rowcount!=1:raise AgentError('agent_attempt_lease_lost',retryable=True)
+                conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)", [call_id, hashlib.sha256(text.strip().encode()).hexdigest()])
+                conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now() WHERE id=%s", [connection["id"]])
+            result = AgentResult(text.strip(), usage, str(connection["id"]), connection["provider"],
+                                 connection["access_type"], model, call_id, settings["revision"])
+            _last_result.set(result.metadata())
+            return result
+        except Exception as error:
+            last_error = error if isinstance(error, AgentError) else AgentError("agent_execution_failed", retryable=True)
+            with psycopg.connect(database_url) as conn:
+                conn.execute("UPDATE agent_calls SET state='failed',error_code=%s,finished_at=now() WHERE id=%s AND state='running'", [last_error.error_code, call_id])
+                conn.execute("UPDATE agent_connections SET health='waiting',last_error_code=%s,last_checked_at=now() WHERE id=%s", [last_error.error_code, connection["id"]])
+            if not last_error.retryable:
+                raise last_error from None
+    raise last_error or AgentError("agent_assignment_unavailable", retryable=True)
+
+
+def main() -> None:
+    # Private stdin/stdout bridge for the Node controller; never a public endpoint.
+    try:
+        data = strict_json(sys.stdin.read(MAX_BYTES + 1))
+        request = AgentRequest(task=data["task"], prompt=data["prompt"], job_id=data["jobId"],
+            cwd=Path(data["cwd"]), timeout_seconds=data.get("timeoutSeconds", 900),
+            images=tuple(Path(path) for path in data.get("images", [])), output_schema=data.get("outputSchema"),
+            reasoning_effort=data.get('reasoningEffort'),max_output_tokens=data.get('maxOutputTokens',16384),
+            expect_json=data.get('expectJson',True))
+        result = execute_agent(os.environ["DATABASE_URL"], request)
+        sys.stdout.write(json.dumps({"text": result.text, "metadata": result.metadata(), "usage": result.usage}))
+    except Exception as error:
+        sys.stderr.write(error.error_code if isinstance(error, AgentError) else "agent_execution_failed")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

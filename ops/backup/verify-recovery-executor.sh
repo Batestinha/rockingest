@@ -176,20 +176,8 @@ restored_paths_file=$work_root/restored-database-evidence-paths.txt
 restored_references_file=$work_root/restored-database-evidence-references.txt
 manifest_references_file=$work_root/manifest-evidence-references.txt
 psql -h "$socket_dir" -U postgres -d rockingest_restore -XAtq -v ON_ERROR_STOP=1 \
-  >"$restored_paths_file" <<'SQL'
-SELECT DISTINCT storage_path
-FROM (
-  SELECT storage_path FROM source_documents WHERE NOT (metadata ? 'originalDeletedAt')
-  UNION ALL SELECT image_storage_path FROM source_pages WHERE image_storage_path IS NOT NULL
-  UNION ALL SELECT storage_path FROM source_assets
-  UNION ALL SELECT storage_path FROM extraction_artifacts WHERE storage_path IS NOT NULL
-  UNION ALL SELECT content_storage_path FROM web_page_versions
-  UNION ALL SELECT screenshot_storage_path FROM web_page_versions WHERE screenshot_storage_path IS NOT NULL
-  UNION ALL SELECT manifest_storage_path FROM web_snapshots
-  UNION ALL SELECT archive_storage_path FROM web_snapshots WHERE archive_storage_path IS NOT NULL
-) referenced(storage_path)
-ORDER BY storage_path;
-SQL
+  -f /opt/rockingest/backup/evidence-reference-paths.sql >"$restored_paths_file"
+sort -u -o "$restored_paths_file" "$restored_paths_file"
 : >"$restored_references_file"
 while IFS= read -r path; do
   [[ $path == /var/lib/rockingest/evidence/* && $path != *$'\r'* ]] || {

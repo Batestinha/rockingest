@@ -43,6 +43,8 @@ class CodexJob:
 
 def sanitized_error_code(error: BaseException) -> str:
     typed_code = getattr(error, "error_code", None)
+    if isinstance(typed_code, str) and (typed_code.startswith("agent_") or typed_code == "subscription_rate_limited"):
+        return typed_code
     if typed_code in {"codex_invalid_output", "codex_invalid_source_fact", "codex_runtime_unavailable"}:
         return typed_code
     message = str(error).casefold()
@@ -216,10 +218,10 @@ def enqueue_automatic_review_recovery(conn: Any, *, timeout_only: bool | None = 
             error_code=row.get("last_error_code"), next_retry_at=row["available_at"],
             details={"automatic": True, "retryOfJobId": row["previous_job_id"],
                      "policyVersion": "ai-extraction-review-v2"})
-    # Persist one maintainer-visible alert per exhausted recovery series. These
-    # pages stay blocked and a new policy release can resume them automatically.
+    # Persist one optional health notice per exhausted burst. The native queue
+    # starts another bounded burst after a day without a reviewer action.
     exhausted = conn.execute("""
-        SELECT j.id,j.resource_id,j.last_error_code FROM codex_jobs j
+        SELECT j.id,j.resource_id,j.last_error_code,j.finished_at FROM codex_jobs j
         JOIN source_pages p ON p.id=j.resource_id
         WHERE j.workload='runtime_review' AND j.resource_type='source_page' AND j.state='failed'
           AND j.input_json->>'reviewRecoveryPolicy'='ai-extraction-review-v2'
@@ -237,7 +239,8 @@ def enqueue_automatic_review_recovery(conn: Any, *, timeout_only: bool | None = 
         _insert_event(conn, workload="runtime_review", job_id=str(row["id"]),
             run_id=str(row["resource_id"]), event_type="failure", status="failed",
             error_code=row["last_error_code"], details={"recoveryExhausted": True,
-                "policyVersion": "ai-extraction-review-v2", "requiresMaintainerFix": True})
+                "policyVersion": "ai-extraction-review-v2", "requiresMaintainerFix": False,
+                "automaticRetryAt": (row['finished_at']+timedelta(days=1)).isoformat()})
     return len(rows)
 
 

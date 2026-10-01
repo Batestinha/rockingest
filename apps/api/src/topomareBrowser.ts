@@ -56,6 +56,7 @@ export const TOPOMARE_BROWSER_ROUTE_MAPPINGS = [
 // Only sealed-subject services can use these provider paths. Keeping them out of
 // browser route mappings prevents an unsealed V2 proposal passthrough route.
 const SUBJECT_PUBLICATION_PROVIDER_PATHS = [
+  { provider: "platform", method: "POST", upstreamPath: "/v1/integrations/climbing-ingest/approved-delivery-authorizations" },
   { provider: "rockdb", method: "GET", upstreamPath: "/v2/catalog/capabilities" },
   { provider: "rockdb", method: "POST", upstreamPath: "/v2/catalog/proposals" }
 ] as const;

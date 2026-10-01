@@ -143,6 +143,10 @@ class CaptureFailure(RuntimeError):
     pass
 
 
+class CaptureYield(RuntimeError):
+    """A saved capture will resume in the next bounded work quantum."""
+
+
 class WebCaptureEngine:
     def __init__(
         self,
@@ -154,6 +158,8 @@ class WebCaptureEngine:
         now: Callable[[], datetime] = utc_now,
         sleeper: Callable[[float], None] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        checkpoint_load: Callable[[CheckJob], dict[str,Any] | None] | None = None,
+        checkpoint_save: Callable[[CheckJob,dict[str,Any]], None] | None = None,
     ) -> None:
         self.config = config
         self.store = store
@@ -162,6 +168,7 @@ class WebCaptureEngine:
         self.now = now
         self.sleeper = sleeper
         self.monotonic = monotonic
+        self.checkpoint_load,self.checkpoint_save=checkpoint_load,checkpoint_save
 
     def capture(self, job: CheckJob, previous_pages: list[PreviousPage]) -> CaptureResult:
         deadline = self.monotonic() + self.config.work_quantum_seconds
@@ -240,12 +247,19 @@ class WebCaptureEngine:
         asset_hosts: frozenset[str],
     ) -> CaptureResult:
         retrieved_at = self.now()
+        checkpoint=self.checkpoint_load(job) if self.checkpoint_load else None
         warnings: list[str] = []
         total_bytes = 0
         total_asset_bytes = 0
         captured_assets_by_url: dict[str, CapturedAsset] = {}
         discovery_artifacts: list[DiscoveryArtifact] = []
         scope_complete = True
+        scope=job.crawl_config.get('scope','website')
+        section=urlsplit(start_url).path.rstrip('/') or '/'
+        if '.' in section.rsplit('/',1)[-1]:section=section.rsplit('/',1)[0] or '/'
+        def in_scope(url):
+            path=urlsplit(canonicalize_url(url)).path.rstrip('/') or '/'
+            return scope!='section' or section=='/' or path==section or path.startswith(section+'/')
         user_agent_token = self.config.user_agent.split("/", 1)[0].split(" ", 1)[0]
 
         robots_by_origin: dict[str, RobotsRules] = {}
@@ -265,6 +279,7 @@ class WebCaptureEngine:
             return rules
 
         def validate_page_redirect(url: str) -> float:
+            if not in_scope(url):raise CaptureFailure('Page redirect escaped the selected section')
             redirect_robots = page_robots_for_url(url)
             if not redirect_robots.can_fetch(url):
                 raise FetchError(f"Robots policy disallows redirected page URL {url}.")
@@ -295,6 +310,7 @@ class WebCaptureEngine:
 
         scoped_page_urls: list[str] = []
         for page_url in dict.fromkeys(page_urls):
+            if not in_scope(page_url):continue
             if urlsplit(page_url).hostname not in page_hosts:
                 warnings.append(f"Skipped sitemap page outside allowed page hosts: {page_url}")
                 continue
@@ -309,6 +325,29 @@ class WebCaptureEngine:
         pages: list[CapturedPage] = []
         visited: set[str] = set()
         queue = list(page_urls)
+        from .checkpoint import pack_page,unpack_page
+        if checkpoint:
+            try:
+                recovered=[unpack_page(page,self.store.root) for page in checkpoint['pages']]
+                recovered_queue=list(checkpoint['queue']);recovered_visited=set(checkpoint['visited'])
+                recovered_bytes=int(checkpoint['totalBytes']);recovered_assets=int(checkpoint['totalAssetBytes'])
+                recovered_at=datetime.fromisoformat(checkpoint['retrievedAt'])
+                if len(recovered)>limits.max_pages or not 0<=recovered_assets<=recovered_bytes<=limits.max_total_bytes:
+                    raise ValueError('Checkpoint exceeded capture bounds')
+            except (OSError,ValueError,KeyError,TypeError):
+                # A checkpoint is resumable work, not published source evidence.
+                # Recreate damaged/missing work automatically from the source;
+                # never accept substituted bytes or rewrite a prior snapshot.
+                pass
+            else:
+                pages=recovered;queue=recovered_queue;visited=recovered_visited
+                total_bytes=recovered_bytes;total_asset_bytes=recovered_assets
+                scope_complete=bool(checkpoint['scopeComplete']);warnings.extend(checkpoint['warnings'])
+                retrieved_at=recovered_at
+        def save_progress():
+            if self.checkpoint_save:self.checkpoint_save(job,{'pages':[pack_page(page) for page in pages],
+                'queue':queue,'visited':sorted(visited),'totalBytes':total_bytes,'totalAssetBytes':total_asset_bytes,
+                'scopeComplete':scope_complete,'warnings':warnings,'retrievedAt':retrieved_at.isoformat()})
         while queue and len(visited) < limits.max_pages:
             requested_url = queue.pop(0)
             try:
@@ -319,6 +358,7 @@ class WebCaptureEngine:
                 continue
             if normalized_url in visited:
                 continue
+            if not in_scope(normalized_url):continue
             if urlsplit(normalized_url).hostname not in page_hosts:
                 warnings.append(f"Skipped pagination URL outside allowed page hosts: {normalized_url}")
                 continue
@@ -413,6 +453,9 @@ class WebCaptureEngine:
                                      urlsplit(link["url"]).hostname in asset_hosts}
                     if required_images - captured_images or required_docs - captured_urls:
                         scope_complete = False
+                from .visual_evidence import render as render_visual_evidence
+                render_visual_evidence(page,self.store)
+                total_bytes += page.visual_size_bytes
                 pages.append(page)
                 if limits.follow_next:
                     for next_url in page.next_links:
@@ -422,7 +465,10 @@ class WebCaptureEngine:
                 warnings.append(f"Could not capture {normalized_url}: {error}")
                 scope_complete = False
 
-            if queue and self.monotonic() >= deadline - 30:
+            save_progress()
+            if queue and self.monotonic() >= deadline - 60:
+                if self.checkpoint_save:
+                    raise CaptureYield('capture_quantum_complete')
                 warnings.append("Capture time slice reached; remaining pages will be checked on a later run.")
                 scope_complete = False
                 break
@@ -872,6 +918,10 @@ class WebCaptureEngine:
             )
             evidence[stored.archive_path] = stored
         for page in result.pages:
+            if page.screenshot_sha256 and page.screenshot_storage_path:
+                digest=page.screenshot_sha256
+                evidence[f'blobs/sha256/{digest[:2]}/{digest}']=StoredContent(digest,page.screenshot_storage_path,
+                    page.visual_size_bytes,f'blobs/sha256/{digest[:2]}/{digest}')
             for sha256, path, size in (
                 (page.raw_sha256, page.raw_storage_path, page.raw_size_bytes),
                 (page.normalized_sha256, page.normalized_storage_path, page.normalized_size_bytes),
@@ -991,4 +1041,8 @@ class WebCaptureEngine:
                 for asset in page.relevant_assets
             ],
             "warnings": page.warnings,
+            "visualEvidence": {"renderer":"captured-html-print-v1","mediaType":"image/png",
+                "sha256":page.screenshot_sha256,"sizeBytes":page.visual_size_bytes,
+                "width":page.visual_width,"height":page.visual_height,
+                "storagePath":f'blobs/sha256/{page.screenshot_sha256[:2]}/{page.screenshot_sha256}'} if page.screenshot_sha256 else None,
         }

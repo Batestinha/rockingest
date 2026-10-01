@@ -1,10 +1,10 @@
 # Rockingest
 
-Rockingest is Topomare's immutable source-ingestion and proposal-production
-vertical. It captures uploaded guidebooks and monitored websites, extracts
-cited candidate climbing facts, supports deterministic and Codex-assisted
-review, improves parsers through a bounded pull-request workflow, and submits
-only sealed, human-final-stamped proposals to RockDB.
+Rockingest captures uploaded guidebooks and monitored websites, extracts cited
+climbing facts, verifies them and brings them to human review. Processing,
+recovery and verified parser improvement run unattended. Once a human approves
+facts, Rockingest delivers exactly those approved values and their source
+evidence to RockDB automatically, including after the browser closes.
 
 ## Product promise
 
@@ -22,42 +22,47 @@ automatically.
 Technical failures remain the application's responsibility. They must stay
 visible and retain durable work while automatic recovery or remediation
 continues. Missing evidence or unfinished processing never counts as completed
-review. Human Final Stamp remains required; the application never supplies human
-approval. Existing evidence, safety, authorization, export, and RockDB submission
-rules continue to apply.
+review. Actual human approval remains required; the application never supplies
+it. Approve and submit seals exact values, evidence and the approving Platform
+UUID. A durable delivery queue retries transport independently of the browser,
+rechecking current Platform authority. RockDB owns canonical curation and
+publication. No later technical action is required from the source reviewer.
 
 This is the required product contract. Current implementation gaps and the
 acceptance criteria are recorded in
 [Capture and document review](docs/CAPTURE_AND_DOCUMENT_REVIEW.md#unattended-processing-contract).
 
 RockDB alone owns canonical Catalog state. Rockingest never creates canonical
-tables or writes Catalog SQL; its only publication boundary is strict V1
-`POST /v1/catalog/proposals`. Platform alone owns users, sessions, roles, and
-grants.
+tables or writes Catalog SQL. Versioned approved-source intake is distinct from
+the preserved strict V1 proposal boundary. Platform alone owns users, sessions,
+roles, grants and exact approved-delivery authorizations.
 
-## Complete operator workflow
+## Source and fact workflow
 
 The responsive Ant Design workspace at `https://rockingest.topomare.de` follows
 the source through preparation, extraction, review and its final result.
 
-- **Source queue** stages PDF, DOCX, ZIP and supported image files, or monitored
-  URLs, then starts ingestion. It shows current processing, review and completion
-  states, search and filters, with reversible automation controls.
-- **Source detail** keeps the selected source's pages, printed tables, extracted
-  text, cited facts, processing cycles and snapshot history together. Its workflow
-  shows durable preparation progress and the next action. Preparation does not
-  count as completed extraction or human review.
-- **Topo workspace** runs separate extraction and source census passes, exposes
-  source-bound corrections and image checks, then accepts immutable approval
-  only after every blocker clears. Approved versioned JSON and prior approved
-  downloads remain available. Source and page selection survive refresh and
-  browser back/forward navigation.
-- **Catalog review** uses the page facts and their groups in source detail.
-  Every page must be approved and parent dependencies resolved before submitting
-  strict V1 proposals to RockDB. Failed attempts, retries and receipts remain
-  visible. A topo export approval does not submit a Catalog proposal.
-- **Settings** shows the commissioned Codex subscription's readiness and the
-  explicit device-login controls. Platform grants control the displayed actions.
+- **Sources** groups rows by Ready for review, Processing and Approved.
+  Ready for review means extracted facts need a human decision. Processing
+  means capture, extraction, verification or recovery is underway. Approved
+  means no new facts await review; URL monitoring continues and the row shows
+  its next scheduled check. Ready facts take precedence over other processing.
+- **Add and process** accepts mixed supported files and URLs. Names, editions,
+  URL scope and schedule are optional. New URLs default to site scope and a
+  30-day interval; each source can override that interval.
+- **Fact review** presents subjects as rows and facts as columns, alongside the
+  original quote and captured page image. Coherent verified sections appear as
+  they become ready. Search and Needs review focus attention. Select facts to
+  approve and submit, reject, or correct through structured field controls.
+  Corrections automatically queue verification before another decision.
+- **Source versions** preserve immutable evidence and the original approval
+  identity. Confident, verified unchanged facts carry their actual prior human
+  approval. Changed, new, uncertain and completely verified removals require a
+  decision. Partial captures never prove absence.
+- **Settings** exposes new-URL defaults; provider connections and models with
+  advanced role overrides and ordered fallbacks; an optional monthly API budget
+  with recorded usage and configured estimates; and processing health with an
+  optional administrative pause. Subscription quota is not invented.
 
 Source originals, rendered evidence, web manifests, captured assets, snapshots,
 page versions and approvals are immutable. Ending or removing a source requires
@@ -67,16 +72,18 @@ confirmation; its recorded history and submitted receipts remain available.
 
 1. File upload or bounded web capture stores immutable source evidence.
 2. Deterministic parsers create cited candidates, never truth.
-3. One of three sequential Codex controllers may add candidate evidence.
-4. A human applies the Final Stamp using an exact Platform browser session.
-5. Rockingest seals canonical JSON, source bindings, and evidence hashes.
-6. `submittedByUserId` is the same opaque Platform UUID as the Final Stamp.
-7. RockDB accepts or rejects the strict V1 proposal; Rockingest appends the
-   exact receipt.
+3. Provider-neutral controllers add and verify candidate evidence.
+4. A human decides exact facts using an authenticated Platform browser session.
+5. Rockingest seals canonical JSON, source bindings, evidence hashes and the
+   actual approver; Platform authorizes that exact delivery.
+6. A machine transports only the immutable approved payload. RockDB verifies
+   current Platform authority, Rockingest's native approval proof and its own
+   source-copy receipts, then appends an intake receipt.
+7. RockDB curators own matching, linking and canonical publication. Historical
+   strict V1 proposals retain their existing contract and provenance.
 
-There is no service delegation, browser bearer identity, direct Catalog SQL,
-dual write, provider fallback, API-key control plane, price catalog, spending
-budget, or usage-metering subsystem. Access, closure, approach, parking,
+Services cannot supply human approval, and browser request bodies cannot supply
+identity. Access, closure, approach, parking,
 hazard, and other safety-sensitive facts always remain explicit review items.
 
 ## Browser boundary V3
@@ -92,24 +99,26 @@ and Origin, the exact session cookie, a matching CSRF cookie/header, and no
 browser `Authorization` header. Mutation bodies cannot supply identity fields;
 audit attribution comes only from Platform.
 
-## Codex subscription runtime
+## Provider-neutral runtime
 
-Codex CLI is release-pinned to `0.153.4`. The only enabled controllers are:
+Existing assignments are preserved when the migration runs:
 
 - runtime review: `gpt-5.6-luna`;
 - candidate review: `gpt-5.6-luna`;
-- parser patch: `gpt-5.6-sol`.
+- parser repair, topo extraction and verification: `gpt-5.6-sol`.
 
-Each controller receives one private staged copy of a root-owned ChatGPT auth
-cache, runs under a distinct unprivileged child identity, and synchronizes a
-valid same-account refresh back atomically. It receives no OpenAI API key,
-proxy token, price data, or user identity. Restricted egress permits the
-reviewed ChatGPT authentication/product hosts and denies `api.openai.com`,
-telemetry, updates, and arbitrary Internet access. A failed auth or rate-limit
-check degrades only Codex work; deterministic ingestion and the browser review
-workspace remain available.
+Native API adapters cover OpenAI, Anthropic, Google and compatible endpoints.
+Official subscription clients are release-pinned: Codex `0.153.4`, Claude Code
+`2.1.286` and Gemini CLI `0.62.0`. New connection/model choices require a native
+vision and structured-output canary. Explicit ordered fallbacks are bounded;
+each attempt records its actual provider, model, settings revision and receipts.
+Credentials remain private files. Subscription children receive isolated staged
+caches and read-only evidence; same-account refresh is atomic. Public provider
+egress permits HTTPS and rejects private/host destinations. A separately
+commissioned internal model service can use only
+`http://rockingest-local-model:8000/v1` through the optional local-model overlay.
 
-All three queues are sequential. Heavy work shares a PostgreSQL advisory lease
+Heavy work shares a PostgreSQL advisory lease
 and starts only below the configured one-minute load threshold with sufficient
 `MemAvailable`. Compose also bounds CPU, memory, PIDs, capabilities, filesystems,
 tmpfs, secrets, and networks.
@@ -140,8 +149,8 @@ See [the operations runbook](docs/OPERATIONS.md),
 ## Repository layout
 
 - `apps/api` — capture, review, workspace façade, proposal, operations, and
-  monitoring API.
-- `apps/web` — Ant Design/Lucide Dashboard, Sources, Review, and Operations UI.
+  monitoring API, exact approved-fact delivery and private provider broker client.
+- `apps/web` — Ant Design/Lucide Sources, fact review and Settings UI.
 - `packages/core` — candidate and extraction schemas.
 - `workers/ingestion` — parsing, review, campaigns, and queue controllers.
 - `workers/web_capture` — bounded SSR capture and immutable snapshots.

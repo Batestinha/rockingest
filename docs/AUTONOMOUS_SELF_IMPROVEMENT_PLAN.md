@@ -13,8 +13,9 @@ needed to bring an accepted source to human review and approval to the
 application. That includes arranging independent verification, merge, release,
 and resumption through the existing controlled boundaries without a human
 technical task. A generated patch still cannot deploy itself or modify running
-application code. The current `promotion_queued` handoff below has no automatic
-consumer and remains an implementation gap against that promise.
+application code. The `promotion_queued` handoff is consumed by the independent
+root-only `ops/direct-release/promote-parser.py` timer after its acceptance drills
+and deployment commissioning have passed.
 
 ## Evidence-to-release flow
 
@@ -23,18 +24,20 @@ consumer and remains an implementation gap against that promise.
    queued.
 3. The controller exports positive/negative fixtures into an isolated worktree.
 4. It freezes the triggering fixtures before synthesis.
-5. The subscription-authenticated Codex `gpt-5.6-sol` controller proposes a
-   minimal patch in its private staged workspace.
+5. The provider-neutral parser-repair controller proposes a bounded structured
+   patch. Its preserved initial model assignment is `gpt-5.6-sol`.
 6. The controller rejects any path outside the exact parser/test allowlist,
    requires a deterministic parser-version bump, and exports the exact candidate
    bundle and immutable promotion request.
-7. The candidate bundle and protected fixtures remain available for an agent
-   to verify and merge into the source checkout. The current controller records
-   `promotion_queued`; no background release authority consumes that queue.
-8. The agent releases the merged parser change with the direct deployer,
+7. The independent root consumer checks exact bundle/fixture hashes, the current
+   clean parent, allowed paths, imports and parser-version bump, then runs its
+   installed checks against candidate code in an isolated container. It records
+   a durable verified receipt before merging the exact candidate.
+8. That consumer releases the verified change with the direct deployer,
    selecting only `ingestion` and `automation` if both images use the changed
-   code. Completed image builds are reused after a later failure. Human Final
-   Stamp for publishing climbing facts is unchanged.
+   code. Completed image builds are reused after a later failure. Restart can
+   finish receipt binding without deploying a completed candidate again. Human
+   fact approval and RockDB canonical curation remain separate authorities.
 
 See [Direct releases](DIRECT_RELEASES.md) for the deployment command.
 
@@ -59,24 +62,25 @@ release-specific `.git` volume and a separate generated-work volume, never a
 host source checkout or Docker socket. Review controllers see immutable
 evidence read-only. No GitHub credential is mounted into auto-patch.
 
-## Codex subscription boundary
+## Provider boundary
 
-Codex CLI is pinned to `0.153.4`. The root controller validates the canonical
-root-owned ChatGPT cache, stages a private copy into an empty tmpfs home, and
-launches the Codex child as UID/GID 62010. The child receives neither an OpenAI
-API key nor the canonical host cache. A refreshed cache is synchronized back
-only after schema, ChatGPT mode, and same-account identity validation.
+Native APIs and official subscription clients share a strict read-only context
+and structured-output contract. Codex `0.153.4`, Claude Code `2.1.286` and Gemini
+CLI `0.62.0` are pinned. Subscription children use UID/GID 62010 and private
+tmpfs homes; they never receive the canonical host cache. A refreshed cache is
+synchronized back only after schema and same-account identity validation.
 Configure-authorized account replacement uses a separate fresh device-login
 session and never exposes credential bytes to the browser.
 
-Patch synthesis has a fixed `gpt-5.6-sol` assignment and bounded context,
+Patch synthesis has a configurable, attempt-pinned assignment and bounded context,
 output, runtime, processes, memory, and CPU. It is one of exactly three
-sequential Codex queues. Restricted egress permits only the reviewed ChatGPT
-authentication/product destinations; direct `api.openai.com`, telemetry,
-updates, and arbitrary Internet access are denied. Auth failure and rate
+sequential technical queues. Provider egress permits public HTTPS and denies
+private destinations and host access. A commissioned local model uses a separate
+internal bridge and exact port. Auth failure and rate
 limiting are recorded with bounded backoff and do not disable deterministic
-ingestion or human review. There is no provider proxy, API-key rotation, price
-catalog, spending budget, token ledger, or provider/model fallback.
+ingestion or human review. Explicit ordered fallbacks, recorded usage and an
+optional API spending ceiling live in processing settings. Estimates are marked
+as estimates; unknown subscription quotas are never fabricated.
 
 ## Host-safety boundary
 
@@ -88,8 +92,10 @@ Pressure, lease contention, OOM, interruption, and verification failure are
 recorded and retried without taking down the API/review UI.
 
 Interrupted synthesis is requeued; exported candidates retain their bundle and
-fixtures for agent review. Direct deployments retain completed work by commit.
-A stale candidate must be rebased or rejected against the current source.
+fixtures for independent checks. Direct deployments retain completed work by
+commit. A stale parent is rejected and regeneration becomes eligible after a
+cooldown. Promotion also requires a completed backup within 36 hours and a
+successful restore qualification within 30 days.
 
 ## Required verification
 
@@ -115,14 +121,14 @@ silently promoted.
 Before enabling the local promotion timer, exercise isolated fixtures:
 
 - eligible low-, medium-, and high-risk parser-only candidates pass the same
-  independent checks and produce signed local promotion/deployment receipts;
+  independent checks and produce hash-bound local promotion/deployment receipts;
 - forbidden paths, missing evidence, failing checks, cancellation, or stale
   parents prevent promotion and record the refusal;
 - an unhealthy deployment restores the prior runtime without reversing an
   applied migration or overwriting a newer canonical commit.
 
 Also verify that the child environment/image/bundle/logs contain neither the
-canonical ChatGPT cache nor GitHub PAT, that non-Codex workers cannot reach
-subscription egress, that all three queues remain sequential under retries and
+canonical provider credentials nor GitHub PAT, that workers cannot reach host
+or undeclared private destinations, that technical queues remain sequential under retries and
 rate limits, and that a forced deployment rollback never reverses an applied
 migration.

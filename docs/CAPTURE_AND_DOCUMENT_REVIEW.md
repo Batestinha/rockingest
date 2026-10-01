@@ -7,7 +7,9 @@ supported source until its extracted facts are ready for human review and
 approval. Human input in that interval consists of adding the source and
 reviewing, correcting, approving, or refusing its facts. Review includes cited
 text, images, safety-sensitive information, and conflicting source evidence.
-Human Final Stamp and the separate topo approval remain explicit human decisions.
+Approval of extracted facts is the human decision. Independent topo extraction,
+census and verification run automatically; they are not separate mandatory
+human stages in the current workspace.
 
 The application owns capture, validation, conversion and OCR, ingestion,
 extraction, automated checks, source evidence needed by those checks, queue
@@ -42,20 +44,28 @@ Acceptance requires:
 - Approval remains unavailable until the current source's required evidence and
   automated checks are complete; only the authenticated human can approve.
 
-This contract is a requirement, not a claim that the current release has passed
-these checks. Existing manual technical retry paths, explicit extraction starts,
-parser-promotion handoffs, and incomplete URL visual evidence are implementation
-gaps to close. The pending native review-completion QA work also needs end-to-end
-qualification. Changing the promise does not complete or deploy those changes.
-Post-approval export and RockDB submission retain their existing contracts and
-separate authorization requirements.
+This contract is a requirement, not a claim that the live release has passed
+these checks. Migration 054 and the unattended workspace implement progressive
+fact review, provider-neutral controllers, durable capture checkpoints, automatic
+cooldown recovery and exact approved-fact delivery. Live qualification still
+requires a fresh backup and isolated restore, the two retained real sources and
+the parser-promotion acceptance drills. Historical exports and V1 proposals
+retain their original human approvals and authorization contracts.
 
 ## Current workflow
 
-The workspace defaults to Inbox. Runs contains capture batches, monitored URLs
-and runtime controls; Parsers contains repair work; Submissions contains sealed
-RockDB proposals and their receipts. `?legacy=1` retains the previous workspace
-for rollback. Existing `view=source&source=…` links open the document workspace.
+The current workspace has Sources and Settings. Source intake accepts mixed
+files and URLs with Add and process. Sources are grouped by:
+
+- **Ready for review:** extracted facts need a human decision.
+- **Processing:** capture, extraction, verification or recovery is underway.
+- **Approved:** no new facts await review. For a URL, monitoring continues and
+  the row shows its next scheduled check.
+
+Ready verified facts take precedence over unfinished technical work elsewhere
+in the source. Delivery status is separate from factual review status. Opening a
+source presents subject rows, fact columns and original quoted/image evidence.
+Coherent sections become reviewable progressively. Older versions are read only.
 
 ## Source identity
 
@@ -74,8 +84,9 @@ visible text must match before promotion. A mismatch fails preparation.
 The converter/OCR child has no Internet sockets or inherited database connection.
 CPU, address space, output, scratch, process lifetime and logs are bounded. Page
 checkpoints retain classified regions for retries with the same input and recipe.
-An interrupted job loses its lease; the next worker can resume it. Operators can
-retry failed preparation or cancel it while retaining its received bytes.
+An interrupted job loses its lease; the next worker resumes it. Failed technical
+bursts become eligible after a bounded cooldown without a reviewer retry.
+Intentional cancellation retains received bytes and immutable provenance.
 
 Only replaced PDF input copies become eligible for deletion, after source
 promotion commits and the stored source hash is verified. Deletion is resumable
@@ -92,7 +103,36 @@ duplicates and traversal; encrypted entries, links, devices, nested transports
 and spoofed DOCX packages are rejected. Unsupported entries are recorded as
 skipped. Hash deduplication preserves every capture and archive membership.
 
-## Review, repair and publication
+## Fact decisions, repair and delivery
+
+Each fact decision binds its current run, subject, field, value hash and evidence
+hash to the actual opaque Platform reviewer UUID. Decisions are append only;
+stale browser selections cannot approve changed values. A correction enqueues a
+native provider verification job automatically. Its coherent section remains
+Processing until the controller receipt exists, then returns for human review.
+Unsupported corrections remain explicit and never become silent approval.
+
+Monitored versions carry only verified, confident unchanged values with their
+original human approval. New, changed and uncertain values require a decision.
+Absence is reviewable only when the complete selected capture scope and every
+page's automated review are verified. A partial snapshot cannot erase a fact.
+
+Approve and submit obtains an exact Platform authorization during the human
+decision and seals the immutable approved payload in a durable outbox. Delivery
+continues after logout, preserves that approver, checks current grants on every
+attempt and verifies source-copy receipts. Platform unavailability or revoked
+authority prevents delivery; transport never creates human approval. RockDB
+records approved source evidence and owns subsequent canonical curation. This
+intake is separate from the unchanged historical V1 publication protocol.
+
+Parser repair proposes structured changes against an exact parser/test allowlist.
+The controller applies them in an isolated worktree; an independent root consumer
+verifies pinned bundles, protected fixtures and an exact parent before using the
+direct deployer. Exhausted bursts automatically retry after a cooldown. Fresh
+backup and restore receipts gate promotion. Source review cannot waive missing
+evidence or failed checks.
+
+## Historical document and V1 proposal compatibility
 
 The review set hash binds the current cleaned source and cleanup receipt, parser
 run, review epoch, candidate and subject revisions, issues, resolutions, mappings
@@ -115,22 +155,24 @@ commissioned proposal contracts and per-entity receipts remain authoritative.
 Parser repairs need structured source-bound expectations, a reproducing failing
 baseline, passing patched production extraction and independent release checks.
 Empty fixtures and positive route expectations derived from headings are
-rejected. Deterministic failed or no-op repairs become blocked; an operator can
-explicitly retry. Source-pixel findings without an eligible pixel fixture report
+rejected. Deterministic failed or no-op repairs retain their failure and become
+eligible automatically after a cooldown. Source-pixel findings without an eligible pixel fixture report
 that blocker. Exhausted OCR retries still schedule follow-up review and become
 ordinary actionable issues. Current-document correction does not wait for repair.
 
 ## API and rollout
 
-Strict routes under `/api/workspace/v1` expose Inbox, ingest batches, captures and
-cleanup retries, document review workspaces/timelines, issue resolutions, parser
-feedback, mapping revisions, document Final Stamps and submission batches/retries.
+Strict routes under `/api/workspace/v1` expose source intake, source overview,
+versioned facts, structured decisions, processing settings and connection tests.
+Compatibility routes preserve historical document stamps and V1 receipts.
 Source downloads resolve the immutable current source. Stable workspace document
 IDs survive source successors; historical documents remain addressable.
 
-Migrations 040–043 append capture preparation, document review and revision fences
-after the existing ledger. Reconcile application role grants after migrating.
-Platform's host-tool contract must accept 043 while retaining historical ceilings.
+Migration 054 appends provider settings/receipts, capture checkpoints, fact
+decisions/correction jobs and exact approved delivery. Reconcile restricted role
+grants: runtime workers cannot write human decisions or delivery seals. Platform
+migration 075 and RockDB migration 022 commission the paired approval/intake
+contracts. Keep earlier migration profiles intact.
 Use the [direct release](DIRECT_RELEASES.md) command with `--migrate` and only
 the changed image roles. Its verified database dump is the migration checkpoint.
 Maintenance journals retain interrupted attempts and keep the intended
@@ -141,5 +183,6 @@ the restricted API role and capture promotion/deletion tests as the runtime role
 Native worker checks include real offline layout/OCR cleanup and exact render
 comparison. Browser journeys in `scripts/tests/exception-workspace-browser.py`
 use synthetic identities, documents and RockDB receipts; the retained legacy
-journeys explicitly select `legacy=1`. Production Final Stamp remains a human
-action.
+journeys explicitly select `legacy=1`. Production fact approval remains a human
+action. The current browser smoke is `scripts/qualification/unattended-ui-smoke.cjs`;
+its explicit fixtures prove UI behavior and cannot qualify production extraction.

@@ -65,7 +65,10 @@ export async function transferPreparedSourcesOnce():Promise<void>{
   try{
     const source=(await pool.query(`SELECT d.id,d.sha256,d.storage_path FROM source_documents d
       WHERE d.status='processed' AND rockingest_automation_allowed()
-        AND EXISTS(SELECT 1 FROM source_cycles c WHERE c.source_document_id=d.id AND c.state='active')
+        AND (EXISTS(SELECT 1 FROM source_cycles c WHERE c.source_document_id=d.id AND c.state='active')
+          OR EXISTS(SELECT 1 FROM approved_delivery_outbox o WHERE o.state IN('queued','waiting','delivering')
+            AND (o.source_document_id=d.id OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.payload_json->'facts') fact
+              WHERE fact#>>'{approval,documentId}'=d.id::text OR fact#>>'{citation,sourceDocumentId}'=d.id::text))))
         AND NOT EXISTS(SELECT 1 FROM source_purge_intents i WHERE i.source_document_id=d.id)
         AND NOT EXISTS(SELECT 1 FROM source_retirements t WHERE t.source_id=d.id OR EXISTS(
           SELECT 1 FROM web_snapshots s WHERE s.source_document_id=d.id AND s.web_source_id=t.source_id))

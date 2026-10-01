@@ -1,9 +1,26 @@
 {
   "schemaVersion": 3,
-  "policyKey": "rockingest-restricted-egress-v3",
+  "policyKey": "rockingest-unattended-agent-egress-v4",
   "owner": "rockingest",
   "defaultAction": "deny",
   "networks": [
+    {
+      "name": "topomare-rockingest-agent-local-v1",
+      "class": "agent-local",
+      "exclusiveServices": ["codex-runtime-review","codex-topo-records","codex-candidate-review","auto-patch","agent-broker","commissioned-local-model"],
+      "destinationPolicy": "internal-model-service-only-port-8000",
+      "deniedDestinations": ["internet","host-services","other-private-networks"],
+      "optional": true
+    },
+    {
+      "name": "topomare-rockingest-agent-egress-v1",
+      "class": "agent",
+      "exclusiveServices": ["codex-runtime-review","codex-topo-records","codex-candidate-review","auto-patch","agent-broker"],
+      "destinationPolicy": "public-https-for-explicitly-configured-providers",
+      "deniedDestinations": ["private-addresses","host-services","plain-http","model-tool-network"],
+      "telemetry": "deny",
+      "updates": "deny"
+    },
     {
       "name": "topomare-rockingest-capture-egress-v1",
       "class": "capture",

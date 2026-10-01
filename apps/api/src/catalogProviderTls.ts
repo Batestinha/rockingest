@@ -3,6 +3,8 @@ import Fastify, { LogController } from "fastify";
 import type { RockingestCatalogProvider } from "./rockingestCatalogProvider.js";
 import { registerRockingestCatalogProviderRoutes } from "./routes/subjectPublications.js";
 import { readPrivateRuntimeFile } from "./runtimeSecret.js";
+import {timingSafeEqual} from 'node:crypto';
+import {EvidenceReviewError} from './evidenceReviewStore.js';
 
 export const CATALOG_PROVIDER_TLS_HOSTNAME = "rockingest-provider";
 export const CATALOG_PROVIDER_TLS_PORT = 4103;
@@ -11,6 +13,7 @@ export async function buildCatalogProviderTlsApp(options: {
   certificateFile: string; keyFile: string;
   credentials: { evidenceToken: string; sourceToken: string };
   provider: Pick<RockingestCatalogProvider, "evidence" | "source">;
+  approvedProof?:(raw:unknown)=>Promise<unknown>;
 }) {
   const certificateBytes = await readPrivateRuntimeFile(options.certificateFile, 32 * 1024);
   const keyBytes = await readPrivateRuntimeFile(options.keyFile, 16 * 1024);
@@ -33,6 +36,14 @@ export async function buildCatalogProviderTlsApp(options: {
     });
     // This listener has no browser, review, mutation, or commissioning routes.
     await registerRockingestCatalogProviderRoutes(app, options.provider, options.credentials);
+    if(options.approvedProof)app.post('/internal/v1/approval-seal',async(request,reply)=>{
+      reply.header('cache-control','no-store');
+      const supplied=Buffer.from(request.headers.authorization??''),expected=Buffer.from(`Bearer ${options.credentials.evidenceToken}`);
+      if(request.headers.cookie||supplied.length!==expected.length||!timingSafeEqual(supplied,expected))
+        return reply.code(401).send({error:'provider_authentication_required'});
+      try{return await options.approvedProof!(request.body);}catch(error){
+        if(error instanceof EvidenceReviewError)return reply.code(error.statusCode).send({error:error.code});throw error;}
+    });
     return app;
   } finally { keyBytes.fill(0); certificateBytes.fill(0); }
 }

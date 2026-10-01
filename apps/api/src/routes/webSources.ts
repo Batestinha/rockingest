@@ -13,6 +13,7 @@ const PaginationSchema = z.object({
 });
 
 export const WebCrawlConfigSchema = z.object({
+  scope: z.enum(["page", "section", "website"]).optional(),
   allowedHosts: z.array(z.string().trim().min(1).max(253)).max(50).optional(),
   allowedAssetHosts: z.array(z.string().trim().min(1).max(253)).max(100).optional(),
   discoveryMode: z.enum(["single", "sitemap"]).default("sitemap"),
@@ -182,6 +183,7 @@ export function resolveWebCrawlConfig(input: unknown, normalizedUrl: string): Cr
   const defaultHost = new URL(normalizedUrl).hostname.toLowerCase();
   return {
     ...parsed,
+    ...(parsed.scope === "page" ? { discoveryMode: "single" as const, followNext: false } : {}),
     allowedHosts: normalizedAllowedHosts(parsed.allowedHosts, [defaultHost]),
     allowedAssetHosts: normalizedAllowedHosts(parsed.allowedAssetHosts, [])
   };
@@ -450,6 +452,11 @@ export async function registerWebSourceRoutes(app: FastifyInstance): Promise<voi
 
   app.post("/api/web-sources", async (request, reply) => {
     const body = CreateWebSourceBodySchema.parse(request.body);
+    const defaults = (await pool.query("SELECT source_defaults FROM processing_settings WHERE singleton")).rows[0]?.source_defaults as
+      {checkIntervalMinutes: number; scope: "page" | "section" | "website"} | undefined;
+    if (!Object.hasOwn(request.body as object, "checkIntervalMinutes"))
+      body.checkIntervalMinutes = defaults?.checkIntervalMinutes ?? 43200;
+    body.crawlConfig.scope ??= defaults?.scope ?? "website";
     let normalizedUrl: string;
     let crawlConfig: CrawlConfig;
     try {

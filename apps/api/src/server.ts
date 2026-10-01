@@ -28,8 +28,11 @@ import { registerCatalogPublicationRoutes } from "./routes/catalogPublications.j
 import { registerCodexDecisionRoutes } from "./routes/codexDecisions.js";
 import { registerCodexAuthSessionRoutes } from "./routes/codexAuthSessions.js";
 import { registerDocumentWorkflowRoutes } from "./routes/documentWorkflow.js";
-import {advanceTopoJobsOnce} from './topoRecordStore.js';
+import {advanceTopoJobsOnce,enqueueUnattendedTopoOnce} from './topoRecordStore.js';
 import { registerSourceQueueRoutes } from "./routes/sourceQueue.js";
+import { registerProcessingRoutes } from "./routes/processing.js";
+import {registerFactRoutes} from './routes/facts.js';
+import {deliverApprovedFactsOnce,approvedDeliveryProof} from './approvedDelivery.js';
 import { registerCaptureRoutes } from "./routes/captures.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import { registerParserGapRoutes } from "./routes/parserGaps.js";
@@ -108,6 +111,8 @@ const subjectCatalogClient=new SubjectCatalogClient(platformBrowser, rockdbBrows
 const subjectPublicationService = new SubjectPublicationService(pool, subjectCatalogClient);
 await registerDocumentWorkflowRoutes(app, catalogPublicationService, subjectPublicationService, platformBrowser);
 await registerSourceQueueRoutes(app, platformBrowser,subjectCatalogClient);
+await registerProcessingRoutes(app,platformBrowser);
+await registerFactRoutes(app,platformBrowser);
 await registerSubjectPublicationRoutes(app,
   subjectPublicationService,
   platformBrowser, new SourceAssetAttestationService(pool, config.STORAGE_DIR));
@@ -120,7 +125,8 @@ if (config.CATALOG_EVIDENCE_TOKEN_FILE && config.CATALOG_SOURCE_TOKEN_FILE && co
   }
   catalogProviderApp = await buildCatalogProviderTlsApp({
     certificateFile: config.CATALOG_PROVIDER_TLS_CERT_FILE, keyFile: config.CATALOG_PROVIDER_TLS_KEY_FILE,
-    provider: new RockingestCatalogProvider(pool, config.STORAGE_DIR), credentials: { evidenceToken, sourceToken }
+    provider: new RockingestCatalogProvider(pool, config.STORAGE_DIR), credentials: { evidenceToken, sourceToken },
+    approvedProof:raw=>approvedDeliveryProof(pool,raw)
   });
 }
 await registerWorkspaceDataRoutes(app);
@@ -177,11 +183,19 @@ async function runReconciliation(): Promise<void> {
 }
 const reconciliationTimer = setInterval(() => { void runReconciliation(); }, 5_000);
 reconciliationTimer.unref();
+let approvedDeliveryRunning=false;
+const approvedDeliveryTimer=setInterval(()=>{
+  if(approvedDeliveryRunning||reconciliationClosing)return;
+  approvedDeliveryRunning=true;
+  void deliverApprovedFactsOnce(pool).catch(error=>app.log.error({err:error},'approved delivery failed'))
+    .finally(()=>{approvedDeliveryRunning=false;});
+},10000);
+approvedDeliveryTimer.unref();
 if(config.TOPO_RECORD_PIPELINE_ENABLED==='true') {
   topoJobTimer=setInterval(()=>{
     if(topoJobAdvancing)return;
     topoJobAdvancing=true;
-    void advanceTopoJobsOnce(pool).catch(error=>app.log.error({err:error},'topo record finalization failed'))
+    void enqueueUnattendedTopoOnce(pool).then(()=>advanceTopoJobsOnce(pool)).catch(error=>app.log.error({err:error},'topo record finalization failed'))
       .finally(()=>{topoJobAdvancing=false;});
   },5000);
   topoJobTimer.unref();
@@ -252,6 +266,7 @@ abandonedUploadCleanupTimer.unref?.();
 
 app.addHook("onClose", async () => {
   reconciliationClosing = true;
+  clearInterval(approvedDeliveryTimer);
   clearInterval(reconciliationTimer);
   if(sourceCopyTimer)clearInterval(sourceCopyTimer);
   if(sourcePurgeTimer)clearInterval(sourcePurgeTimer);

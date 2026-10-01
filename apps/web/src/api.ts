@@ -2,6 +2,8 @@ import { SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./
 import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
+import {SourceOverviewSchema,FactWorkspaceSchema,FactDecisionInputSchema,SourceDefaultsSchema,
+  ProcessingSettingsSchema,ProcessingSettingsInputSchema,AgentConnectionInputSchema} from '@topomare/rockingest-core';
 import { CatalogReferenceCharacteristicSchema } from "./catalogReferences.js";
 
 const WORKSPACE = "/api/workspace/v1";
@@ -656,6 +658,21 @@ const OkSchema = z.object({ ok: z.literal(true) }).passthrough();
 const EntityMutationSchema = z.object({}).passthrough();
 
 export const ingestApi = {
+  sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview?${queryString({q,offset,limit:30})}`,SourceOverviewSchema),
+  sourceFacts:(id:string,documentId?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId})}`,FactWorkspaceSchema),
+  factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
+    z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema)}).strict(),input),
+  sourceLabel:(id:string,displayName:string,edition:string|null)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition}),
+  sourceDefaults:()=>requestJson(`${WORKSPACE}/source-defaults`,SourceDefaultsSchema),
+  processingSettings:()=>requestJson(`${WORKSPACE}/processing-settings`,ProcessingSettingsSchema),
+  saveProcessingSettings:(input:z.infer<typeof ProcessingSettingsInputSchema>)=>mutationJson('PUT',`${WORKSPACE}/processing-settings`,z.object({revision:z.number().int()}).strict(),input),
+  createAgentConnection:(input:z.infer<typeof AgentConnectionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/agent-connections`,z.object({id:UuidSchema}).strict(),input),
+  updateAgentConnection:(id:string,input:{name?:string;enabled?:boolean})=>mutationJson('PATCH',`${WORKSPACE}/agent-connections/${id}`,z.object({id:UuidSchema}).strict(),input),
+  testAgentConnection:(id:string,model:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/test`,z.object({state:z.string()}).strict(),{model}),
+  setAgentModelPricing:(id:string,input:{model:string;inputPerMillion:number;outputPerMillion:number})=>mutationJson('PUT',`${WORKSPACE}/agent-connections/${id}/pricing`,z.object({id:UuidSchema}).strict(),input),
+  agentLogin:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login`,z.object({state:z.string()}).strict(),{}),
+  agentLoginStatus:(id:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/login`,z.object({state:z.string(),verificationUri:z.string().nullable(),userCode:z.string().nullable(),needsCode:z.boolean(),errorCode:z.string().nullable()}).strict()),
+  agentLoginCode:(id:string,code:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login/code`,z.object({state:z.string()}).strict(),{code}),
   session: () => requestJson("/api/v1/auth/session", SessionSchema, { signal: AbortSignal.timeout(10_000) }),
   viewAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/view-authorization", ViewAuthorizationSchema),
   reviewAuthorization: () => requestJson("/api/v1/integrations/climbing-ingest/review-authorization", ReviewAuthorizationSchema),
@@ -683,9 +700,11 @@ export const ingestApi = {
   reingestDocument: (documentId: string) => mutationJson("POST", `${WORKSPACE}/documents/${encodeURIComponent(documentId)}/reingest`, DocumentMutationSchema, {}),
   webSources: () => requestJson(`${WORKSPACE}/web-sources?limit=100&offset=0`, WebSourceListSchema),
   webSource: (id: string) => requestJson(`${WORKSPACE}/web-sources/${encodeURIComponent(id)}`, WebSourceMutationSchema),
-  createWebSource: (input: { displayName?: string; startUrl: string; sourceRights?: string; checkIntervalMinutes?: number }) => mutationJson(
+  createWebSource: (input: { displayName?: string; startUrl: string; sourceRights?: string; checkIntervalMinutes?: number; scope?: 'website'|'section'|'page' }) => mutationJson(
     "POST", `${WORKSPACE}/web-sources`, z.object({ webSource: WebSourceSchema, check: GenericItemSchema.nullable() }).strict(),
-    { ...input, monitoringStatus: "active", checkIntervalMinutes: input.checkIntervalMinutes ?? 43200, crawlConfig: { discoveryMode: "sitemap", maxPages: 500 }, enqueueInitialCheck: true }
+    { displayName:input.displayName,startUrl:input.startUrl,sourceRights:input.sourceRights,monitoringStatus: "active",
+      ...(input.checkIntervalMinutes===undefined?{}:{checkIntervalMinutes:input.checkIntervalMinutes}),
+      ...(input.scope===undefined?{}:{crawlConfig:{scope:input.scope,discoveryMode:input.scope==='page'?'single':'sitemap'}}),enqueueInitialCheck:true }
   ),
   updateWebSource: (id: string, input: { monitoringStatus?: "active" | "paused"; checkIntervalMinutes?: number; crawlConfig?: Record<string,unknown> }) => mutationJson("PATCH", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}`, WebSourceMutationSchema, input),
   checkWebSource: (id: string) => mutationJson("POST", `${WORKSPACE}/web-sources/${encodeURIComponent(id)}/checks`, EntityMutationSchema, {}),

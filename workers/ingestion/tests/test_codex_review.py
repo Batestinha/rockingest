@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, patch
 from climbing_ingest_worker.db import IngestionJob, _runtime_review_checked_every_candidate
 from climbing_ingest_worker.review_response import ReviewResponseError
 from climbing_ingest_worker.codex_review import (
-    CODEX_REVIEW_MODEL,
     CODEX_REVIEW_PROMPT_VERSION,
     CODEX_REVIEW_PROVIDER,
     DETERMINISTIC_PARSER_VERSION,
@@ -22,6 +21,7 @@ from climbing_ingest_worker.codex_review import (
     _normalize_auto_review_records,
     _load_page_rows,
     _run_codex_exec,
+    _run_openai_subscription_exec_locked,
     automatic_review_timeout_seconds,
     import_reviews,
     normalize_review_records,
@@ -148,7 +148,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
 
         self.assertIn("rr.deterministic_parser_version = %s", conn.query)
         self.assertIn("JOIN source_pages p ON p.ingestion_run_id = r.id", conn.query)
-        self.assertEqual(conn.params, [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, "campaign-1", 1])
+        self.assertEqual(conn.params, [DETERMINISTIC_PARSER_VERSION, "campaign-1", 1])
 
     def test_page_selector_targets_the_claimed_job_page_before_limiting(self) -> None:
         class FakeResult:
@@ -178,7 +178,6 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertIn("AND source_page_id = %s", conn.query)
         self.assertLess(conn.query.index("AND source_page_id = %s"), conn.query.index("LIMIT %s"))
         self.assertEqual(conn.params, [
-            CODEX_REVIEW_PROVIDER,
             DETERMINISTIC_PARSER_VERSION,
             "run-1",
             "page-26",
@@ -200,8 +199,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             },
         })
 
-        self.assertEqual(result["provider"], CODEX_REVIEW_PROVIDER)
-        self.assertEqual(result["model"], CODEX_REVIEW_MODEL)
+        self.assertEqual(result["provider"], "manual-source-review")
+        self.assertEqual(result["model"], "unassigned")
         self.assertEqual(result["promptVersion"], CODEX_REVIEW_PROMPT_VERSION)
         self.assertNotIn("usage", result)
 
@@ -508,7 +507,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             "PATH": "/usr/bin:/bin",
         })
 
-        def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
+        def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path, **_kwargs) -> dict[str, str]:
             codex_home = runtime_root / "home" / ".codex"
             codex_home.mkdir(parents=True)
             return {
@@ -547,8 +546,8 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             os.environ,
             {"DATABASE_URL": "postgres://test"},
         ):
-            with self.assertRaisesRegex(RuntimeError, "timed out"):
-                _run_codex_exec("{}", timeout_seconds=1, cwd=Path("/"))
+            with self.assertRaisesRegex(RuntimeError, "agent_timeout"):
+                _run_openai_subscription_exec_locked("{}", timeout_seconds=1, cwd=Path("/"), run_id="test", model_override="configured-model", credential_file="/test/auth.json")
 
     def test_run_codex_exec_uses_staged_subscription_home_and_reaps_after_exit(self) -> None:
         child = CodexChildProcessConfig(
@@ -562,13 +561,16 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             pid = 42
             returncode = 0
 
+            def wait(self, timeout: int) -> int:
+                return 0
+
             def communicate(self, input: str, timeout: int) -> tuple[str, str]:
                 self.input = input
                 self.timeout = timeout
                 events.append("communicated")
                 return '{"reviews": []}', ""
 
-        def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path) -> dict[str, str]:
+        def fake_stage(_child: CodexChildProcessConfig, runtime_root: Path, **_kwargs) -> dict[str, str]:
             codex_home = runtime_root / "home" / ".codex"
             codex_home.mkdir(parents=True)
             (codex_home / "auth.json").write_text(
@@ -602,6 +604,9 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             "climbing_ingest_worker.codex_review.subprocess.Popen",
             return_value=FakeProcess(),
         ) as popen, patch(
+            "climbing_ingest_worker.agent_runtime.bounded_communicate",
+            side_effect=lambda process, prompt, timeout: process.communicate(prompt, timeout),
+        ), patch(
             "climbing_ingest_worker.codex_review.os.killpg",
         ), patch(
             "climbing_ingest_worker.codex_review.require_child_uid_reaped",
@@ -616,7 +621,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
             os.environ,
             {"DATABASE_URL": "postgres://test"},
         ):
-            result = _run_codex_exec("{}", timeout_seconds=60, cwd=Path("/"))
+            result = _run_openai_subscription_exec_locked("{}", timeout_seconds=60, cwd=Path("/"), run_id="test", model_override="configured-model", credential_file="/test/auth.json")
 
         self.assertEqual(result, '{"reviews": []}')
         args = popen.call_args.args[0]
@@ -626,7 +631,7 @@ class CodexRuntimeReviewTest(unittest.TestCase):
         self.assertIn("--strict-config", args)
         self.assertIn("--json", args)
         self.assertIn("--ephemeral", args)
-        self.assertIn("gpt-5.6-luna", args)
+        self.assertIn("configured-model", args)
         self.assertTrue(any(value.startswith("permissions.rockingest-read-only-review=") for value in args))
         self.assertNotIn("ROCKINGEST_MODEL_PROXY_TOKEN", kwargs["env"])
         self.assertNotIn("OPENAI_API_KEY", kwargs["env"])

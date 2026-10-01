@@ -174,20 +174,10 @@ manifest_snapshot_paths() {
   psql "$database_url" -XAtq -v ON_ERROR_STOP=1 -v snapshot="$exported_snapshot" >"$destination" <<'SQL'
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET TRANSACTION SNAPSHOT :'snapshot';
-SELECT DISTINCT storage_path
-FROM (
-  SELECT storage_path FROM source_documents WHERE NOT (metadata ? 'originalDeletedAt')
-  UNION ALL SELECT image_storage_path FROM source_pages WHERE image_storage_path IS NOT NULL
-  UNION ALL SELECT storage_path FROM source_assets
-  UNION ALL SELECT storage_path FROM extraction_artifacts WHERE storage_path IS NOT NULL
-  UNION ALL SELECT content_storage_path FROM web_page_versions
-  UNION ALL SELECT screenshot_storage_path FROM web_page_versions WHERE screenshot_storage_path IS NOT NULL
-  UNION ALL SELECT manifest_storage_path FROM web_snapshots
-  UNION ALL SELECT archive_storage_path FROM web_snapshots WHERE archive_storage_path IS NOT NULL
-) referenced(storage_path)
-ORDER BY storage_path;
+\i /opt/rockingest/backup/evidence-reference-paths.sql
 COMMIT;
 SQL
+  sort -u -o "$destination" "$destination"
 }
 
 build_evidence_manifest() {
@@ -206,7 +196,10 @@ build_evidence_manifest() {
       printf 'database contains an unsafe evidence path\n' >&2
       return 1
     }
-    resolved=$(readlink -e -- "$path")
+    resolved=$(readlink -e -- "$path") || {
+      printf 'database-referenced evidence is missing: %s\n' "$relative" >&2
+      return 1
+    }
     [[ $resolved == "$path" && -f $path && ! -L $path ]] || {
       printf 'database-referenced evidence is missing or indirect\n' >&2
       return 1

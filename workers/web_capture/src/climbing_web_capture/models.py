@@ -121,6 +121,9 @@ class CapturedPage:
     page_version_id: str | None = None
     screenshot_sha256: str | None = None
     screenshot_storage_path: Path | None = None
+    visual_width: int | None = None
+    visual_height: int | None = None
+    visual_size_bytes: int = 0
 
     @property
     def page_key(self) -> str:
@@ -142,6 +145,7 @@ class CapturedPage:
         import json
 
         payload = {
+            "visualEvidenceSha256": self.screenshot_sha256,
             "relevantAssetSha256s": self.relevant_asset_sha256s,
             "semanticSha256": self.semantic_sha256,
         }

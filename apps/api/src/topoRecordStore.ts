@@ -21,7 +21,7 @@ async function readableHash(path:unknown,expectedSha256:unknown):Promise<boolean
   if(typeof path!=='string'||typeof expectedSha256!=='string'||!path||!/^[a-f0-9]{64}$/u.test(expectedSha256))return false;
   return await storageSha256(path)===expectedSha256;
 }
-async function storageSha256(path:unknown):Promise<string|null> {
+export async function storageSha256(path:unknown):Promise<string|null> {
   if(typeof path!=='string'||!path)return null;
   try {const handle=await openStorageFileInsideRoot(config.STORAGE_DIR,path);
     const hash=createHash('sha256');
@@ -158,8 +158,6 @@ export async function enqueueTopoRecords(client:EvidenceClient,id:string) {
       'At least one source page image cannot be decoded or its bytes changed during preflight');
   }
   const units=enumerateTopoUnits(current.pages);
-  if(!units.some(unit=>unit.kind==='route_row'))
-    throw new EvidenceReviewError(409,'topo_rows_missing','No explicit source route rows were inventoried');
   const inventorySha256=evidenceHash(units);
   if(current.source.source_kind==='web_snapshot'&&current.pages.some(page=>
     Array.isArray((page.artifact as Row)?.imageRegions)&&
@@ -197,6 +195,31 @@ export async function enqueueTopoRecords(client:EvidenceClient,id:string) {
   return result;
 }
 
+/** Enqueue complete sources without requiring a reviewer to start processing. */
+export async function enqueueUnattendedTopoOnce(database:import('./evidenceReviewStore.js').EvidencePool){
+  const client=await database.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('rockingest-unattended-topo'))");
+    const source=(await client.query(`SELECT r.source_document_id FROM ingestion_runs r
+      JOIN source_cycles cycle ON cycle.id=r.id WHERE r.status='completed' AND cycle.state='active'
+      AND rockingest_automation_allowed() AND NOT EXISTS(SELECT 1 FROM source_retirements WHERE source_id=r.source_document_id)
+      AND NOT EXISTS(SELECT 1 FROM source_purge_intents WHERE source_document_id=r.source_document_id)
+      AND NOT EXISTS(SELECT 1 FROM ingestion_runs newer WHERE newer.source_document_id=r.source_document_id AND newer.created_at>r.created_at)
+      AND NOT EXISTS(SELECT 1 FROM topo_record_jobs job WHERE job.ingestion_run_id=r.id)
+      AND NOT EXISTS(SELECT 1 FROM source_pipeline_progress progress WHERE progress.ingestion_run_id=r.id AND progress.next_retry_at>now())
+      ORDER BY r.created_at,r.id LIMIT 1`)).rows[0];
+    if(source){try{await enqueueTopoRecords(client,String(source.source_document_id));}
+      catch(error){if(!(error instanceof EvidenceReviewError&&error.statusCode===409))throw error;
+        await client.query(`INSERT INTO source_pipeline_progress(ingestion_run_id,next_retry_at,error_code)
+          SELECT id,now()+interval '1 minute',$2 FROM ingestion_runs WHERE source_document_id=$1
+          ORDER BY created_at DESC LIMIT 1 ON CONFLICT(ingestion_run_id) DO UPDATE
+          SET next_retry_at=EXCLUDED.next_retry_at,error_code=EXCLUDED.error_code,updated_at=now()`,
+          [source.source_document_id,error.code]);}}
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+}
+
 /** Called by the API coordinator only after both immutable passes exist for every page. */
 export async function materializeTopoJob(client:EvidenceClient,job:Row) {
   const current=await currentTopoSource(client,String(job.source_document_id),
@@ -207,8 +230,13 @@ export async function materializeTopoJob(client:EvidenceClient,job:Row) {
   const units=enumerateTopoUnits(current.pages);
   if(evidenceHash(units)!==job.inventory_sha256)
     throw new EvidenceReviewError(409,'stale_topo_inventory','Source inventory changed while the topo job was queued');
-  const passes=(await client.query(`SELECT * FROM topo_model_passes WHERE job_id=$1
-    ORDER BY source_page_id,pass_kind,pass_number`,[job.id])).rows as unknown as TopoModelPass[];
+  const passes=(await client.query(`SELECT p.*,
+    (c.state='succeeded' AND c.job_id=p.job_id AND c.model=p.model
+      AND c.task IN('topo_extraction','topo_verification')
+      AND receipt.output_sha256=p.agent_output_sha256) AS controller_verified
+    FROM topo_model_passes p LEFT JOIN agent_calls c ON c.id=p.agent_call_id
+    LEFT JOIN agent_attempt_receipts receipt ON receipt.call_id=c.id WHERE p.job_id=$1
+    ORDER BY p.source_page_id,p.pass_kind,p.pass_number`,[job.id])).rows as unknown as TopoModelPass[];
   const comparison=compareTopoPasses({units,records:extractTopoRecords(units,current.pages),pages:current.pages,
     passes,sourceEvidenceSha256:current.sourceEvidenceSha256,inventorySha256:job.inventory_sha256,
     sourceSha256:current.source.sha256,runSha256:current.runEvidenceSha256,

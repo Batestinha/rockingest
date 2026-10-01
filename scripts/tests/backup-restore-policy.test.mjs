@@ -80,7 +80,7 @@ test("production restore proves the restored DB reference set matches the immuta
   const verifier = await readFile(restoreComputeUrl, "utf8");
 
   assert.match(verifier, /restored-database-evidence-paths\.txt/u);
-  assert.match(verifier, /SELECT DISTINCT storage_path[\s\S]+FROM source_documents/u);
+  assert.match(verifier, /-f \/opt\/rockingest\/backup\/evidence-reference-paths\.sql/u);
   assert.ok(verifier.includes("sed -E 's/^[a-f0-9]{64}  //'"));
   assert.match(verifier, /cmp --silent "\$restored_references_file" "\$manifest_references_file"/u);
   assert.match(verifier, /restored database evidence references differ from the immutable manifest/u);
@@ -263,10 +263,11 @@ test("snapshot keeper explicitly releases its session lease without a server-sid
 });
 
 test("immutable originals expose no deletion route while legacy tombstones stay excluded", async () => {
-  const [backup, verifier, documentRoutes] = await Promise.all([
+  const [backup, verifier, documentRoutes, references] = await Promise.all([
     readFile(productionBackupUrl, "utf8"),
     readFile(restoreComputeUrl, "utf8"),
-    readFile(documentRoutesUrl, "utf8")
+    readFile(documentRoutesUrl, "utf8"),
+    readFile(new URL('../../ops/backup/evidence-reference-paths.sql',import.meta.url),'utf8')
   ]);
 
   assert.doesNotMatch(documentRoutes, /app\.delete\(/u);
@@ -276,13 +277,11 @@ test("immutable originals expose no deletion route while legacy tombstones stay 
     /An immutable source document with this SHA-256 already exists, but its original file was deleted and cannot be replaced by upload\./u
   );
   assert.equal(
-    backup.match(/SELECT storage_path FROM source_documents WHERE NOT \(metadata \? 'originalDeletedAt'\)/gu)?.length,
+    references.match(/SELECT storage_path FROM source_documents WHERE NOT \(metadata \? 'originalDeletedAt'\)/gu)?.length,
     1
   );
-  assert.equal(
-    verifier.match(/SELECT storage_path FROM source_documents WHERE NOT \(metadata \? 'originalDeletedAt'\)/gu)?.length,
-    1
-  );
+  assert.match(backup,/\\i \/opt\/rockingest\/backup\/evidence-reference-paths\.sql/u);
+  assert.match(verifier,/-f \/opt\/rockingest\/backup\/evidence-reference-paths\.sql/u);
 });
 
 test("container-only backup and restore jobs retry bounded transient failures", async () => {

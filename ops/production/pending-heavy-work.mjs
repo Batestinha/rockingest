@@ -15,7 +15,8 @@ export async function pendingHeavyWork(database) {
           AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id)))
       OR rockingest_page_adjudications_complete(CASE WHEN resource_type='ingestion_run' THEN resource_id
         WHEN resource_type='candidate' THEN(SELECT ingestion_run_id FROM candidate_entities WHERE id=codex_jobs.resource_id) ELSE NULL END))
-    AND (state = 'running' OR (available_at <= now()
+    AND (state = 'running' OR (state='failed' AND workload IN('candidate_review','targeted_repair','acceptance_criteria')
+      AND finished_at<=now()-interval '24 hours') OR (available_at <= now()
       AND (state = 'queued' OR (state = 'rate_limited' AND next_retry_at <= now()))))`, [workloads]);
   // Capture startup also retires no-longer-eligible checks. Hint their presence
   // without selecting a source or bypassing its monitoring/attempt policy.
@@ -23,8 +24,16 @@ export async function pendingHeavyWork(database) {
     WHERE (check_row.status = 'queued' OR (check_row.status = 'processing'
       AND (check_row.lease_expires_at IS NULL OR check_row.lease_expires_at <= now())))
       AND check_row.trigger_kind ${foreground ? "IN ('initial','manual')" : "= 'scheduled'"}`);
-  const foregroundCapture = await captureClass(true);
+  const captureRecovery = (foreground) => exists(`SELECT 1 FROM web_source_checks check_row
+    JOIN web_sources source ON source.id=check_row.web_source_id
+    WHERE check_row.status='failed' AND check_row.completed_at<=now()-interval '24 hours'
+      AND source.monitoring_status='active' AND rockingest_automation_allowed()
+      AND check_row.trigger_kind ${foreground ? "IN ('initial','manual')" : "= 'scheduled'"}
+      AND NOT EXISTS(SELECT 1 FROM web_source_checks newer WHERE newer.web_source_id=source.id
+        AND ((newer.created_at,newer.id)>(check_row.created_at,check_row.id) OR newer.status IN('queued','processing')))`);
+  const foregroundCapture = await captureClass(true) || await captureRecovery(true);
   const backgroundCapture = await captureClass(false)
+    || await captureRecovery(false)
     || await exists(`SELECT 1 FROM web_sources source WHERE source.monitoring_status = 'active'
       AND source.next_check_at <= now() AND NOT EXISTS (SELECT 1 FROM web_source_checks existing
         WHERE existing.web_source_id = source.id AND existing.status IN ('queued','processing'))`)
@@ -33,25 +42,29 @@ export async function pendingHeavyWork(database) {
   // Worker startup recovers only expired or missing leases. Advertising a
   // still-leased run after interruption launches empty workers until expiry.
   const ingestionClass = (serviceClass) => exists(
-    `SELECT 1 FROM ingestion_runs WHERE service_class = $1
-      AND (status = 'queued' OR (status = 'processing'
-        AND (lease_expires_at IS NULL OR lease_expires_at <= now())))`,
+    `SELECT 1 FROM ingestion_runs r WHERE r.service_class = $1
+      AND (r.status = 'queued' OR (r.status = 'processing'
+        AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= now())) OR
+        (r.status='failed' AND r.completed_at<=now()-interval '24 hours' AND rockingest_cycle_allowed(r.id)
+          AND NOT EXISTS(SELECT 1 FROM ingestion_runs newer WHERE newer.source_document_id=r.source_document_id
+            AND (newer.created_at,newer.id)>(r.created_at,r.id))))`,
     [serviceClass],
   );
-  const foregroundIngestion = await exists("SELECT 1 FROM capture_preparation_jobs WHERE state='queued' OR (state='running' AND lease_expires_at<=now())")
+  const foregroundIngestion = await exists("SELECT 1 FROM capture_preparation_jobs WHERE state='queued' OR (state='running' AND lease_expires_at<=now()) OR (state='failed' AND completed_at<=now()-interval '24 hours')")
     || await exists("SELECT 1 FROM source_captures WHERE deletion_state='pending'")
     || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
     || await ingestionClass("foreground");
   const backgroundIngestion = await ingestionClass("background")
     || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
     || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
-  const runtimeReview = await exists(`SELECT 1 FROM codex_auth_sessions
-      WHERE status = 'queued' OR (status IN ('running','awaiting_user') AND lease_expires_at <= now())`)
-    || await codex(["runtime_review"])
-    || await exists("SELECT 1 FROM rockingest_review_recovery_candidates()");
+  const runtimeReview = await codex(["runtime_review"])
+    || await exists(`SELECT 1 FROM fact_correction_jobs WHERE
+      (state='queued' AND next_retry_at<=now()) OR (state='running' AND lease_expires_at<now())`)
+    || await exists("SELECT 1 FROM rockingest_review_recovery_candidates() WHERE available_at<=now()");
   const topoRecords = await exists(`SELECT 1 FROM topo_record_jobs WHERE
     (state='queued' AND next_retry_at<=now()) OR
-    (state='running' AND lease_expires_at<now())`);
+    (state='running' AND lease_expires_at<now()) OR (state='failed' AND next_retry_at<=now()
+      AND error_code NOT IN('stale_topo_job','stale_topo_inventory') AND rockingest_cycle_allowed(ingestion_run_id))`);
   const candidateReview = await codex(["candidate_review", "targeted_repair"])
     || await exists(`SELECT 1 FROM candidate_entities candidate
       JOIN ingestion_runs run ON run.id = candidate.ingestion_run_id
@@ -86,6 +99,9 @@ export async function pendingHeavyWork(database) {
           AND live_job.resource_type = 'training_campaign' AND live_job.resource_id = c.id
           AND live_job.state IN ('queued','running','rate_limited'))`);
   const automation = await codex(["parser_patch"])
+    || await exists(`SELECT 1 FROM auto_patch_runs r JOIN parser_gap_clusters c ON c.id=r.cluster_id
+      WHERE r.status='failed' AND r.updated_at<now()-interval '24 hours'
+        AND c.status IN('blocked','eligible','patching') AND c.eligibility_json->>'eligible'='true'`)
     || await exists(`SELECT 1 FROM auto_patch_runs WHERE status IN
       ('queued','claimed','fixtures_generated','verifying','patch_required','patched','verified','pr_opened','auto_merge_queued','rollback_queued')`)
     || await exists(`SELECT 1 FROM parser_gap_clusters cluster WHERE

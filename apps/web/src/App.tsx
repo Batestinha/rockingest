@@ -1,13 +1,11 @@
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authCopy, autoSignIn, resetLoginAttempt } from "./browser-auth.js";
-import { Alert, App as AntApp, Button, Card, ConfigProvider, Layout, Space, Spin, Tabs, Typography } from "antd";
+import { Alert, App as AntApp, Button, Card, ConfigProvider, Layout, Space, Spin, Typography } from "antd";
 import { Home, LogIn, LogOut, Settings2, ListFilter } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, beginLogin, ingestApi, type Session, type WorkspaceAccess } from "./api.js";
-import { SourceDetailScreen, SourceQueueScreen, SourceSettings } from "./SourceWorkspace.js";
-import { TopoWorkspace } from "./TopoWorkspace.js";
-import { ReconciliationWorkspace } from "./ReconciliationWorkspace.js";
-import { SourceEditions } from "./SourceEditions.js";
-import "./styles.css";
+import {SourcesHome,FactReviewScreen} from "./UnattendedWorkspace.js";
+import {ProcessingSettingsScreen} from "./ProcessingSettings.js";
+import './unattended.css';
 
 const {Header,Content}=Layout;
 const {Text,Title}=Typography;
@@ -36,7 +34,7 @@ function currentLocation():Location {
 function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   const {message}=AntApp.useApp();
   const [location,setLocation]=useState<Location>(currentLocation);
-  const visibleView=(location.view==="settings"&&!access.configure)||(location.view==="reconciliation"&&!access.review)?"queue":location.view;
+  const visibleView=location.view==="reconciliation"||location.view==="settings"&&!access.configure?"queue":location.view;
   useEffect(()=>{const pop=()=>setLocation(currentLocation());window.addEventListener("popstate",pop);return()=>window.removeEventListener("popstate",pop);},[]);
   const navigate=(next:Location)=>{
     const query=new URLSearchParams({view:next.view});if(next.sourceId)query.set("source",next.sourceId);
@@ -53,8 +51,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
     <Header className="app-header">
       <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
       <nav className="workspace-nav" aria-label="Rockingest workspace">
-        <Button type={visibleView!=="settings"&&visibleView!=="reconciliation"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>Source queue</Button>
-        {access.review?<Button type={visibleView==="reconciliation"?"primary":"text"} onClick={()=>navigate({view:"reconciliation"})}>Compare sources</Button>:null}
+        <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>Sources</Button>
         {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>Settings</Button>:null}
       </nav>
       <Space wrap className="session-actions"><Text className="signed-in-user">{session.user.displayName}</Text>
@@ -62,34 +59,10 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
         <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>
     </Header>
     <Content className="workspace-content">
-      {visibleView==="queue"?<SourceQueueScreen access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
-      {visibleView==="source"&&location.sourceId?<SourceDetailScreen key={location.sourceId} sourceId={location.sourceId} access={access}
-        onBack={()=>navigate({view:"queue"})}
-        selection={location} onSelectionChange={selection=>navigate({view:"source",sourceId:location.sourceId!,
-          ...(selection.documentId?{documentId:selection.documentId}:{}),...(selection.pageId?{pageId:selection.pageId}:{}),
-          ...(selection.cycleId?{cycleId:selection.cycleId}:{}),...(selection.tab?{tab:selection.tab}:{})})}
-        onOpenDocument={(documentId,pageId)=>navigate({view:"document",...(location.sourceId?{sourceId:location.sourceId}:{}),documentId,...(pageId?{pageId}:{})})}
-        onCompareSource={documentId=>navigate({...location,view:"reconciliation",documentId,section:"matches"})}/>:null}
-      {visibleView==="reconciliation"?<>
-        <Button type="link" onClick={()=>{const {subjectId,section,...sourceLocation}=location;
-          navigate(location.sourceId?{...sourceLocation,view:"source"}:{view:"queue"});}}>{location.sourceId?"Source detail":"Source queue"}</Button>
-        <Tabs activeKey={location.section??"matches"} onChange={section=>navigate({...location,section:section==="editions"?"editions":"matches"})}
-          items={[{key:"matches",label:"Matches and field conflicts",children:
-            <ReconciliationWorkspace key={location.documentId??"all"} canOperate={access.operate} canSubmit={access.submit}
-              {...(location.documentId?{sourceDocumentId:location.documentId}:{})} {...(location.subjectId?{initialSubjectId:location.subjectId}:{})}
-              onSubjectChange={subjectId=>{const {subjectId:previous,...next}=location;navigate({...next,...(subjectId?{subjectId}:{})});}}/>},
-            {key:"editions",label:"Works and editions",children:<SourceEditions key={location.documentId??"all"} canConfigure={access.configure}
-              {...(location.documentId?{sourceDocumentId:location.documentId}:{})}/>}]}/>
-      </>:null}
-      {visibleView==="document"&&location.documentId?<>
-        <Button type="link" onClick={()=>navigate(location.sourceId?{view:"source",sourceId:location.sourceId,
-          ...(location.pageId?{pageId:location.pageId}:{}),...(location.documentId?{documentId:location.documentId}:{})}:{view:"queue"})}>
-          {location.sourceId?"Source detail":"Source queue"}
-        </Button>
-        <TopoWorkspace key={location.documentId} id={location.documentId} access={access} initialPageId={location.pageId}
-          onPageChange={pageId=>navigate({...location,pageId})}/>
-      </>:null}
-      {visibleView==="settings"?<SourceSettings access={access}/>:null}
+      {visibleView==="queue"?<SourcesHome access={access} onOpen={sourceId=>navigate({view:"source",sourceId})}/>:null}
+      {(visibleView==="source"||visibleView==="document")&&(location.sourceId||location.documentId)?<FactReviewScreen key={location.sourceId??location.documentId}
+        sourceId={location.sourceId??location.documentId!} initialDocumentId={location.sourceId?location.documentId:undefined} access={access} onBack={()=>navigate({view:"queue"})}/>:null}
+      {visibleView==="settings"?<ProcessingSettingsScreen access={access}/>:null}
     </Content>
   </Layout>;
 }
@@ -102,17 +75,17 @@ function SessionBoundary(){
     if(stopped.current)return;
     const attempt=++generation.current;
     void ingestApi.session().then(async value=>{
-      const [view,review,operate,submit,configure]=await Promise.allSettled([
+      const [view,review,operate,configure]=await Promise.allSettled([
         ingestApi.viewAuthorization(),ingestApi.reviewAuthorization(),ingestApi.operationAuthorization(),
-        ingestApi.submissionAuthorization(),ingestApi.configurationAuthorization()]);
-      for(const result of [view,review,operate,submit,configure]){
+        ingestApi.configurationAuthorization()]);
+      for(const result of [view,review,operate,configure]){
         if(result.status==="fulfilled"&&result.value.topomareUserId!==value.user.id)
           throw new ApiError(502,"identity_projection_mismatch","Platform returned inconsistent session identities.");
         if(result.status==="rejected"&&(!(result.reason instanceof ApiError)||result.reason.status!==403))throw result.reason;
       }
       if(view.status!=="fulfilled")throw new ApiError(403,"application_access_denied","This account has no Rockingest view grant.");
       const next={view:true,review:review.status==="fulfilled",operate:operate.status==="fulfilled",
-        submit:submit.status==="fulfilled",configure:configure.status==="fulfilled"};
+        submit:review.status==="fulfilled",configure:configure.status==="fulfilled"};
       if(attempt!==generation.current)return;
       resetLoginAttempt();setAccess(next);setSession(value);setError(undefined);
     }).catch((reason:unknown)=>{
@@ -140,5 +113,5 @@ function SessionBoundary(){
   </Card></div>;
   return <Workspace session={session} access={access}/>;
 }
-export function App(){return <ConfigProvider theme={{token:{colorPrimary:"#156f63",borderRadius:10,colorBgLayout:"#f4f1e9",fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
+export function App(){return <ConfigProvider theme={{token:{colorPrimary:"#156f63",borderRadius:10,colorBgLayout:"#f7f8fa",fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
   <AntApp><SessionBoundary/></AntApp></ConfigProvider>;}

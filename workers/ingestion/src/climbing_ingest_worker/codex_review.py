@@ -59,10 +59,16 @@ from .llm import build_runtime_review_request, triage_page_for_runtime_review, v
 from .heavy_job import heavy_job_lease
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .parsers import PageArtifact
+from .agent_runtime import AgentRequest, execute_agent, last_attempt_metadata, is_waiting_error
 
 CODEX_REVIEW_PROVIDER = "codex-local"
-CODEX_REVIEW_MODEL = "gpt-5.6-luna"
-CODEX_REVIEW_PROMPT_VERSION = "codex-local-runtime-review-v2"
+CODEX_REVIEW_PROMPT_VERSION = "source-runtime-review-v3"
+
+
+def _review_origin() -> tuple[str, str]:
+    origin = last_attempt_metadata()
+    return (f"{origin['provider']}:{origin['accessType']}" if origin else "manual-source-review",
+            str(origin.get("model", "unassigned")))
 
 
 def automatic_review_timeout_seconds(base_seconds: int, retry: Any) -> int:
@@ -400,8 +406,8 @@ def export_review_contexts(
     return {
         "schemaVersion": "codex-runtime-review-contexts-v1",
         "generatedAt": datetime.now(timezone.utc).isoformat(),
-        "provider": CODEX_REVIEW_PROVIDER,
-        "model": CODEX_REVIEW_MODEL,
+        "provider": _review_origin()[0],
+        "model": _review_origin()[1],
         "promptVersion": CODEX_REVIEW_PROMPT_VERSION,
         "instructions": (
             "Create an import file with schemaVersion codex-runtime-review-import-v1 and a reviews array. "
@@ -516,8 +522,7 @@ def normalize_review_result(record: Mapping[str, Any]) -> dict[str, Any]:
     # Model output is candidate evidence, never trusted runtime provenance.
     # Fix these fields at the controller boundary and return a closed payload
     # so unsolicited usage/token/cost or identity fields cannot be persisted.
-    result["provider"] = CODEX_REVIEW_PROVIDER
-    result["model"] = CODEX_REVIEW_MODEL
+    result["provider"], result["model"] = _review_origin()
     result["promptVersion"] = CODEX_REVIEW_PROMPT_VERSION
     result.setdefault("summary", {})
     result.setdefault("findings", [])
@@ -757,7 +762,7 @@ def _load_page_rows(
     page_filter = "AND source_page_id = %s" if source_page_id else ""
     params: list[Any]
     if campaign_id:
-        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, campaign_id]
+        params = [DETERMINISTIC_PARSER_VERSION, campaign_id]
         if source_page_id:
             params.append(source_page_id)
         params.append(limit)
@@ -784,7 +789,6 @@ def _load_page_rows(
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
-               AND rr.provider = %s
                AND rr.deterministic_parser_version = %s
                AND rr.status <> 'failed'
               WHERE cd.campaign_id = %s
@@ -797,7 +801,7 @@ def _load_page_rows(
             LIMIT %s
         """
     elif ingestion_run_id:
-        params = [CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION, ingestion_run_id]
+        params = [DETERMINISTIC_PARSER_VERSION, ingestion_run_id]
         if source_page_id:
             params.append(source_page_id)
         params.append(limit)
@@ -823,7 +827,6 @@ def _load_page_rows(
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
-               AND rr.provider = %s
                AND rr.deterministic_parser_version = %s
                AND rr.status <> 'failed'
               WHERE r.id = %s
@@ -836,7 +839,7 @@ def _load_page_rows(
             LIMIT %s
         """
     else:
-        params = [source_document_id, CODEX_REVIEW_PROVIDER, DETERMINISTIC_PARSER_VERSION]
+        params = [source_document_id, DETERMINISTIC_PARSER_VERSION]
         if source_page_id:
             params.append(source_page_id)
         params.append(limit)
@@ -869,7 +872,6 @@ def _load_page_rows(
               LEFT JOIN llm_runtime_reviews rr
                 ON rr.ingestion_run_id = r.id
                AND rr.source_page_id = p.id
-               AND rr.provider = %s
                AND rr.deterministic_parser_version = %s
                AND rr.status <> 'failed'
               GROUP BY r.id, d.id, p.id
@@ -1007,7 +1009,10 @@ def _codex_command() -> list[str]:
 
 
 def _codex_model() -> str:
-    return CODEX_REVIEW_MODEL
+    origin = last_attempt_metadata()
+    if not origin.get("model"):
+        raise RuntimeError("Agent model must come from a pinned assignment")
+    return str(origin["model"])
 
 
 def _runtime_review_document_for_job(database_url: str, job: CodexJob) -> dict[str, str] | None:
@@ -1201,15 +1206,29 @@ def _run_codex_exec_locked(
     reasoning_effort: str | None = None,
     output_schema: Path | None = None,
     images: tuple[Path, ...] = (),
+    task: str = "runtime_review",
+) -> str:
+    schema = json.loads(output_schema.read_text()) if output_schema else None
+    return execute_agent(os.environ["DATABASE_URL"], AgentRequest(task=task, prompt=prompt,
+        job_id=run_id, cwd=cwd or Path.cwd(), timeout_seconds=timeout_seconds,
+        images=images, output_schema=schema, reasoning_effort=reasoning_effort),
+        _run_openai_subscription_exec_locked).text
+
+
+def _run_openai_subscription_exec_locked(
+    prompt: str, *, timeout_seconds: int, cwd: Path | None, run_id: str,
+    model_override: str, reasoning_effort: str | None = None,
+    output_schema: Path | None = None, images: tuple[Path, ...] = (),
+    credential_file: str,
 ) -> str:
     cwd = cwd or Path.cwd()
     command = _codex_command()
-    model = model_override or _codex_model()
+    model = model_override
     child = codex_child_process_config()
     with disposable_codex_directory(prefix="codex-runtime-review-") as isolated_root:
         isolated_root.chmod(0o711)
         runtime_root = isolated_root / "runtime"
-        child_environment = stage_codex_home(child, runtime_root)
+        child_environment = stage_codex_home(child, runtime_root, canonical_auth_path=Path(credential_file))
         output_path = create_child_handoff_file(isolated_root, child)
         args = codex_review_exec_args(
             command,
@@ -1220,6 +1239,7 @@ def _run_codex_exec_locked(
             reasoning_effort=reasoning_effort,
             output_schema=output_schema,
             images=images,
+            canonical_auth_path=Path(credential_file),
         )
         process: subprocess.Popen[str] | None = None
         try:
@@ -1236,13 +1256,15 @@ def _run_codex_exec_locked(
                 **popen_kwargs,
             )
             try:
-                stdout, stderr = process.communicate(input=prompt, timeout=timeout_seconds)
+                from .agent_runtime import bounded_communicate
+                stdout, stderr = bounded_communicate(process, prompt, timeout_seconds)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                stdout, stderr = process.communicate()
+                process.wait(timeout=10)
+                stdout, stderr = '', ''
                 details = stderr or stdout or f"codex exec timed out after {timeout_seconds}s"
                 if len(details) > 4000:
                     details = "[truncated]\n" + details[-4000:]
@@ -1254,19 +1276,21 @@ def _run_codex_exec_locked(
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+                    process.wait(timeout=10)
             finally:
                 # Run only after Codex exits, so its own bwrap/unshare setup is
                 # not interrupted. The service has a private PID namespace and
                 # one dedicated child UID, making this a complete survivor sweep.
                 require_child_uid_reaped(child)
                 synchronize_refreshed_codex_auth(child_environment, child)
+                if process is not None:
+                    for stream in (getattr(process,'stdin',None),getattr(process,'stdout',None),getattr(process,'stderr',None)):
+                        if stream is not None and not stream.closed:stream.close()
         assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
         if returncode != 0:
-            details = stderr or stdout or f"codex exec exited with {returncode}"
-            if len(details) > 4000:
-                details = "[truncated]\n" + details[-4000:]
-            raise RuntimeError(details)
+            from .agent_runtime import AgentError
+            raise AgentError('agent_subscription_unavailable',retryable=True)
         text = (
             read_child_handoff_file(output_path, child).decode("utf-8", errors="replace")
             if output_path.stat().st_size > 0
@@ -1400,8 +1424,8 @@ def _write_runtime_review_campaign_event(
     source_page_id = _context_source_page_id(review_context)
     event_payload = {
         "pageNumber": page_number,
-        "provider": CODEX_REVIEW_PROVIDER,
-        "model": CODEX_REVIEW_MODEL,
+        "provider": _review_origin()[0],
+        "model": _review_origin()[1],
         "promptVersion": CODEX_REVIEW_PROMPT_VERSION,
         "deterministicCandidateCount": review_context.get("deterministicCandidateCount"),
         "existingReviewCount": review_context.get("existingReviewCount"),
@@ -1421,7 +1445,7 @@ def _write_runtime_review_campaign_event(
 
 def runtime_review_preflight() -> None:
     child = codex_child_process_config()
-    if not shutil.which(_codex_command()[0]) or not shutil.which("bwrap"):
+    if not shutil.which("bwrap"):
         raise RuntimeError("Review runtime executable is unavailable")
     with disposable_codex_directory(prefix="codex-review-preflight-") as workspace:
         workspace.chmod(0o711)
@@ -1443,12 +1467,8 @@ def auto_review_once(
     mode: ReviewMode = "all_pages",
     source_document_id: str | None = None,
 ) -> dict[str, Any]:
-    try:
-        runtime_review_preflight()
-    except Exception:
-        record_readiness(database_url, ready=False, error_code="codex_runtime_unavailable")
-        return {"action": "runtime_unavailable", "errorCode": "codex_runtime_unavailable"}
-    record_readiness(database_url, ready=True)
+    # Provider-specific preflight belongs to the selected adapter. Native API
+    # connections do not require the OpenAI subscription executable/sandbox.
     pending_id = next_job_id(database_url, "runtime_review", source_document_id=source_document_id)
     if not pending_id:
         return {"action": "idle"}
@@ -1507,7 +1527,7 @@ def auto_review_once(
                 review_context=review_context,
                 event_type="runtime_review_started",
                 status="processing",
-                message=f"Codex runtime review started for {page_label}.",
+                message=f"Source verification started for {page_label}.",
                 payload={"mode": mode, "codexJobId": queue_job.id,
                     "automaticTimeoutRetry": retry_number, "timeoutSeconds": review_timeout_seconds},
             )
@@ -1588,7 +1608,7 @@ def auto_review_once(
             if code == "subscription_rate_limited":
                 retry_at = rate_limit_job(database_url, queue_job, error)
                 action = "rate_limited"
-            elif code in {"codex_runtime_unavailable", "host_pressure"}:
+            elif code in {"codex_runtime_unavailable", "host_pressure"} or is_waiting_error(error):
                 retry_at = defer_job_for_runtime(database_url, queue_job, code, refund_model_call=stage=="codex_exec")
                 action = "runtime_unavailable"
             elif code == "codex_auth_unavailable":
@@ -1606,7 +1626,7 @@ def auto_review_once(
                     review_context=review_context,
                     event_type="runtime_review_failed",
                     status=action,
-                    message="Codex runtime review did not complete.",
+                    message="Source verification did not complete.",
                     payload={"mode": mode, "errorCode": code, "codexJobId": queue_job.id, "diagnostic": diagnostic},
                 )
             return {
@@ -1632,7 +1652,7 @@ def auto_review_once(
                 review_context=review_context,
                 event_type="runtime_review_waiting_for_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "runtime_review_completed",
                 status="awaiting_ocr" if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else str(result.get("passRecommendation", "completed")),
-                message="Targeted OCR must complete before candidate review." if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "Codex runtime review completed.",
+                message="Targeted OCR must complete before candidate review." if any(a.get("action") == "retry_with_recipe" for a in result.get("ocrActions", [])) else "Source verification completed.",
                 payload={
                     "mode": mode,
                     "codexJobId": queue_job.id,
@@ -1665,22 +1685,12 @@ def auto_review_loop(
 ) -> None:
     while True:
         requeue_interrupted_jobs(database_url, "runtime_review")
-        auth_result = run_pending_auth_session(database_url)
-        if auth_result.get("action") != "idle":
-            print(json.dumps(_jsonable(auth_result), sort_keys=True), flush=True)
-            if run_once:
-                return
-            time.sleep(poll_interval_seconds)
-            continue
         try:
-            validate_codex_auth_file(CANONICAL_CODEX_AUTH_FILE)
-        except Exception:
-            record_readiness(database_url, ready=False, error_code="codex_auth_unavailable")
-            if run_once:
-                return
-            time.sleep(poll_interval_seconds)
-            continue
-        try:
+            from .fact_corrections import run_once as verify_correction_once
+            if verify_correction_once(database_url):
+                print(json.dumps({"action":"correction_processed"}),flush=True)
+                if run_once:return
+                continue
             result = auto_review_once(database_url, timeout_seconds=timeout_seconds, mode=mode,
                                       source_document_id=source_document_id)
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)

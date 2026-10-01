@@ -1,0 +1,131 @@
+"""Run inside the isolated QA image; never against live promotion storage."""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from uuid import uuid4
+
+spec = importlib.util.spec_from_file_location("promoter", Path(__file__).with_name("promote-parser.py"))
+promoter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(promoter)
+
+
+class PromotionBoundaryTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Isolated QA")
+        self.git("config", "user.email", "qa@example.invalid")
+        self.write(promoter.SOURCE_PREFIX + "parser_version.py", 'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v7"\n')
+        self.write(promoter.SOURCE_PREFIX + "parsers.py", "import re\ndef parse(text):\n    return text.strip()\n")
+        self.base = self.commit()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def git(self, *args):
+        return promoter.git(self.repo, *args)
+
+    def write(self, path, text):
+        destination = self.repo / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(text)
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "Isolated fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def candidate(self):
+        self.write(promoter.SOURCE_PREFIX + "parser_version.py", 'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v8"\n')
+        commit = self.commit()
+        return {"baseCommit": self.base, "candidateCommit": commit, "candidateTree": self.git("rev-parse", "HEAD^{tree}")}
+
+    def test_valid_bounded_parser_change(self):
+        self.write(promoter.SOURCE_PREFIX + "parsers.py", "import re\ndef parse(text):\n    return text.rstrip()\n")
+        request = self.candidate()
+        self.assertEqual(set(promoter.validate_tree(self.repo, request)),
+                         {promoter.SOURCE_PREFIX + "parser_version.py", promoter.SOURCE_PREFIX + "parsers.py"})
+
+    def test_application_and_permission_changes_are_rejected(self):
+        self.write("apps/api/src/server.ts", "// outside parser authority\n")
+        with self.assertRaisesRegex(RuntimeError, "promotion_changed_path"):
+            promoter.validate_tree(self.repo, self.candidate())
+
+    def test_new_imports_are_rejected(self):
+        self.write(promoter.SOURCE_PREFIX + "parsers.py", "import re\nimport os\n")
+        with self.assertRaisesRegex(RuntimeError, "promotion_new_import"):
+            promoter.validate_tree(self.repo, self.candidate())
+
+    def test_dynamic_execution_is_rejected(self):
+        self.write(promoter.SOURCE_PREFIX + "parsers.py", "import re\ndef parse(text):\n    return eval(text)\n")
+        with self.assertRaisesRegex(RuntimeError, "promotion_dynamic_execution"):
+            promoter.validate_tree(self.repo, self.candidate())
+
+    def test_symlink_cannot_replace_parser(self):
+        path = self.repo / (promoter.SOURCE_PREFIX + "parsers.py")
+        path.unlink()
+        path.symlink_to("parser_version.py")
+        with self.assertRaisesRegex(RuntimeError, "promotion_file_type"):
+            promoter.validate_tree(self.repo, self.candidate())
+
+    def test_version_must_advance_exactly_once(self):
+        request = self.candidate()
+        self.write(promoter.SOURCE_PREFIX + "parser_version.py", 'DETERMINISTIC_PARSER_VERSION = "worker-heuristic-v10"\n')
+        self.git("add", ".")
+        self.git("commit", "--amend", "-qm", "Invalid version")
+        request.update(candidateCommit=self.git("rev-parse", "HEAD"), candidateTree=self.git("rev-parse", "HEAD^{tree}"))
+        with self.assertRaisesRegex(RuntimeError, "promotion_parser_version"):
+            promoter.validate_tree(self.repo, request)
+
+    def test_controller_bound_bundle_and_protected_fixture(self):
+        directory = self.root / "request"
+        (directory / "fixtures").mkdir(parents=True)
+        bundle = b"opaque git bundle bound by controller SHA"
+        fixture = json.dumps({"sourceWorkId": str(uuid4()), "editionAssertionId": str(uuid4())}).encode()
+        request = {"schemaVersion": "rockingest.parser-promotion.v1", "runId": str(uuid4()),
+                   "baseCommit": self.base, "candidateCommit": "a" * 40, "candidateTree": "b" * 40,
+                   "bundleSha256": hashlib.sha256(bundle).hexdigest(), "bundleBytes": len(bundle),
+                   "fixtures": [{"name": "fixture-1.json", "bytes": len(fixture), "sha256": hashlib.sha256(fixture).hexdigest()}]}
+        row = {"id": request["runId"], "commit_sha": request["candidateCommit"], "candidate_tree": request["candidateTree"],
+               "promotion_bundle_sha256": request["bundleSha256"]}
+        for path, data in ((directory / "request.json", json.dumps(request).encode()),
+                           (directory / "candidate.bundle", bundle), (directory / "fixtures/fixture-1.json", fixture)):
+            path.write_bytes(data)
+            path.chmod(0o400)
+        self.assertEqual(promoter.validate_request(directory, row, self.base), request)
+        with self.assertRaisesRegex(RuntimeError, "promotion_stale_base"):
+            promoter.validate_request(directory, row, "c" * 40)
+        (directory / "candidate.bundle").write_bytes(b"different bundle")
+        with self.assertRaisesRegex(RuntimeError, "promotion_bundle_hash"):
+            promoter.validate_request(directory, row, self.base)
+
+    def test_private_receipt_is_replaced_atomically(self):
+        path = self.root / "receipt.json"
+        promoter.save_receipt(path, {"commit": self.base, "state": "verified"})
+        promoter.save_receipt(path, {"commit": self.base, "state": "deployed"})
+        self.assertEqual(json.loads(promoter.private_bytes(path, 65536))["state"], "deployed")
+        path.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "promotion_input_permissions"):
+            promoter.private_bytes(path, 65536)
+
+    def test_command_drains_both_streams_before_large_stdin(self):
+        script = "import sys;sys.stderr.write('e'*100000);sys.stderr.flush();sys.stdout.write(str(len(sys.stdin.read())))"
+        self.assertEqual(promoter.run(sys.executable, "-c", script, input="x" * 200000, timeout=5), "200000")
+
+    def test_command_output_and_time_are_bounded(self):
+        with self.assertRaisesRegex(RuntimeError, "promotion_output_bound"):
+            promoter.run(sys.executable, "-c", "import sys;sys.stderr.write('x'*5000000)", timeout=5)
+        with self.assertRaisesRegex(RuntimeError, "promotion_command_timeout"):
+            promoter.run(sys.executable, "-c", "import time;time.sleep(5)", timeout=0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,29 @@
+# Optional administrator commissioning overlay. Attach only the model service
+# to this internal network with alias rockingest-local-model and port 8000.
+# Model weights, storage, and installation remain that service's responsibility.
+services:
+  auto-patch:
+    networks: [database, agent-egress, agent-local]
+  codex-runtime-review:
+    networks: [database, agent-egress, agent-local]
+  codex-topo-records:
+    networks: [database, agent-egress, agent-local]
+  codex-candidate-review:
+    networks: [database, agent-egress, agent-local]
+  agent-broker:
+    networks: [database, agent-egress, agent-local]
+networks:
+  agent-local:
+    name: topomare-rockingest-agent-local-v1
+    internal: true
+    enable_ipv6: false
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: rockingest-lcl0
+    ipam:
+      config:
+        - subnet: 10.252.1.192/28
+          gateway: 10.252.1.193
+    labels:
+      topomare.owner: rockingest
+      topomare.network-policy: isolated-model-v1

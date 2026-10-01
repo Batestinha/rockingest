@@ -74,6 +74,25 @@ class WebCaptureDatabase:
 
     def enqueue_due_checks(self) -> int:
         with self.connect() as connection:
+            # Continue the exact failed observation after its bounded cooldown,
+            # preserving pinned settings and already captured checkpoint bytes.
+            recovered = connection.execute(
+                """
+                UPDATE web_source_checks check_row
+                SET status='queued', attempt_count=0, completed_at=NULL,
+                    error_message=NULL, updated_at=now()
+                FROM web_sources source
+                WHERE source.id=check_row.web_source_id
+                  AND source.monitoring_status='active'
+                  AND rockingest_automation_allowed()
+                  AND check_row.status='failed'
+                  AND check_row.completed_at<=now()-interval '24 hours'
+                  AND NOT EXISTS(SELECT 1 FROM web_source_checks newer
+                    WHERE newer.web_source_id=source.id
+                      AND ((newer.created_at,newer.id)>(check_row.created_at,check_row.id)
+                        OR newer.status IN('queued','processing')))
+                """
+            )
             result = connection.execute(
                 """
                 INSERT INTO web_source_checks (
@@ -106,7 +125,7 @@ class WebCaptureDatabase:
                 ON CONFLICT DO NOTHING
                 """
             )
-            return int(result.rowcount or 0)
+            return int(recovered.rowcount or 0) + int(result.rowcount or 0)
 
     def next_runnable_check_id(self, service_class: str = "background") -> str | None:
         with self.connect() as connection:
@@ -194,7 +213,7 @@ class WebCaptureDatabase:
             UPDATE web_sources source
             SET next_check_at = CASE
                   WHEN retired.status = 'failed' AND source.monitoring_status = 'active'
-                    THEN now() + make_interval(mins => source.check_interval_minutes)
+                    THEN now() + make_interval(mins => LEAST(source.check_interval_minutes,1440))
                   ELSE NULL
                 END,
                 updated_at = now()
@@ -308,6 +327,32 @@ class WebCaptureDatabase:
                 [self.lease_duration_seconds, job.check_id, job.lease_token],
             )
             return bool(updated.rowcount)
+
+    def load_checkpoint(self,job:CheckJob):
+        from .checkpoint import settings_digest
+        with self.connect() as connection:
+            row=connection.execute('SELECT settings_sha256,checkpoint_json FROM web_capture_checkpoints WHERE check_id=%s',[job.check_id]).fetchone()
+        if not row:return None
+        if row['settings_sha256']!=settings_digest(job):return None
+        return row['checkpoint_json']
+
+    def save_checkpoint(self,job:CheckJob,value):
+        from .checkpoint import settings_digest
+        from .storage import canonical_json_bytes
+        if len(canonical_json_bytes(value))>64*1024*1024:raise ValueError('Capture checkpoint exceeds bounded progress size')
+        with self.connect() as connection:
+            with connection.transaction():
+                self._lock_owned_check(connection,job)
+                connection.execute('''INSERT INTO web_capture_checkpoints(check_id,settings_sha256,checkpoint_json)
+                    VALUES(%s,%s,%s) ON CONFLICT(check_id) DO UPDATE SET settings_sha256=EXCLUDED.settings_sha256,
+                      checkpoint_json=EXCLUDED.checkpoint_json,updated_at=now()''',
+                    [job.check_id,settings_digest(job),_jsonb(value)])
+
+    def defer_continuation(self,job:CheckJob):
+        with self.connect() as connection:
+            connection.execute('''UPDATE web_source_checks SET status='queued',attempt_count=GREATEST(0,attempt_count-1),
+                lease_token=NULL,lease_expires_at=NULL,heartbeat_at=NULL,error_message=NULL,updated_at=now()
+                WHERE id=%s AND status='processing' AND lease_token=%s''',[job.check_id,job.lease_token])
 
     def previous_snapshot_pages(self, source_id: str) -> tuple[str | None, list[PreviousPage]]:
         with self.connect() as connection:
@@ -827,7 +872,7 @@ class WebCaptureDatabase:
                     UPDATE web_sources
                     SET next_check_at = CASE
                           WHEN monitoring_status = 'active'
-                            THEN now() + make_interval(mins => check_interval_minutes)
+                            THEN now() + make_interval(mins => LEAST(check_interval_minutes,1440))
                           ELSE NULL
                         END,
                         updated_at = now()
@@ -839,6 +884,7 @@ class WebCaptureDatabase:
     @staticmethod
     def _insert_page_version(connection: Any, job: CheckJob, page: CapturedPage) -> str:
         capture_metadata = {
+            "visualRenderer":"captured-html-print-v1",
             "renderer": "http-ssr",
             "normalizedHtmlSha256": page.normalized_sha256,
             "normalizedHtmlStoragePath": str(page.normalized_storage_path),
@@ -980,11 +1026,11 @@ class WebCaptureDatabase:
             SET last_checked_at = now(),
                 next_check_at = CASE
                   WHEN monitoring_status = 'active'
-                    THEN now() + make_interval(mins => check_interval_minutes)
+                    THEN now() + make_interval(mins => CASE WHEN %s='partial' THEN LEAST(check_interval_minutes,15) ELSE check_interval_minutes END)
                   ELSE NULL
                 END,
                 updated_at = now()
             WHERE id = %s
             """,
-            [job.source_id],
+            [summary.get('status','completed'),job.source_id],
         )

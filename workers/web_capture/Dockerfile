@@ -5,6 +5,7 @@ WORKDIR /app/workers/web_capture
 
 RUN apt-get update \
   && apt-get dist-upgrade -y \
+  && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core=2.37-8 poppler-utils=25.03.0-5+deb13u4 \
   && rm -rf /var/lib/apt/lists/* \
   && python -m pip install --no-cache-dir --upgrade \
     pip==26.2.1 \

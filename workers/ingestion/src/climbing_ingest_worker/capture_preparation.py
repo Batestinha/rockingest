@@ -55,7 +55,8 @@ def publish(source: Path, target: Path, digest: str):
 def next_preparation(db):
     with db.connect() as conn:
         row = conn.execute("""SELECT id FROM capture_preparation_jobs WHERE rockingest_automation_allowed()
-            AND (state='queued' OR (state='running' AND lease_expires_at<now()))
+            AND (state='queued' OR (state='running' AND lease_expires_at<now()) OR
+              (state='failed' AND completed_at<=now()-interval '24 hours'))
             ORDER BY created_at,id LIMIT 1""").fetchone()
         return str(row['id']) if row else None
 
@@ -113,7 +114,8 @@ def process_preparation(db, job_id: str, storage_dir: Path):
         job = conn.execute("""UPDATE capture_preparation_jobs SET state='running',lease_token=%s,
             lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
             rockingest_automation_allowed() AND
-            (state='queued' OR (state='running' AND lease_expires_at<now())) RETURNING *""", [token, job_id]).fetchone()
+            (state='queued' OR (state='running' AND lease_expires_at<now()) OR
+              (state='failed' AND completed_at<=now()-interval '24 hours')) RETURNING *""", [token, job_id]).fetchone()
         if not job:
             return
         capture = conn.execute("UPDATE source_captures SET state='preparing',updated_at=now() WHERE id=%s RETURNING *", [job['capture_id']]).fetchone()

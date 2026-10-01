@@ -22,7 +22,6 @@ from .codex_jobs import retry_delay_seconds, sanitized_error_code
 from .codex_review import _run_codex_exec_locked
 from .heavy_job import heavy_job_lease
 
-MODEL = "gpt-5.6-sol"
 EFFORT = "high"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 LEASE_SECONDS = 900
@@ -410,6 +409,9 @@ def _retry_assignments(input_json: dict[str, Any], page_id: str) -> list[tuple[s
 
 def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
     with conn.transaction():
+        conn.execute("""UPDATE topo_record_jobs SET state='queued',attempt_count=0,error_code=NULL
+            WHERE state='failed' AND next_retry_at<=now() AND rockingest_cycle_allowed(ingestion_run_id)
+              AND error_code NOT IN('stale_topo_job','stale_topo_inventory')""")
         row = conn.execute("""SELECT * FROM topo_record_jobs
             WHERE (state='queued' AND next_retry_at<=now()) OR
                   (state='running' AND lease_expires_at<now())
@@ -417,7 +419,7 @@ def _claim(conn: psycopg.Connection) -> dict[str, Any] | None:
         if row is None:
             return None
         if row["attempt_count"] >= 4:
-            conn.execute("UPDATE topo_record_jobs SET state='failed',error_code='attempt_limit',updated_at=now() WHERE id=%s", [row["id"]])
+            conn.execute("UPDATE topo_record_jobs SET state='failed',error_code='attempt_limit',next_retry_at=now()+interval '24 hours',updated_at=now() WHERE id=%s", [row["id"]])
             return None
         conn.execute("""UPDATE topo_record_jobs SET state='running',attempt_count=attempt_count+1,
             lease_expires_at=now()+(%s * interval '1 second'),error_code=NULL,updated_at=now() WHERE id=%s""", [LEASE_SECONDS, row["id"]])
@@ -435,8 +437,11 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
         prompt = _prompt(kind, page, image_name, raw_name, staged_regions)
         prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
         text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
-                                      run_id=str(job["id"]), model_override=MODEL,
-                                      reasoning_effort=EFFORT)
+                                      run_id=str(job["id"]),
+                                      task="topo_extraction" if kind == "extraction" or page.get("retryKind") == "extraction" else "topo_verification",
+                                      images=(workspace / image_name,), reasoning_effort=EFFORT)
+    from .agent_runtime import last_attempt_metadata
+    origin = last_attempt_metadata()
     try:
         output = parse_output(text, "source_census" if kind == "discrepancy_retry" and
                               page.get("retryKind") == "source_census" else kind)
@@ -455,12 +460,12 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
         conn.execute("""INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,pass_number,
             source_evidence_sha256,source_sha256,run_sha256,inventory_sha256,image_sha256,
             raw_sha256,model,reasoning_effort,
-            prompt_sha256,output_json,output_sha256)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            prompt_sha256,output_json,output_sha256,agent_call_id,agent_output_sha256)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             [job["id"], page["id"], kind, pass_number, job["source_evidence_sha256"], job["source_sha256"],
              job["run_sha256"],job["inventory_sha256"],
-             page["imageSha256"], page.get("rawSha256"), MODEL, EFFORT, sha256(prompt.encode()),
-             Jsonb(payload), sha256(canonical(payload))])
+             page["imageSha256"], page.get("rawSha256"), origin["model"], EFFORT, sha256(prompt.encode()),
+             Jsonb(payload), sha256(canonical(payload)),origin['callId'],sha256(text.encode())])
         conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+(%s * interval '1 second'),
             updated_at=now() WHERE id=%s AND state='running'""", [LEASE_SECONDS, job["id"]])
 
@@ -514,9 +519,16 @@ def run_once(database_url: str) -> bool:
                 if isinstance(error, (ValueError, json.JSONDecodeError)):
                     code = "malformed_topo_pass"
                 delay = retry_delay_seconds(error, int(job["attempt_count"]) + 1)
+                from .agent_runtime import is_waiting_error
+                if is_waiting_error(error):
+                    with conn.transaction():
+                        conn.execute("""UPDATE topo_record_jobs SET state='queued',attempt_count=GREATEST(0,attempt_count-1),
+                            next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s,updated_at=now()
+                            WHERE id=%s""",[max(60,delay),code,job["id"]])
+                    return True
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET state=CASE WHEN attempt_count>=4 THEN 'failed'
-                        ELSE 'queued' END,next_retry_at=now()+(%s * interval '1 second'),
+                        ELSE 'queued' END,next_retry_at=now()+(CASE WHEN attempt_count>=4 THEN 86400 ELSE %s END * interval '1 second'),
                         lease_expires_at=NULL,error_code=%s,updated_at=now() WHERE id=%s""",
                         [delay, code, job["id"]])
                 print(f"Topo job {job['id']} deferred: {code}", file=sys.stderr)

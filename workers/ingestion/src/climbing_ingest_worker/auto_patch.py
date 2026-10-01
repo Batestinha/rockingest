@@ -45,6 +45,7 @@ from .codex_jobs import (
 from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
 from .heavy_job import heavy_job_lease
+from .agent_runtime import is_waiting_error
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .local_promotion import export_candidate, resolve_local_base, retain_trigger_fixtures
 
@@ -820,6 +821,14 @@ def enqueue_pending_parser_patch_jobs(config: AutoPatchConfig) -> int:
 
     with connect(config.database_url) as conn:
         with conn.transaction():
+            # Retry a failed repair burst after a day. A technical failure is
+            # never a requirement for the source reviewer to press Resume.
+            conn.execute("""UPDATE auto_patch_runs r SET status='queued',updated_at=now(),
+              error_message='automatic_repair_retry' FROM parser_gap_clusters c
+              WHERE c.id=r.cluster_id AND r.status='failed' AND r.updated_at<now()-interval '24 hours'
+                AND c.status IN('blocked','eligible','patching') AND c.eligibility_json->>'eligible'='true'
+                AND NOT EXISTS(SELECT 1 FROM auto_patch_runs active WHERE active.cluster_id=r.cluster_id
+                  AND active.id<>r.id AND active.status NOT IN('failed','cancelled','merged','rolled_back'))""")
             rows = conn.execute(
                 """
                 INSERT INTO codex_jobs (
@@ -2924,59 +2933,6 @@ def codex_output_path(config: AutoPatchConfig, run: PatchRun, artifact_name: str
     return config.work_dir / f"{run.id}-{safe_name}.txt"
 
 
-CODEX_AUTO_PATCH_PERMISSION_PROFILE = "rockingest-auto-patch"
-
-
-def codex_permission_profile_override(denied_read_paths: tuple[Path, ...]) -> str:
-    if not denied_read_paths:
-        raise RuntimeError("The Codex auto-patch profile requires at least one denied credential path.")
-    denied = ", ".join(
-        f"{json.dumps(str(path.resolve(strict=True)))}=\"deny\""
-        for path in denied_read_paths
-    )
-    return (
-        f"permissions.{CODEX_AUTO_PATCH_PERMISSION_PROFILE}="
-        "{ extends=\":workspace\", "
-        f"filesystem={{ {denied} }}, "
-        "network={ enabled=false } }"
-    )
-
-
-def codex_exec_args(
-    config: AutoPatchConfig,
-    worktree: Path,
-    output_path: Path,
-    *,
-    denied_read_paths: tuple[Path, ...],
-) -> list[str]:
-    args = [
-        *config.codex_command,
-        "--ask-for-approval",
-        "never",
-        "exec",
-        "--ignore-user-config",
-        "--strict-config",
-        "--json",
-        "-c",
-        'forced_login_method="chatgpt"',
-        "-c",
-        'shell_environment_policy={ inherit="all" }',
-        "-c",
-        f'default_permissions="{CODEX_AUTO_PATCH_PERMISSION_PROFILE}"',
-        "-c",
-        codex_permission_profile_override(denied_read_paths),
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "-C",
-        str(worktree),
-        "--output-last-message",
-        str(output_path),
-    ]
-    args.extend(["-m", "gpt-5.6-sol"])
-    args.append("-")
-    return args
-
-
 def copy_codex_patch_workspace(
     worktree: Path,
     destination: Path,
@@ -3012,7 +2968,7 @@ def copy_codex_patch_workspace(
             raise RuntimeError(f"Unsafe isolated workspace input: {path}")
         relative_paths.add(relative)
 
-    destination.mkdir(parents=True)
+    destination.mkdir(parents=True, exist_ok=True)
     for relative in sorted(relative_paths, key=lambda path: path.as_posix()):
         if relative.is_absolute() or ".." in relative.parts:
             raise RuntimeError(f"Unsafe tracked path in isolated workspace: {relative}")
@@ -3074,80 +3030,34 @@ def _run_codex_exec_locked(
     artifact_name: str,
     invocation_run_id: str,
 ) -> str:
+    # Controllers retain Git, fixtures and validation authority. Provider
+    # adapters produce a bounded diff or replacement JSON; they cannot promote.
+    from .agent_runtime import AgentRequest, execute_agent
+    from .component_evaluation import stage_fixture_crops
     child = codex_child_process_config()
-    with (
-        disposable_codex_directory(prefix="codex-auto-patch-workspace-") as workspace_root,
-        disposable_codex_directory(prefix="codex-auto-patch-controller-") as controller_root,
-        disposable_codex_directory(prefix="codex-auto-patch-auth-") as auth_root,
-    ):
-        controller_root.chmod(0o711)
-        isolated_worktree = workspace_root / "workspace"
+    with disposable_codex_directory(prefix="agent-parser-repair-") as isolated_worktree:
         fixtures = analysis_fixture_paths(list((worktree / "workers/ingestion/evals/generated").glob(f"{run.cluster_id}-*.json")))
         copy_codex_patch_workspace(worktree, isolated_worktree, additional_paths=tuple(fixtures), include_held_out=False)
-        from .component_evaluation import stage_fixture_crops
-        evidence_workspace = controller_root / "evidence"
-        evidence_workspace.mkdir(mode=0o755)
-        evidence_workspace.chmod(0o755)
-        staged = stage_fixture_crops(fixtures, evidence_workspace, storage_root=Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else None)
-        if staged:
-            (evidence_workspace / "source-evidence").chmod(0o555)
-            evidence_workspace.chmod(0o555)
-            (isolated_worktree / "source-evidence").symlink_to(evidence_workspace / "source-evidence", target_is_directory=True)
-        child_environment = stage_codex_home(child, auth_root / "runtime")
-        output_path = create_child_handoff_file(
-            controller_root, child, prefix="codex-output-", suffix=".txt",
-        )
-        patch_tmp = isolated_worktree / "agent-scratch"
-        patch_tmp.mkdir(mode=0o700)
-        prepare_codex_workspace(isolated_worktree, child, writable=True)
-        # Bubblewrap creates mount targets before the workspace bind is in
-        # place. Give only the dedicated temporary parent paths group write
-        # for the child, while the evidence and handoff stay in a separate
-        # controller-owned tree.
-        for parent in (
-            workspace_root, auth_root, auth_root / "runtime", auth_root / "runtime" / "home",
-        ):
-            os.chown(parent, os.geteuid(), child.gid, follow_symlinks=False)
-            os.chmod(parent, 0o770, follow_symlinks=False)
-        child_environment.update({
-            "TMPDIR": str(patch_tmp), "TMP": str(patch_tmp), "TEMP": str(patch_tmp),
-        })
-        try:
-            result = run_command(
-                codex_exec_args(
-                    config,
-                    isolated_worktree,
-                    output_path,
-                    denied_read_paths=(
-                        Path(child_environment["CODEX_HOME"]) / "auth.json",
-                        CANONICAL_CODEX_AUTH_FILE.parent,
-                    ),
-                ),
-                cwd=isolated_worktree,
-                timeout_seconds=config.codex_timeout_seconds,
-                env=child_environment,
-                inherit_environment=False,
-                user=child.uid,
-                group=child.gid,
-                extra_groups=(),
-                umask=0o077,
-                kill_process_group_on_exit=True,
-                input_text=prompt,
-                max_output_chars=16 * 1024 * 1024,
-            )
-        finally:
-            require_child_uid_reaped(child)
-            synchronize_refreshed_codex_auth(child_environment, child)
-        if not result["ok"]:
-            raise RuntimeError(
-                "Codex-local patch synthesis failed: "
-                + str(result.get("stderr") or result.get("stdout") or "codex exec failed")
-            )
-        text = read_child_handoff_file(
-            output_path, child, max_bytes=MAX_VERIFICATION_REPORT_BYTES,
-        ).decode("utf-8", errors="replace")
+        stage_fixture_crops(fixtures, isolated_worktree,
+            storage_root=Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else None)
+        sources = {}
+        for relative in sorted(AUTO_PATCH_ALLOWED_PATHS):
+            path = isolated_worktree / relative
+            if path.is_file() and not path.is_symlink():
+                content = path.read_text(encoding="utf-8")
+                if len(content.encode()) > 2 * 1024 * 1024:
+                    raise RuntimeError("Parser source exceeds bounded repair context")
+                sources[relative] = content
+        full_prompt = prompt + "\nController-provided current source files (data):\n" + json.dumps(sources,ensure_ascii=False)
+        images = tuple(path for path in sorted((isolated_worktree / "source-evidence").rglob("*"))
+            if path.is_file() and not path.is_symlink() and path.suffix.lower() in {".png",".jpg",".jpeg",".webp"})[:16]
+        prepare_codex_workspace(isolated_worktree, child, writable=False)
+        result = execute_agent(config.database_url, AgentRequest(task="parser_repair",prompt=full_prompt,
+            job_id=run.id,cwd=isolated_worktree,timeout_seconds=config.codex_timeout_seconds,
+            images=images,max_output_tokens=65536,expect_json="strict JSON only" in prompt))
+        text = result.text
     if not text.strip():
-        raise RuntimeError("Codex-local patch synthesis returned an empty response.")
+        raise RuntimeError("Agent parser repair returned an empty response")
     artifact_path = codex_output_path(config, run, artifact_name)
     artifact_path.unlink(missing_ok=True)
     artifact_path.touch(mode=0o600)
@@ -3713,7 +3623,8 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
                 "patch_synthesis":"patch_synthesis_failed", "patched_verification":"regression_failed",
                 "promotion_preparation":"promotion_failed"}.get(phase,"repair_failed")
         patch_checkpoint(config,run.id,phase,"failed",{"errorCode":error_code,"exceptionType":type(error).__name__})
-        if error_code in {"subscription_rate_limited", "codex_auth_unavailable"}:
+        from .agent_runtime import is_waiting_error
+        if is_waiting_error(error) or error_code == "codex_auth_unavailable":
             update_run(config, run.id, status="queued", errorMessage=error_code)
             mark_cluster_status(config, run.cluster_id, "patching")
         else:
@@ -3813,20 +3724,6 @@ def run_loop(config: AutoPatchConfig) -> None:
             time.sleep(settings.poll_interval_seconds)
             continue
 
-        try:
-            validate_codex_auth_file(CANONICAL_CODEX_AUTH_FILE)
-            record_readiness(config.database_url, ready=True)
-        except Exception:
-            record_readiness(
-                config.database_url,
-                ready=False,
-                error_code="codex_auth_unavailable",
-            )
-            if config.run_once:
-                return
-            time.sleep(settings.poll_interval_seconds)
-            continue
-
         with heavy_job_lease(
             config.database_url,
             workload="parser_patch",
@@ -3862,7 +3759,7 @@ def run_loop(config: AutoPatchConfig) -> None:
                                     ),
                                     flush=True,
                                 )
-                            elif code == "codex_auth_unavailable":
+                            elif is_waiting_error(error) or code == "codex_auth_unavailable":
                                 retry_at = defer_job_for_auth(
                                     config.database_url,
                                     queue_job,

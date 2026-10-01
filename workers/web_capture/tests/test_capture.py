@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from climbing_web_capture.capture import CaptureFailure, CaptureLimits, WebCaptureEngine
+from climbing_web_capture.capture import CaptureFailure, CaptureYield, CaptureLimits, WebCaptureEngine
 from climbing_web_capture.config import WebCaptureConfig
 from climbing_web_capture.models import CheckJob, PreviousPage
 from climbing_web_capture.storage import ContentAddressedStore, canonical_json_bytes
@@ -143,6 +143,39 @@ def previous_pages_from(result: object) -> list[PreviousPage]:
 
 
 class CaptureTests(unittest.TestCase):
+    def checkpoint_engine(self,progress,clock):
+        return WebCaptureEngine(config=replace(self.config,work_quantum_seconds=120),
+            store=ContentAddressedStore(self.storage_dir),client_factory=lambda _policy:self.client,
+            resolver=lambda _host,_port:['93.184.216.34'],now=lambda:FIXED_NOW,sleeper=lambda _seconds:None,
+            monotonic=clock,checkpoint_load=lambda _job:progress.get('value'),
+            checkpoint_save=lambda _job,value:progress.update(value=value))
+
+    def test_checkpoint_continues_after_restart_without_recapturing_completed_pages(self):
+        progress={};times=iter([0.0,61.0])
+        with self.assertRaises(CaptureYield):self.checkpoint_engine(progress,lambda:next(times)).capture(self.job,[])
+        first=progress['value']['pages'][0]
+        self.assertEqual(first['normalized_url'],'https://guide.example/')
+        self.site.requests.clear()
+        result=self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertEqual([p.normalized_url for p in result.pages],['https://guide.example/','https://guide.example/page/2'])
+        self.assertEqual(result.pages[0].screenshot_sha256,first['screenshot_sha256'])
+        self.assertFalse(any(str(request.url)=='https://guide.example/' for request in self.site.requests))
+
+    def test_corrupt_checkpoint_is_recaptured_without_accepting_substituted_evidence(self):
+        progress={};times=iter([0.0,61.0])
+        with self.assertRaises(CaptureYield):self.checkpoint_engine(progress,lambda:next(times)).capture(self.job,[])
+        corrupt=progress['value']['pages'][0];corrupt['raw_sha256']='0'*64
+        result=self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertNotEqual(result.pages[0].raw_sha256,corrupt['raw_sha256'])
+        self.assertEqual(len(result.pages),2)
+
+    def test_section_scope_keeps_neighboring_sitemap_pages_outside_review(self):
+        job=replace(self.job,start_url='https://guide.example/page/2',normalized_url='https://guide.example/page/2',
+                    crawl_config={'scope':'section','captureAssets':False})
+        result=self.engine.capture(job,[])
+        self.assertEqual([p.normalized_url for p in result.pages],['https://guide.example/page/2'])
+        self.assertFalse(any(str(request.url)=='https://guide.example/' for request in self.site.requests))
+
     def test_default_limits_cover_large_guides_and_respect_worker_overrides(self) -> None:
         config = WebCaptureConfig(database_url="postgresql://unused", storage_dir=Path("/unused"))
         limits = CaptureLimits.from_job(config, {})

@@ -91,8 +91,10 @@ COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
 RUN npm ci
-RUN npm install -g @openai/codex@0.153.4 \
-  && test "$(codex --version | awk '{print $2}')" = "0.153.4"
+RUN npm install -g --allow-scripts=@anthropic-ai/claude-code @openai/codex@0.153.4 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 \
+  && test "$(codex --version | awk '{print $2}')" = "0.153.4" \
+  && test "$(claude --version | awk '{print $1}')" = "2.1.286" \
+  && test "$(gemini --version)" = "0.62.0"
 
 # Dependency installation is cached independently from candidate source.
 RUN python3 -m venv .venv \
@@ -144,7 +146,8 @@ RUN git init -b main \
   && git reset --hard FETCH_HEAD \
   && git config topomare.repository rockingest
 
-RUN groupadd --gid 62010 codex-child \
+RUN groupadd --gid 62005 rockingest \
+  && groupadd --gid 62010 codex-child \
   && useradd --uid 62010 --gid 62010 --home-dir /var/lib/rockingest/codex-child --create-home \
     --shell /usr/sbin/nologin codex-child \
   && install -d -o 62010 -g 62010 -m 0700 /var/lib/rockingest/codex-child/.codex \

@@ -79,6 +79,9 @@ async function makeCompletedIntent(): Promise<void> {
       ON copy.source_document_id=d.id AND copy.prepared_sha256=d.sha256
     WHERE d.status='processed' AND rockingest_automation_allowed()
       AND NOT EXISTS(SELECT 1 FROM source_purge_intents i WHERE i.source_document_id=d.id)
+      AND NOT EXISTS(SELECT 1 FROM approved_delivery_outbox o WHERE o.state<>'delivered'
+        AND (o.source_document_id=d.id OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.payload_json->'facts') f
+          WHERE f->'approval'->>'documentId'=d.id::text OR f->'citation'->>'sourceDocumentId'=d.id::text)))
       AND NOT EXISTS(SELECT 1 FROM source_retirements ret WHERE ret.source_id=d.id OR EXISTS(
         SELECT 1 FROM web_snapshots s WHERE s.source_document_id=d.id AND s.web_source_id=ret.source_id))
     ORDER BY d.created_at,d.id LIMIT 20 OFFSET $1`,[completedScanOffset])).rows as Row[];

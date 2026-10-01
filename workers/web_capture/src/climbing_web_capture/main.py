@@ -6,7 +6,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from .capture import WebCaptureEngine
+from .capture import WebCaptureEngine,CaptureYield
 from .config import WebCaptureConfig
 from .db import WebCaptureDatabase
 from .models import CheckJob
@@ -110,6 +110,10 @@ def process_one(
                     finalized["snapshotId"],
                 )
         return True
+    except CaptureYield:
+        database.defer_continuation(job)
+        logger.info('Capture checkpoint saved; check %s will continue automatically.',job.check_id)
+        return True
     except Exception as error:
         logger.exception("Web source check %s failed.", job.check_id)
         try:
@@ -132,7 +136,7 @@ def main() -> None:
         storage_dir=config.storage_dir,
     )
     store = ContentAddressedStore(config.storage_dir)
-    engine = WebCaptureEngine(config=config, store=store)
+    engine = WebCaptureEngine(config=config, store=store,checkpoint_load=database.load_checkpoint,checkpoint_save=database.save_checkpoint)
     qr_capture = QrCaptureWorker(database,config,store)
     shutdown = ShutdownState()
 

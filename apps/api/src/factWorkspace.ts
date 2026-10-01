@@ -1,0 +1,282 @@
+import {FactWorkspaceSchema,type FactWorkspace,type SourceFactSubject as ReviewSubject,type ReviewFact,FactDecisionInputSchema} from '@topomare/rockingest-core';
+import {evidenceHash,evidenceDate,EvidenceReviewError,type EvidenceClient} from './evidenceReviewStore.js';
+import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
+import {storageSha256} from './topoRecordStore.js';
+
+type Row=Record<string,any>;
+type Approval={id:string;actorUserId:string;documentId:string;factSha256:string;evidenceSha256:string;kind:'fact_decision'|'topo_export'};
+export type BoundFact=ReviewFact&{approval:Approval|null};
+type BoundSubject=Omit<ReviewSubject,'facts'>&{facts:BoundFact[]};
+export type BoundWorkspace=Omit<FactWorkspace,'subjects'>&{subjects:BoundSubject[];sourceSha256:string|null};
+const record=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
+const list=(value:unknown):Row[]=>Array.isArray(value)?value.filter(item=>item&&typeof item==='object') as Row[]:[];
+const unwrap=(value:unknown):unknown=>value&&typeof value==='object'&&!Array.isArray(value)&&'value' in value?record(value).value:value;
+const text=(value:unknown)=>typeof unwrap(value)==='string'?String(unwrap(value)):'';
+const internalFields=new Set(['entityType','selectedValues','sourceColumns','tableContext','confidence','raw','citations',
+  'sourceNameState','sourceBlankNameVerified','sourceLabelVerified','normalization','gradeState','nameState',
+  'firstAscentState','descriptionState','labelState','sourcePageId','sourceUnitKey','extractionVersion','sourceContextText']);
+
+export async function factSource(client:EvidenceClient,id:string){
+  const web=(await client.query(`SELECT id,display_name,start_url,next_check_at,monitoring_status,
+    (SELECT status FROM web_snapshots s WHERE s.web_source_id=w.id AND s.source_document_id IS NOT NULL
+      AND ${availableWebSnapshotSql('s')} ORDER BY captured_at DESC,id DESC LIMIT 1) AS capture_status,
+    (SELECT source_document_id FROM web_snapshots s WHERE s.web_source_id=w.id AND s.source_document_id IS NOT NULL
+      AND ${availableWebSnapshotSql('s')} ORDER BY captured_at DESC,id DESC LIMIT 1) AS document_id,
+    (SELECT status FROM web_source_checks c WHERE c.web_source_id=w.id ORDER BY created_at DESC,id DESC LIMIT 1) AS check_status
+    FROM web_sources w WHERE id=$1`,[id])).rows[0] as Row|undefined;
+  if(web)return {sourceId:id,kind:'web' as const,documentId:web.document_id as string|null,name:String(web.display_name),
+    url:String(web.start_url),nextCheck:web.next_check_at,paused:web.monitoring_status==='paused',
+    capturing:web.capture_status==='partial'||['queued','processing','failed'].includes(String(web.check_status))};
+  const file=(await client.query(`SELECT d.id,d.original_filename,c.id AS capture_id,l.display_name
+    FROM source_documents d LEFT JOIN source_captures c ON c.source_document_id=d.id
+    LEFT JOIN source_labels l ON l.source_id=d.id OR l.source_id=c.id
+    WHERE d.id=$1 OR c.id=$1 ORDER BY c.created_at LIMIT 1`,[id])).rows[0] as Row|undefined;
+  if(file)return {sourceId:id,kind:'file' as const,documentId:String(file.id),name:String(file.display_name??file.original_filename),
+    url:null,nextCheck:null,paused:false,capturing:false};
+  const pending=(await client.query(`SELECT c.filename,l.display_name FROM source_captures c
+    LEFT JOIN source_labels l ON l.source_id=c.id WHERE c.id=$1`,[id])).rows[0] as Row|undefined;
+  if(pending)return {sourceId:id,kind:'file' as const,documentId:null,name:String(pending.display_name??pending.filename),url:null,nextCheck:null,paused:false,capturing:true};
+  throw new EvidenceReviewError(404,'source_not_found','Source does not exist.');
+}
+
+/** Stable source-local identity. Repeated ambiguous anchors remain separate. */
+export function subjectAnchor(input:{kind:string;fields:Row;citation:Row;page:Row;fallback:string}):string{
+  const printed=unwrap(input.fields.sourceLabel??input.fields.label);
+  const label=typeof printed==='number'?String(printed):text(printed);
+  const locator=record(input.citation.sourceLocator??input.citation.locator);
+  const name=text(input.fields.name);
+  const context=[text(input.fields.areaName),text(input.fields.cragName),text(input.fields.sectorName),text(input.fields.wallName)];
+  return evidenceHash({kind:input.kind,origin:input.page.source_url??input.page.page_number,
+    context,identity:label?{label}:name?{name}:{table:locator.tableKey??null,row:locator.rowIndex??null,fallback:input.fallback}});
+}
+
+export function factBinding(subjectKey:string,field:string,value:unknown,citation:unknown,uncertain:boolean){
+  return evidenceHash({subjectKey,field,value,citation,uncertain});
+}
+export function sourceReviewState(readyFacts:number,processing:boolean):FactWorkspace['status']{
+  return readyFacts>0?'ready_for_review':processing?'processing':'approved';
+}
+
+function activityFor(state:Row,processing:boolean){
+  if(state.paused)return 'Background processing is paused';
+  if(state.waiting_code){const code=String(state.waiting_code);
+    if(code.includes('budget'))return 'Waiting for the monthly API budget to reset';
+    if(code.includes('auth'))return 'Waiting for a provider connection';
+    if(code.includes('rate')||code.includes('quota'))return 'Waiting for provider capacity';
+    return 'Recovery is underway';}
+  if(state.run_status==='queued')return 'Preparing the source';
+  if(state.run_status==='processing')return 'Capturing and extracting facts';
+  return processing?'Verifying facts and source coverage':'No new facts await review';
+}
+
+export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,requestedDocumentId?:string,
+  options:{includeRemoved?:boolean}={}):Promise<BoundWorkspace>{
+  const source=await factSource(client,sourceId);
+  const versions=source.kind==='web'?(await client.query(`SELECT s.source_document_id AS "documentId",s.captured_at AS "capturedAt",
+    (SELECT count(*)::int FROM fact_decisions d WHERE d.source_document_id=s.source_document_id AND d.decision='approved') AS "approvedFacts"
+      FROM web_snapshots s WHERE s.web_source_id=$1 AND s.source_document_id IS NOT NULL AND ${availableWebSnapshotSql('s')}
+    ORDER BY s.captured_at DESC,s.id DESC`,[sourceId])).rows as Row[]:[];
+  if(requestedDocumentId&&requestedDocumentId!==source.documentId&&!versions.some(version=>version.documentId===requestedDocumentId))
+    throw new EvidenceReviewError(404,'source_version_not_found','This version belongs to a different source.');
+  const documentId=requestedDocumentId??source.documentId;
+  const versionIndex=versions.findIndex(version=>version.documentId===documentId);
+  const empty:BoundWorkspace={sourceId,documentId,runId:null,sourceSha256:null,displayName:source.name,status:'processing',
+    activity:'Capturing and preparing the source',processing:true,pendingFacts:0,nextCheckAt:source.nextCheck?evidenceDate(source.nextCheck):null,
+    subjects:[],pages:[],versions:[],deliveries:[]};
+  if(!documentId)return empty;
+  const document=(await client.query('SELECT id,sha256 FROM source_documents WHERE id=$1',[documentId])).rows[0] as Row;
+  const run=(await client.query(`SELECT r.*,c.state AS cycle_state FROM ingestion_runs r LEFT JOIN source_cycles c ON c.id=r.id
+    WHERE r.source_document_id=$1 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId])).rows[0] as Row|undefined;
+  if(!run)return {...empty,sourceSha256:document.sha256};
+  const pages=(await client.query(`SELECT p.*,rockingest_page_review_complete(p.id) AS verified,
+    rockingest_review_input_sha256(p.id) AS input_sha256,
+    (SELECT context_sha256 FROM runtime_review_completion_receipts r WHERE r.source_page_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) AS context_sha256
+    FROM source_pages p WHERE ingestion_run_id=$1 ORDER BY page_number,id`,[run.id])).rows as Row[];
+  const pageById=new Map(pages.map(page=>[String(page.id),page]));
+  const revision=(await client.query(`SELECT r.*,a.id AS approval_id,a.approved_by_user_id AS reviewer_user_id,a.artifact AS approved_artifact
+    FROM topo_record_revisions r LEFT JOIN topo_export_approvals a ON a.revision_id=r.id
+    WHERE r.source_document_id=$1 AND r.ingestion_run_id=$2 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId,run.id])).rows[0] as Row|undefined;
+  const candidates=(await client.query(`SELECT c.*,p.proposed_decision_json FROM candidate_entities c
+    LEFT JOIN LATERAL(SELECT proposed_decision_json FROM codex_candidate_decision_proposals
+      WHERE candidate_entity_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1)p ON true
+    WHERE c.ingestion_run_id=$1 ORDER BY c.source_page_id,c.id`,[run.id])).rows as Row[];
+  const decisions=(await client.query(`SELECT d.*,v.supported,v.rationale,v.evidence_sha256 AS verified_evidence_sha256
+    FROM fact_decisions d LEFT JOIN LATERAL(SELECT * FROM fact_correction_verifications v
+      WHERE v.decision_id=d.id ORDER BY created_at DESC,id DESC LIMIT 1)v ON true
+    WHERE d.source_document_id=ANY($1::uuid[]) ORDER BY d.created_at DESC,d.id DESC`,[
+      [...new Set([documentId,...versions.slice(versionIndex+1).map(version=>String(version.documentId))])]])).rows as Row[];
+  const independent=Boolean(revision?.independent_receipt);
+  const rawSubjects:{key:string;kind:string;fields:Row;citations:Row;page:Row;uncertain:boolean;legacy:Row|null;ready:boolean}[]=[];
+  if((independent||revision?.approval_id)&&list(revision?.records).length){
+    for(const item of list(revision!.records)){
+      const cited=record(item.citations),first=Object.values(cited).map(record).find(value=>value.pageId);
+      const page=pageById.get(String(first?.pageId));if(!page)continue;
+      const fields={...record(item.fields),kind:item.kind};
+      const key=subjectAnchor({kind:item.kind,fields,citation:first??{},page,fallback:String(item.sourceUnitKey)});
+      const legacy=revision!.approval_id?list(revision!.approved_artifact?.records).find(old=>old.key===item.key)??null:null;
+      const issues=list(revision!.independent_receipt?.issues).filter(issue=>issue.recordKey===item.key||issue.sourceUnitKey===item.sourceUnitKey);
+      rawSubjects.push({key,kind:String(item.kind),fields,citations:cited,page,uncertain:issues.length>0,
+        legacy:legacy?{record:legacy,id:revision!.approval_id,actor:revision!.reviewer_user_id}:null,
+        ready:page.verified===true||Boolean(legacy)});
+    }
+  }else{
+    for(const candidate of candidates){
+      const page=pageById.get(String(candidate.source_page_id));if(!page)continue;
+      const payload=record(candidate.raw_payload),fields:Row={...record(payload.selectedValues??payload),kind:candidate.entity_type};
+      const citation=list(candidate.source_citations)[0]??{};
+      const cited=Object.fromEntries(Object.keys(fields).map(field=>[field,list(record(fields[field]).citations)[0]??citation]));
+      const key=subjectAnchor({kind:String(candidate.entity_type),fields,citation,page,fallback:String(candidate.id)});
+      rawSubjects.push({key,kind:String(candidate.entity_type),fields,citations:cited,page,
+        uncertain:!candidate.proposed_decision_json||candidate.proposed_decision_json.decision==='needs_more_context'||Number(candidate.confidence)<0.7,
+        legacy:null,ready:page.verified===true});
+    }
+  }
+  const repeats=new Map<string,number>();for(const subject of rawSubjects)repeats.set(subject.key,(repeats.get(subject.key)??0)+1);
+  const subjects:BoundSubject[]=rawSubjects.map((subject,index)=>{
+    const ambiguous=(repeats.get(subject.key)??0)>1;
+    const key=ambiguous?`${subject.key}:${index}`:subject.key;
+    const facts:BoundFact[]=Object.entries(subject.fields).filter(([field])=>!internalFields.has(field)).map(([field,raw])=>{
+      const cited=record(subject.citations[field]??Object.values(subject.citations)[0]);
+      const quote=String(cited.sourceText??cited.source_text??subject.page.text_content??'').slice(0,16000);
+      const locator=record(cited.locator??cited.sourceLocator??cited.boundingBox);
+      const evidenceSha256=evidenceHash({sourceSha256:document.sha256,pageInputSha256:subject.page.input_sha256,
+        quote,locator,contextSha256:subject.page.context_sha256??null});
+      const citation={sourceDocumentId:documentId,pageId:String(subject.page.id),pageNumber:Number(subject.page.page_number),sourceText:quote,
+        locator,evidenceSha256,imageUrl:subject.page.image_storage_path?`/api/workspace/v1/source-pages/${subject.page.id}/image`:null};
+      let value=unwrap(raw)??null;
+      const sourceUncertain=subject.uncertain||ambiguous;
+      const latest=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&decision.source_document_id===documentId);
+      const correction=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&
+        decision.source_document_id===documentId&&decision.decision==='corrected'&&decision.evidence_sha256===evidenceSha256)??null;
+      if(correction)value=correction.value_json;
+      const uncertain=sourceUncertain||correction?.supported===false;
+      const factSha256=factBinding(key,field,value,citation,uncertain);
+      const ready=subject.ready&&(!correction||correction.verified_evidence_sha256===evidenceSha256);
+      const exact=latest&&latest.fact_sha256===factSha256&&latest.evidence_sha256===evidenceSha256?latest:null;
+      const previous=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&decision.decision==='approved');
+      const carried=ready&&!uncertain&&previous&&evidenceHash(previous.value_json)===evidenceHash(value)?previous:null;
+      const legacy=ready&&subject.legacy&&!uncertain&&evidenceHash(field==='kind'?subject.legacy.record.kind:
+        unwrap(record(subject.legacy.record.fields)[field])??null)===evidenceHash(value)&&
+        evidenceHash(record(subject.legacy.record.citations)[field]??null)===evidenceHash(subject.citations[field]??null)?subject.legacy:null;
+      const accepted=exact?.decision==='approved'?exact:carried;
+      const approval:Approval|null=accepted?{id:String(accepted.id),actorUserId:String(accepted.reviewer_user_id),
+        documentId:String(accepted.source_document_id),factSha256:String(accepted.fact_sha256),
+        evidenceSha256:String(accepted.evidence_sha256),kind:'fact_decision'}:legacy&&legacy.actor?{
+          id:String(legacy.id),actorUserId:String(legacy.actor),documentId,kind:'topo_export',factSha256,evidenceSha256}:null;
+      return {key:`${key}/${field}`,field,value,factSha256,citation,ready,
+        uncertain,
+        decision:exact?.decision==='rejected'?'rejected':approval?'approved':correction?'corrected':'pending',
+        removed:false,verificationNote:correction?.supported===false?`The corrected value is not supported by the cited source. ${String(correction.rationale??'Review its evidence.')}`:null,
+        reviewerUserId:approval?.actorUserId??null,approval,
+        ...(previous&&evidenceHash(previous.value_json)!==evidenceHash(value)?{previousValue:previous.value_json}:{})};
+    });
+    return {key,kind:subject.kind,name:text(subject.fields.name)||text(subject.fields.label)||'Unnamed subject',
+      section:`${text(subject.fields.sectorName)||text(subject.fields.areaName)||'Source'} · Page ${subject.page.page_number}`,facts,
+      ready:facts.length>0&&facts.every(fact=>fact.ready),waitingReason:facts.some(fact=>!fact.ready)?'Verification is underway':null};
+  });
+  if(source.kind==='web'&&options.includeRemoved!==false){
+    const index=versions.findIndex(version=>version.documentId===documentId),previousVersion=versions[index+1];
+    const complete=(await client.query('SELECT status FROM web_snapshots WHERE source_document_id=$1',[documentId])).rows[0]?.status==='completed';
+    // Absence is evidence only after the complete selected scope was captured
+    // and verified. Partial captures cannot erase a previously approved fact.
+    if(previousVersion&&complete&&pages.length===Number(run.page_count)&&pages.every(page=>page.verified)){
+      const previous=await boundFactWorkspace(client,sourceId,String(previousVersion.documentId),{includeRemoved:false});
+      for(const oldSubject of previous.subjects){
+        let current=subjects.find(subject=>subject.key===oldSubject.key);
+        for(const old of oldSubject.facts.filter(fact=>fact.decision==='approved'&&!fact.removed)){
+          if(current?.facts.some(fact=>fact.field===old.field))continue;
+          const locator={...old.citation.locator,change:'removed',previousDocumentId:previous.documentId,
+            previousEvidenceSha256:old.citation.evidenceSha256};
+          const evidenceSha256=evidenceHash({sourceSha256:document.sha256,runId:run.id,locator,completeCapture:true});
+          const citation={...old.citation,locator,evidenceSha256};
+          const factSha256=factBinding(oldSubject.key,old.field,{removed:true,previousValue:old.value},citation,false);
+          const decided=decisions.find(decision=>decision.source_document_id===documentId&&decision.subject_key===oldSubject.key&&
+            decision.field_name===old.field&&decision.fact_sha256===factSha256&&decision.evidence_sha256===evidenceSha256);
+          const approval:Approval|null=decided?.decision==='approved'?{id:String(decided.id),actorUserId:String(decided.reviewer_user_id),
+            documentId,factSha256,evidenceSha256,kind:'fact_decision'}:null;
+          const removed:BoundFact={key:`${oldSubject.key}/${old.field}`,field:old.field,value:null,factSha256,citation,
+            previousValue:old.value,removed:true,verificationNote:'This previously approved fact is absent from the complete new capture.',
+            ready:true,uncertain:false,decision:approval?'approved':decided?.decision==='rejected'?'rejected':'pending',
+            approval,reviewerUserId:approval?.actorUserId??null};
+          if(!current){current={...oldSubject,facts:[],ready:true,waitingReason:null};subjects.push(current);}
+          current.facts.push(removed);
+        }
+      }
+    }
+  }
+  // Ready sections include their complete table and all cited page contexts.
+  const sections=new Map<string,boolean>();for(const subject of subjects)sections.set(subject.section,(sections.get(subject.section)??true)&&subject.ready);
+  for(const subject of subjects)if(!sections.get(subject.section)){subject.ready=false;for(const fact of subject.facts)fact.ready=false;}
+  const state=(await client.query(`SELECT
+    (SELECT state='suspended' FROM source_automation_controls WHERE singleton) AS paused,
+    (SELECT last_error_code FROM codex_jobs WHERE state IN('queued','rate_limited','failed') AND
+      (input_json->>'ingestionRunId'=$1::text OR resource_id IN(SELECT id FROM source_pages WHERE ingestion_run_id=$1::uuid))
+      AND last_error_code IS NOT NULL ORDER BY updated_at DESC LIMIT 1) AS waiting_code,
+    EXISTS(SELECT 1 FROM topo_record_jobs WHERE ingestion_run_id=$1::uuid AND state IN('queued','running','passes_complete','finalizing')) AS topo_active,
+    EXISTS(SELECT 1 FROM codex_jobs WHERE state IN('queued','running','rate_limited') AND
+      (input_json->>'ingestionRunId'=$1::text OR resource_id IN(SELECT id FROM source_pages WHERE ingestion_run_id=$1::uuid))) AS review_active`,[run.id])).rows[0] as Row;
+  state.run_status=run.status;state.paused=state.paused||source.paused;
+  const pending=subjects.flatMap(subject=>subject.facts).filter(fact=>fact.decision==='pending'||fact.decision==='corrected');
+  const processing=(requestedDocumentId?false:source.capturing)||state.topo_active||state.review_active||
+    run.status!=='completed'||pages.length!==Number(run.page_count)||pages.some(page=>!page.verified)||pending.some(fact=>!fact.ready);
+  const readyCount=pending.filter(fact=>fact.ready).length;
+  const deliveries=(await client.query(`SELECT id,state,error_code AS "errorCode",receipt FROM approved_delivery_outbox
+    WHERE source_document_id=$1 ORDER BY created_at DESC LIMIT 50`,[documentId])).rows as FactWorkspace['deliveries'];
+  return {...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,
+    processing,status:sourceReviewState(readyCount,processing),pendingFacts:pending.length,
+    activity:activityFor(state,processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
+      text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
+    versions:versions.map(version=>({documentId:String(version.documentId),capturedAt:evidenceDate(version.capturedAt),
+      current:version.documentId===source.documentId,approvedFacts:Number(version.approvedFacts)})),deliveries};
+}
+
+export function publicFactWorkspace(workspace:BoundWorkspace):FactWorkspace{
+  const {sourceSha256:_sha,...visible}=workspace;
+  return FactWorkspaceSchema.parse({...visible,subjects:workspace.subjects.map(subject=>({...subject,
+    facts:subject.facts}))});
+}
+
+export async function recordFactDecisions(client:EvidenceClient,sourceId:string,raw:unknown,actorUserId:string){
+  const input=FactDecisionInputSchema.parse(raw),source=await factSource(client,sourceId);
+  if(!source.documentId)throw new EvidenceReviewError(409,'source_processing','Source preparation is underway.');
+  await client.query('SELECT id FROM source_documents WHERE id=$1 FOR UPDATE',[source.documentId]);
+  if((await client.query(`SELECT 1 FROM source_retirements WHERE source_id IN($1,$2)
+    UNION ALL SELECT 1 FROM source_purge_intents WHERE source_document_id=$2
+    UNION ALL SELECT 1 FROM source_cycles WHERE id=$3 AND state='ended'`,[sourceId,source.documentId,input.runId])).rows.length)
+    throw new EvidenceReviewError(409,'source_retired','This source is no longer available for new decisions.');
+  const workspace=await boundFactWorkspace(client,sourceId);
+  if(workspace.runId!==input.runId)throw new EvidenceReviewError(409,'stale_fact_review','The source version changed. Reload its facts.');
+  const unique=new Set<string>();const ids:string[]=[];
+  for(const decision of input.decisions){
+    const key=`${decision.subjectKey}/${decision.field}`;
+    if(unique.has(key))throw new EvidenceReviewError(400,'duplicate_fact_decision','Select each fact once.');unique.add(key);
+    const subject=workspace.subjects.find(subject=>subject.key===decision.subjectKey);
+    const fact=subject?.facts.find(fact=>fact.field===decision.field);
+    if(!subject?.ready||!fact?.ready)throw new EvidenceReviewError(409,'fact_verification_pending','This fact is still being verified.');
+    if(fact.factSha256!==decision.factSha256||fact.citation.evidenceSha256!==decision.evidenceSha256)
+      throw new EvidenceReviewError(409,'stale_fact_review','The selected value or evidence changed. Reload before deciding.');
+    if(fact.decision==='approved'||fact.decision==='rejected')
+      throw new EvidenceReviewError(409,'fact_already_decided','This fact already has a decision.');
+    if(decision.decision==='corrected'&&!Object.hasOwn(decision,'value'))
+      throw new EvidenceReviewError(400,'corrected_value_required','Enter the corrected fact value.');
+    if(decision.decision==='corrected'&&fact.removed)
+      throw new EvidenceReviewError(400,'removed_fact_correction','Approve or reject a source removal.');
+    const result=await client.query(`INSERT INTO fact_decisions(source_document_id,ingestion_run_id,subject_key,field_name,
+      fact_sha256,evidence_sha256,decision,value_json,note,reviewer_user_id,request_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11) RETURNING id`,[
+      source.documentId,input.runId,decision.subjectKey,decision.field,fact.factSha256,fact.citation.evidenceSha256,
+      decision.decision,JSON.stringify(decision.decision==='corrected'?decision.value:fact.value),decision.note,actorUserId,input.requestId]);
+    ids.push(String(result.rows[0]!.id));
+    if(decision.decision==='corrected'){
+      const page=(await client.query('SELECT image_storage_path FROM source_pages WHERE id=$1 AND ingestion_run_id=$2',
+        [fact.citation.pageId,input.runId])).rows[0]!;
+      const imageSha256=await storageSha256(page.image_storage_path);
+      if(!imageSha256)throw new EvidenceReviewError(409,'source_evidence_unavailable','The cited source image is being recovered.');
+      await client.query(`INSERT INTO fact_correction_jobs(decision_id,input_json) VALUES($1,$2::jsonb)`,[result.rows[0]!.id,
+        JSON.stringify({sourceDocumentId:source.documentId,sourceSha256:workspace.sourceSha256,runId:input.runId,
+          subjectKey:subject.key,subjectName:subject.name,field:fact.field,value:decision.value,citation:fact.citation,
+          imageStoragePath:page.image_storage_path,imageSha256})]);
+    }
+  }
+  return {decisionIds:ids};
+}
