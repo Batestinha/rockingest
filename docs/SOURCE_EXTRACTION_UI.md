@@ -1,91 +1,102 @@
-# Source extraction and reviewer feedback
+# Source extraction and fact review
 
 The [product promise](../README.md#product-promise) is fully unattended processing
-from source addition until the extracted facts are ready for human review and
-approval. Intake wording assigns capture, preparation, extraction, automated
-verification, and technical recovery to Rockingest. Reviewers supply factual
-corrections and approvals; technical processing must not depend on another
-user action or an open browser.
+from source addition until extracted facts are ready for human review and
+approval. Rockingest owns capture, preparation, extraction, automated
+verification and technical recovery. Its required human steps are adding a
+source and deciding on the extracted facts. Processing and approved delivery
+continue without an open browser.
 
-The source page shows **Source extraction** before any page review starts, then
-**Extraction and AI page review** as soon as a page review is queued, running,
-finished, or waiting for an automatic retry. Its summary lists stored pages,
-AI review states, and human approvals independently. It displays the original
-source, extracted tables and text, and the current review queue state. It does not
-present preliminary parser coverage checks or unreviewed candidates as review
-feedback.
+## Sources
 
-After successful automated page review, **AI reviewer results** shows findings
-from that review and the decisions and rationale attached to reviewed facts.
-Human approval remains a separate action. Topo records use their own review
-flow; Catalog reviewer findings are not mixed into that view.
+Sources is the application home. **Add and process** accepts files and URLs in
+one queue. A source name, edition, scope and URL schedule are optional. New URLs
+use the configured monitoring defaults; the initial defaults are the site scope
+and a 30-day interval. Adding a source immediately queues its processing.
 
-Capture completeness, pages read and stored, review completion, and export
-approval have separate labels. Snapshot selection binds these labels and page
-results to the selected source document, including retained captures.
+Each source has one of three review states:
 
-A timed-out or failed page review is shown as **retry pending**
-until the worker queues its bounded automatic retry, then as **retry scheduled**.
-It remains background work in the activity summary. Final Stamp stays blocked
-until the review succeeds. Under the product contract, exhausting a per-job
-retry budget must transfer the work to automatic remediation and keep it visible
-as a technical blocker. Human attention is reserved for factual review and
-approval. Review feedback that needs reprocessing resumes that work automatically.
+- **Ready for review:** extracted facts need a human decision.
+- **Processing:** capture, extraction, verification or recovery is underway.
+- **Approved:** no new facts await review. For a URL, monitoring continues and
+  the row shows its next scheduled check.
 
-The current implementation still offers a manual retry action after exhaustion.
-That dependency is an implementation gap; changing the intake wording does not
-establish that automatic remediation is implemented or release qualified.
+Ready facts take precedence over remaining technical work, so a reviewer can
+decide on verified sections while other sections finish. A source with no ready
+facts and unfinished work remains Processing. Delivery has its own receipt and
+retry state; it does not change the meaning of Approved.
 
-The presentation keeps deterministic verification, source evidence, approval
-rules, and export blockers intact. The API source blocker text reflects the
-current automatic retry state.
+The compact table shows source identity, type, review state, progress and the
+next URL check. On narrow screens it becomes source cards. Settings is a
+separate destination. Technical job controls are not required steps in intake
+or review.
+
+## Fact workspace
+
+Opening a source shows coherent verified sections with subjects in rows and
+facts in columns. A section becomes reviewable only after its automated checks
+complete. Search and **Needs review** help locate undecided facts. Reviewers can
+approve or reject selected facts and inspect the original quote, page or
+captured image beside each fact. Preliminary parser output is not presented as
+verified evidence.
+
+Structured corrections record the proposed factual value against the exact
+current fact. Rockingest automatically queues its verification. The affected
+section returns to Processing until that verification finishes; a separate
+human retry or approval of a technical job is not required.
+
+Every approval or rejection records the actual Platform user UUID, source
+version, fact value and evidence hash. The browser cannot choose the approving
+identity. Retained Topo approvals keep their original human attribution.
+
+## Monitored versions
+
+Recapture appends immutable source versions. A confidently verified unchanged
+fact carries its original approval into the current review. New, changed and
+uncertain facts need a new decision. A removed fact needs a decision only when
+a complete verified capture establishes its absence; partial captures never
+establish removal. The old value and original citation remain available when
+reviewing a removal.
+
+Approval lookup uses the current and earlier source versions. A decision on a
+later capture cannot approve an earlier version. Original approval and citation
+documents remain retained for delivery and evidence inspection.
+
+## Approved delivery
+
+**Approve and submit** seals the exact approved facts and their human decisions
+for RockDB. The Platform authorization binds that payload, destination and
+idempotency key. Automatic delivery can continue after the approving user logs
+out, while revoked authority prevents further delivery.
+
+RockDB receives an immutable approved-source intake. Canonical linking,
+curation and publication belong to RockDB. Network failures leave delivery
+waiting for automatic recovery; a successful native RockDB receipt establishes
+delivery. Legacy proposal and source-page routes remain compatibility paths.
+
+## Recovery and settings
+
+Bounded immediate retries are followed by scheduled recovery. Exhausting an
+attempt budget does not turn a technical problem into a mandatory reviewer
+action. Capture checkpoints preserve already stored evidence for recovery.
+
+Settings exposes monitoring defaults, commissioned agent connections and model
+assignments, ordered fallbacks, an optional monthly API budget, and processing
+health. Existing subscription and model assignments remain the initial values.
+Connection commissioning is an administrative setup task. See
+[Direct releases](DIRECT_RELEASES.md#unattended-workspace-release) for deployment
+boundaries and qualification gates.
 
 ## Verification
 
-The actual application entry was exercised in an isolated Chromium fixture
-with no credentials, backend writes, or external requests. It covered a partial
-capture, a retained complete capture whose ingestion is still running, a
-successful AI review, and a topo view containing legacy Catalog review data.
-The checks confirmed that preliminary boxes and approval actions are absent
-before review, actual reviewer findings and decisions appear after review, and
-Catalog reviewer feedback is absent from the topo view.
+Isolated PostgreSQL checks cover actual human decisions, correction queues,
+unchanged approval carry, changed/new/uncertain/removed facts, partial captures
+and retained citation documents. The actual application entry passed Chromium
+checks for mixed intake, the three source states, selected fact review, original
+evidence, settings and desktop/mobile layout. The browser fixture uses explicit
+test responses and does not create production approval.
 
-These are local qualification checks. They do not establish production
-deployment, production approval, or completion of Cabo's commissioned passes.
-
-## Page layout and scrolling
-
-The original source preview and AI review occupy the left and right panes of
-the upper section. Each has its own bounded scroll area. Extracted tables and
-text use the full width below them, with a separate scroll area and horizontal
-table scrolling. All three regions support keyboard focus. Selecting another
-page resets their scroll positions. On narrow screens the preview and review
-stack above the extracted source.
-
-An actual-application Chromium fixture verified the pane geometry, independent
-mouse-wheel scrolling, keyboard focus, full-width table and mobile layout. It
-also verified that queued AI review status stays in the right pane and that
-preliminary parser boxes remain hidden.
-
-## Discarded captures
-
-An authorized maintenance discard removes a partial capture's files through
-the native purge worker while retaining immutable provenance. The discarded
-capture is excluded from current-source selection, available snapshot counts,
-and the web-source snapshots endpoint. Its source-workspace history entry is
-labelled **Discarded · audit record** and has no **Open snapshot** action.
-Cleanup pending and storage purged are shown separately.
-
-The history still reports the number of capture audit entries. That total can
-exceed the available snapshot count. Shared files referenced by a retained
-capture are preserved; a deleted capture's audit references do not prevent
-later authorized cleanup once no live source uses those files.
-
-An isolated PostgreSQL check exercised the native purge worker, actual API
-routes, legacy document resolution and source workspace with a newer partial
-capture and an older complete capture. It verified the retained source, counts,
-immutable audit row, application grants and shared-file preservation. A
-separate future-removal fixture verified cleanup of the shared file only after
-both sources were purged. The actual application browser fixture verified the
-audit label and absence of an open action, alongside the monthly schedule,
-configurable capture limits and manual capture controls.
+These checks establish repository behavior. Fresh live recovery, the two real
+source regressions and full parser promotion/rollback qualification remain
+release gates. They do not establish production deployment or completion of
+Cabo's commissioned passes.

@@ -1,6 +1,8 @@
 # Implementation record
 
-> Historical implementation plan. Current release instructions are in [Direct releases](DIRECT_RELEASES.md).
+> Historical implementation plan. The current workspace is described in
+> [Source extraction and fact review](SOURCE_EXTRACTION_UI.md); deployment
+> instructions are in [Direct releases](DIRECT_RELEASES.md).
 
 This records the repository implementation of the Rockingest workspace. It is
 not evidence that Platform/RockDB contracts are deployed, production resources

@@ -714,6 +714,7 @@ BEGIN
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_page_review_complete(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_completion(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_recovery_candidates()')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_recovery_burst_candidates()')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_cycle_allowed(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_automation_allowed()')
        AND (

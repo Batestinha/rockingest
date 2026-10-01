@@ -90,7 +90,22 @@ The 2026-10-01 isolated checks passed native fact decisions/version carry/remova
 correction queues, provider receipts and budget gates, Platform real-session/CSRF
 and after-logout authority, RockDB immutable intake, fresh schemas, restricted
 role adoption, evidence references, worker tests and desktop/mobile UI flows.
-The capture image and three installed official CLIs were qualified separately.
-These checks do not establish live extraction quality. Fresh live recovery,
-full parser promotion/rollback, new provider account canaries and the two real
-source regressions remain release gates; the live app has not been promoted.
+The changed Rockingest database, API, web, ingestion, capture and automation
+images, Platform API/operator images, and RockDB API/web/operator images built
+from their native Dockerfiles. The production Rockingest web image passed the
+browser flows. PostgreSQL 16.15 applied all 54 migrations through the restricted
+migrator; the rebuilt API reconciled its grants. Twelve native staged role
+checks include migration 054 and prohibit worker approval, sealed-delivery
+creation and assignment changes. The recovery helper is included in the exact
+routine allowlist. Platform's dedicated roles also passed native delivery
+insertion/revocation and protected-mutation checks when created after 075.
+RockDB's production operator applied and verified all 22 immutable migrations.
+The automation image passed imports, bundled source identity, offline model
+inputs and all three pinned official CLI version checks; ingestion and capture
+passed their native import/model/render checks.
+
+These checks do not establish live extraction quality or commission a provider
+account. Fresh live recovery, full parser promotion/rollback, new provider account
+canaries and the two real source regressions remain release gates. The live backup
+timer is active, but the latest capture failed and has no fresh successful restore
+receipt. The live app has not been promoted.
