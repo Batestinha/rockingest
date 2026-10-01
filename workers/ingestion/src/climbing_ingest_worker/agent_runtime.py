@@ -46,13 +46,27 @@ class AgentError(RuntimeError):
         super().__init__(code)
 
 
-WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable',
+WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable','agent_model_unavailable',
     'agent_connection_disabled','agent_workspace_paused','agent_monthly_budget_wait',
     'agent_budget_pricing_unavailable','subscription_rate_limited','agent_test_waiting'}
 
 
 def is_waiting_error(error: Exception) -> bool:
     return getattr(error,'error_code',None) in WAITING_CODES
+
+
+def subscription_failure(stdout: str, stderr: str) -> AgentError:
+    # Native clients can put their structured error on stdout and a generic
+    # exit message on stderr. Retain only a fixed code, never either stream.
+    text=(stdout+'\n'+stderr).casefold()
+    if re.search(r'model.{0,200}(?:not supported|unsupported|not available|not found|does not exist)',text) or any(
+        code in text for code in ('model_not_found','model_not_supported')):
+        return AgentError('agent_model_unavailable',retryable=True)
+    if any(code in text for code in ('rate_limit_exceeded','usage_limit_reached','rate limit','hit your usage limit')):
+        return AgentError('subscription_rate_limited',retryable=True)
+    if any(code in text for code in ('invalid_grant','not logged in','login required','unauthorized')):
+        return AgentError('agent_auth_unavailable',retryable=True)
+    return AgentError('agent_subscription_unavailable',retryable=True)
 
 
 @dataclass(frozen=True)
@@ -404,9 +418,9 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, start_new_session=True, cwd=request.cwd,
                 **{**codex_popen_kwargs(child), "env": env})
-            stdout, _ = bounded_communicate(process,prompt,request.timeout_seconds)
+            stdout, stderr = bounded_communicate(process,prompt,request.timeout_seconds)
             if process.returncode:
-                raise AgentError("agent_subscription_unavailable", retryable=True)
+                raise subscription_failure(stdout,stderr)
             result = strict_json(stdout)
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
                 raise AgentError("agent_subscription_unavailable", retryable=True)

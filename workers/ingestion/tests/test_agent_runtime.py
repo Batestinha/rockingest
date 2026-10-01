@@ -13,10 +13,29 @@ from unittest.mock import patch
 
 from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounded_communicate,
     budget_reservation,canonical,credential_account,image_content,native_api,select_assignments,
-    strict_json,usage_cost,validated_images,reported_usage,gemini_read_policy_pattern)
+    strict_json,usage_cost,validated_images,reported_usage,gemini_read_policy_pattern,subscription_failure,is_waiting_error)
 
 
 class AgentRuntimeTest(unittest.TestCase):
+    def test_native_subscription_errors_use_both_streams_and_never_disclose_credentials(self):
+        secret='fixture-secret-must-never-appear'
+        cases=[
+            ('The selected model is not supported for this account.','agent_model_unavailable'),
+            ('model_not_found','agent_model_unavailable'),
+            ('usage_limit_reached','subscription_rate_limited'),
+            ('invalid_grant','agent_auth_unavailable'),
+            ('Unknown native client failure','agent_subscription_unavailable'),
+        ]
+        for message,expected in cases:
+            for streams in ((json.dumps({'type':'error','message':message,'token':secret}),'native client failed'),
+                            ('',message+' '+secret)):
+                with self.subTest(message=message,stream=bool(streams[0])):
+                    error=subscription_failure(*streams)
+                    self.assertEqual(str(error),expected)
+                    self.assertNotIn(secret,str(error))
+                    self.assertTrue(error.retryable)
+                    self.assertTrue(is_waiting_error(error))
+
     def test_local_model_is_optional_and_only_uses_the_commissioned_internal_endpoint(self):
         with TemporaryDirectory() as temp:
             request=AgentRequest('test','Inspect source','job',Path(temp))

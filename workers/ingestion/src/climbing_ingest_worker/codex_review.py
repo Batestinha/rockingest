@@ -1289,8 +1289,8 @@ def _run_openai_subscription_exec_locked(
         assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
         if returncode != 0:
-            from .agent_runtime import AgentError
-            raise AgentError('agent_subscription_unavailable',retryable=True)
+            from .agent_runtime import subscription_failure
+            raise subscription_failure(stdout,stderr)
         text = (
             read_child_handoff_file(output_path, child).decode("utf-8", errors="replace")
             if output_path.stat().st_size > 0

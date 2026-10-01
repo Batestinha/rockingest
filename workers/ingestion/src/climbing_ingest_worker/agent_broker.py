@@ -111,8 +111,9 @@ def test_connection(connection_id: str, model: str, run_id: str) -> None:
         code=error.error_code if isinstance(error,AgentError) else 'agent_test_failed'
         update_health(connection_id,code)
         with connect() as conn:
-            conn.execute("UPDATE agent_connection_tests SET state=%s,next_retry_at=now()+interval '1 minute',error_code=%s WHERE id=%s AND state='running'",
-                         ['queued' if is_waiting_error(error) else 'failed',code,run_id])
+            delay=3600 if code=='agent_model_unavailable' else 60
+            conn.execute("UPDATE agent_connection_tests SET state=%s,next_retry_at=now()+(%s * interval '1 second'),error_code=%s WHERE id=%s AND state='running'",
+                         ['queued' if is_waiting_error(error) else 'failed',delay,code,run_id])
 
 
 def test_loop() -> None:
