@@ -79,7 +79,9 @@ class AgentRuntimeTest(unittest.TestCase):
         third={'connectionId':'local','model':'local-model'}
         settings={'assignments':{'default':default,'overrides':{'verification':override}},'fallbacks':[third,default,third]}
         self.assertEqual(select_assignments(settings,'fact_correction'),[override,third,default])
-        self.assertEqual(select_assignments(settings,'runtime_review'),[default,third])
+        self.assertEqual(select_assignments(settings,'runtime_review'),[override,third,default])
+        self.assertEqual(select_assignments(settings,'candidate_review'),[override,third,default])
+        self.assertEqual(select_assignments(settings,'connection_test'),[default,third])
         self.assertEqual(settings['assignments']['default']['model'],'kept-model')
 
     def test_image_path_rejects_symlinks_parent_symlinks_and_escape_before_read(self):

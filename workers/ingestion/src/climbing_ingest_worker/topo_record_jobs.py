@@ -327,6 +327,8 @@ def _prompt(kind: str, page: dict[str, Any], image_name: str, raw_name: str | No
         "prints EXPO!, otherwise []. Do not return CS or warning text as a string in those typed fields. "
         "Copy PDF names, grades, descriptions, and first ascents character-for-character from the original "
         "layout, confirming against the page image. Preserve uncommon source spelling and diacritics; "
+        "Copy sectorName exactly from the printed SECTOR heading after its numeric prefix and colon; "
+        "preserve its capitalization (an uppercase heading stays uppercase). "
         "never autocorrect a printed word to a more familiar word. If the PDF name cell is visibly "
         "blank, return name:''; if it prints a question mark, return name:'?'. Never replace a blank "
         "project name with a question mark or an invented name. "

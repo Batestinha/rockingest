@@ -16,9 +16,9 @@ def display(value: object) -> str:
     return re.sub(r"[\s\u200b]+", " ", str(value or "")).strip()
 
 
-def check_common(artifact: dict) -> tuple[dict[str, dict], list[dict]]:
+def check_common(artifact: dict, *, pending_review: bool = False) -> tuple[dict[str, dict], list[dict]]:
     assert artifact["schemaVersion"] == "rockingest.topo-export.v2"
-    assert artifact["review"]["status"] == "approved"
+    assert artifact["review"]["status"] == ("pending" if pending_review else "approved")
     assert artifact["verification"]["ready"] is True
     assert artifact["verification"]["issues"] == []
     assert artifact["independentReceipt"]["issues"] == []
@@ -194,10 +194,12 @@ def main() -> None:
     parser.add_argument("--sealed-manifest", type=Path,
                         help="Exact sealed visual manifest, required for Cabo")
     parser.add_argument("--source", choices=("baia", "cabo"), required=True)
+    parser.add_argument("--pending-review", action="store_true",
+                        help="Qualify extraction before human approval; all source verification gates still apply")
     arguments = parser.parse_args()
     artifact = json.loads(arguments.artifact.read_text())
     gold = json.loads(arguments.gold.read_text())
-    units, assessments = check_common(artifact)
+    units, assessments = check_common(artifact, pending_review=arguments.pending_review)
     if arguments.source == "cabo" and (arguments.independent is None or
                                        arguments.sealed_manifest is None):
         parser.error("--independent and --sealed-manifest are required for Cabo")
@@ -211,6 +213,7 @@ def main() -> None:
     print(json.dumps({"schemaVersion": "rockingest.topo-export-gold-check.v1",
                       "source": arguments.source, "artifactSha256": digest(arguments.artifact),
                       "goldSha256": digest(arguments.gold), "routeRows": route_count,
+                      "reviewStatus": artifact["review"]["status"],
                       **({"independentSha256": digest(arguments.independent)}
                          if arguments.independent else {}),
                       **({"sealedManifestSha256": digest(arguments.sealed_manifest)}

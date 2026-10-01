@@ -410,3 +410,31 @@ test('a visually checked PDF diagram label may cite adjacent rows sharing one pr
     label:{...sharedRecords[1]!.citations.label!,locator:separate[1]!.locator}}}];
   assert.equal(citedPrintedRouteLabelLinked(separate,separateRecords,pageId,'7'),false);
 });
+
+test('two matching image passes can link a native PDF number to its exact cited row',()=>{
+  const printed={name:'Same',grade:'6a',label:'7',sectorName:'SECTOR ONE',description:'',
+    firstAscent:'',sitStart:false,classification:'',safetyWarnings:[]};
+  const {columns:_columns,...originalUnit}=routeUnits[0]!;
+  const pdfUnit={...originalUnit,locator:{source:'native_pdf_layout',routeOrdinal:0},fieldHints:printed};
+  const pdfRecord={...routeRecords[0]!,fields:printed,citations:{...routeRecords[0]!.citations,
+    label:{sourceUnitKey:pdfUnit.key,pageId,sourceText:pdfUnit.rawText,locator:pdfUnit.locator}}};
+  const make=(kind:'extraction'|'source_census',labels=['7'])=>pass(kind,kind==='extraction'?{
+    observations:[{sourceUnitKey:pdfUnit.key,kind:pdfRecord.kind,fields:printed}],
+    imageRegions:[{regionKey:'page',decision:'cited_labels',labels}]}:{
+    rows:[{ordinal:0,fields:{...printed,routeKind:pdfRecord.kind}}],headings:[],notes:[],
+    imageRegions:[{regionKey:'page',decision:'cited_labels',labels}]});
+  const pdfInput={...input,units:[pdfUnit],records:[pdfRecord],passes:[make('extraction'),make('source_census')]};
+  assert.deepEqual(compareTopoPasses(pdfInput).issues,[]);
+  const unagreed=compareTopoPasses({...pdfInput,passes:[make('extraction',['8']),make('source_census')]});
+  assert.ok(unagreed.issues.some(issue=>issue.code==='uncited_image_label'));
+  assert.ok(unagreed.issues.some(issue=>issue.code==='image_pass_disagreement'));
+  const missingCitation={...pdfRecord,citations:{}};
+  assert.ok(compareTopoPasses({...pdfInput,records:[missingCitation]}).issues.some(issue=>
+    issue.code==='uncited_image_label'));
+  assert.ok(compareTopoPasses({...pdfInput,units:[{...pdfUnit,columns:routeUnits[0]!.columns!}]}).issues.some(issue=>
+    issue.code==='uncited_image_label'),'a web gallery cannot use this PDF linkage');
+  assert.ok(compareTopoPasses({...pdfInput,units:[{...pdfUnit,locator:{...pdfUnit.locator,source:'rendered_html'}}]}).issues.some(issue=>
+    issue.code==='uncited_image_label'),'only native PDF layout establishes the shared-page binding');
+  const bareNumber=compareTopoPasses({...pdfInput,passes:[make('extraction',['8']),make('source_census',['8'])]});
+  assert.ok(bareNumber.issues.some(issue=>issue.code==='uncited_image_label'));
+});

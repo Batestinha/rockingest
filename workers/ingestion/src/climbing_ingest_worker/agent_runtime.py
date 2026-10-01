@@ -35,6 +35,7 @@ MAX_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_IMAGE_BYTES = 96 * 1024 * 1024
 TASK_ROLES = {"topo_extraction": "extraction", "topo_verification": "verification",
+              "runtime_review": "verification", "candidate_review": "verification",
               "parser_repair": "recovery", "targeted_repair": "recovery", "fact_correction": "verification"}
 _last_result: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar("agent_result", default={})
 

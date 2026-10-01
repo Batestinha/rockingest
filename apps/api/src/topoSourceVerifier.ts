@@ -331,7 +331,17 @@ export function compareTopoPasses(input:{units:readonly SourceUnit[];records:Top
           issues.push(issue('image_assessment_contradiction',page.id,
             'A no-label page assessment contradicts cited source image labels',undefined,region.regionKey));
         if(region.decision==='cited_labels')for(const label of region.labels) {
-          if(!citedImageLabelLinked(pageUnits,records,label))issues.push(issue('uncited_image_label',page.id,
+          // Native PDF tables and diagrams share the same immutable page.
+          // Both independently bound image passes must agree before a diagram
+          // number can use an exact cited printed row. Web gallery numbers do
+          // not establish that relationship, and reused numbers stay ambiguous.
+          const pdfRows=pageUnits.filter(unit=>unit.kind==='route_row');
+          const independentImageAgreement=extractedRegion?.decision==='cited_labels'&&
+            same([...extractedRegion.labels].sort(),[...region.labels].sort());
+          const citedPdfLabel=independentImageAgreement&&pdfRows.length>0&&
+            pdfRows.every(unit=>unit.locator.source==='native_pdf_layout'&&!unit.columns)&&
+            citedPrintedRouteLabelLinked(pageUnits,records,page.id,label);
+          if(!citedImageLabelLinked(pageUnits,records,label)&&!citedPdfLabel)issues.push(issue('uncited_image_label',page.id,
             `Image label ${label} has no cited, uniquely linked source route`,undefined,region.regionKey));
         }
         assessments.push({pageId:page.id,imageSha256:input.imageSha256ByPage[page.id]!,regionKey:region.regionKey,
@@ -356,7 +366,7 @@ export function citedImageLabelLinked(units:readonly SourceUnit[],records:readon
     records.some(route=>route.key===record.fields.routeRecordKey&&routeKinds.has(route.kind))));
 }
 
-/** A human may bind a visually checked PDF diagram label to cited printed rows. */
+/** Bind a visually checked PDF diagram label only to exact cited printed rows. */
 export function citedPrintedRouteLabelLinked(units:readonly SourceUnit[],records:readonly TopoRecord[],
   pageId:string,label:string):boolean {
   if(!label.trim())return false;
