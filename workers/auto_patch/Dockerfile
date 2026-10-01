@@ -91,8 +91,8 @@ COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
 RUN npm ci
-RUN npm install -g --allow-scripts=@anthropic-ai/claude-code @openai/codex@0.153.4 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 \
-  && test "$(codex --version | awk '{print $2}')" = "0.153.4" \
+RUN npm install -g --allow-scripts=@anthropic-ai/claude-code @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 \
+  && test "$(codex --version | awk '{print $2}')" = "0.159.3" \
   && test "$(claude --version | awk '{print $1}')" = "2.1.286" \
   && test "$(gemini --version)" = "0.62.0"
 

@@ -108,7 +108,7 @@ Existing assignments are preserved when the migration runs:
 - parser repair, topo extraction and verification: `gpt-5.6-sol`.
 
 Native API adapters cover OpenAI, Anthropic, Google and compatible endpoints.
-Official subscription clients are release-pinned: Codex `0.153.4`, Claude Code
+Official subscription clients are release-pinned: Codex `0.159.3`, Claude Code
 `2.1.286` and Gemini CLI `0.62.0`. New connection/model choices require a native
 vision and structured-output canary. Explicit ordered fallbacks are bounded;
 each attempt records its actual provider, model, settings revision and receipts.
@@ -117,6 +117,11 @@ caches and read-only evidence; same-account refresh is atomic. Public provider
 egress permits HTTPS and rejects private/host destinations. A separately
 commissioned internal model service can use only
 `http://rockingest-local-model:8000/v1` through the optional local-model overlay.
+
+Preserved migration assignments are compatibility defaults, not a requirement
+to use GPT-5.6. Commissioning tests current models with the pinned client before
+changing versioned assignments. A client model catalog is not proof of account
+entitlement; the native canary must succeed for the actual connection.
 
 Heavy work shares a PostgreSQL advisory lease
 and starts only below the configured one-minute load threshold with sufficient
