@@ -125,8 +125,13 @@ def validate_request(directory,row,active_commit):
         if len(data)!=fixture['bytes'] or hashlib.sha256(data).hexdigest()!=fixture['sha256']:
             raise RuntimeError('promotion_fixture_hash')
         value=json.loads(data)
-        if not isinstance(value,dict) or not value.get('sourceWorkId') or not value.get('editionAssertionId'):
+        if not isinstance(value,dict):raise RuntimeError('promotion_fixture_source_context')
+        if value.get('schemaVersion')=='extraction-component-fixture.v1' and (
+            not value.get('sourceWorkId') or not value.get('editionAssertionId')):
             raise RuntimeError('promotion_fixture_source_context')
+        if not value.get('sourceDocumentId') or not value.get('sourcePageId'):
+            raise RuntimeError('promotion_fixture_source_context')
+        UUID(str(value['sourceDocumentId']));UUID(str(value['sourcePageId']))
     return request
 
 def validate_tree(repo,request):

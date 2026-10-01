@@ -89,7 +89,8 @@ class PromotionBoundaryTest(unittest.TestCase):
         directory = self.root / "request"
         (directory / "fixtures").mkdir(parents=True)
         bundle = b"opaque git bundle bound by controller SHA"
-        fixture = json.dumps({"sourceWorkId": str(uuid4()), "editionAssertionId": str(uuid4())}).encode()
+        fixture = json.dumps({"schemaVersion":"captured-route-fixture.v1",
+            "sourceDocumentId":str(uuid4()),"sourcePageId":str(uuid4())}).encode()
         request = {"schemaVersion": "rockingest.parser-promotion.v1", "runId": str(uuid4()),
                    "baseCommit": self.base, "candidateCommit": "a" * 40, "candidateTree": "b" * 40,
                    "bundleSha256": hashlib.sha256(bundle).hexdigest(), "bundleBytes": len(bundle),
@@ -103,9 +104,36 @@ class PromotionBoundaryTest(unittest.TestCase):
         self.assertEqual(promoter.validate_request(directory, row, self.base), request)
         with self.assertRaisesRegex(RuntimeError, "promotion_stale_base"):
             promoter.validate_request(directory, row, "c" * 40)
+        (directory / "candidate.bundle").chmod(0o600)
         (directory / "candidate.bundle").write_bytes(b"different bundle")
+        (directory / "candidate.bundle").chmod(0o400)
         with self.assertRaisesRegex(RuntimeError, "promotion_bundle_hash"):
             promoter.validate_request(directory, row, self.base)
+
+    def test_component_binding_cannot_omit_source_work_or_edition(self):
+        directory = self.root / "request"
+        (directory / "fixtures").mkdir(parents=True)
+        bundle = b"opaque controller-bound fixture bundle"
+        fixture = {"schemaVersion":"extraction-component-fixture.v1",
+            "sourceDocumentId":str(uuid4()),"sourcePageId":str(uuid4())}
+        request = {"schemaVersion":"rockingest.parser-promotion.v1","runId":str(uuid4()),
+            "baseCommit":self.base,"candidateCommit":"a"*40,"candidateTree":"b"*40,
+            "bundleSha256":hashlib.sha256(bundle).hexdigest(),"bundleBytes":len(bundle),"fixtures":[]}
+        row = {"id":request["runId"],"commit_sha":request["candidateCommit"],
+            "candidate_tree":request["candidateTree"],"promotion_bundle_sha256":request["bundleSha256"]}
+        for fields in ({}, {"sourceWorkId":str(uuid4())},
+                       {"sourceWorkId":str(uuid4()),"editionAssertionId":str(uuid4())}):
+            value=json.dumps({**fixture,**fields}).encode()
+            request["fixtures"]=[{"name":"fixture-1.json","bytes":len(value),"sha256":hashlib.sha256(value).hexdigest()}]
+            for path,data in ((directory/"request.json",json.dumps(request).encode()),
+                              (directory/"candidate.bundle",bundle),(directory/"fixtures/fixture-1.json",value)):
+                if path.exists():path.chmod(0o600)
+                path.write_bytes(data);path.chmod(0o400)
+            if "editionAssertionId" in fields:
+                self.assertEqual(promoter.validate_request(directory,row,self.base),request)
+            else:
+                with self.assertRaisesRegex(RuntimeError,"promotion_fixture_source_context"):
+                    promoter.validate_request(directory,row,self.base)
 
     def test_private_receipt_is_replaced_atomically(self):
         path = self.root / "receipt.json"

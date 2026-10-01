@@ -2,10 +2,10 @@
 
 ## Authority and trust
 
-Rockingest owns immutable capture, extraction artifacts, candidates, reviews,
-parser improvement, sealed proposal evidence, and submission receipts. RockDB
-alone owns canonical Catalog entities and proposal disposition. Platform alone
-owns users, sessions, application roles, and grants.
+Rockingest owns immutable capture, extraction artifacts, candidates, fact reviews,
+parser improvement, sealed approved-fact delivery and legacy proposal evidence,
+and receipts. RockDB alone owns canonical Catalog entities and curation. Platform
+alone owns users, sessions, application roles, and grants.
 
 The [product promise](../README.md#product-promise) requires fully unattended
 technical processing from source addition until the facts are ready for human
@@ -23,14 +23,15 @@ human browser at https://rockingest.topomare.de
 gateway --> static web + Platform auth/projections + /api/workspace/v1 only
        |                                      |
        v                                      +--> Platform V3 session/grants
-Rockingest API -- strict sealed V1 proposal ------> RockDB
+Rockingest API -- sealed approved-fact intake ----> RockDB curation
+       |       -- retained strict V1 proposal ---> RockDB
        |
        +--> immutable Rockingest PostgreSQL/evidence
        |
-       `--> three sequential Codex CLI controllers
-              | private staged ChatGPT auth; bounded context/output
-              |--> review: restricted ChatGPT subscription egress
-              `--> parser patch: restricted ChatGPT + GitHub automation egress
+       `--> private provider broker + bounded task controllers
+              | versioned connection/model assignments and ordered fallbacks
+              | native APIs or official subscription clients
+              `--> parser candidate --> installed independent host verifier
 ```
 
 No request-body display name, email, or UUID is accepted as actor identity.
@@ -85,7 +86,7 @@ File upload is a streaming pipeline:
 
 Monitored URLs normalize HTTP(S) identities without discarding meaningful
 query parameters. A new active source queues its first check immediately and
-defaults to a 1,440-minute interval, sitemap discovery, and at most 100 pages.
+defaults to a 30-day interval and website scope, with optional section/page scope.
 Capture retains manifest and archive hashes, page versions, assets, snapshots,
 change records, and the exact settings snapshot used by each check.
 
@@ -96,33 +97,44 @@ assets. Operational status/timing fields may transition where explicitly
 allowlisted; evidence payload and identity fields cannot. The one nullable
 snapshot-to-document link may be filled once and then becomes immutable.
 
-## Five-phase workflow
+## Source workspace
 
-Every file and web source is projected into the same typed phases:
+The Sources UI uses three states for files and monitored URLs:
 
-1. capture;
-2. deterministic parse;
-3. Codex review;
-4. human review and Final Stamp;
-5. RockDB submission.
+1. **Ready for review:** extracted facts need a human decision.
+2. **Processing:** capture, extraction, verification or recovery is underway.
+3. **Approved:** no new facts await review. URL monitoring continues and the row
+   shows its next scheduled check.
 
-Phase states distinguish not-started, queued, active, complete, failed, paused,
-awaiting-action, and rate-limited work. The API emits a sanitized error code,
-current activity, next action, counts, timestamps, and a 5,000 ms or 30,000 ms
-poll hint. The browser follows that hint so idle work does not create load.
+Ready facts take precedence while other work continues. Source addition queues
+capture and extraction; technical retry, recovery and advancement require no
+reviewer action. Corrections queue reverification. Monitored versions preserve
+only verified unchanged approvals; changed, uncertain, new and verified removed
+facts require review. Partial capture never proves removal. Delivery status is
+separate from source state. Retained phase/event projections support operations
+and audit without becoming required reviewer steps.
 
-## Review and proposal V1
+## Fact approval, delivery and retained proposal V1
 
-Deterministic extraction, runtime findings, repaired candidates, and Codex
+Deterministic extraction, runtime findings, repaired candidates, and agent
 recommendations remain separate auditable evidence. Review shows rendered
 pages, text, extraction artifacts, candidate payloads, warnings, confidence,
 citations, and explicit access/hazard signals. Final Stamp records the
-Platform-bound reviewer and freezes the reviewed outcome.
+Platform-bound reviewer and freezes the reviewed outcome. New fact decisions
+bind exact values, original citations and evidence hashes to the same opaque
+Platform identity. Worker grants cannot create human decisions or sealed delivery.
 
-Rockingest then constructs a strict `CatalogProposalEnvelopeV1`, preserving
+For approved facts, Rockingest seals `rockingest.approved-facts.v1`, obtains a
+payload-bound Platform authorization and automatically delivers it to
+`POST /v1/catalog/approved-deliveries`. The dedicated transport credential has
+no approval authority. RockDB verifies the authorization and retains the exact
+immutable intake for curation. Delivery continues after browser logout; revoked
+authorization fails closed. This intake never publishes canonical entities.
+
+The retained proposal path constructs a strict `CatalogProposalEnvelopeV1`, preserving
 stable source `CLIMBING_INGEST`, source/document/snapshot/page bindings,
 canonical JSON, evidence JSON, hashes, idempotency key, and the same opaque
-human UUID as `submittedByUserId`. Submission uses only
+human UUID as `submittedByUserId`. Legacy V1 submission uses only
 `POST /v1/catalog/proposals`. Rockingest appends RockDB's proposal ID, state,
 payload digest, and replay result. A public replay is accepted only when it is
 byte-for-byte equal to an already sealed and receipted local envelope.
@@ -130,19 +142,21 @@ byte-for-byte equal to an already sealed and receipted local envelope.
 There are no canonical Catalog tables, direct Catalog SQL, dual writes, or
 publication fallback in Rockingest.
 
-## Codex subscription boundary
+## Provider and subscription boundaries
 
-Codex CLI `0.153.4` is installed only in the signed automation image. Exactly
-three services may receive ChatGPT subscription auth. The two review services
-receive ChatGPT-only egress; parser patch receives one combined, fail-closed
-automation route because a container cannot select two Docker default gateways
-by hostname:
+Versioned processing settings select a default connection/model, optional
+extraction, verification and recovery overrides, and ordered fallbacks. Native
+OpenAI, Anthropic, Google and HTTPS-compatible API adapters share bounded
+vision/structured-output contracts with official subscription clients. New
+assignments require a native canary; each attempt pins its connection, model,
+input/output hashes and usage receipt. Compatibility defaults preserve existing
+assignments until a qualified replacement is selected.
 
-| Controller | Fixed model | Boundary |
-| --- | --- | --- |
-| runtime review | `gpt-5.6-luna` | read-only page/run evidence |
-| candidate review | `gpt-5.6-luna` | read-only candidate evidence |
-| parser patch | `gpt-5.6-sol` | exact parser/test allowlist plus bounded GitHub output |
+The automation image pins Codex CLI `0.159.3`. Model catalogs describe available
+choices; actual account execution remains a separate qualification. On
+2026-10-01 the commissioned account passed a GPT-6 Luna vision/schema canary and
+rejected GPT-6.1 Sol as unsupported. This is account evidence, not a universal
+model restriction. Historical model receipts remain unchanged.
 
 The root-only, argument-free `codex-auth-import` launcher receives its source
 through systemd `LoadCredential`, then validates ownership/mode and ChatGPT mode,
@@ -151,23 +165,25 @@ and stable account identity. It atomically installs one root-owned directory
 one private copy into an empty tmpfs home, launches under a distinct
 unprivileged UID/GID, and reaps every child process. A refreshed cache may
 synchronize back only if it remains valid and belongs to the same account.
-An administrator may explicitly replace the account from the Operations UI.
+An administrator may explicitly replace the account from Settings.
 That path runs a fresh device login in the same isolated child boundary and
 publishes only the fixed verification URL, one-time code, state, and account
 fingerprint to the browser and database.
 
-No API key, provider proxy, provider credential endpoint, price catalog,
-spending budget, token ledger, or usage cross-check exists in the current
-runtime. Release-locked models and bounds are code/image policy, not mutable
-settings. Review egress permits only the reviewed ChatGPT auth/product TLS
-destinations. The parser-patch route additionally permits GitHub HTTPS for its
-pinned source fetch and pull-request workflow. `api.openai.com`, telemetry,
-updates, and arbitrary Internet are denied on both. Jobs use bounded
-retry/backoff for rate limits and write sanitized
-readiness/runtime events. Auth failure never disables capture or human review.
+The private Unix-socket broker commissions credentials into root-only files;
+the gateway exposes no broker route. Native clients stage only their own account
+credential in disposable scratch. Model tools cannot read the staged credential
+tree or mutate original evidence. Provider egress permits public HTTPS with
+private-address rejection and DNS guards. API keys, subscription caches and
+database secrets never enter model context or receipts.
 
-Queues are database-backed and sequential. The three consumers do not create
-parallel model bursts. Ingestion, capture, Codex, parser automation, backup,
+Settings expose connection health, tested models, monitor defaults, an optional
+monthly API budget and reported usage. Subscription usage is distinct from API
+cost; unknown pricing cannot silently bypass a configured budget. Bounded retries
+and fallback handle rate limits, unavailable models and temporary failures.
+Auth failure never disables capture or human review.
+
+Queues are database-backed and bounded. Ingestion, capture, agents, parser automation, backup,
 and restore also honor host pressure and the global heavy-work advisory lease.
 
 ## Parser improvement
@@ -175,8 +191,13 @@ and restore also honor host pressure and the global heavy-work advisory lease.
 Accepted runtime findings and deterministic feedback form evidence clusters.
 Only eligible clusters can queue a parser patch. The patch controller exports
 bounded fixtures into an isolated image-contained worktree, runs baseline tests
-and evaluation, asks Codex for a minimal allowlisted change, verifies changed
-paths and a parser-version bump, reruns gates, and may open a pull request.
+and evaluation, asks the assigned agent for a minimal allowlisted change, verifies
+changed paths and a parser-version bump, and reruns gates. The installed host
+consumer independently verifies protected source fixtures, tests and exact
+candidate Git identity before direct deployment. Component learning requires
+positive and negative held-out evidence from a different source work. Ordinary
+route regressions bind exact pages and supported facts without requiring a
+separate bibliography approval. Missing human confirmation is never invented.
 Safety-sensitive or medium/high-risk work cannot auto-merge. No running worker
 edits its own image, deploys itself, or accesses the Docker socket.
 
@@ -194,9 +215,11 @@ bootstrap owner:
 | `climbing_backup` | read-only application snapshot plus scoped recovery receipts |
 
 None is superuser, database/role creator, replication user, or RLS bypasser;
-`PUBLIC` has no application database/schema privilege. Current API/runtime
-roles have no access to the historical provider credential, budget, reservation,
-usage, or proxy tables even during additive rollback compatibility.
+`PUBLIC` has no application database/schema privilege. Workers cannot create
+human fact decisions, change model assignments or create sealed delivery.
+New provider receipts and budget enforcement use the additive 054 schema;
+credentials remain external protected files. Historical proxy objects and
+credential tables remain retired.
 
 Migration 028 drops those API-control objects and the historical
 `climbing_model_proxy` role in the retirement phase. Migration 029 adds final
@@ -205,9 +228,10 @@ immutability guards. Migrations are append-only.
 ## Production isolation
 
 [`ops/production/compose.yaml`](../ops/production/compose.yaml) is the sole
-production state-host Compose input. Its seven images are digest-pinned and
-contain their runtime code. There are no builds, source mounts, Docker socket,
-mutable tags, host aliases, or host Node/Python/application jobs.
+production state-host Compose input. Native images contain their runtime code;
+direct releases pin completed image identities and exact source commits.
+Application containers have no builds, host source mounts, Docker socket or host
+application jobs. Host orchestration alone can stage and activate releases.
 
 Networks are capability boundaries:
 
@@ -215,8 +239,8 @@ Networks are capability boundaries:
 - external coordinated Platform/RockDB provider network, API only;
 - loopback edge publication, gateway only;
 - restricted capture egress, web-capture only;
-- restricted ChatGPT subscription egress, the two review controllers only;
-- restricted combined ChatGPT/GitHub automation egress, parser-patch only;
+- restricted provider HTTPS egress for the broker and task controllers;
+- retained subscription and automation egress for rollback compatibility;
 - restricted GitHub egress retained for additive rollback only.
 
 The database/evidence/automation/recovery volumes are exact named resources.

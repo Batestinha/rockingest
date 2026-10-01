@@ -1461,15 +1461,15 @@ class FixtureSourceContextTest(unittest.TestCase):
         self.assertEqual(fixtures[0]["editionAssertionId"], "recorded-edition")
         self.assertEqual(connection.execute.call_args.args[1], [[document]])
 
-    def test_missing_work_context_cannot_be_invented_for_a_repair(self):
+    def test_route_repair_needs_no_extra_edition_decision_and_invents_no_context(self):
         fixtures = [{"sourceDocumentId": "11111111-1111-4111-8111-111111111111"}]
         connection = MagicMock()
         connection.execute.return_value.fetchall.return_value = []
         with patch("climbing_ingest_worker.auto_patch.connect") as connect_mock:
             connect_mock.return_value.__enter__.return_value = connection
-            with self.assertRaisesRegex(RuntimeError, "confirmed source-work"):
-                bind_fixture_source_context("postgres://isolated-fixture", fixtures)
+            bind_fixture_source_context("postgres://isolated-fixture", fixtures)
         self.assertNotIn("sourceWorkId", fixtures[0])
+        self.assertNotIn("editionAssertionId", fixtures[0])
 
 
 if __name__ == "__main__":

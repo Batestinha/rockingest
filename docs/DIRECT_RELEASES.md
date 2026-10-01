@@ -54,7 +54,7 @@ command again with only the affected roles. Existing role builds are reused.
 ## Unattended workspace release
 
 Promote the approved-delivery contracts together: Platform migration 075 and
-its browser/private verification routes, RockDB migration 022 and approved-source
+its browser/private verification routes, RockDB migrations 025–026 and approved-source
 intake/curation, then Rockingest migrations 054–055 with restricted role grants and
 the new API, web, ingestion, capture and automation roles. Migration profiles for
 earlier Hub/Gallery releases remain unchanged. Reuse every completed image.
@@ -101,19 +101,27 @@ role adoption, evidence references, worker tests and desktop/mobile UI flows.
 The changed Rockingest database, API, web, ingestion, capture and automation
 images, Platform API/operator images, and RockDB API/web/operator images built
 from their native Dockerfiles. The production Rockingest web image passed the
-browser flows. PostgreSQL 16.15 applied all 54 migrations through the restricted
+browser flows. PostgreSQL 16.15 applied all 55 migrations through the restricted
 migrator; the rebuilt API reconciled its grants. Twelve native staged role
-checks include migration 054 and prohibit worker approval, sealed-delivery
+checks include migrations 054–055 and prohibit worker approval, sealed-delivery
 creation and assignment changes. The recovery helper is included in the exact
 routine allowlist. Platform's dedicated roles also passed native delivery
 insertion/revocation and protected-mutation checks when created after 075.
-RockDB's production operator applied and verified all 22 immutable migrations.
+RockDB's production operator applied and verified all 26 immutable migrations.
 The automation image passed imports, bundled source identity, offline model
 inputs and all three pinned official CLI version checks; ingestion and capture
 passed their native import/model/render checks.
 
-These checks do not establish live extraction quality or commission a provider
-account. Fresh live recovery, full parser promotion/rollback, new provider account
-canaries and the two real source regressions remain release gates. The live backup
-timer is active, but the latest capture failed and has no fresh successful restore
-receipt. The live app has not been promoted.
+The fresh live recovery set `ee9edba3-bf9b-4b13-99c8-16f130a7b773` retained 974
+evidence references with no missing or unsafe paths. Native pinned-SSH isolated
+restore receipt `855b959a-67f0-4bbf-9dfd-cd65bc7efeba` completed successfully on
+2026-10-01, verifying evidence hashes, ledger/ACL state and sealed receipts.
+Platform 075 and RockDB 025–026 are live with their native guarded activation
+probes passed. The distinct approved-delivery transport is commissioned.
+
+Codex 0.159.3 passed the actual strongsidecar credential-isolation check and the
+commissioned GPT-6 Luna vision/schema canary. GPT-6.1 Sol was rejected as
+unsupported by this account and is not assigned. GPT-6 Luna source regressions,
+the full independent parser promotion/rollback drill and Rockingest activation
+remain release gates. These partial receipts do not establish full extraction
+quality or completion of the live Rockingest release.
