@@ -59,7 +59,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);

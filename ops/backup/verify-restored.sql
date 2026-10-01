@@ -11,6 +11,10 @@ DECLARE
   qr_capture_applied boolean;
   scheduling_applied boolean;
   ocr_generations_applied boolean;
+  topo_records_applied boolean;
+  review_receipts_applied boolean;
+  unattended_applied boolean;
+  source_queue_applied boolean;
 BEGIN
   FOREACH relation_name IN ARRAY ARRAY[
     'areas', 'crags', 'sectors', 'walls', 'routes', 'pitches',
@@ -56,6 +60,121 @@ BEGIN
   SELECT EXISTS (
     SELECT 1 FROM schema_migrations WHERE filename='044_ocr_processing_generations.sql'
   ) INTO ocr_generations_applied;
+  SELECT EXISTS (SELECT 1 FROM schema_migrations
+    WHERE filename='047_source_record_exports.sql') INTO topo_records_applied;
+  SELECT EXISTS (SELECT 1 FROM schema_migrations
+    WHERE filename='053_ai_extraction_review_completion.sql') INTO review_receipts_applied;
+  SELECT EXISTS (SELECT 1 FROM schema_migrations
+    WHERE filename='054_unattended_agents_and_fact_decisions.sql') INTO unattended_applied;
+  SELECT EXISTS (SELECT 1 FROM schema_migrations
+    WHERE filename='045_source_queue_workflow.sql') INTO source_queue_applied;
+
+  IF topo_records_applied THEN
+    FOREACH relation_name IN ARRAY ARRAY[
+      'topo_record_revisions','topo_page_visual_checks','topo_export_approvals'
+    ] LOOP
+      IF to_regclass(format('public.%I',relation_name)) IS NULL THEN
+        RAISE EXCEPTION 'restored topo evidence relation is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    FOREACH relation_name IN ARRAY ARRAY[
+      'topo_record_revisions_append_only','topo_page_visual_checks_append_only','topo_export_approvals_append_only'
+    ] LOOP
+      IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname=relation_name AND tgenabled='O' AND NOT tgisinternal) THEN
+        RAISE EXCEPTION 'restored topo evidence trigger is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM topo_export_approvals approval
+      JOIN topo_record_revisions revision ON revision.id=approval.revision_id
+      WHERE approval.source_document_id IS DISTINCT FROM revision.source_document_id
+        OR approval.artifact->>'revisionId' IS DISTINCT FROM revision.id::text
+        OR approval.artifact#>>'{source,documentId}' IS DISTINCT FROM revision.source_document_id::text
+        OR approval.artifact#>>'{source,sha256}' IS DISTINCT FROM revision.source_sha256
+        OR approval.artifact#>>'{source,evidenceSha256}' IS DISTINCT FROM revision.source_evidence_sha256
+        OR approval.artifact#>>'{run,id}' IS DISTINCT FROM revision.ingestion_run_id::text
+        OR approval.artifact#>>'{run,sha256}' IS DISTINCT FROM revision.run_sha256
+        OR approval.artifact->'records' IS DISTINCT FROM revision.records
+        OR approval.artifact->>'recordsSha256' IS DISTINCT FROM revision.records_sha256
+        OR approval.artifact#>>'{review,status}' IS DISTINCT FROM 'approved'
+        OR approval.artifact#>>'{review,reviewSetSha256}' IS DISTINCT FROM approval.review_set_sha256
+    ) THEN RAISE EXCEPTION 'restored topo approval differs from its retained source revision'; END IF;
+  END IF;
+
+  IF review_receipts_applied THEN
+    IF to_regclass('public.runtime_review_completion_receipts') IS NULL
+      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='immutable_runtime_review_receipt' AND tgenabled='O' AND NOT tgisinternal)
+      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='validate_runtime_review_receipt' AND tgenabled='O' AND NOT tgisinternal) THEN
+      RAISE EXCEPTION 'restored native review receipt boundary is incomplete';
+    END IF;
+  END IF;
+
+  IF unattended_applied THEN
+    FOREACH relation_name IN ARRAY ARRAY[
+      'agent_connections','processing_settings','agent_calls','agent_connection_tests',
+      'agent_attempt_receipts','source_pipeline_progress','fact_decisions','fact_correction_jobs',
+      'fact_correction_verifications','web_capture_checkpoints','source_labels','approved_delivery_outbox'
+    ] LOOP
+      IF to_regclass(format('public.%I',relation_name)) IS NULL THEN
+        RAISE EXCEPTION 'restored unattended processing relation is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    FOREACH relation_name IN ARRAY ARRAY[
+      'immutable_agent_attempt_receipt','immutable_agent_call','immutable_fact_decision',
+      'immutable_fact_correction_verification','immutable_approved_delivery_payload',
+      'topo_agent_call_receipt','correction_agent_call_receipt','fact_decision_epoch'
+    ] LOOP
+      IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname=relation_name AND tgenabled='O' AND NOT tgisinternal) THEN
+        RAISE EXCEPTION 'restored unattended processing trigger is missing: %',relation_name;
+      END IF;
+    END LOOP;
+    IF has_any_column_privilege('climbing_runtime','public.fact_decisions','INSERT,UPDATE')
+      OR has_table_privilege('climbing_runtime','public.fact_decisions','DELETE,TRUNCATE')
+      OR NOT has_table_privilege('climbing_api','public.fact_decisions','INSERT')
+      OR has_any_column_privilege('climbing_api','public.fact_decisions','UPDATE')
+      OR has_table_privilege('climbing_api','public.fact_decisions','DELETE,TRUNCATE')
+      OR has_any_column_privilege('climbing_runtime','public.approved_delivery_outbox','INSERT,UPDATE')
+      OR has_table_privilege('climbing_runtime','public.approved_delivery_outbox','DELETE,TRUNCATE')
+      OR has_any_column_privilege('climbing_api','public.agent_attempt_receipts','INSERT')
+      OR has_column_privilege('climbing_runtime','public.processing_settings','assignments','UPDATE')
+      OR has_column_privilege('climbing_runtime','public.processing_settings','fallbacks','UPDATE')
+      OR has_column_privilege('climbing_runtime','public.processing_settings','monthly_api_budget_usd','UPDATE') THEN
+      RAISE EXCEPTION 'restored unattended processing retained human approval or assignment authority';
+    END IF;
+    IF EXISTS (SELECT 1 FROM fact_decisions decision JOIN ingestion_runs run ON run.id=decision.ingestion_run_id
+      WHERE run.source_document_id IS DISTINCT FROM decision.source_document_id)
+      OR EXISTS (SELECT 1 FROM approved_delivery_outbox delivery JOIN source_documents document ON document.id=delivery.source_document_id
+        JOIN ingestion_runs run ON run.id=delivery.ingestion_run_id
+        WHERE run.source_document_id IS DISTINCT FROM delivery.source_document_id
+          OR delivery.payload_json->>'submittedByUserId' IS DISTINCT FROM delivery.approving_user_id::text
+          OR delivery.payload_json->>'sourceDocumentId' IS DISTINCT FROM delivery.source_document_id::text
+          OR delivery.payload_json->>'ingestionRunId' IS DISTINCT FROM delivery.ingestion_run_id::text
+          OR delivery.payload_json->>'sourceSha256' IS DISTINCT FROM document.sha256
+          OR delivery.payload_json->>'idempotencyKey' IS DISTINCT FROM delivery.idempotency_key::text
+          OR (delivery.state='delivered' AND (delivery.receipt->>'payloadSha256' IS DISTINCT FROM delivery.payload_sha256
+            OR delivery.receipt->>'idempotencyKey' IS DISTINCT FROM delivery.idempotency_key::text))) THEN
+      RAISE EXCEPTION 'restored fact decision or approved delivery lost its source or human binding';
+    END IF;
+    IF EXISTS (SELECT 1 FROM approved_delivery_outbox delivery
+      CROSS JOIN LATERAL jsonb_array_elements(delivery.payload_json->'facts') fact
+      LEFT JOIN fact_decisions decision ON decision.id::text=fact#>>'{approval,id}'
+      LEFT JOIN topo_export_approvals legacy ON legacy.id::text=fact#>>'{approval,id}'
+      LEFT JOIN source_pages page ON page.id::text=fact#>>'{citation,pageId}'
+      WHERE page.id IS NULL OR page.source_document_id::text IS DISTINCT FROM fact#>>'{citation,sourceDocumentId}'
+        OR fact#>>'{approval,kind}' NOT IN('fact_decision','topo_export')
+        OR (fact#>>'{approval,kind}'='fact_decision' AND (
+          decision.id IS NULL OR decision.decision<>'approved'
+          OR decision.source_document_id::text IS DISTINCT FROM fact#>>'{approval,documentId}'
+          OR decision.reviewer_user_id::text IS DISTINCT FROM fact#>>'{approval,actorUserId}'
+          OR decision.fact_sha256 IS DISTINCT FROM fact#>>'{approval,factSha256}'
+          OR decision.evidence_sha256 IS DISTINCT FROM fact#>>'{approval,evidenceSha256}'
+          OR decision.subject_key IS DISTINCT FROM fact->>'subjectKey'
+          OR decision.field_name IS DISTINCT FROM fact->>'field'
+          OR decision.value_json IS DISTINCT FROM fact->'value'))
+        OR (fact#>>'{approval,kind}'='topo_export' AND (
+          legacy.id IS NULL OR legacy.source_document_id::text IS DISTINCT FROM fact#>>'{approval,documentId}'
+          OR legacy.approved_by_user_id::text IS DISTINCT FROM fact#>>'{approval,actorUserId}')))
+    THEN RAISE EXCEPTION 'restored delivery fact differs from its original human approval or citation'; END IF;
+  END IF;
 
   IF ocr_generations_applied THEN
     FOREACH relation_name IN ARRAY ARRAY[
@@ -294,7 +413,7 @@ BEGIN
         has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
         OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(procedure.proacl,acldefault('f',procedure.proowner))) acl
           WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
-        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0)]) AND (
+        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_burst_candidates()')::oid,0)]) AND (
           has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
           OR has_function_privilege('climbing_api', procedure.oid, 'EXECUTE')))
       )
@@ -326,9 +445,12 @@ BEGIN
 
   IF immutability_applied THEN
     FOREACH relation_name IN ARRAY ARRAY[
-      'source_documents_original_immutable', 'source_pages_immutable',
-      'source_assets_immutable', 'extraction_artifacts_immutable',
-      'rendered_page_tables_immutable', 'web_snapshots_immutable',
+      'source_documents_original_immutable',
+      CASE WHEN source_queue_applied THEN 'source_pages_receipted_purge' ELSE 'source_pages_immutable' END,
+      'source_assets_immutable',
+      CASE WHEN source_queue_applied THEN 'extraction_artifacts_receipted_purge' ELSE 'extraction_artifacts_immutable' END,
+      CASE WHEN source_queue_applied THEN 'rendered_page_tables_receipted_purge' ELSE 'rendered_page_tables_immutable' END,
+      'web_snapshots_immutable',
       'web_snapshot_pages_immutable', 'web_page_versions_immutable',
       'web_sources_identity_immutable'
     ] LOOP
@@ -346,8 +468,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 44
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44)
+  AND count(*) <= 55
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -355,6 +477,13 @@ SELECT count(*) >= 26
   AND (count(*) < 42 OR bool_or(filename='042_review_revision_fences.sql'))
   AND (count(*) < 43 OR bool_or(filename='043_required_document_review.sql'))
   AND (count(*) < 44 OR bool_or(filename='044_ocr_processing_generations.sql'))
+  AND (count(*) < 45 OR bool_or(filename='045_source_queue_workflow.sql'))
+  AND (count(*) < 47 OR bool_or(filename='047_source_record_exports.sql'))
+  AND (count(*) < 48 OR bool_or(filename='048_topo_source_jobs.sql'))
+  AND (count(*) < 52 OR bool_or(filename='052_partial_snapshot_maintenance.sql'))
+  AND (count(*) < 53 OR bool_or(filename='053_ai_extraction_review_completion.sql'))
+  AND (count(*) < 54 OR bool_or(filename='054_unattended_agents_and_fact_decisions.sql'))
+  AND (count(*) < 55 OR bool_or(filename='055_provider_neutral_topo_model.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

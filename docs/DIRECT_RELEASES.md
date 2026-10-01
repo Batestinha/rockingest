@@ -55,7 +55,7 @@ command again with only the affected roles. Existing role builds are reused.
 
 Promote the approved-delivery contracts together: Platform migration 075 and
 its browser/private verification routes, RockDB migration 022 and approved-source
-intake/curation, then Rockingest migration 054 with restricted role grants and
+intake/curation, then Rockingest migrations 054–055 with restricted role grants and
 the new API, web, ingestion, capture and automation roles. Migration profiles for
 earlier Hub/Gallery releases remain unchanged. Reuse every completed image.
 
@@ -64,6 +64,14 @@ shared `ops/backup/evidence-reference-paths.sql` consumer. It is compatible with
 the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
+
+The recovery verifier accepts exact supported migration prefixes through 055.
+For databases at 045 or later it requires the receipt-bound purge triggers that
+replaced the earlier artifact triggers. At 047 it checks retained topo approvals;
+at 053 it checks native review receipts; at 054 it checks immutable human fact
+decisions, worker authority, original citations and sealed delivery bindings.
+Migration 055 removes the legacy single-model constraint from new topo passes
+without changing any existing model assignment or retained receipt.
 
 Commission one distinct approved-delivery transport secret privately into the
 Rockingest API and RockDB API secret files. Rockingest consumes its root:62005

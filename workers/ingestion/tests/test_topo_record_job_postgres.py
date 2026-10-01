@@ -49,7 +49,8 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
     def tearDown(self) -> None:
         # Retain fixture observations; only the operational queue is retired.
         self.conn.execute("""UPDATE topo_record_jobs SET state='failed',
-            lease_expires_at=NULL,error_code='qa_fixture_complete' WHERE id=%s""", [self.job_id])
+            lease_expires_at=NULL,error_code='qa_fixture_complete',next_retry_at=now()+interval '100 years'
+            WHERE id=%s""", [self.job_id])
         self.conn.close()
 
     def state(self) -> dict:
@@ -59,7 +60,23 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
         return self.conn.execute("SELECT count(*) AS count FROM topo_model_passes WHERE job_id=%s",
                                  [self.job_id]).fetchone()["count"]
 
-    def provider_result(self, text: str):
+    def provider_result(self, text: str, *, model: str = "gpt-5.6-sol", provider: str = "openai"):
+        # Replace only the external provider. The native controller receipt and
+        # its database binding remain part of the operational fault test.
+        call_id, connection_id = uuid4(), uuid4()
+        metadata = {"callId": str(call_id), "model": model, "provider": provider}
+        def completed_provider(prompt: str, **options):
+            with self.conn.transaction():
+                self.conn.execute("""INSERT INTO agent_connections(id,name,provider,access_type)
+                    VALUES(%s,'Disposable provider fault fixture',%s,'api')""", [connection_id, provider])
+                self.conn.execute("""INSERT INTO agent_calls(id,connection_id,model,task,job_id,settings_revision,
+                    state,input_sha256,finished_at,lease_expires_at)
+                    VALUES(%s,%s,%s,%s,%s,1,'succeeded',%s,now(),now()+interval '15 minutes')""",
+                    [call_id, connection_id, model, options['task'], options['run_id'],
+                     hashlib.sha256(prompt.encode()).hexdigest()])
+                self.conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)",
+                                  [call_id, hashlib.sha256(text.encode()).hexdigest()])
+            return text
         class ExternalProviderFixture:
             def __enter__(inner):
                 inner.temporary = tempfile.TemporaryDirectory()
@@ -68,7 +85,8 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
                     patch.object(jobs, "_staged_page", return_value=("page.png", None, [])),
                     patch.object(jobs, "codex_child_process_config", return_value=None),
                     patch.object(jobs, "prepare_codex_workspace"),
-                    patch.object(jobs, "_run_codex_exec_locked", return_value=text),
+                    patch.object(jobs, "_run_codex_exec_locked", side_effect=completed_provider),
+                    patch("climbing_ingest_worker.agent_runtime.last_attempt_metadata", return_value=metadata),
                 ]
                 for item in inner.patches:
                     item.start()
@@ -77,6 +95,20 @@ class TopoJobPostgresFaultTests(unittest.TestCase):
                     item.stop()
                 inner.temporary.cleanup()
         return ExternalProviderFixture()
+
+    def test_non_openai_model_preserves_its_controller_receipt(self) -> None:
+        claimed = jobs._claim(self.conn)
+        with self.provider_result(json.dumps({"observations": [], "imageRegions": []}),
+                                  model="fixture/vision-1", provider="compatible"):
+            jobs._page_pass(self.conn, claimed, self.page, "extraction")
+        retained = self.conn.execute("""SELECT pass.model,connection.provider,call.job_id,receipt.output_sha256
+            FROM topo_model_passes pass JOIN agent_calls call ON call.id=pass.agent_call_id
+            JOIN agent_connections connection ON connection.id=call.connection_id
+            JOIN agent_attempt_receipts receipt ON receipt.call_id=call.id
+            WHERE pass.job_id=%s""", [self.job_id]).fetchone()
+        self.assertEqual(retained['model'], 'fixture/vision-1')
+        self.assertEqual(retained['provider'], 'compatible')
+        self.assertEqual(retained['job_id'], self.job_id)
 
     def test_expired_lease_resumes_without_rewriting_a_retained_pass(self) -> None:
         claimed = jobs._claim(self.conn)
