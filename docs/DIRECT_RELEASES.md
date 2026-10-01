@@ -93,6 +93,12 @@ Install the parser-promotion service/timer only after isolated promotion and
 rollback drills. Its fixed installed consumer checks protected evidence and
 fresh backup/restore receipts before invoking the direct deployer. Application
 containers never receive the Docker socket or a host source checkout.
+Each promotion receipt records the exact prior source tree and native image
+identities. The same consumer prioritizes durable technical rollback requests,
+restores those completed images without rebuilding, and records a separate
+rollback receipt. It refuses to undo a later source release and leaves original
+promotion, source and human-approval evidence intact. Rollback remains available
+when the backup freshness gate blocks a new promotion.
 
 The 2026-10-01 isolated checks passed native fact decisions/version carry/removal,
 correction queues, provider receipts and budget gates, Platform real-session/CSRF

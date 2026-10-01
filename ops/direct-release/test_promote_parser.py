@@ -184,5 +184,32 @@ class PromotionBoundaryTest(unittest.TestCase):
             promoter.run(sys.executable, "-c", "import time;time.sleep(5)", timeout=0.1)
 
 
+class RollbackBindingTest(unittest.TestCase):
+    def setUp(self):
+        self.row={"id":str(uuid4()),"patch_run_id":str(uuid4()),"commit_sha":"b"*40,"promotion_bundle_sha256":"c"*64}
+        self.receipt={"contract":"rockingest.parser-promotion.receipt.v1","actorKind":"machine","state":"deployed",
+            "runId":self.row["patch_run_id"],"commit":self.row["commit_sha"],"baseCommit":"a"*40,
+            "bundleSha256":self.row["promotion_bundle_sha256"],"priorRelease":{"commit":"a"*40,"tree":"d"*40,
+                "images":{role:"sha256:"+"e"*64 for role in promoter.IMAGE_KEYS}}}
+
+    def test_rollback_accepts_only_the_activated_candidate_or_exact_prior_resume(self):
+        for active in ("b"*40,"a"*40):
+            self.assertEqual(promoter.validate_rollback_binding(self.row,self.receipt,active),self.receipt["priorRelease"])
+        with self.assertRaisesRegex(RuntimeError,"rollback_stale_release"):
+            promoter.validate_rollback_binding(self.row,self.receipt,"f"*40)
+
+    def test_rollback_cannot_use_another_candidate_receipt(self):
+        for field,value in (("runId",str(uuid4())),("commit","f"*40),("bundleSha256","f"*64),("state","restoring")):
+            with self.assertRaisesRegex(RuntimeError,"rollback_receipt_binding"):
+                promoter.validate_rollback_binding(self.row,{**self.receipt,field:value},"b"*40)
+
+    def test_rollback_requires_all_immutable_image_identities_and_original_source_tree(self):
+        for checkpoint in ({}, {**self.receipt["priorRelease"],"commit":"f"*40},
+            {**self.receipt["priorRelease"],"tree":"main"},
+            {**self.receipt["priorRelease"],"images":{"api":"mutable:tag"}}):
+            with self.assertRaisesRegex(RuntimeError,"rollback_checkpoint_binding"):
+                promoter.validate_rollback_binding(self.row,{**self.receipt,"priorRelease":checkpoint},"b"*40)
+
+
 if __name__ == "__main__":
     unittest.main()
