@@ -330,6 +330,7 @@ run_recovery_executor() {
     )
     executor_command=(/usr/bin/ssh "${ssh_arguments[@]}" "$user@$host" "restore-rehearsal $image")
   fi
+  local executor_status=0
   tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     --mode=u+rw,go-rwx -cf - \
     -C "$(dirname -- "$dump_path")" "$(basename -- "$dump_path")" \
@@ -339,7 +340,10 @@ run_recovery_executor() {
       "$(basename -- "$request_path")" \
     | "${executor_command[@]}" \
     | dd of="$result_path" bs=1 count=$((maximum_recovery_executor_result_bytes + 1)) \
-        iflag=fullblock status=none
+        iflag=fullblock status=none || executor_status=$?
+  # Command substitution does not inherit errexit. Preserve an executor's
+  # pressure/lease deferral before validating its intentionally empty response.
+  (( executor_status == 0 )) || return "$executor_status"
   [[ $(stat -c %s -- "$result_path") -gt 0 \
      && $(stat -c %s -- "$result_path") -le $maximum_recovery_executor_result_bytes ]] || {
     printf 'recovery executor result exceeds the fixed response boundary\n' >&2

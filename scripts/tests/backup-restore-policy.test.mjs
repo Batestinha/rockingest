@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const rehearsalUrl = new URL("./backup-restore-rehearsal.sh", import.meta.url);
@@ -24,6 +26,46 @@ const restoreServiceUrl = new URL(
   "../../ops/production/systemd/topomare-rockingest-restore-rehearsal.service",
   import.meta.url
 );
+
+test("recovery executor failures survive command substitution before response validation", async () => {
+  const backup = await readFile(productionBackupUrl, "utf8");
+  const consumer = backup.slice(backup.indexOf("run_recovery_executor() {"), backup.indexOf("\nrun_backup()"));
+  assert.ok(consumer.startsWith("run_recovery_executor() {"));
+  const work = await mkdtemp(join(tmpdir(), "recovery-exit-"));
+  try {
+    await Promise.all([
+      writeFile(join(work, "dump"), "native boundary input fixture"),
+      writeFile(join(work, "manifest"), ""),
+      writeFile(join(work, "private-key"), "isolated test fixture, no credential"),
+      writeFile(join(work, "known-hosts"), "[recovery.invalid]:2223 ssh-ed25519 AAAA\n"),
+    ]);
+    for (const code of [75, 42]) {
+      const script = `set -euo pipefail
+work_dir=$1
+maximum_recovery_executor_input_bytes=536870912
+maximum_recovery_executor_result_bytes=16384
+RECOVERY_EXECUTOR_MODE=pinned-ssh
+RECOVERY_EXECUTOR_HOST=recovery.invalid
+RECOVERY_EXECUTOR_PORT=2223
+RECOVERY_EXECUTOR_USER=topomare-recovery-executor
+RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE=$work_dir/private-key
+RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE=$work_dir/known-hosts
+ROCKINGEST_DATABASE_IMAGE=169.254.74.1:5055/topomare/rockingest-database@sha256:${"a".repeat(64)}
+ROCKINGEST_RELEASE_COMMIT=${"b".repeat(40)}
+require_file() { test -f "$1"; }
+function /usr/bin/ssh { cat >/dev/null; return ${code}; }
+${consumer}
+result=$(run_recovery_executor 00000000-0000-4000-8000-000000000001 00000000-0000-4000-8000-000000000002 ${"c".repeat(64)} "$work_dir/dump" "$work_dir/manifest" ${"d".repeat(64)} ${"e".repeat(64)} 0 "$work_dir/result")
+`;
+      const result = spawnSync("bash", ["-c", script, "recovery-boundary-test", work], { encoding: "utf8" });
+      assert.equal(result.status, code, result.stderr);
+      assert.doesNotMatch(result.stderr, /fixed response boundary/u);
+      assert.equal(result.stdout, "");
+    }
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+});
 
 test("backup restore verifies numeric ACL identities and only Rockingest-owned storage", async () => {
   const [rehearsal, verifier] = await Promise.all([
