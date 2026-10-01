@@ -25,6 +25,7 @@ from climbing_ingest_worker.auto_patch import (
     assert_read_only_dependency_tree,
     build_file_replacement_prompt,
     build_patch_prompt,
+    bind_fixture_source_context,
     candidate_expectation,
     capture_allowed_tracked_patch,
     cited_source_text_supported,
@@ -1444,6 +1445,31 @@ printf '{"ok": true}\n' > "$1"
         self.assertEqual(report["baseline"]["ok"], False)
         self.assertEqual(report["patched"]["ok"], True)
         self.assertEqual(report["changedFiles"], ["workers/ingestion/src/climbing_ingest_worker/candidates.py"])
+
+
+class FixtureSourceContextTest(unittest.TestCase):
+    def test_route_fixture_uses_the_recorded_work_and_edition(self):
+        document = "11111111-1111-4111-8111-111111111111"
+        fixtures = [{"sourceDocumentId": document, "expected": {"mustInclude": [{"entityType": "sport_route"}]}}]
+        connection = MagicMock()
+        connection.execute.return_value.fetchall.return_value = [
+            {"source_document_id": document, "source_work_id": "recorded-work", "id": "recorded-edition"}]
+        with patch("climbing_ingest_worker.auto_patch.connect") as connect_mock:
+            connect_mock.return_value.__enter__.return_value = connection
+            bind_fixture_source_context("postgres://isolated-fixture", fixtures)
+        self.assertEqual(fixtures[0]["sourceWorkId"], "recorded-work")
+        self.assertEqual(fixtures[0]["editionAssertionId"], "recorded-edition")
+        self.assertEqual(connection.execute.call_args.args[1], [[document]])
+
+    def test_missing_work_context_cannot_be_invented_for_a_repair(self):
+        fixtures = [{"sourceDocumentId": "11111111-1111-4111-8111-111111111111"}]
+        connection = MagicMock()
+        connection.execute.return_value.fetchall.return_value = []
+        with patch("climbing_ingest_worker.auto_patch.connect") as connect_mock:
+            connect_mock.return_value.__enter__.return_value = connection
+            with self.assertRaisesRegex(RuntimeError, "confirmed source-work"):
+                bind_fixture_source_context("postgres://isolated-fixture", fixtures)
+        self.assertNotIn("sourceWorkId", fixtures[0])
 
 
 if __name__ == "__main__":

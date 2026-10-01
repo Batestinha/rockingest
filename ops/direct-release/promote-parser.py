@@ -33,6 +33,7 @@ TEST_FILES={'test_candidates.py','test_parsers.py','test_rendered_tables.py','te
     'test_ocr_quality.py','test_capture_preparation.py','test_topo_extraction.py','test_map_extraction.py',
     'test_pdf_objects.py','test_guidebook_observations.py'}
 ALLOWED={SOURCE_PREFIX+name for name in PARSER_FILES}|{'workers/ingestion/tests/'+name for name in TEST_FILES}
+EVIDENCE_VOLUME='topomare-rockingest-evidence-v1'
 
 def run(*args,cwd=None,input=None,timeout=120):
     process=subprocess.Popen(args,cwd=cwd,stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
@@ -161,6 +162,8 @@ def verify_candidate(repo,request,directory,image):
     # the independent test suite or protected positive/negative fixtures.
     with tempfile.TemporaryDirectory(prefix='parser-check-',dir=STATE) as temp:
         root=Path(temp)
+        crops=root/'source-evidence'
+        cropped=stage_fixture_evidence(request,directory,image,crops)
         archive=root/'candidate.tar'
         with archive.open('wb') as exported:
             subprocess.run(['git','-C',str(repo),'archive',request['candidateCommit']],stdout=exported,
@@ -172,24 +175,69 @@ def verify_candidate(repo,request,directory,image):
             '--tmpfs','/candidate:rw,size=128m,mode=0755','--tmpfs','/fixtures:rw,size=128m,mode=0755',
             '--mount',f'type=bind,src={archive},dst=/input/candidate.tar,readonly',
             '--mount',f'type=bind,src={directory / "fixtures"},dst=/input/fixtures,readonly',
+            '--mount',f'type=bind,src={crops},dst=/input/source-evidence,readonly',
             '--entrypoint','/bin/sleep',image,'3600')
         try:
             run('docker','start',name)
             run('docker','exec',name,'tar','-xf','/input/candidate.tar','-C','/candidate')
             run('docker','exec',name,'cp','-r','/input/fixtures/.','/fixtures/')
+            run('docker','exec',name,'cp','-r','/input/source-evidence','/tmp/source-evidence')
             run('docker','exec','-e','PYTHONPATH=/candidate/workers/ingestion/src:/app/workers/ingestion/tests',name,
                 '/app/.venv/bin/python','-m','unittest',*[path.removesuffix('.py') for path in sorted(TEST_FILES)],timeout=900)
             fixtures=['/fixtures/'+item['name'] for item in request['fixtures']]
             # Use the installed controller evaluator; parser imports are bound
             # to candidate code, while expectations and evaluator stay trusted.
-            evaluation=run('docker','exec','-e','PYTHONPATH=/candidate/workers/ingestion/src',name,
+            evaluation=run('docker','exec','--workdir','/tmp','-e','PYTHONPATH=/candidate/workers/ingestion/src',name,
                 '/app/.venv/bin/python','-m','climbing_ingest_worker.eval_parser',
                 '--require-component-work-context','--fixtures',*fixtures,'--output','/tmp/eval.json',timeout=900)
             report=json.loads(run('docker','exec',name,'cat','/tmp/eval.json'))
             if not report.get('ok'):raise RuntimeError('promotion_regression_failed')
-            return {'testSuite':'installed-parser-tests','triggerFixtureCount':len(fixtures),
+            return {'testSuite':'installed-parser-tests','triggerFixtureCount':len(fixtures),'sourceCropCount':cropped,
                 'evaluationSha256':hashlib.sha256(json.dumps(report,sort_keys=True).encode()).hexdigest()}
         finally:subprocess.run(['docker','rm','--force',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60)
+
+def stage_fixture_evidence(request,directory,image,crops):
+    # Only the installed reader sees original evidence. Candidate code receives
+    # the exact bounded, digest-checked crops, never the whole evidence volume.
+    crops.mkdir(mode=0o700)
+    fixtures=[directory/'fixtures'/item['name'] for item in request['fixtures']]
+    if not any('sourceCrop' in json.loads(path.read_bytes()) for path in fixtures):return 0
+    name='rockingest-parser-evidence-'+request['runId']
+    run('docker','create','--name',name,'--network','none','--read-only','--cap-drop','ALL','--cap-add','DAC_READ_SEARCH',
+        '--security-opt','no-new-privileges:true','--cpus','1','--memory','768m','--pids-limit','64',
+        '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777',
+        '--mount',f'type=volume,src={EVIDENCE_VOLUME},dst=/var/lib/rockingest/evidence,readonly',
+        '--mount',f'type=bind,src={directory / "fixtures"},dst=/input/fixtures,readonly',
+        '--entrypoint','/bin/sleep',image,'3600')
+    try:
+        run('docker','start',name)
+        program=('import json,sys;from pathlib import Path;'
+            'from climbing_ingest_worker.component_evaluation import stage_fixture_crops;'
+            'paths=stage_fixture_crops([Path(p) for p in sys.argv[1:]],Path("/tmp"),'
+            'storage_root=Path("/var/lib/rockingest/evidence"));print(json.dumps({"sourceCropCount":len(paths)}))')
+        staged=json.loads(run('docker','exec',name,'/app/.venv/bin/python','-c',program,
+            *['/input/fixtures/'+item['name'] for item in request['fixtures']],timeout=300))
+        count=staged['sourceCropCount']
+        if not isinstance(count,int) or not 1<=count<=128:raise RuntimeError('promotion_fixture_crop_inventory')
+        run('docker','cp',name+':/tmp/source-evidence/.',str(crops))
+        expected={json.loads(path.read_bytes())['sourceCrop']['sha256'] for path in fixtures
+            if json.loads(path.read_bytes()).get('schemaVersion')=='extraction-component-fixture.v1'
+            and 'sourceCrop' in json.loads(path.read_bytes())}
+        if validate_staged_evidence(crops,expected)!=count:raise RuntimeError('promotion_fixture_crop_inventory')
+        return count
+    finally:subprocess.run(['docker','rm','--force',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=60)
+
+def validate_staged_evidence(crops,expected):
+    total=0;observed=set()
+    for crop in crops.iterdir():
+        if crop.is_symlink() or not crop.is_file() or not re.fullmatch(r'[a-f0-9]{64}\.png',crop.name):
+            raise RuntimeError('promotion_fixture_crop_path')
+        size=crop.stat().st_size;total+=size
+        if not 0<size<=64*1024*1024 or total>128*1024*1024 or hashlib.sha256(crop.read_bytes()).hexdigest()!=crop.stem:
+            raise RuntimeError('promotion_fixture_crop_hash')
+        observed.add(crop.stem)
+    if not 1<=len(observed)<=128 or observed!=expected:raise RuntimeError('promotion_fixture_crop_inventory')
+    return len(observed)
 
 def main():
     if os.geteuid()!=0:raise RuntimeError('promotion_root_required')

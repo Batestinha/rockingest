@@ -120,6 +120,35 @@ class PromotionBoundaryTest(unittest.TestCase):
         script = "import sys;sys.stderr.write('e'*100000);sys.stderr.flush();sys.stdout.write(str(len(sys.stdin.read())))"
         self.assertEqual(promoter.run(sys.executable, "-c", script, input="x" * 200000, timeout=5), "200000")
 
+    def test_staged_source_crops_match_the_protected_inventory(self):
+        crops = self.root / "crops"
+        crops.mkdir()
+        contents = b"bounded native crop bytes"
+        digest = hashlib.sha256(contents).hexdigest()
+        path = crops / (digest + ".png")
+        path.write_bytes(contents)
+        self.assertEqual(promoter.validate_staged_evidence(crops, {digest}), 1)
+        with self.assertRaisesRegex(RuntimeError, "promotion_fixture_crop_inventory"):
+            promoter.validate_staged_evidence(crops, {"f" * 64})
+        path.write_bytes(b"changed source evidence")
+        with self.assertRaisesRegex(RuntimeError, "promotion_fixture_crop_hash"):
+            promoter.validate_staged_evidence(crops, {digest})
+
+    def test_staged_source_crops_reject_links_and_unexpected_files(self):
+        crops = self.root / "crops"
+        crops.mkdir()
+        digest = hashlib.sha256(b"evidence").hexdigest()
+        original = self.root / "original"
+        original.write_bytes(b"evidence")
+        path = crops / (digest + ".png")
+        path.symlink_to(original)
+        with self.assertRaisesRegex(RuntimeError, "promotion_fixture_crop_path"):
+            promoter.validate_staged_evidence(crops, {digest})
+        path.unlink()
+        (crops / "unbound.png").write_bytes(b"evidence")
+        with self.assertRaisesRegex(RuntimeError, "promotion_fixture_crop_path"):
+            promoter.validate_staged_evidence(crops, {digest})
+
     def test_command_output_and_time_are_bounded(self):
         with self.assertRaisesRegex(RuntimeError, "promotion_output_bound"):
             promoter.run(sys.executable, "-c", "import sys;sys.stderr.write('x'*5000000)", timeout=5)

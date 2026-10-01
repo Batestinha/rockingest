@@ -2041,6 +2041,8 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         fixture["expected"][target].append(expectation)
         fixture.setdefault("expectedFacts",[]).append({**fact,"polarity":"negative" if target=="mustNotInclude" else "positive"})
 
+    eligible = [fixture for fixture in grouped.values() if any(fixture["expected"].values())]
+    bind_fixture_source_context(config.database_url, eligible)
     fixture_dir = worktree / "workers" / "ingestion" / "evals" / "generated"
     fixture_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
@@ -2063,6 +2065,22 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
         generatedTestPaths=[str(path.relative_to(worktree)) for path in paths],
     )
     return paths
+
+
+def bind_fixture_source_context(database_url: str, fixtures: list[dict[str, Any]]) -> None:
+    if not fixtures:
+        return
+    documents = sorted({str(UUID(fixture["sourceDocumentId"])) for fixture in fixtures})
+    with connect(database_url) as conn:
+        rows = conn.execute("""SELECT DISTINCT ON(source_document_id) source_document_id::text,
+            source_work_id::text,id::text FROM source_edition_assertions
+            WHERE source_document_id=ANY(%s::uuid[]) ORDER BY source_document_id,revision DESC""", [documents]).fetchall()
+    editions = {row["source_document_id"]: row for row in rows}
+    if set(editions) != set(documents):
+        raise RuntimeError("Parser fixtures need confirmed source-work and edition context")
+    for fixture in fixtures:
+        edition = editions[fixture["sourceDocumentId"]]
+        fixture.update(sourceWorkId=edition["source_work_id"], editionAssertionId=edition["id"])
 
 
 def export_component_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path, evidence_rows: list[dict[str, Any]]) -> list[Path]:
