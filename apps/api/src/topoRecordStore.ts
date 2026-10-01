@@ -196,19 +196,30 @@ export async function enqueueTopoRecords(client:EvidenceClient,id:string) {
 }
 
 /** Enqueue complete sources without requiring a reviewer to start processing. */
-export async function enqueueUnattendedTopoOnce(database:import('./evidenceReviewStore.js').EvidencePool){
+export async function enqueueUnattendedTopoOnce(database:import('./evidenceReviewStore.js').EvidencePool,
+  sourceDocumentIds?:readonly string[]){
   const client=await database.connect();
   try{
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('rockingest-unattended-topo'))");
     const source=(await client.query(`SELECT r.source_document_id FROM ingestion_runs r
       JOIN source_cycles cycle ON cycle.id=r.id WHERE r.status='completed' AND cycle.state='active'
+      AND ($1::uuid[] IS NULL OR r.source_document_id=ANY($1))
       AND rockingest_automation_allowed() AND NOT EXISTS(SELECT 1 FROM source_retirements WHERE source_id=r.source_document_id)
       AND NOT EXISTS(SELECT 1 FROM source_purge_intents WHERE source_document_id=r.source_document_id)
       AND NOT EXISTS(SELECT 1 FROM ingestion_runs newer WHERE newer.source_document_id=r.source_document_id AND newer.created_at>r.created_at)
-      AND NOT EXISTS(SELECT 1 FROM topo_record_jobs job WHERE job.ingestion_run_id=r.id)
+      AND (NOT EXISTS(SELECT 1 FROM topo_record_jobs job WHERE job.ingestion_run_id=r.id)
+        OR EXISTS(SELECT 1 FROM topo_record_jobs job
+          JOIN topo_record_revisions revision ON revision.id=job.revision_id
+          WHERE job.ingestion_run_id=r.id AND job.state='succeeded'
+            AND revision.verification_receipt->>'ready'='false'
+            AND NOT EXISTS(SELECT 1 FROM topo_record_jobs newer WHERE newer.ingestion_run_id=r.id
+              AND (newer.created_at,newer.id)>(job.created_at,job.id))
+            AND (job.updated_at<=now()-interval '24 hours' OR
+              (SELECT revision FROM processing_settings WHERE singleton)>
+                COALESCE((SELECT max(call.settings_revision) FROM agent_calls call WHERE call.job_id=job.id),0))))
       AND NOT EXISTS(SELECT 1 FROM source_pipeline_progress progress WHERE progress.ingestion_run_id=r.id AND progress.next_retry_at>now())
-      ORDER BY r.created_at,r.id LIMIT 1`)).rows[0];
+      ORDER BY r.created_at,r.id LIMIT 1`,[sourceDocumentIds??null])).rows[0];
     if(source){try{await enqueueTopoRecords(client,String(source.source_document_id));}
       catch(error){if(!(error instanceof EvidenceReviewError&&error.statusCode===409))throw error;
         await client.query(`INSERT INTO source_pipeline_progress(ingestion_run_id,next_retry_at,error_code)
