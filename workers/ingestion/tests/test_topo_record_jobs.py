@@ -9,10 +9,43 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from climbing_ingest_worker.topo_record_jobs import _prompt, _retry_assignments, _stage_archive_evidence, parse_output, pass_timeout_seconds
+from climbing_ingest_worker.topo_record_jobs import (TopoPassStageError,_prompt,_retry_assignments,
+    _stage_archive_evidence,_topo_failure_diagnostic,parse_output,pass_timeout_seconds)
 
 
 class TopoRecordPassTest(unittest.TestCase):
+    def test_failure_diagnostics_keep_only_fixed_stage_and_bounded_metadata(self) -> None:
+        class DatabaseFailure(RuntimeError):
+            sqlstate = "23514"
+
+        secret = "private-model-output-must-not-be-logged"
+        code, diagnostic = _topo_failure_diagnostic(
+            TopoPassStageError("persist", DatabaseFailure(secret)),
+            "job-1", "page-1", "source_census", 1,
+        )
+        self.assertEqual(code, "topo_pass_persist_failed")
+        self.assertEqual(diagnostic, {
+            "phase": "topo_pass_failure",
+            "jobId": "job-1",
+            "sourcePageId": "page-1",
+            "passKind": "source_census",
+            "passNumber": 1,
+            "stage": "persist",
+            "errorCode": "topo_pass_persist_failed",
+            "exceptionType": "DatabaseFailure",
+            "sqlstate": "23514",
+        })
+        self.assertNotIn(secret, json.dumps(diagnostic))
+
+    def test_parse_failure_preserves_malformed_topo_code(self) -> None:
+        parse_error = json.JSONDecodeError("private response", "private response", 0)
+        code, diagnostic = _topo_failure_diagnostic(
+            TopoPassStageError("parse", parse_error), "job-1", "page-1", "extraction", 1,
+        )
+        self.assertEqual(code, "malformed_topo_pass")
+        self.assertEqual(diagnostic["stage"], "parse")
+        self.assertNotIn("private response", json.dumps(diagnostic))
+
     def test_image_regions_stage_only_hash_bound_archive_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

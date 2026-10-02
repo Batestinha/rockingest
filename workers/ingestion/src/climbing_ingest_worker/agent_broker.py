@@ -81,6 +81,34 @@ def update_health(connection_id: str, code: str | None, capabilities: dict[str,A
             ['waiting' if code else 'ready',code,Jsonb(capabilities or {}),connection_id])
 
 
+def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
+                                    error: Exception) -> None:
+    code=error.error_code if isinstance(error,AgentError) else 'agent_test_failed'
+    with connect() as conn:
+        test=conn.execute("""SELECT 1 FROM agent_connection_tests
+            WHERE id=%s AND connection_id=%s AND model=%s AND state='running' FOR UPDATE""",
+            [run_id,connection_id,model]).fetchone()
+        if not test:
+            return
+        another_model_ready=False
+        if code=='agent_model_unavailable':
+            another_model_ready=bool(conn.execute("""SELECT EXISTS(
+                SELECT 1 FROM agent_connection_tests
+                WHERE connection_id=%s AND model<>%s AND state='succeeded') AS ready""",
+                [connection_id,model]).fetchone()['ready'])
+        conn.execute("""UPDATE agent_connections SET health=%s,last_error_code=%s,
+            last_checked_at=now(),updated_at=now() WHERE id=%s""",
+            ['ready' if another_model_ready else 'waiting',None if another_model_ready else code,connection_id])
+        # An unavailable model is a model-specific commissioning result. It must
+        # not remain runnable forever or obscure a different commissioned model
+        # which has already passed the native vision/structured-output test.
+        state='failed' if code=='agent_model_unavailable' else ('queued' if is_waiting_error(error) else 'failed')
+        delay=3600 if code=='agent_model_unavailable' else 60
+        conn.execute("""UPDATE agent_connection_tests SET state=%s,
+            next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s
+            WHERE id=%s AND state='running'""",[state,delay,code,run_id])
+
+
 def test_connection(connection_id: str, model: str, run_id: str) -> None:
     try:
         from PIL import Image,ImageDraw,ImageFont
@@ -108,12 +136,7 @@ def test_connection(connection_id: str, model: str, run_id: str) -> None:
         with connect() as conn:
             conn.execute("UPDATE agent_connection_tests SET state='succeeded',error_code=NULL WHERE id=%s AND state='running'",[run_id])
     except Exception as error:
-        code=error.error_code if isinstance(error,AgentError) else 'agent_test_failed'
-        update_health(connection_id,code)
-        with connect() as conn:
-            delay=3600 if code=='agent_model_unavailable' else 60
-            conn.execute("UPDATE agent_connection_tests SET state=%s,next_retry_at=now()+(%s * interval '1 second'),error_code=%s WHERE id=%s AND state='running'",
-                         ['queued' if is_waiting_error(error) else 'failed',delay,code,run_id])
+        _record_connection_test_failure(connection_id,model,run_id,error)
 
 
 def test_loop() -> None:

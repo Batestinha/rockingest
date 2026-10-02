@@ -25,6 +25,57 @@ from .heavy_job import heavy_job_lease
 EFFORT = "high"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 LEASE_SECONDS = 900
+TOPO_FAILURE_CODES = {
+    "evidence": "topo_evidence_stage_failed",
+    "workspace": "topo_workspace_failed",
+    "agent_call": "topo_agent_call_failed",
+    "receipt": "topo_agent_receipt_invalid",
+    "parse": "malformed_topo_pass",
+    "persist": "topo_pass_persist_failed",
+    "job": "topo_job_failed",
+}
+
+
+class TopoPassStageError(RuntimeError):
+    """Carry a fixed stage without retaining model output in diagnostics."""
+
+    def __init__(self, stage: str, cause: Exception):
+        self.stage = stage
+        self.cause = cause
+        super().__init__(str(cause))
+
+
+def _topo_failure(error: Exception) -> tuple[Exception, str, str]:
+    root = error.cause if isinstance(error, TopoPassStageError) else error
+    stage = error.stage if isinstance(error, TopoPassStageError) else "job"
+    code = sanitized_error_code(root)
+    if stage == "parse" and isinstance(root, (ValueError, json.JSONDecodeError)):
+        code = "malformed_topo_pass"
+    elif code == "codex_run_failed":
+        code = TOPO_FAILURE_CODES[stage]
+    return root, stage, code
+
+
+def _topo_failure_diagnostic(error: Exception, job_id: str, page_id: str | None,
+                             pass_kind: str | None, pass_number: int | None) -> tuple[str, dict[str, Any]]:
+    root, stage, code = _topo_failure(error)
+    diagnostic: dict[str, Any] = {
+        "phase": "topo_pass_failure",
+        "jobId": str(job_id),
+        "stage": stage,
+        "errorCode": code,
+        "exceptionType": type(root).__name__[:120],
+    }
+    if page_id is not None:
+        diagnostic["sourcePageId"] = str(page_id)
+    if pass_kind is not None:
+        diagnostic["passKind"] = pass_kind
+    if pass_number is not None:
+        diagnostic["passNumber"] = pass_number
+    sqlstate = getattr(root, "sqlstate", None)
+    if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate):
+        diagnostic["sqlstate"] = sqlstate
+    return code, diagnostic
 
 
 def pass_timeout_seconds() -> int:
@@ -440,42 +491,58 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
         AND pass_kind=%s AND pass_number=%s""", [job["id"], page["id"], kind, pass_number]).fetchone()
     if prior:
         return
-    with disposable_codex_directory(prefix="codex-topo-page-") as workspace:
-        image_name, raw_name, staged_regions = _staged_page(page, workspace)
-        prompt = _prompt(kind, page, image_name, raw_name, staged_regions)
-        prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
-        text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
-                                      run_id=str(job["id"]),
-                                      task="topo_extraction" if kind == "extraction" or page.get("retryKind") == "extraction" else "topo_verification",
-                                      images=(workspace / image_name,), reasoning_effort=EFFORT)
+    stage = "workspace"
+    try:
+        with disposable_codex_directory(prefix="codex-topo-page-") as workspace:
+            stage = "evidence"
+            image_name, raw_name, staged_regions = _staged_page(page, workspace)
+            prompt = _prompt(kind, page, image_name, raw_name, staged_regions)
+            stage = "workspace"
+            prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
+            stage = "agent_call"
+            text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
+                                          run_id=str(job["id"]),
+                                          task="topo_extraction" if kind == "extraction" or page.get("retryKind") == "extraction" else "topo_verification",
+                                          images=(workspace / image_name,), reasoning_effort=EFFORT)
+            stage = "workspace"
+    except Exception as error:
+        raise TopoPassStageError(stage, error) from error
     from .agent_runtime import last_attempt_metadata
-    origin = last_attempt_metadata()
+    try:
+        origin = last_attempt_metadata()
+        if not isinstance(origin.get("model"), str) or not isinstance(origin.get("callId"), str):
+            raise RuntimeError("Agent attempt receipt is unavailable")
+    except Exception as error:
+        raise TopoPassStageError("receipt", error) from error
     try:
         output = parse_output(text, "source_census" if kind == "discrepancy_retry" and
                               page.get("retryKind") == "source_census" else kind)
-    except (ValueError, json.JSONDecodeError) as error:
-        if os.environ.get("TOPO_QA_MALFORMED_DIAGNOSTICS") == "true":
+    except Exception as error:
+        if isinstance(error, (ValueError, json.JSONDecodeError)) and os.environ.get("TOPO_QA_MALFORMED_DIAGNOSTICS") == "true":
             # Parser errors contain a fixed reason or JSON offset, never the
             # model response or any subscription credential.
             print(f"Topo QA {kind} parse failure: {type(error).__name__}: {str(error)[:180]}", file=sys.stderr)
-        raise
-    payload = {"schemaVersion": 1, "pageId": page["id"],
-               "sourceEvidenceSha256": job["source_evidence_sha256"],
-               "sourceSha256": job["source_sha256"], "runSha256": job["run_sha256"],
-               "inventorySha256": job["inventory_sha256"],
-               "imageSha256": page["imageSha256"], "result": output}
-    with conn.transaction():
-        conn.execute("""INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,pass_number,
-            source_evidence_sha256,source_sha256,run_sha256,inventory_sha256,image_sha256,
-            raw_sha256,model,reasoning_effort,
-            prompt_sha256,output_json,output_sha256,agent_call_id,agent_output_sha256)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-            [job["id"], page["id"], kind, pass_number, job["source_evidence_sha256"], job["source_sha256"],
-             job["run_sha256"],job["inventory_sha256"],
-             page["imageSha256"], page.get("rawSha256"), origin["model"], EFFORT, sha256(prompt.encode()),
-             Jsonb(payload), sha256(canonical(payload)),origin['callId'],sha256(text.encode())])
-        conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+(%s * interval '1 second'),
-            updated_at=now() WHERE id=%s AND state='running'""", [LEASE_SECONDS, job["id"]])
+        raise TopoPassStageError("parse", error) from error
+    try:
+        payload = {"schemaVersion": 1, "pageId": page["id"],
+                   "sourceEvidenceSha256": job["source_evidence_sha256"],
+                   "sourceSha256": job["source_sha256"], "runSha256": job["run_sha256"],
+                   "inventorySha256": job["inventory_sha256"],
+                   "imageSha256": page["imageSha256"], "result": output}
+        with conn.transaction():
+            conn.execute("""INSERT INTO topo_model_passes(job_id,source_page_id,pass_kind,pass_number,
+                source_evidence_sha256,source_sha256,run_sha256,inventory_sha256,image_sha256,
+                raw_sha256,model,reasoning_effort,
+                prompt_sha256,output_json,output_sha256,agent_call_id,agent_output_sha256)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                [job["id"], page["id"], kind, pass_number, job["source_evidence_sha256"], job["source_sha256"],
+                 job["run_sha256"],job["inventory_sha256"],
+                 page["imageSha256"], page.get("rawSha256"), origin["model"], EFFORT, sha256(prompt.encode()),
+                 Jsonb(payload), sha256(canonical(payload)),origin['callId'],sha256(text.encode())])
+            conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+(%s * interval '1 second'),
+                updated_at=now() WHERE id=%s AND state='running'""", [LEASE_SECONDS, job["id"]])
+    except Exception as error:
+        raise TopoPassStageError("persist", error) from error
 
 
 def run_once(database_url: str) -> bool:
@@ -492,6 +559,9 @@ def run_once(database_url: str) -> bool:
             job = _claim(conn)
             if job is None:
                 return False
+            active_page_id: str | None = None
+            active_kind: str | None = None
+            active_pass_number: int | None = None
             try:
                 todo = []
                 for original_page in job["input_json"]["pages"]:
@@ -511,6 +581,9 @@ def run_once(database_url: str) -> bool:
                             todo.append((page, kind, pass_number))
                 if todo:
                     page, kind, pass_number = todo[0]
+                    active_page_id = str(page["id"])
+                    active_kind = kind
+                    active_pass_number = pass_number
                     _page_pass(conn, job, page, kind, pass_number)
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET completed_pages=(SELECT count(DISTINCT source_page_id)
@@ -523,12 +596,13 @@ def run_once(database_url: str) -> bool:
                         WHERE id=%s AND state='running'""",
                         ["queued" if remaining else "passes_complete", job["id"]])
             except Exception as error:
-                code = sanitized_error_code(error)
-                if isinstance(error, (ValueError, json.JSONDecodeError)):
-                    code = "malformed_topo_pass"
-                delay = retry_delay_seconds(error, int(job["attempt_count"]) + 1)
+                root, _, _ = _topo_failure(error)
+                code, diagnostic = _topo_failure_diagnostic(error, str(job["id"]), active_page_id,
+                                                             active_kind, active_pass_number)
+                print(json.dumps(diagnostic,sort_keys=True,separators=(",",":")),file=sys.stderr,flush=True)
+                delay = retry_delay_seconds(root, int(job["attempt_count"]) + 1)
                 from .agent_runtime import is_waiting_error
-                if is_waiting_error(error):
+                if is_waiting_error(root):
                     with conn.transaction():
                         conn.execute("""UPDATE topo_record_jobs SET state='queued',attempt_count=GREATEST(0,attempt_count-1),
                             next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s,updated_at=now()
@@ -539,7 +613,6 @@ def run_once(database_url: str) -> bool:
                         ELSE 'queued' END,next_retry_at=now()+(CASE WHEN attempt_count>=4 THEN 86400 ELSE %s END * interval '1 second'),
                         lease_expires_at=NULL,error_code=%s,updated_at=now() WHERE id=%s""",
                         [delay, code, job["id"]])
-                print(f"Topo job {job['id']} deferred: {code}", file=sys.stderr)
         return True
 
 
