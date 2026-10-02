@@ -622,8 +622,10 @@ def main() -> None:
         run_once(database_url)
         return
     while True:
-        if not run_once(database_url):
-            time.sleep(10)
+        processed = run_once(database_url)
+        # Yield the global heavy lane between page passes so verification,
+        # recovery and ingestion workers can make progress on the same host.
+        time.sleep(5 if processed else 10)
 
 
 if __name__ == "__main__":
