@@ -401,6 +401,11 @@ def run_loop() -> None:
                 with heavy_job_lease(config.database_url, workload="ingestion", run_id=deletion_id) as acquired:
                     if acquired:
                         delete_replaced_inputs(db, config.storage_dir)
+                if config.run_once:
+                    return
+                if not acquired:
+                    time.sleep(config.poll_interval_seconds)
+                continue
             preparation_id = next_preparation(db)
             if preparation_id is not None:
                 with heavy_job_lease(config.database_url, workload="ingestion", run_id=preparation_id) as acquired:
@@ -408,6 +413,8 @@ def run_loop() -> None:
                         process_preparation(db, preparation_id, config.storage_dir)
                 if config.run_once:
                     return
+                if not acquired:
+                    time.sleep(config.poll_interval_seconds)
                 continue
             if config.work_class in {"foreground", "background"}:
                 computation = next_computation(db, ocr_only=config.work_class == "foreground")

@@ -850,6 +850,9 @@ def enqueue_pending_parser_patch_jobs(config: AutoPatchConfig) -> int:
                       AND j.state IN ('queued', 'running', 'rate_limited')
                   )
                 ORDER BY r.created_at, r.id
+                ON CONFLICT (workload, resource_type, resource_id)
+                  WHERE state IN ('queued', 'running', 'rate_limited')
+                  DO NOTHING
                 RETURNING id
                 """
             ).fetchall()
