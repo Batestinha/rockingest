@@ -1345,6 +1345,65 @@ def _normalize_auto_review_records(payload: Any, review_contexts: Sequence[Mappi
              "result": result}]
 
 
+def _manual_review_fallback_for_unbound_findings(
+    payload: Any,
+    review_context: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], int]:
+    """Retain a completed inspection without admitting unbound model facts.
+
+    This is used only after the model's single correction attempt also returns
+    findings whose claimed facts cannot be matched to the immutable page. The
+    controller discards every model finding and sends every deterministic
+    candidate through the normal downstream review path.
+    """
+    result = validate_response(payload, dict(review_context))
+    discarded = len(result.get("findings", []))
+    candidates = [item for item in review_context.get("deterministicCandidates", [])
+                  if isinstance(item, Mapping) and isinstance(item.get("id"), str)]
+    candidate_count = int(review_context.get("deterministicCandidateCount", len(candidates)))
+    source_text = str(review_context.get("text") or "")
+    evidence_text = next((line.strip() for line in source_text.splitlines() if line.strip()),
+                         "The retained source-page image requires manual fact review.")[:4000]
+    warnings = list(result.get("warnings", []))
+    warnings.append(
+        "Discarded reviewer findings that were not bound to exact immutable source evidence; "
+        "all extracted candidates remain flagged for downstream review."
+    )
+    result.update({
+        "summary": {"overallAssessment":
+                    "The source page was inspected, but its proposed reviewer findings were not source-bound."},
+        "findings": [{
+            "severity": "medium",
+            "findingType": "context_gap",
+            "entityType": None,
+            "evidenceText": evidence_text,
+            "currentValue": None,
+            "suggestedValue": None,
+            "reason": "Reviewer claims without an exact immutable source binding were discarded.",
+        }],
+        "deterministicFeedback": [],
+        "warnings": warnings,
+        "passRecommendation": "pass_with_manual_review",
+        "candidateAudit": {
+            "reviewedCandidateCount": candidate_count,
+            "acceptedCandidateCount": 0,
+            "suspectCandidateCount": candidate_count,
+            "rejectedCandidateCount": 0,
+            "deterministicCandidateCount": candidate_count,
+        },
+        "mustReviewCandidateIds": [str(item["id"]) for item in candidates],
+        "confidence": 0.0,
+    })
+    return [{
+        "ingestionRunId": review_context["ingestionRunId"],
+        "sourceDocumentId": review_context["sourceDocumentId"],
+        "sourcePageId": review_context["sourcePageId"],
+        "deterministicParserVersion": DETERMINISTIC_PARSER_VERSION,
+        "deterministicCandidateCount": candidate_count,
+        "result": result,
+    }], discarded
+
+
 def _coerce_auto_review_records(
     review_records: Sequence[dict[str, Any]],
     review_contexts: Sequence[Mapping[str, Any]],
@@ -1568,6 +1627,15 @@ def auto_review_once(
                         break
                     except (json.JSONDecodeError, ReviewResponseError, InvalidReviewFactError) as error:
                         if attempt:
+                            if isinstance(error, UnboundReviewFactError):
+                                review_records, discarded = _manual_review_fallback_for_unbound_findings(
+                                    payload, review_contexts[0]
+                                )
+                                review_records, record_stats = _coerce_auto_review_records(
+                                    review_records, review_contexts
+                                )
+                                record_stats["discardedUnboundFindingCount"] = discarded
+                                break
                             if isinstance(error, json.JSONDecodeError):
                                 raise ReviewResponseError("The reviewer returned malformed JSON twice") from error
                             raise

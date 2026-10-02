@@ -18,6 +18,7 @@ from climbing_ingest_worker.codex_review import (
     UnboundReviewFactError,
     _coerce_auto_review_records,
     _codex_exec_failure_flags,
+    _manual_review_fallback_for_unbound_findings,
     _normalize_auto_review_records,
     _load_page_rows,
     _run_codex_exec,
@@ -731,6 +732,47 @@ class CodexRuntimeReviewTest(unittest.TestCase):
                    "text": "1 Selected route 5c"}
         with self.assertRaises(UnboundReviewFactError):
             _coerce_auto_review_records([record], [context])
+
+    def test_unbound_finding_fallback_flags_every_candidate_for_review(self) -> None:
+        context = {
+            "ingestionRunId": "run-1", "sourceDocumentId": "doc-1", "sourcePageId": "page-1",
+            "pageNumber": 1, "deterministicCandidateCount": 1,
+            "deterministicCandidates": [{"id": "candidate-1"}], "text": "1 Selected route 5c",
+            "pageArtifact": {}, "ocrRetryAvailable": False,
+        }
+        payload = {
+            "summary": {"overallAssessment": "A route is missing."},
+            "findings": [{"severity": "high", "findingType": "missing_candidate",
+                "entityType": "sport_route", "evidenceText": "Foreign route 8a",
+                "currentValue": None, "suggestedValue": {"expectedFact": {
+                    "entityType": "sport_route", "displayName": "Foreign route",
+                    "sourceText": "Foreign route 8a", "sourceContextText": None, "grade": "8a",
+                    "sectorName": None, "areaName": None, "cragName": None, "description": None,
+                    "firstAscent": None, "safetyWarnings": None, "sourceLabel": None,
+                    "classification": None, "sitStart": None, "sourceNameState": None,
+                    "sourceBlankNameVerified": None, "sourceSharedLabelVerified": None,
+                    "sourceNonRouteAnnotationVerified": None, "tableKey": None,
+                    "renderedTableRowIndex": None, "sourceColumns": None}, "explanation": None},
+                "reason": "The row appears on another page."}],
+            "deterministicFeedback": [], "warnings": [], "passRecommendation": "fail",
+            "candidateAudit": {"reviewedCandidateCount": 1, "acceptedCandidateCount": 0,
+                "suspectCandidateCount": 1, "rejectedCandidateCount": 0},
+            "checklist": {"checkedEveryCandidate": True, "checkedPageImage": True,
+                "checkedFalsePositiveRoutes": True, "checkedWrongGrades": True,
+                "checkedMalformedOcr": True, "checkedMissingRows": True,
+                "checkedPlaceholderRows": True, "notes": []},
+            "mustReviewCandidateIds": ["candidate-1"], "confidence": 0.2,
+            "ocrActions": [], "visualReadings": [],
+        }
+        records, discarded = _manual_review_fallback_for_unbound_findings(payload, context)
+        coerced, stats = _coerce_auto_review_records(records, [context])
+        result = coerced[0]["result"]
+        self.assertEqual(discarded, 1)
+        self.assertEqual(result["passRecommendation"], "pass_with_manual_review")
+        self.assertEqual(result["mustReviewCandidateIds"], ["candidate-1"])
+        self.assertEqual(result["candidateAudit"]["suspectCandidateCount"], 1)
+        self.assertNotIn("expectedFact", result["findings"][0].get("suggestedValue") or {})
+        self.assertEqual(stats["reboundFactCount"], 0)
 
     def test_coerce_auto_review_rejects_already_present_route_claimed_missing(self) -> None:
         source_row = "3 Filigrama CS 6c EXPO!"
