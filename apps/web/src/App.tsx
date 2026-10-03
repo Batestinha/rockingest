@@ -1,3 +1,10 @@
+import { WorkspacePreferences } from "./WorkspacePreferences.js";
+import { t } from "./i18n.js";
+import { getPreferences } from "./workspace-preferences.js";
+import { useWorkspacePreferences } from "./use-workspace-preferences.js";
+import { theme as antTheme } from "antd";
+import enUS from "antd/locale/en_US.js";
+import ptPT from "antd/locale/pt_PT.js";
 import { AUTH_INVALID_EVENT, SIGNED_OUT_EVENT, authCopy, autoSignIn, resetLoginAttempt } from "./browser-auth.js";
 import { Alert, App as AntApp, Button, Card, ConfigProvider, Layout, Space, Spin, Typography } from "antd";
 import { Home, LogIn, LogOut, Settings2, ListFilter } from "lucide-react";
@@ -32,6 +39,7 @@ function currentLocation():Location {
   return {view:query.get("view")==="settings"?"settings":"queue"};
 }
 function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
+  useWorkspacePreferences();
   const {message}=AntApp.useApp();
   const [location,setLocation]=useState<Location>(currentLocation);
   const visibleView=location.view==="reconciliation"||location.view==="settings"&&!access.configure?"queue":location.view;
@@ -50,11 +58,11 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   return <Layout className="app-shell">
     <Header className="app-header">
       <div className="brand-lockup"><Text className="eyebrow">TOPOMARE</Text><Title level={3}>Rockingest</Title></div>
-      <nav className="workspace-nav" aria-label="Rockingest workspace">
-        <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>Sources</Button>
-        {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>Settings</Button>:null}
+      <nav className="workspace-nav" aria-label={t("Rockingest workspace")}>
+        <Button type={visibleView!=="settings"?"primary":"text"} icon={<ListFilter size={16}/>} onClick={()=>navigate({view:"queue"})}>{t("Sources")}</Button>
+        {access.configure?<Button type={visibleView==="settings"?"primary":"text"} icon={<Settings2 size={16}/>} onClick={()=>navigate({view:"settings"})}>{t("Settings")}</Button>:null}
       </nav>
-      <Space wrap className="session-actions"><Text className="signed-in-user">{session.user.displayName}</Text>
+      <Space wrap className="session-actions"><WorkspacePreferences /><Text className="signed-in-user">{session.user.displayName}</Text>
         <Button icon={<Home size={16}/>} href="/api/v1/auth/hub">{authCopy().hub}</Button>
         <Button icon={<LogOut size={16}/>} onClick={()=>void logout()}>{authCopy().logout}</Button></Space>
     </Header>
@@ -67,6 +75,7 @@ function Workspace({session,access}:{session:Session;access:WorkspaceAccess}){
   </Layout>;
 }
 function SessionBoundary(){
+  useWorkspacePreferences();
   const generation=useRef(0);const stopped=useRef(false);
   const [session,setSession]=useState<Session>();
   const [access,setAccess]=useState<WorkspaceAccess>({view:false,review:false,operate:false,submit:false,configure:false});
@@ -106,12 +115,13 @@ function SessionBoundary(){
       document.removeEventListener("visibilitychange",visible);window.removeEventListener(AUTH_INVALID_EVENT,load);window.removeEventListener(SIGNED_OUT_EVENT,signedOut);};
   },[load]);
   if(loading)return <Layout className="app-shell shell-loading"><Header className="app-header"><Title level={3}>Rockingest</Title><Spin/></Header>
-    <Content className="workspace-content"><Card><Spin size="large" tip="Checking Platform access"/></Card></Content></Layout>;
+    <Content className="workspace-content"><Card><Spin size="large" tip={t("Checking Platform access")}/></Card></Content></Layout>;
   if(!session)return <div className="session-screen"><Card className="session-card"><Text className="eyebrow">TOPOMARE</Text><Title level={2}>Rockingest</Title>
     {error?<Alert type="error" showIcon message={error}/>:<Spin/>}
     {error===authCopy().signedOut||error===authCopy().loop?<Button type="primary" size="large" icon={<LogIn size={18}/>} onClick={beginLogin}>{authCopy().login}</Button>:null}
   </Card></div>;
   return <Workspace session={session} access={access}/>;
 }
-export function App(){return <ConfigProvider theme={{token:{colorPrimary:"#156f63",borderRadius:10,colorBgLayout:"#f7f8fa",fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
+export function App(){
+  const {theme,language}=useWorkspacePreferences();return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default} theme={{algorithm:theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,token:{colorPrimary:theme === "dark" ? "#58c59d" : "#156f63",borderRadius:10,colorBgLayout:theme === "dark" ? "#101b17" : "#f7f8fa",fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
   <AntApp><SessionBoundary/></AntApp></ConfigProvider>;}

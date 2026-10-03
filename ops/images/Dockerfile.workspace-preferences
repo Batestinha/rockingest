@@ -1,0 +1,12 @@
+# Package a tested frontend without rebuilding unchanged application runtimes.
+# BASE_IMAGE must be digest-pinned. The release receipt records the source tree,
+# production build command/environment, and hashes of the compiled payload.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE}
+
+FROM retained AS web
+# Supply only this frontend's production dist directory as the payload context.
+COPY --from=payload --chown=0:0 / /srv/
