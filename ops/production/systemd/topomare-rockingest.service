@@ -14,9 +14,9 @@ WorkingDirectory=/opt/topomare/rockingest/current
 Environment=TOPOMARE_HOST_PROFILE=/etc/topomare/host-profile.json
 ExecStartPre=/usr/bin/node /opt/topomare/platform/current/ops/host-portability/cli.mjs verify-service --service rockingest
 ExecStartPre=/usr/bin/node /opt/topomare/platform/current/ops/host-portability/cli.mjs verify-volumes --service rockingest
-ExecStart=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --profile core up -d --no-build --pull never --wait --wait-timeout 900
-ExecReload=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --profile core up -d --no-build --pull never --wait --wait-timeout 900
-ExecStop=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --profile core stop --timeout 90
+ExecStart=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --file ops/production/compose.agent-sandbox.yaml --profile core up -d --no-build --pull never --wait --wait-timeout 900
+ExecReload=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --file ops/production/compose.agent-sandbox.yaml --profile core up -d --no-build --pull never --wait --wait-timeout 900
+ExecStop=/usr/bin/docker compose --project-name rockingest --env-file /etc/topomare/rockingest/runtime.env --env-file /etc/topomare/rockingest/release.env --file ops/production/compose.yaml --file /etc/topomare/rockingest/compose.security.yaml --file ops/production/compose.agent-sandbox.yaml --profile core stop --timeout 90
 RemainAfterExit=yes
 TimeoutStartSec=15min
 TimeoutStopSec=5min
