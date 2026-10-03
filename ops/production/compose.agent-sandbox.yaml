@@ -1,0 +1,40 @@
+# Applied after the generated host security profile. These controllers launch
+# an unprivileged Bubblewrap sandbox for every provider task; the generated
+# profile must not replace the namespace settings required by that inner
+# sandbox. All other hardening, capability drops and resource limits remain in
+# compose.yaml.
+services:
+  agent-broker:
+    security_opt: !override
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+
+  auto-patch:
+    security_opt: !override
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+
+  codex-runtime-review:
+    security_opt: !override
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+
+  codex-topo-records:
+    security_opt: !override
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+
+  codex-candidate-review:
+    security_opt: !override
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined

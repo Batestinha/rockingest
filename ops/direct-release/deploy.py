@@ -26,6 +26,7 @@ BUNDLE_LINK = BASE / "source.bundle"
 ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
+AGENT_SANDBOX_COMPOSE = CURRENT / "ops/production/compose.agent-sandbox.yaml"
 STATE = Path("/var/lib/topomare/rockingest/direct-release")
 DATABASE_BACKUPS = Path("/srv/topomare-data/rockingest-migration-backups")
 INPUTS = Path("/srv/topomare-data/rockingest-build-inputs")
@@ -173,7 +174,8 @@ def compose(*args):
     return run("docker", "compose", "--project-name", "rockingest",
                "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_STORE),
                "--file", str(CURRENT / "ops/production/compose.yaml"),
-               "--file", str(SECURITY_COMPOSE), *args)
+               "--file", str(SECURITY_COMPOSE),
+               "--file", str(AGENT_SANDBOX_COMPOSE), *args)
 
 
 def active_direct_source():

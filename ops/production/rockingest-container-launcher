@@ -16,4 +16,5 @@ exec /usr/bin/docker compose --project-name rockingest \
   --env-file /etc/topomare/rockingest/direct-releases/current.env \
   --file ops/production/compose.yaml \
   --file /etc/topomare/rockingest/compose.security.yaml \
+  --file ops/production/compose.agent-sandbox.yaml \
   --profile backup run --rm --no-deps -e "BACKUP_MODE=$mode" backup
