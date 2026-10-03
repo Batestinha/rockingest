@@ -74,7 +74,12 @@ const pinnedMigrationHashes = [
   ["050_unlinked_captured_image_labels.sql", "0e4fd2d12125eb9ebe94de8783fc1c29e848ed8237193b4ffe9e0b3da3016693"],
   ["051_monthly_web_capture_default.sql", "3d290fbf39fdd4bd43d60bced2f01b3524e5c918e9eed41b7b1c94ccdb7962c0"],
   ["052_partial_snapshot_maintenance.sql", "c94ca1d162f2b448d7d6a24747780f6311e1c3af2270e748261238efd17e2c3d"],
-  ["053_ai_extraction_review_completion.sql", "7fa2af8a04b8cfc76d53e872992430aded7714590b1bb09a7b05664d661461cb"]
+  ["053_ai_extraction_review_completion.sql", "7fa2af8a04b8cfc76d53e872992430aded7714590b1bb09a7b05664d661461cb"],
+  ["054_unattended_agents_and_fact_decisions.sql", "6aee9a1f4d2196433ce616034b148bce55dc9e9dec850df942599cb7e67efdc3"],
+  ["055_provider_neutral_topo_model.sql", "a8869691347b8b3831f7ccb959b07f215ab4429fb8bf4aec6f12255059888fb4"],
+  ["056_native_parser_release_receipts.sql", "8a7a6531b1a332baf1aa5feb83d89db9663e30d0c4c4d403c681d2f44d585e1f"],
+  ["057_source_bound_unlinked_image_labels.sql", "cd7808c4368c3e0df6f34cccb7908804faf4ef2d3740e15eb1ee4c61f4cd36ff"],
+  ["058_provider_neutral_review_recovery.sql", "9f8e04c229e74a5de79a17257bb9f3b79b37e4f8f7f053b033912448f5ed1ef2"]
 ] as const;
 
 async function withTemporaryDirectory(operation: (directory: string) => Promise<void>): Promise<void> {

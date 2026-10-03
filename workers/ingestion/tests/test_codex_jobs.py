@@ -114,7 +114,7 @@ class CodexJobPolicyTests(unittest.TestCase):
                 if "RETURNING id, resource_id, available_at" in statement:
                     return types.SimpleNamespace(fetchall=lambda: [{
                         "id": "retry-job", "resource_id": "source-page",
-                        "available_at": "2026-09-30T12:00:00Z", "previous_job_id": "failed-job", "last_error_code": "codex_timeout",
+                        "available_at": "2026-09-30T12:00:00Z", "previous_job_id": "failed-job", "last_error_code": "agent_timeout",
                     }])
                 return types.SimpleNamespace(fetchall=lambda: [])
 
@@ -127,8 +127,9 @@ class CodexJobPolicyTests(unittest.TestCase):
             self.assertEqual(enqueue_automatic_timeout_retries(connection), 1)
         insertion = connection.calls[0][0]
         self.assertIn("rockingest_review_recovery_candidates()", insertion)
+        self.assertIn("error_code IN('codex_timeout','agent_timeout')", insertion)
         self.assertIn("ON CONFLICT(workload,resource_type,resource_id)", insertion)
-        self.assertEqual(connection.calls[1][1][3:6], ["next_retry", "waiting", "codex_timeout"])
+        self.assertEqual(connection.calls[1][1][3:6], ["next_retry", "waiting", "agent_timeout"])
 
     def test_generic_page_failure_gets_one_bounded_automatic_retry(self) -> None:
         class FakeConnection:

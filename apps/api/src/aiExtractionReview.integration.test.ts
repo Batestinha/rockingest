@@ -63,6 +63,12 @@ test('native review receipts, missing work, recovery budgets and source changes'
     assert.equal((await eligible()).length,0,'The second fresh recovery failure exhausts its budget');
     await client.query(`UPDATE codex_jobs SET input_json=input_json||'{"reviewRecoveryPolicy":"older-policy"}'::jsonb WHERE id=$1`,[failure]);
     assert.equal((await eligible()).length,1,'A released policy can resume the old failure once');
+    await client.query(`UPDATE codex_jobs SET last_error_code='agent_timeout',finished_at=now()-interval '2 minutes',
+      input_json=input_json||'{"reviewRecoveryPolicy":"ai-extraction-review-v2","automaticOutputRetry":0,"automaticTimeoutRetry":0,"reviewModelCalls":2}'::jsonb
+      WHERE id=$1`,[failure]);
+    const providerTimeout=(await eligible())[0];
+    assert.equal(providerTimeout.error_code,'agent_timeout');
+    assert.equal(providerTimeout.input_json.automaticTimeoutRetry,1,'Provider-neutral timeouts enter the bounded timeout recovery burst');
     await client.query(`UPDATE ingestion_runs SET page_count=2 WHERE id=$1`,[run]);
     assert.equal((await complete()).complete,false,'An absent expected page cannot be hidden by receipts');
   } finally {await client.query('ROLLBACK');await client.end();}

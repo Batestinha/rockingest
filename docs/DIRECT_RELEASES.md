@@ -65,7 +65,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 057.
+The recovery verifier accepts exact supported migration prefixes through 058.
 For databases at 045 or later it requires the receipt-bound purge triggers that
 replaced the earlier artifact triggers. At 047 it checks retained topo approvals;
 at 053 it checks native review receipts; at 054 it checks immutable human fact

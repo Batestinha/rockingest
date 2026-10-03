@@ -205,7 +205,7 @@ def enqueue_automatic_review_recovery(conn: Any, *, timeout_only: bool | None = 
         INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json,available_at,last_error_code)
         SELECT 'runtime_review','source_page',page_id,input_json,available_at,error_code
         FROM rockingest_review_recovery_candidates()
-        WHERE (%s::boolean IS NULL OR (error_code='codex_timeout')=%s)
+        WHERE (%s::boolean IS NULL OR (error_code IN('codex_timeout','agent_timeout'))=%s)
         ORDER BY available_at,page_id LIMIT 20
         ON CONFLICT(workload,resource_type,resource_id)
           WHERE state IN('queued','running','rate_limited') DO NOTHING
