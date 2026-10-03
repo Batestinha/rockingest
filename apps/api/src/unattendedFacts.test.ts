@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {ApprovedFactsEnvelopeSchema,FactValueSchema} from '@topomare/rockingest-core';
-import {sourceReviewState,subjectAnchor,factBinding,type BoundWorkspace} from './factWorkspace.js';
+import {sourceReviewState,subjectAnchor,factBinding,matchingTopoApproval,type BoundWorkspace} from './factWorkspace.js';
 import {approvedFactPayloads} from './approvedDelivery.js';
 import {evidenceHash} from './evidenceReviewStore.js';
 
@@ -19,6 +19,19 @@ test('printed source identity survives changed grades and capture IDs',()=>{
   assert.notEqual(subjectAnchor({...original,fields:{...original.fields,sectorName:'Different cliff'}}),anchor);
   assert.notEqual(factBinding(anchor,'grade','6b',{quote:'6b'},false),factBinding(anchor,'grade','6c',{quote:'6c'},false));
   assert.notEqual(factBinding(anchor,'grade','6b',{quote:'6b'},false),factBinding(anchor,'grade','6b',{quote:'6b'},true));
+});
+test('an exact record can retain the latest prior topo approval',()=>{
+  const current={key:'route-1'},approved={key:'route-1',fields:{name:'Atlantic'}};
+  const previous=matchingTopoApproval({approval_id:null,prior_approval_id:'approval-1',
+    prior_reviewer_user_id:'actor-1',prior_approved_artifact:{records:[approved]}},current);
+  assert.deepEqual(previous,{record:approved,id:'approval-1',actor:'actor-1'});
+  const own={key:'route-1',fields:{name:'Atlantic revised'}};
+  const directlyApproved=matchingTopoApproval({approval_id:'approval-2',reviewer_user_id:'actor-2',
+    approved_artifact:{records:[own]},prior_approval_id:'approval-1',prior_reviewer_user_id:'actor-1',
+    prior_approved_artifact:{records:[approved]}},current);
+  assert.deepEqual(directlyApproved,{record:own,id:'approval-2',actor:'actor-2'});
+  assert.equal(matchingTopoApproval({approval_id:null,prior_approval_id:'approval-1',
+    prior_reviewer_user_id:'actor-1',prior_approved_artifact:{records:[approved]}},{key:'route-2'}),null);
 });
 test('fact values reject missing, unbounded, and non-JSON input without changing valid source data',()=>{
   for(const value of [undefined,Infinity,NaN,{bad:undefined},'x'.repeat(100001),Array(1001).fill(null)])

@@ -8,6 +8,7 @@ type Approval={id:string;actorUserId:string;documentId:string;factSha256:string;
 export type BoundFact=ReviewFact&{approval:Approval|null};
 type BoundSubject=Omit<ReviewSubject,'facts'>&{facts:BoundFact[]};
 export type BoundWorkspace=Omit<FactWorkspace,'subjects'>&{subjects:BoundSubject[];sourceSha256:string|null};
+type LegacyTopoApproval={record:Row;id:string;actor:string};
 const record=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const list=(value:unknown):Row[]=>Array.isArray(value)?value.filter(item=>item&&typeof item==='object') as Row[]:[];
 const unwrap=(value:unknown):unknown=>value&&typeof value==='object'&&!Array.isArray(value)&&'value' in value?record(value).value:value;
@@ -53,6 +54,14 @@ export function subjectAnchor(input:{kind:string;fields:Row;citation:Row;page:Ro
 export function factBinding(subjectKey:string,field:string,value:unknown,citation:unknown,uncertain:boolean){
   return evidenceHash({subjectKey,field,value,citation,uncertain});
 }
+export function matchingTopoApproval(revision:Row,item:Row):LegacyTopoApproval|null{
+  const current=typeof revision.approval_id==='string';
+  const id=current?revision.approval_id:revision.prior_approval_id;
+  const actor=current?revision.reviewer_user_id:revision.prior_reviewer_user_id;
+  const artifact=current?revision.approved_artifact:revision.prior_approved_artifact;
+  const approved=list(record(artifact).records).find(old=>old.key===item.key);
+  return approved&&typeof id==='string'&&typeof actor==='string'?{record:approved,id,actor}:null;
+}
 export function sourceReviewState(readyFacts:number,processing:boolean):FactWorkspace['status']{
   return readyFacts>0?'ready_for_review':processing?'processing':'approved';
 }
@@ -93,8 +102,12 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
     (SELECT context_sha256 FROM runtime_review_completion_receipts r WHERE r.source_page_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) AS context_sha256
     FROM source_pages p WHERE ingestion_run_id=$1 ORDER BY page_number,id`,[run.id])).rows as Row[];
   const pageById=new Map(pages.map(page=>[String(page.id),page]));
-  const revision=(await client.query(`SELECT r.*,a.id AS approval_id,a.approved_by_user_id AS reviewer_user_id,a.artifact AS approved_artifact
+  const revision=(await client.query(`SELECT r.*,a.id AS approval_id,a.approved_by_user_id AS reviewer_user_id,a.artifact AS approved_artifact,
+    prior.id AS prior_approval_id,prior.approved_by_user_id AS prior_reviewer_user_id,prior.artifact AS prior_approved_artifact
     FROM topo_record_revisions r LEFT JOIN topo_export_approvals a ON a.revision_id=r.id
+    LEFT JOIN LATERAL(SELECT approval.id,approval.approved_by_user_id,approval.artifact
+      FROM topo_export_approvals approval WHERE approval.source_document_id=r.source_document_id
+      ORDER BY approval.created_at DESC,approval.id DESC LIMIT 1)prior ON true
     WHERE r.source_document_id=$1 AND r.ingestion_run_id=$2 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId,run.id])).rows[0] as Row|undefined;
   const candidates=(await client.query(`SELECT c.*,p.proposed_decision_json FROM candidate_entities c
     LEFT JOIN LATERAL(SELECT proposed_decision_json FROM codex_candidate_decision_proposals
@@ -113,10 +126,10 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       const page=pageById.get(String(first?.pageId));if(!page)continue;
       const fields={...record(item.fields),kind:item.kind};
       const key=subjectAnchor({kind:item.kind,fields,citation:first??{},page,fallback:String(item.sourceUnitKey)});
-      const legacy=revision!.approval_id?list(revision!.approved_artifact?.records).find(old=>old.key===item.key)??null:null;
+      const legacy=matchingTopoApproval(revision!,item);
       const issues=list(revision!.independent_receipt?.issues).filter(issue=>issue.recordKey===item.key||issue.sourceUnitKey===item.sourceUnitKey);
       rawSubjects.push({key,kind:String(item.kind),fields,citations:cited,page,uncertain:issues.length>0,
-        legacy:legacy?{record:legacy,id:revision!.approval_id,actor:revision!.reviewer_user_id}:null,
+        legacy,
         ready:page.verified===true||Boolean(legacy)});
     }
   }else{
