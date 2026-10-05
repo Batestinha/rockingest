@@ -15,10 +15,10 @@ ALTER TABLE agent_calls ADD COLUMN reasoning_effort text
 
 WITH migrated AS(
   SELECT p.singleton,
-    (p.assignments->'default'-'connectionId')||jsonb_build_object(
+    ((p.assignments->'default')-'connectionId'::text)||jsonb_build_object(
       'provider',d.provider,'accountPreferences',jsonb_build_array(d.id)) AS default_assignment,
     COALESCE((SELECT jsonb_object_agg(item.key,
-      (item.value-'connectionId')||jsonb_build_object(
+      (item.value-'connectionId'::text)||jsonb_build_object(
         'provider',c.provider,'accountPreferences',jsonb_build_array(c.id)))
       FROM jsonb_each(COALESCE(p.assignments->'overrides','{}'::jsonb)) item
       JOIN agent_connections c ON c.id=(item.value->>'connectionId')::uuid),'{}'::jsonb) AS overrides
