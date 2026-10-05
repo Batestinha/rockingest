@@ -424,7 +424,10 @@ volumes:
   agent-credentials:
 
 networks:
-  default: {}
+  default:
+    ipam:
+      config:
+        - subnet: ${DEVELOPMENT_SUBNET:-10.249.241.0/28}
   topomare-browser-control:
     name: topomare-browser-control
     external: true
