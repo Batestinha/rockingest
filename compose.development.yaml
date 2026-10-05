@@ -43,6 +43,8 @@ services:
     environment:
       DATABASE_URL: postgres://climbing_migrator:${CLIMBING_INGEST_MIGRATOR_PASSWORD:?Set a distinct random URL-safe migrator password}@db:5432/climbing_guide_ingest
       PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-5000}
+    volumes:
+      - ./db:/app/db:ro,z
     command:
       - sh
       - -euc
@@ -122,6 +124,7 @@ services:
     environment:
       DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
       AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      PYTHONPATH: /app/workers/ingestion/src
       HOME: /tmp/controller
       CODEX_CHILD_UID: "62010"
       CODEX_CHILD_GID: "62010"
@@ -130,6 +133,7 @@ services:
     volumes:
       - agent-broker-socket:/run/agent-broker
       - agent-credentials:/etc/topomare/rockingest/secrets
+      - ./workers/ingestion/src:/app/workers/ingestion/src:ro,z
     depends_on:
       db:
         condition: service_healthy
@@ -209,6 +213,7 @@ services:
       MALLOC_ARENA_MAX: ${WORKER_MALLOC_ARENA_MAX:-2}
     volumes:
       - ./storage:/app/storage:z
+      - ./workers/ingestion/src:/app/workers/ingestion/src:ro,z
     depends_on:
       db:
         condition: service_healthy
