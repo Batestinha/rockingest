@@ -45,3 +45,13 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 
 .assignment-row>.ant-typography:first-child{min-width:155px}.assignment-row .routing-account{min-width:280px}.assignment-row .routing-tier{min-width:190px}.assignment-row .exact-model{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}.connection-list .ant-list-item{padding:8px 0;border:0}.connection-card{width:100%}.tier-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tier-readiness{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:12px;border:1px solid var(--workspace-e5e9ee);border-radius:6px;background:var(--workspace-f8fafc)}
 @media(max-width:720px){.tier-grid{grid-template-columns:1fr}.assignment-row{align-items:stretch}.assignment-row>.ant-typography:first-child{min-width:100%}.assignment-row .routing-account,.assignment-row .routing-tier{width:100%;min-width:0}.settings-page .ant-card-head{align-items:flex-start}.settings-page .ant-card-extra{margin-inline-start:8px}.connection-card .ant-descriptions-view{overflow-wrap:anywhere}}
+.assignment-card{padding:18px;margin:16px 0;border:1px solid var(--workspace-e5e9ee);border-radius:8px;background:var(--workspace-f8fafc)}
+.assignment-heading{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.assignment-fields{display:grid;grid-template-columns:minmax(280px,1.5fr) minmax(170px,.7fr) minmax(280px,1.3fr);gap:14px}
+.assignment-fields label{display:flex;flex-direction:column;gap:6px;min-width:0}
+.preference-order{display:flex;flex-direction:column;gap:7px;margin:14px 0 8px}
+.preference-item{display:grid;grid-template-columns:22px minmax(0,1fr) 30px 30px;align-items:center;gap:7px;max-width:560px;padding:7px 9px;border:1px solid var(--workspace-e5e9ee);border-radius:6px;background:var(--workspace-ffffff)}
+.provider-logo{display:inline-flex;align-items:center;justify-content:center;line-height:0;flex:0 0 auto}
+.provider-logo.openai{color:#10a37f}.provider-logo.anthropic{color:#d97757}.provider-logo.google{color:#4285f4}.provider-logo.compatible{color:var(--workspace-526173)}
+@media(max-width:900px){.assignment-fields{grid-template-columns:1fr}}
+@media(max-width:720px){.preference-item{grid-template-columns:22px minmax(0,1fr) 28px 28px}}

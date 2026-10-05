@@ -80,9 +80,11 @@ Bounded immediate retries are followed by scheduled recovery. Exhausting an
 attempt budget does not turn a technical problem into a mandatory reviewer
 action. Capture checkpoints preserve already stored evidence for recovery.
 
-Settings exposes monitoring defaults, commissioned agent connections and model
-assignments, ordered fallbacks, an optional monthly API budget, and processing
-health. Existing subscription and model assignments remain the initial values.
+Settings exposes monitoring defaults, commissioned agent connections, exact
+provider/model/reasoning assignments, optional ordered account preferences,
+observed activity, and processing health. With no preference, any connected
+account verified for that configuration is eligible. Existing subscription and
+model assignments remain the initial values.
 Connection commissioning is an administrative setup task. See
 [Direct releases](DIRECT_RELEASES.md#unattended-workspace-release) for deployment
 boundaries and qualification gates.

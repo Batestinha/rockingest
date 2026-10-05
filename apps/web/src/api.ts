@@ -681,7 +681,6 @@ export const ingestApi = {
     `${WORKSPACE}/agent-connections/${id}/capability-tier-mappings`,z.object({id:UuidSchema}).strict(),{mappings}),
   disconnectAgentConnection:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/disconnect`,
     z.object({id:UuidSchema,state:z.literal('disconnected')}).strict(),{}),
-  setAgentModelPricing:(id:string,input:{model:string;inputPerMillion:number;outputPerMillion:number})=>mutationJson('PUT',`${WORKSPACE}/agent-connections/${id}/pricing`,z.object({id:UuidSchema}).strict(),input),
   agentLogin:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login`,z.object({state:z.string(),sessionId:UuidSchema}).strict(),{}),
   agentLoginStatus:(id:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/login`,z.object({state:z.string(),sessionId:UuidSchema.nullable(),verificationUri:z.string().nullable(),userCode:z.string().nullable(),needsCode:z.boolean(),errorCode:z.string().nullable()}).strict()),
   agentLoginCode:(id:string,code:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/login/code`,z.object({state:z.string()}).strict(),{code}),

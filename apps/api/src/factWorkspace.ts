@@ -69,7 +69,6 @@ export function sourceReviewState(readyFacts:number,processing:boolean):FactWork
 function activityFor(state:Row,processing:boolean){
   if(state.paused)return 'Background processing is paused';
   if(state.waiting_code){const code=String(state.waiting_code);
-    if(code.includes('budget'))return 'Waiting for the monthly API budget to reset';
     if(code.includes('auth'))return 'Waiting for a provider connection';
     if(code.includes('rate')||code.includes('quota'))return 'Waiting for provider capacity';
     return 'Recovery is underway';}

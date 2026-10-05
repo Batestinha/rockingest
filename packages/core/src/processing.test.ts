@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {AgentAssignmentSchema,capabilityTierStates,inferCapabilityTier,recommendedCapabilityModel} from './processing.js';
+import {AgentAssignmentSchema,capabilityTierStates,inferCapabilityTier,reasoningEffortsForModel,recommendedCapabilityModel} from './processing.js';
 
 test('provider model families resolve to the three stable capability tiers',()=>{
   assert.equal(inferCapabilityTier('openai','gpt-6-luna'),'efficient');
@@ -31,7 +31,16 @@ test('account catalog selects the newest matching model and reports a verified u
     state:'upgrade_available',currentModel:'gpt-6-luna',candidateModel:'gpt-6.1-luna',verifiedAt:'2026-10-04T00:00:00Z',errorCode:null});
 });
 
-test('legacy exact assignments remain valid without a capability tier',()=>{
-  assert.deepEqual(AgentAssignmentSchema.parse({connectionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',model:'gpt-5.6-luna'}),
-    {connectionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',model:'gpt-5.6-luna'});
+test('exact assignments keep account preferences separate from model selection',()=>{
+  assert.deepEqual(AgentAssignmentSchema.parse({provider:'openai',model:'gpt-5.6-luna',reasoningEffort:'high'}),
+    {provider:'openai',model:'gpt-5.6-luna',reasoningEffort:'high',accountPreferences:[]});
+  assert.throws(()=>AgentAssignmentSchema.parse({provider:'openai',model:'gpt-5.6-luna',
+    accountPreferences:['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']}));
+});
+
+test('reasoning choices are model and provider specific',()=>{
+  assert.ok(reasoningEffortsForModel('openai','gpt-6.1-sol',{}).includes('max'));
+  assert.deepEqual(reasoningEffortsForModel('anthropic','claude-haiku-4-5',{}),['model_default']);
+  assert.ok(reasoningEffortsForModel('google','gemini-2.5-pro',{}).includes('high'));
+  assert.deepEqual(reasoningEffortsForModel('compatible','local',{}),['model_default']);
 });

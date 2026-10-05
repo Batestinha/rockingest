@@ -59,11 +59,11 @@ the source through preparation, extraction, review and its final result.
   identity. Confident, verified unchanged facts carry their actual prior human
   approval. Changed, new, uncertain and completely verified removals require a
   decision. Partial captures never prove absence.
-- **Settings** exposes new-URL defaults; connected AI accounts and relative
-  Efficient, Balanced and Maximum capability tiers with advanced role overrides
-  and ordered fallbacks; an optional monthly API budget
-  with recorded usage and configured estimates; and processing health with an
-  optional administrative pause. Subscription quota is not invented.
+- **Settings** exposes new-URL defaults; multiple connected accounts for each AI
+  provider; exact provider/model/reasoning assignments with optional ordered
+  account preferences; observed attempt and token activity; and processing
+  health with an optional administrative pause. Provider limits appear only
+  when the provider reports them.
 
 Source originals, rendered evidence, web manifests, captured assets, snapshots,
 page versions and approvals are immutable. Ending or removing a source requires
@@ -103,16 +103,20 @@ audit attribution comes only from Platform.
 ## Provider-neutral runtime
 
 Existing exact assignments are preserved. Recognizable legacy assignments gain
-a projected capability tier without rewriting their pinned model.
+a descriptive capability category without rewriting their pinned model.
 
 Native API adapters cover OpenAI, Anthropic, Google and compatible endpoints.
 Official subscription clients are release-pinned: Codex `0.159.3`, Claude Code
 `2.1.286` and Gemini CLI `0.62.0`. A versioned registry maps OpenAI Luna/Sol/Astra,
 Anthropic Haiku/Sonnet/Fable (with Opus fallback), and Google Flash-Lite/Flash/Pro
 to Efficient/Balanced/Maximum. Compatible endpoints use administrator-supplied
-exact mappings. New account/tier choices require a native vision and
-structured-output canary. Explicit ordered fallbacks are bounded;
-each attempt records its actual provider, model, settings revision and receipts.
+exact mappings. Assignments pin provider, exact model and model-specific
+reasoning effort. An optional account preference list is tried first; otherwise
+any suitable connected account may run the assignment. Every exact
+model/reasoning configuration requires a native vision and structured-output
+canary. A retry may move to another suitable account without changing the
+assignment; each attempt records its actual account, provider, model, reasoning
+effort, selection reason, settings revision and receipt.
 Credentials remain private files. Subscription children receive isolated staged
 caches and read-only evidence; same-account refresh is atomic. Public provider
 egress permits HTTPS and rejects private/host destinations. A separately

@@ -55,12 +55,11 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
         self.assertEqual(openai_first, openai_refreshed)
 
     def test_assignment_keeps_the_exact_model_pin_when_a_tier_is_present(self) -> None:
-        settings = {"assignments": {"default": {"connectionId": "connection-1", "capabilityTier": "efficient", "model": "gpt-6-luna"},
-                                   "overrides": {}}, "fallbacks": []}
+        settings = {"assignments": {"default": {"provider": "openai", "accountPreferences": ["connection-1"],
+            "capabilityTier": "efficient", "model": "gpt-6-luna", "reasoningEffort": "low"}, "overrides": {}}}
         self.assertEqual(agent_broker.execute_agent.__module__, "climbing_ingest_worker.agent_runtime")
-        from climbing_ingest_worker.agent_runtime import select_assignments
-        self.assertEqual(select_assignments(settings, "runtime_review"),
-                         [{"connectionId": "connection-1", "capabilityTier": "efficient", "model": "gpt-6-luna"}])
+        from climbing_ingest_worker.agent_runtime import select_assignment
+        self.assertEqual(select_assignment(settings, "runtime_review"), settings["assignments"]["default"])
 
     def test_failed_catalog_refresh_preserves_the_last_successful_catalog_as_stale(self) -> None:
         captured: list[object] = []

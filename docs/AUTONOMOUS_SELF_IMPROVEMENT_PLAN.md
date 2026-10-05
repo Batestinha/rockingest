@@ -78,9 +78,10 @@ sequential technical queues. Provider egress permits public HTTPS and denies
 private destinations and host access. A commissioned local model uses a separate
 internal bridge and exact port. Auth failure and rate
 limiting are recorded with bounded backoff and do not disable deterministic
-ingestion or human review. Explicit ordered fallbacks, recorded usage and an
-optional API spending ceiling live in processing settings. Estimates are marked
-as estimates; unknown subscription quotas are never fabricated.
+ingestion or human review. Processing settings pin exact models and reasoning,
+and may order preferred accounts without changing that assignment. Observed
+activity is recorded; unknown prices and subscription quotas are never
+fabricated.
 
 ## Host-safety boundary
 

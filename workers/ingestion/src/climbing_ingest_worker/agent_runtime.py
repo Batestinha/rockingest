@@ -1,12 +1,13 @@
 """Provider-neutral execution. Only controllers validate facts or issue receipts.
 
-Native APIs and subscription clients share assignment, budget, fallback and
+Native APIs and subscription clients share exact-model, account-selection and
 provenance rules. Credentials never enter task prompts, argv, or the ledger.
 """
 from __future__ import annotations
 
 import base64
 import contextvars
+import dataclasses
 import hashlib
 import json
 import mimetypes
@@ -22,7 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from decimal import Decimal
+from datetime import datetime,timezone
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
@@ -48,8 +49,8 @@ class AgentError(RuntimeError):
 
 
 WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable','agent_model_unavailable',
-    'agent_connection_disabled','agent_workspace_paused','agent_monthly_budget_wait',
-    'agent_budget_pricing_unavailable','subscription_rate_limited','agent_test_waiting'}
+    'agent_connection_disabled','agent_workspace_paused','agent_assignment_unavailable',
+    'subscription_rate_limited','agent_test_waiting'}
 
 
 def is_waiting_error(error: Exception) -> bool:
@@ -240,8 +241,12 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
             {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}} for media, data in images]
         payload = {"model": model, "max_tokens": request.max_output_tokens,
                    "messages": [{"role": "user", "content": content}]}
+        output_config:dict[str,Any]={}
         if request.output_schema:
-            payload["output_config"] = {"format": {"type": "json_schema", "schema": request.output_schema}}
+            output_config["format"] = {"type": "json_schema", "schema": request.output_schema}
+        if request.reasoning_effort:
+            output_config["effort"] = request.reasoning_effort
+        if output_config:payload["output_config"]=output_config
         value = api_post((endpoint or "https://api.anthropic.com/v1").rstrip("/") + "/messages",
                          {"x-api-key": key, "anthropic-version": "2023-06-01"}, payload, request.timeout_seconds)
         if value.get("stop_reason") != "end_turn":
@@ -250,6 +255,13 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
     if provider == "google":
         parts = [{"text": request.prompt}] + [{"inlineData": {"mimeType": media, "data": data}} for media, data in images]
         generation: dict[str, Any] = {"maxOutputTokens": request.max_output_tokens}
+        if request.reasoning_effort:
+            if '2.5' in model:
+                budgets={'none':0,'minimal':1024,'low':1024,'medium':8192,'high':24576,'xhigh':24576,'max':24576}
+                generation['thinkingConfig']={'thinkingBudget':budgets[request.reasoning_effort]}
+            else:
+                levels={'none':'MINIMAL','minimal':'MINIMAL','low':'LOW','medium':'MEDIUM','high':'HIGH','xhigh':'HIGH','max':'HIGH'}
+                generation['thinkingConfig']={'thinkingLevel':levels[request.reasoning_effort]}
         if request.output_schema:
             generation.update(responseMimeType="application/json", responseJsonSchema=request.output_schema)
         value = api_post((endpoint or "https://generativelanguage.googleapis.com/v1beta").rstrip("/") +
@@ -265,6 +277,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
             {"type": "image_url", "image_url": {"url": f"data:{media};base64,{data}"}} for media, data in images]
         payload = {"model": model, "messages": [{"role": "user", "content": content}],
                    "max_tokens": request.max_output_tokens}
+        if request.reasoning_effort:payload['reasoning_effort']=request.reasoning_effort
         if request.output_schema:
             payload["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": "rockingest_result", "strict": True, "schema": request.output_schema}}
@@ -390,6 +403,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                     '--tools','Read','--no-session-persistence','--max-turns','24',
                     "--allowedTools", f"Read({request.cwd}/**)", "--disallowedTools", f'Read({home}/**),Read(/etc/**),Read(/run/**),Read(/proc/**)',
                     '--permission-prompts','none']
+            if request.reasoning_effort:args += ['--effort',request.reasoning_effort]
             if request.output_schema:
                 args += ["--json-schema", canonical(request.output_schema).decode()]
         elif provider == "google":
@@ -398,7 +412,19 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             cache_file = cache / "oauth_creds.json"
             cache_file.write_bytes(canonical(credential))
             settings = cache / "settings.json"
-            settings.write_text('{"security":{"auth":{"selectedType":"oauth-personal"}},"telemetry":{"enabled":false,"logPrompts":false},"privacy":{"usageStatisticsEnabled":false},"model":{"maxSessionTurns":24}}')
+            settings_value:dict[str,Any]={"security":{"auth":{"selectedType":"oauth-personal"}},
+                "telemetry":{"enabled":False,"logPrompts":False},"privacy":{"usageStatisticsEnabled":False},
+                "model":{"maxSessionTurns":24}}
+            if request.reasoning_effort:
+                if '2.5' in model:
+                    budgets={'none':0,'minimal':1024,'low':1024,'medium':8192,'high':24576,'xhigh':24576,'max':24576}
+                    thinking={'thinkingBudget':budgets[request.reasoning_effort]}
+                else:
+                    levels={'none':'MINIMAL','minimal':'MINIMAL','low':'LOW','medium':'MEDIUM','high':'HIGH','xhigh':'HIGH','max':'HIGH'}
+                    thinking={'thinkingLevel':levels[request.reasoning_effort]}
+                settings_value['modelConfigs']={'customOverrides':[{'match':{'model':model},
+                    'modelConfig':{'generateContentConfig':{'thinkingConfig':thinking}}}]}
+            settings.write_bytes(canonical(settings_value))
             settings.chmod(0o600)
             os.chown(settings, child.uid, child.gid)
             policies=cache/'policies';policies.mkdir(mode=0o700)
@@ -431,6 +457,10 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             if not isinstance(result, dict) or result.get("is_error") or result.get("error"):
                 raise AgentError("agent_subscription_unavailable", retryable=True)
             text = canonical(result["structured_output"]).decode() if "structured_output" in result else result.get("result", result.get("response", ""))
+            if provider=='google':
+                reported_models=result.get('stats',{}).get('models',{})
+                if isinstance(reported_models,dict) and reported_models and model not in reported_models:
+                    raise AgentError('agent_model_substituted')
             # Refresh only this connection's cache. Never synchronize a different account.
             refreshed = cache_file.read_bytes()
             target = Path(connection["credential_file"])
@@ -470,27 +500,35 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             require_child_uid_reaped(child)
 
 
-def select_assignments(settings: dict[str, Any], task: str) -> list[dict[str, str]]:
+def select_assignment(settings: dict[str, Any], task: str) -> dict[str,Any]:
     assignments = settings["assignments"]
     role = TASK_ROLES.get(task, task)
-    first = assignments.get("overrides", {}).get(role) or assignments["default"]
-    result = [first]
-    for fallback in settings.get("fallbacks", []):
-        if fallback not in result:
-            result.append(fallback)
-    return result[:4]
+    return assignments.get("overrides", {}).get(role) or assignments["default"]
 
 
-def budget_reservation(connection: dict[str, Any], model: str, request: AgentRequest) -> Decimal:
-    if connection["access_type"] != "api":
-        return Decimal(0)
-    pricing = connection.get("capabilities", {}).get("pricing", {}).get(model)
-    if not pricing:
-        return Decimal(-1)
-    # A byte is a conservative token upper bound. Include a bounded image allowance.
-    input_bound = len(request.prompt.encode()) + sum(path.stat().st_size for path in request.images)
-    return (Decimal(input_bound) * Decimal(str(pricing["inputPerMillion"])) +
-            Decimal(request.max_output_tokens) * Decimal(str(pricing["outputPerMillion"]))) / Decimal(1000000)
+def _verified_for(connection:dict[str,Any],model:str,effort:str|None)->bool:
+    capabilities=connection.get('capabilities',{})
+    expected=effort or 'model_default'
+    if any(item.get('model')==model and item.get('reasoningEffort','model_default')==expected
+           for item in capabilities.get('verifiedConfigurations',[])):return True
+    return expected=='model_default' and model in capabilities.get('testedModels',[])
+
+
+def eligible_connections(conn:Any,assignment:dict[str,Any])->list[tuple[dict[str,Any],str]]:
+    provider=assignment.get('provider');model=assignment['model'];effort=assignment.get('reasoningEffort')
+    preferences=assignment.get('accountPreferences',[])
+    preference_order={value:index for index,value in enumerate(preferences)}
+    rows=conn.execute("""SELECT c.*,
+      count(a.id) FILTER(WHERE a.state='running' AND a.lease_expires_at>now())::int AS active_calls,
+      max(a.created_at) AS last_used_at
+      FROM agent_connections c LEFT JOIN agent_calls a ON a.connection_id=c.id
+      WHERE c.enabled AND c.credential_file IS NOT NULL AND c.provider=%s
+        AND (c.cooldown_until IS NULL OR c.cooldown_until<=now())
+      GROUP BY c.id""",[provider]).fetchall()
+    verified=[dict(row) for row in rows if _verified_for(row,model,effort)]
+    verified.sort(key=lambda row:(preference_order.get(str(row['id']),10**9),row.get('active_calls',0),
+                                  row.get('last_used_at') or datetime.min.replace(tzinfo=timezone.utc),str(row['id'])))
+    return [(row,'preferred' if str(row['id']) in preference_order else 'automatic') for row in verified]
 
 
 def reported_usage(raw: Any) -> dict[str, int]:
@@ -501,20 +539,6 @@ def reported_usage(raw: Any) -> dict[str, int]:
            'promptTokenCount','candidatesTokenCount','totalTokenCount','thoughtsTokenCount',
            'cachedContentTokenCount','cache_creation_input_tokens','cache_read_input_tokens'}
     return {key:value for key,value in raw.items() if key in names and type(value)==int and 0<=value<=10**12}
-
-
-def usage_cost(connection: dict[str,Any],model:str,usage:dict[str,Any]) -> Decimal | None:
-    if connection['access_type']!='api':return Decimal(0)
-    price=connection.get('capabilities',{}).get('pricing',{}).get(model)
-    input_tokens=usage.get('input_tokens',usage.get('prompt_tokens',usage.get('promptTokenCount')))
-    output_tokens=usage.get('output_tokens',usage.get('completion_tokens',usage.get('candidatesTokenCount')))
-    if not price or type(input_tokens)!=int or type(output_tokens)!=int:return None
-    cache_create=usage.get('cache_creation_input_tokens',0);cache_read=usage.get('cache_read_input_tokens',0)
-    # Charge cache and reasoning at the full configured rate; no hidden discounts.
-    input_tokens+=cache_create+cache_read
-    output_tokens+=usage.get('thoughtsTokenCount',0)
-    return (Decimal(input_tokens)*Decimal(str(price['inputPerMillion']))+
-        Decimal(output_tokens)*Decimal(str(price['outputPerMillion'])))/Decimal(1000000)
 
 
 def execute_agent(database_url: str, request: AgentRequest,
@@ -531,43 +555,38 @@ def execute_agent(database_url: str, request: AgentRequest,
     digest = hashlib.sha256(canonical({"task": request.task, "prompt": request.prompt,
         "schema": request.output_schema, "images": [hashlib.sha256(data).hexdigest() for _, data in images]})).hexdigest()
     del images
+    assignment=assignment_override or select_assignment(settings,request.task)
+    configured_effort=assignment.get('reasoningEffort')
+    effective_request=dataclasses.replace(request,reasoning_effort=None if configured_effort=='model_default' else
+        configured_effort) if configured_effort else request
     last_error: AgentError | None = None
-    for assignment in [assignment_override] if assignment_override else select_assignments(settings, request.task):
+    with psycopg.connect(database_url,row_factory=dict_row) as conn:
+        candidates=[(dict(conn.execute('SELECT * FROM agent_connections WHERE id=%s AND enabled',
+            [assignment['connectionId']]).fetchone() or {}),'test')]
+        if not assignment_override:candidates=eligible_connections(conn,assignment)
+    if not candidates:raise AgentError('agent_assignment_unavailable',retryable=True)
+    for connection,selection_reason in candidates:
         with psycopg.connect(database_url, row_factory=dict_row) as conn:
             with conn.transaction():
-                # Serializes admission across providers/fallbacks for this app's monthly budget.
-                admission=conn.execute("SELECT * FROM processing_settings WHERE singleton FOR UPDATE").fetchone()
                 conn.execute("UPDATE agent_calls SET state='interrupted',error_code='agent_interrupted',finished_at=now() WHERE state='running' AND lease_expires_at<now()")
                 paused = conn.execute("SELECT value_json FROM runtime_settings WHERE key='automation.safeModeEnabled'").fetchone()
                 control = conn.execute("SELECT state FROM source_automation_controls WHERE singleton").fetchone()
                 if paused and paused["value_json"] is True or control and control["state"] == "suspended":
                     raise AgentError("agent_workspace_paused", retryable=True)
-                connection = conn.execute("SELECT * FROM agent_connections WHERE id=%s AND enabled", [assignment["connectionId"]]).fetchone()
                 if not connection:
                     last_error = AgentError("agent_connection_disabled", retryable=True)
                     continue
                 model = assignment["model"]
                 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
-                reservation = budget_reservation(connection, model, request)
-                budget = admission.get("monthly_api_budget_usd")
-                if budget is not None and connection["access_type"] == "api":
-                    if reservation < 0:
-                        last_error = AgentError("agent_budget_pricing_unavailable", retryable=True)
-                        conn.execute("UPDATE agent_connections SET health='waiting',last_error_code=%s WHERE id=%s",[last_error.error_code,connection['id']])
-                        continue
-                    used = conn.execute("""SELECT COALESCE(sum(COALESCE(cost_usd,reserved_usd)),0) AS total
-                        FROM agent_calls WHERE created_at>=date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'""").fetchone()["total"]
-                    if used + reservation > budget:
-                        last_error = AgentError("agent_monthly_budget_wait", retryable=True)
-                        conn.execute("UPDATE agent_connections SET health='waiting',last_error_code=%s WHERE id=%s",[last_error.error_code,connection['id']])
-                        continue
                 call_id = str(uuid4())
-                conn.execute("""INSERT INTO agent_calls(id,task,job_id,connection_id,model,settings_revision,state,
-                    input_sha256,reserved_usd,lease_expires_at) VALUES(%s,%s,%s,%s,%s,%s,'running',%s,%s,
-                    now()+(%s * interval '1 second'))""", [call_id, request.task, request.job_id,
-                    connection["id"], model, settings["revision"], digest, max(Decimal(0), reservation), request.timeout_seconds + 60])
+                conn.execute("""INSERT INTO agent_calls(id,task,job_id,connection_id,model,reasoning_effort,selection_reason,
+                    settings_revision,state,input_sha256,reserved_usd,lease_expires_at)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,0,now()+(%s * interval '1 second'))""",
+                    [call_id,request.task,request.job_id,connection['id'],model,configured_effort,selection_reason,
+                     settings['revision'],digest,request.timeout_seconds+60])
         try:
-            text, usage = native_api(connection, model, request) if connection["access_type"] == "api" else subscription(connection, model, request, openai_executor)
+            text, usage = native_api(connection,model,effective_request) if connection['access_type']=='api' else subscription(
+                connection,model,effective_request,openai_executor)
             usage=reported_usage(usage)
             if not isinstance(text, str) or not text.strip():
                 raise AgentError("agent_empty_output", retryable=True)
@@ -580,11 +599,10 @@ def execute_agent(database_url: str, request: AgentRequest,
                 except ValidationError:
                     raise AgentError("agent_schema_mismatch", retryable=True) from None
             with psycopg.connect(database_url) as conn:
-                cost=usage_cost(connection,model,usage)
-                completed=conn.execute("UPDATE agent_calls SET state='succeeded',usage=%s,cost_usd=%s,finished_at=now() WHERE id=%s AND state='running'", [Jsonb(usage),cost,call_id])
+                completed=conn.execute("UPDATE agent_calls SET state='succeeded',usage=%s,finished_at=now() WHERE id=%s AND state='running'", [Jsonb(usage),call_id])
                 if completed.rowcount!=1:raise AgentError('agent_attempt_lease_lost',retryable=True)
                 conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)", [call_id, hashlib.sha256(text.strip().encode()).hexdigest()])
-                conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now() WHERE id=%s", [connection["id"]])
+                conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now(),cooldown_until=NULL WHERE id=%s", [connection["id"]])
             result = AgentResult(text.strip(), usage, str(connection["id"]), connection["provider"],
                                  connection["access_type"], model, call_id, settings["revision"])
             _last_result.set(result.metadata())
@@ -593,7 +611,9 @@ def execute_agent(database_url: str, request: AgentRequest,
             last_error = error if isinstance(error, AgentError) else AgentError("agent_execution_failed", retryable=True)
             with psycopg.connect(database_url) as conn:
                 conn.execute("UPDATE agent_calls SET state='failed',error_code=%s,finished_at=now() WHERE id=%s AND state='running'", [last_error.error_code, call_id])
-                conn.execute("UPDATE agent_connections SET health='waiting',last_error_code=%s,last_checked_at=now() WHERE id=%s", [last_error.error_code, connection["id"]])
+                cooldown=900 if last_error.error_code=='agent_auth_unavailable' else 300 if last_error.error_code=='subscription_rate_limited' else 60
+                conn.execute("""UPDATE agent_connections SET health='waiting',last_error_code=%s,last_checked_at=now(),
+                    cooldown_until=now()+(%s * interval '1 second') WHERE id=%s""", [last_error.error_code,cooldown,connection["id"]])
             if not last_error.retryable:
                 raise last_error from None
     raise last_error or AgentError("agent_assignment_unavailable", retryable=True)

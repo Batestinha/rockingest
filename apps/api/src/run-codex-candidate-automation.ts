@@ -720,7 +720,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     if (queueJob) {
       if (code === "subscription_rate_limited") {
         nextRetryAt = (await rateLimitCodexJob(pool, queueJob, error)).toISOString();
-      } else if (code === "codex_auth_unavailable" || ["agent_auth_unavailable","agent_provider_unavailable","agent_subscription_unavailable","agent_connection_disabled","agent_workspace_paused","agent_monthly_budget_wait","agent_budget_pricing_unavailable"].includes(code)) {
+      } else if (code === "codex_auth_unavailable" || ["agent_auth_unavailable","agent_provider_unavailable","agent_subscription_unavailable","agent_connection_disabled","agent_assignment_unavailable","agent_workspace_paused"].includes(code)) {
         nextRetryAt = (await deferCodexJobForAuth(pool, queueJob, error)).toISOString();
         await recordCodexReadiness(pool, false, code);
       } else {

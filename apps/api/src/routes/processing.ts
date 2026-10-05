@@ -1,11 +1,11 @@
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z} from 'zod';
 import {AgentConnectionInputSchema,AgentModelSchema,CAPABILITY_TIER_REGISTRY_VERSION,CapabilityTierSchema,capabilityTierStates,
-  ProcessingSettingsInputSchema,SourceDefaultsSchema} from '@topomare/rockingest-core';
+  ProcessingSettingsInputSchema,ReasoningEffortSchema,SourceDefaultsSchema} from '@topomare/rockingest-core';
 import {randomUUID} from 'node:crypto';
 import {pool} from '../db.js';
 import {agentBroker} from '../agentBroker.js';
-import {disconnectAgentConnection,processingSettings,requiredTierVerifications,updateProcessingSettings} from '../processingSettings.js';
+import {disconnectAgentConnection,processingSettings,requiredConfigurationVerifications,updateProcessingSettings} from '../processingSettings.js';
 import {evidenceDate,evidenceOperation,EvidenceReviewError} from '../evidenceReviewStore.js';
 import {evidenceActor,evidenceHandler} from './reconciliation.js';
 import {authorizeWorkspaceRequest,type WorkspacePermission} from '../workspaceAuthorization.js';
@@ -26,11 +26,11 @@ export async function registerProcessingRoutes(app:FastifyInstance,platform:Topo
   app.get('/api/internal/processing-settings',authorized('configure',false,async()=>processingSettings(pool)));
   app.put('/api/internal/processing-settings',authorized('configure',true,async request=>{
     const input=ProcessingSettingsInputSchema.parse(request.body);
-    const required=await requiredTierVerifications(pool,input);
+    const required=await requiredConfigurationVerifications(pool,input);
     if(required.length){
-      const tests=await Promise.all(required.map(async item=>({...await agentBroker<{state:string;testId:string;model:string}>('verify_tier',
-        {connectionId:item.connectionId,tier:item.tier,model:item.model,registryVersion:CAPABILITY_TIER_REGISTRY_VERSION}),
-        connectionId:item.connectionId,tier:item.tier})));
+      const tests=await Promise.all(required.map(async item=>({...await agentBroker<{state:string;testId:string;model:string}>('verify_configuration',
+        {connectionId:item.connectionId,tier:item.tier,model:item.model,reasoningEffort:item.reasoningEffort,
+          registryVersion:CAPABILITY_TIER_REGISTRY_VERSION}),connectionId:item.connectionId,tier:item.tier})));
       return {state:'verifying',tests};
     }
     const result=await evidenceOperation(pool,evidenceActor(request),'processing.settings.update',input,client=>updateProcessingSettings(client,input));
@@ -67,8 +67,9 @@ export async function registerProcessingRoutes(app:FastifyInstance,platform:Topo
     return {id};
   }));
   app.post('/api/internal/agent-connections/:id/test',authorized('configure',true,async request=>{
-    const {id}=Params.parse(request.params),input=z.object({model:AgentModelSchema}).strict().parse(request.body);
-    return agentBroker('test_connection',{connectionId:id,model:input.model});
+    const {id}=Params.parse(request.params),input=z.object({model:AgentModelSchema,
+      reasoningEffort:ReasoningEffortSchema.optional()}).strict().parse(request.body);
+    return agentBroker('test_connection',{connectionId:id,model:input.model,reasoningEffort:input.reasoningEffort});
   }));
   app.post('/api/internal/agent-connections/:id/capability-tiers/:tier/verify',authorized('configure',true,async request=>{
     const {id,tier}=TierParams.parse(request.params);z.object({}).strict().parse(request.body);
@@ -107,15 +108,6 @@ export async function registerProcessingRoutes(app:FastifyInstance,platform:Topo
         JSON.stringify({...prior,capabilityTierMappings:mappings,tierVerifications:verifications,tierTests:{},tierErrors:{}})]);
       await client.query('COMMIT');return {id};
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
-  }));
-  app.put('/api/internal/agent-connections/:id/pricing',authorized('configure',true,async request=>{
-    const {id}=Params.parse(request.params),input=z.object({model:AgentModelSchema,inputPerMillion:z.number().finite().nonnegative().max(10000),
-      outputPerMillion:z.number().finite().nonnegative().max(10000)}).strict().parse(request.body);
-    const pricing={inputPerMillion:input.inputPerMillion,outputPerMillion:input.outputPerMillion,source:'configured_estimate',updatedAt:new Date().toISOString()};
-    const result=await pool.query(`UPDATE agent_connections SET capabilities=jsonb_set(capabilities,'{pricing}',
-      COALESCE(capabilities->'pricing','{}'::jsonb)||jsonb_build_object($2::text,$3::jsonb)),updated_at=now() WHERE id=$1 RETURNING id`,[id,input.model,JSON.stringify(pricing)]);
-    if(!result.rowCount)throw new EvidenceReviewError(404,'agent_connection_not_found','Connection does not exist.');
-    return {id};
   }));
   app.post('/api/internal/agent-connections/:id/login',authorized('configure',true,async request=>{
     const {id}=Params.parse(request.params);z.object({}).strict().parse(request.body);

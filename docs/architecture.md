@@ -29,7 +29,7 @@ Rockingest API -- sealed approved-fact intake ----> RockDB curation
        +--> immutable Rockingest PostgreSQL/evidence
        |
        `--> private provider broker + bounded task controllers
-              | versioned connection/model assignments and ordered fallbacks
+              | versioned exact-model assignments + ordered account preferences
               | native APIs or official subscription clients
               `--> parser candidate --> installed independent host verifier
 ```
@@ -144,8 +144,11 @@ publication fallback in Rockingest.
 
 ## Provider and subscription boundaries
 
-Versioned processing settings select a default connection/model, optional
-extraction, verification and recovery overrides, and ordered fallbacks. Native
+Versioned processing settings select a default provider/model/reasoning
+configuration and optional extraction, verification and recovery overrides.
+Each assignment may prefer connected accounts in order; after those, or when
+the preference is empty, any suitable verified account for that provider may
+run it. Native
 OpenAI, Anthropic, Google and HTTPS-compatible API adapters share bounded
 vision/structured-output contracts with official subscription clients. New
 assignments require a native canary; each attempt pins its connection, model,
@@ -177,12 +180,13 @@ tree or mutate original evidence. Provider egress permits public HTTPS with
 private-address rejection and DNS guards. API keys, subscription caches and
 database secrets never enter model context or receipts.
 
-Settings expose account authentication, fingerprint suffixes, assigned routes,
-bounded/stale catalog metadata, per-account capability-tier readiness and exact
-model pins, plus monitor defaults, an optional monthly API budget and reported
-usage. Subscription usage is distinct from API cost; unknown pricing cannot
-silently bypass a configured budget. Bounded retries and fallback handle rate
-limits, unavailable models and temporary failures. Browser cancellation and
+Settings expose account authentication, fingerprint suffixes, preference use,
+bounded/stale catalog metadata, per-account configuration readiness, exact
+model and reasoning pins, monitor defaults, observed attempts, and provider
+reported token counts. There is no generic cross-provider price or quota model.
+Provider limits are retained only when provider data supports them. Bounded
+account retries handle rate limits and temporary failures without substituting
+a different model. Browser cancellation and
 disconnect are CSRF-protected POST commands because the public gateway does not
 admit DELETE. An assigned account cannot be disconnected.
 Auth failure never disables capture or human review.

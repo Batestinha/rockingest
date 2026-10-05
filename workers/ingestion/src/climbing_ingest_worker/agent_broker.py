@@ -229,7 +229,7 @@ def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
                 conn.execute('UPDATE agent_connections SET capabilities=%s WHERE id=%s',[Jsonb(capabilities),connection_id])
 
 
-def test_connection(connection_id: str, model: str, run_id: str) -> None:
+def test_connection(connection_id: str, model: str, run_id: str, reasoning_effort: str | None = None) -> None:
     try:
         from PIL import Image,ImageDraw,ImageFont
         with heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=run_id) as acquired:
@@ -245,23 +245,28 @@ def test_connection(connection_id: str, model: str, run_id: str) -> None:
                 result=execute_agent(os.environ['DATABASE_URL'],AgentRequest(task='connection_test',job_id=run_id,
                     cwd=workspace,prompt='Inspect the attached original image. Return its printed digit as JSON.',
                     timeout_seconds=120,images=(path,),max_output_tokens=1024,
+                    reasoning_effort=reasoning_effort,
                     output_schema={'type':'object','properties':{'digit':{'type':'integer'}},
                                    'required':['digit'],'additionalProperties':False}),
                     assignment_override={'connectionId':connection_id,'model':model})
                 if json.loads(result.text)!={'digit':7}:
                     raise AgentError('agent_vision_test_failed')
         with connect() as conn:
-            completed=conn.execute("UPDATE agent_connection_tests SET state='succeeded',error_code=NULL WHERE id=%s AND state='running' RETURNING id",[run_id]).fetchone()
+            completed=conn.execute("UPDATE agent_connection_tests SET state='succeeded',error_code=NULL WHERE id=%s AND state='running' RETURNING reasoning_effort",[run_id]).fetchone()
             if not completed:return
             row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
             capabilities=dict(row['capabilities']);tested=list(dict.fromkeys(capabilities.get('testedModels',[])+[model]))
+            configurations=[item for item in capabilities.get('verifiedConfigurations',[]) if not (
+                item.get('model')==model and item.get('reasoningEffort','model_default')==(reasoning_effort or 'model_default'))]
+            configurations.append({'model':model,'reasoningEffort':reasoning_effort or 'model_default',
+                'verifiedAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())})
             tests=dict(capabilities.get('tierTests',{}));verifications=dict(capabilities.get('tierVerifications',{}));errors=dict(capabilities.get('tierErrors',{}))
             for tier,value in list(tests.items()):
                 if value.get('testId')==run_id:
                     verifications[tier]={'model':model,'verifiedAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
                                          'registryVersion':value.get('registryVersion','unknown')}
                     tests.pop(tier,None);errors.pop(tier,None)
-            capabilities.update(vision=True,structuredOutput=True,testedModels=tested,tierTests=tests,
+            capabilities.update(vision=True,structuredOutput=True,testedModels=tested,verifiedConfigurations=configurations,tierTests=tests,
                                 tierVerifications=verifications,tierErrors=errors)
             conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now(),capabilities=%s,updated_at=now() WHERE id=%s",
                          [Jsonb(capabilities),connection_id])
@@ -277,7 +282,7 @@ def test_loop() -> None:
                 row=conn.execute("""UPDATE agent_connection_tests SET state='running',lease_expires_at=now()+interval '5 minutes'
                     WHERE id=(SELECT id FROM agent_connection_tests WHERE state='queued' AND next_retry_at<=now()
                     ORDER BY next_retry_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *""").fetchone()
-            if row:test_connection(str(row['connection_id']),row['model'],str(row['id']))
+            if row:test_connection(str(row['connection_id']),row['model'],str(row['id']),row.get('reasoning_effort'))
         except Exception:
             # No SDK output or credential material is logged. Leases recover after restart.
             pass
@@ -285,18 +290,21 @@ def test_loop() -> None:
 
 
 def queue_connection_test(connection_id: str, model: str, tier: str | None = None,
-                          registry_version: str = '2026-10-05.1') -> dict[str,Any]:
+                          registry_version: str = '2026-10-05.1',reasoning_effort: str | None = None) -> dict[str,Any]:
     run_id=str(uuid4())
     update_health(connection_id,'agent_test_queued')
     with connect() as conn:
-        existing=conn.execute("SELECT id FROM agent_connection_tests WHERE connection_id=%s AND model=%s AND state IN('queued','running')",
-                              [connection_id,model]).fetchone()
+        existing=conn.execute("""SELECT id FROM agent_connection_tests WHERE connection_id=%s AND model=%s
+            AND COALESCE(reasoning_effort,'model_default')=COALESCE(%s,'model_default') AND state IN('queued','running')""",
+            [connection_id,model,reasoning_effort]).fetchone()
         if existing:run_id=str(existing['id'])
-        else:conn.execute("INSERT INTO agent_connection_tests(id,connection_id,model) VALUES(%s,%s,%s)",[run_id,connection_id,model])
+        else:conn.execute("INSERT INTO agent_connection_tests(id,connection_id,model,reasoning_effort) VALUES(%s,%s,%s,%s)",
+            [run_id,connection_id,model,reasoning_effort])
         if tier:
             row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
             capabilities=dict(row['capabilities']);tests=dict(capabilities.get('tierTests',{}));errors=dict(capabilities.get('tierErrors',{}))
-            tests[tier]={'testId':run_id,'model':model,'registryVersion':registry_version};errors.pop(tier,None)
+            tests[tier]={'testId':run_id,'model':model,'registryVersion':registry_version,
+                **({'reasoningEffort':reasoning_effort} if reasoning_effort else {})};errors.pop(tier,None)
             capabilities.update(tierTests=tests,tierErrors=errors)
             conn.execute('UPDATE agent_connections SET capabilities=%s,updated_at=now() WHERE id=%s',[Jsonb(capabilities),connection_id])
     return {'state':'queued','testId':run_id,'model':model}
@@ -412,12 +420,22 @@ def dispatch(data:dict[str,Any]) -> dict[str,Any]:
         model=data.get('model')
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):
             raise AgentError('agent_model_invalid')
-        return queue_connection_test(connection_id,model)
+        effort=data.get('reasoningEffort')
+        if effort=='model_default':effort=None
+        if effort not in {None,'none','minimal','low','medium','high','xhigh','max'}:raise AgentError('agent_reasoning_effort_invalid')
+        return queue_connection_test(connection_id,model,reasoning_effort=effort)
     if operation=='verify_tier':
         model=data.get('model');tier=data.get('tier')
         if tier not in {'efficient','balanced','maximum'}:raise AgentError('agent_tier_invalid')
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
         return queue_connection_test(connection_id,model,tier,str(data.get('registryVersion','2026-10-05.1')))
+    if operation=='verify_configuration':
+        model=data.get('model');tier=data.get('tier');effort=data.get('reasoningEffort')
+        if tier is not None and tier not in {'efficient','balanced','maximum'}:raise AgentError('agent_tier_invalid')
+        if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
+        if effort=='model_default':effort=None
+        if effort not in {None,'none','minimal','low','medium','high','xhigh','max'}:raise AgentError('agent_reasoning_effort_invalid')
+        return queue_connection_test(connection_id,model,tier,str(data.get('registryVersion','2026-10-05.1')),effort)
     if operation=='refresh_catalog':return refresh_model_catalog(connection_id)
     if operation=='delete_credential':delete_credential(connection_id);return {'state':'deleted'}
     if row['access_type']!='subscription':

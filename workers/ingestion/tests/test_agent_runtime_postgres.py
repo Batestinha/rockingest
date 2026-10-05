@@ -17,38 +17,43 @@ class AgentRuntimePostgresTest(unittest.TestCase):
     def setUp(self):
         with psycopg.connect(URL) as conn:
             self.assertEqual(conn.execute('SELECT current_database()').fetchone()[0],'rockingest_unattended')
-            self.original=conn.execute('SELECT assignments,fallbacks,revision,monthly_api_budget_usd FROM processing_settings WHERE singleton').fetchone()
+            self.original=conn.execute('SELECT assignments,revision FROM processing_settings WHERE singleton').fetchone()
             conn.execute('TRUNCATE agent_calls,agent_attempt_receipts CASCADE')
             self.primary,self.fallback=str(uuid4()),str(uuid4())
-            for id,provider in ((self.primary,'anthropic'),(self.fallback,'google')):
-                conn.execute("INSERT INTO agent_connections(id,name,provider,access_type) VALUES(%s,'Isolated fixture',%s,'api')",[id,provider])
-            conn.execute('UPDATE processing_settings SET assignments=%s,fallbacks=%s,monthly_api_budget_usd=NULL WHERE singleton',[
-                Jsonb({'default':{'connectionId':self.primary,'model':'primary-model'},'overrides':{}}),
-                Jsonb([{'connectionId':self.fallback,'model':'explicit-fallback-model'}])])
+            capabilities=Jsonb({'verifiedConfigurations':[{'model':'exact-model','reasoningEffort':'high','verifiedAt':'2026-10-05T00:00:00Z'}]})
+            for id in (self.primary,self.fallback):
+                conn.execute("""INSERT INTO agent_connections(id,name,provider,access_type,credential_file,capabilities)
+                    VALUES(%s,'Isolated fixture','anthropic','api','/fixture/credential',%s)""",[id,capabilities])
+            conn.execute('UPDATE processing_settings SET assignments=%s WHERE singleton',[
+                Jsonb({'default':{'provider':'anthropic','model':'exact-model','reasoningEffort':'high',
+                    'accountPreferences':[self.primary,self.fallback]},'overrides':{}})])
         self.directory=TemporaryDirectory();self.request=AgentRequest('runtime_review','test-only source context',str(uuid4()),Path(self.directory.name),
             output_schema={'type':'object','properties':{'fact':{'type':'string'}},'required':['fact'],'additionalProperties':False})
     def tearDown(self):
         self.directory.cleanup()
         with psycopg.connect(URL) as conn:
-            conn.execute('UPDATE processing_settings SET assignments=%s,fallbacks=%s,revision=%s,monthly_api_budget_usd=%s WHERE singleton',[
-                Jsonb(self.original[0]),Jsonb(self.original[1]),self.original[2],self.original[3]])
+            conn.execute('UPDATE processing_settings SET assignments=%s,revision=%s WHERE singleton',[
+                Jsonb(self.original[0]),self.original[1]])
+            conn.execute('DELETE FROM agent_connections WHERE id=ANY(%s)',[[self.primary,self.fallback]])
 
-    def test_explicit_fallback_preserves_actual_provider_and_attempt_assignment(self):
+    def test_preferred_account_order_retries_the_same_exact_configuration(self):
         attempted=[]
         def provider(connection,model,request):
-            attempted.append((connection['provider'],model))
-            if connection['provider']=='anthropic':
+            attempted.append((str(connection['id']),connection['provider'],model,request.reasoning_effort))
+            if str(connection['id'])==self.primary:
                 with psycopg.connect(URL) as conn:
                     conn.execute('UPDATE processing_settings SET revision=revision+1 WHERE singleton')
                 raise AgentError('subscription_rate_limited',retryable=True)
             return '{"fact":"source-bound"}',{'promptTokenCount':10,'candidatesTokenCount':20}
         with patch('climbing_ingest_worker.agent_runtime.native_api',side_effect=provider):result=execute_agent(URL,self.request)
-        self.assertEqual(attempted,[('anthropic','primary-model'),('google','explicit-fallback-model')])
-        self.assertEqual((result.provider,result.model,result.settings_revision),('google','explicit-fallback-model',self.original[2]))
+        self.assertEqual(attempted,[(self.primary,'anthropic','exact-model','high'),(self.fallback,'anthropic','exact-model','high')])
+        self.assertEqual((result.connection_id,result.provider,result.model,result.settings_revision),
+            (self.fallback,'anthropic','exact-model',self.original[1]))
         with psycopg.connect(URL) as conn:
-            rows=conn.execute('SELECT state,model,settings_revision,job_id FROM agent_calls ORDER BY created_at').fetchall()
+            rows=conn.execute('SELECT state,model,settings_revision,job_id,selection_reason,reasoning_effort FROM agent_calls ORDER BY created_at').fetchall()
             self.assertEqual([row[0] for row in rows],['failed','succeeded'])
             self.assertTrue(all(str(row[3])==self.request.job_id for row in rows))
+            self.assertTrue(all(row[4]=='preferred' and row[5]=='high' for row in rows))
             self.assertEqual(conn.execute('SELECT count(*) FROM agent_attempt_receipts').fetchone()[0],1)
             with self.assertRaises(psycopg.Error),conn.transaction():
                 conn.execute("UPDATE agent_calls SET model='altered-after-execution' WHERE id=%s",[result.call_id])
@@ -59,12 +64,5 @@ class AgentRuntimePostgresTest(unittest.TestCase):
         with psycopg.connect(URL) as conn:
             self.assertEqual(conn.execute('SELECT count(*) FROM agent_attempt_receipts').fetchone()[0],0)
             self.assertEqual(conn.execute("SELECT count(*) FROM agent_calls WHERE state='succeeded'").fetchone()[0],0)
-
-    def test_set_budget_waits_for_pricing_without_calling_a_provider(self):
-        with psycopg.connect(URL) as conn:conn.execute('UPDATE processing_settings SET monthly_api_budget_usd=10 WHERE singleton')
-        with patch('climbing_ingest_worker.agent_runtime.native_api') as provider,self.assertRaisesRegex(AgentError,'agent_budget_pricing_unavailable'):
-            execute_agent(URL,self.request)
-        provider.assert_not_called()
-        with psycopg.connect(URL) as conn:self.assertEqual(conn.execute('SELECT count(*) FROM agent_calls').fetchone()[0],0)
 
 if __name__=='__main__':unittest.main()

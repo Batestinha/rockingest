@@ -19,32 +19,48 @@ export const AgentProviderSchema=z.enum(['openai','anthropic','google','compatib
 export const AgentRoleSchema=z.enum(['extraction','verification','recovery']);
 export const AgentModelSchema=z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/u);
 export const CapabilityTierSchema=z.enum(['efficient','balanced','maximum']);
+export const ReasoningEffortSchema=z.enum(['model_default','none','minimal','low','medium','high','xhigh','max']);
 export type CapabilityTier=z.infer<typeof CapabilityTierSchema>;
+export type ReasoningEffort=z.infer<typeof ReasoningEffortSchema>;
 export const CAPABILITY_TIER_REGISTRY_VERSION='2026-10-05.1';
 export const CAPABILITY_TIERS=CapabilityTierSchema.options;
-export const AgentAssignmentSchema=z.object({connectionId:z.string().uuid(),model:AgentModelSchema,
-  capabilityTier:CapabilityTierSchema.optional()}).strict();
+export const AgentAssignmentSchema=z.object({provider:AgentProviderSchema,model:AgentModelSchema,
+  capabilityTier:CapabilityTierSchema.optional(),reasoningEffort:ReasoningEffortSchema.optional(),
+  accountPreferences:z.array(z.string().uuid()).max(20).default([])}).strict().superRefine((value,ctx)=>{
+  if(new Set(value.accountPreferences).size!==value.accountPreferences.length)
+    ctx.addIssue({code:'custom',path:['accountPreferences'],message:'Account preferences must be unique.'});
+});
 export const SourceDefaultsSchema=z.object({checkIntervalMinutes:z.number().int().min(5).max(525600),
   scope:z.enum(['website','section','page'])}).strict();
 export const ProcessingSettingsInputSchema=z.object({requestId:z.string().uuid(),expectedRevision:z.number().int().positive(),
   sourceDefaults:SourceDefaultsSchema,
   assignments:z.object({default:AgentAssignmentSchema,
-    overrides:z.object({extraction:AgentAssignmentSchema.optional(),verification:AgentAssignmentSchema.optional(),recovery:AgentAssignmentSchema.optional()}).strict()}).strict(),
-  fallbacks:z.array(AgentAssignmentSchema).max(3),monthlyApiBudgetUsd:z.number().positive().max(1000000).nullable()}).strict();
+    overrides:z.object({extraction:AgentAssignmentSchema.optional(),verification:AgentAssignmentSchema.optional(),recovery:AgentAssignmentSchema.optional()}).strict()}).strict()}).strict();
 const TierVerificationSchema=z.object({model:AgentModelSchema,verifiedAt:z.string().datetime({offset:true}),
   registryVersion:z.string().min(1).max(80)}).strict();
 const TierTestSchema=z.object({testId:z.string().uuid(),model:AgentModelSchema,registryVersion:z.string().min(1).max(80).optional()}).strict();
+const VerifiedConfigurationSchema=z.object({model:AgentModelSchema,reasoningEffort:ReasoningEffortSchema.optional(),
+  verifiedAt:z.string().datetime({offset:true})}).strict();
+export const AccountActivitySchema=z.object({attempts:z.number().int().nonnegative(),succeeded:z.number().int().nonnegative(),
+  failed:z.number().int().nonnegative(),active:z.number().int().nonnegative(),inputTokens:z.number().int().nonnegative().nullable(),
+  outputTokens:z.number().int().nonnegative().nullable(),averageDurationMs:z.number().nonnegative().nullable(),
+  lastAttemptAt:z.string().datetime({offset:true}).nullable()}).strict();
+export const ProviderStatusSchema=z.object({state:z.enum(['available','limited','unavailable','unknown']),
+  source:z.enum(['provider','observed']),observedAt:z.string().datetime({offset:true}).nullable(),
+  usedPercent:z.number().min(0).max(100).nullable(),resetAt:z.string().datetime({offset:true}).nullable(),
+  detail:z.string().max(160).nullable()}).strict();
 export const AgentConnectionCapabilitiesSchema=z.object({models:z.array(AgentModelSchema).max(500).optional(),
   testedModels:z.array(AgentModelSchema).max(500).optional(),vision:z.boolean().optional(),structuredOutput:z.boolean().optional(),
   credentialFingerprintSuffix:z.string().regex(/^[a-f0-9]{8}$/u).optional(),archivedAt:z.string().datetime({offset:true}).optional(),
   modelCatalog:z.object({models:z.array(AgentModelSchema).max(500),fetchedAt:z.string().datetime({offset:true}).nullable(),
     stale:z.boolean(),errorCode:z.string().max(160).nullable(),source:z.enum(['provider_api','compatible_api','none'])}).strict().optional(),
   capabilityTierMappings:z.record(CapabilityTierSchema,AgentModelSchema).optional(),
+  modelReasoningEfforts:z.record(z.array(ReasoningEffortSchema).max(8)).optional(),
+  verifiedConfigurations:z.array(VerifiedConfigurationSchema).max(1000).optional(),
+  providerStatus:ProviderStatusSchema.optional(),
   tierVerifications:z.record(CapabilityTierSchema,TierVerificationSchema).optional(),
   tierTests:z.record(CapabilityTierSchema,TierTestSchema).optional(),
-  tierErrors:z.record(CapabilityTierSchema,z.string().max(160)).optional(),
-  pricing:z.record(z.object({inputPerMillion:z.number().nonnegative(),outputPerMillion:z.number().nonnegative(),
-    source:z.string().optional(),updatedAt:z.string().optional()}).strict()).optional()}).passthrough();
+  tierErrors:z.record(CapabilityTierSchema,z.string().max(160)).optional()}).passthrough();
 export const CapabilityTierStateSchema=z.object({state:z.enum(['unverified','verifying','ready','upgrade_available','unavailable']),
   currentModel:AgentModelSchema.nullable(),candidateModel:AgentModelSchema.nullable(),verifiedAt:z.string().datetime({offset:true}).nullable(),
   errorCode:z.string().nullable()}).strict();
@@ -55,12 +71,11 @@ export const AgentConnectionSchema=z.object({id:z.string().uuid(),name:z.string(
   health:z.enum(['untested','ready','waiting','error']),capabilities:AgentConnectionCapabilitiesSchema,
   authenticationState:z.enum(['connected','not_connected','disconnected']),credentialFingerprintSuffix:z.string().nullable(),
   assignedRoutes:z.array(z.string()),capabilityTiers:CapabilityTierStatesSchema,
+  activity:AccountActivitySchema,providerStatus:ProviderStatusSchema,
   lastErrorCode:z.string().nullable(),lastCheckedAt:z.string().datetime({offset:true}).nullable()}).strict();
 export const ProcessingSettingsSchema=z.object({revision:z.number().int().positive(),sourceDefaults:SourceDefaultsSchema,
-  assignments:ProcessingSettingsInputSchema.shape.assignments,fallbacks:z.array(AgentAssignmentSchema),
-  monthlyApiBudgetUsd:z.number().nullable(),connections:z.array(AgentConnectionSchema),
-  usage:z.object({apiCalls:z.number().int(),subscriptionCalls:z.number().int(),estimatedUsd:z.number(),
-    unpricedCalls:z.number().int(),reservedUsd:z.number(),monthResetsAt:z.string().datetime({offset:true})}).strict(),
+  assignments:ProcessingSettingsInputSchema.shape.assignments,connections:z.array(AgentConnectionSchema),
+  activity:AccountActivitySchema,
   health:z.object({paused:z.boolean(),backupCompletedAt:z.string().datetime({offset:true}).nullable(),backupFresh:z.boolean(),
     pendingDeliveries:z.number().int(),waitingDeliveries:z.number().int(),activeCalls:z.number().int()}).strict()}).strict();
 export const AgentConnectionInputSchema=z.object({name:z.string().trim().min(1).max(120),provider:AgentProviderSchema,
@@ -107,6 +122,18 @@ export function recommendedCapabilityModel(provider:Provider,tier:CapabilityTier
   if(provider==='anthropic'&&tier==='maximum')return newest(matches.filter(model=>model.toLowerCase().includes('fable')))??
     newest(matches.filter(model=>model.toLowerCase().includes('opus')))??DEFAULT_MODELS.anthropic.maximum;
   return newest(matches)??DEFAULT_MODELS[provider][tier];
+}
+
+export function reasoningEffortsForModel(provider:Provider,model:string,capabilities:Capabilities):ReasoningEffort[]{
+  const configured=capabilities.modelReasoningEfforts?.[model];
+  if(configured?.length)return [...new Set(['model_default' as ReasoningEffort,...configured])];
+  const value=model.toLowerCase();
+  if(provider==='openai'&&(value.startsWith('gpt-5')||value.startsWith('gpt-6')||value.startsWith('o')))
+    return ['model_default','none','minimal','low','medium','high','xhigh','max'];
+  if(provider==='anthropic'&&!value.includes('haiku'))return ['model_default','low','medium','high','xhigh','max'];
+  if(provider==='google'&&value.includes('gemini'))return value.includes('2.5')?
+    ['model_default','none','minimal','low','medium','high']:['model_default','minimal','low','medium','high'];
+  return ['model_default'];
 }
 
 export function capabilityTierStates(provider:Provider,capabilities:Capabilities,assignedModels:string[]=[]):Record<CapabilityTier,TierState>{
