@@ -75,6 +75,7 @@ services:
       PLATFORM_API_ORIGIN: http://platform-api:3200
       ROCKDB_API_ORIGIN: http://rockdb-api:3200
       PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-5000}
+      INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
     ports:
       - "127.0.0.1:${API_PORT:-4100}:4100"
     networks:
@@ -83,6 +84,8 @@ services:
     volumes:
       - ./storage:/app/storage:z
       - agent-broker-socket:/run/agent-broker
+    secrets:
+      - internal-mutation-token
     depends_on:
       db:
         condition: service_healthy
@@ -427,6 +430,10 @@ volumes:
   auto-patch-work:
   agent-broker-socket:
   agent-credentials:
+
+secrets:
+  internal-mutation-token:
+    file: ${ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE:?Set the development internal mutation token file}
 
 networks:
   default:
