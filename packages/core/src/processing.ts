@@ -38,7 +38,11 @@ export const ProcessingSettingsInputSchema=z.object({requestId:z.string().uuid()
     overrides:z.object({extraction:AgentAssignmentSchema.optional(),verification:AgentAssignmentSchema.optional(),recovery:AgentAssignmentSchema.optional()}).strict()}).strict()}).strict();
 const TierVerificationSchema=z.object({model:AgentModelSchema,verifiedAt:z.string().datetime({offset:true}),
   registryVersion:z.string().min(1).max(80)}).strict();
-const TierTestSchema=z.object({testId:z.string().uuid(),model:AgentModelSchema,registryVersion:z.string().min(1).max(80).optional()}).strict();
+const TierTestSchema=z.object({testId:z.string().uuid(),model:AgentModelSchema,registryVersion:z.string().min(1).max(80).optional(),
+  reasoningEffort:ReasoningEffortSchema.optional()}).strict();
+export const AgentCatalogEntrySchema=z.object({model:AgentModelSchema,displayName:z.string().min(1).max(200),
+  reasoningEfforts:z.array(ReasoningEffortSchema).max(8).optional(),defaultReasoningEffort:ReasoningEffortSchema.optional(),
+  inputModalities:z.array(z.enum(['text','image','audio','video'])).max(4).optional()}).strict();
 const VerifiedConfigurationSchema=z.object({model:AgentModelSchema,reasoningEffort:ReasoningEffortSchema.optional(),
   verifiedAt:z.string().datetime({offset:true})}).strict();
 export const AccountActivitySchema=z.object({attempts:z.number().int().nonnegative(),succeeded:z.number().int().nonnegative(),
@@ -52,8 +56,9 @@ export const ProviderStatusSchema=z.object({state:z.enum(['available','limited',
 export const AgentConnectionCapabilitiesSchema=z.object({models:z.array(AgentModelSchema).max(500).optional(),
   testedModels:z.array(AgentModelSchema).max(500).optional(),vision:z.boolean().optional(),structuredOutput:z.boolean().optional(),
   credentialFingerprintSuffix:z.string().regex(/^[a-f0-9]{8}$/u).optional(),archivedAt:z.string().datetime({offset:true}).optional(),
-  modelCatalog:z.object({models:z.array(AgentModelSchema).max(500),fetchedAt:z.string().datetime({offset:true}).nullable(),
-    stale:z.boolean(),errorCode:z.string().max(160).nullable(),source:z.enum(['provider_api','compatible_api','none'])}).strict().optional(),
+  modelCatalog:z.object({models:z.array(AgentModelSchema).max(500),entries:z.array(AgentCatalogEntrySchema).max(500).optional(),
+    fetchedAt:z.string().datetime({offset:true}).nullable(),stale:z.boolean(),errorCode:z.string().max(160).nullable(),
+    source:z.enum(['provider_api','compatible_api','subscription_client','none'])}).strict().optional(),
   capabilityTierMappings:z.record(CapabilityTierSchema,AgentModelSchema).optional(),
   modelReasoningEfforts:z.record(z.array(ReasoningEffortSchema).max(8)).optional(),
   verifiedConfigurations:z.array(VerifiedConfigurationSchema).max(1000).optional(),
@@ -125,15 +130,11 @@ export function recommendedCapabilityModel(provider:Provider,tier:CapabilityTier
 }
 
 export function reasoningEffortsForModel(provider:Provider,model:string,capabilities:Capabilities):ReasoningEffort[]{
-  const configured=capabilities.modelReasoningEfforts?.[model];
-  if(configured?.length)return [...new Set(['model_default' as ReasoningEffort,...configured])];
-  const value=model.toLowerCase();
-  if(provider==='openai'&&(value.startsWith('gpt-5')||value.startsWith('gpt-6')||value.startsWith('o')))
-    return ['model_default','none','minimal','low','medium','high','xhigh','max'];
-  if(provider==='anthropic'&&!value.includes('haiku'))return ['model_default','low','medium','high','xhigh','max'];
-  if(provider==='google'&&value.includes('gemini'))return value.includes('2.5')?
-    ['model_default','none','minimal','low','medium','high']:['model_default','minimal','low','medium','high'];
-  return ['model_default'];
+  const configured=capabilities.modelCatalog?.entries?.find(item=>item.model===model)?.reasoningEfforts??
+    capabilities.modelReasoningEfforts?.[model];
+  const verified=(capabilities.verifiedConfigurations??[]).filter(item=>item.model===model)
+    .map(item=>item.reasoningEffort??'model_default');
+  return [...new Set<ReasoningEffort>(['model_default',...(configured??verified)])];
 }
 
 export function capabilityTierStates(provider:Provider,capabilities:Capabilities,assignedModels:string[]=[]):Record<CapabilityTier,TierState>{

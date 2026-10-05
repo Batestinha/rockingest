@@ -10,7 +10,9 @@ export function agentBroker<T=Record<string,unknown>>(operation:string,input:Rec
       let output='';
       response.on('data',(chunk:Buffer)=>{output+=chunk.toString();if(output.length>1024*1024){response.destroy();reject(new EvidenceReviewError(502,'agent_broker_invalid','Connection service returned an invalid response.'));}});
       response.on('end',()=>{try{const result=JSON.parse(output) as T&{errorCode?:string};
-        if(response.statusCode!==200)reject(new EvidenceReviewError(503,result.errorCode??'agent_broker_unavailable','Connection setup is waiting for the processing service.'));
+        if(response.statusCode!==200)reject(new EvidenceReviewError(result.errorCode==='agent_account_busy'?409:503,
+          result.errorCode??'agent_broker_unavailable',result.errorCode==='agent_account_busy'?
+            'This account is signing in or has active work. Disconnect after it finishes.':'Connection setup is waiting for the processing service.'));
         else resolve(result);}catch{reject(new EvidenceReviewError(502,'agent_broker_invalid','Connection service returned an invalid response.'));}});
     });
     call.on('timeout',()=>call.destroy());

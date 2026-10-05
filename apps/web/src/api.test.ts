@@ -146,10 +146,10 @@ describe("browser API boundary", () => {
     const calls:Array<{url:string;method:string|undefined}>=[];
     vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
       calls.push({url:String(input),method:init?.method});
-      const body=String(input).endsWith('/disconnect')?{id:proposalId,state:'disconnected'}:{state:'cancelled'};
+      const body=String(input).endsWith('/disconnect')?{id:proposalId,state:'disconnected',revision:2}:{state:'cancelled'};
       return new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}});
     }));
-    await ingestApi.disconnectAgentConnection(proposalId);
+    await ingestApi.disconnectAgentConnection(proposalId,1);
     await ingestApi.cancelAgentLogin(proposalId,snapshotId);
     expect(calls).toEqual([
       {url:`/api/workspace/v1/agent-connections/${proposalId}/disconnect`,method:'POST'},

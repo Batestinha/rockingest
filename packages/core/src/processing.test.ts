@@ -38,9 +38,12 @@ test('exact assignments keep account preferences separate from model selection',
     accountPreferences:['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']}));
 });
 
-test('reasoning choices are model and provider specific',()=>{
-  assert.ok(reasoningEffortsForModel('openai','gpt-6.1-sol',{}).includes('max'));
-  assert.deepEqual(reasoningEffortsForModel('anthropic','claude-haiku-4-5',{}),['model_default']);
-  assert.ok(reasoningEffortsForModel('google','gemini-2.5-pro',{}).includes('high'));
-  assert.deepEqual(reasoningEffortsForModel('compatible','local',{}),['model_default']);
+test('reasoning choices come from account metadata and retained successful checks',()=>{
+  assert.deepEqual(reasoningEffortsForModel('openai','gpt-6.1-sol',{}),['model_default']);
+  assert.deepEqual(reasoningEffortsForModel('openai','gpt-6.1-sol',{modelCatalog:{models:['gpt-6.1-sol'],entries:[{
+    model:'gpt-6.1-sol',displayName:'GPT-6.1 Sol',reasoningEfforts:['low','medium','high'],defaultReasoningEffort:'medium'}],
+    fetchedAt:'2026-10-05T00:00:00Z',stale:false,errorCode:null,source:'subscription_client'}}),
+    ['model_default','low','medium','high']);
+  assert.deepEqual(reasoningEffortsForModel('anthropic','claude-sonnet-4-5',{verifiedConfigurations:[{
+    model:'claude-sonnet-4-5',reasoningEffort:'high',verifiedAt:'2026-10-05T00:00:00Z'}]}),['model_default','high']);
 });

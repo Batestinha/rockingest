@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from climbing_ingest_worker import agent_broker
+from climbing_ingest_worker.agent_catalog import catalog_entries
 from climbing_ingest_worker.agent_runtime import AgentError
 
 
@@ -31,6 +32,17 @@ class FakeConnection:
 
 
 class AgentBrokerConnectionTestPolicy(unittest.TestCase):
+    def test_subscription_catalog_retains_picker_metadata_without_descriptions(self) -> None:
+        self.assertEqual(catalog_entries([{
+            'model':'gpt-6.1-sol','displayName':'GPT-6.1 Sol','hidden':False,
+            'defaultReasoningEffort':'medium','supportedReasoningEfforts':[
+                {'reasoningEffort':'low','description':'discard me'},
+                {'reasoningEffort':'medium','description':'discard me too'},
+                {'reasoningEffort':'unsupported'}],
+            'inputModalities':['text','image','unknown'],'secret':'must-not-survive'}],codex=True),[{
+                'model':'gpt-6.1-sol','displayName':'GPT-6.1 Sol','reasoningEfforts':['low','medium'],
+                'defaultReasoningEffort':'medium','inputModalities':['text','image']}])
+
     def test_catalog_parser_is_bounded_and_retains_only_model_identifiers(self) -> None:
         payload = {"data": [{"id": f"model-{index}", "secret": "must-not-survive"} for index in range(700)]}
         models = agent_broker.bounded_catalog_models("openai", payload)
@@ -92,7 +104,7 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
         connection_update = next(call for call in connection.calls if "UPDATE agent_connections" in call[0])
         test_update = next(call for call in connection.calls if "UPDATE agent_connection_tests" in call[0])
         self.assertEqual(connection_update[1], ["ready", None, "connection-1"])
-        self.assertEqual(test_update[1], ["failed", 3600, "agent_model_unavailable", "test-1"])
+        self.assertEqual(test_update[1], ["failed", 3600, "agent_model_unavailable", "failed", "test-1"])
         self.assertIn("lease_expires_at=NULL", test_update[0])
 
     def test_unsupported_only_model_fails_closed_and_becomes_non_runnable(self) -> None:

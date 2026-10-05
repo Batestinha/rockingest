@@ -485,6 +485,10 @@ DO $$ BEGIN
     GRANT SELECT,INSERT,UPDATE ON agent_connections TO climbing_api;
     GRANT SELECT ON agent_connections TO climbing_runtime;
     GRANT UPDATE(credential_file,health,capabilities,last_error_code,last_checked_at,updated_at) ON agent_connections TO climbing_runtime;
+    IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='agent_connections' AND column_name='cooldown_until') THEN
+      GRANT UPDATE(cooldown_until) ON agent_connections TO climbing_runtime;
+    END IF;
     GRANT SELECT,UPDATE ON processing_settings TO climbing_api;
     GRANT SELECT,UPDATE(singleton) ON processing_settings TO climbing_runtime;
     GRANT SELECT,INSERT,UPDATE ON agent_calls TO climbing_runtime;

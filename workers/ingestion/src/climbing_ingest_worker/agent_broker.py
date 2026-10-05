@@ -36,6 +36,8 @@ ROOT = Path('/etc/topomare/rockingest/secrets/agent-connections')
 SESSIONS: dict[str, dict[str, Any]] = {}
 LOCK = threading.Lock()
 CREDENTIAL_LOCK = threading.Lock()
+# All official client processes share one child UID inside this broker.
+CLIENT_LOCK = threading.RLock()
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 LOGIN_HOSTS = {'openai': {'auth.openai.com'},
                'anthropic': {'claude.ai','console.anthropic.com','platform.claude.com'},
@@ -136,6 +138,23 @@ def delete_credential(connection_id: str) -> None:
         except OSError:pass
 
 
+def disconnect_credential(connection_id: str) -> None:
+    # The API holds the account row lock until it has archived the account.
+    # Retain a local marker so a login that read the old row cannot start later.
+    with CLIENT_LOCK,LOCK:
+        session=SESSIONS.get(connection_id,{})
+        if session.get('state') in {'starting','awaiting_user','checking'}:
+            raise AgentError('agent_account_busy')
+        with connect() as conn:
+            busy=conn.execute("""SELECT EXISTS(SELECT 1 FROM agent_connection_tests
+                WHERE connection_id=%s AND state='running') AS busy""",[connection_id]).fetchone()['busy']
+            if busy:raise AgentError('agent_account_busy')
+            conn.execute("""UPDATE agent_connection_tests SET state='failed',error_code='agent_connection_disabled',
+                finished_at=now(),lease_expires_at=NULL WHERE connection_id=%s AND state='queued'""",[connection_id])
+        with CREDENTIAL_LOCK:delete_credential(connection_id)
+        SESSIONS[connection_id]={'state':'disconnected','sessionId':None}
+
+
 def bounded_catalog_models(provider: str, value: Any) -> list[str]:
     if not isinstance(value,dict):raise AgentError('agent_catalog_invalid')
     items=value.get('models') if provider=='google' else value.get('data')
@@ -165,22 +184,35 @@ def _catalog_request(row: dict[str,Any]) -> tuple[str,dict[str,str],str]:
 def refresh_model_catalog(connection_id: str) -> dict[str,Any]:
     row=connection(connection_id);prior=row.get('capabilities',{}).get('modelCatalog',{})
     try:
-        url,headers,source=_catalog_request(row)
-        request=urllib.request.Request(url,headers=headers,method='GET')
-        with urllib.request.build_opener(NoRedirect).open(request,timeout=20) as response:
-            body=response.read(1024*1024+1)
-        if len(body)>1024*1024:raise AgentError('agent_catalog_too_large')
-        models=bounded_catalog_models(row['provider'],strict_json(body.decode()))
+        from .agent_catalog import catalog_entries,openai_subscription_catalog
+        if row['access_type']=='subscription':
+            if row['provider']!='openai':raise AgentError('agent_catalog_unsupported')
+            if not CLIENT_LOCK.acquire(timeout=1):raise AgentError('agent_catalog_busy')
+            try:
+                with CREDENTIAL_LOCK:entries=openai_subscription_catalog(row['credential_file'])
+            finally:CLIENT_LOCK.release()
+            source='subscription_client'
+        else:
+            url,headers,source=_catalog_request(row)
+            request=urllib.request.Request(url,headers=headers,method='GET')
+            with urllib.request.build_opener(NoRedirect).open(request,timeout=20) as response:
+                body=response.read(1024*1024+1)
+            if len(body)>1024*1024:raise AgentError('agent_catalog_too_large')
+            value=strict_json(body.decode())
+            bounded_catalog_models(row['provider'],value)
+            entries=catalog_entries(value.get('models') if row['provider']=='google' else value.get('data'),google=row['provider']=='google')
+        models=[item['model'] for item in entries]
+        if not models:raise AgentError('agent_catalog_empty')
         catalog={'models':models,'fetchedAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
-                 'stale':False,'errorCode':None,'source':source}
+                 'entries':entries,'stale':False,'errorCode':None,'source':source}
         patch={'models':models,'modelCatalog':catalog};state='ready';error_code=None
     except Exception as error:
         error_code=error.error_code if isinstance(error,AgentError) else 'agent_catalog_unavailable'
-        catalog={'models':prior.get('models',[]),'fetchedAt':prior.get('fetchedAt'),
+        catalog={'models':prior.get('models',[]),'entries':prior.get('entries',[]),'fetchedAt':prior.get('fetchedAt'),
                  'stale':True,'errorCode':error_code,'source':prior.get('source','none')}
         patch={'modelCatalog':catalog};state='stale'
     with connect() as conn:
-        conn.execute('UPDATE agent_connections SET capabilities=capabilities||%s,updated_at=now() WHERE id=%s',
+        conn.execute('UPDATE agent_connections SET capabilities=capabilities||%s,updated_at=now() WHERE id=%s AND enabled',
                      [Jsonb(patch),connection_id])
     return {'state':state,'modelCount':len(catalog['models']),'errorCode':error_code}
 
@@ -188,13 +220,13 @@ def refresh_model_catalog(connection_id: str) -> dict[str,Any]:
 def update_health(connection_id: str, code: str | None, capabilities: dict[str,Any] | None = None) -> None:
     with connect() as conn:
         conn.execute('''UPDATE agent_connections SET health=%s,last_error_code=%s,last_checked_at=now(),
-            capabilities=capabilities||%s,updated_at=now() WHERE id=%s''',
+            capabilities=capabilities||%s,updated_at=now() WHERE id=%s AND enabled''',
             ['waiting' if code else 'ready',code,Jsonb(capabilities or {}),connection_id])
 
 
 def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
                                     error: Exception) -> None:
-    code=error.error_code if isinstance(error,AgentError) else 'agent_test_failed'
+    code=error.error_code if isinstance(error,AgentError) else 'agent_test_storage_failed' if isinstance(error,psycopg.Error) else 'agent_test_failed'
     with connect() as conn:
         test=conn.execute("""SELECT 1 FROM agent_connection_tests
             WHERE id=%s AND connection_id=%s AND model=%s AND state='running' FOR UPDATE""",
@@ -217,7 +249,8 @@ def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
         delay=3600 if code=='agent_model_unavailable' else 60
         conn.execute("""UPDATE agent_connection_tests SET state=%s,
             next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s
-            WHERE id=%s AND state='running'""",[state,delay,code,run_id])
+            ,finished_at=CASE WHEN %s='failed' THEN now() ELSE NULL END
+            WHERE id=%s AND state='running'""",[state,delay,code,state,run_id])
         if state=='failed':
             row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
             if row:
@@ -232,7 +265,7 @@ def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
 def test_connection(connection_id: str, model: str, run_id: str, reasoning_effort: str | None = None) -> None:
     try:
         from PIL import Image,ImageDraw,ImageFont
-        with heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=run_id) as acquired:
+        with CLIENT_LOCK,heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=run_id) as acquired:
             if not acquired:
                 raise AgentError('agent_test_waiting',retryable=True)
             with disposable_codex_directory(prefix='agent-test-') as workspace:
@@ -248,11 +281,11 @@ def test_connection(connection_id: str, model: str, run_id: str, reasoning_effor
                     reasoning_effort=reasoning_effort,
                     output_schema={'type':'object','properties':{'digit':{'type':'integer'}},
                                    'required':['digit'],'additionalProperties':False}),
-                    assignment_override={'connectionId':connection_id,'model':model})
+                    assignment_override={'connectionId':connection_id,'model':model,'reasoningEffort':reasoning_effort or 'model_default'})
                 if json.loads(result.text)!={'digit':7}:
                     raise AgentError('agent_vision_test_failed')
         with connect() as conn:
-            completed=conn.execute("UPDATE agent_connection_tests SET state='succeeded',error_code=NULL WHERE id=%s AND state='running' RETURNING reasoning_effort",[run_id]).fetchone()
+            completed=conn.execute("UPDATE agent_connection_tests SET state='succeeded',error_code=NULL,finished_at=now(),lease_expires_at=NULL WHERE id=%s AND state='running' RETURNING reasoning_effort",[run_id]).fetchone()
             if not completed:return
             row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
             capabilities=dict(row['capabilities']);tested=list(dict.fromkeys(capabilities.get('testedModels',[])+[model]))
@@ -278,10 +311,27 @@ def test_loop() -> None:
     while True:
         try:
             with connect() as conn:
+                conn.execute("UPDATE agent_calls SET state='interrupted',error_code='agent_interrupted',finished_at=now() WHERE state='running' AND lease_expires_at<now()")
                 conn.execute("UPDATE agent_connection_tests SET state='queued' WHERE state='running' AND lease_expires_at<now()")
-                row=conn.execute("""UPDATE agent_connection_tests SET state='running',lease_expires_at=now()+interval '5 minutes'
-                    WHERE id=(SELECT id FROM agent_connection_tests WHERE state='queued' AND next_retry_at<=now()
-                    ORDER BY next_retry_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *""").fetchone()
+                candidate=conn.execute("""SELECT connection_id FROM agent_connection_tests
+                    WHERE state='queued' AND next_retry_at<=now()
+                    ORDER BY next_retry_at,created_at LIMIT 1""").fetchone()
+                row=None
+                if candidate:
+                    account=conn.execute("""SELECT enabled,credential_file FROM agent_connections
+                        WHERE id=%s FOR UPDATE""",[candidate['connection_id']]).fetchone()
+                    row=conn.execute("""SELECT * FROM agent_connection_tests WHERE connection_id=%s
+                        AND state='queued' AND next_retry_at<=now()
+                        ORDER BY next_retry_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1""",
+                        [candidate['connection_id']]).fetchone()
+                if row:
+                    if not account or not account['enabled'] or not account['credential_file']:
+                        conn.execute("""UPDATE agent_connection_tests SET state='failed',finished_at=now(),
+                            error_code='agent_connection_disabled' WHERE id=%s""",[row['id']])
+                        row=None
+                    else:
+                        row=conn.execute("""UPDATE agent_connection_tests SET state='running',
+                            lease_expires_at=now()+interval '5 minutes' WHERE id=%s RETURNING *""",[row['id']]).fetchone()
             if row:test_connection(str(row['connection_id']),row['model'],str(row['id']),row.get('reasoning_effort'))
         except Exception:
             # No SDK output or credential material is logged. Leases recover after restart.
@@ -290,16 +340,22 @@ def test_loop() -> None:
 
 
 def queue_connection_test(connection_id: str, model: str, tier: str | None = None,
-                          registry_version: str = '2026-10-05.1',reasoning_effort: str | None = None) -> dict[str,Any]:
+                          registry_version: str = '2026-10-05.1',reasoning_effort: str | None = None,
+                          request_id: str | None = None) -> dict[str,Any]:
     run_id=str(uuid4())
-    update_health(connection_id,'agent_test_queued')
     with connect() as conn:
-        existing=conn.execute("""SELECT id FROM agent_connection_tests WHERE connection_id=%s AND model=%s
-            AND COALESCE(reasoning_effort,'model_default')=COALESCE(%s,'model_default') AND state IN('queued','running')""",
-            [connection_id,model,reasoning_effort]).fetchone()
-        if existing:run_id=str(existing['id'])
-        else:conn.execute("INSERT INTO agent_connection_tests(id,connection_id,model,reasoning_effort) VALUES(%s,%s,%s,%s)",
-            [run_id,connection_id,model,reasoning_effort])
+        account=conn.execute('SELECT configuration_revision FROM agent_connections WHERE id=%s AND enabled AND credential_file IS NOT NULL FOR UPDATE',
+                             [connection_id]).fetchone()
+        if not account:raise AgentError('agent_connection_unavailable')
+        existing=conn.execute("""SELECT id,state,error_code FROM agent_connection_tests WHERE connection_id=%s AND model=%s
+            AND COALESCE(reasoning_effort,'model_default')=COALESCE(%s,'model_default') AND connection_revision=%s
+            AND (state IN('queued','running') OR request_id=%s)
+            ORDER BY (state IN('queued','running')) DESC,created_at DESC LIMIT 1""",
+            [connection_id,model,reasoning_effort,account['configuration_revision'],request_id]).fetchone()
+        if existing:
+            return {'state':existing['state'],'testId':str(existing['id']),'model':model,'errorCode':existing['error_code']}
+        conn.execute("INSERT INTO agent_connection_tests(id,connection_id,model,reasoning_effort,connection_revision,request_id) VALUES(%s,%s,%s,%s,%s,%s)",
+            [run_id,connection_id,model,reasoning_effort,account['configuration_revision'],request_id])
         if tier:
             row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
             capabilities=dict(row['capabilities']);tests=dict(capabilities.get('tierTests',{}));errors=dict(capabilities.get('tierErrors',{}))
@@ -307,7 +363,7 @@ def queue_connection_test(connection_id: str, model: str, tier: str | None = Non
                 **({'reasoningEffort':reasoning_effort} if reasoning_effort else {})};errors.pop(tier,None)
             capabilities.update(tierTests=tests,tierErrors=errors)
             conn.execute('UPDATE agent_connections SET capabilities=%s,updated_at=now() WHERE id=%s',[Jsonb(capabilities),connection_id])
-    return {'state':'queued','testId':run_id,'model':model}
+    return {'state':'queued','testId':run_id,'model':model,'errorCode':None}
 
 
 def session_status(connection_id: str) -> dict[str,Any]:
@@ -323,13 +379,13 @@ def login(connection_id: str) -> None:
     child=codex_child_process_config()
     try:
         row=connection(connection_id);provider=row['provider']
-        with heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=str(uuid4())) as acquired:
+        with CLIENT_LOCK,heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=str(uuid4())) as acquired:
             if not acquired:
                 raise AgentError('agent_login_waiting',retryable=True)
             with disposable_codex_directory(prefix='agent-login-') as workspace:
                 home=workspace/'home';home.mkdir(mode=0o700)
                 os.chown(home,child.uid,child.gid)
-                env={**child.env,'HOME':str(home),'NO_BROWSER':'true','TERM':'xterm'}
+                env={**child.environment,'HOME':str(home),'NO_BROWSER':'true','TERM':'xterm'}
                 if provider=='openai':
                     args=['codex','login','--device-auth'];cache=home/'.codex/auth.json'
                 elif provider=='anthropic':
@@ -435,13 +491,16 @@ def dispatch(data:dict[str,Any]) -> dict[str,Any]:
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
         if effort=='model_default':effort=None
         if effort not in {None,'none','minimal','low','medium','high','xhigh','max'}:raise AgentError('agent_reasoning_effort_invalid')
-        return queue_connection_test(connection_id,model,tier,str(data.get('registryVersion','2026-10-05.1')),effort)
+        request_id=str(UUID(data['requestId'])) if data.get('requestId') else None
+        return queue_connection_test(connection_id,model,reasoning_effort=effort,request_id=request_id)
     if operation=='refresh_catalog':return refresh_model_catalog(connection_id)
-    if operation=='delete_credential':delete_credential(connection_id);return {'state':'deleted'}
+    if operation=='delete_credential':disconnect_credential(connection_id);return {'state':'deleted'}
     if row['access_type']!='subscription':
         raise AgentError('agent_subscription_required')
     if operation=='start_login':
         with LOCK:
+            if SESSIONS.get(connection_id,{}).get('state')=='disconnected':
+                raise AgentError('agent_connection_unavailable')
             if SESSIONS.get(connection_id,{}).get('state') in {'starting','awaiting_user','checking'}:
                 return {'state':'awaiting_user','sessionId':SESSIONS[connection_id]['sessionId']}
             session_id=str(uuid4())

@@ -1,5 +1,5 @@
-import {capabilityTierStates,inferCapabilityTier,ProcessingSettingsInputSchema,ProcessingSettingsSchema,
-  type AgentAssignment,type CapabilityTier,type ReasoningEffort} from '@topomare/rockingest-core';
+import {capabilityTierStates,inferCapabilityTier,reasoningEffortsForModel,ProcessingSettingsInputSchema,ProcessingSettingsSchema,
+  type AgentAssignment,type ReasoningEffort} from '@topomare/rockingest-core';
 import {evidenceDate,EvidenceReviewError,type EvidenceClient} from './evidenceReviewStore.js';
 
 export const connectionProjection=`id,name,provider,access_type AS "accessType",endpoint,enabled,health,capabilities,
@@ -52,7 +52,10 @@ function verified(connection:ConnectionRow,assignment:AgentAssignment):boolean{
 }
 
 function orderedCandidates(assignment:AgentAssignment,connections:ConnectionRow[]):ConnectionRow[]{
-  const eligible=connections.filter(item=>item.provider===assignment.provider&&item.enabled&&item.hasCredential);
+  const eligible=connections.filter(item=>item.provider===assignment.provider&&item.enabled&&item.hasCredential&&
+    !item.capabilities.archivedAt&&reasoningEffortsForModel(item.provider,assignment.model,item.capabilities)
+      .includes(assignment.reasoningEffort??'model_default')&&
+    item.capabilities.modelCatalog?.entries?.find((entry:any)=>entry.model===assignment.model)?.inputModalities?.includes('image')!==false);
   const preference=new Map(assignment.accountPreferences.map((id,index)=>[id,index]));
   return [...eligible].sort((left,right)=>(preference.get(left.id)??Number.MAX_SAFE_INTEGER)-
     (preference.get(right.id)??Number.MAX_SAFE_INTEGER));
@@ -67,7 +70,7 @@ function validatePreferences(assignment:AgentAssignment,connections:ConnectionRo
       throw new EvidenceReviewError(400,'agent_account_provider_mismatch','Account preferences must match the exact model provider.');
   }
   if(!orderedCandidates(assignment,connections).length)
-    throw new EvidenceReviewError(400,'agent_connection_unavailable','Connect at least one account for the exact model provider.');
+    throw new EvidenceReviewError(400,'agent_configuration_unsupported','No connected account supports this model and reasoning setting. Refresh its catalog or choose the model default.');
 }
 
 const activityColumns=`count(*)::int AS attempts,
@@ -127,40 +130,57 @@ export async function processingSettings(client:EvidenceClient){
     health:{...health,backupCompletedAt:health.backupCompletedAt?evidenceDate(health.backupCompletedAt):null}});
 }
 
-export interface RequiredConfigurationVerification{connectionId:string;model:string;reasoningEffort?:ReasoningEffort;tier?:CapabilityTier}
-export async function requiredConfigurationVerifications(client:EvidenceClient,raw:unknown):Promise<RequiredConfigurationVerification[]>{
+export interface RequiredConfigurationVerification{connectionId:string;model:string;reasoningEffort:ReasoningEffort}
+export async function configurationVerificationPlan(client:EvidenceClient,raw:unknown){
   const input=ProcessingSettingsInputSchema.parse(raw);
+  const current=(await client.query('SELECT revision FROM processing_settings WHERE singleton')).rows[0];
+  if(current?.revision!==input.expectedRevision)throw new EvidenceReviewError(409,'stale_settings','Settings changed. Reload before saving.');
   const connections=(await client.query(`SELECT id,provider,enabled,credential_file IS NOT NULL AS "hasCredential",health,
     last_error_code AS "lastErrorCode",last_checked_at AS "lastCheckedAt",capabilities FROM agent_connections`)).rows as ConnectionRow[];
   const required=new Map<string,RequiredConfigurationVerification>();
+  const groups=new Map<string,{model:string;reasoningEffort:ReasoningEffort;connectionIds:string[]}>();
   for(const assignment of assignmentsOf({assignments:input.assignments})){
     validatePreferences(assignment,connections);
     const candidates=orderedCandidates(assignment,connections);
-    if(candidates.some(item=>verified(item,assignment)))continue;
-    const connection=candidates[0]!;
-    const item={connectionId:connection.id,model:assignment.model,...(assignment.reasoningEffort?{reasoningEffort:assignment.reasoningEffort}:{}),
-      ...(assignment.capabilityTier?{tier:assignment.capabilityTier}:{})};
-    required.set(`${item.connectionId}:${item.model}:${item.reasoningEffort??'model_default'}`,item);
+    const reasoningEffort=assignment.reasoningEffort??'model_default';
+    if(!candidates.some(item=>verified(item,assignment)))groups.set(`${assignment.provider}:${assignment.model}:${reasoningEffort}`,
+      {model:assignment.model,reasoningEffort,connectionIds:candidates.map(item=>item.id)});
+    for(const connection of candidates.filter(item=>!verified(item,assignment))){
+      const item={connectionId:connection.id,model:assignment.model,reasoningEffort};
+      required.set(`${item.connectionId}:${item.model}:${item.reasoningEffort}`,item);
+    }
   }
-  return [...required.values()];
+  return {ready:groups.size===0,groups:[...groups.values()],tests:[...required.values()]};
 }
 
-export async function disconnectAgentConnection(client:EvidenceClient,id:string,deleteCredential:()=>Promise<unknown>){
-  const row=(await client.query('SELECT enabled,credential_file,capabilities FROM agent_connections WHERE id=$1 FOR UPDATE',[id])).rows[0];
+export async function disconnectAgentConnection(client:EvidenceClient,id:string,expectedRevision:number,deleteCredential:()=>Promise<unknown>){
+  // Match settings updates' lock order; execution takes only an account lock.
+  const stored=(await client.query('SELECT revision,assignments FROM processing_settings WHERE singleton FOR UPDATE')).rows[0]!;
+  const connections=(await client.query(`SELECT ${connectionProjection} FROM agent_connections ORDER BY id FOR UPDATE`)).rows as ConnectionRow[];
+  const row=connections.find(item=>item.id===id);
   if(!row)throw new EvidenceReviewError(404,'agent_connection_not_found','Connection does not exist.');
-  if((row.capabilities as Record<string,unknown>)?.archivedAt)return {id,state:'disconnected' as const};
-  const stored=(await client.query('SELECT assignments FROM processing_settings WHERE singleton FOR UPDATE')).rows[0] as any;
-  const raw=[stored.assignments.default,...Object.values(stored.assignments.overrides??{})] as RawAssignment[];
-  const blockingRoutes=raw.flatMap((assignment,index)=>{
-    const preferences=assignment.accountPreferences??(assignment.connectionId?[assignment.connectionId]:[]);
-    return preferences.includes(id)?[index===0?'default preference':'task preference']:[];
-  });
-  if(blockingRoutes.length)throw new EvidenceReviewError(409,'agent_connection_assigned',
-    `Remove this account from ${blockingRoutes.join(', ')} before disconnecting it.`,{blockingRoutes});
-  if(row.credential_file)await deleteCredential();
+  if(row.capabilities.archivedAt)return {id,state:'disconnected' as const,revision:stored.revision};
+  if(stored.revision!==expectedRevision)throw new EvidenceReviewError(409,'stale_settings','Settings changed. Reload before disconnecting.');
+  const normalized=normalizeStored(stored,connections);
+  const routes=[['default',normalized.assignments.default],...Object.entries(normalized.assignments.overrides)] as Array<[string,AgentAssignment]>;
+  const remaining=connections.filter(item=>item.id!==id);
+  const blockingRoutes=routes.filter(([,assignment])=>assignment.provider===row.provider&&
+    (verified(row,assignment)||assignment.accountPreferences.includes(id))&&
+    !orderedCandidates(assignment,remaining).some(item=>verified(item,assignment))).map(([role])=>role);
+  if(blockingRoutes.length)throw new EvidenceReviewError(409,'agent_last_suitable_account',
+    `Another account must pass the configuration check for ${blockingRoutes.join(', ')} before this account can disconnect.`,{blockingRoutes});
+  const active=(await client.query(`SELECT EXISTS(SELECT 1 FROM agent_calls WHERE connection_id=$1 AND state='running')
+    OR EXISTS(SELECT 1 FROM agent_connection_tests WHERE connection_id=$1 AND state='running') AS busy`,[id])).rows[0];
+  if(active?.busy)throw new EvidenceReviewError(409,'agent_account_busy','This account has active work. Disconnect after it finishes.');
+  // The broker also checks logins and serializes credential removal with them.
+  await deleteCredential();
+  for(const [,assignment] of routes)assignment.accountPreferences=assignment.accountPreferences.filter(value=>value!==id);
   await client.query(`UPDATE agent_connections SET credential_file=NULL,enabled=false,health='untested',last_error_code=NULL,
+    lifecycle_state='archived',auth_state='disconnected',archived_at=now(),configuration_revision=configuration_revision+1,
     capabilities=(capabilities-'tierTests')||jsonb_build_object('archivedAt',to_jsonb(now()::text)),updated_at=now() WHERE id=$1`,[id]);
-  return {id,state:'disconnected' as const};
+  await client.query('UPDATE processing_settings SET assignments=$1::jsonb,revision=revision+1,updated_at=now() WHERE singleton',
+    [JSON.stringify(normalized.assignments)]);
+  return {id,state:'disconnected' as const,revision:stored.revision+1};
 }
 
 export async function updateProcessingSettings(client:EvidenceClient,raw:unknown){

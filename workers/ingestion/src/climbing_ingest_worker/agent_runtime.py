@@ -380,7 +380,7 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
         home = directory / "home"
         home.mkdir(mode=0o700)
         os.chown(home, child.uid, child.gid)
-        env = {**child.env, "HOME": str(home), "NO_BROWSER": "true",
+        env = {**child.environment, "HOME": str(home), "NO_BROWSER": "true",
                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1","DISABLE_AUTOUPDATER":"1",
                "GEMINI_TELEMETRY_ENABLED":"false","GEMINI_TELEMETRY_LOG_PROMPTS":"false"}
         prompt = request.prompt + ("\nReturn only the complete JSON result." if request.expect_json else "\nReturn only the requested artifact.")
@@ -556,14 +556,16 @@ def execute_agent(database_url: str, request: AgentRequest,
         "schema": request.output_schema, "images": [hashlib.sha256(data).hexdigest() for _, data in images]})).hexdigest()
     del images
     assignment=assignment_override or select_assignment(settings,request.task)
-    configured_effort=assignment.get('reasoningEffort')
+    configured_effort=assignment.get('reasoningEffort',request.reasoning_effort) or 'model_default'
     effective_request=dataclasses.replace(request,reasoning_effort=None if configured_effort=='model_default' else
         configured_effort) if configured_effort else request
     last_error: AgentError | None = None
     with psycopg.connect(database_url,row_factory=dict_row) as conn:
-        candidates=[(dict(conn.execute('SELECT * FROM agent_connections WHERE id=%s AND enabled',
-            [assignment['connectionId']]).fetchone() or {}),'test')]
-        if not assignment_override:candidates=eligible_connections(conn,assignment)
+        if assignment_override:
+            candidates=[(dict(conn.execute('SELECT * FROM agent_connections WHERE id=%s AND enabled',
+                [assignment['connectionId']]).fetchone() or {}),'test')]
+        else:
+            candidates=eligible_connections(conn,assignment)
     if not candidates:raise AgentError('agent_assignment_unavailable',retryable=True)
     for connection,selection_reason in candidates:
         with psycopg.connect(database_url, row_factory=dict_row) as conn:
@@ -576,6 +578,13 @@ def execute_agent(database_url: str, request: AgentRequest,
                 if not connection:
                     last_error = AgentError("agent_connection_disabled", retryable=True)
                     continue
+                # Serialize claiming work with disconnect, which holds the same row lock.
+                current=conn.execute('SELECT * FROM agent_connections WHERE id=%s FOR UPDATE',
+                                     [connection['id']]).fetchone()
+                if not current or not current['enabled'] or not current['credential_file']:
+                    last_error=AgentError('agent_connection_disabled',retryable=True)
+                    continue
+                connection=dict(current)
                 model = assignment["model"]
                 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
                 call_id = str(uuid4())
@@ -611,7 +620,8 @@ def execute_agent(database_url: str, request: AgentRequest,
             last_error = error if isinstance(error, AgentError) else AgentError("agent_execution_failed", retryable=True)
             with psycopg.connect(database_url) as conn:
                 conn.execute("UPDATE agent_calls SET state='failed',error_code=%s,finished_at=now() WHERE id=%s AND state='running'", [last_error.error_code, call_id])
-                cooldown=900 if last_error.error_code=='agent_auth_unavailable' else 300 if last_error.error_code=='subscription_rate_limited' else 60
+                model_specific=last_error.error_code in {'agent_model_unavailable','agent_reasoning_effort_invalid','agent_schema_mismatch','agent_vision_test_failed'}
+                cooldown=0 if model_specific else 900 if last_error.error_code=='agent_auth_unavailable' else 300 if last_error.error_code=='subscription_rate_limited' else 60
                 conn.execute("""UPDATE agent_connections SET health='waiting',last_error_code=%s,last_checked_at=now(),
                     cooldown_until=now()+(%s * interval '1 second') WHERE id=%s""", [last_error.error_code,cooldown,connection["id"]])
             if not last_error.retryable:

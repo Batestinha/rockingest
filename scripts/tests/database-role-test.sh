@@ -399,6 +399,29 @@ SELECT (SELECT count(*) = 45 FROM schema_migrations)
 SQL
 )
 [[ ${capture_review_contract} == t ]] || { printf 'capture and document review permissions failed\n' >&2; exit 1; }
+run_migrations 061_account_configuration_checks.sql
+reconcile_access evidence_review
+agent_account_contract=$("${admin_psql[@]}" -At <<'SQL'
+SELECT (SELECT count(*) = 61 FROM schema_migrations)
+  AND has_column_privilege('climbing_runtime','agent_connections','cooldown_until','UPDATE')
+  AND has_column_privilege('climbing_runtime','agent_connection_tests','request_id','SELECT')
+  AND has_column_privilege('climbing_runtime','agent_connection_tests','request_id','INSERT')
+  AND has_column_privilege('climbing_runtime','agent_connection_tests','request_id','UPDATE')
+  AND NOT has_column_privilege('climbing_runtime','agent_connections','name','UPDATE');
+SQL
+)
+[[ ${agent_account_contract} == t ]] || { printf 'agent account runtime permissions failed\n' >&2; exit 1; }
+"${runtime_psql[@]}" >/dev/null <<'SQL'
+UPDATE agent_connections SET cooldown_until=now()
+WHERE id='d6974104-d413-4cae-8ff5-80930f3a5a77';
+INSERT INTO agent_connection_tests(connection_id,model,reasoning_effort,request_id,connection_revision)
+VALUES('d6974104-d413-4cae-8ff5-80930f3a5a77','permission-fixture','high',
+  '99999999-9999-4999-8999-999999999999',1);
+UPDATE agent_connection_tests SET state='running',lease_expires_at=now()+interval '1 minute'
+WHERE request_id='99999999-9999-4999-8999-999999999999';
+SQL
+expect_sql_failure agent-account-name-update climbing_runtime "${runtime_password}" \
+  "UPDATE agent_connections SET name='forbidden' WHERE id='d6974104-d413-4cae-8ff5-80930f3a5a77'"
 "${runtime_psql[@]}" >/dev/null <<'SQL'
 BEGIN;
 UPDATE source_documents SET status='processing' WHERE id='11111111-1111-4111-8111-111111111111';

@@ -5,7 +5,7 @@ import {AgentConnectionInputSchema,AgentModelSchema,CAPABILITY_TIER_REGISTRY_VER
 import {randomUUID} from 'node:crypto';
 import {pool} from '../db.js';
 import {agentBroker} from '../agentBroker.js';
-import {disconnectAgentConnection,processingSettings,requiredConfigurationVerifications,updateProcessingSettings} from '../processingSettings.js';
+import {disconnectAgentConnection,processingSettings,configurationVerificationPlan,updateProcessingSettings} from '../processingSettings.js';
 import {evidenceDate,evidenceOperation,EvidenceReviewError} from '../evidenceReviewStore.js';
 import {evidenceActor,evidenceHandler} from './reconciliation.js';
 import {authorizeWorkspaceRequest,type WorkspacePermission} from '../workspaceAuthorization.js';
@@ -26,11 +26,17 @@ export async function registerProcessingRoutes(app:FastifyInstance,platform:Topo
   app.get('/api/internal/processing-settings',authorized('configure',false,async()=>processingSettings(pool)));
   app.put('/api/internal/processing-settings',authorized('configure',true,async request=>{
     const input=ProcessingSettingsInputSchema.parse(request.body);
-    const required=await requiredConfigurationVerifications(pool,input);
-    if(required.length){
-      const tests=await Promise.all(required.map(async item=>({...await agentBroker<{state:string;testId:string;model:string}>('verify_configuration',
-        {connectionId:item.connectionId,tier:item.tier,model:item.model,reasoningEffort:item.reasoningEffort,
-          registryVersion:CAPABILITY_TIER_REGISTRY_VERSION}),connectionId:item.connectionId,tier:item.tier})));
+    const plan=await configurationVerificationPlan(pool,input);
+    const tests:Array<{state:string;testId:string;model:string;errorCode:string|null;connectionId:string;
+      reasoningEffort:string}>=[];
+    // Preserve preference ordering in the durable queue, even across accounts.
+    for(const item of plan.tests)tests.push({...await agentBroker<{state:string;testId:string;model:string;errorCode:string|null}>('verify_configuration',
+      {...item,requestId:input.requestId}),connectionId:item.connectionId,reasoningEffort:item.reasoningEffort});
+    if(!plan.ready){
+      const failed=plan.groups.find(group=>group.connectionIds.every(id=>tests.some(test=>test.connectionId===id&&
+        test.model===group.model&&test.reasoningEffort===group.reasoningEffort&&test.state==='failed')));
+      if(failed)throw new EvidenceReviewError(400,'agent_configuration_failed',
+        `No account passed the check for ${failed.model} (${failed.reasoningEffort}).`,{tests});
       return {state:'verifying',tests};
     }
     const result=await evidenceOperation(pool,evidenceActor(request),'processing.settings.update',input,client=>updateProcessingSettings(client,input));
@@ -82,7 +88,8 @@ export async function registerProcessingRoutes(app:FastifyInstance,platform:Topo
   }));
   app.get('/api/internal/agent-connections/:id/tests/:testId',authorized('configure',false,async request=>{
     const {id,testId}=TestParams.parse(request.params);
-    const row=(await pool.query(`SELECT id AS "testId",model,state,error_code AS "errorCode",created_at AS "createdAt"
+    const row=(await pool.query(`SELECT id AS "testId",model,COALESCE(reasoning_effort,'model_default') AS "reasoningEffort",
+      state,error_code AS "errorCode",created_at AS "createdAt"
       FROM agent_connection_tests WHERE id=$1 AND connection_id=$2`,[testId,id])).rows[0];
     if(!row)throw new EvidenceReviewError(404,'agent_test_not_found','Connection test does not exist.');
     return {...row,createdAt:evidenceDate(row.createdAt)};
@@ -126,10 +133,10 @@ export async function registerProcessingRoutes(app:FastifyInstance,platform:Topo
     return agentBroker('cancel_login',{connectionId:id,sessionId});
   }));
   app.post('/api/internal/agent-connections/:id/disconnect',authorized('configure',true,async request=>{
-    const {id}=Params.parse(request.params);z.object({}).strict().parse(request.body);
+    const {id}=Params.parse(request.params),input=z.object({expectedRevision:z.number().int().positive()}).strict().parse(request.body);
     const client=await pool.connect();
     try{await client.query('BEGIN');
-      const result=await disconnectAgentConnection(client,id,()=>agentBroker('delete_credential',{connectionId:id}));
+      const result=await disconnectAgentConnection(client,id,input.expectedRevision,()=>agentBroker('delete_credential',{connectionId:id}));
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }));
