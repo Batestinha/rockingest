@@ -10,3 +10,4 @@ export * from "./placeObservationComparison.js";
 export * from "./topoExport.js";
 export * from "./processing.js";
 export * from "./routing.js";
+export * from "./nativeReasoning.js";

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {AgentConnectionInputSchema} from './processing.js';
-import {defaultRouting,TaskRoutingSchema,modelCategory,reasoningControls,PROVIDERS} from './routing.js';
+import {defaultRouting,TaskRoutingSchema,configurationMatchesAccount,PROVIDERS} from './routing.js';
 
 test('API email is required with a key; local endpoints and subscriptions keep their own identity rules',()=>{
   const api={name:'Work',provider:'openai',accessType:'api',apiKey:'fixture-only'};
@@ -13,18 +13,15 @@ test('API email is required with a key; local endpoints and subscriptions keep t
   for(const provider of Object.keys(PROVIDERS).filter(value=>!['openai','anthropic','google','compatible'].includes(value)))
     assert.equal(AgentConnectionInputSchema.safeParse({name:provider,provider,accessType:'subscription'}).success,false);
 });
-test('task defaults have no global model and allow evidence to cross category boundaries',()=>{
-  const routing=defaultRouting();
-  assert.equal(routing.preferredAccountId,null);
-  assert.deepEqual(Object.values(routing.tasks).map(task=>[task.startingCategory,task.startingEffort]),[['efficient','medium'],['balanced','high'],['frontier','high']]);
+test('all seven tasks start unconfigured and reject retired automatic settings',()=>{
+  const routing=defaultRouting();assert.equal(routing.preferredAccountId,null);assert.equal(Object.keys(routing.tasks).length,7);
+  assert.ok(Object.values(routing.tasks).every(task=>task.primary===null&&task.fallbacks.length===0));
   assert.equal(TaskRoutingSchema.safeParse({...routing,defaultModel:'invented'}).success,false);
-  assert.equal(TaskRoutingSchema.safeParse({...routing,tasks:{...routing.tasks,extraction:{...routing.tasks.extraction,allowedCategories:['frontier']}}}).success,false);
+  assert.equal(TaskRoutingSchema.safeParse({...routing,tasks:{...routing.tasks,topo_extraction:{primary:null,fallbacks:[],startingCategory:'efficient'}}}).success,false);
 });
-test('unknown models remain unclassified and native metadata takes precedence over registry suggestions',()=>{
-  assert.equal(modelCategory('openai','unknown-future-model',{}).category,null);
-  assert.equal(modelCategory('compatible','local-model',{modelCategories:{'local-model':'balanced'}}).source,'user');
-  const native=reasoningControls('openai','gpt-6-luna',{modelCatalog:{entries:[{model:'gpt-6-luna',reasoningEfforts:['low','high']}]}});
-  assert.deepEqual(native.efforts,['model_default','low','high']);
-  assert.equal(reasoningControls('minimax','MiniMax-M2.7',{}).adjustable,false);
-  assert.ok(reasoningControls('google','gemini-2.5-flash',{}).budget);
+test('account eligibility respects provider, endpoint and access method',()=>{
+  const config={provider:'openai' as const,accessType:'api' as const,endpoint:null,model:'test',reasoningSettings:{},accountPreferences:[]};
+  assert.equal(configurationMatchesAccount(config,{provider:'openai',accessType:'api',endpoint:'https://api.openai.com/v1/'}),true);
+  assert.equal(configurationMatchesAccount(config,{provider:'openai',accessType:'subscription'}),false);
+  assert.equal(configurationMatchesAccount(config,{provider:'openai',accessType:'api',endpoint:'https://proxy.example/v1'}),false);
 });

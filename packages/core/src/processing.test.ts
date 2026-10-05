@@ -1,49 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {AgentAssignmentSchema,capabilityTierStates,inferCapabilityTier,reasoningEffortsForModel,recommendedCapabilityModel} from './processing.js';
-
-test('provider model families resolve to the three stable capability tiers',()=>{
-  assert.equal(inferCapabilityTier('openai','gpt-6-luna'),'efficient');
-  assert.equal(inferCapabilityTier('openai','gpt-6.1-sol'),'balanced');
-  assert.equal(inferCapabilityTier('openai','gpt-6-astra'),'maximum');
-  assert.equal(inferCapabilityTier('anthropic','claude-haiku-4-5'),'efficient');
-  assert.equal(inferCapabilityTier('anthropic','claude-sonnet-4-5'),'balanced');
-  assert.equal(inferCapabilityTier('anthropic','claude-fable-4-5'),'maximum');
-  assert.equal(inferCapabilityTier('anthropic','claude-opus-4-1'),'maximum');
-  assert.equal(inferCapabilityTier('google','models/gemini-2.5-flash-lite'),'efficient');
-  assert.equal(inferCapabilityTier('google','gemini-2.5-flash'),'balanced');
-  assert.equal(inferCapabilityTier('google','gemini-2.5-pro'),'maximum');
+import {AgentCatalogEntrySchema,AgentConnectionCapabilitiesSchema} from './processing.js';
+import {nativeControls,nativeSettingsError} from './nativeReasoning.js';
+test('provider catalog values are native strings, including newly introduced efforts',()=>{
+  const entry=AgentCatalogEntrySchema.parse({model:'future-model',displayName:'Future',reasoningEfforts:['instant','ultra_2']});
+  assert.deepEqual(nativeControls('openai','future-model','subscription',{modelCatalog:{entries:[entry]}})[0]?.options,['instant','ultra_2']);
+  assert.equal(nativeSettingsError('openai','future-model','subscription',{modelCatalog:{entries:[entry]}},{'reasoning.effort':'ultra_2'}),null);
+  assert.ok(nativeSettingsError('openai','future-model','subscription',{modelCatalog:{entries:[entry]}},{'reasoning.effort':'high'}));
 });
-
-test('compatible endpoints resolve only administrator exact-model mappings',()=>{
-  const capabilities={capabilityTierMappings:{efficient:'local-small'}};
-  assert.equal(inferCapabilityTier('compatible','local-small',capabilities.capabilityTierMappings),'efficient');
-  assert.equal(inferCapabilityTier('compatible','provider-guess',capabilities.capabilityTierMappings),undefined);
-  assert.equal(recommendedCapabilityModel('compatible','maximum',capabilities),undefined);
-  assert.equal(capabilityTierStates('compatible',capabilities).maximum.state,'unavailable');
+test('public capabilities redact credential data and retired categories',()=>{
+  const caps=AgentConnectionCapabilitiesSchema.strip().parse({tokens:'secret',modelCategories:{a:'balanced'},
+    tierTests:{},accountIdentity:{email:'person@example.org',source:'user'},modelCatalog:{models:[],fetchedAt:null,stale:true,errorCode:null,source:'none'}});
+  assert.equal('tokens' in caps,false);assert.equal('modelCategories' in caps,false);assert.equal('tierTests' in caps,false);
+  assert.equal(caps.accountIdentity?.email,'person@example.org');
 });
-
-test('account catalog selects the newest matching model and reports a verified upgrade without changing its pin',()=>{
-  const capabilities={modelCatalog:{models:['gpt-6-luna','gpt-6.1-luna'],fetchedAt:'2026-10-05T00:00:00Z',stale:false,errorCode:null,source:'provider_api' as const},
-    tierVerifications:{efficient:{model:'gpt-6-luna',verifiedAt:'2026-10-04T00:00:00Z',registryVersion:'old'}}};
-  assert.equal(recommendedCapabilityModel('openai','efficient',capabilities),'gpt-6.1-luna');
-  assert.deepEqual(capabilityTierStates('openai',capabilities).efficient,{
-    state:'upgrade_available',currentModel:'gpt-6-luna',candidateModel:'gpt-6.1-luna',verifiedAt:'2026-10-04T00:00:00Z',errorCode:null});
-});
-
-test('exact assignments keep account preferences separate from model selection',()=>{
-  assert.deepEqual(AgentAssignmentSchema.parse({provider:'openai',model:'gpt-5.6-luna',reasoningEffort:'high'}),
-    {provider:'openai',model:'gpt-5.6-luna',reasoningEffort:'high',accountPreferences:[]});
-  assert.throws(()=>AgentAssignmentSchema.parse({provider:'openai',model:'gpt-5.6-luna',
-    accountPreferences:['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']}));
-});
-
-test('reasoning choices come from account metadata and retained successful checks',()=>{
-  assert.deepEqual(reasoningEffortsForModel('openai','gpt-6.1-sol',{}),['model_default']);
-  assert.deepEqual(reasoningEffortsForModel('openai','gpt-6.1-sol',{modelCatalog:{models:['gpt-6.1-sol'],entries:[{
-    model:'gpt-6.1-sol',displayName:'GPT-6.1 Sol',reasoningEfforts:['low','medium','high'],defaultReasoningEffort:'medium'}],
-    fetchedAt:'2026-10-05T00:00:00Z',stale:false,errorCode:null,source:'subscription_client'}}),
-    ['model_default','low','medium','high']);
-  assert.deepEqual(reasoningEffortsForModel('anthropic','claude-sonnet-4-5',{verifiedConfigurations:[{
-    model:'claude-sonnet-4-5',reasoningEffort:'high',verifiedAt:'2026-10-05T00:00:00Z'}]}),['model_default','high']);
+test('native budgets and dependent controls retain provider semantics',()=>{
+  assert.equal(nativeSettingsError('google','gemini-2.5-pro','api',{}, {'thinkingConfig.thinkingBudget':-1}),null);
+  assert.ok(nativeSettingsError('google','gemini-2.5-pro','api',{}, {'thinkingConfig.thinkingBudget':0}));
+  assert.equal(nativeSettingsError('google','gemini-2.5-flash-lite','api',{}, {'thinkingConfig.thinkingBudget':0}),null);
+  assert.ok(nativeSettingsError('anthropic','claude-opus-4-5','api',{}, {'thinking.budget_tokens':4096}));
+  assert.equal(nativeSettingsError('anthropic','claude-opus-4-5','api',{}, {'thinking.type':'enabled','thinking.budget_tokens':4096,'output_config.effort':'high'}),null);
+  assert.ok(nativeSettingsError('anthropic','claude-opus-4-5','subscription',{}, {'thinking.type':'enabled'}));
+  assert.ok(nativeSettingsError('qwen','qwen3.8-plus','api',{}, {reasoning_effort:'high',thinking_budget:6000}));
+  assert.ok(nativeSettingsError('openai','unknown','api',{}, {temperature:1}));
 });

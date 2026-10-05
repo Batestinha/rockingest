@@ -1202,8 +1202,6 @@ def _run_codex_exec_locked(
     timeout_seconds: int,
     cwd: Path | None,
     run_id: str,
-    model_override: str | None = None,
-    reasoning_effort: str | None = None,
     output_schema: Path | None = None,
     images: tuple[Path, ...] = (),
     task: str = "runtime_review",
@@ -1211,7 +1209,7 @@ def _run_codex_exec_locked(
     schema = json.loads(output_schema.read_text()) if output_schema else None
     return execute_agent(os.environ["DATABASE_URL"], AgentRequest(task=task, prompt=prompt,
         job_id=run_id, cwd=cwd or Path.cwd(), timeout_seconds=timeout_seconds,
-        images=images, output_schema=schema, reasoning_effort=reasoning_effort),
+        images=images, output_schema=schema),
         _run_openai_subscription_exec_locked).text
 
 

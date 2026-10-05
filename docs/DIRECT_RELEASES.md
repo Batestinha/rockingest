@@ -65,7 +65,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 062.
+The recovery verifier accepts exact supported migration prefixes through 063.
 Migration 062 adds versioned task policies and immutable, independently attributed
 task assessments. Releases containing it update the database recovery image as
 well as the API, web, ingestion and automation roles.
@@ -141,3 +141,17 @@ unsupported by this account and is not assigned. GPT-6 Luna source regressions,
 the full independent parser promotion/rollback drill and Rockingest activation
 remain release gates. These partial receipts do not establish full extraction
 quality or completion of the live Rockingest release.
+
+## Native routing migration 063
+
+For this migration the release command first asks the running API/broker for the
+v2 router's public selection previews. It retains a sanitized snapshot beside the
+release receipt and mounts it read-only into the migration container. The SQL
+checks settings revision and account scope before pinning the seven task entries.
+The snapshot includes no credentials, emails or provider session documents.
+
+Once 063 commits, v2 workers cannot read the new configuration. If a later
+activation step fails, the deployer retains the new release environment and the
+`native-migration.done` marker. Resume that exact release to finish activation;
+completed images are reused. A rollback to v2 requires its retained database
+backup, not merely restarting the previous image.

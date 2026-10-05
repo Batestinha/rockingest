@@ -28,7 +28,7 @@ from psycopg.types.json import Jsonb
 
 from .agent_runtime import (AgentError, AgentRequest, NoRedirect, canonical, credential_account,
     execute_agent, is_waiting_error, load_credential, strict_json, bounded_communicate)
-from . import task_routing
+from . import task_routing,native_reasoning
 from .codex_environment import (codex_child_process_config,codex_popen_kwargs,
     disposable_codex_directory,prepare_codex_workspace,require_child_uid_reaped)
 from .heavy_job import heavy_job_lease
@@ -310,19 +310,9 @@ def _record_connection_test_failure(connection_id: str, model: str, run_id: str,
             next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s
             ,finished_at=CASE WHEN %s='failed' THEN now() ELSE NULL END
             WHERE id=%s AND state='running'""",[state,delay,code,state,run_id])
-        if state=='failed':
-            row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
-            if row:
-                capabilities=dict(row['capabilities']);tests=dict(capabilities.get('tierTests',{}));errors=dict(capabilities.get('tierErrors',{}))
-                for tier,value in list(tests.items()):
-                    if value.get('testId')==run_id:
-                        tests.pop(tier,None);errors[tier]=code
-                capabilities.update(tierTests=tests,tierErrors=errors)
-                conn.execute('UPDATE agent_connections SET capabilities=%s WHERE id=%s',[Jsonb(capabilities),connection_id])
 
 
-def test_connection(connection_id: str, model: str, run_id: str, reasoning_effort: str | None = None,
-                    reasoning_budget:int|None=None, needs_vision:bool=True) -> None:
+def test_connection(connection_id: str, model: str, run_id: str, reasoning_settings:dict[str,Any], needs_vision:bool=True) -> None:
     try:
         from PIL import Image,ImageDraw,ImageFont
         with CLIENT_LOCK,heavy_job_lease(os.environ['DATABASE_URL'],workload='runtime_review',run_id=run_id) as acquired:
@@ -337,11 +327,10 @@ def test_connection(connection_id: str, model: str, run_id: str, reasoning_effor
                 prepare_codex_workspace(workspace,codex_child_process_config(),writable=False)
                 result=execute_agent(os.environ['DATABASE_URL'],AgentRequest(task='connection_test',job_id=run_id,
                     cwd=workspace,prompt='Inspect the attached original image. Return its printed digit as JSON.' if needs_vision else 'Return the integer seven in the digit field as JSON.',
-                    timeout_seconds=180,images=(path,) if needs_vision else (),max_output_tokens=max(16384,(reasoning_budget or 0)+1024),
-                    reasoning_effort=reasoning_effort,reasoning_budget=reasoning_budget,
+                    timeout_seconds=180,images=(path,) if needs_vision else (),max_output_tokens=16384,reasoning_settings=reasoning_settings,
                     output_schema={'type':'object','properties':{'digit':{'type':'integer'}},
                                    'required':['digit'],'additionalProperties':False}),
-                    assignment_override={'connectionId':connection_id,'model':model,'reasoningEffort':reasoning_effort or 'model_default','reasoningBudget':reasoning_budget})
+                    assignment_override={'connectionId':connection_id,'model':model,'reasoningSettings':reasoning_settings})
                 if json.loads(result.text)!={'digit':7}:
                     raise AgentError('agent_vision_test_failed')
         with connect() as conn:
@@ -350,19 +339,13 @@ def test_connection(connection_id: str, model: str, run_id: str, reasoning_effor
             row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
             capabilities=dict(row['capabilities']);tested=list(dict.fromkeys(capabilities.get('testedModels',[])+([model] if needs_vision else [])))
             configurations=[item for item in capabilities.get('verifiedConfigurations',[]) if not (
-                item.get('model')==model and item.get('reasoningEffort','model_default')==(reasoning_effort or 'model_default')
-                and item.get('reasoningBudget')==reasoning_budget and (needs_vision or item.get('vision') is False))]
-            configurations.append({'model':model,'reasoningEffort':reasoning_effort or 'model_default',
-                'reasoningBudget':reasoning_budget,'vision':needs_vision,'registryVersion':task_routing.registry()['version'],
+                item.get('model')==model and item.get('reasoningSettings')==reasoning_settings
+                and item.get('nativeContract')=='2026-10-06.1' and (needs_vision or item.get('vision') is False))]
+            configurations.append({'model':model,'reasoningSettings':reasoning_settings,'nativeContract':'2026-10-06.1',
+                'vision':needs_vision,'registryVersion':task_routing.registry()['version'],
                 'verifiedAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())})
-            tests=dict(capabilities.get('tierTests',{}));verifications=dict(capabilities.get('tierVerifications',{}));errors=dict(capabilities.get('tierErrors',{}))
-            for tier,value in list(tests.items()):
-                if value.get('testId')==run_id:
-                    verifications[tier]={'model':model,'verifiedAt':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
-                                         'registryVersion':value.get('registryVersion','unknown')}
-                    tests.pop(tier,None);errors.pop(tier,None)
-            capabilities.update(vision=needs_vision or capabilities.get('vision',False),structuredOutput=True,testedModels=tested,verifiedConfigurations=configurations,tierTests=tests,
-                                tierVerifications=verifications,tierErrors=errors)
+            capabilities.update(vision=needs_vision or capabilities.get('vision',False),structuredOutput=True,
+                testedModels=tested,verifiedConfigurations=configurations[-1000:])
             conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now(),capabilities=%s,updated_at=now() WHERE id=%s",
                          [Jsonb(capabilities),connection_id])
     except Exception as error:
@@ -394,44 +377,27 @@ def test_loop() -> None:
                     else:
                         row=conn.execute("""UPDATE agent_connection_tests SET state='running',
                             lease_expires_at=now()+interval '5 minutes' WHERE id=%s RETURNING *""",[row['id']]).fetchone()
-            if row:test_connection(str(row['connection_id']),row['model'],str(row['id']),row.get('reasoning_effort'),row.get('reasoning_budget'),row.get('needs_vision',True))
+            if row:test_connection(str(row['connection_id']),row['model'],str(row['id']),row['reasoning_settings'],row.get('needs_vision',True))
         except Exception:
             # No SDK output or credential material is logged. Leases recover after restart.
             pass
         time.sleep(5)
 
 
-def queue_connection_test(connection_id: str, model: str, tier: str | None = None,
-                          registry_version: str = '2026-10-05.1',reasoning_effort: str | None = None,
-                          request_id: str | None = None, reasoning_budget:int|None=None, needs_vision:bool=True) -> dict[str,Any]:
-    run_id=str(uuid4())
-    registry_version=task_routing.registry()['version']
-    row=connection(connection_id)
+def queue_connection_test(connection_id:str,model:str,reasoning_settings:dict[str,Any],*,request_id:str|None=None,needs_vision:bool=True)->dict[str,Any]:
+    run_id=str(uuid4());registry_version=task_routing.registry()['version'];row=connection(connection_id)
     entry=next((v for v in row['capabilities'].get('modelCatalog',{}).get('entries',[]) if v['model']==model),{})
-    supported=task_routing.controls(row['provider'],model,entry)
-    if reasoning_effort and reasoning_effort not in supported['efforts']:raise AgentError('agent_reasoning_effort_invalid')
-    if reasoning_budget is not None and (type(reasoning_budget)!=int or not supported['budget'] or not supported['budget']['min']<=reasoning_budget<=min(64512,supported['budget']['max'])):raise AgentError('agent_reasoning_effort_invalid')
+    if native_reasoning.settings_error(row['provider'],model,row['access_type'],entry,reasoning_settings):raise AgentError('agent_reasoning_effort_invalid')
     with connect() as conn:
-        account=conn.execute("SELECT configuration_revision FROM agent_connections WHERE id=%s AND enabled AND (credential_file IS NOT NULL OR endpoint='http://rockingest-local-model:8000/v1') FOR UPDATE",
-                             [connection_id]).fetchone()
+        account=conn.execute("SELECT configuration_revision FROM agent_connections WHERE id=%s AND enabled AND (credential_file IS NOT NULL OR endpoint='http://rockingest-local-model:8000/v1') FOR UPDATE",[connection_id]).fetchone()
         if not account:raise AgentError('agent_connection_unavailable')
         existing=conn.execute("""SELECT id,state,error_code FROM agent_connection_tests WHERE connection_id=%s AND model=%s
-            AND COALESCE(reasoning_effort,'model_default')=COALESCE(%s,'model_default') AND connection_revision=%s
-            AND (state IN('queued','running') OR request_id=%s)
-            AND COALESCE(reasoning_budget,-1)=COALESCE(%s,-1) AND registry_version=%s AND needs_vision=%s
-            ORDER BY (state IN('queued','running')) DESC,created_at DESC LIMIT 1""",
-            [connection_id,model,reasoning_effort,account['configuration_revision'],request_id,reasoning_budget,registry_version,needs_vision]).fetchone()
-        if existing:
-            return {'state':existing['state'],'testId':str(existing['id']),'model':model,'errorCode':existing['error_code']}
-        conn.execute("INSERT INTO agent_connection_tests(id,connection_id,model,reasoning_effort,connection_revision,request_id,reasoning_budget,registry_version,needs_vision) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            [run_id,connection_id,model,reasoning_effort,account['configuration_revision'],request_id,reasoning_budget,registry_version,needs_vision])
-        if tier:
-            row=conn.execute('SELECT capabilities FROM agent_connections WHERE id=%s FOR UPDATE',[connection_id]).fetchone()
-            capabilities=dict(row['capabilities']);tests=dict(capabilities.get('tierTests',{}));errors=dict(capabilities.get('tierErrors',{}))
-            tests[tier]={'testId':run_id,'model':model,'registryVersion':registry_version,
-                **({'reasoningEffort':reasoning_effort} if reasoning_effort else {})};errors.pop(tier,None)
-            capabilities.update(tierTests=tests,tierErrors=errors)
-            conn.execute('UPDATE agent_connections SET capabilities=%s,updated_at=now() WHERE id=%s',[Jsonb(capabilities),connection_id])
+            AND reasoning_settings=%s AND connection_revision=%s AND (state IN('queued','running') OR request_id=%s)
+            AND registry_version=%s AND needs_vision=%s ORDER BY (state IN('queued','running')) DESC,created_at DESC LIMIT 1""",
+            [connection_id,model,Jsonb(reasoning_settings),account['configuration_revision'],request_id,registry_version,needs_vision]).fetchone()
+        if existing:return {'state':existing['state'],'testId':str(existing['id']),'model':model,'errorCode':existing['error_code']}
+        conn.execute("""INSERT INTO agent_connection_tests(id,connection_id,model,reasoning_settings,connection_revision,request_id,registry_version,needs_vision)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",[run_id,connection_id,model,Jsonb(reasoning_settings),account['configuration_revision'],request_id,registry_version,needs_vision])
     return {'state':'queued','testId':run_id,'model':model,'errorCode':None}
 
 
@@ -536,7 +502,7 @@ def dispatch(data:dict[str,Any]) -> dict[str,Any]:
             tasks=[data['task']] if data.get('task') in task_routing.TASK_ROLES else list(task_routing.TASK_ROLES)
             previews=[task_routing.selection(conn,routing,task) for task in tasks]
             if operation=='prepare_routing':
-                for preview in previews:task_routing.queue_recommendations(conn,preview,needs_vision=task_routing.TASK_ROLES[preview['task']]!='recovery')
+                for preview in previews:task_routing.queue_configured_checks(conn,preview,needs_vision=task_routing.TASK_ROLES[preview['task']]!='recovery')
             return {'previews':[{**preview,'candidateCount':len(preview['candidates']),'excludedCount':len(preview['excluded']),
                 'candidates':preview['candidates'][:80],'excluded':preview['excluded'][:80]} for preview in previews]}
     connection_id=str(UUID(data['connectionId']))
@@ -551,27 +517,12 @@ def dispatch(data:dict[str,Any]) -> dict[str,Any]:
     if operation=='discard_credential':
         discard_credential(connection_id);return {'state':'discarded'}
     row=connection(connection_id)
-    if operation=='test_connection':
+    if operation in {'test_connection','verify_configuration'}:
         model=data.get('model')
-        if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):
-            raise AgentError('agent_model_invalid')
-        effort=data.get('reasoningEffort')
-        if effort=='model_default':effort=None
-        if effort not in {None,'none','minimal','low','medium','high','xhigh','max'}:raise AgentError('agent_reasoning_effort_invalid')
-        return queue_connection_test(connection_id,model,reasoning_effort=effort,reasoning_budget=data.get('reasoningBudget'),needs_vision=data.get('needsVision',True))
-    if operation=='verify_tier':
-        model=data.get('model');tier=data.get('tier')
-        if tier not in {'efficient','balanced','maximum'}:raise AgentError('agent_tier_invalid')
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
-        return queue_connection_test(connection_id,model,tier,str(data.get('registryVersion','2026-10-05.1')))
-    if operation=='verify_configuration':
-        model=data.get('model');tier=data.get('tier');effort=data.get('reasoningEffort')
-        if tier is not None and tier not in {'efficient','balanced','maximum'}:raise AgentError('agent_tier_invalid')
-        if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
-        if effort=='model_default':effort=None
-        if effort not in {None,'none','minimal','low','medium','high','xhigh','max'}:raise AgentError('agent_reasoning_effort_invalid')
         request_id=str(UUID(data['requestId'])) if data.get('requestId') else None
-        return queue_connection_test(connection_id,model,reasoning_effort=effort,request_id=request_id,reasoning_budget=data.get('reasoningBudget'),needs_vision=data.get('needsVision',True))
+        if type(data.get('needsVision',True))!=bool:raise AgentError('agent_input_rejected')
+        return queue_connection_test(connection_id,model,data.get('reasoningSettings',{}),request_id=request_id,needs_vision=data.get('needsVision',True))
     if operation=='refresh_catalog':return refresh_model_catalog(connection_id)
     if operation=='delete_credential':disconnect_credential(connection_id);return {'state':'deleted'}
     if row['access_type']!='subscription':

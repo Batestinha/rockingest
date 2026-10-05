@@ -3,93 +3,99 @@ from datetime import datetime,timezone,timedelta
 from pathlib import Path
 import unittest
 from unittest.mock import patch
-from climbing_ingest_worker import task_routing as routing
-from climbing_ingest_worker.agent_catalog import public_identity
-from climbing_ingest_worker.agent_runtime import AgentRequest,native_api
+from climbing_ingest_worker import task_routing as routing,native_reasoning as native
+from climbing_ingest_worker.agent_runtime import AgentRequest,native_api,AgentError
 
-def policies():
-    return {'version':2,'preferredAccountId':None,'tasks':{role:{'startingCategory':category,'startingEffort':effort,
-        'allowedCategories':['efficient','balanced','frontier'],'override':None} for role,category,effort in
-        [('extraction','efficient','medium'),('verification','balanced','high'),('recovery','frontier','high')]}}
+def configuration(model='gpt-6-luna',settings=None,**values):
+    return {'provider':'openai','accessType':'subscription','endpoint':None,'model':model,'reasoningSettings':settings or {},'accountPreferences':[],**values}
+def policies(primary=None,fallbacks=None):
+    result={'version':3,'preferredAccountId':None,'tasks':{task:{'primary':None,'fallbacks':[]} for task in routing.TASK_ROLES}}
+    result['tasks']['topo_extraction']={'primary':primary or configuration(),'fallbacks':fallbacks or []}
+    return result
 
-def account(id,model='gpt-6-luna',effort='medium',vision=True):
-    return {'id':id,'provider':'openai','access_type':'subscription','credential_file':'private','enabled':True,
-        'capabilities':{'modelCatalog':{'models':[model],'entries':[{'model':model,'reasoningEfforts':['low','medium','high'],'inputModalities':['text','image']}]},
-        'verifiedConfigurations':[{'model':model,'reasoningEffort':effort,'reasoningBudget':None,'vision':vision,'registryVersion':routing.registry()['version']}]}}
+def account(id,model='gpt-6-luna',settings=None,vision=True,**values):
+    return {'id':id,'provider':'openai','access_type':'subscription','endpoint':None,'credential_file':'private','enabled':True,
+      'capabilities':{'modelCatalog':{'models':[model],'entries':[{'model':model,'reasoningEfforts':['low','medium','high'],'inputModalities':['text','image']}]},
+        'verifiedConfigurations':[{'model':model,'reasoningSettings':settings or {},'nativeContract':'2026-10-06.1','vision':vision}]},**values}
 
 class TaskRoutingTests(unittest.TestCase):
-    def test_preference_order_and_same_configuration_fallback_precede_automatic_policy(self):
-        policy=policies();policy['tasks']['extraction']['override']={'provider':'openai','model':'gpt-6.1-sol','reasoningEffort':'high','accountPreferences':['second','first']}
-        rows=[account('first','gpt-6.1-sol','high'),account('second','gpt-6.1-sol','high'),account('other','gpt-6.1-sol','high'),account('automatic')]
-        preview=routing.enumerate_candidates(policy,rows,'topo_extraction',{})
-        self.assertEqual([v['connectionId'] for v in preview['candidates'] if v['accessChecked']][:3],['second','first','other'])
+    def test_configuration_order_then_explicit_global_and_other_accounts(self):
+        policy=policies(configuration(accountPreferences=['b']),[configuration('gpt-6-astra')]);policy['preferredAccountId']='c'
+        rows=[account('a'),account('b'),account('c'),account('d','gpt-6-astra')]
+        candidates=routing.enumerate_candidates(policy,rows,'topo_extraction',{})['candidates']
+        self.assertEqual([(v['position'],v['connectionId']) for v in candidates],[(0,'b'),(0,'c'),(0,'a'),(0,'d'),(1,'c'),(1,'a'),(1,'b'),(1,'d')])
         rows[1]['cooldown_until']=datetime.now(timezone.utc)+timedelta(minutes=5)
-        self.assertEqual(routing.enumerate_candidates(policy,rows,'topo_extraction',{})['next']['connectionId'],'first')
+        self.assertEqual(routing.enumerate_candidates(policy,rows,'topo_extraction',{})['next']['connectionId'],'c')
         for row in rows[:3]:row['enabled']=False
-        self.assertEqual(routing.enumerate_candidates(policy,rows,'topo_extraction',{})['next']['connectionId'],'automatic')
+        self.assertEqual(routing.enumerate_candidates(policy,rows,'topo_extraction',{})['next']['model'],'gpt-6-astra')
 
-    def test_evidence_can_cross_categories_but_never_override_hard_eligibility(self):
-        policy=policies();rows=[account('start'),account('evidence','gpt-6-astra')]
-        key=routing.configuration_key(rows[1],'gpt-6-astra','medium',None)
-        stats={key:{'assessed':10,'passed':10,'failed':0}}
-        preview=routing.enumerate_candidates(policy,rows,'topo_extraction',stats)
-        self.assertEqual(preview['next']['connectionId'],'evidence')
-        self.assertEqual(preview['next']['basis'],'observed_results')
-        policy['tasks']['extraction']['allowedCategories']=['efficient']
-        self.assertEqual(routing.enumerate_candidates(policy,rows,'topo_extraction',stats)['next']['connectionId'],'start')
-        policy=policies();rows[1]['capabilities']['modelCatalog']['entries'][0]['inputModalities']=['text']
-        self.assertEqual(routing.enumerate_candidates(policy,rows,'topo_extraction',stats)['next']['connectionId'],'start')
+    def test_only_configured_models_and_efforts_are_candidates(self):
+        rows=[account('one'),account('unconfigured','gpt-6-astra',{'reasoning.effort':'high'})]
+        result=routing.enumerate_candidates(policies(),rows,'topo_extraction',{})
+        self.assertEqual({(v['model'],str(v['reasoningSettings'])) for v in result['candidates']},{('gpt-6-luna','{}')})
+        self.assertIsNone(routing.enumerate_candidates(policies(),rows,'runtime_review',{})['next'])
+        self.assertIsNone(routing.enumerate_candidates(policies(),[rows[1]],'topo_extraction',{})['next'])
 
-    def test_request_success_and_small_samples_do_not_replace_the_prior(self):
-        rows=[account('start'),account('other','gpt-6-astra')]
-        key=routing.configuration_key(rows[1],'gpt-6-astra','medium',None)
-        for stats in [{},{key:{'assessed':2,'passed':2,'failed':0}},{key:{'succeeded':1000}}]:
-            self.assertEqual(routing.enumerate_candidates(policies(),rows,'topo_extraction',stats)['next']['connectionId'],'start')
+    def test_independent_evidence_excludes_but_never_promotes_or_reorders(self):
+        row=account('one');row['capabilities']['verifiedConfigurations'].append({'model':'gpt-6-astra','reasoningSettings':{},'nativeContract':'2026-10-06.1','vision':True})
+        policy=policies(fallbacks=[configuration('gpt-6-astra')]);first=routing.configuration_key(row,'gpt-6-luna',{});other=routing.configuration_key(row,'gpt-6-astra',{})
+        for stats in ({},{other:{str(i):True for i in range(20)}},{first:{'a':False,'b':False}}):
+            self.assertEqual(routing.enumerate_candidates(policy,[row],'topo_extraction',stats)['next']['model'],'gpt-6-luna')
+        stats={first:{'a':False,'b':False,'c':False}}
+        result=routing.enumerate_candidates(policy,[row],'topo_extraction',stats)
+        self.assertEqual(result['next']['model'],'gpt-6-astra');self.assertIn('Independent',result['excluded'][0]['reason'])
 
-    def test_text_access_check_does_not_qualify_vision_and_unknown_models_need_classification(self):
-        row=account('a',vision=False)
-        row['capabilities']['testedModels']=['gpt-6-luna']
+    def test_equivalent_legacy_evidence_merges_cases_once_and_non_equivalent_settings_do_not(self):
+        row=account('one');settings={'reasoning.effort':'high'}
+        key=routing.configuration_key(row,'gpt-6-luna',{});old=routing.legacy_key(row,'gpt-6-luna',{})
+        result=routing.enumerate_candidates(policies(),[row],'topo_extraction',{key:{'case':True},old:{'case':False}})
+        self.assertEqual(result['next']['assessed'],1);self.assertEqual(result['next']['failed'],1)
+        self.assertNotEqual(routing.legacy_key(row,'gpt-6-luna',settings),old)
+        self.assertIsNone(routing.legacy_key({'provider':'deepseek','access_type':'api','endpoint':None},'deepseek-v4-flash',{'reasoning_effort':'high'}))
+
+    def test_text_qualifications_do_not_enable_vision_or_inherit_another_setting(self):
+        row=account('a',vision=False);row['capabilities']['testedModels']=['gpt-6-luna']
         self.assertIsNone(routing.enumerate_candidates(policies(),[row],'topo_extraction',{})['next'])
-        unknown=account('unknown','future-model','model_default')
-        self.assertIsNone(routing.enumerate_candidates(policies(),[unknown],'topo_extraction',{})['next'])
-        unknown['capabilities']['modelCategories']={'future-model':'efficient'}
-        self.assertIsNotNone(routing.enumerate_candidates(policies(),[unknown],'topo_extraction',{})['next'])
+        row['capabilities']['verifiedConfigurations']=[{'model':'gpt-6-luna','reasoningEffort':'high','vision':True,'registryVersion':'2026-10-05.3'}]
+        self.assertFalse(routing.access_checked(row,'gpt-6-luna',{},True));self.assertTrue(routing.access_checked(row,'gpt-6-luna',{'reasoning.effort':'high'},True))
+        row['capabilities']['verifiedConfigurations'][0]['registryVersion']='unrecognized'
+        self.assertFalse(routing.access_checked(row,'gpt-6-luna',{'reasoning.effort':'high'},True))
 
-    def test_native_controls_keep_budget_and_fixed_reasoning_distinct(self):
-        self.assertEqual(routing.starting_configuration('google','gemini-2.5-flash',{},'medium'),('model_default',8192))
-        self.assertEqual(routing.starting_configuration('minimax','MiniMax-M2.7',{},'high'),('model_default',None))
-        self.assertEqual(routing.starting_configuration('qwen','qwen3.8-plus',{},'high'),('xhigh',None))
-        self.assertEqual(routing.starting_configuration('openai','gpt-6-luna',{'reasoningEfforts':[]},'high'),('model_default',None))
-        self.assertEqual(routing.starting_configuration('anthropic','claude-sonnet-5-5',{},'medium'),('medium',None))
-        self.assertEqual(routing.starting_configuration('anthropic','claude-haiku-4-5',{},'medium'),('model_default',8192))
+    def test_endpoint_and_access_method_isolate_candidates_and_evidence(self):
+        rows=[account('sub'),account('api',access_type='api'),account('proxy',access_type='api',endpoint='https://proxy.example/v1')]
+        self.assertEqual([v['connectionId'] for v in routing.enumerate_candidates(policies(),rows,'topo_extraction',{})['candidates']],['sub'])
+        self.assertEqual([v['connectionId'] for v in routing.enumerate_candidates(policies(configuration(accessType='api')),rows,'topo_extraction',{})['candidates']],['api'])
+        self.assertEqual(len({routing.configuration_key(row,'gpt-6-luna',{}) for row in rows}),3)
 
-    def test_thinking_budget_cannot_exceed_model_output_capacity(self):
-        row=account('limited','gemini-2.5-flash','model_default')
-        row.update(provider='google',access_type='api')
-        row['capabilities']['verifiedConfigurations']=[{'model':'gemini-2.5-flash','reasoningEffort':'model_default','reasoningBudget':8192,'vision':True}]
-        row['capabilities']['modelCatalog']['entries'][0].update(reasoningEfforts=[],outputLimit=4096)
-        result=routing.enumerate_candidates(policies(),[row],'topo_extraction',{},output_tokens=1024)
-        self.assertIsNone(result['next'])
-        self.assertTrue(any('thinking budget' in item['reason'].lower() for item in result['excluded']))
+    def test_provider_default_sentinels_and_invalid_combinations(self):
+        self.assertIsNone(native.settings_error('google','gemini-2.5-flash-lite','api',{}, {'thinkingConfig.thinkingBudget':0}))
+        self.assertIsNone(native.settings_error('google','gemini-2.5-pro','api',{}, {'thinkingConfig.thinkingBudget':-1}))
+        self.assertIsNotNone(native.settings_error('google','gemini-2.5-pro','api',{}, {'thinkingConfig.thinkingBudget':True}))
+        self.assertIsNotNone(native.settings_error('anthropic','claude-opus-4-5','api',{}, {'thinking.type':'enabled'}))
+        self.assertIsNotNone(native.settings_error('qwen','qwen3.8-plus','api',{}, {'reasoning_effort':'xhigh','thinking_budget':8192}))
+        self.assertIsNone(native.settings_error('openai','future','subscription',{'reasoningEfforts':['ultra_2']},{'reasoning.effort':'ultra_2'}))
+        self.assertIsNotNone(native.settings_error('openai','future','api',{}, {'messages':'injected'}))
 
-    def test_identity_exports_only_provider_display_metadata(self):
-        self.assertEqual(public_identity({'email':'a@example.org','planType':'plus','accessToken':'secret','accountId':'secret-id'}),
-            {'email':'a@example.org','source':'provider','plan':'plus'})
-        self.assertEqual(public_identity({'email':'not-an-email','tokens':{'email':'wrong@example.org'}})['email'],None)
-
-    def test_provider_adapters_send_only_native_controls_and_exclude_thinking_text(self):
+    def test_provider_adapters_forward_exact_parameters_without_turning_thinking_on(self):
+        cases=[('deepseek','deepseek-v4-flash',{'reasoning_effort':'max'}),('qwen','qwen3.8-plus',{'reasoning_effort':'xhigh'}),
+          ('mistral','mistral-small-latest',{'reasoning_effort':'none'}),('kimi','kimi-k3',{'reasoning_effort':'low'}),
+          ('meta','muse-spark-1.3',{'reasoning_effort':'minimal'}),('minimax','MiniMax-M3.1',{'thinking.type':'adaptive'}),
+          ('xai','grok-4.7',{'reasoning_effort':'xhigh'}),('zai','glm-5.3',{'reasoning_effort':'max'}),
+          ('qwen','qwen3.7-plus',{'enable_thinking':False}),('deepseek','deepseek-v4-flash',{'thinking.type':'disabled'})]
         with patch('climbing_ingest_worker.agent_runtime.load_credential',return_value={'apiKey':'private-fixture'}):
-            for provider,model,effort in [('deepseek','deepseek-v4-flash','max'),('qwen','qwen3.8-plus','xhigh'),('mistral','mistral-small-latest','high'),('kimi','kimi-k3','high'),('meta','muse-spark-1.3','low'),('minimax','MiniMax-M2.7',None),('xai','grok-4.7','high'),('zai','glm-5.3','max')]:
+            for provider,model,settings in cases:
                 reply={'choices':[{'finish_reason':'stop','message':{'content':[{'type':'thinking','thinking':'private'},{'type':'text','text':'{}'}]}}]}
-                with self.subTest(provider=provider),patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
-                    text,_=native_api({'provider':provider,'access_type':'api','credential_file':'private'},model,AgentRequest('test','prompt','job',Path('/tmp'),reasoning_effort=effort))
+                with self.subTest(provider=provider,settings=settings),patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
+                    text,_=native_api({'provider':provider,'access_type':'api','credential_file':'private'},model,AgentRequest('test','prompt','job',Path('/tmp'),reasoning_settings=settings))
                     self.assertEqual(text,'{}');payload=post.call_args.args[2]
-                    self.assertNotIn('reasoning_budget',payload)
-                    self.assertEqual(payload.get('reasoning_effort'),effort)
-                    if provider=='qwen':self.assertTrue(payload['enable_thinking'])
-            reply={'finish_reason':'COMPLETE','message':{'content':[{'type':'thinking','text':'private'},{'type':'text','text':'{}'}]}}
-            with patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
-                native_api({'provider':'cohere','credential_file':'private'},'command-a-reasoning',AgentRequest('test','prompt','job',Path('/tmp'),reasoning_budget=8192))
-                self.assertEqual(post.call_args.args[2]['thinking'],{'type':'enabled','token_budget':8192})
-
-if __name__=='__main__':unittest.main()
+                    for key,value in native.expand(settings).items():self.assertEqual(payload[key],value)
+                    if 'thinking.type' not in settings:self.assertNotIn('thinking',payload)
+                    if 'enable_thinking' not in settings:self.assertNotIn('enable_thinking',payload)
+            for provider,model,settings,reply,expected in [
+              ('openai','gpt-6-luna',{'reasoning.effort':'low'},{'status':'completed','output':[]},{'reasoning':{'effort':'low'}}),
+              ('anthropic','claude-opus-4-5',{'output_config.effort':'high','thinking.type':'enabled','thinking.budget_tokens':4096},{'stop_reason':'end_turn','content':[]},{'output_config':{'effort':'high'},'thinking':{'type':'enabled','budget_tokens':4096}}),
+              ('google','gemini-2.5-pro',{'thinkingConfig.thinkingBudget':-1},{'candidates':[{'finishReason':'STOP','content':{'parts':[]}}]},{'generationConfig':{'maxOutputTokens':16384,'thinkingConfig':{'thinkingBudget':-1}}}),
+              ('cohere','command-a-reasoning',{'thinking.token_budget':500},{'finish_reason':'COMPLETE','message':{'content':[]}},{'thinking':{'token_budget':500}})]:
+                with self.subTest(provider=provider),patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
+                    native_api({'provider':provider,'access_type':'api','credential_file':'private'},model,AgentRequest('test','prompt','job',Path('/tmp'),reasoning_settings=settings))
+                    for key,value in expected.items():self.assertEqual(post.call_args.args[2][key],value)

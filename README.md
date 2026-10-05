@@ -103,19 +103,19 @@ audit attribution comes only from Platform.
 ## Provider-neutral runtime
 
 Settings has four tabs: Tasks, Accounts, Models & results, and Sources & system.
-Task policies replace the global model with an optional preferred account.
-Extraction starts at Efficient/Medium, verification at Balanced/High, and recovery
-at Frontier/High. Each policy can override the exact model, native reasoning
-setting and account preference order, then fall back to its automatic policy.
-Existing explicit task overrides survive migration. The former global model is
-removed; its first preferred account becomes the optional global preference.
+Each of the seven tasks has an optional exact primary configuration and an explicit
+ordered fallback list. Each entry pins provider, model, access method, endpoint and
+provider-native reasoning settings. Empty controls use provider defaults. There
+are no Rockingest categories, shared effort presets or automatic model choices.
+Preferred accounts run in order, then the optional global preferred account, then
+other suitable accounts for that entry. An unconfigured task waits for configuration.
 
 Native API adapters cover OpenAI, Anthropic, Google, xAI, DeepSeek, Qwen, Mistral,
 Meta, Kimi, Cohere, Z.ai, MiniMax, and compatible endpoints. Official subscription
 clients are release-pinned: Codex `0.159.3`, Claude Code `2.1.286` and Gemini CLI
-`0.62.0`. Model catalogs and a versioned provider registry supply starting
-recommendations. Unknown models remain visible and need a category before
-becoming automatic candidates. Exact overrides can use them after an access check.
+`0.62.0`. Account catalogs and documented provider contracts describe their native
+controls. Unknown models can use provider defaults and discovered controls after
+an access check; model names never imply a capability category.
 
 Account cards and selectors show provider logos, email and access type. Provider
 sessions supply subscription identity; new API connections require a user-supplied
@@ -126,11 +126,11 @@ Public provider egress permits HTTPS and rejects private/host destinations. A
 separately commissioned internal model service can use only
 `http://rockingest-local-model:8000/v1` through the optional local-model overlay.
 
-Policy saves queue bounded background access checks. Browsing catalogs does not
-run inference. Checks prove access to the exact model/effort/budget and required
+Configuration saves queue bounded background access checks. Browsing catalogs does not
+run inference. Checks prove access to the exact model and native settings and required
 modality, not task quality. Every execution pins its actual account, provider,
-model, native settings, policy revision, selection basis and receipt. Independent
-task checks and attributable human reviews can change automatic ranking; request
+model, native settings, configuration revision, selection basis and receipt. Independent
+task checks and attributable human reviews can exclude unsuitable configured entries; request
 success or agreement between models cannot. See [task routing](docs/TASK_ROUTING.md)
 for evidence rules and current assessment coverage.
 

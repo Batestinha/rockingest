@@ -7,7 +7,7 @@ import {modelSettings,saveTaskRouting,saveSourceDefaults,disconnectAgentConnecti
 
 const url=process.env.ADAPTIVE_ROUTING_TEST_DATABASE_URL;
 (url?test:test.skip)('task policies, identity redaction, revisions and disconnects against isolated PostgreSQL',async()=>{
-  assert.equal(new URL(url!).hostname,'rockingest-74h-postgres');
+  assert.equal(new URL(url!).hostname.toLowerCase(),'rockingest-native-db-vnhoul');
   const client=new pg.Client({connectionString:url});await client.connect();
   try{await client.query('BEGIN');
     const id=randomUUID();
@@ -20,7 +20,7 @@ const url=process.env.ADAPTIVE_ROUTING_TEST_DATABASE_URL;
     assert.ok(!JSON.stringify(settings).includes('must-never-leave'));
     assert.equal(settings.connections.find(account=>account.id===id)?.capabilities.accountIdentity?.email,'owner@example.org');
     const routing=defaultRouting();routing.preferredAccountId=id;
-    routing.tasks.extraction.override={provider:'openai',model:'unclassified-new-model',reasoningEffort:'model_default',accountPreferences:[id]};
+    routing.tasks.topo_extraction.primary={provider:'openai',model:'unclassified-new-model',accessType:'api',endpoint:null,reasoningSettings:{},accountPreferences:[id]};
     const saved=await saveTaskRouting(client,{expectedRevision:settings.revision,routing});
     assert.equal(saved.revision,settings.revision+1);
     await assert.rejects(saveTaskRouting(client,{expectedRevision:settings.revision,routing}),{code:'stale_settings'});
@@ -30,7 +30,7 @@ const url=process.env.ADAPTIVE_ROUTING_TEST_DATABASE_URL;
     assert.equal(removals,1);
     const current=await modelSettings(client);
     assert.equal(current.routing.preferredAccountId,null);
-    assert.deepEqual(current.routing.tasks.extraction.override?.accountPreferences,[]);
+    assert.deepEqual(current.routing.tasks.topo_extraction.primary?.accountPreferences,[]);
     assert.equal(current.connections.find(account=>account.id===id)?.authenticationState,'disconnected');
     assert.deepEqual(current.sourceDefaults,{checkIntervalMinutes:60,scope:'page'});
   }finally{await client.query('ROLLBACK');await client.end();}

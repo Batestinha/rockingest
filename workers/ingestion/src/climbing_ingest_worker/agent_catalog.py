@@ -17,7 +17,8 @@ from .codex_environment import (codex_child_process_config, codex_popen_kwargs,
     disposable_codex_directory, require_child_uid_reaped, stage_codex_home,
     synchronize_refreshed_codex_auth)
 
-EFFORTS = {'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}
+def native_effort(value:Any)->bool:
+    return isinstance(value,str) and bool(re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',value))
 
 
 def catalog_entries(items: list[Any], *, codex: bool = False, google: bool = False) -> list[dict[str, Any]]:
@@ -33,8 +34,8 @@ def catalog_entries(items: list[Any], *, codex: bool = False, google: bool = Fal
         efforts = item.get('supportedReasoningEfforts')
         if isinstance(efforts, list):
             entry['reasoningEfforts'] = list(dict.fromkeys(value['reasoningEffort'] for value in efforts
-                if isinstance(value, dict) and value.get('reasoningEffort') in EFFORTS))
-        if item.get('defaultReasoningEffort') in EFFORTS:
+                if isinstance(value, dict) and native_effort(value.get('reasoningEffort'))))[:40]
+        if native_effort(item.get('defaultReasoningEffort')):
             entry['defaultReasoningEffort'] = item['defaultReasoningEffort']
         modalities = item.get('inputModalities')
         if isinstance(modalities, list):
@@ -42,7 +43,7 @@ def catalog_entries(items: list[Any], *, codex: bool = False, google: bool = Fal
                 if isinstance(value, str) and value in {'text', 'image', 'audio', 'video'}))
         caps=item.get('capabilities') or {}
         native=(caps.get('effort') or {}).get('supported_levels')
-        if isinstance(native,list):entry['reasoningEfforts']=[v for v in native if v in EFFORTS]
+        if isinstance(native,list):entry['reasoningEfforts']=list(dict.fromkeys(v for v in native if native_effort(v)))[:40]
         for source,target in [('inputTokenLimit','contextWindow'),('max_input_tokens','contextWindow'),('context_length','contextWindow'),('outputTokenLimit','outputLimit'),('max_tokens','outputLimit'),('max_output_tokens','outputLimit')]:
             if type(item.get(source))==int and 0<item[source]<=100000000:entry[target]=item[source]
         if isinstance(caps.get('image_input'),dict) and isinstance(caps['image_input'].get('supported'),bool):

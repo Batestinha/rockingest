@@ -1,5 +1,5 @@
 {
-  "version": "2026-10-05.3",
+  "version": "2026-10-06.1",
   "providers": {
     "openai": {
       "name": "OpenAI",
@@ -72,536 +72,1699 @@
   },
   "profiles": [
     {
+      "provider": "anthropic",
+      "pattern": "^claude-sonnet-5(-[0-9]{8})?$",
+      "vision": true,
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          }
+        ]
+      },
+      "rules": {
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
+    },
+    {
+      "provider": "anthropic",
+      "pattern": "^claude-sonnet-5-5(-[0-9]{8})?$",
+      "vision": true,
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive",
+              "between_tools"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ]
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "disabled",
+                "between_tools"
+              ],
+              "output_config.effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
+    },
+    {
+      "provider": "anthropic",
+      "pattern": "^claude-opus-5(-[0-9]{8})?$",
+      "vision": true,
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          }
+        ]
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "disabled",
+                "between_tools"
+              ],
+              "output_config.effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ],
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
+    },
+    {
+      "provider": "anthropic",
+      "pattern": "^claude-opus-5-5(-[0-9]{8})?$",
+      "vision": true,
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "provider": "openai",
       "pattern": "^gpt-(6([.]1)?-(luna|sol|astra)|5[.]6-(luna|sol|terra))",
-      "category": "balanced",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "categories": {
-        "luna": "efficient",
-        "astra": "frontier",
-        "terra": "balanced"
-      },
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "reasoning.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "openai",
       "pattern": "^gpt-5[.]5",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
       "vision": true,
-      "rank": 30
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "reasoning.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "openai",
       "pattern": "^gpt-5([.-]|$)",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "categories": {
-        "nano": "efficient",
-        "mini": "efficient"
-      },
       "vision": true,
-      "rank": 50
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "reasoning.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "vision": true,
       "pattern": "^claude-(fable|mythos)-5(-1)?(-[0-9]{8})?$",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "rank": 5
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "vision": true,
-      "pattern": "^claude-opus-(4-[78]|5(-5)?)(-[0-9]{8})?$",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "rank": 10
-    },
-    {
-      "provider": "anthropic",
-      "vision": true,
-      "pattern": "^claude-sonnet-5(-5)?(-[0-9]{8})?$",
-      "category": "balanced",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "rank": 10
+      "pattern": "^claude-opus-4-[78](-[0-9]{8})?$",
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          }
+        ]
+      },
+      "rules": {
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "vision": true,
       "pattern": "^claude-opus-4-6(-[0-9]{8})?$",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive",
+              "enabled",
+              "disabled"
+            ]
+          },
+          {
+            "key": "thinking.budget_tokens",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "requires": {
+              "thinking.type": [
+                "enabled"
+              ]
+            }
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "MAX_THINKING_TOKENS",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "specialValues": [
+              0
+            ],
+            "requires": {
+              "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": [
+                true
+              ]
+            }
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          },
+          {
+            "key": "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING",
+            "label": "Disable adaptive thinking",
+            "kind": "boolean"
+          }
+        ]
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "enabled"
+              ]
+            },
+            "required": [
+              "thinking.budget_tokens"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "vision": true,
       "pattern": "^claude-sonnet-4-6(-[0-9]{8})?$",
-      "category": "balanced",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "max"
-      ],
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive",
+              "enabled",
+              "disabled"
+            ]
+          },
+          {
+            "key": "thinking.budget_tokens",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "requires": {
+              "thinking.type": [
+                "enabled"
+              ]
+            }
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "MAX_THINKING_TOKENS",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "specialValues": [
+              0
+            ],
+            "requires": {
+              "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": [
+                true
+              ]
+            }
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          },
+          {
+            "key": "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING",
+            "label": "Disable adaptive thinking",
+            "kind": "boolean"
+          }
+        ]
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "enabled"
+              ]
+            },
+            "required": [
+              "thinking.budget_tokens"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "vision": true,
       "pattern": "^claude-opus-4-5(-[0-9]{8})?$",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "budget": {
-        "min": 1024,
-        "max": 64512
+      "controls": {
+        "api": [
+          {
+            "key": "output_config.effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          },
+          {
+            "key": "thinking.budget_tokens",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "requires": {
+              "thinking.type": [
+                "enabled"
+              ]
+            }
+          }
+        ],
+        "subscription": [
+          {
+            "key": "effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          {
+            "key": "MAX_THINKING_TOKENS",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "specialValues": [
+              0
+            ]
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          }
+        ]
       },
-      "rank": 30
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "enabled"
+              ]
+            },
+            "required": [
+              "thinking.budget_tokens"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "vision": true,
       "pattern": "^claude-(haiku|sonnet)-4-5(-[0-9]{8})?$",
-      "category": "balanced",
-      "categories": {
-        "haiku": "efficient"
+      "controls": {
+        "api": [
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          },
+          {
+            "key": "thinking.budget_tokens",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "requires": {
+              "thinking.type": [
+                "enabled"
+              ]
+            }
+          }
+        ],
+        "subscription": [
+          {
+            "key": "MAX_THINKING_TOKENS",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1024,
+            "specialValues": [
+              0
+            ]
+          },
+          {
+            "key": "alwaysThinkingEnabled",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          }
+        ]
       },
-      "efforts": [],
-      "budget": {
-        "min": 1024,
-        "max": 64512
-      },
-      "rank": 30
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "enabled"
+              ]
+            },
+            "required": [
+              "thinking.budget_tokens"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "when": {
+              "alwaysThinkingEnabled": [
+                false
+              ],
+              "effort": [
+                "xhigh",
+                "max"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
     },
     {
       "provider": "anthropic",
       "pattern": "^claude-(haiku|sonnet|opus|fable|mythos)-[4-6]",
-      "category": "balanced",
-      "efforts": [],
-      "categories": {
-        "haiku": "efficient",
-        "opus": "frontier",
-        "fable": "frontier",
-        "mythos": "frontier"
-      },
       "vision": true,
-      "rank": 20
+      "controls": {
+        "api": [],
+        "subscription": [
+          {
+            "key": "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING",
+            "label": "Disable adaptive thinking",
+            "kind": "boolean"
+          }
+        ]
+      }
     },
     {
       "provider": "google",
       "vision": true,
-      "rank": 10,
       "pattern": "^(models/)?gemini-3[.]1-flash-lite-image",
-      "category": "efficient",
-      "efforts": [
-        "minimal",
-        "high"
-      ]
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "MINIMAL",
+              "HIGH"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "MINIMAL",
+              "HIGH"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "google",
       "vision": true,
-      "rank": 10,
       "pattern": "^(models/)?gemini-3[.][78]-flash",
-      "category": "balanced",
-      "efforts": [
-        "low",
-        "medium",
-        "high"
-      ]
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "google",
       "vision": true,
-      "rank": 10,
       "pattern": "^(models/)?gemini-3[.]1-pro",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high"
-      ]
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "google",
       "vision": true,
-      "rank": 10,
       "pattern": "^(models/)?gemini-(3[.][56]-flash|3[.]1-flash-lite|3-flash)",
-      "category": "balanced",
-      "categories": {
-        "flash-lite": "efficient"
-      },
-      "efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high"
-      ]
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "MINIMAL",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingLevel",
+            "label": "Thinking level",
+            "kind": "enum",
+            "options": [
+              "MINIMAL",
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "google",
       "vision": true,
-      "efforts": [],
-      "rank": 30,
       "pattern": "^(models/)?gemini-2[.]5-pro",
-      "category": "frontier",
-      "budget": {
-        "min": 128,
-        "max": 32768
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingBudget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 128,
+            "max": 32768,
+            "specialValues": [
+              -1
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingBudget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 128,
+            "max": 32768,
+            "specialValues": [
+              -1
+            ]
+          }
+        ]
       }
     },
     {
       "provider": "google",
       "vision": true,
-      "efforts": [],
-      "rank": 30,
       "pattern": "^(models/)?gemini-2[.]5-flash-lite",
-      "category": "efficient",
-      "budget": {
-        "min": 512,
-        "max": 24576
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingBudget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 512,
+            "max": 24576,
+            "specialValues": [
+              -1,
+              0
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingBudget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 512,
+            "max": 24576,
+            "specialValues": [
+              -1,
+              0
+            ]
+          }
+        ]
       }
     },
     {
       "provider": "google",
       "vision": true,
-      "efforts": [],
-      "rank": 30,
       "pattern": "^(models/)?gemini-2[.]5-flash",
-      "category": "balanced",
-      "budget": {
-        "min": 0,
-        "max": 24576
+      "controls": {
+        "api": [
+          {
+            "key": "thinkingConfig.thinkingBudget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 0,
+            "max": 24576,
+            "specialValues": [
+              -1
+            ]
+          }
+        ],
+        "subscription": [
+          {
+            "key": "thinkingConfig.thinkingBudget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 0,
+            "max": 24576,
+            "specialValues": [
+              -1
+            ]
+          }
+        ]
       }
     },
     {
       "provider": "xai",
       "pattern": "^grok-4[.](7|6)",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "xai",
       "pattern": "^grok-4[.]5",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
       "vision": true,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "xai",
       "pattern": "^grok-3-mini",
-      "category": "efficient",
-      "efforts": [
-        "low",
-        "high"
-      ],
       "vision": false,
-      "rank": 30
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "high"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "deepseek",
       "pattern": "^deepseek-(v4[.]1-flash|v4-flash|flash)",
-      "category": "balanced",
-      "efforts": [
-        "low",
-        "high",
-        "max"
-      ],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "deepseek",
       "pattern": "^deepseek-v4-pro",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "high",
-        "max"
-      ],
       "vision": false,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "qwen",
       "pattern": "^qwen3[.]8-",
-      "category": "balanced",
-      "efforts": [
-        "none",
-        "low",
-        "medium",
-        "xhigh"
-      ],
-      "categories": {
-        "max": "frontier",
-        "flash": "efficient"
-      },
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "none",
+              "low",
+              "medium",
+              "xhigh"
+            ],
+            "excludes": [
+              "thinking_budget"
+            ]
+          },
+          {
+            "key": "enable_thinking",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          },
+          {
+            "key": "thinking_budget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 0,
+            "max": 262144,
+            "excludes": [
+              "reasoning_effort"
+            ]
+          }
+        ],
+        "subscription": []
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "enable_thinking": [
+                false
+              ],
+              "reasoning_effort": [
+                "low",
+                "medium",
+                "xhigh"
+              ]
+            },
+            "reject": true
+          },
+          {
+            "when": {
+              "enable_thinking": [
+                true
+              ],
+              "reasoning_effort": [
+                "none"
+              ]
+            },
+            "reject": true
+          }
+        ]
+      }
     },
     {
       "provider": "qwen",
-      "pattern": "^qwen3[.](7|6|5)-",
-      "category": "balanced",
-      "efforts": [],
-      "categories": {
-        "max": "frontier",
-        "flash": "efficient"
-      },
+      "pattern": "^qwen3[.]7-",
       "vision": true,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "enable_thinking",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          },
+          {
+            "key": "thinking_budget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 0,
+            "max": 262144
+          }
+        ],
+        "subscription": []
+      }
+    },
+    {
+      "provider": "qwen",
+      "pattern": "^qwen3[.]6-",
+      "vision": true,
+      "controls": {
+        "api": [
+          {
+            "key": "enable_thinking",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          },
+          {
+            "key": "thinking_budget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 0,
+            "max": 81920
+          }
+        ],
+        "subscription": []
+      }
+    },
+    {
+      "provider": "qwen",
+      "pattern": "^qwen3[.]5-",
+      "vision": true,
+      "controls": {
+        "api": [
+          {
+            "key": "enable_thinking",
+            "label": "Enable thinking",
+            "kind": "boolean"
+          },
+          {
+            "key": "thinking_budget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 0,
+            "max": 81920
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "mistral",
       "pattern": "^mistral-medium-3-5",
-      "category": "frontier",
-      "efforts": [
-        "none",
-        "high"
-      ],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "none",
+              "high"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "mistral",
       "pattern": "^mistral-small-(latest|2603)",
-      "category": "efficient",
-      "efforts": [
-        "none",
-        "high"
-      ],
       "vision": true,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "none",
+              "high"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "mistral",
       "pattern": "^mistral-large",
-      "category": "frontier",
-      "efforts": [],
       "vision": true,
-      "rank": 30
+      "controls": {
+        "api": [],
+        "subscription": []
+      }
     },
     {
       "provider": "meta",
       "pattern": "^muse-spark-1[.]3$",
-      "category": "frontier",
-      "efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "meta",
       "pattern": "^muse-spark-1[.][123]",
-      "category": "frontier",
-      "efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
       "vision": true,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "kimi",
       "pattern": "^kimi-k3",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "high",
-        "max"
-      ],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "high",
+              "max"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "kimi",
       "pattern": "^kimi-k2[.]7-code",
-      "category": "frontier",
-      "efforts": [],
       "vision": false,
-      "rank": 20
+      "controls": {
+        "api": [],
+        "subscription": []
+      }
     },
     {
       "provider": "kimi",
       "pattern": "^kimi-k2[.]6",
-      "category": "frontier",
-      "efforts": [],
       "vision": true,
-      "rank": 30
+      "controls": {
+        "api": [
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "cohere",
       "pattern": "^command-a-reasoning",
-      "category": "frontier",
-      "efforts": [],
-      "budget": {
-        "min": 1,
-        "max": 31000
+      "controls": {
+        "api": [
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          },
+          {
+            "key": "thinking.token_budget",
+            "label": "Thinking budget (tokens)",
+            "kind": "integer",
+            "min": 1
+          }
+        ],
+        "subscription": []
       },
-      "rank": 20
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "disabled"
+              ]
+            },
+            "forbidden": [
+              "thinking.token_budget"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "cohere",
       "pattern": "^command-a-plus",
-      "category": "frontier",
-      "efforts": [],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [],
+        "subscription": []
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "disabled"
+              ]
+            },
+            "forbidden": [
+              "thinking.token_budget"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "cohere",
       "pattern": "^command-a",
-      "category": "balanced",
-      "efforts": [],
-      "rank": 30
+      "controls": {
+        "api": [],
+        "subscription": []
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "disabled"
+              ]
+            },
+            "forbidden": [
+              "thinking.token_budget"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "cohere",
       "pattern": "^command-r",
-      "category": "balanced",
-      "efforts": [],
-      "categories": {
-        "7b": "efficient"
-      },
       "vision": false,
-      "rank": 40
+      "controls": {
+        "api": [],
+        "subscription": []
+      },
+      "rules": {
+        "api": [
+          {
+            "when": {
+              "thinking.type": [
+                "disabled"
+              ]
+            },
+            "forbidden": [
+              "thinking.token_budget"
+            ]
+          }
+        ]
+      }
     },
     {
       "provider": "zai",
       "pattern": "^glm-5[.]3",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "high",
-        "max"
-      ],
       "vision": false,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "zai",
       "pattern": "^glm-5[.]2",
-      "category": "frontier",
-      "efforts": [
-        "high",
-        "max"
-      ],
       "vision": false,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "high",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "zai",
       "pattern": "^glm-4[.]",
-      "category": "balanced",
-      "efforts": [],
-      "categories": {
-        "flash": "efficient"
-      },
-      "rank": 30
+      "controls": {
+        "api": [],
+        "subscription": []
+      }
     },
     {
       "provider": "minimax",
       "pattern": "^MiniMax-M3[.]1-Flash-Preview$",
-      "category": "frontier",
-      "efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
       "vision": true,
-      "rank": 10
+      "controls": {
+        "api": [
+          {
+            "key": "reasoning_effort",
+            "label": "Reasoning effort",
+            "kind": "enum",
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "minimax",
       "pattern": "^MiniMax-M3",
-      "category": "frontier",
-      "efforts": [],
       "vision": true,
-      "rank": 20
+      "controls": {
+        "api": [
+          {
+            "key": "thinking.type",
+            "label": "Thinking mode",
+            "kind": "enum",
+            "options": [
+              "adaptive"
+            ]
+          }
+        ],
+        "subscription": []
+      }
     },
     {
       "provider": "minimax",
       "pattern": "^MiniMax-M2[.]",
-      "category": "balanced",
-      "efforts": [],
       "vision": false,
-      "rank": 30
+      "controls": {
+        "api": [],
+        "subscription": []
+      }
     },
     {
       "provider": "mistral",
       "pattern": "^ministral-3",
-      "category": "efficient",
-      "efforts": [],
       "vision": true,
-      "rank": 40
+      "controls": {
+        "api": [],
+        "subscription": []
+      }
     }
   ],
   "sources": {
@@ -609,8 +1772,8 @@
     "anthropic": "https://platform.claude.com/docs/en/api/models/list",
     "google": "https://ai.google.dev/gemini-api/docs/generate-content/thinking",
     "xai": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
-    "deepseek": "https://api-docs.deepseek.com/api/list-models/",
-    "qwen": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-responses",
+    "deepseek": "https://api-docs.deepseek.com/guides/thinking_mode/",
+    "qwen": "https://docs.modelstudio.console.alibabacloud.com/en/model-studio/qwen-api-via-openai-chat-completions",
     "mistral": "https://docs.mistral.ai/studio/conversations/reasoning",
     "meta": "https://dev.meta.ai/docs/reasoning",
     "kimi": "https://platform.kimi.ai/docs/guide/use-thinking-models",
@@ -618,7 +1781,8 @@
     "zai": "https://docs.z.ai/guides/capabilities/thinking",
     "minimax": "https://platform.minimax.io/docs/api-reference/text-openai-api",
     "anthropic_effort": "https://platform.claude.com/docs/en/build-with-claude/effort",
-    "anthropic_subscription": "https://code.claude.com/docs/en/model-config"
+    "anthropic_subscription": "https://code.claude.com/docs/en/model-config",
+    "anthropic_thinking": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting"
   },
   "suggestedModels": {
     "anthropic": [

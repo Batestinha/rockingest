@@ -241,6 +241,25 @@ def backup_database(commit, attempt):
         temporary.unlink(missing_ok=True)
 
 
+def native_routing_snapshot(source_dir, attempt):
+    if not (source_dir / 'db/migrations/063_native_task_configurations.sql').exists():
+        return None
+    running = run('docker', 'ps', '--filter', 'label=com.docker.compose.project=rockingest',
+                  '--filter', 'label=com.docker.compose.service=api', '--format', '{{.ID}}', capture=True).splitlines()
+    if len(running) != 1:
+        raise RuntimeError('Native routing migration requires the current API and broker to capture their decisions')
+    script = (source_dir / 'ops/direct-release/snapshot-native-routing.mjs').read_text()
+    result = subprocess.run(['docker', 'exec', '-i', running[0], 'node', '--input-type=module'],
+                            input=script, text=True, check=True, stdout=subprocess.PIPE)
+    value = json.loads(result.stdout)
+    if value.get('alreadyMigrated'):
+        return None
+    target = attempt / 'native-routing-snapshot.json'
+    atomic_text(target, json.dumps(value) + '\n', mode=0o640)
+    os.chown(target, 0, 62005)
+    return target
+
+
 def activate(source, commit, tree, source_dir, bundle, images, migrate):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
@@ -257,7 +276,10 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
     migrations = sorted((source_dir / "db/migrations").glob("*.sql"))
     if migrations:
         updated["ROCKINGEST_MIGRATION_CEILING"] = migrations[-1].name
-    atomic_text(attempt / "previous-release.env", previous_env)
+    if not (attempt / "previous-release.env").exists():
+        atomic_text(attempt / "previous-release.env", previous_env)
+    native_migration = False
+    snapshot = native_routing_snapshot(source_dir, attempt) if migrate and not (attempt / 'migration.done').exists() else None
     try:
         atomic_text(ENV_STORE, "".join(f"{key}={value}\n" for key, value in sorted(updated.items())))
         atomic_link(CURRENT, source_dir)
@@ -266,7 +288,12 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
         if migrate:
             backup_database(commit, attempt)
             if not (attempt / "migration.done").exists():
-                compose("--profile", "migration", "run", "--rm", "migration")
+                extra = ['--volume', f'{snapshot}:/run/native-routing-snapshot.json:ro,z',
+                         '--env', 'ROCKINGEST_ROUTING_SNAPSHOT_FILE=/run/native-routing-snapshot.json'] if snapshot else []
+                compose("--profile", "migration", "run", "--rm", *extra, "migration")
+                native_migration = snapshot is not None
+                if native_migration:
+                    atomic_text(attempt / 'native-migration.done', 'Resume this exact release after activation failure.\n')
                 compose("--profile", "runtime-access", "run", "--rm", "runtime-access")
                 atomic_text(attempt / "migration.done", "done\n")
         run("systemctl", "reload", "topomare-rockingest.service")
@@ -275,6 +302,9 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                     "images": images}) + "\n")
         print(f"active: {commit}", flush=True)
     except Exception:
+        if native_migration or (attempt / 'native-migration.done').exists():
+            print('Native routing migration committed; retaining the new release configuration. Resume this exact release to finish activation. The previous database backup and routing snapshot are retained.', file=sys.stderr)
+            raise
         print("activation failed; restoring prior configuration and running images", file=sys.stderr)
         atomic_text(ENV_STORE, previous_env)
         atomic_link(CURRENT, previous_source)

@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounded_communicate,
-    canonical,credential_account,image_content,native_api,select_assignment,
+    canonical,credential_account,image_content,native_api,
     strict_json,validated_images,reported_usage,gemini_read_policy_pattern,subscription_failure,is_waiting_error)
 
 
@@ -40,7 +40,7 @@ class AgentRuntimeTest(unittest.TestCase):
         with TemporaryDirectory() as temp:
             request=AgentRequest('test','Inspect source','job',Path(temp))
             reply={'choices':[{'finish_reason':'stop','message':{'content':'{"digit":7}'}}]}
-            connection={'provider':'compatible','credential_file':None,'endpoint':'http://rockingest-local-model:8000/v1'}
+            connection={'provider':'compatible','access_type':'api','credential_file':None,'endpoint':'http://rockingest-local-model:8000/v1'}
             with patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
                 self.assertEqual(native_api(connection,'owner-selected-local',request)[0],'{"digit":7}')
                 self.assertEqual(post.call_args.args[1],{})
@@ -72,16 +72,6 @@ class AgentRuntimeTest(unittest.TestCase):
         for value in ('{"route":1,"route":2}','{"grade":NaN}','{"grade":Infinity}','{"grade":-Infinity}'):
             with self.subTest(value=value),self.assertRaises(AgentError):strict_json(value)
         self.assertEqual(strict_json('{"name":"Baía","value":null}'),{'name':'Baía','value':None})
-
-    def test_role_assignment_pins_provider_model_effort_and_account_order(self):
-        default={'provider':'anthropic','model':'kept-model','reasoningEffort':'medium','accountPreferences':['a','b']}
-        override={'provider':'openai','model':'verified-model','reasoningEffort':'high','accountPreferences':[]}
-        settings={'assignments':{'default':default,'overrides':{'verification':override}}}
-        self.assertEqual(select_assignment(settings,'fact_correction'),override)
-        self.assertEqual(select_assignment(settings,'runtime_review'),override)
-        self.assertEqual(select_assignment(settings,'candidate_review'),override)
-        self.assertEqual(select_assignment(settings,'connection_test'),default)
-        self.assertEqual(settings['assignments']['default']['model'],'kept-model')
 
     def test_image_path_rejects_symlinks_parent_symlinks_and_escape_before_read(self):
         with TemporaryDirectory() as temp:
@@ -122,27 +112,8 @@ class AgentRuntimeTest(unittest.TestCase):
                 for provider,reply in [('openai',{'status':'incomplete'}),('anthropic',{'stop_reason':'max_tokens'}),
                     ('google',{'candidates':[{'finishReason':'MAX_TOKENS'}]}),('compatible',{'choices':[{'finish_reason':'length'}]})]:
                     with self.subTest(provider=provider),patch('climbing_ingest_worker.agent_runtime.api_post',return_value=reply),self.assertRaises(AgentError):
-                        native_api({'provider':provider,'credential_file':'test','endpoint':'https://test.invalid/v1'},'chosen',request)
+                        native_api({'provider':provider,'access_type':'api','credential_file':'test','endpoint':'https://test.invalid/v1'},'chosen',request)
 
-    def test_reasoning_effort_is_mapped_per_native_provider(self):
-        with TemporaryDirectory() as temp:
-            request=AgentRequest('test','prompt','job',Path(temp),reasoning_effort='high')
-            replies={'openai':{'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'{}'}]}]},
-                'anthropic':{'stop_reason':'end_turn','content':[{'type':'text','text':'{}'}]},
-                'google':{'candidates':[{'finishReason':'STOP','content':{'parts':[{'text':'{}'}]}}]},
-                'compatible':{'choices':[{'finish_reason':'stop','message':{'content':'{}'}}]}}
-            for provider,reply in replies.items():
-                with self.subTest(provider=provider),patch('climbing_ingest_worker.agent_runtime.load_credential',return_value={'apiKey':'test'}),patch(
-                    'climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
-                    model='gemini-2.5-pro' if provider=='google' else 'model'
-                    if provider=='google':request=AgentRequest('test','prompt','job',Path(temp),reasoning_budget=24576)
-                    else:request=AgentRequest('test','prompt','job',Path(temp),reasoning_effort='high')
-                    native_api({'provider':provider,'credential_file':'test','endpoint':'https://provider.test/v1'},model,request)
-                    payload=post.call_args.args[2]
-                    if provider=='openai':self.assertEqual(payload['reasoning']['effort'],'high')
-                    elif provider=='anthropic':self.assertEqual(payload['output_config']['effort'],'high')
-                    elif provider=='google':self.assertEqual(payload['generationConfig']['thinkingConfig']['thinkingBudget'],24576)
-                    else:self.assertEqual(payload['reasoning_effort'],'high')
 
     def test_refresh_stays_bound_to_the_commissioned_account(self):
         token=lambda sub:'header.'+base64.urlsafe_b64encode(canonical({'sub':sub})).decode().rstrip('=')+'.signature'

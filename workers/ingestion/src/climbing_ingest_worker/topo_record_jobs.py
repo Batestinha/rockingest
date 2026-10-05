@@ -22,7 +22,6 @@ from .codex_jobs import retry_delay_seconds, sanitized_error_code
 from .codex_review import _run_codex_exec_locked
 from .heavy_job import heavy_job_lease
 
-EFFORT = "high"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 LEASE_SECONDS = 900
 TOPO_FAILURE_CODES = {
@@ -503,7 +502,7 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
             text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
                                           run_id=str(job["id"]),
                                           task="topo_extraction" if kind == "extraction" or page.get("retryKind") == "extraction" else "topo_verification",
-                                          images=(workspace / image_name,), reasoning_effort=EFFORT)
+                                          images=(workspace / image_name,))
             stage = "workspace"
     except Exception as error:
         raise TopoPassStageError(stage, error) from error

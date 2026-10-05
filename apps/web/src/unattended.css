@@ -85,3 +85,12 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
  .adaptive-settings .ant-list-item {flex-wrap:wrap;gap:12px;}
  .adaptive-settings .ant-list-item-action {margin-inline-start:0;}
 }
+
+/* Provider controls and explicit task configuration order. */
+.native-reasoning { margin: 12px 0; }
+.native-reasoning label { min-width: 0; }
+.native-reasoning small { display: block; overflow-wrap: anywhere; color: var(--workspace-52636c); }
+.task-configuration { margin: 16px 0; padding-bottom: 16px; border-bottom: 1px solid var(--workspace-e5e9ee); }
+.task-configuration .ant-select-selection-item, .task-recommendation { overflow-wrap: anywhere; }
+
+.adaptive-settings .assignment-fields {grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));}

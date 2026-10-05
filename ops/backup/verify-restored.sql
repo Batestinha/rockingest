@@ -72,6 +72,15 @@ BEGIN
   SELECT EXISTS (SELECT 1 FROM schema_migrations
     WHERE filename='062_adaptive_task_routing.sql') INTO adaptive_routing_applied;
 
+  IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='063_native_task_configurations.sql') THEN
+    IF NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='agent_calls' AND column_name='reasoning_settings')
+      OR NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='agent_connection_tests' AND column_name='reasoning_settings')
+      OR position('NEW.reasoning_settings' IN pg_get_functiondef('protect_agent_call'::regproc))=0
+      OR EXISTS(SELECT 1 FROM processing_settings WHERE NOT (routing->'tasks' ?& ARRAY['topo_extraction','topo_verification','runtime_review','candidate_review','fact_correction','parser_repair','targeted_repair'])) THEN
+      RAISE EXCEPTION 'restored native task configurations or immutable provider settings are incomplete';
+    END IF;
+  END IF;
+
   IF adaptive_routing_applied THEN
     IF to_regclass('public.agent_task_assessments') IS NULL
       OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='immutable_agent_task_assessment' AND tgenabled='O' AND NOT tgisinternal)
@@ -86,7 +95,7 @@ BEGIN
       OR has_column_privilege('climbing_runtime','public.processing_settings','routing','UPDATE') THEN
       RAISE EXCEPTION 'restored adaptive routing assessment or assignment authority has drifted';
     END IF;
-    IF EXISTS(SELECT 1 FROM processing_settings WHERE routing IS NULL OR routing->>'version' IS DISTINCT FROM '2')
+    IF EXISTS(SELECT 1 FROM processing_settings WHERE routing IS NULL OR routing->>'version' IS DISTINCT FROM CASE WHEN EXISTS(SELECT 1 FROM schema_migrations WHERE filename='063_native_task_configurations.sql') THEN '3' ELSE '2' END)
       OR EXISTS(SELECT 1 FROM agent_task_assessments a JOIN agent_calls c ON c.id=a.call_id
         WHERE c.state<>'succeeded' OR c.configuration_key IS NULL) THEN
       RAISE EXCEPTION 'restored adaptive routing policies or assessment bindings are invalid';
@@ -492,8 +501,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 62
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62)
+  AND count(*) <= 63
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -515,6 +524,7 @@ SELECT count(*) >= 26
   AND (count(*) < 60 OR bool_or(filename='060_explicit_model_account_routing.sql'))
   AND (count(*) < 61 OR bool_or(filename='061_account_configuration_checks.sql'))
   AND (count(*) < 62 OR bool_or(filename='062_adaptive_task_routing.sql'))
+  AND (count(*) < 63 OR bool_or(filename='063_native_task_configurations.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

@@ -55,7 +55,7 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
                 {'reasoningEffort':'medium','description':'discard me too'},
                 {'reasoningEffort':'unsupported'}],
             'inputModalities':['text','image','unknown'],'secret':'must-not-survive'}],codex=True),[{
-                'model':'gpt-6.1-sol','displayName':'GPT-6.1 Sol','reasoningEfforts':['low','medium'],
+                'model':'gpt-6.1-sol','displayName':'GPT-6.1 Sol','reasoningEfforts':['low','medium','unsupported'],
                 'defaultReasoningEffort':'medium','inputModalities':['text','image']}])
 
     def test_catalog_parser_is_bounded_and_retains_only_model_identifiers(self) -> None:
@@ -80,13 +80,6 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
         openai_first = agent_broker.credential_fingerprint("openai", {"tokens": {"account_id": "account-3", "refresh_token": "old"}})
         openai_refreshed = agent_broker.credential_fingerprint("openai", {"tokens": {"account_id": "account-3", "refresh_token": "new"}})
         self.assertEqual(openai_first, openai_refreshed)
-
-    def test_assignment_keeps_the_exact_model_pin_when_a_tier_is_present(self) -> None:
-        settings = {"assignments": {"default": {"provider": "openai", "accountPreferences": ["connection-1"],
-            "capabilityTier": "efficient", "model": "gpt-6-luna", "reasoningEffort": "low"}, "overrides": {}}}
-        self.assertEqual(agent_broker.execute_agent.__module__, "climbing_ingest_worker.agent_runtime")
-        from climbing_ingest_worker.agent_runtime import select_assignment
-        self.assertEqual(select_assignment(settings, "runtime_review"), settings["assignments"]["default"])
 
     def test_failed_catalog_refresh_preserves_the_last_successful_catalog_as_stale(self) -> None:
         captured: list[object] = []
@@ -135,7 +128,7 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
         self.assertEqual(connection_update[1], ["waiting", "agent_model_unavailable", "connection-1"])
         self.assertEqual(test_update[1][0], "failed")
 
-    def test_retryable_canary_keeps_its_tier_linkage_for_a_later_success(self) -> None:
+    def test_retryable_canary_stays_queued_for_a_later_success(self) -> None:
         connection = FakeConnection(another_model_ready=False)
         with patch.object(agent_broker, "connect", return_value=connection):
             agent_broker._record_connection_test_failure(

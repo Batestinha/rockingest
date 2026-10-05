@@ -1,3 +1,5 @@
+import {readFile} from "node:fs/promises";
+import {migrateRoutingSnapshot} from "./nativeRoutingMigration.js";
 import { closeDb, pool } from "./db.js";
 import {
   findMigrationDirectory,
@@ -34,6 +36,10 @@ async function main(): Promise<void> {
   try {
     const migrationClient = await pool.connect();
     try {
+      if(process.env.ROCKINGEST_ROUTING_SNAPSHOT_FILE){
+        const raw=JSON.parse(await readFile(process.env.ROCKINGEST_ROUTING_SNAPSHOT_FILE,'utf8'));
+        if(!raw.alreadyMigrated)await migrationClient.query("SELECT set_config('rockingest.native_routing_snapshot',$1,false)",[JSON.stringify(migrateRoutingSnapshot(raw))]);
+      }
       await runMigrationLedger(lockClient, migrationClient, migrationsDir, {
         maximumFilename: migrationCeiling,
         onApplied(filename) {
