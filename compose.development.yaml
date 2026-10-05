@@ -94,6 +94,8 @@ services:
     build:
       context: .
       dockerfile: workers/auto_patch/Dockerfile
+      additional_contexts:
+        rockingest-source: ${ROCKINGEST_SOURCE_CONTEXT:?Set the directory containing source.bundle}
     restart: unless-stopped
     init: true
     user: "0:0"
@@ -167,6 +169,8 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
+      additional_contexts:
+        rockingest-inputs: ${ROCKINGEST_BUILD_INPUTS_DIR:-/srv/topomare-data/rockingest-build-inputs}
     restart: unless-stopped
     read_only: true
     cap_drop:
