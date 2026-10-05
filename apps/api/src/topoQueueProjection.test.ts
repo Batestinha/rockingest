@@ -35,7 +35,9 @@ test('page review binds retained facts to their source units and current visual 
     {source_page_id:'p1',source_evidence_sha256:'evidence',page_records_sha256:'old-records',decision:'verified'},
     {source_page_id:'p1',source_evidence_sha256:'evidence',page_records_sha256:digest,decision:'verified',reviewer_user_id:'human'}];
   const client={query:async(sql:string)=>({rows:sql.includes('FROM topo_record_jobs')?[job()]:
-    sql.includes('FROM topo_record_revisions')?[rev]:sql.includes('SELECT sha256')?[{sha256:'source'}]:checks})};
+    sql.includes('FROM topo_record_revisions')?[rev]:sql.includes('SELECT sha256')?[{sha256:'source'}]:
+    sql.includes('rockingest_review_completion')?[{value:{complete:true,reviewed:1,expected:1,pages:1}}]:
+    sql.includes('FROM llm_runtime_review_findings')||sql.includes('FROM document_issue_resolutions')?[]:checks})};
   const projected=await sourceTopoProjection(client as any,'document','run');
   assert.deepEqual(projected?.records,records);assert.equal(projected?.pageCheck('p1')?.reviewer_user_id,'human');
   assert.equal(projected?.pageCheck('p2'),null);

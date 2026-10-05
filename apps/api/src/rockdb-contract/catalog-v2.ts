@@ -11,7 +11,8 @@ export const CatalogPlaceKindV2Schema = z.enum(["REGION", "AREA", "CRAG", "SECTO
 export const CatalogRouteTypeSchema = z.enum(["SPORT", "MULTIPITCH"]);
 const Version = z.number().int().positive().safe();
 const Name = z.string().trim().min(1).max(240);
-// Preserve an unnamed source climb as an empty name, rather than inventing one.
+// A source can identify a climb by its printed number and place without giving
+// it a name. Keep that absence in the proposal instead of inventing one.
 const SourceClimbName = z.string().trim().max(240);
 const Grade = { gradeSystem: z.string().trim().min(1).max(50).optional(),
   gradeValue: z.string().trim().min(1).max(50).optional() };

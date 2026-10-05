@@ -12,8 +12,8 @@
     "canonical-json.ts": "8d35df7e58a50809869d18a88762b9a4f91d1cfeb21d8a7b89b1edb7cf1aa6d9"
   },
   "additionalOwnerRevisions": {
-    "a32d10fea68c645d56e96308c7cb96a1b6533f65": {
-      "catalog-v2.ts": "296d903bd17623102c3f9200fed7d25255da30d096cc2f2c7cbee78eea4eb9f6"
+    "7ba40d07f3f0f085d52ec99d6b02b27cf2d49e43": {
+      "catalog-v2.ts": "5b74a329f1c387445b27d2fcbdbd0bd3dda72cf4b83feb6d1927ea343a300dca"
     }
   },
   "pixelDecoder": {
