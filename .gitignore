@@ -14,6 +14,9 @@ __pycache__/
 .venv/
 artifacts/viewer-browser/
 .providers/
+dev-secrets/
+storage/.upload-staging/
+storage/.resumable-uploads/
 storage/originals/*
 storage/pages/*
 storage/artifacts/*
