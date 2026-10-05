@@ -55,3 +55,33 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .provider-logo.openai{color:#10a37f}.provider-logo.anthropic{color:#d97757}.provider-logo.google{color:#4285f4}.provider-logo.compatible{color:var(--workspace-526173)}
 @media(max-width:900px){.assignment-fields{grid-template-columns:1fr}}
 @media(max-width:720px){.preference-item{grid-template-columns:22px minmax(0,1fr) 28px 28px}}
+
+/* Adaptive task settings share the app's Ant Design theme and spacing. */
+.adaptive-settings .ant-tabs-content-holder { min-width:0; }
+.task-policy-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:18px 0;}
+.task-policy-fields label,.global-account {display:flex;flex-direction:column;gap:7px;}
+.global-account {max-width:550px;margin:18px 0 10px;}
+.account-option {display:inline-flex;align-items:center;gap:8px;max-width:100%;min-width:0;vertical-align:middle;}
+.account-option-text {display:flex;flex-direction:column;line-height:1.35;min-width:0;}
+.account-option-text>span,.account-option-text>small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.account-option-text>small {font-size:11px;opacity:.7;}
+.account-identity {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:5px 0 20px;overflow-wrap:anywhere;}
+.task-recommendation {background:var(--ant-color-fill-quaternary,rgba(127,127,127,.06));border:1px solid var(--ant-color-border-secondary,rgba(127,127,127,.18));border-radius:8px;padding:16px;margin:20px 0;display:flex;flex-direction:column;gap:9px;}
+.task-recommendation-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:5px;}
+.task-recommendation-heading .ant-select {min-width:165px;}
+.task-recommendation>.ant-tag {align-self:flex-start;}
+.task-override-toggle {margin:0 0 12px;}
+.model-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:22px;}
+.model-filters>.ant-input-search {grid-column:1/-1;}
+.adaptive-settings .ant-list-item-meta-content {min-width:0;}
+.adaptive-settings .ant-card-head-title {white-space:normal;}
+.adaptive-settings .assignment-fields .ant-select,.adaptive-settings .assignment-fields .ant-input-number {width:100%;}
+@media(max-width:720px){
+ .task-policy-fields,.model-filters {grid-template-columns:1fr;}
+ .adaptive-settings .ant-card-head-wrapper {flex-wrap:wrap;gap:12px;padding:12px 0;}
+ .adaptive-settings .ant-card-extra {margin-inline-start:0;}
+ .adaptive-settings .ant-card-body {padding:16px;}
+ .adaptive-settings .ant-tabs-tab {margin-left:0!important;padding-inline:12px;}
+ .adaptive-settings .ant-list-item {flex-wrap:wrap;gap:12px;}
+ .adaptive-settings .ant-list-item-action {margin-inline-start:0;}
+}

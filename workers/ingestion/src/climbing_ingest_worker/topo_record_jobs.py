@@ -537,7 +537,7 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
                 VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 [job["id"], page["id"], kind, pass_number, job["source_evidence_sha256"], job["source_sha256"],
                  job["run_sha256"],job["inventory_sha256"],
-                 page["imageSha256"], page.get("rawSha256"), origin["model"], EFFORT, sha256(prompt.encode()),
+                 page["imageSha256"], page.get("rawSha256"), origin["model"], origin.get("reasoningEffort","model_default"), sha256(prompt.encode()),
                  Jsonb(payload), sha256(canonical(payload)),origin['callId'],sha256(text.encode())])
             conn.execute("""UPDATE topo_record_jobs SET lease_expires_at=now()+(%s * interval '1 second'),
                 updated_at=now() WHERE id=%s AND state='running'""", [LEASE_SECONDS, job["id"]])

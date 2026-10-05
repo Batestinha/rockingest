@@ -15,7 +15,7 @@ export const FactValueSchema=z.unknown().superRefine((value,ctx)=>{
 });
 
 
-export const AgentProviderSchema=z.enum(['openai','anthropic','google','compatible']);
+export const AgentProviderSchema=z.enum(['openai','anthropic','google','xai','deepseek','qwen','mistral','meta','kimi','cohere','zai','minimax','compatible']);
 export const AgentRoleSchema=z.enum(['extraction','verification','recovery']);
 export const AgentModelSchema=z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/u);
 export const CapabilityTierSchema=z.enum(['efficient','balanced','maximum']);
@@ -26,6 +26,7 @@ export const CAPABILITY_TIER_REGISTRY_VERSION='2026-10-05.1';
 export const CAPABILITY_TIERS=CapabilityTierSchema.options;
 export const AgentAssignmentSchema=z.object({provider:AgentProviderSchema,model:AgentModelSchema,
   capabilityTier:CapabilityTierSchema.optional(),reasoningEffort:ReasoningEffortSchema.optional(),
+  reasoningBudget:z.number().int().min(0).max(262144).optional(),
   accountPreferences:z.array(z.string().uuid()).max(20).default([])}).strict().superRefine((value,ctx)=>{
   if(new Set(value.accountPreferences).size!==value.accountPreferences.length)
     ctx.addIssue({code:'custom',path:['accountPreferences'],message:'Account preferences must be unique.'});
@@ -42,9 +43,13 @@ const TierTestSchema=z.object({testId:z.string().uuid(),model:AgentModelSchema,r
   reasoningEffort:ReasoningEffortSchema.optional()}).strict();
 export const AgentCatalogEntrySchema=z.object({model:AgentModelSchema,displayName:z.string().min(1).max(200),
   reasoningEfforts:z.array(ReasoningEffortSchema).max(8).optional(),defaultReasoningEffort:ReasoningEffortSchema.optional(),
-  inputModalities:z.array(z.enum(['text','image','audio','video'])).max(4).optional()}).strict();
+  inputModalities:z.array(z.enum(['text','image','audio','video'])).max(4).optional(),
+  contextWindow:z.number().int().positive().optional(),outputLimit:z.number().int().positive().optional(),
+  reasoningBudget:z.object({min:z.number().int(),max:z.number().int()}).optional(),
+  structuredOutput:z.boolean().optional(),suggested:z.boolean().optional()}).strict();
 const VerifiedConfigurationSchema=z.object({model:AgentModelSchema,reasoningEffort:ReasoningEffortSchema.optional(),
-  verifiedAt:z.string().datetime({offset:true})}).strict();
+  verifiedAt:z.string().datetime({offset:true}),reasoningBudget:z.number().int().nullable().optional(),
+  registryVersion:z.string().optional(),vision:z.boolean().optional()}).strict();
 export const AccountActivitySchema=z.object({attempts:z.number().int().nonnegative(),succeeded:z.number().int().nonnegative(),
   failed:z.number().int().nonnegative(),active:z.number().int().nonnegative(),inputTokens:z.number().int().nonnegative().nullable(),
   outputTokens:z.number().int().nonnegative().nullable(),averageDurationMs:z.number().nonnegative().nullable(),
@@ -54,11 +59,13 @@ export const ProviderStatusSchema=z.object({state:z.enum(['available','limited',
   usedPercent:z.number().min(0).max(100).nullable(),resetAt:z.string().datetime({offset:true}).nullable(),
   detail:z.string().max(160).nullable()}).strict();
 export const AgentConnectionCapabilitiesSchema=z.object({models:z.array(AgentModelSchema).max(500).optional(),
+  accountIdentity:z.object({email:z.string().email().nullable(),source:z.enum(['provider','user']),plan:z.string().max(120).nullable().optional()}).strict().optional(),
+  modelCategories:z.record(z.enum(['efficient','balanced','frontier'])).optional(),
   testedModels:z.array(AgentModelSchema).max(500).optional(),vision:z.boolean().optional(),structuredOutput:z.boolean().optional(),
   credentialFingerprintSuffix:z.string().regex(/^[a-f0-9]{8}$/u).optional(),archivedAt:z.string().datetime({offset:true}).optional(),
   modelCatalog:z.object({models:z.array(AgentModelSchema).max(500),entries:z.array(AgentCatalogEntrySchema).max(500).optional(),
     fetchedAt:z.string().datetime({offset:true}).nullable(),stale:z.boolean(),errorCode:z.string().max(160).nullable(),
-    source:z.enum(['provider_api','compatible_api','subscription_client','none'])}).strict().optional(),
+    source:z.enum(['provider_api','compatible_api','subscription_client','provider_documentation','none'])}).strict().optional(),
   capabilityTierMappings:z.record(CapabilityTierSchema,AgentModelSchema).optional(),
   modelReasoningEfforts:z.record(z.array(ReasoningEffortSchema).max(8)).optional(),
   verifiedConfigurations:z.array(VerifiedConfigurationSchema).max(1000).optional(),
@@ -83,9 +90,12 @@ export const ProcessingSettingsSchema=z.object({revision:z.number().int().positi
   activity:AccountActivitySchema,
   health:z.object({paused:z.boolean(),backupCompletedAt:z.string().datetime({offset:true}).nullable(),backupFresh:z.boolean(),
     pendingDeliveries:z.number().int(),waitingDeliveries:z.number().int(),activeCalls:z.number().int()}).strict()}).strict();
-export const AgentConnectionInputSchema=z.object({name:z.string().trim().min(1).max(120),provider:AgentProviderSchema,
+export const AgentConnectionInputSchema=z.object({accountEmail:z.string().trim().email().max(254).optional(),name:z.string().trim().min(1).max(120),provider:AgentProviderSchema,
   accessType:z.enum(['api','subscription']),endpoint:z.string().url().max(1000).optional(),
   apiKey:z.string().min(1).max(16384).optional()}).strict().superRefine((value,ctx)=>{
+  if(value.accessType==='api'&&value.apiKey&&!value.accountEmail)ctx.addIssue({code:'custom',path:['accountEmail'],message:'Account email is required with an API key.'});
+  if(value.accessType==='subscription'&&!['openai','anthropic','google'].includes(value.provider))ctx.addIssue({code:'custom',message:'This provider uses API access.'});
+  if(value.accessType==='subscription'&&value.accountEmail)ctx.addIssue({code:'custom',path:['accountEmail'],message:'Subscription identity comes from the provider.'});
   if(value.provider==='compatible'&&(value.accessType!=='api'||!value.endpoint))
     ctx.addIssue({code:'custom',message:'Compatible connections require an API endpoint.'});
   if(value.accessType==='api'&&value.provider!=='compatible'&&!value.apiKey)ctx.addIssue({code:'custom',message:'An API credential is required.'});
@@ -99,7 +109,7 @@ type Provider=z.infer<typeof AgentProviderSchema>;
 type Capabilities=z.infer<typeof AgentConnectionCapabilitiesSchema>;
 type TierState=z.infer<typeof CapabilityTierStateSchema>;
 
-const DEFAULT_MODELS:Record<Exclude<Provider,'compatible'>,Record<CapabilityTier,string>>={
+const DEFAULT_MODELS:Partial<Record<Exclude<Provider,'compatible'>,Record<CapabilityTier,string>>>={
   openai:{efficient:'gpt-6-luna',balanced:'gpt-6.1-sol',maximum:'gpt-6-astra'},
   anthropic:{efficient:'claude-haiku-4-5',balanced:'claude-sonnet-4-5',maximum:'claude-fable-4-5'},
   google:{efficient:'gemini-2.5-flash-lite',balanced:'gemini-2.5-flash',maximum:'gemini-2.5-pro'}
@@ -107,6 +117,7 @@ const DEFAULT_MODELS:Record<Exclude<Provider,'compatible'>,Record<CapabilityTier
 
 export function inferCapabilityTier(provider:Provider,model:string,mappings:Partial<Record<CapabilityTier,string>>={}):CapabilityTier|undefined{
   if(provider==='compatible')return CAPABILITY_TIERS.find(tier=>mappings[tier]===model);
+  if(!['openai','anthropic','google'].includes(provider))return undefined;
   const value=model.toLowerCase();
   if(provider==='openai')return value.includes('luna')?'efficient':value.includes('sol')?'balanced':value.includes('astra')?'maximum':undefined;
   if(provider==='anthropic')return value.includes('haiku')?'efficient':value.includes('sonnet')?'balanced':
@@ -125,8 +136,8 @@ export function recommendedCapabilityModel(provider:Provider,tier:CapabilityTier
   const catalog=capabilities.modelCatalog?.models??capabilities.models??[];
   const matches=catalog.filter(model=>inferCapabilityTier(provider,model,capabilities.capabilityTierMappings)===tier);
   if(provider==='anthropic'&&tier==='maximum')return newest(matches.filter(model=>model.toLowerCase().includes('fable')))??
-    newest(matches.filter(model=>model.toLowerCase().includes('opus')))??DEFAULT_MODELS.anthropic.maximum;
-  return newest(matches)??DEFAULT_MODELS[provider][tier];
+    newest(matches.filter(model=>model.toLowerCase().includes('opus')))??DEFAULT_MODELS.anthropic!.maximum;
+  return newest(matches)??DEFAULT_MODELS[provider]?.[tier];
 }
 
 export function reasoningEffortsForModel(provider:Provider,model:string,capabilities:Capabilities):ReasoningEffort[]{

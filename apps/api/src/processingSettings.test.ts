@@ -78,14 +78,14 @@ test('disconnect removes saved preferences when another verified account can ser
   assert.deepEqual(saved.default.accountPreferences,[second]);assert.deepEqual(saved.overrides.verification.accountPreferences,[]);
 });
 
-test('disconnect blocks the last account that has passed an affected configuration',async()=>{
-  const verified={modelReasoningEfforts:{'gpt-6.1-sol':['high']},verifiedConfigurations:[{
-    model:'gpt-6.1-sol',reasoningEffort:'high',verifiedAt:'2026-10-05T00:00:00Z'}]};
-  const {value,calls}=disconnectClient([connection(first,verified)],{revision:1,
-    assignments:{default:{...assignment,accountPreferences:[first]},overrides:{}}});let deletions=0;
-  await assert.rejects(disconnectAgentConnection(value,first,1,async()=>{deletions++;}),
-    {statusCode:409,code:'agent_last_suitable_account',details:{blockingRoutes:['default']}});
-  assert.equal(deletions,0);assert.ok(!calls.some(sql=>sql.startsWith('UPDATE agent_connections')));
+test('disconnect permits the last suitable account and blocks only active work',async()=>{
+  const settings={revision:1,assignments:{default:{...assignment,accountPreferences:[first]},overrides:{}}};
+  const ready=disconnectClient([connection(first)],settings);let deletions=0;
+  assert.equal((await disconnectAgentConnection(ready.value,first,1,async()=>{deletions++;})).state,'disconnected');
+  assert.equal(deletions,1);
+  const busy=disconnectClient([connection(first)],settings,true);
+  await assert.rejects(disconnectAgentConnection(busy.value,first,1,async()=>{deletions++;}),{code:'agent_account_busy'});
+  assert.equal(deletions,1);
 });
 
 test('disconnect retry is idempotent',async()=>{

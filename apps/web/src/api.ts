@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
 import {SourceOverviewSchema,FactWorkspaceSchema,FactDecisionInputSchema,SourceDefaultsSchema,
+  ModelSettingsSchema,TaskRoutingInputSchema,SourceDefaultsInputSchema,RoutingPreviewSchema,ModelResultsSchema,
   ProcessingSettingsSchema,ProcessingSettingsInputSchema,AgentConnectionInputSchema} from '@topomare/rockingest-core';
 import { CatalogReferenceCharacteristicSchema } from "./catalogReferences.js";
 
@@ -664,19 +665,25 @@ export const ingestApi = {
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema)}).strict(),input),
   sourceLabel:(id:string,displayName:string,edition:string|null)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition}),
   sourceDefaults:()=>requestJson(`${WORKSPACE}/source-defaults`,SourceDefaultsSchema),
+  modelSettings:()=>requestJson(`${WORKSPACE}/model-settings`,ModelSettingsSchema),
+  saveTaskRouting:(input:z.infer<typeof TaskRoutingInputSchema>)=>mutationJson('PUT',`${WORKSPACE}/task-routing`,z.object({revision:z.number(),checksQueued:z.boolean()}),input),
+  saveSourceDefaults:(input:z.infer<typeof SourceDefaultsInputSchema>)=>mutationJson('PUT',`${WORKSPACE}/source-defaults`,z.object({revision:z.number()}),input),
+  routingPreview:()=>requestJson(`${WORKSPACE}/routing-preview`,z.object({previews:z.array(RoutingPreviewSchema)})),
+  modelResults:(input:{task?:string;accountId?:string;model?:string;offset?:number})=>requestJson(`${WORKSPACE}/model-results?${queryString(input)}`,ModelResultsSchema),
+  checkAgentAccess:(id:string,input:{model:string;reasoningEffort:string;reasoningBudget?:number;needsVision:boolean})=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/test`,z.object({testId:UuidSchema,state:z.string(),model:z.string(),errorCode:z.string().nullable()}),input),
   processingSettings:()=>requestJson(`${WORKSPACE}/processing-settings`,ProcessingSettingsSchema),
   saveProcessingSettings:(input:z.infer<typeof ProcessingSettingsInputSchema>)=>mutationJson('PUT',`${WORKSPACE}/processing-settings`,z.discriminatedUnion('state',[
     z.object({state:z.literal('saved'),revision:z.number().int()}).strict(),
     z.object({state:z.literal('verifying'),tests:z.array(z.object({state:z.enum(['queued','running','succeeded','failed']),testId:UuidSchema,
       model:z.string(),connectionId:UuidSchema,reasoningEffort:z.string(),errorCode:z.string().nullable()}).strict())}).strict()]),input),
   createAgentConnection:(input:z.infer<typeof AgentConnectionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/agent-connections`,z.object({id:UuidSchema}).strict(),input),
-  updateAgentConnection:(id:string,input:{name?:string;enabled?:boolean})=>mutationJson('PATCH',`${WORKSPACE}/agent-connections/${id}`,z.object({id:UuidSchema}).strict(),input),
+  updateAgentConnection:(id:string,input:{name?:string;enabled?:boolean;accountEmail?:string;modelCategories?:Record<string,'efficient'|'balanced'|'frontier'>})=>mutationJson('PATCH',`${WORKSPACE}/agent-connections/${id}`,z.object({id:UuidSchema}).strict(),input),
   verifyAgentCapabilityTier:(id:string,tier:'efficient'|'balanced'|'maximum')=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/capability-tiers/${tier}/verify`,
     z.object({state:z.string(),testId:UuidSchema,model:z.string(),errorCode:z.string().nullable()}).strict(),{}),
   agentConnectionTest:(id:string,testId:string)=>requestJson(`${WORKSPACE}/agent-connections/${id}/tests/${testId}`,
     z.object({testId:UuidSchema,model:z.string(),reasoningEffort:z.string(),state:z.enum(['queued','running','succeeded','failed']),errorCode:z.string().nullable(),createdAt:z.string()}).strict()),
   refreshAgentModelCatalog:(id:string)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/model-catalog/refresh`,
-    z.object({state:z.enum(['ready','stale']),modelCount:z.number().int(),errorCode:z.string().nullable()}).strict(),{}),
+    z.object({state:z.enum(['ready','stale','refreshing']),modelCount:z.number().int(),errorCode:z.string().nullable()}).strict(),{}),
   setAgentCapabilityTierMappings:(id:string,mappings:{efficient?:string|null;balanced?:string|null;maximum?:string|null})=>mutationJson('PUT',
     `${WORKSPACE}/agent-connections/${id}/capability-tier-mappings`,z.object({id:UuidSchema}).strict(),{mappings}),
   disconnectAgentConnection:(id:string,expectedRevision:number)=>mutationJson('POST',`${WORKSPACE}/agent-connections/${id}/disconnect`,

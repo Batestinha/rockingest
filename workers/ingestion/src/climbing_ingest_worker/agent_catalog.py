@@ -39,13 +39,32 @@ def catalog_entries(items: list[Any], *, codex: bool = False, google: bool = Fal
         if isinstance(modalities, list):
             entry['inputModalities'] = list(dict.fromkeys(value for value in modalities
                 if isinstance(value, str) and value in {'text', 'image', 'audio', 'video'}))
+        caps=item.get('capabilities') or {}
+        native=(caps.get('effort') or {}).get('supported_levels')
+        if isinstance(native,list):entry['reasoningEfforts']=[v for v in native if v in EFFORTS]
+        for source,target in [('inputTokenLimit','contextWindow'),('max_input_tokens','contextWindow'),('context_length','contextWindow'),('outputTokenLimit','outputLimit'),('max_tokens','outputLimit'),('max_output_tokens','outputLimit')]:
+            if type(item.get(source))==int and 0<item[source]<=100000000:entry[target]=item[source]
+        if isinstance(caps.get('image_input'),dict) and isinstance(caps['image_input'].get('supported'),bool):
+            entry['inputModalities']=['text','image'] if caps['image_input']['supported'] else ['text']
+        if isinstance(caps.get('vision'),bool):entry['inputModalities']=['text','image'] if caps['vision'] else ['text']
+        if isinstance(caps.get('structured_outputs'),dict):entry['structuredOutput']=caps['structured_outputs'].get('supported') is True
         result[model] = entry
         if len(result) == 500:
             break
     return list(result.values())
 
 
-def openai_subscription_catalog(credential_file: str) -> list[dict[str, Any]]:
+def public_identity(value: Any) -> dict[str, Any]:
+    """Export only display fields from authenticated provider metadata."""
+    value=value if isinstance(value,dict) else {}
+    email=value.get('email')
+    email=email.strip() if isinstance(email,str) else None
+    if not email or len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):email=None
+    plan=value.get('planType') or value.get('subscriptionType') or value.get('plan')
+    return {'email':email,'source':'provider','plan':plan[:120] if isinstance(plan,str) else None}
+
+
+def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | None = None) -> list[dict[str, Any]]:
     child = codex_child_process_config()
     with disposable_codex_directory(prefix='agent-catalog-') as workspace:
         workspace.chmod(0o711)
@@ -95,6 +114,12 @@ def openai_subscription_catalog(credential_file: str) -> list[dict[str, Any]]:
         try:
             rpc(1, 'initialize', {'clientInfo': {'name': 'rockingest', 'title': 'Rockingest', 'version': '1.0'}})
             send({'method': 'initialized', 'params': {}})
+            if identity is not None:
+                catalog_deadline=deadline
+                deadline=min(deadline,time.monotonic()+3)
+                try:identity.update(public_identity(rpc(100, 'account/read', {'refreshToken':False}).get('account')))
+                except (AgentError,ValueError):identity.update(public_identity({}))
+                finally:deadline=catalog_deadline
             items: list[Any] = []
             cursor = None
             cursors = set()

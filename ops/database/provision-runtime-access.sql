@@ -495,6 +495,11 @@ DO $$ BEGIN
     GRANT SELECT ON agent_calls TO climbing_api;
     GRANT SELECT,INSERT,UPDATE ON agent_connection_tests TO climbing_runtime;
     GRANT SELECT ON agent_connection_tests TO climbing_api;
+    IF to_regclass('public.agent_task_assessments') IS NOT NULL THEN
+      REVOKE ALL ON agent_task_assessments FROM climbing_api,climbing_runtime;
+      GRANT SELECT,INSERT ON agent_task_assessments TO climbing_api;
+      GRANT SELECT,INSERT ON agent_task_assessments TO climbing_runtime;
+    END IF;
     GRANT SELECT,INSERT,UPDATE ON source_pipeline_progress TO climbing_api;
     GRANT SELECT ON source_pipeline_progress TO climbing_runtime;
     GRANT SELECT,INSERT ON agent_attempt_receipts TO climbing_runtime;
@@ -548,6 +553,14 @@ DECLARE
   retired_control_relation text;
   evidence_relation text;
 BEGIN
+  IF to_regclass('public.agent_task_assessments') IS NOT NULL THEN
+    IF has_table_privilege('climbing_runtime','public.agent_task_assessments','UPDATE,DELETE,TRUNCATE')
+       OR has_table_privilege('climbing_api','public.agent_task_assessments','UPDATE,DELETE,TRUNCATE')
+       OR NOT has_table_privilege('climbing_backup','public.agent_task_assessments','SELECT')
+       OR has_column_privilege('climbing_runtime','public.processing_settings','routing','UPDATE') THEN
+      RAISE EXCEPTION 'Adaptive routing assessment or assignment authority has drifted';
+    END IF;
+  END IF;
   IF to_regclass('public.fact_decisions') IS NOT NULL THEN
     IF has_any_column_privilege('climbing_runtime','public.fact_decisions','INSERT')
        OR has_any_column_privilege('climbing_runtime','public.fact_decisions','UPDATE')

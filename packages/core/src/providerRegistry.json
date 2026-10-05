@@ -1,0 +1,647 @@
+{
+  "version": "2026-10-05.3",
+  "providers": {
+    "openai": {
+      "name": "OpenAI",
+      "endpoint": "https://api.openai.com/v1",
+      "protocol": "responses",
+      "subscription": true
+    },
+    "anthropic": {
+      "name": "Anthropic",
+      "endpoint": "https://api.anthropic.com/v1",
+      "protocol": "anthropic",
+      "subscription": true
+    },
+    "google": {
+      "name": "Google Gemini",
+      "endpoint": "https://generativelanguage.googleapis.com/v1beta",
+      "protocol": "google",
+      "subscription": true
+    },
+    "xai": {
+      "name": "xAI",
+      "endpoint": "https://api.x.ai/v1",
+      "protocol": "chat"
+    },
+    "deepseek": {
+      "name": "DeepSeek",
+      "endpoint": "https://api.deepseek.com",
+      "protocol": "chat"
+    },
+    "qwen": {
+      "name": "Qwen",
+      "endpoint": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      "protocol": "chat"
+    },
+    "mistral": {
+      "name": "Mistral",
+      "endpoint": "https://api.mistral.ai/v1",
+      "protocol": "chat"
+    },
+    "meta": {
+      "name": "Meta",
+      "endpoint": "https://api.meta.ai/v1",
+      "protocol": "chat"
+    },
+    "kimi": {
+      "name": "Kimi",
+      "endpoint": "https://api.moonshot.ai/v1",
+      "protocol": "chat"
+    },
+    "cohere": {
+      "name": "Cohere",
+      "endpoint": "https://api.cohere.com",
+      "protocol": "cohere"
+    },
+    "zai": {
+      "name": "Z.ai",
+      "endpoint": "https://api.z.ai/api/paas/v4",
+      "protocol": "chat"
+    },
+    "minimax": {
+      "name": "MiniMax",
+      "endpoint": "https://api.minimax.io/v1",
+      "protocol": "chat"
+    },
+    "compatible": {
+      "name": "Compatible API or local model",
+      "endpoint": "",
+      "protocol": "chat"
+    }
+  },
+  "profiles": [
+    {
+      "provider": "openai",
+      "pattern": "^gpt-(6([.]1)?-(luna|sol|astra)|5[.]6-(luna|sol|terra))",
+      "category": "balanced",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "categories": {
+        "luna": "efficient",
+        "astra": "frontier",
+        "terra": "balanced"
+      },
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "openai",
+      "pattern": "^gpt-5[.]5",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "vision": true,
+      "rank": 30
+    },
+    {
+      "provider": "openai",
+      "pattern": "^gpt-5([.-]|$)",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "categories": {
+        "nano": "efficient",
+        "mini": "efficient"
+      },
+      "vision": true,
+      "rank": 50
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-(fable|mythos)-5(-1)?(-[0-9]{8})?$",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "rank": 5
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-opus-(4-[78]|5(-5)?)(-[0-9]{8})?$",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "rank": 10
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-sonnet-5(-5)?(-[0-9]{8})?$",
+      "category": "balanced",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "rank": 10
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-opus-4-6(-[0-9]{8})?$",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "rank": 20
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-sonnet-4-6(-[0-9]{8})?$",
+      "category": "balanced",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "rank": 20
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-opus-4-5(-[0-9]{8})?$",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "budget": {
+        "min": 1024,
+        "max": 64512
+      },
+      "rank": 30
+    },
+    {
+      "provider": "anthropic",
+      "vision": true,
+      "pattern": "^claude-(haiku|sonnet)-4-5(-[0-9]{8})?$",
+      "category": "balanced",
+      "categories": {
+        "haiku": "efficient"
+      },
+      "efforts": [],
+      "budget": {
+        "min": 1024,
+        "max": 64512
+      },
+      "rank": 30
+    },
+    {
+      "provider": "anthropic",
+      "pattern": "^claude-(haiku|sonnet|opus|fable|mythos)-[4-6]",
+      "category": "balanced",
+      "efforts": [],
+      "categories": {
+        "haiku": "efficient",
+        "opus": "frontier",
+        "fable": "frontier",
+        "mythos": "frontier"
+      },
+      "vision": true,
+      "rank": 20
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "rank": 10,
+      "pattern": "^(models/)?gemini-3[.]1-flash-lite-image",
+      "category": "efficient",
+      "efforts": [
+        "minimal",
+        "high"
+      ]
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "rank": 10,
+      "pattern": "^(models/)?gemini-3[.][78]-flash",
+      "category": "balanced",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "rank": 10,
+      "pattern": "^(models/)?gemini-3[.]1-pro",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "rank": 10,
+      "pattern": "^(models/)?gemini-(3[.][56]-flash|3[.]1-flash-lite|3-flash)",
+      "category": "balanced",
+      "categories": {
+        "flash-lite": "efficient"
+      },
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "efforts": [],
+      "rank": 30,
+      "pattern": "^(models/)?gemini-2[.]5-pro",
+      "category": "frontier",
+      "budget": {
+        "min": 128,
+        "max": 32768
+      }
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "efforts": [],
+      "rank": 30,
+      "pattern": "^(models/)?gemini-2[.]5-flash-lite",
+      "category": "efficient",
+      "budget": {
+        "min": 512,
+        "max": 24576
+      }
+    },
+    {
+      "provider": "google",
+      "vision": true,
+      "efforts": [],
+      "rank": 30,
+      "pattern": "^(models/)?gemini-2[.]5-flash",
+      "category": "balanced",
+      "budget": {
+        "min": 0,
+        "max": 24576
+      }
+    },
+    {
+      "provider": "xai",
+      "pattern": "^grok-4[.](7|6)",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "xai",
+      "pattern": "^grok-4[.]5",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "vision": true,
+      "rank": 20
+    },
+    {
+      "provider": "xai",
+      "pattern": "^grok-3-mini",
+      "category": "efficient",
+      "efforts": [
+        "low",
+        "high"
+      ],
+      "vision": false,
+      "rank": 30
+    },
+    {
+      "provider": "deepseek",
+      "pattern": "^deepseek-(v4[.]1-flash|v4-flash|flash)",
+      "category": "balanced",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "deepseek",
+      "pattern": "^deepseek-v4-pro",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "vision": false,
+      "rank": 20
+    },
+    {
+      "provider": "qwen",
+      "pattern": "^qwen3[.]8-",
+      "category": "balanced",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "categories": {
+        "max": "frontier",
+        "flash": "efficient"
+      },
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "qwen",
+      "pattern": "^qwen3[.](7|6|5)-",
+      "category": "balanced",
+      "efforts": [],
+      "categories": {
+        "max": "frontier",
+        "flash": "efficient"
+      },
+      "vision": true,
+      "rank": 20
+    },
+    {
+      "provider": "mistral",
+      "pattern": "^mistral-medium-3-5",
+      "category": "frontier",
+      "efforts": [
+        "none",
+        "high"
+      ],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "mistral",
+      "pattern": "^mistral-small-(latest|2603)",
+      "category": "efficient",
+      "efforts": [
+        "none",
+        "high"
+      ],
+      "vision": true,
+      "rank": 20
+    },
+    {
+      "provider": "mistral",
+      "pattern": "^mistral-large",
+      "category": "frontier",
+      "efforts": [],
+      "vision": true,
+      "rank": 30
+    },
+    {
+      "provider": "meta",
+      "pattern": "^muse-spark-1[.]3$",
+      "category": "frontier",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "meta",
+      "pattern": "^muse-spark-1[.][123]",
+      "category": "frontier",
+      "efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "vision": true,
+      "rank": 20
+    },
+    {
+      "provider": "kimi",
+      "pattern": "^kimi-k3",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "kimi",
+      "pattern": "^kimi-k2[.]7-code",
+      "category": "frontier",
+      "efforts": [],
+      "vision": false,
+      "rank": 20
+    },
+    {
+      "provider": "kimi",
+      "pattern": "^kimi-k2[.]6",
+      "category": "frontier",
+      "efforts": [],
+      "vision": true,
+      "rank": 30
+    },
+    {
+      "provider": "cohere",
+      "pattern": "^command-a-reasoning",
+      "category": "frontier",
+      "efforts": [],
+      "budget": {
+        "min": 1,
+        "max": 31000
+      },
+      "rank": 20
+    },
+    {
+      "provider": "cohere",
+      "pattern": "^command-a-plus",
+      "category": "frontier",
+      "efforts": [],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "cohere",
+      "pattern": "^command-a",
+      "category": "balanced",
+      "efforts": [],
+      "rank": 30
+    },
+    {
+      "provider": "cohere",
+      "pattern": "^command-r",
+      "category": "balanced",
+      "efforts": [],
+      "categories": {
+        "7b": "efficient"
+      },
+      "vision": false,
+      "rank": 40
+    },
+    {
+      "provider": "zai",
+      "pattern": "^glm-5[.]3",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "high",
+        "max"
+      ],
+      "vision": false,
+      "rank": 10
+    },
+    {
+      "provider": "zai",
+      "pattern": "^glm-5[.]2",
+      "category": "frontier",
+      "efforts": [
+        "high",
+        "max"
+      ],
+      "vision": false,
+      "rank": 20
+    },
+    {
+      "provider": "zai",
+      "pattern": "^glm-4[.]",
+      "category": "balanced",
+      "efforts": [],
+      "categories": {
+        "flash": "efficient"
+      },
+      "rank": 30
+    },
+    {
+      "provider": "minimax",
+      "pattern": "^MiniMax-M3[.]1-Flash-Preview$",
+      "category": "frontier",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "vision": true,
+      "rank": 10
+    },
+    {
+      "provider": "minimax",
+      "pattern": "^MiniMax-M3",
+      "category": "frontier",
+      "efforts": [],
+      "vision": true,
+      "rank": 20
+    },
+    {
+      "provider": "minimax",
+      "pattern": "^MiniMax-M2[.]",
+      "category": "balanced",
+      "efforts": [],
+      "vision": false,
+      "rank": 30
+    },
+    {
+      "provider": "mistral",
+      "pattern": "^ministral-3",
+      "category": "efficient",
+      "efforts": [],
+      "vision": true,
+      "rank": 40
+    }
+  ],
+  "sources": {
+    "openai": "https://learn.chatgpt.com/docs/app-server",
+    "anthropic": "https://platform.claude.com/docs/en/api/models/list",
+    "google": "https://ai.google.dev/gemini-api/docs/generate-content/thinking",
+    "xai": "https://docs.x.ai/developers/model-capabilities/text/reasoning",
+    "deepseek": "https://api-docs.deepseek.com/api/list-models/",
+    "qwen": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-responses",
+    "mistral": "https://docs.mistral.ai/studio/conversations/reasoning",
+    "meta": "https://dev.meta.ai/docs/reasoning",
+    "kimi": "https://platform.kimi.ai/docs/guide/use-thinking-models",
+    "cohere": "https://docs.cohere.com/docs/reasoning",
+    "zai": "https://docs.z.ai/guides/capabilities/thinking",
+    "minimax": "https://platform.minimax.io/docs/api-reference/text-openai-api",
+    "anthropic_effort": "https://platform.claude.com/docs/en/build-with-claude/effort",
+    "anthropic_subscription": "https://code.claude.com/docs/en/model-config"
+  },
+  "suggestedModels": {
+    "anthropic": [
+      "claude-haiku-4-5",
+      "claude-sonnet-5-5",
+      "claude-fable-5-1",
+      "claude-opus-5-5",
+      "claude-sonnet-5",
+      "claude-opus-5",
+      "claude-sonnet-4-6",
+      "claude-opus-4-8",
+      "claude-opus-4-7",
+      "claude-opus-4-6"
+    ],
+    "google": [
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.1-pro-preview",
+      "gemini-3.7-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash",
+      "gemini-2.5-flash",
+      "gemini-2.5-pro"
+    ]
+  }
+}

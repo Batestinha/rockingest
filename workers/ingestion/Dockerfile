@@ -50,6 +50,7 @@ RUN python -m pip install --no-cache-dir -r requirements-torch-cpu.txt \
   && python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-runtime.txt \
   && python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
 
+COPY packages/core/src/providerRegistry.json /app/providerRegistry.json
 COPY workers/ingestion/src ./src
 RUN python -m pip install --no-cache-dir --no-deps . \
   && python -m pip uninstall --yes pip setuptools wheel \

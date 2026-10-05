@@ -31,6 +31,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from . import task_routing
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
@@ -81,6 +82,7 @@ class AgentRequest:
     images: tuple[Path, ...] = ()
     output_schema: dict[str, Any] | None = None
     reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
     max_output_tokens: int = 16384
     expect_json: bool = True
 
@@ -95,11 +97,14 @@ class AgentResult:
     model: str
     call_id: str
     settings_revision: int
+    reasoning_effort: str = 'model_default'
+    reasoning_budget: int | None = None
 
     def metadata(self) -> dict[str, Any]:
         return {"connectionId": self.connection_id, "provider": self.provider,
                 "accessType": self.access_type, "model": self.model,
-                "callId": self.call_id, "settingsRevision": self.settings_revision}
+                "callId": self.call_id, "settingsRevision": self.settings_revision,
+                "reasoningEffort":self.reasoning_effort,"reasoningBudget":self.reasoning_budget}
 
 
 def last_attempt_metadata() -> dict[str, Any]:
@@ -246,6 +251,8 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
             output_config["format"] = {"type": "json_schema", "schema": request.output_schema}
         if request.reasoning_effort:
             output_config["effort"] = request.reasoning_effort
+        if request.reasoning_budget is not None:payload["thinking"]={"type":"enabled","budget_tokens":request.reasoning_budget}
+        elif request.reasoning_effort and not model.startswith('claude-opus-4-5'):payload["thinking"]={"type":"adaptive"}
         if output_config:payload["output_config"]=output_config
         value = api_post((endpoint or "https://api.anthropic.com/v1").rstrip("/") + "/messages",
                          {"x-api-key": key, "anthropic-version": "2023-06-01"}, payload, request.timeout_seconds)
@@ -255,13 +262,10 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
     if provider == "google":
         parts = [{"text": request.prompt}] + [{"inlineData": {"mimeType": media, "data": data}} for media, data in images]
         generation: dict[str, Any] = {"maxOutputTokens": request.max_output_tokens}
-        if request.reasoning_effort:
-            if '2.5' in model:
-                budgets={'none':0,'minimal':1024,'low':1024,'medium':8192,'high':24576,'xhigh':24576,'max':24576}
-                generation['thinkingConfig']={'thinkingBudget':budgets[request.reasoning_effort]}
-            else:
-                levels={'none':'MINIMAL','minimal':'MINIMAL','low':'LOW','medium':'MEDIUM','high':'HIGH','xhigh':'HIGH','max':'HIGH'}
-                generation['thinkingConfig']={'thinkingLevel':levels[request.reasoning_effort]}
+        if request.reasoning_budget is not None:
+            generation['thinkingConfig']={'thinkingBudget':request.reasoning_budget}
+        elif request.reasoning_effort:
+            generation['thinkingConfig']={'thinkingLevel':request.reasoning_effort.upper()}
         if request.output_schema:
             generation.update(responseMimeType="application/json", responseJsonSchema=request.output_schema)
         value = api_post((endpoint or "https://generativelanguage.googleapis.com/v1beta").rstrip("/") +
@@ -271,24 +275,42 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
         candidates = value.get("candidates", [])
         if not candidates or candidates[0].get("finishReason") != "STOP":
             raise AgentError("agent_incomplete_output", retryable=True)
-        return "".join(part.get("text", "") for part in candidates[0].get("content", {}).get("parts", [])), value.get("usageMetadata", {})
-    if provider == "compatible":
-        content = [{"type": "text", "text": request.prompt}] + [
+        return "".join(part.get("text", "") for part in candidates[0].get("content", {}).get("parts", []) if not part.get("thought")), value.get("usageMetadata", {})
+    if provider == 'cohere':
+        content=[{'type':'text','text':request.prompt}]+[{'type':'image_url','image_url':{'url':f'data:{media};base64,{data}'}} for media,data in images]
+        payload={'model':model,'messages':[{'role':'user','content':content}],'max_tokens':request.max_output_tokens}
+        if request.output_schema:payload['response_format']={'type':'json_object','schema':request.output_schema}
+        if request.reasoning_budget is not None:payload['thinking']={'type':'enabled','token_budget':request.reasoning_budget}
+        value=api_post((endpoint or task_routing.registry()['providers'][provider]['endpoint']).rstrip('/')+'/v2/chat',
+            {'Authorization':f'Bearer {key}'},payload,request.timeout_seconds)
+        if value.get('finish_reason') not in {'COMPLETE','STOP_SEQUENCE'}:raise AgentError('agent_incomplete_output',retryable=True)
+        return ''.join(v.get('text','') for v in value.get('message',{}).get('content',[]) if v.get('type')=='text'),value.get('usage',{}).get('tokens',{})
+    if provider in task_routing.registry()['providers'] and task_routing.registry()['providers'][provider]['protocol']=='chat':
+        prompt=request.prompt
+        if request.output_schema:prompt+='\nReturn only JSON matching this schema: '+canonical(request.output_schema).decode()
+        content = [{"type": "text", "text": prompt}] + [
             {"type": "image_url", "image_url": {"url": f"data:{media};base64,{data}"}} for media, data in images]
-        payload = {"model": model, "messages": [{"role": "user", "content": content}],
+        payload = {"model": model, "messages": [{"role": "user", "content": content if images else prompt}],
                    "max_tokens": request.max_output_tokens}
-        if request.reasoning_effort:payload['reasoning_effort']=request.reasoning_effort
+        if request.reasoning_effort:
+            payload['reasoning_effort']=request.reasoning_effort
+            if provider in {'deepseek','zai'}:payload['thinking']={'type':'enabled'}
+            if provider=='qwen':payload['enable_thinking']=request.reasoning_effort!='none'
         if request.output_schema:
-            payload["response_format"] = {"type": "json_schema", "json_schema": {
-                "name": "rockingest_result", "strict": True, "schema": request.output_schema}}
-        value = api_post(str(endpoint).rstrip("/") + "/chat/completions", {"Authorization": f"Bearer {key}"} if key else {},
+            if provider in {'compatible','xai','mistral','meta','qwen'}:
+                payload["response_format"] = {"type": "json_schema", "json_schema": {
+                    "name": "rockingest_result", "strict": True, "schema": request.output_schema}}
+            elif provider in {'deepseek','kimi','zai'}:payload['response_format']={'type':'json_object'}
+        value = api_post((endpoint or task_routing.registry()['providers'][provider]['endpoint']).rstrip("/") + "/chat/completions", {"Authorization": f"Bearer {key}"} if key else {},
                          payload, request.timeout_seconds)
         choices = value.get("choices", [])
         if not choices or choices[0].get("finish_reason") != "stop":
             raise AgentError("agent_incomplete_output", retryable=True)
         if choices[0].get("message", {}).get("refusal"):
             raise AgentError("agent_refusal")
-        return choices[0].get("message", {}).get("content", ""), value.get("usage", {})
+        result=choices[0].get("message", {}).get("content", "")
+        if isinstance(result,list):result=''.join(block.get('text','') for block in result if block.get('type')=='text')
+        return result,value.get("usage", {})
     raise AgentError("agent_provider_unsupported")
 
 
@@ -391,6 +413,9 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 raise AgentError("agent_image_path_rejected")
             prompt += f"\nInspect original image: {image}"
         if provider == "anthropic":
+            env['CLAUDE_CODE_MAX_OUTPUT_TOKENS']=str(request.max_output_tokens)
+            if request.reasoning_budget is not None:
+                env['MAX_THINKING_TOKENS']=str(request.reasoning_budget)
             cache = home / ".claude"
             cache.mkdir(mode=0o700)
             cache_file = cache / ".credentials.json"
@@ -415,13 +440,8 @@ def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
             settings_value:dict[str,Any]={"security":{"auth":{"selectedType":"oauth-personal"}},
                 "telemetry":{"enabled":False,"logPrompts":False},"privacy":{"usageStatisticsEnabled":False},
                 "model":{"maxSessionTurns":24}}
-            if request.reasoning_effort:
-                if '2.5' in model:
-                    budgets={'none':0,'minimal':1024,'low':1024,'medium':8192,'high':24576,'xhigh':24576,'max':24576}
-                    thinking={'thinkingBudget':budgets[request.reasoning_effort]}
-                else:
-                    levels={'none':'MINIMAL','minimal':'MINIMAL','low':'LOW','medium':'MEDIUM','high':'HIGH','xhigh':'HIGH','max':'HIGH'}
-                    thinking={'thinkingLevel':levels[request.reasoning_effort]}
+            if request.reasoning_effort or request.reasoning_budget is not None:
+                thinking={'thinkingBudget':request.reasoning_budget} if request.reasoning_budget is not None else {'thinkingLevel':request.reasoning_effort.upper()}
                 settings_value['modelConfigs']={'customOverrides':[{'match':{'model':model},
                     'modelConfig':{'generateContentConfig':{'thinkingConfig':thinking}}}]}
             settings.write_bytes(canonical(settings_value))
@@ -545,6 +565,7 @@ def execute_agent(database_url: str, request: AgentRequest,
                   openai_executor: Callable[..., str] | None = None,
                   assignment_override: dict[str, str] | None = None) -> AgentResult:
     _last_result.set({})
+    deadline=time.monotonic()+request.timeout_seconds
     if not 1<=request.timeout_seconds<=3600 or not 1<=request.max_output_tokens<=65536 or len(request.prompt.encode())>MAX_BYTES:
         raise AgentError('agent_input_rejected')
     images = validated_images(request)
@@ -554,20 +575,39 @@ def execute_agent(database_url: str, request: AgentRequest,
         raise AgentError("agent_settings_unavailable", retryable=True)
     digest = hashlib.sha256(canonical({"task": request.task, "prompt": request.prompt,
         "schema": request.output_schema, "images": [hashlib.sha256(data).hexdigest() for _, data in images]})).hexdigest()
+    case_key=hashlib.sha256(canonical({'task':request.task,'evidence':[hashlib.sha256(data).hexdigest() for _,data in images] if images else request.job_id})).hexdigest()
     del images
-    assignment=assignment_override or select_assignment(settings,request.task)
-    configured_effort=assignment.get('reasoningEffort',request.reasoning_effort) or 'model_default'
-    effective_request=dataclasses.replace(request,reasoning_effort=None if configured_effort=='model_default' else
-        configured_effort) if configured_effort else request
     last_error: AgentError | None = None
     with psycopg.connect(database_url,row_factory=dict_row) as conn:
         if assignment_override:
-            candidates=[(dict(conn.execute('SELECT * FROM agent_connections WHERE id=%s AND enabled',
-                [assignment['connectionId']]).fetchone() or {}),'test')]
+            account=dict(conn.execute('SELECT * FROM agent_connections WHERE id=%s AND enabled',
+                [assignment_override['connectionId']]).fetchone() or {})
+            choices=[(account,{**assignment_override,'basis':'test'})]
+        elif settings.get('routing'):
+            preview=task_routing.selection(conn,settings['routing'],request.task,needs_vision=bool(request.images),
+                output_tokens=request.max_output_tokens,input_bytes=len(request.prompt.encode()))
+            task_routing.queue_recommendations(conn,preview,needs_vision=bool(request.images))
+            choices=[]
+            for candidate in preview['candidates']:
+                if not candidate['available'] or not candidate['accessChecked']:continue
+                account=dict(conn.execute('SELECT * FROM agent_connections WHERE id=%s',[candidate['connectionId']]).fetchone() or {})
+                choices.append((account,candidate))
         else:
-            candidates=eligible_connections(conn,assignment)
-    if not candidates:raise AgentError('agent_assignment_unavailable',retryable=True)
-    for connection,selection_reason in candidates:
+            assignment=select_assignment(settings,request.task)
+            choices=[(account,{**assignment,'basis':reason}) for account,reason in eligible_connections(conn,assignment)]
+    if not choices:raise AgentError('agent_assignment_unavailable',retryable=True)
+    attempted_accounts=set()
+    for connection,choice in choices[:12]:
+        remaining=int(deadline-time.monotonic())
+        if remaining<1:break
+        if str(connection.get('id')) in attempted_accounts:continue
+        configured_effort=choice.get('reasoningEffort',request.reasoning_effort) or 'model_default'
+        budget=choice.get('reasoningBudget')
+        if budget is not None and (type(budget)!=int or not 0<=budget<=64512):continue
+        effective_request=dataclasses.replace(request,reasoning_effort=None if configured_effort=='model_default' else configured_effort,
+            reasoning_budget=budget,timeout_seconds=remaining,max_output_tokens=max(request.max_output_tokens,(budget or 0)+1024))
+        selection_reason='test' if assignment_override else 'preferred' if choice.get('basis')=='override' else 'automatic'
+        selection_evidence={key:choice[key] for key in ('basis','reason','assessed','passed','failed','category') if key in choice}
         with psycopg.connect(database_url, row_factory=dict_row) as conn:
             with conn.transaction():
                 conn.execute("UPDATE agent_calls SET state='interrupted',error_code='agent_interrupted',finished_at=now() WHERE state='running' AND lease_expires_at<now()")
@@ -581,18 +621,19 @@ def execute_agent(database_url: str, request: AgentRequest,
                 # Serialize claiming work with disconnect, which holds the same row lock.
                 current=conn.execute('SELECT * FROM agent_connections WHERE id=%s FOR UPDATE',
                                      [connection['id']]).fetchone()
-                if not current or not current['enabled'] or not current['credential_file']:
+                if not current or not current['enabled'] or (not current['credential_file'] and not task_routing.local_account(current)):
                     last_error=AgentError('agent_connection_disabled',retryable=True)
                     continue
                 connection=dict(current)
-                model = assignment["model"]
+                model = choice["model"]
+                config_key=task_routing.configuration_key(connection,model,configured_effort,budget)
                 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
                 call_id = str(uuid4())
                 conn.execute("""INSERT INTO agent_calls(id,task,job_id,connection_id,model,reasoning_effort,selection_reason,
-                    settings_revision,state,input_sha256,reserved_usd,lease_expires_at)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,0,now()+(%s * interval '1 second'))""",
+                    settings_revision,state,input_sha256,reserved_usd,lease_expires_at,reasoning_budget,configuration_key,case_key,routing_evidence)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,0,now()+(%s * interval '1 second'),%s,%s,%s,%s)""",
                     [call_id,request.task,request.job_id,connection['id'],model,configured_effort,selection_reason,
-                     settings['revision'],digest,request.timeout_seconds+60])
+                     settings['revision'],digest,effective_request.timeout_seconds+60,budget,config_key,case_key,Jsonb(selection_evidence)])
         try:
             text, usage = native_api(connection,model,effective_request) if connection['access_type']=='api' else subscription(
                 connection,model,effective_request,openai_executor)
@@ -613,7 +654,7 @@ def execute_agent(database_url: str, request: AgentRequest,
                 conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)", [call_id, hashlib.sha256(text.strip().encode()).hexdigest()])
                 conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now(),cooldown_until=NULL WHERE id=%s", [connection["id"]])
             result = AgentResult(text.strip(), usage, str(connection["id"]), connection["provider"],
-                                 connection["access_type"], model, call_id, settings["revision"])
+                                 connection["access_type"], model, call_id, settings["revision"],configured_effort,budget)
             _last_result.set(result.metadata())
             return result
         except Exception as error:
@@ -624,7 +665,8 @@ def execute_agent(database_url: str, request: AgentRequest,
                 cooldown=0 if model_specific else 900 if last_error.error_code=='agent_auth_unavailable' else 300 if last_error.error_code=='subscription_rate_limited' else 60
                 conn.execute("""UPDATE agent_connections SET health='waiting',last_error_code=%s,last_checked_at=now(),
                     cooldown_until=now()+(%s * interval '1 second') WHERE id=%s""", [last_error.error_code,cooldown,connection["id"]])
-            if not last_error.retryable:
+            if not model_specific:attempted_accounts.add(str(connection['id']))
+            if not last_error.retryable and not model_specific:
                 raise last_error from None
     raise last_error or AgentError("agent_assignment_unavailable", retryable=True)
 
@@ -636,7 +678,7 @@ def main() -> None:
         request = AgentRequest(task=data["task"], prompt=data["prompt"], job_id=data["jobId"],
             cwd=Path(data["cwd"]), timeout_seconds=data.get("timeoutSeconds", 900),
             images=tuple(Path(path) for path in data.get("images", [])), output_schema=data.get("outputSchema"),
-            reasoning_effort=data.get('reasoningEffort'),max_output_tokens=data.get('maxOutputTokens',16384),
+            reasoning_effort=data.get('reasoningEffort'),reasoning_budget=data.get('reasoningBudget'),max_output_tokens=data.get('maxOutputTokens',16384),
             expect_json=data.get('expectJson',True))
         result = execute_agent(os.environ["DATABASE_URL"], request)
         sys.stdout.write(json.dumps({"text": result.text, "metadata": result.metadata(), "usage": result.usage}))

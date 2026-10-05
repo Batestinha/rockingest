@@ -59,7 +59,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
@@ -107,6 +107,43 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       });
       (report.phases as unknown[]).push({ migration: version, phase, status: "passed" });
     }
+    await check("task assessments are attributable and immutable, and restored policies retain their authority", async () => {
+      const connectionId=randomUUID(),callId=randomUUID();
+      await api.query("INSERT INTO agent_connections(id,name,provider,access_type) VALUES($1,'Adaptive role fixture','cohere','api')",[connectionId]);
+      await runtime.query(`INSERT INTO agent_calls(id,task,connection_id,model,settings_revision,state,input_sha256,configuration_key,case_key,lease_expires_at)
+        VALUES($1,'parser_repair',$2,'fixture',1,'running',$3,'configuration-fixture','case-fixture',now()+interval '1 minute')`,[callId,connectionId,'1'.repeat(64)]);
+      const assessment="INSERT INTO agent_task_assessments(call_id,source_kind,source_id,verdict,detail) VALUES($1,$2,'fixture','passed','Independent fixture check')";
+      await assert.rejects(runtime.query(assessment,[callId,'task_check']),/completed, attributable/);
+      await assert.rejects(runtime.query("UPDATE agent_calls SET case_key='forged-case' WHERE id=$1",[callId]),/pinned/);
+      await runtime.query("UPDATE agent_calls SET state='succeeded',finished_at=now() WHERE id=$1",[callId]);
+      await runtime.query(assessment,[callId,'task_check']);
+      await assert.rejects(runtime.query(assessment,[callId,'human_review']),/existing human fact decision/);
+      await assert.rejects(api.query(assessment,[callId,'human_review']),/existing human fact decision/);
+      for(const actor of [api,runtime]) {
+        await denied(actor,"UPDATE agent_task_assessments SET verdict='failed' WHERE call_id=$1",[callId]);
+        await denied(actor,"DELETE FROM agent_task_assessments WHERE call_id=$1",[callId]);
+      }
+      await denied(runtime,"UPDATE processing_settings SET routing='{}' WHERE false");
+      await backup.query("SELECT * FROM agent_task_assessments");
+      const restore=await readFile(path.resolve('ops/backup/verify-restored.sql'),'utf8');
+      const validation=restore.slice(restore.indexOf('DO $verification$'),restore.indexOf('SELECT count(*) >= 26'));
+      const ledger=restore.slice(restore.indexOf('SELECT count(*) >= 26'),restore.indexOf('\\gset'));
+      await admin.query('BEGIN');
+      try {
+        for(const role of ['climbing_runtime','climbing_api','climbing_backup'])await admin.query(`ALTER ROLE ${role} NOLOGIN`);
+        await admin.query(validation);
+        assert.equal((await admin.query(ledger)).rows[0].migration_ledger_supported,true);
+        for(const mutation of [
+          'GRANT UPDATE ON agent_task_assessments TO climbing_runtime',
+          'GRANT UPDATE(routing) ON processing_settings TO climbing_runtime',
+          'ALTER TABLE agent_task_assessments DISABLE TRIGGER validate_agent_task_assessment'
+        ]) {
+          await admin.query('SAVEPOINT restore_drift');await admin.query(mutation);
+          await assert.rejects(admin.query(validation),/restored adaptive/);
+          await admin.query('ROLLBACK TO SAVEPOINT restore_drift');
+        }
+      } finally {await admin.query('ROLLBACK');}
+    });
     await check("permission reconciliation removes stale column grants and keeps human records append-only", async () => {
       await migrator.query("GRANT UPDATE(reason) ON review_subject_stamps TO climbing_runtime,climbing_api; GRANT UPDATE(request_json) ON evidence_computation_jobs TO climbing_runtime; GRANT INSERT(status) ON parser_release_rollbacks TO climbing_api");
       await migrator.query(policy);
@@ -243,7 +280,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
     });
     report.status = checkFailed ? "failed" : "passed";
     report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
-    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through037 used separate actual database principals`);
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through062 used separate actual database principals`);
   } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
   finally {
     await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));

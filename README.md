@@ -102,33 +102,42 @@ audit attribution comes only from Platform.
 
 ## Provider-neutral runtime
 
-Existing exact assignments are preserved. Recognizable legacy assignments gain
-a descriptive capability category without rewriting their pinned model.
+Settings has four tabs: Tasks, Accounts, Models & results, and Sources & system.
+Task policies replace the global model with an optional preferred account.
+Extraction starts at Efficient/Medium, verification at Balanced/High, and recovery
+at Frontier/High. Each policy can override the exact model, native reasoning
+setting and account preference order, then fall back to its automatic policy.
+Existing explicit task overrides survive migration. The former global model is
+removed; its first preferred account becomes the optional global preference.
 
-Native API adapters cover OpenAI, Anthropic, Google and compatible endpoints.
-Official subscription clients are release-pinned: Codex `0.159.3`, Claude Code
-`2.1.286` and Gemini CLI `0.62.0`. A versioned registry maps OpenAI Luna/Sol/Astra,
-Anthropic Haiku/Sonnet/Fable (with Opus fallback), and Google Flash-Lite/Flash/Pro
-to Efficient/Balanced/Maximum. Compatible endpoints use administrator-supplied
-exact mappings. Assignments pin provider, exact model and model-specific
-reasoning effort. An optional account preference list is tried first; otherwise
-any suitable connected account may run the assignment. Every exact
-model/reasoning configuration requires a native vision and structured-output
-canary. A retry may move to another suitable account without changing the
-assignment; each attempt records its actual account, provider, model, reasoning
-effort, selection reason, settings revision and receipt.
-Credentials remain private files. Subscription children receive isolated staged
-caches and read-only evidence; same-account refresh is atomic. Public provider
-egress permits HTTPS and rejects private/host destinations. A separately
-commissioned internal model service can use only
+Native API adapters cover OpenAI, Anthropic, Google, xAI, DeepSeek, Qwen, Mistral,
+Meta, Kimi, Cohere, Z.ai, MiniMax, and compatible endpoints. Official subscription
+clients are release-pinned: Codex `0.159.3`, Claude Code `2.1.286` and Gemini CLI
+`0.62.0`. Model catalogs and a versioned provider registry supply starting
+recommendations. Unknown models remain visible and need a category before
+becoming automatic candidates. Exact overrides can use them after an access check.
+
+Account cards and selectors show provider logos, email and access type. Provider
+sessions supply subscription identity; new API connections require a user-supplied
+email, editable without re-entering the key. Identity lookup failures do not block
+model discovery. Credentials remain private files. Subscription children receive
+isolated staged caches and read-only evidence; same-account refresh is atomic.
+Public provider egress permits HTTPS and rejects private/host destinations. A
+separately commissioned internal model service can use only
 `http://rockingest-local-model:8000/v1` through the optional local-model overlay.
 
-Account catalogs are bounded and retained as stale if refresh fails. Catalog
-presence is not proof of entitlement; the native canary must succeed for that
-exact account and model. Registry upgrades are shown without changing any route;
-an administrator must verify and explicitly apply the newer exact pin. Unassigned
-accounts remain connected and visible. Disconnect is a CSRF-protected POST command
-that archives the connection and deletes its credential; assigned routes block it.
+Policy saves queue bounded background access checks. Browsing catalogs does not
+run inference. Checks prove access to the exact model/effort/budget and required
+modality, not task quality. Every execution pins its actual account, provider,
+model, native settings, policy revision, selection basis and receipt. Independent
+task checks and attributable human reviews can change automatic ranking; request
+success or agreement between models cannot. See [task routing](docs/TASK_ROUTING.md)
+for evidence rules and current assessment coverage.
+
+Accounts stay connected when they are not preferred. Disconnect archives the
+connection, deletes its credential, and removes its preferences. Active work
+blocks disconnect; saved preferences do not. Provider usage remains observed
+request/token data, with no generalized subscription quota estimate.
 
 Heavy work shares a PostgreSQL advisory lease
 and starts only below the configured one-minute load threshold with sufficient

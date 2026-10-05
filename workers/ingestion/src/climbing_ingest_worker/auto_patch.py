@@ -3581,6 +3581,17 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
             phase = "patched_verification"
             patch_checkpoint(config,run.id,phase,"started",{"attempt":attempt,**source_evidence})
             verification = run_verification(config, worktree, fixture_paths, full=True)
+            # Only fresh synthesis can be attributed to this call. A reused patch
+            # or an infrastructure exception is not evidence about a new model.
+            if attempt>0:
+                import psycopg
+                from .agent_runtime import last_attempt_metadata
+                from .task_routing import record_assessment
+                call_id=last_attempt_metadata().get('callId')
+                if call_id:
+                    with psycopg.connect(config.database_url) as assessment_conn:
+                        record_assessment(assessment_conn,call_id,f'parser-regression:{run.id}:{attempt}',bool(verification['ok']),
+                            'Protected trigger and held-out parser regression checks.')
             patched_eval_report = read_eval_report(config, worktree)
             shadow = shadow_report(eval_report, patched_eval_report, changed_files(worktree)) if settings.shadow_mode_enabled else {}
             update_run(

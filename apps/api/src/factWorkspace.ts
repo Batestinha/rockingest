@@ -7,7 +7,7 @@ type Row=Record<string,any>;
 type Approval={id:string;actorUserId:string;documentId:string;factSha256:string;evidenceSha256:string;kind:'fact_decision'|'topo_export'};
 export type BoundFact=ReviewFact&{approval:Approval|null};
 type BoundSubject=Omit<ReviewSubject,'facts'>&{facts:BoundFact[]};
-export type BoundWorkspace=Omit<FactWorkspace,'subjects'>&{subjects:BoundSubject[];sourceSha256:string|null};
+export type BoundWorkspace=Omit<FactWorkspace,'subjects'>&{subjects:BoundSubject[];sourceSha256:string|null;factOrigins?:Record<string,{jobId:string;unitKey:string}>};
 type LegacyTopoApproval={record:Row;id:string;actor:string};
 const record=(value:unknown):Row=>value&&typeof value==='object'&&!Array.isArray(value)?value as Row:{};
 const list=(value:unknown):Row[]=>Array.isArray(value)?value.filter(item=>item&&typeof item==='object') as Row[]:[];
@@ -118,6 +118,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
     WHERE d.source_document_id=ANY($1::uuid[]) ORDER BY d.created_at DESC,d.id DESC`,[
       [...new Set([documentId,...versions.slice(versionIndex+1).map(version=>String(version.documentId))])]])).rows as Row[];
   const independent=Boolean(revision?.independent_receipt);
+  const factOrigins:Record<string,{jobId:string;unitKey:string}>={};
   const rawSubjects:{key:string;kind:string;fields:Row;citations:Row;page:Row;uncertain:boolean;legacy:Row|null;ready:boolean}[]=[];
   if((independent||revision?.approval_id)&&list(revision?.records).length){
     for(const item of list(revision!.records)){
@@ -163,6 +164,8 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       if(correction)value=correction.value_json;
       const uncertain=sourceUncertain||correction?.supported===false;
       const factSha256=factBinding(key,field,value,citation,uncertain);
+      if(!correction&&independent&&typeof revision?.independent_receipt?.jobId==='string'&&typeof cited.sourceUnitKey==='string')
+        factOrigins[`${key}/${field}`]={jobId:revision.independent_receipt.jobId,unitKey:cited.sourceUnitKey};
       const ready=subject.ready&&(!correction||correction.verified_evidence_sha256===evidenceSha256);
       const exact=latest&&latest.fact_sha256===factSha256&&latest.evidence_sha256===evidenceSha256?latest:null;
       const previous=decisions.find(decision=>decision.subject_key===key&&decision.field_name===field&&decision.decision==='approved');
@@ -234,7 +237,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   const readyCount=pending.filter(fact=>fact.ready).length;
   const deliveries=(await client.query(`SELECT id,state,error_code AS "errorCode",receipt FROM approved_delivery_outbox
     WHERE source_document_id=$1 ORDER BY created_at DESC LIMIT 50`,[documentId])).rows as FactWorkspace['deliveries'];
-  return {...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,
+  return {...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,factOrigins,
     processing,status:sourceReviewState(readyCount,processing),pendingFacts:pending.length,
     activity:activityFor(state,processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
       text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
@@ -243,7 +246,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
 }
 
 export function publicFactWorkspace(workspace:BoundWorkspace):FactWorkspace{
-  const {sourceSha256:_sha,...visible}=workspace;
+  const {sourceSha256:_sha,factOrigins:_origins,...visible}=workspace;
   return FactWorkspaceSchema.parse({...visible,subjects:workspace.subjects.map(subject=>({...subject,
     facts:subject.facts}))});
 }
@@ -279,6 +282,17 @@ export async function recordFactDecisions(client:EvidenceClient,sourceId:string,
       source.documentId,input.runId,decision.subjectKey,decision.field,fact.factSha256,fact.citation.evidenceSha256,
       decision.decision,JSON.stringify(decision.decision==='corrected'?decision.value:fact.value),decision.note,actorUserId,input.requestId]);
     ids.push(String(result.rows[0]!.id));
+    const origin=workspace.factOrigins?.[fact.key];
+    if(origin&&!fact.removed){
+      const passes=(await client.query(`SELECT p.agent_call_id,p.output_json FROM topo_model_passes p
+        JOIN agent_calls c ON c.id=p.agent_call_id JOIN agent_attempt_receipts receipt ON receipt.call_id=c.id
+        WHERE p.job_id=$1 AND p.source_page_id=$2 AND c.configuration_key IS NOT NULL AND c.state='succeeded'
+          AND c.task='topo_extraction' AND receipt.output_sha256=p.agent_output_sha256`,[origin.jobId,fact.citation.pageId])).rows;
+      for(const pass of passes)if(modelProducedFact(pass.output_json,origin.unitKey,subject.kind,fact.field,fact.value))
+        await client.query(`INSERT INTO agent_task_assessments(call_id,source_kind,source_id,verdict,detail)
+          VALUES($1,'human_review',$2,$3,'Human review of an exactly attributed source fact; sampled fact assessment.') ON CONFLICT DO NOTHING`,
+          [pass.agent_call_id,`fact_decision:${result.rows[0]!.id}`,decision.decision==='approved'?'passed':'failed']);
+    }
     if(decision.decision==='corrected'){
       const page=(await client.query('SELECT image_storage_path FROM source_pages WHERE id=$1 AND ingestion_run_id=$2',
         [fact.citation.pageId,input.runId])).rows[0]!;
@@ -291,4 +305,13 @@ export async function recordFactDecisions(client:EvidenceClient,sourceId:string,
     }
   }
   return {decisionIds:ids};
+}
+
+/** Equal text elsewhere on the page cannot establish attribution. Match the
+ * retained source unit, kind, field and original value from the exact output. */
+export function modelProducedFact(output:unknown,unitKey:string,kind:string,field:string,value:unknown):boolean{
+  const observations=list(record(record(output).result).observations);
+  return observations.some(item=>item.sourceUnitKey===unitKey&&item.kind===kind&&
+    (field==='kind'||Object.hasOwn(record(item.fields),field))&&
+    evidenceHash(field==='kind'?item.kind:unwrap(record(item.fields)[field]))===evidenceHash(value));
 }

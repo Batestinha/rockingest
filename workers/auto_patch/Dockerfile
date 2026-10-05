@@ -107,6 +107,7 @@ RUN python3 -m venv .venv \
   && .venv/bin/python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/worker-requirements.txt \
   && .venv/bin/python -c "import importlib.metadata as m; offenders=sorted(d.metadata['Name'] for d in m.distributions() if d.metadata['Name'].lower().startswith(('cuda-', 'nvidia-'))); assert not offenders, f'GPU packages installed in CPU worker image: {offenders}'"
 
+COPY packages/core/src/providerRegistry.json /app/providerRegistry.json
 COPY packages/core packages/core
 COPY apps/api apps/api
 COPY workers/ingestion workers/ingestion

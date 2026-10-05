@@ -135,6 +135,8 @@ class AgentRuntimeTest(unittest.TestCase):
                 with self.subTest(provider=provider),patch('climbing_ingest_worker.agent_runtime.load_credential',return_value={'apiKey':'test'}),patch(
                     'climbing_ingest_worker.agent_runtime.api_post',return_value=reply) as post:
                     model='gemini-2.5-pro' if provider=='google' else 'model'
+                    if provider=='google':request=AgentRequest('test','prompt','job',Path(temp),reasoning_budget=24576)
+                    else:request=AgentRequest('test','prompt','job',Path(temp),reasoning_effort='high')
                     native_api({'provider':provider,'credential_file':'test','endpoint':'https://provider.test/v1'},model,request)
                     payload=post.call_args.args[2]
                     if provider=='openai':self.assertEqual(payload['reasoning']['effort'],'high')

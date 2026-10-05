@@ -15,6 +15,7 @@ DECLARE
   review_receipts_applied boolean;
   unattended_applied boolean;
   source_queue_applied boolean;
+  adaptive_routing_applied boolean;
 BEGIN
   FOREACH relation_name IN ARRAY ARRAY[
     'areas', 'crags', 'sectors', 'walls', 'routes', 'pitches',
@@ -68,6 +69,29 @@ BEGIN
     WHERE filename='054_unattended_agents_and_fact_decisions.sql') INTO unattended_applied;
   SELECT EXISTS (SELECT 1 FROM schema_migrations
     WHERE filename='045_source_queue_workflow.sql') INTO source_queue_applied;
+  SELECT EXISTS (SELECT 1 FROM schema_migrations
+    WHERE filename='062_adaptive_task_routing.sql') INTO adaptive_routing_applied;
+
+  IF adaptive_routing_applied THEN
+    IF to_regclass('public.agent_task_assessments') IS NULL
+      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='immutable_agent_task_assessment' AND tgenabled='O' AND NOT tgisinternal)
+      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='validate_agent_task_assessment' AND tgenabled='O' AND NOT tgisinternal) THEN
+      RAISE EXCEPTION 'restored adaptive task assessment boundary is incomplete';
+    END IF;
+    IF has_table_privilege('climbing_runtime','public.agent_task_assessments','UPDATE,DELETE,TRUNCATE')
+      OR has_table_privilege('climbing_api','public.agent_task_assessments','UPDATE,DELETE,TRUNCATE')
+      OR NOT has_table_privilege('climbing_runtime','public.agent_task_assessments','INSERT')
+      OR NOT has_table_privilege('climbing_api','public.agent_task_assessments','INSERT')
+      OR NOT has_table_privilege('climbing_backup','public.agent_task_assessments','SELECT')
+      OR has_column_privilege('climbing_runtime','public.processing_settings','routing','UPDATE') THEN
+      RAISE EXCEPTION 'restored adaptive routing assessment or assignment authority has drifted';
+    END IF;
+    IF EXISTS(SELECT 1 FROM processing_settings WHERE routing IS NULL OR routing->>'version' IS DISTINCT FROM '2')
+      OR EXISTS(SELECT 1 FROM agent_task_assessments a JOIN agent_calls c ON c.id=a.call_id
+        WHERE c.state<>'succeeded' OR c.configuration_key IS NULL) THEN
+      RAISE EXCEPTION 'restored adaptive routing policies or assessment bindings are invalid';
+    END IF;
+  END IF;
 
   IF topo_records_applied THEN
     FOREACH relation_name IN ARRAY ARRAY[
@@ -468,8 +492,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 58
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58)
+  AND count(*) <= 62
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -487,6 +511,10 @@ SELECT count(*) >= 26
   AND (count(*) < 56 OR bool_or(filename='056_native_parser_release_receipts.sql'))
   AND (count(*) < 57 OR bool_or(filename='057_source_bound_unlinked_image_labels.sql'))
   AND (count(*) < 58 OR bool_or(filename='058_provider_neutral_review_recovery.sql'))
+  AND (count(*) < 59 OR bool_or(filename='059_provider_accounts_and_optional_routing.sql'))
+  AND (count(*) < 60 OR bool_or(filename='060_explicit_model_account_routing.sql'))
+  AND (count(*) < 61 OR bool_or(filename='061_account_configuration_checks.sql'))
+  AND (count(*) < 62 OR bool_or(filename='062_adaptive_task_routing.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

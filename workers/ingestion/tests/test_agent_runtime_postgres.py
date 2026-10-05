@@ -9,6 +9,8 @@ from uuid import uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 from climbing_ingest_worker.agent_runtime import AgentError,AgentRequest,execute_agent
+from climbing_ingest_worker.task_routing import record_assessment,evidence_stats
+from psycopg.rows import dict_row
 
 URL=os.environ.get('AGENT_RUNTIME_TEST_DATABASE_URL')
 
@@ -16,24 +18,25 @@ URL=os.environ.get('AGENT_RUNTIME_TEST_DATABASE_URL')
 class AgentRuntimePostgresTest(unittest.TestCase):
     def setUp(self):
         with psycopg.connect(URL) as conn:
-            self.assertEqual(conn.execute('SELECT current_database()').fetchone()[0],'rockingest_unattended')
-            self.original=conn.execute('SELECT assignments,revision FROM processing_settings WHERE singleton').fetchone()
+            self.assertEqual(conn.execute('SELECT current_database()').fetchone()[0],'climbing_guide_ingest')
+            self.original=conn.execute('SELECT assignments,revision,routing FROM processing_settings WHERE singleton').fetchone()
             conn.execute('TRUNCATE agent_calls,agent_attempt_receipts CASCADE')
             self.primary,self.fallback=str(uuid4()),str(uuid4())
             capabilities=Jsonb({'verifiedConfigurations':[{'model':'exact-model','reasoningEffort':'high','verifiedAt':'2026-10-05T00:00:00Z'}]})
             for id in (self.primary,self.fallback):
                 conn.execute("""INSERT INTO agent_connections(id,name,provider,access_type,credential_file,capabilities)
-                    VALUES(%s,'Isolated fixture','anthropic','api','/fixture/credential',%s)""",[id,capabilities])
-            conn.execute('UPDATE processing_settings SET assignments=%s WHERE singleton',[
-                Jsonb({'default':{'provider':'anthropic','model':'exact-model','reasoningEffort':'high',
-                    'accountPreferences':[self.primary,self.fallback]},'overrides':{}})])
+                    VALUES(%s,'Isolated fixture','anthropic','api','/etc/topomare/rockingest/secrets/test-only',%s)""",[id,capabilities])
+            override={'provider':'anthropic','model':'exact-model','reasoningEffort':'high','accountPreferences':[self.primary,self.fallback]}
+            routing={'version':2,'preferredAccountId':None,'tasks':{role:{'startingCategory':'balanced','startingEffort':'high','allowedCategories':['efficient','balanced','frontier'],'override':override} for role in ('extraction','verification','recovery')}}
+            conn.execute('UPDATE processing_settings SET routing=%s WHERE singleton',[Jsonb(routing)])
         self.directory=TemporaryDirectory();self.request=AgentRequest('runtime_review','test-only source context',str(uuid4()),Path(self.directory.name),
             output_schema={'type':'object','properties':{'fact':{'type':'string'}},'required':['fact'],'additionalProperties':False})
     def tearDown(self):
         self.directory.cleanup()
         with psycopg.connect(URL) as conn:
-            conn.execute('UPDATE processing_settings SET assignments=%s,revision=%s WHERE singleton',[
-                Jsonb(self.original[0]),self.original[1]])
+            conn.execute('UPDATE processing_settings SET assignments=%s,revision=%s,routing=%s WHERE singleton',[
+                Jsonb(self.original[0]),self.original[1],Jsonb(self.original[2])])
+            conn.execute('TRUNCATE agent_calls,agent_attempt_receipts,agent_connection_tests CASCADE')
             conn.execute('DELETE FROM agent_connections WHERE id=ANY(%s)',[[self.primary,self.fallback]])
 
     def test_preferred_account_order_retries_the_same_exact_configuration(self):
@@ -64,5 +67,18 @@ class AgentRuntimePostgresTest(unittest.TestCase):
         with psycopg.connect(URL) as conn:
             self.assertEqual(conn.execute('SELECT count(*) FROM agent_attempt_receipts').fetchone()[0],0)
             self.assertEqual(conn.execute("SELECT count(*) FROM agent_calls WHERE state='succeeded'").fetchone()[0],0)
+
+    def test_only_independent_assessments_count_and_repeat_cases_are_not_double_counted(self):
+        with patch('climbing_ingest_worker.agent_runtime.native_api',return_value=('{"fact":"source-bound"}',{})):
+            first=execute_agent(URL,self.request);second=execute_agent(URL,self.request)
+        with psycopg.connect(URL,row_factory=dict_row) as conn:
+            self.assertEqual(evidence_stats(conn,self.request.task),{})
+            record_assessment(conn,first.call_id,'agreement-only',True,'Another model agreed',kind='agreement')
+            self.assertEqual(evidence_stats(conn,self.request.task),{})
+            record_assessment(conn,first.call_id,'independent-fixture',True,'Independent fixture passed')
+            record_assessment(conn,second.call_id,'independent-fixture',False,'Independent fixture failed')
+            stats=list(evidence_stats(conn,self.request.task).values())
+            self.assertEqual(len(stats),1)
+            self.assertEqual((stats[0]['assessed'],stats[0]['passed'],stats[0]['failed']),(1,0,1))
 
 if __name__=='__main__':unittest.main()
