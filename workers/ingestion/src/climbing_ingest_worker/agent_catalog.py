@@ -1,6 +1,7 @@
 """Bounded model metadata from the official, account-isolated Codex client."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .agent_runtime import AgentError
+from .agent_runtime import AgentError,load_credential,strict_json
 from .codex_environment import (codex_child_process_config, codex_popen_kwargs,
     disposable_codex_directory, require_child_uid_reaped, stage_codex_home,
     synchronize_refreshed_codex_auth)
@@ -64,7 +65,32 @@ def public_identity(value: Any) -> dict[str, Any]:
     return {'email':email,'source':'provider','plan':plan[:120] if isinstance(plan,str) else None}
 
 
+def openai_session_identity(credential_file: str) -> dict[str,Any]:
+    """Display-only fallback from this commissioned session's provider ID token.
+
+    The token is not used here to authenticate, authorize or identify an account.
+    Only email and a reported plan can leave the private credential consumer.
+    """
+    empty=public_identity({})
+    try:
+        credential=load_credential(credential_file)
+        if credential.get('OPENAI_API_KEY') or credential.get('apiKey'):return empty
+        tokens=credential.get('tokens')
+        token=(tokens.get('id_token') if isinstance(tokens,dict) else None) or credential.get('id_token')
+        if not isinstance(token,str) or len(token)>65536 or token.count('.')!=2:return empty
+        body=token.split('.')[1]
+        claims=strict_json(base64.urlsafe_b64decode(body+'='*(-len(body)%4)).decode())
+        if not isinstance(claims,dict):return empty
+        profile=claims.get('https://api.openai.com/profile')
+        auth=claims.get('https://api.openai.com/auth')
+        return public_identity({'email':claims.get('email') or (profile.get('email') if isinstance(profile,dict) else None),
+            'planType':auth.get('chatgpt_plan_type') if isinstance(auth,dict) else None})
+    except (AgentError,OSError,ValueError,UnicodeError):
+        return empty
+
+
 def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | None = None) -> list[dict[str, Any]]:
+    if identity is not None:identity.update(openai_session_identity(credential_file))
     child = codex_child_process_config()
     with disposable_codex_directory(prefix='agent-catalog-') as workspace:
         workspace.chmod(0o711)
@@ -117,8 +143,10 @@ def openai_subscription_catalog(credential_file: str, identity: dict[str,Any] | 
             if identity is not None:
                 catalog_deadline=deadline
                 deadline=min(deadline,time.monotonic()+3)
-                try:identity.update(public_identity(rpc(100, 'account/read', {'refreshToken':False}).get('account')))
-                except (AgentError,ValueError):identity.update(public_identity({}))
+                try:
+                    reported=public_identity(rpc(100, 'account/read', {'refreshToken':False}).get('account'))
+                    identity.update({key:value for key,value in reported.items() if value is not None})
+                except (AgentError,ValueError):pass
                 finally:deadline=catalog_deadline
             items: list[Any] = []
             cursor = None

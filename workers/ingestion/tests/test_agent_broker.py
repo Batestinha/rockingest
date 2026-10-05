@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import base64
+import json
 import types
 import unittest
 from unittest.mock import patch
 
 from climbing_ingest_worker import agent_broker
-from climbing_ingest_worker.agent_catalog import catalog_entries
+from climbing_ingest_worker.agent_catalog import catalog_entries,openai_session_identity
 from climbing_ingest_worker.agent_runtime import AgentError
 
 
@@ -32,6 +34,19 @@ class FakeConnection:
 
 
 class AgentBrokerConnectionTestPolicy(unittest.TestCase):
+    def test_session_identity_fallback_is_isolated_and_exports_only_display_fields(self):
+        def session(email,plan):
+            claims={'email':email,'https://api.openai.com/auth':{'chatgpt_plan_type':plan,'chatgpt_account_id':'private-id'},'sub':'private-subject'}
+            token='header.'+base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')+'.signature'
+            return {'tokens':{'id_token':token,'access_token':'private-access','refresh_token':'private-refresh'}}
+        with patch('climbing_ingest_worker.agent_catalog.load_credential',side_effect=[session('first@example.org','plus'),session('second@example.org','pro')]):
+            self.assertEqual(openai_session_identity('first-private-path'),{'email':'first@example.org','source':'provider','plan':'plus'})
+            self.assertEqual(openai_session_identity('second-private-path'),{'email':'second@example.org','source':'provider','plan':'pro'})
+        for invalid in [{'tokens':{'id_token':'invalid'}},{'email':'user-entered@example.org'},
+                        {**session('stale@example.org','plus'),'OPENAI_API_KEY':'private-key'}]:
+            with self.subTest(invalid_type=list(invalid)),patch('climbing_ingest_worker.agent_catalog.load_credential',return_value=invalid):
+                self.assertEqual(openai_session_identity('private-path'),{'email':None,'source':'provider','plan':None})
+
     def test_subscription_catalog_retains_picker_metadata_without_descriptions(self) -> None:
         self.assertEqual(catalog_entries([{
             'model':'gpt-6.1-sol','displayName':'GPT-6.1 Sol','hidden':False,

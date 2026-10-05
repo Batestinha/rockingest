@@ -59,6 +59,9 @@ The Models & results tab exposes real attempts, their selection basis and
 assessment sources. Account cards identify subscriptions, APIs, compatible APIs
 and local models; API email is explicitly User supplied. Identity is display
 metadata and never changes credential identity, duplicate detection or routing.
+OpenAI identity lookup falls back to selected display claims in that same
+commissioned session's ID token if the current-account lookup supplies no email.
+Those claims never authenticate an account or authorize any action.
 
 ## Maintaining the registry
 
