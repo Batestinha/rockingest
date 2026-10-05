@@ -23,7 +23,7 @@ FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c9
 
 # Keep the pinned base while applying the reviewed Debian PCRE2 security fix.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends --only-upgrade libpcre2-8-0=10.42-1+deb12u1 \
+  && apt-get install -y --no-install-recommends --only-upgrade libpcre2-8-0=10.42-1+deb12u2 \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
