@@ -13,6 +13,7 @@ import { EVIDENCE_WORKSPACE_ROUTES } from "./evidenceWorkspaceRoutes.js";
 
 const WORKSPACE_PREFIX = "/api/workspace/v1";
 const UUID_PART = "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})";
+const TIER_PART = "(efficient|balanced|maximum)";
 
 interface WorkspaceRouteRule {
   method: string;
@@ -65,11 +66,16 @@ export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
   route('PUT','/processing-settings','/api/internal/processing-settings',{permission:'configure',resourceType:'processing_settings',mutation:true,auditAction:'processing.settings.update'}),
   route('POST','/agent-connections','/api/internal/agent-connections',{permission:'configure',resourceType:'agent_connection',mutation:true,auditAction:'agent.connection.create'}),
   route('PATCH',`/agent-connections/${UUID_PART}`,m=>`/api/internal/agent-connections/${m[1]}`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.update'}),
-  route('POST',`/agent-connections/${UUID_PART}/test`,m=>`/api/internal/agent-connections/${m[1]}/test`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.test'}),
+  route('POST',`/agent-connections/${UUID_PART}/disconnect`,m=>`/api/internal/agent-connections/${m[1]}/disconnect`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.disconnect'}),
+  route('POST',`/agent-connections/${UUID_PART}/capability-tiers/${TIER_PART}/verify`,m=>`/api/internal/agent-connections/${m[1]}/capability-tiers/${m[2]}/verify`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.tier.verify'}),
+  route('GET',`/agent-connections/${UUID_PART}/tests/${UUID_PART}`,m=>`/api/internal/agent-connections/${m[1]}/tests/${m[2]}`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!}),
+  route('POST',`/agent-connections/${UUID_PART}/model-catalog/refresh`,m=>`/api/internal/agent-connections/${m[1]}/model-catalog/refresh`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.catalog.refresh'}),
+  route('PUT',`/agent-connections/${UUID_PART}/capability-tier-mappings`,m=>`/api/internal/agent-connections/${m[1]}/capability-tier-mappings`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.tier.map'}),
   route('PUT',`/agent-connections/${UUID_PART}/pricing`,m=>`/api/internal/agent-connections/${m[1]}/pricing`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.pricing'}),
   route('GET',`/agent-connections/${UUID_PART}/login`,m=>`/api/internal/agent-connections/${m[1]}/login`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!}),
   route('POST',`/agent-connections/${UUID_PART}/login`,m=>`/api/internal/agent-connections/${m[1]}/login`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.login'}),
   route('POST',`/agent-connections/${UUID_PART}/login/code`,m=>`/api/internal/agent-connections/${m[1]}/login/code`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.login_code'}),
+  route('POST',`/agent-connections/${UUID_PART}/login/${UUID_PART}/cancel`,m=>`/api/internal/agent-connections/${m[1]}/login/${m[2]}/cancel`,{permission:'configure',resourceType:'agent_connection',resourceId:m=>m[1]!,mutation:true,auditAction:'agent.connection.login_cancel'}),
   route('GET','/source-queue','/api/internal/source-queue',{permission:'read',resourceType:'source_queue'}),
   route('GET','/source-queue/v2','/api/internal/source-queue/v2',{permission:'read',resourceType:'source_queue'}),
   route('GET','/source-settings','/api/internal/source-settings',{permission:'configure',resourceType:'codex_readiness'}),

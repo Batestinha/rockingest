@@ -10,6 +10,7 @@ RUN mkdir -p /opt/rockingest-browser-test \
   && npm install --prefix /opt/rockingest-browser-test --ignore-scripts --no-save --package-lock=false @playwright/test@1.63.0
 COPY tests/e2e/ui_operator_journey.mjs tests/e2e/ui_intake_recovery.mjs tests/e2e/ui_source_formats.mjs /app/tests/e2e/
 COPY tests/e2e/ui_proposal_stamps.mjs /app/tests/e2e/
+COPY tests/e2e/account_routing.mjs /app/tests/e2e/
 ENV QA_TEST_PACKAGE_JSON=/opt/rockingest-browser-test/package.json \
     QA_CHROMIUM_PATH=/usr/bin/chromium \
     QA_DIRECT_BROWSER=1

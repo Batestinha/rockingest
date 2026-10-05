@@ -311,6 +311,11 @@ def credential_account(provider: str, value: dict[str,Any]) -> str | None:
         stable=oauth.get('accountUuid') or value.get('accountUuid')
         tokens=[oauth.get('accessToken')]
         refresh=oauth.get('refreshToken')
+    elif provider=='openai':
+        oauth=value.get('tokens',{})
+        stable=value.get('account_id') or oauth.get('account_id') or value.get('email')
+        tokens=[value.get('id_token'),value.get('access_token'),oauth.get('id_token'),oauth.get('access_token')]
+        refresh=value.get('refresh_token') or oauth.get('refresh_token')
     else:
         stable=value.get('account_id') or value.get('email')
         tokens=[value.get('id_token'),value.get('access_token')]

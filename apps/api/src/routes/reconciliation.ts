@@ -20,7 +20,7 @@ export function evidenceHandler(handler: (request: FastifyRequest, reply: Fastif
     catch (error) {
       if(error && typeof error==='object' && 'code' in error && ['40P01','40001','55P03'].includes(String(error.code)))
         return reply.code(409).send({error:'concurrent_review_change',message:'Evidence changed during review; reload and try again'});
-      if (error instanceof EvidenceReviewError) return reply.code(error.statusCode).send({ error: error.code, message: error.message });
+      if (error instanceof EvidenceReviewError) return reply.code(error.statusCode).send({ error: error.code, message: error.message,...(error.details??{}) });
       if (error instanceof z.ZodError) return reply.code(400).send({ error: "invalid_evidence_request", issues: error.issues });
       throw error;
     }

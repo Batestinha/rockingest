@@ -25,10 +25,63 @@ class FakeConnection:
             return types.SimpleNamespace(fetchone=lambda: {"ready": self.another_model_ready})
         if "SELECT 1 FROM agent_connection_tests" in statement:
             return types.SimpleNamespace(fetchone=lambda: {"present": 1})
+        if "SELECT capabilities FROM agent_connections" in statement:
+            return types.SimpleNamespace(fetchone=lambda: {"capabilities": {}})
         return types.SimpleNamespace(rowcount=1)
 
 
 class AgentBrokerConnectionTestPolicy(unittest.TestCase):
+    def test_catalog_parser_is_bounded_and_retains_only_model_identifiers(self) -> None:
+        payload = {"data": [{"id": f"model-{index}", "secret": "must-not-survive"} for index in range(700)]}
+        models = agent_broker.bounded_catalog_models("openai", payload)
+        self.assertEqual(len(models), 500)
+        self.assertEqual(models[0], "model-0")
+        self.assertNotIn("must-not-survive", repr(models))
+
+    def test_google_catalog_uses_native_names_and_rejects_unbounded_identifiers(self) -> None:
+        self.assertEqual(agent_broker.bounded_catalog_models("google", {"models": [
+            {"name": "models/gemini-2.5-flash"}, {"name": "invalid model"}, {"displayName": "not-an-id"}
+        ]}), ["models/gemini-2.5-flash"])
+
+    def test_account_fingerprint_survives_token_refresh_without_exposing_identity(self) -> None:
+        first = agent_broker.credential_fingerprint("anthropic", {"claudeAiOauth": {"accountUuid": "account-1", "accessToken": "old"}})
+        refreshed = agent_broker.credential_fingerprint("anthropic", {"claudeAiOauth": {"accountUuid": "account-1", "accessToken": "new"}})
+        other = agent_broker.credential_fingerprint("anthropic", {"claudeAiOauth": {"accountUuid": "account-2", "accessToken": "new"}})
+        self.assertEqual(first, refreshed)
+        self.assertNotEqual(first, other)
+        self.assertNotIn("account-1", first)
+        openai_first = agent_broker.credential_fingerprint("openai", {"tokens": {"account_id": "account-3", "refresh_token": "old"}})
+        openai_refreshed = agent_broker.credential_fingerprint("openai", {"tokens": {"account_id": "account-3", "refresh_token": "new"}})
+        self.assertEqual(openai_first, openai_refreshed)
+
+    def test_assignment_keeps_the_exact_model_pin_when_a_tier_is_present(self) -> None:
+        settings = {"assignments": {"default": {"connectionId": "connection-1", "capabilityTier": "efficient", "model": "gpt-6-luna"},
+                                   "overrides": {}}, "fallbacks": []}
+        self.assertEqual(agent_broker.execute_agent.__module__, "climbing_ingest_worker.agent_runtime")
+        from climbing_ingest_worker.agent_runtime import select_assignments
+        self.assertEqual(select_assignments(settings, "runtime_review"),
+                         [{"connectionId": "connection-1", "capabilityTier": "efficient", "model": "gpt-6-luna"}])
+
+    def test_failed_catalog_refresh_preserves_the_last_successful_catalog_as_stale(self) -> None:
+        captured: list[object] = []
+        class CatalogConnection:
+            def __enter__(self): return self
+            def __exit__(self, *_args): return None
+            def execute(self, _statement, values):
+                captured.extend(values)
+                return types.SimpleNamespace(rowcount=1)
+        row = {"provider": "openai", "access_type": "api", "capabilities": {"modelCatalog": {
+            "models": ["gpt-6-luna"], "fetchedAt": "2026-10-04T00:00:00Z", "stale": False,
+            "errorCode": None, "source": "provider_api"}}}
+        with patch.object(agent_broker, "connection", return_value=row), \
+             patch.object(agent_broker, "_catalog_request", side_effect=AgentError("agent_catalog_unavailable")), \
+             patch.object(agent_broker, "connect", return_value=CatalogConnection()):
+            result = agent_broker.refresh_model_catalog("connection-1")
+        self.assertEqual(result, {"state": "stale", "modelCount": 1, "errorCode": "agent_catalog_unavailable"})
+        patch_value = captured[0].obj
+        self.assertEqual(patch_value["modelCatalog"]["models"], ["gpt-6-luna"])
+        self.assertTrue(patch_value["modelCatalog"]["stale"])
+
     def test_unsupported_model_does_not_degrade_connection_with_another_passed_model(self) -> None:
         connection = FakeConnection(another_model_ready=True)
         with patch.object(agent_broker, "connect", return_value=connection):
@@ -55,6 +108,18 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
         test_update = next(call for call in connection.calls if "UPDATE agent_connection_tests" in call[0])
         self.assertEqual(connection_update[1], ["waiting", "agent_model_unavailable", "connection-1"])
         self.assertEqual(test_update[1][0], "failed")
+
+    def test_retryable_canary_keeps_its_tier_linkage_for_a_later_success(self) -> None:
+        connection = FakeConnection(another_model_ready=False)
+        with patch.object(agent_broker, "connect", return_value=connection):
+            agent_broker._record_connection_test_failure(
+                "connection-1", "gpt-6-luna", "test-1",
+                AgentError("agent_test_waiting", retryable=True),
+            )
+
+        test_update = next(call for call in connection.calls if "UPDATE agent_connection_tests" in call[0])
+        self.assertEqual(test_update[1][0], "queued")
+        self.assertFalse(any("SELECT capabilities FROM agent_connections" in statement for statement, _ in connection.calls))
 
 
 if __name__ == "__main__":

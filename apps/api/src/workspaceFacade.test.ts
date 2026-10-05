@@ -107,6 +107,16 @@ test("rewrites only exact allowlisted workspace paths and exposes admin removal 
   );
   const deletion = { method: "DELETE", url: `/api/workspace/v1/documents/${webSourceId}` };
   assert.equal(workspaceFacadeRewriteUrl(deletion), deletion.url);
+  assert.equal(workspaceFacadeRewriteUrl({method:'POST',url:`/api/workspace/v1/agent-connections/${webSourceId}/disconnect`}),
+    `/api/internal/agent-connections/${webSourceId}/disconnect`);
+  assert.equal(workspaceFacadeRewriteUrl({method:'DELETE',url:`/api/workspace/v1/agent-connections/${webSourceId}`}),
+    `/api/workspace/v1/agent-connections/${webSourceId}`);
+  assert.equal(workspaceFacadeRewriteUrl({method:'POST',url:`/api/workspace/v1/agent-connections/${webSourceId}/capability-tiers/maximum/verify`}),
+    `/api/internal/agent-connections/${webSourceId}/capability-tiers/maximum/verify`);
+  assert.equal(workspaceFacadeRewriteUrl({method:'GET',url:`/api/workspace/v1/agent-connections/${webSourceId}/tests/${candidateId}`}),
+    `/api/internal/agent-connections/${webSourceId}/tests/${candidateId}`);
+  assert.equal(workspaceFacadeRewriteUrl({method:'POST',url:`/api/workspace/v1/agent-connections/${webSourceId}/login/${candidateId}/cancel`}),
+    `/api/internal/agent-connections/${webSourceId}/login/${candidateId}/cancel`);
   assert.equal(workspaceFacadeRewriteUrl({method:"POST",url:`/api/workspace/v1/sources/${webSourceId}/remove`}),
     `/api/internal/sources/${webSourceId}/remove`);
   assert.equal(workspaceFacadeRewriteUrl({method:"POST",url:`/api/workspace/v1/sources/${webSourceId}/batches/${candidateId}/retry`}),

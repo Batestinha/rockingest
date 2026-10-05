@@ -177,10 +177,14 @@ tree or mutate original evidence. Provider egress permits public HTTPS with
 private-address rejection and DNS guards. API keys, subscription caches and
 database secrets never enter model context or receipts.
 
-Settings expose connection health, tested models, monitor defaults, an optional
-monthly API budget and reported usage. Subscription usage is distinct from API
-cost; unknown pricing cannot silently bypass a configured budget. Bounded retries
-and fallback handle rate limits, unavailable models and temporary failures.
+Settings expose account authentication, fingerprint suffixes, assigned routes,
+bounded/stale catalog metadata, per-account capability-tier readiness and exact
+model pins, plus monitor defaults, an optional monthly API budget and reported
+usage. Subscription usage is distinct from API cost; unknown pricing cannot
+silently bypass a configured budget. Bounded retries and fallback handle rate
+limits, unavailable models and temporary failures. Browser cancellation and
+disconnect are CSRF-protected POST commands because the public gateway does not
+admit DELETE. An assigned account cannot be disconnected.
 Auth failure never disables capture or human review.
 
 Queues are database-backed and bounded. Ingestion, capture, agents, parser automation, backup,

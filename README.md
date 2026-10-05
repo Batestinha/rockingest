@@ -59,8 +59,9 @@ the source through preparation, extraction, review and its final result.
   identity. Confident, verified unchanged facts carry their actual prior human
   approval. Changed, new, uncertain and completely verified removals require a
   decision. Partial captures never prove absence.
-- **Settings** exposes new-URL defaults; provider connections and models with
-  advanced role overrides and ordered fallbacks; an optional monthly API budget
+- **Settings** exposes new-URL defaults; connected AI accounts and relative
+  Efficient, Balanced and Maximum capability tiers with advanced role overrides
+  and ordered fallbacks; an optional monthly API budget
   with recorded usage and configured estimates; and processing health with an
   optional administrative pause. Subscription quota is not invented.
 
@@ -101,16 +102,16 @@ audit attribution comes only from Platform.
 
 ## Provider-neutral runtime
 
-Existing assignments are preserved when the migration runs:
-
-- runtime review: `gpt-5.6-luna`;
-- candidate review: `gpt-5.6-luna`;
-- parser repair, topo extraction and verification: `gpt-5.6-sol`.
+Existing exact assignments are preserved. Recognizable legacy assignments gain
+a projected capability tier without rewriting their pinned model.
 
 Native API adapters cover OpenAI, Anthropic, Google and compatible endpoints.
 Official subscription clients are release-pinned: Codex `0.159.3`, Claude Code
-`2.1.286` and Gemini CLI `0.62.0`. New connection/model choices require a native
-vision and structured-output canary. Explicit ordered fallbacks are bounded;
+`2.1.286` and Gemini CLI `0.62.0`. A versioned registry maps OpenAI Luna/Sol/Astra,
+Anthropic Haiku/Sonnet/Fable (with Opus fallback), and Google Flash-Lite/Flash/Pro
+to Efficient/Balanced/Maximum. Compatible endpoints use administrator-supplied
+exact mappings. New account/tier choices require a native vision and
+structured-output canary. Explicit ordered fallbacks are bounded;
 each attempt records its actual provider, model, settings revision and receipts.
 Credentials remain private files. Subscription children receive isolated staged
 caches and read-only evidence; same-account refresh is atomic. Public provider
@@ -118,10 +119,12 @@ egress permits HTTPS and rejects private/host destinations. A separately
 commissioned internal model service can use only
 `http://rockingest-local-model:8000/v1` through the optional local-model overlay.
 
-Preserved migration assignments are compatibility defaults, not a requirement
-to use GPT-5.6. Commissioning tests current models with the pinned client before
-changing versioned assignments. A client model catalog is not proof of account
-entitlement; the native canary must succeed for the actual connection.
+Account catalogs are bounded and retained as stale if refresh fails. Catalog
+presence is not proof of entitlement; the native canary must succeed for that
+exact account and model. Registry upgrades are shown without changing any route;
+an administrator must verify and explicitly apply the newer exact pin. Unassigned
+accounts remain connected and visible. Disconnect is a CSRF-protected POST command
+that archives the connection and deletes its credential; assigned routes block it.
 
 Heavy work shares a PostgreSQL advisory lease
 and starts only below the configured one-minute load threshold with sufficient

@@ -9,7 +9,8 @@ export interface EvidencePool {
   connect(): Promise<EvidenceClient & { release(): void }>;
 }
 export class EvidenceReviewError extends Error {
-  constructor(public readonly statusCode: number, public readonly code: string, message: string) { super(message); }
+  constructor(public readonly statusCode: number, public readonly code: string, message: string,
+    public readonly details?: Record<string,unknown>) { super(message); }
 }
 export function evidenceHash(value: unknown): string {
   return createHash("sha256").update(canonicalEvidenceJson(value)).digest("hex");

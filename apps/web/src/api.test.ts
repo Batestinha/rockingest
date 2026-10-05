@@ -140,4 +140,20 @@ describe("browser API boundary", () => {
       .rejects.toMatchObject({ code: "csrf_cookie_missing", status: 403 });
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("uses CSRF-protected POST commands for disconnect and login cancellation",async()=>{
+    vi.stubGlobal('document',{cookie:'__Host-topomare-csrf=csrf'});
+    const calls:Array<{url:string;method:string|undefined}>=[];
+    vi.stubGlobal('fetch',vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+      calls.push({url:String(input),method:init?.method});
+      const body=String(input).endsWith('/disconnect')?{id:proposalId,state:'disconnected'}:{state:'cancelled'};
+      return new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json'}});
+    }));
+    await ingestApi.disconnectAgentConnection(proposalId);
+    await ingestApi.cancelAgentLogin(proposalId,snapshotId);
+    expect(calls).toEqual([
+      {url:`/api/workspace/v1/agent-connections/${proposalId}/disconnect`,method:'POST'},
+      {url:`/api/workspace/v1/agent-connections/${proposalId}/login/${snapshotId}/cancel`,method:'POST'}]);
+    expect(fetch).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({headers:expect.objectContaining({'x-topomare-csrf':'csrf'})}));
+  });
 });
