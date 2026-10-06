@@ -57,7 +57,17 @@ try{
   await row(1).getByLabel('Select Kind for ACESSO:',{exact:true}).waitFor();
   await button('1. ACESSO:').click();await settled();
   assert.equal(await page.locator('.source-rendered-page').getAttribute('data-rotation'),'90');await highlightVisible();
-  for(let turn=0;turn<4;turn++){await button('Rotate right').click();await settled();await highlightVisible();}
+  const desktopList=page.locator('.review-grid'),desktopEvidence=page.locator('.review-evidence');
+  await button('Fit width').click();await settled();
+  await desktopList.evaluate(e=>{e.scrollTop=640;});await settled();
+  const retainedScroll=await desktopList.evaluate(e=>e.scrollTop),wideHeight=(await desktopEvidence.boundingBox()).height;
+  assert.ok(retainedScroll>300,'the facts pane can scroll independently of the source');
+  await button('Rotate right').click();await settled();
+  const tallHeight=(await desktopEvidence.boundingBox()).height;
+  assert.notEqual(Math.round(tallHeight),Math.round(wideHeight),'the review height follows the current source orientation');
+  assert.ok(Math.abs((await desktopList.evaluate(e=>e.scrollTop))-retainedScroll)<2,'the facts position survives a source-size transition');
+  assert.equal(await viewport().evaluate(e=>e.scrollHeight),await page.locator('.source-rendered-page').evaluate(e=>Math.ceil(e.getBoundingClientRect().height)),'the source viewport ends with the rendered page');
+  for(let turn=0;turn<3;turn++){await button('Rotate right').click();await settled();await highlightVisible();}
   await button('Focus on evidence').click();await settled();
   const resize=page.getByRole('separator',{name:'Resize review panes'});await resize.focus();await resize.press('ArrowRight');
   assert.equal(await resize.getAttribute('aria-valuenow'),'42');

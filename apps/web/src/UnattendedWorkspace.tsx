@@ -142,11 +142,12 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const [staleDraft,setStaleDraft]=useState(false);
   const [activeRow,setActiveRow]=useState<string>(),[evidenceOpen,setEvidenceOpen]=useState(false),[detailOpen,setDetailOpen]=useState(false);
   const [expanded,setExpanded]=useState(new Set<string>()),[narrow,setNarrow]=useState(window.innerWidth<1024);
-  const screen=useRef<HTMLDivElement>(null),layout=useRef<HTMLDivElement>(null),[paneHeight,setPaneHeight]=useState(600),[factWidth,setFactWidth]=useState(40);
+  const screen=useRef<HTMLDivElement>(null),layout=useRef<HTMLDivElement>(null),factList=useRef<HTMLElement>(null),[factWidth,setFactWidth]=useState(40);
+  const desiredFactScroll=useRef(0),restoringFactScroll=useRef(false);
   const evidenceMemory=useRef<EvidenceMemory>({views:new Map(),pages:new Map()});
   useEffect(()=>{const element=screen.current;if(!element)return;
     const style=document.documentElement.style,oldHeight=style.getPropertyValue('--review-visual-height'),oldTop=style.getPropertyValue('--review-visual-top');
-    const measure=()=>{const height=window.visualViewport?.height??window.innerHeight;setNarrow(element.clientWidth<960);setPaneHeight(Math.max(360,height-(layout.current?.getBoundingClientRect().top??250)-16));
+    const measure=()=>{const height=window.visualViewport?.height??window.innerHeight;setNarrow(element.clientWidth<960);
       style.setProperty('--review-visual-height',`${height}px`);style.setProperty('--review-visual-top',`${window.visualViewport?.offsetTop??0}px`);};
     const observer=new ResizeObserver(measure);observer.observe(element);window.addEventListener('resize',measure);window.addEventListener('scroll',measure,{passive:true});window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);measure();
     return()=>{observer.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('scroll',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);style.setProperty('--review-visual-height',oldHeight);style.setProperty('--review-visual-top',oldTop);};
@@ -167,6 +168,14 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const groups=useMemo(()=>data?reviewPageGroups(data):[],[data]);
   const group=groups.find(item=>item.key===pageKey)??groups[0];
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
+  useEffect(()=>{const list=factList.current,evidence=layout.current?.querySelector<HTMLElement>('.review-evidence');
+    if(narrow||!list||!evidence)return;
+    let firstFrame=0,secondFrame=0;
+    const restore=()=>{restoringFactScroll.current=true;cancelAnimationFrame(firstFrame);cancelAnimationFrame(secondFrame);
+      firstFrame=requestAnimationFrame(()=>{list.scrollTop=desiredFactScroll.current;
+        secondFrame=requestAnimationFrame(()=>{restoringFactScroll.current=false;});});};
+    const observer=new ResizeObserver(restore);observer.observe(evidence);return()=>{observer.disconnect();cancelAnimationFrame(firstFrame);cancelAnimationFrame(secondFrame);restoringFactScroll.current=false;};
+  },[narrow,data?.documentId]);
   const visible=useMemo(()=>group?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
     (!needsReview||subject.facts.some(fact=>['pending','corrected'].includes(fact.decision)))&&
     (!q||`${subject.rowNumber} ${subjectTitle(subject)} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],[group,section,needsReview,q]);
@@ -241,8 +250,8 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     {historical?<Alert type="info" message={t("Previous source version. Its approvals remain in the history.")}/>:null}
     {data?.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(data.nextCheckAt)}</Paragraph>:null}
     {groups.length?pageNavigation:null}
-    <div className={`review-layout ${narrow?'narrow-review':''}`} ref={layout} style={narrow?{}:{height:paneHeight,gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
-      <main className="review-grid"><div className="review-list-content"><div className="review-filters"><Input aria-label={t('Search facts')} prefix={<Search size={16}/>} placeholder={t('Search subjects and facts')} value={q} onChange={event=>setQ(event.target.value)}/>
+    <div className={`review-layout ${narrow?'narrow-review':''}`} ref={layout} style={narrow?{}:{gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
+      <main className="review-grid" ref={factList} onScroll={event=>{if(!restoringFactScroll.current)desiredFactScroll.current=event.currentTarget.scrollTop;}}><div className="review-list-content"><div className="review-filters"><Input aria-label={t('Search facts')} prefix={<Search size={16}/>} placeholder={t('Search subjects and facts')} value={q} onChange={event=>setQ(event.target.value)}/>
       <Select aria-label={t('Source section')} value={section} onChange={setSection} options={[{value:'all',label:t('All sections')},...[...new Set(data?.subjects.map(subject=>subject.section)??[])].map(value=>({value,label:value}))]}/>
       <Checkbox checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Needs review')}</Checkbox></div>
       <div className="review-list-summary"><Text>{t('{0} rows on this page',visible.length)}{!pagePending&&group?.subjects.length?` · ${t('No pending facts on this page')}`:''}</Text>
