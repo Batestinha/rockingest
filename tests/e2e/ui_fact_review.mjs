@@ -13,7 +13,7 @@ const row=number=>page.locator(`.review-grid [data-row-number="${number}"]`);
 const viewport=()=>page.locator('.source-page-viewport');
 const sourceState=()=>viewport().evaluate(e=>({left:e.scrollLeft,top:e.scrollTop,width:e.clientWidth,height:e.clientHeight,scrollWidth:e.scrollWidth,scrollHeight:e.scrollHeight,zoom:e.closest('aside').querySelector('.source-zoom').textContent}));
 const settled=()=>page.waitForTimeout(200);
-const open=async(query='')=>{await page.goto(`${origin}/test/fact-review.html${query}`);await page.getByRole('heading',{name:'Source review fixture.pdf'}).waitFor();};
+const open=async(query='')=>{await page.goto(`${origin}/test/fact-review.html${query}`);await page.getByRole('heading',{level:2}).waitFor();};
 const noOverflow=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'the page never requires horizontal scrolling');
 const highlightVisible=async()=>assert.ok(await viewport().evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.source-fact-highlight')?.getBoundingClientRect();return b&&b.left<a.right&&b.right>a.left&&b.top<a.bottom&&b.bottom>a.top;}),'selecting a fact reveals its highlight after the zoom/rotation layout commits');
 try{
@@ -22,6 +22,12 @@ try{
   assert.equal(await page.locator('.adaptive-fact-row').count(),0);
   await button('Next page').click();
   assert.deepEqual(await page.locator('.adaptive-fact-row').evaluateAll(rows=>rows.map(r=>r.dataset.rowNumber)),['1','2']);
+  const trikiniGrade=page.getByLabel('Show evidence for 2c',{exact:true});
+  await trikiniGrade.click();await settled();await highlightVisible();
+  await trikiniGrade.click();await settled();assert.equal(await page.locator('.source-fact-highlight').count(),0,'clicking the active PDF fact again removes its source highlight');
+  assert.equal(await page.locator('.adaptive-fact.active').count(),0,'clicking the active fact again clears its active state');
+  await button('2. Trikini').click();await settled();await highlightVisible();
+  await button('2. Trikini').click();await settled();assert.equal(await page.locator('.source-fact-highlight').count(),0,'clicking the active PDF row again removes its source highlights');
   await button('2. Trikini').click();await settled();await highlightVisible();
   assert.ok((await sourceState()).scrollWidth>900,'reading scale allows source panning');
   await button('Zoom in').click();await settled();const zoom=(await sourceState()).zoom;
@@ -47,6 +53,17 @@ try{
   await button('Page 4',page.locator('.evidence-pages')).click();await settled();await highlightVisible();
   await button('Next page').click();await button('4. Last row').waitFor();
   await page.getByLabel('Search facts',{exact:true}).fill('Last');assert.equal(await row(4).count(),1,'search preserves source numbering');
+
+  await open('?fixture=web');
+  await button('Next page').click();
+  const webGrade=page.getByLabel('Show evidence for 2c',{exact:true});
+  await webGrade.click();await settled();
+  const webHighlight=page.locator('.source-text-highlight');
+  assert.equal(await webHighlight.count(),1,'a retained web citation is highlighted without image coordinates');
+  assert.match(await webHighlight.textContent(),/Trikini.*6c\+\/7a/u);
+  assert.equal(await page.locator('.source-fact-highlight').count(),0,'web citations do not receive invented geometric regions');
+  assert.equal(await page.getByRole('link',{name:'Open original source'}).getAttribute('href'),'https://www.cabodaroca.pt/sectores/bikini');
+  await webGrade.click();await settled();assert.equal(await webHighlight.count(),0,'clicking the active web fact again removes its text highlight');
 
   await open('?fixture=long');
   assert.equal(await page.getByText('Unnamed subject',{exact:true}).count(),0);
@@ -131,5 +148,5 @@ try{
     const fg=lum(getComputedStyle(e).color),bg=lum(getComputedStyle(e.closest('article')).backgroundColor);return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
   });assert.ok(contrast>=4.5,'reference labels retain readable contrast');
   assert.deepEqual(errors,[]);
-  console.log('Review browser checks passed: ordering, page groups, highlights and rotation, resizable panes, readable rows, touch zoom, state restoration at 320–1024px, landscape, light theme, keyboard space and optional mention prompts.');
+  console.log('Review browser checks passed: ordering, page groups, toggleable PDF and web-source highlights, rotation, resizable panes, readable rows, touch zoom, state restoration at 320–1024px, landscape, light theme, keyboard space and optional mention prompts.');
 }catch(error){console.log('Failed source view',await sourceState().catch(()=>null));console.log('Highlight',await page.locator('.source-fact-highlight').first().boundingBox({timeout:1000}).catch(()=>null));throw error;}finally{await context.close();await browser.close();}

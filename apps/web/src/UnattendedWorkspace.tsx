@@ -218,7 +218,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     }catch(error){setError(errorText(error));}finally{setBusy(false);}
   };
   const correct=()=>{if(edit)void decide('corrected',edit,draft);};
-  const focusRow=(subject:ReviewSubject,fact?:ReviewFact)=>{setActiveRow(subject.key);setActive(fact?.key);if(narrow)setEvidenceOpen(true);
+  const focusRow=(subject:ReviewSubject,fact?:ReviewFact)=>{
+    const sameTarget=(!narrow||evidenceOpen)&&activeRow===subject.key&&active===fact?.key;
+    setActiveRow(sameTarget?undefined:subject.key);setActive(sameTarget?undefined:fact?.key);if(narrow&&!sameTarget)setEvidenceOpen(true);
     else if(!fact){const list=layout.current?.querySelector('.review-grid'),row=list?.querySelector(`[data-row-number="${subject.rowNumber}"]`);
       if(list&&row&&row.getBoundingClientRect().bottom>list.getBoundingClientRect().bottom)list.scrollTop+=row.getBoundingClientRect().top-list.getBoundingClientRect().top;}
   };
