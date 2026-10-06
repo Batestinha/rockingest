@@ -61,6 +61,7 @@ try{
   const webHighlight=page.locator('.source-text-highlight');
   assert.equal(await webHighlight.count(),1,'a retained web citation is highlighted without image coordinates');
   assert.match(await webHighlight.textContent(),/Trikini.*6c\+\/7a/u);
+  assert.equal(await page.locator('.source-passage-overlay').count(),1,'the cited web passage overlays the captured source page');
   assert.equal(await page.locator('.source-fact-highlight').count(),0,'web citations do not receive invented geometric regions');
   assert.equal(await page.getByRole('link',{name:'Open original source'}).getAttribute('href'),'https://www.cabodaroca.pt/sectores/bikini');
   await webGrade.click();await settled();assert.equal(await webHighlight.count(),0,'clicking the active web fact again removes its text highlight');

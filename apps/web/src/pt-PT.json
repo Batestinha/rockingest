@@ -430,6 +430,8 @@
   "Configured entries run in order. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.": "As configurações são usadas pela ordem definida. Cada uma tenta as contas preferidas, a preferência global e depois outras contas compatíveis. Falhas de acesso ou resultados avaliados de forma independente podem excluir uma configuração. Não são escolhidos outros modelos nem outras definições de raciocínio.",
   "Fit width": "Ajustar à largura",
   "Highlighted source region": "Região da fonte destacada",
+  "Cited source passage": "Passagem citada da fonte",
+  "Highlighted source passage": "Passagem da fonte destacada",
   "Source pages": "Páginas da fonte",
   "Source page": "Página da fonte",
   "Pages {0}–{1}": "Páginas {0}–{1}",

@@ -32,7 +32,7 @@ if(query.get('fixture')==='long'){
   data.pages[0]!.presentation={version:'review-page-presentation-v1',rotation:90,textHeight:10,regions:[]};
 }
 if(query.get('fixture')==='web'){
-  data={...data,displayName:'Cabo source fixture',pages:data.pages.map(page=>page.pageNumber===2?{...page,width:null,height:null,textHeight:null,text:'',imageUrl:null,sourceUrl:'https://www.cabodaroca.pt/sectores/bikini'}:page)};
+  data={...data,displayName:'Cabo source fixture',pages:data.pages.map(page=>page.pageNumber===2?{...page,text:'',sourceUrl:'https://www.cabodaroca.pt/sectores/bikini'}:page)};
   for(const row of data.subjects.filter(subject=>subject.facts.some(item=>item.citation.pageNumber===2))){
     const quote=`${row.rowNumber} | BIKINI | ${row.name} | ${row.facts.find(item=>item.field==='grade')?.value} | Retained HTML source passage`;
     for(const item of row.facts){item.citation={...item.citation,sourceText:quote,imageUrl:null,locator:{kind:'normalized_html_text',sectionHeading:'SECTOR 1: BIKINI',

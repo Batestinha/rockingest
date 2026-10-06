@@ -172,6 +172,10 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       onPointerDown={page?.imageUrl?pointerStart:undefined} onPointerMove={page?.imageUrl?pointerMove:undefined} onPointerUp={page?.imageUrl?pointerEnd:undefined} onPointerCancel={page?.imageUrl?pointerEnd:undefined}
       onScroll={event=>{if(viewReady.current&&event.currentTarget.clientWidth&&event.currentTarget.clientHeight){view.left=event.currentTarget.scrollLeft;view.top=event.currentTarget.scrollTop;}}} onWheel={page?.imageUrl?()=>{view.manual=true;}:undefined}
       onKeyDown={page?.imageUrl?event=>{if(event.key.startsWith('Arrow'))view.manual=true;if(event.key==='+'||event.key==='='){event.preventDefault();zoom(view.scale*1.25);}if(event.key==='-'){event.preventDefault();zoom(view.scale/1.25);}}:undefined}>
+      {page?.imageUrl&&activePassages.length&&!boxes.length?<aside className="source-passage-overlay" aria-live="polite">
+        <strong>{t('Cited source passage')}</strong>{activePassages.map(passage=><section key={passage.key} className="evidence-passage">
+          {passage.heading?<span>{passage.heading}</span>:null}<mark className="source-text-highlight" aria-label={t('Highlighted source passage')}>{passage.text}</mark>
+        </section>)}</aside>:null}
       {page?.imageUrl?<div className="source-rendered-page" style={{width:displayWidth*view.scale,height:displayHeight*view.scale}} data-rotation={view.rotation}>
         <div className="source-page-surface" data-evidence-page={page.id} style={{width:displayWidth,height:displayHeight,transform:`scale(${view.scale})`,transformOrigin:'0 0'}}>
           <div className="source-page-coordinate-plane" style={{width,height,transform:imageTransform(width,height,view.rotation),transformOrigin:'0 0'}}>

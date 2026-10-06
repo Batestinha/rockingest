@@ -51,6 +51,14 @@ After deployment, check the API/database health, web and gateway status, the
 public route, and the workflow affected by the change. Avoid replaying work
 whose checkpoint already succeeded. Never rewrite an applied migration.
 
+The read-only live review gate is `scripts/tests/live-machine-review-browser.mjs`.
+Run it inside the reviewed browser container with one unexpired Platform machine
+credential mounted read-only. It completes the normal password and TOTP flow,
+verifies the Rockingest reviewer projection, and checks Cabo text citations and
+Baía image regions on desktop or mobile. It fails if the browser makes a
+Rockingest mutation after authentication and writes only sanitized screenshots
+and a JSON report to a new private evidence directory.
+
 ## Backup and recovery
 
 The existing backup and restore timers call
