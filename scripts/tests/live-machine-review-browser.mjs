@@ -68,7 +68,9 @@ async function openSource(query,expectedKind){
   await page.waitForFunction(value=>[...document.querySelectorAll('.source-name')].some(node=>node.textContent?.toLocaleLowerCase().includes(value)),
     {timeout:30000},query.toLocaleLowerCase());
   const choices=await page.$$('.source-name');let chosen=null;
-  for(const choice of choices){const text=(await choice.evaluate(node=>node.textContent??'')).trim();if(text.toLocaleLowerCase().includes(query.toLocaleLowerCase())){chosen={choice,text};break;}}
+  for(const choice of choices){const state=await choice.evaluate(node=>{const style=getComputedStyle(node),rect=node.getBoundingClientRect();return {
+      text:(node.textContent??'').trim(),visible:style.visibility!=='hidden'&&style.display!=='none'&&rect.width>0&&rect.height>0};});
+    if(state.visible&&state.text.toLocaleLowerCase().includes(query.toLocaleLowerCase())){chosen={choice,text:state.text};break;}}
   if(!chosen)throw Error(`Source ${query} was not found`);
   await chosen.choice.click();
   await page.waitForSelector('.fact-workspace .source-page-navigation',{visible:true,timeout:45000});
