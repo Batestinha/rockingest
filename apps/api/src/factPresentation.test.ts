@@ -25,6 +25,22 @@ test('native PDF cells locate the source row, not the whole table or a fabricate
     {text:'Repeated',boundingBox:{x:0,y:.1,width:.4,height:.02}},
     {text:'Repeated',boundingBox:{x:0,y:.6,width:.4,height:.02}}]}}).boxes.length,0);
 });
+test('captured website text resolves to rectangles on its immutable evidence sheet',()=>{
+  const quote='Esses trilhos acabam por morrer em verticais precipícios de granito cor de fogo, os quais, por sua vez, detêm uma outra espécie de caminhos, mais difíceis e de traçado invisível.';
+  const page={id:'web-page',page_number:1,width:1600,height:2403,source_url:'https://www.cabodaroca.pt/',
+    source_title:'Intro | Cabo da Roca Climb',text_content:`Opening source words. ${quote} Closing source words.`,artifact:{
+      webSnapshot:{rawHtml:{sha256:'9'.repeat(64)},visualEvidence:{renderMethod:'offline-source-evidence-sheet-v1'}},
+      textBlocks:[{tag:'h3',text:'Aventura para todos os gostos e estilos',blockKey:'heading'},
+        {tag:'p',text:quote,blockKey:'quoted-block'}],tables:[]}};
+  const found=locateCitation({sourceText:quote,locator:{blockKey:'quoted-block',textStartCharacter:0}},page);
+  assert.equal(found.boxes.length,2);
+  assert.ok(found.boxes.every(box=>box.x>0&&box.y>0&&box.width>0&&box.height>0));
+  assert.ok(found.boxes[0]!.y<found.boxes[1]!.y);
+  assert.ok(found.boxes[0]!.y>.08&&found.boxes[0]!.y<.12);
+  assert.equal(locateCitation({sourceText:quote,locator:{blockKey:'quoted-block'}},
+    {...page,artifact:{...page.artifact,webSnapshot:{...page.artifact.webSnapshot,
+      visualEvidence:{renderMethod:'unknown'}}}}).boxes.length,0);
+});
 test('presentation sorts source positions and keeps exact fact/approval bindings unchanged',()=>{
   const make=(key:string,page:number,y:number)=>({key,name:key,facts:[{key:`${key}/grade`,field:'grade',value:'6b',factSha256:key,
     citation:{pageId:`p${page}`,evidenceSha256:`e-${key}`},sourceLocations:[{pageId:`p${page}`,pageNumber:page,boxes:[],order:[y,0]}]}]});

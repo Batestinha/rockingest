@@ -90,6 +90,7 @@ async function openSource(query,expectedKind){
       activeFacts:document.querySelectorAll('.adaptive-fact.active').length,
       imageHighlights:document.querySelectorAll('.source-fact-highlight').length,
       textHighlights:document.querySelectorAll('.source-text-highlight').length,
+      floatingPassages:document.querySelectorAll('.source-passage-overlay').length,
       passages:document.querySelectorAll('.evidence-passage').length,
       notice:(document.querySelector('.evidence-notice')?.textContent??'').trim(),
       sourcePage:(document.querySelector('.source-page-navigation .ant-select-selection-item')?.textContent??'').trim(),
@@ -115,7 +116,8 @@ async function openSource(query,expectedKind){
       break;
     }
   }
-  result.passed=result.highlighted&&result.dehighlighted&&result.highlightKind===expectedKind;
+  result.passed=result.highlighted&&result.dehighlighted&&result.highlightKind===expectedKind&&
+    result.candidates.every(candidate=>candidate.floatingPassages===0);
   report.journeys.push(result);
   if(options.viewport==='mobile'){
     const backToFacts=await page.$('.focused-row-navigation button:nth-child(2)');if(backToFacts)await backToFacts.click();
@@ -148,7 +150,7 @@ try{
     const session=await read('/api/v1/auth/session'),review=await read('/api/v1/integrations/climbing-ingest/review-authorization');
     return {sessionStatus:session.status,reviewStatus:review.status,sameUser:Boolean(session.body?.user?.id&&session.body.user.id===review.body?.topomareUserId)};
   });
-  await openSource('Cabo','text');
+  await openSource('Cabo','image');
   await openSource('Baía','image');
   report.passed=report.authenticated&&report.authorization?.sessionStatus===200&&report.authorization?.reviewStatus===200&&
     report.authorization?.sameUser&&report.mutations.length===0&&report.journeys.every(journey=>journey.passed);
