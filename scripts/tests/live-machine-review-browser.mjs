@@ -119,7 +119,7 @@ async function openSource(query,expectedKind){
   report.journeys.push(result);
   if(options.viewport==='mobile'){
     const backToFacts=await page.$('.focused-row-navigation button:nth-child(2)');if(backToFacts)await backToFacts.click();
-    await wait(200);
+    await page.waitForSelector('.focused-source .ant-drawer-content',{hidden:true,timeout:5000});
   }
   const back=await page.$('.fact-workspace > button');if(back)await back.click();
   await page.waitForSelector(search,{visible:true,timeout:30000});
