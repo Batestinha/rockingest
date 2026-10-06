@@ -89,6 +89,8 @@ async function openSource(query,expectedKind){
     const state=await page.evaluate(()=>({
       activeFacts:document.querySelectorAll('.adaptive-fact.active').length,
       imageHighlights:document.querySelectorAll('.source-fact-highlight').length,
+      visibleImageHighlights:[...document.querySelectorAll('.source-fact-highlight')].filter(node=>{const rect=node.getBoundingClientRect();
+        return rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight;}).length,
       textHighlights:document.querySelectorAll('.source-text-highlight').length,
       floatingPassages:document.querySelectorAll('.source-passage-overlay').length,
       passages:document.querySelectorAll('.evidence-passage').length,
@@ -98,7 +100,7 @@ async function openSource(query,expectedKind){
     }));
     result.candidates.push({reference,...state});
     const count=state.imageHighlights+state.textHighlights;
-    if(count>0){
+    if(count>0&&(!state.imageHighlights||state.visibleImageHighlights>0)){
       result.highlighted=true;result.highlightKind=state.imageHighlights?'image':'text';result.reference=reference;
       result.highlightScreenshot=await snapshot(`${query.toLocaleLowerCase().normalize('NFD').replace(/[^a-z0-9]+/gu,'-')}-highlighted`);
       if(options.viewport==='mobile'){
