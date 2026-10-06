@@ -493,7 +493,10 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
   let responseLength = 0;
   try {
     queueJob = await claimCodexJob(pool, workload);
-    if (!queueJob) return { action: "idle" };
+    if (!queueJob) {
+      await heavyLease.release("completed");
+      return { action: "idle" };
+    }
     const repairTask = codexRepairTask(queueJob);
 
     if (queueJob.resourceType === "training_campaign") {
@@ -625,7 +628,7 @@ async function runOnce(config: CodexCandidateAutomationConfig): Promise<Record<s
     if (queueJob) {
       if (code === "subscription_rate_limited") {
         nextRetryAt = (await rateLimitCodexJob(pool, queueJob, error)).toISOString();
-      } else if (code === "codex_auth_unavailable" || ["agent_auth_unavailable","agent_provider_unavailable","agent_subscription_unavailable","agent_connection_disabled","agent_assignment_unavailable","agent_workspace_paused"].includes(code)) {
+      } else if (code === "codex_auth_unavailable" || ["agent_auth_invalid","agent_auth_refresh_reused","agent_auth_expired","agent_auth_revoked","agent_account_busy","agent_account_cooldown","agent_auth_unavailable","agent_provider_unavailable","agent_subscription_unavailable","agent_connection_disabled","agent_assignment_unavailable","agent_workspace_paused"].includes(code)) {
         nextRetryAt = (await deferCodexJobForAuth(pool, queueJob, error)).toISOString();
         await recordCodexReadiness(pool, false, code);
       } else {
@@ -659,14 +662,23 @@ async function main(): Promise<void> {
     } catch {
       await recordCodexReadiness(pool, false, "codex_auth_unavailable").catch(() => undefined);
       console.error(JSON.stringify({ action: "degraded", errorCode: "codex_auth_unavailable" }));
+      console.log(JSON.stringify({schemaVersion:"topomare.worker-result.v1",outcome:"deferred",reason:"database_unavailable",retryAt:null}));
       if (config.runOnce) break;
       await sleep(config.pollIntervalSeconds * 1000);
       continue;
     }
     try {
-      console.log(JSON.stringify(await runOnce(config)));
+      const result = await runOnce(config);
+      console.log(JSON.stringify(result));
+      const action=String(result.action);
+      const outcome = result.nextRetryAt || ["paused","lease_busy","rate_limited","auth_degraded"].includes(action) ? "deferred"
+        : ["idle","no_longer_eligible","no_eligible_candidates"].includes(action) ? "idle"
+        : action==="failed" ? "failed" : result.more ? "progressed" : "completed";
+      console.log(JSON.stringify({schemaVersion:"topomare.worker-result.v1",outcome,
+        reason:result.errorCode ?? action,retryAt:result.nextRetryAt ?? null}));
     } catch (error) {
       console.error(JSON.stringify({ action: "error", errorCode: codexErrorCode(error) }));
+      console.log(JSON.stringify({schemaVersion:"topomare.worker-result.v1",outcome:"failed",reason:codexErrorCode(error),retryAt:null}));
     }
     if (config.runOnce) {
       break;

@@ -38,3 +38,10 @@ services:
       - apparmor=unconfined
       - seccomp=unconfined
       - systempaths=unconfined
+
+  agent-connection-check:
+    security_opt: !override
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined

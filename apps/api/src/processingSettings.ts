@@ -3,9 +3,9 @@ import {ProcessingSettingsSchema,AgentConnectionCapabilitiesSchema,TaskRoutingSc
   type TaskRouting,type ExactConfiguration} from '@topomare/rockingest-core';
 import {evidenceDate,EvidenceReviewError,type EvidenceClient} from './evidenceReviewStore.js';
 export const connectionProjection=`id,name,provider,access_type AS "accessType",endpoint,enabled,health,capabilities,
-  credential_file IS NOT NULL AS "hasCredential",last_error_code AS "lastErrorCode",last_checked_at AS "lastCheckedAt"`;
+  credential_file IS NOT NULL AS "hasCredential",auth_blocked_revision=configuration_revision AS "authBlocked",last_error_code AS "lastErrorCode",last_checked_at AS "lastCheckedAt"`;
 type ConnectionRow={id:string;provider:ExactConfiguration['provider'];accessType:string;endpoint:string|null;enabled:boolean;
-  hasCredential?:boolean;health:string;lastErrorCode?:string|null;lastCheckedAt?:Date|string|null;capabilities:Record<string,any>};
+  hasCredential?:boolean;authBlocked?:boolean;health:string;lastErrorCode?:string|null;lastCheckedAt?:Date|string|null;capabilities:Record<string,any>};
 export function assignmentRoutes(routing:TaskRouting,connectionId:string):string[]{
   return [...routing.preferredAccountId===connectionId?['global preference']:[],
     ...Object.entries(routing.tasks).filter(([,policy])=>taskConfigurations(policy).some(config=>config.accountPreferences.includes(connectionId))).map(([task])=>task)];
@@ -31,7 +31,7 @@ function activity(row:any={}){
 
 function observedProviderStatus(connection:ConnectionRow){
   const stored=connection.capabilities.providerStatus;
-  if(stored)return stored;
+  if(stored&&!connection.authBlocked)return stored;
   const code=connection.lastErrorCode??null;
   const state=connection.health==='ready'?'available':code?.includes('rate_limit')||code?.includes('quota')?'limited':
     code?.includes('auth')?'unavailable':'unknown';
@@ -56,9 +56,9 @@ export async function processingSettings(client:EvidenceClient){
     activity:activity(totals),
     connections:connections.map(connection=>{
       const archivedAt=connection.capabilities.archivedAt;
-      const {hasCredential,...publicConnection}=connection;
+      const {hasCredential,authBlocked,...publicConnection}=connection;
       return {...publicConnection,capabilities:AgentConnectionCapabilitiesSchema.strip().parse({...connection.capabilities,...archivedAt?{archivedAt:new Date(archivedAt).toISOString()}:{}}),
-        authenticationState:archivedAt?'disconnected':hasCredential||(connection as any).endpoint==='http://rockingest-local-model:8000/v1'?'connected':'not_connected',
+        authenticationState:archivedAt?'disconnected':authBlocked?'not_connected':hasCredential||(connection as any).endpoint==='http://rockingest-local-model:8000/v1'?'connected':'not_connected',
         credentialFingerprintSuffix:connection.capabilities.credentialFingerprintSuffix??null,
         assignedRoutes:assignmentRoutes(routing,connection.id),
         activity:activity(byConnection.find(item=>item.id===connection.id)),providerStatus:observedProviderStatus(connection),

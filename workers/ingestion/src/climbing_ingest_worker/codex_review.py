@@ -1608,6 +1608,8 @@ def auto_review_once(
                 prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
                 images = tuple(Path(item["codexImagePath"]) for item in staged_context["contexts"])
                 prompt = _runtime_review_prompt(staged_context)
+                if queue_job.input_payload.get('fixtureEvidenceRefresh'):
+                    prompt += "\nRepair evidence refresh: missing-candidate feedback needs a structured expectedFact with entityType, displayName, sourcePageId, exact sourceText and extractionVersion. Inspect the source; do not infer facts from previous feedback prose or invent an expectation."
                 for attempt in range(2):
                     try:
                         stage = "codex_exec"
@@ -1760,8 +1762,14 @@ def auto_review_loop(
             result = auto_review_once(database_url, timeout_seconds=timeout_seconds, mode=mode,
                                       source_document_id=source_document_id)
             print(json.dumps(_jsonable(result), sort_keys=True), flush=True)
+            from .worker_result import emit_result
+            action=result['action']
+            outcome='completed' if action=='reviewed_pages' else 'idle' if action=='idle' else 'failed' if action=='failed' else 'deferred'
+            emit_result(outcome,result.get('errorCode') or action,result.get('nextRetryAt'))
         except Exception as error:
             print(json.dumps({"action": "error", "errorCode": sanitized_error_code(error)}), file=sys.stderr, flush=True)
+            from .worker_result import emit_result
+            emit_result('failed',sanitized_error_code(error))
         if run_once:
             return
         time.sleep(poll_interval_seconds)

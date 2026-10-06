@@ -19,7 +19,7 @@ EXECUTION_URL=os.environ.get('AGENT_RUNTIME_TEST_EXECUTION_DATABASE_URL') or URL
 class AgentRuntimePostgresTest(unittest.TestCase):
     def setUp(self):
         from urllib.parse import urlsplit
-        self.assertEqual(urlsplit(URL).hostname,'rockingest-native-db-vnhoul')
+        self.assertIn(urlsplit(URL).hostname,{'rockingest-native-db-vnhoul','rockingest-heavy-lane-test-db','rockingest-heavy-lane-role-db'})
         with psycopg.connect(URL) as conn:
             self.assertEqual(conn.execute('SELECT current_database()').fetchone()[0],'climbing_guide_ingest')
             self.original=conn.execute('SELECT assignments,revision,routing FROM processing_settings WHERE singleton').fetchone()

@@ -135,7 +135,7 @@ def image_identity(reference):
                           capture=True))
 
 
-def build_role(role, commit, source_dir, bundle):
+def build_role(role, commit, source_dir, bundle, builder="default"):
     _, dockerfile = ROLES[role]
     tag = f"rockingest-direct/{role}:{commit}"
     try:
@@ -148,7 +148,7 @@ def build_role(role, commit, source_dir, bundle):
         print(f"reuse completed build: {role} {inspected['Id']}", flush=True)
         return tag
     print(f"build once: {role} for {commit}", flush=True)
-    run("docker", "buildx", "build", "--builder", "default",
+    run("docker", "buildx", "build", "--builder", builder, "--load",
         "--progress=plain", "--tag", tag,
         "--label", f"org.opencontainers.image.revision={commit}",
         "--build-context", f"rockingest-inputs={INPUTS}",
@@ -346,6 +346,7 @@ def main():
     parser.add_argument("--role", action="append", choices=ROLES, default=[])
     parser.add_argument("--reuse", action="append", default=[], metavar="ROLE=IMAGE")
     parser.add_argument("--migrate", action="store_true")
+    parser.add_argument("--builder", default="default", help="Task-specific buildx builder; completed images are always loaded")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("run as root")
@@ -377,7 +378,7 @@ def main():
             return
         images = dict(reused)
         for role in dict.fromkeys(args.role):
-            images[role] = build_role(role, commit, source_dir, bundle)
+            images[role] = build_role(role, commit, source_dir, bundle, args.builder)
         if args.action == "deploy":
             activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate)
 

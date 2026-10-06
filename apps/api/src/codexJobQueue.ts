@@ -17,6 +17,10 @@ type Queryable = Pick<Pool | PoolClient, "query">;
 // targeted re-OCR cannot release candidate work prematurely.
 export const CODEX_ADJUDICATION_GATE_SQL = `(
   rockingest_automation_allowed()
+  AND (workload NOT IN('runtime_review','candidate_review','targeted_repair','parser_patch') OR
+    (rockingest_task_readiness(CASE WHEN workload='parser_patch' THEN 'parser_repair' ELSE workload END)->>'ready')::boolean)
+  AND (workload<>'parser_patch' OR EXISTS(SELECT 1 FROM parser_gap_clusters c
+    WHERE c.id=codex_jobs.resource_id AND c.fixture_readiness='ready'))
   AND (resource_type NOT IN ('ingestion_run','candidate','source_page','source_page_decision','fact_feedback')
     OR rockingest_cycle_allowed(CASE
       WHEN resource_type='ingestion_run' THEN resource_id

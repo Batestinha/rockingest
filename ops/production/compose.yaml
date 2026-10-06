@@ -423,6 +423,41 @@ services:
     mem_limit: 1536m
     cpus: 1.0
 
+  agent-connection-check:
+    <<: *hardened
+    # The unprivileged Codex sandbox creates its registry in private /tmp.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-once
+    environment:
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
   codex-topo-records:
     <<: *hardened
     # Codex bwrap creates its mount registry under /tmp as the child UID.

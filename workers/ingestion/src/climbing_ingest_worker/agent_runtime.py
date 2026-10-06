@@ -31,7 +31,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from . import task_routing, native_reasoning
+from . import task_routing, native_reasoning, agent_readiness
 
 MAX_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
@@ -43,15 +43,17 @@ _last_result: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar("a
 
 
 class AgentError(RuntimeError):
-    def __init__(self, code: str, *, retryable: bool = False):
+    def __init__(self, code: str, *, retryable: bool = False, retry_after_seconds: int = 0):
         self.error_code = code
         self.retryable = retryable
+        self.retry_after_seconds = max(0, min(604800, retry_after_seconds))
         super().__init__(code)
 
 
 WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable','agent_model_unavailable',
     'agent_connection_disabled','agent_workspace_paused','agent_assignment_unavailable',
-    'subscription_rate_limited','agent_test_waiting'}
+    'subscription_rate_limited','agent_test_waiting','agent_account_cooldown','agent_account_busy',
+    *agent_readiness.AUTH_ERRORS}
 
 
 def is_waiting_error(error: Exception) -> bool:
@@ -66,8 +68,39 @@ def subscription_failure(stdout: str, stderr: str) -> AgentError:
         code in text for code in ('model_not_found','model_not_supported')):
         return AgentError('agent_model_unavailable',retryable=True)
     if any(code in text for code in ('rate_limit_exceeded','usage_limit_reached','rate limit','hit your usage limit')):
-        return AgentError('subscription_rate_limited',retryable=True)
-    if any(code in text for code in ('invalid_grant','not logged in','login required','unauthorized')):
+        # Official clients may include a structured retry delay/reset time in
+        # their error event. Consume only that bounded value, never log errors.
+        delay = 0
+        def retry_hint(value: Any) -> None:
+            nonlocal delay
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if key in {'retry_after_seconds', 'retry_after'} and isinstance(item, (int, float)):
+                        if 0 < item <= 604800:
+                            delay = max(delay, int(item) + 1)
+                    elif key in {'resets_at', 'reset_at'} and isinstance(item, (int, float)):
+                        seconds = item - time.time()
+                        if 0 < seconds <= 604800:
+                            delay = max(delay, int(seconds) + 1)
+                    elif isinstance(item, (dict, list)):
+                        retry_hint(item)
+            elif isinstance(value, list):
+                for item in value:
+                    retry_hint(item)
+        for line in (stdout + '\n' + stderr).splitlines():
+            try:
+                retry_hint(json.loads(line))
+            except (ValueError, RecursionError):
+                pass
+        return AgentError('subscription_rate_limited',retryable=True,retry_after_seconds=delay)
+    for patterns, code in [
+        (('refresh_token_reused','refresh token has already been used','refresh token reused'), 'agent_auth_refresh_reused'),
+        (('token_revoked','token has been revoked','credentials revoked'), 'agent_auth_revoked'),
+        (('refresh_token_expired','refresh token expired','refresh token has expired'), 'agent_auth_expired'),
+        (('invalid_grant','invalid refresh token'), 'agent_auth_invalid')]:
+        if any(pattern in text for pattern in patterns):
+            return AgentError(code,retryable=True)
+    if any(code in text for code in ('not logged in','login required','unauthorized')):
         return AgentError('agent_auth_unavailable',retryable=True)
     return AgentError('agent_subscription_unavailable',retryable=True)
 
@@ -172,7 +205,16 @@ def api_post(url: str, headers: dict[str, str], payload: dict[str, Any], timeout
         code = "agent_auth_unavailable" if error.code in {401, 403} else (
             "subscription_rate_limited" if error.code == 429 else (
                 "agent_provider_unavailable" if error.code >= 500 else "agent_request_rejected"))
-        raise AgentError(code, retryable=error.code in {401, 403, 429} or error.code >= 500) from None
+        delay=0
+        retry_after=error.headers.get('Retry-After','') if error.headers else ''
+        try:
+            delay=int(retry_after)
+        except ValueError:
+            try:
+                from email.utils import parsedate_to_datetime
+                delay=max(0,int((parsedate_to_datetime(retry_after)-datetime.now(timezone.utc)).total_seconds()))
+            except (TypeError,ValueError,OverflowError):pass
+        raise AgentError(code, retryable=error.code in {401, 403, 429} or error.code >= 500, retry_after_seconds=delay) from None
     except (TimeoutError, urllib.error.URLError):
         raise AgentError("agent_provider_unavailable", retryable=True) from None
     if not isinstance(value, dict):
@@ -583,70 +625,79 @@ def execute_agent(database_url: str, request: AgentRequest,
         effective_request=dataclasses.replace(request,reasoning_settings=native_settings,timeout_seconds=remaining,max_output_tokens=output_tokens)
         selection_reason='test' if assignment_override else 'preferred' if choice.get('basis')=='primary' else 'fallback'
         selection_evidence={key:choice[key] for key in ('basis','reason','assessed','passed','failed','position') if key in choice}
-        with psycopg.connect(database_url, row_factory=dict_row) as conn:
-            with conn.transaction():
-                conn.execute("UPDATE agent_calls SET state='interrupted',error_code='agent_interrupted',finished_at=now() WHERE state='running' AND lease_expires_at<now()")
-                paused = conn.execute("SELECT value_json FROM runtime_settings WHERE key='automation.safeModeEnabled'").fetchone()
-                control = conn.execute("SELECT state FROM source_automation_controls WHERE singleton").fetchone()
-                if paused and paused["value_json"] is True or control and control["state"] == "suspended":
-                    raise AgentError("agent_workspace_paused", retryable=True)
-                if not connection:
-                    last_error = AgentError("agent_connection_disabled", retryable=True)
-                    continue
-                # Serialize claiming work with disconnect, which holds the same row lock.
-                current=conn.execute('SELECT * FROM agent_connections WHERE id=%s FOR UPDATE',
-                                     [connection['id']]).fetchone()
-                if not current or not current['enabled'] or (not current['credential_file'] and not task_routing.local_account(current)):
-                    last_error=AgentError('agent_connection_disabled',retryable=True)
-                    continue
-                connection=dict(current)
-                model = choice["model"]
-                try:request_settings(connection,model,effective_request)
-                except AgentError as error:
-                    last_error=error
-                    continue
-                config_key=task_routing.configuration_key(connection,model,native_settings)
-                if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
-                call_id = str(uuid4())
-                conn.execute("""INSERT INTO agent_calls(id,task,job_id,connection_id,model,reasoning_effort,selection_reason,
-                    settings_revision,state,input_sha256,reserved_usd,lease_expires_at,reasoning_budget,configuration_key,case_key,routing_evidence,reasoning_settings)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,0,now()+(%s * interval '1 second'),%s,%s,%s,%s,%s)""",
-                    [call_id,request.task,request.job_id,connection['id'],model,configured_effort,selection_reason,
-                     settings['revision'],digest,effective_request.timeout_seconds+60,budget if budget is not None and budget>=0 else None,config_key,case_key,Jsonb(selection_evidence),Jsonb(native_settings)])
-        try:
-            text, usage = native_api(connection,model,effective_request) if connection['access_type']=='api' else subscription(
-                connection,model,effective_request,openai_executor)
-            usage=reported_usage(usage)
-            if not isinstance(text, str) or not text.strip():
-                raise AgentError("agent_empty_output", retryable=True)
-            if request.expect_json:
-                strict_json(text)
-            if request.output_schema:
-                from jsonschema import validate, ValidationError
-                try:
-                    validate(strict_json(text), request.output_schema)
-                except ValidationError:
-                    raise AgentError("agent_schema_mismatch", retryable=True) from None
-            with psycopg.connect(database_url) as conn:
-                completed=conn.execute("UPDATE agent_calls SET state='succeeded',usage=%s,finished_at=now() WHERE id=%s AND state='running'", [Jsonb(usage),call_id])
-                if completed.rowcount!=1:raise AgentError('agent_attempt_lease_lost',retryable=True)
-                conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)", [call_id, hashlib.sha256(text.strip().encode()).hexdigest()])
-                conn.execute("UPDATE agent_connections SET health='ready',last_error_code=NULL,last_checked_at=now(),cooldown_until=NULL WHERE id=%s", [connection["id"]])
-            result = AgentResult(text.strip(), usage, str(connection["id"]), connection["provider"],
-                                 connection["access_type"], model, call_id, settings["revision"],configured_effort,budget,native_settings)
-            _last_result.set(result.metadata())
-            return result
-        except Exception as error:
-            last_error = error if isinstance(error, AgentError) else AgentError("agent_execution_failed", retryable=True)
-            with psycopg.connect(database_url) as conn:
-                conn.execute("UPDATE agent_calls SET state='failed',error_code=%s,finished_at=now() WHERE id=%s AND state='running'", [last_error.error_code, call_id])
-                model_specific=last_error.error_code in {'agent_model_unavailable','agent_reasoning_effort_invalid','agent_schema_mismatch','agent_vision_test_failed'}
-                cooldown=0 if model_specific else 900 if last_error.error_code=='agent_auth_unavailable' else 300 if last_error.error_code=='subscription_rate_limited' else 60
-                conn.execute("""UPDATE agent_connections SET health='waiting',last_error_code=%s,last_checked_at=now(),
-                    cooldown_until=now()+(%s * interval '1 second') WHERE id=%s""", [last_error.error_code,cooldown,connection["id"]])
-            if not model_specific:attempted_accounts.add(str(connection['id']))
-            if not last_error.retryable and not model_specific:
-                raise last_error from None
+        with agent_readiness.account_lease(database_url,str(connection['id'])) as acquired:
+            if not acquired:
+                last_error=AgentError('agent_account_busy',retryable=True)
+                continue
+            with psycopg.connect(database_url, row_factory=dict_row) as conn:
+                with conn.transaction():
+                    conn.execute("UPDATE agent_calls SET state='interrupted',error_code='agent_interrupted',finished_at=now() WHERE state='running' AND lease_expires_at<now()")
+                    paused = conn.execute("SELECT value_json FROM runtime_settings WHERE key='automation.safeModeEnabled'").fetchone()
+                    control = conn.execute("SELECT state FROM source_automation_controls WHERE singleton").fetchone()
+                    if paused and paused["value_json"] is True or control and control["state"] == "suspended":
+                        raise AgentError("agent_workspace_paused", retryable=True)
+                    if not connection:
+                        last_error = AgentError("agent_connection_disabled", retryable=True)
+                        continue
+                    # Serialize claiming work with disconnect, which holds the same row lock.
+                    current=conn.execute('SELECT * FROM agent_connections WHERE id=%s FOR UPDATE',
+                                         [connection['id']]).fetchone()
+                    if not current or not current['enabled'] or (not current['credential_file'] and not task_routing.local_account(current)):
+                        last_error=AgentError('agent_connection_disabled',retryable=True)
+                        continue
+                    connection=dict(current)
+                    reason=agent_readiness.unavailable_reason(connection)
+                    if reason:
+                        last_error=AgentError(reason,retryable=True)
+                        continue
+                    if assignment_override and assignment_override.get('connectionRevision',connection['configuration_revision'])!=connection['configuration_revision']:
+                        last_error=AgentError('agent_check_superseded')
+                        continue
+                    model = choice["model"]
+                    try:request_settings(connection,model,effective_request)
+                    except AgentError as error:
+                        last_error=error
+                        continue
+                    config_key=task_routing.configuration_key(connection,model,native_settings)
+                    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model):raise AgentError('agent_model_invalid')
+                    call_id = str(uuid4())
+                    conn.execute("""INSERT INTO agent_calls(id,task,job_id,connection_id,model,reasoning_effort,selection_reason,
+                        settings_revision,state,input_sha256,reserved_usd,lease_expires_at,reasoning_budget,configuration_key,case_key,routing_evidence,reasoning_settings)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,0,now()+(%s * interval '1 second'),%s,%s,%s,%s,%s)""",
+                        [call_id,request.task,request.job_id,connection['id'],model,configured_effort,selection_reason,
+                         settings['revision'],digest,effective_request.timeout_seconds+60,budget if budget is not None and budget>=0 else None,config_key,case_key,Jsonb(selection_evidence),Jsonb(native_settings)])
+            try:
+                text, usage = native_api(connection,model,effective_request) if connection['access_type']=='api' else subscription(
+                    connection,model,effective_request,openai_executor)
+                usage=reported_usage(usage)
+                if not isinstance(text, str) or not text.strip():
+                    raise AgentError("agent_empty_output", retryable=True)
+                if request.expect_json:
+                    strict_json(text)
+                if request.output_schema:
+                    from jsonschema import validate, ValidationError
+                    try:
+                        validate(strict_json(text), request.output_schema)
+                    except ValidationError:
+                        raise AgentError("agent_schema_mismatch", retryable=True) from None
+                with psycopg.connect(database_url) as conn:
+                    completed=conn.execute("UPDATE agent_calls SET state='succeeded',usage=%s,finished_at=now() WHERE id=%s AND state='running'", [Jsonb(usage),call_id])
+                    if completed.rowcount!=1:raise AgentError('agent_attempt_lease_lost',retryable=True)
+                    conn.execute("INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES(%s,%s)", [call_id, hashlib.sha256(text.strip().encode()).hexdigest()])
+                    agent_readiness.record_success(conn,connection)
+                result = AgentResult(text.strip(), usage, str(connection["id"]), connection["provider"],
+                                     connection["access_type"], model, call_id, settings["revision"],configured_effort,budget,native_settings)
+                _last_result.set(result.metadata())
+                return result
+            except Exception as error:
+                last_error = error if isinstance(error, AgentError) else AgentError("agent_execution_failed", retryable=True)
+                with psycopg.connect(database_url) as conn:
+                    conn.execute("UPDATE agent_calls SET state='failed',error_code=%s,finished_at=now() WHERE id=%s AND state='running'", [last_error.error_code, call_id])
+                    model_specific=last_error.error_code in agent_readiness.MODEL_ERRORS
+                    agent_readiness.record_failure(conn,connection,last_error.error_code,last_error.retry_after_seconds)
+                if not model_specific:attempted_accounts.add(str(connection['id']))
+                if not last_error.retryable and not model_specific:
+                    raise last_error from None
     raise last_error or AgentError("agent_assignment_unavailable", retryable=True)
 
 

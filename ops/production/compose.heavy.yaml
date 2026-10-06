@@ -38,3 +38,7 @@ services:
     restart: "no"
     environment:
       CODEX_CANDIDATE_AUTOMATION_RUN_ONCE: "true"
+
+  agent-connection-check:
+    profiles: [heavy]
+    restart: "no"

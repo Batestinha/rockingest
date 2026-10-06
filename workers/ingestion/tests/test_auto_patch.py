@@ -337,18 +337,11 @@ class AutoPatchFixtureTest(unittest.TestCase):
         self.assertIn("eligible_cluster.status = 'eligible'", sql)
         self.assertIn("er.cluster_id = eligible_cluster.id", sql)
         self.assertIn("er.status = ANY(%s)", sql)
-        self.assertIn("er.status <> 'verified'", sql)
-        self.assertIn("freshness_evidence.cluster_id = eligible_cluster.id", sql)
         self.assertIn("e.cluster_id = eligible_cluster.id", sql)
 
-    def test_verified_patch_runs_only_suppress_current_evidence(self) -> None:
-        sql = active_patch_run_suppresses_queue_sql("c", "r")
+    def test_verified_patch_run_keeps_the_single_live_intent_until_terminal(self) -> None:
+        self.assertEqual(active_patch_run_suppresses_queue_sql("c","r"),"r.status = ANY(%s)")
 
-        self.assertIn("r.status = ANY(%s)", sql)
-        self.assertIn("r.status <> 'verified'", sql)
-        self.assertIn("parser_gap_evidence freshness_evidence", sql)
-        self.assertIn("freshness_evidence.cluster_id = c.id", sql)
-        self.assertIn("COALESCE(r.completed_at, r.updated_at, r.created_at)", sql)
 
     def test_changed_files_expands_generated_fixture_files(self) -> None:
         with TemporaryDirectory() as temp_dir:

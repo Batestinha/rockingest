@@ -489,6 +489,12 @@ DO $$ BEGIN
         AND table_name='agent_connections' AND column_name='cooldown_until') THEN
       GRANT UPDATE(cooldown_until) ON agent_connections TO climbing_runtime;
     END IF;
+    IF EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='agent_connections' AND column_name='failure_streak') THEN
+      GRANT UPDATE(auth_state,auth_last_error_code,auth_blocked_revision,failure_streak,configuration_revision,authenticated_at) ON agent_connections TO climbing_runtime;
+      GRANT EXECUTE ON FUNCTION rockingest_account_ready(agent_connections),rockingest_task_accounts(text),
+        rockingest_task_readiness(text) TO climbing_runtime,climbing_api;
+    END IF;
     GRANT SELECT,UPDATE ON processing_settings TO climbing_api;
     GRANT SELECT,UPDATE(singleton) ON processing_settings TO climbing_runtime;
     GRANT SELECT,INSERT,UPDATE ON agent_calls TO climbing_runtime;
@@ -734,6 +740,9 @@ BEGIN
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_review_recovery_burst_candidates()')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_cycle_allowed(uuid)')
        AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_automation_allowed()')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_account_ready(agent_connections)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_accounts(text)')
+       AND procedure.oid IS DISTINCT FROM to_regprocedure('public.rockingest_task_readiness(text)')
        AND (
          has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
          OR has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')

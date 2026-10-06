@@ -23,7 +23,10 @@ class AgentRuntimeTest(unittest.TestCase):
             ('The selected model is not supported for this account.','agent_model_unavailable'),
             ('model_not_found','agent_model_unavailable'),
             ('usage_limit_reached','subscription_rate_limited'),
-            ('invalid_grant','agent_auth_unavailable'),
+            ('invalid_grant','agent_auth_invalid'),
+            ('refresh token has already been used','agent_auth_refresh_reused'),
+            ('refresh_token_expired','agent_auth_expired'),
+            ('token_revoked','agent_auth_revoked'),
             ('Unknown native client failure','agent_subscription_unavailable'),
         ]
         for message,expected in cases:
@@ -35,6 +38,13 @@ class AgentRuntimeTest(unittest.TestCase):
                     self.assertNotIn(secret,str(error))
                     self.assertTrue(error.retryable)
                     self.assertTrue(is_waiting_error(error))
+
+    def test_native_rate_limit_preserves_provider_retry_hint(self):
+        error=subscription_failure(json.dumps({'type':'error','error':{
+            'code':'usage_limit_reached','retry_after_seconds':7200}}),'')
+        self.assertEqual(error.error_code,'subscription_rate_limited')
+        self.assertGreaterEqual(error.retry_after_seconds,7200)
+        self.assertLess(error.retry_after_seconds,7202)
 
     def test_local_model_is_optional_and_only_uses_the_commissioned_internal_endpoint(self):
         with TemporaryDirectory() as temp:

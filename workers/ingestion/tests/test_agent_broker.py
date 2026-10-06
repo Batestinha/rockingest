@@ -26,8 +26,8 @@ class FakeConnection:
         self.calls.append((statement, values))
         if "SELECT EXISTS" in statement:
             return types.SimpleNamespace(fetchone=lambda: {"ready": self.another_model_ready})
-        if "SELECT 1 FROM agent_connection_tests" in statement:
-            return types.SimpleNamespace(fetchone=lambda: {"present": 1})
+        if "SELECT connection_revision FROM agent_connection_tests" in statement:
+            return types.SimpleNamespace(fetchone=lambda: {"connection_revision": 1})
         if "SELECT capabilities FROM agent_connections" in statement:
             return types.SimpleNamespace(fetchone=lambda: {"capabilities": {}})
         return types.SimpleNamespace(rowcount=1)
@@ -95,7 +95,7 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
         with patch.object(agent_broker, "connection", return_value=row), \
              patch.object(agent_broker, "_catalog_request", side_effect=AgentError("agent_catalog_unavailable")), \
              patch.object(agent_broker, "connect", return_value=CatalogConnection()):
-            result = agent_broker.refresh_model_catalog("connection-1")
+            result = agent_broker._refresh_model_catalog("connection-1")
         self.assertEqual(result, {"state": "stale", "modelCount": 1, "errorCode": "agent_catalog_unavailable"})
         patch_value = captured[0].obj
         self.assertEqual(patch_value["modelCatalog"]["models"], ["gpt-6-luna"])
@@ -111,7 +111,7 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
 
         connection_update = next(call for call in connection.calls if "UPDATE agent_connections" in call[0])
         test_update = next(call for call in connection.calls if "UPDATE agent_connection_tests" in call[0])
-        self.assertEqual(connection_update[1], ["ready", None, "connection-1"])
+        self.assertEqual(connection_update[1], ["ready", None, "connection-1", 1])
         self.assertEqual(test_update[1], ["failed", 3600, "agent_model_unavailable", "failed", "test-1"])
         self.assertIn("lease_expires_at=NULL", test_update[0])
 
@@ -125,7 +125,7 @@ class AgentBrokerConnectionTestPolicy(unittest.TestCase):
 
         connection_update = next(call for call in connection.calls if "UPDATE agent_connections" in call[0])
         test_update = next(call for call in connection.calls if "UPDATE agent_connection_tests" in call[0])
-        self.assertEqual(connection_update[1], ["waiting", "agent_model_unavailable", "connection-1"])
+        self.assertEqual(connection_update[1], ["waiting", "agent_model_unavailable", "connection-1", 1])
         self.assertEqual(test_update[1][0], "failed")
 
     def test_retryable_canary_stays_queued_for_a_later_success(self) -> None:

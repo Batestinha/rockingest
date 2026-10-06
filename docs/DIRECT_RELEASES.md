@@ -31,8 +31,10 @@ change together with the schema.
 
 Each role is tagged `rockingest-direct/ROLE:COMMIT`. The command checks for an
 existing image before building and keeps completed images after any later
-failure. It uses Docker's built-in builder, which writes directly to the local
-image store without a multi-gigabyte tar export. Other roles retain their current image references. Use
+failure. `--builder NAME` selects a disposable task builder and loads its completed
+images into the local store; the default remains Docker's built-in builder. Run
+host builds through `topomare-guarded-build` with expected storage growth and
+remove only the task builder after retaining its completed images. Other roles retain their current image references. Use
 `--reuse ROLE=IMAGE` to select an already built image without rebuilding it.
 The source bundle and release directory are also stored by commit. A failed
 activation restores the previous environment and running images. The command
@@ -65,7 +67,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 065.
+The recovery verifier accepts exact supported migration prefixes through 067.
 Migration 062 adds versioned task policies and immutable, independently attributed
 task assessments. Releases containing it update the database recovery image as
 well as the API, web, ingestion and automation roles.
@@ -155,3 +157,30 @@ activation step fails, the deployer retains the new release environment and the
 `native-migration.done` marker. Resume that exact release to finish activation;
 completed images are reused. A rollback to v2 requires its retained database
 backup, not merely restarting the previous image.
+
+## Account admission and truthful heavy-work outcomes (066–067)
+
+Deploy Platform's compatible workload reader and host tools first, then add the
+reviewed `rockingest-connection-check` profile job. It runs one 180-second canary
+in the background heavy lane with a 1536 MiB reservation. The private broker no
+longer polls or executes tests by itself. Every native call, including overrides
+and catalog refresh, shares the account lock. Terminal authentication failures
+remain blocked until a credential revision or explicit connection retest;
+transient failures wait 15, 30, then 60 minutes, honoring longer provider delays.
+
+Deploy changed `api`, `automation`, and `database` roles with `--migrate` for 066
+and 067. Database changes extend the retained recovery verifier. The fixture
+preflight checks source-bound structured expectations before starting a repair.
+It retains the oldest unstarted repair intent, records superseded duplicates,
+and requests one fresh structured review per changed evidence set. Human
+approvals, source files, successful model passes, and old attempt receipts stay
+intact. Failed repairs require changed evidence or an explicit technical retry;
+time alone cannot start the same repair again.
+
+The v5 probe reports queued, active and blocked counts with oldest timestamps
+and safe reason codes. Worker result v1 distinguishes completion, progress,
+deferral, idleness and failure. Exit zero alone is only a legacy success signal;
+a failed process always overrides its claimed result. After activation, observe
+at least 30 minutes for repeated canaries, empty repair launches and misleading
+completion entries. If credentials need human sign-in, leave source jobs intact
+and report that blocker rather than resetting processing.

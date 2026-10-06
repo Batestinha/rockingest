@@ -14,6 +14,7 @@ from .codex_environment import (copy_storage_file_into_workspace, codex_child_pr
                                 disposable_codex_directory, prepare_codex_workspace)
 from .codex_jobs import sanitized_error_code
 from .heavy_job import heavy_job_lease
+from .worker_result import emit_result
 
 SCHEMA = {"type": "object", "properties": {"supported": {"type": "boolean"},
     "rationale": {"type": "string", "maxLength": 2000}},
@@ -26,6 +27,9 @@ def run_once(database_url: str) -> bool:
             WHERE (state='queued' AND next_retry_at<=now()) OR
                   (state='running' AND lease_expires_at<now()) ORDER BY created_at,id LIMIT 1""").fetchone()
         if not pending:
+            return False
+        readiness = conn.execute("SELECT rockingest_task_readiness('fact_correction') AS value").fetchone()['value']
+        if not readiness['ready']:
             return False
         with heavy_job_lease(database_url, workload='runtime_review', run_id=str(pending['id'])) as acquired:
             if not acquired:
@@ -47,6 +51,7 @@ def run_once(database_url: str) -> bool:
                     WHERE d.id=%s AND d.decision='corrected'""", [job['decision_id']]).fetchone()
                 if not live or live['retired'] or live['purging'] or live['ended']:
                     conn.execute("UPDATE fact_correction_jobs SET state='cancelled',lease_expires_at=NULL,updated_at=now() WHERE id=%s", [job['id']])
+                    emit_result('idle','correction_no_longer_eligible')
                     return True
                 if live['sha256'] != source['sourceSha256'] or live['evidence_sha256'] != source['citation']['evidenceSha256']:
                     raise ValueError('correction_source_binding_changed')
@@ -76,6 +81,7 @@ def run_once(database_url: str) -> bool:
                         VALUES(%s,%s,%s,%s,%s) ON CONFLICT(decision_id,evidence_sha256) DO NOTHING""",
                         [job['decision_id'],result.call_id,live['evidence_sha256'],response['supported'],response['rationale']])
                     conn.execute("UPDATE fact_correction_jobs SET state='succeeded',lease_expires_at=NULL,error_code=NULL,updated_at=now() WHERE id=%s",[job['id']])
+                emit_result('completed','correction_verified')
             except Exception as error:
                 waiting = is_waiting_error(error)
                 attempts = int(job['attempt_count']) - int(waiting)
@@ -84,7 +90,8 @@ def run_once(database_url: str) -> bool:
                 # reviewer having to start or resume technical work.
                 if attempts >= 4:
                     attempts, delay = 0, 24*3600
-                conn.execute("""UPDATE fact_correction_jobs SET state='queued',attempt_count=%s,
+                retry = conn.execute("""UPDATE fact_correction_jobs SET state='queued',attempt_count=%s,
                     next_retry_at=now()+(%s*interval '1 second'),lease_expires_at=NULL,error_code=%s,updated_at=now()
-                    WHERE id=%s""", [attempts,delay,sanitized_error_code(error),job['id']])
+                    WHERE id=%s RETURNING next_retry_at""", [attempts,delay,sanitized_error_code(error),job['id']]).fetchone()
+                emit_result('deferred' if waiting else 'failed',sanitized_error_code(error),retry['next_retry_at'].isoformat())
             return True

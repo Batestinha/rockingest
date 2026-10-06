@@ -45,7 +45,8 @@ from .codex_jobs import (
 from .config import WorkerConfig
 from .host_pressure import automation_pause_reason
 from .heavy_job import heavy_job_lease
-from .agent_runtime import is_waiting_error
+from .agent_runtime import is_waiting_error, AgentError
+from .worker_result import emit_result
 from .parser_version import DETERMINISTIC_PARSER_VERSION
 from .local_promotion import export_candidate, resolve_local_base, retain_trigger_fixtures
 
@@ -126,21 +127,8 @@ EXISTS (
 
 
 def active_patch_run_suppresses_queue_sql(cluster_alias: str, run_alias: str) -> str:
-    return f"""
-(
-  {run_alias}.status = ANY(%s)
-  AND (
-    {run_alias}.status <> 'verified'
-    OR NOT EXISTS (
-      SELECT 1
-      FROM parser_gap_evidence freshness_evidence
-      WHERE freshness_evidence.cluster_id = {cluster_alias}.id
-      GROUP BY freshness_evidence.cluster_id
-      HAVING MAX(GREATEST(freshness_evidence.created_at, freshness_evidence.updated_at))
-        > COALESCE({run_alias}.completed_at, {run_alias}.updated_at, {run_alias}.created_at)
-    )
-  )
-)"""
+    return f"{run_alias}.status = ANY(%s)"
+
 
 
 def active_campaign_eligible_cluster_exists_sql(cluster_alias: str) -> str:
@@ -675,6 +663,67 @@ def ensure_git_safe_directory(repo: Path) -> None:
         raise RuntimeError(result["stderr"] or result["stdout"] or f"Could not mark {repo} as a safe git directory.")
 
 
+def reconcile_fixture_readiness(config: AutoPatchConfig) -> int:
+    """Validate changed expectations before Git, evaluation or provider work."""
+    from types import SimpleNamespace
+    from psycopg.types.json import Jsonb
+    from .component_evaluation import COMPONENTS, validate_fixture
+    with connect(config.database_url) as conn:
+        clusters=conn.execute("""SELECT * FROM parser_gap_clusters c WHERE fixture_readiness='pending'
+            AND (c.eligibility_json->>'eligible'='true' OR c.eligibility_json->>'blockedReason'='fixture_evidence_missing'
+              OR EXISTS(SELECT 1 FROM auto_patch_runs r WHERE r.cluster_id=c.id AND r.status='queued'))
+            ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 25""").fetchall()
+        for cluster in clusters:
+            rows=load_gap_evidence(config,SimpleNamespace(cluster_id=str(cluster['id'])))
+            # Ignore row IDs/timestamps: importing the same finding again is not
+            # new source evidence and must not launch another review or repair.
+            semantic=[{key:row.get(key) for key in ('source_document_id','source_page_id','parser_version',
+                'extraction_version','human_status','finding_type','entity_type','current_value_json',
+                'suggested_value_json','text_content','artifact','review_page_image_checked')} for row in rows]
+            canonical_rows=sorted(set(json.dumps(row,sort_keys=True,default=str) for row in semantic))
+            digest=hashlib.sha256(json.dumps(canonical_rows).encode()).hexdigest()
+            ready=False
+            for row in rows:
+                if cluster['component'] in COMPONENTS:
+                    fixture=(row.get('suggested_value_json') or {}).get('componentFixture')
+                    if row.get('human_status') in {'accepted','useful','implemented'} and isinstance(fixture,dict):
+                        try:
+                            validate_fixture(fixture)
+                            ready=True
+                        except (ValueError,TypeError,KeyError):pass
+                elif fixture_expectation(row,row.get('extraction_version') or row.get('parser_version') or cluster['parser_version']):
+                    ready=True
+            policy=dict(cluster['eligibility_json'] or {})
+            if not ready:
+                policy.update(eligible=False,blockedReason='fixture_evidence_missing')
+            elif policy.get('blockedReason')=='fixture_evidence_missing':
+                policy.pop('blockedReason',None)
+                policy['eligible']=(cluster['accepted_count']>=policy.get('acceptedThreshold',1)
+                    and cluster['source_document_count']>=policy.get('sourceDocumentThreshold',1)
+                    and cluster['rejected_count']<=policy.get('maxRejected',1))
+            conn.execute("""UPDATE parser_gap_clusters SET fixture_readiness=%s,fixture_evidence_digest=%s,
+                eligibility_json=%s,status=CASE WHEN NOT %s THEN 'blocked'
+                  WHEN status='blocked' AND %s THEN 'eligible' ELSE status END,updated_at=now() WHERE id=%s""",
+                ['ready' if ready else 'blocked',digest,Jsonb(policy),ready,bool(policy.get('eligible')),cluster['id']])
+            if not ready and cluster['fixture_review_digest']!=digest:
+                # The normal source reviewer produces structured candidate
+                # evidence. Existing fact approvals are never manufactured.
+                conn.execute("""INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+                    SELECT DISTINCT 'runtime_review','source_page',e.source_page_id,
+                      jsonb_build_object('fixtureEvidenceRefresh',true,'parserGapId',e.cluster_id::text,
+                        'postAdjudicationReview',true)
+                    FROM parser_gap_evidence e JOIN source_pages p ON p.id=e.source_page_id
+                    WHERE e.cluster_id=%s AND rockingest_cycle_allowed(p.ingestion_run_id)
+                    ON CONFLICT(workload,resource_type,resource_id) WHERE state IN('queued','running','rate_limited')
+                    DO NOTHING""",[cluster['id']])
+                conn.execute('UPDATE parser_gap_clusters SET fixture_review_digest=%s WHERE id=%s',[digest,cluster['id']])
+            conn.execute("""INSERT INTO codex_runtime_events(workload,event_type,status,error_code,details_json)
+                VALUES('parser_patch','readiness',%s,%s,%s)""",['ready' if ready else 'waiting',
+                None if ready else 'fixture_evidence_missing',Jsonb({'clusterId':str(cluster['id']),
+                'evidenceDigest':digest,'evidenceRows':len(rows),'fixturesUsable':ready})])
+    return len(clusters)
+
+
 def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings) -> str | None:
     blocks_active_campaign_sql = active_campaign_blocking_cluster_sql("c")
     queueable_cluster_sql = f"""
@@ -701,6 +750,9 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                   {blocks_active_campaign_sql} AS blocks_active_campaign
                 FROM parser_gap_clusters c
                 WHERE {queueable_cluster_sql}
+                  AND c.fixture_readiness='ready'
+                  AND NOT EXISTS(SELECT 1 FROM auto_patch_runs failed WHERE failed.cluster_id=c.id
+                    AND failed.status='failed' AND failed.fixture_evidence_digest=c.fixture_evidence_digest)
                   AND NOT EXISTS (
                     SELECT 1
                     FROM auto_patch_runs r
@@ -751,6 +803,7 @@ def auto_queue_next_eligible_run(config: AutoPatchConfig, settings: AutoPatchRun
                       approved_for_auto_merge
                     )
                     VALUES (%s, %s, %s, 'queued', %s, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
                     RETURNING id::text
                     """,
                     [
@@ -821,14 +874,8 @@ def enqueue_pending_parser_patch_jobs(config: AutoPatchConfig) -> int:
 
     with connect(config.database_url) as conn:
         with conn.transaction():
-            # Retry a failed repair burst after a day. A technical failure is
-            # never a requirement for the source reviewer to press Resume.
-            conn.execute("""UPDATE auto_patch_runs r SET status='queued',updated_at=now(),
-              error_message='automatic_repair_retry' FROM parser_gap_clusters c
-              WHERE c.id=r.cluster_id AND r.status='failed' AND r.updated_at<now()-interval '24 hours'
-                AND c.status IN('blocked','eligible','patching') AND c.eligibility_json->>'eligible'='true'
-                AND NOT EXISTS(SELECT 1 FROM auto_patch_runs active WHERE active.cluster_id=r.cluster_id
-                  AND active.id<>r.id AND active.status NOT IN('failed','cancelled','merged','rolled_back'))""")
+            # Failed versions remain history; only changed source expectations
+            # can create another repair. Never reactivate a batch on a timer.
             rows = conn.execute(
                 """
                 INSERT INTO codex_jobs (
@@ -841,6 +888,7 @@ def enqueue_pending_parser_patch_jobs(config: AutoPatchConfig) -> int:
                   jsonb_build_object('autoPatchRunId', r.id::text)
                 FROM auto_patch_runs r
                 WHERE r.status = 'queued'
+                  AND EXISTS(SELECT 1 FROM parser_gap_clusters c WHERE c.id=r.cluster_id AND c.fixture_readiness='ready')
                   AND NOT EXISTS (
                     SELECT 1
                     FROM codex_jobs j
@@ -896,6 +944,7 @@ def claim_next_run(
                     %s
                     AND
                     r.status = 'queued'
+                    AND c.fixture_readiness='ready'
                     AND (
                       {blocks_active_campaign_sql}
                       OR NOT {active_campaign_eligible_cluster_sql}
@@ -985,7 +1034,7 @@ def claim_parser_patch_run(config: AutoPatchConfig, queue_job: CodexJob) -> Patc
                 JOIN parser_gap_clusters c ON c.id = r.cluster_id
                 WHERE r.id = %s
                   AND r.cluster_id = %s
-                  AND r.status = 'queued'
+                  AND r.status = 'queued' AND c.fixture_readiness='ready'
                 FOR UPDATE OF r SKIP LOCKED
                 """,
                 [run_id, queue_job.resource_id],
@@ -1966,6 +2015,33 @@ def cited_table_row_identity_supported(row: dict[str, Any], fact: dict[str, Any]
     return False
 
 
+def fixture_expectation(row: dict[str, Any], parser_version: str):
+    target = expectation_target(row)
+    if target is None:
+        return None
+    expectation = candidate_expectation(
+        expectation_payload(row, target),
+        row.get("entity_type") if isinstance(row.get("entity_type"), str) else None,
+        row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None,
+        negative=target=="mustNotInclude",
+    )
+    if expectation is None:
+        return None
+    fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
+    if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != parser_version:
+        return None
+    if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")
+        or fact.get("sourceNonRouteAnnotationVerified")) and row.get("review_page_image_checked") != "true":
+        return None
+    if (not cited_source_text_supported(row, fact["sourceText"])
+        or (fact.get("sourceContextText") is not None
+            and not cited_source_text_supported(row, fact["sourceContextText"]))
+        or not cited_source_columns_supported(row, fact)
+        or not cited_table_row_identity_supported(row, fact)):
+        return None
+    return target, expectation, fact
+
+
 def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> list[Path]:
     evidence_rows = load_gap_evidence(config, run)
     from .component_evaluation import COMPONENTS
@@ -2013,29 +2089,10 @@ def export_fixtures(config: AutoPatchConfig, run: PatchRun, worktree: Path) -> l
                 "evidenceText": row.get("evidence_text"),
             }
         )
-        target = expectation_target(row)
-        if target is None:
+        validated = fixture_expectation(row, fixture["parserVersion"])
+        if validated is None:
             continue
-        expectation = candidate_expectation(
-            expectation_payload(row, target),
-            row.get("entity_type") if isinstance(row.get("entity_type"), str) else None,
-            row.get("evidence_text") if isinstance(row.get("evidence_text"), str) else None,
-            negative=target=="mustNotInclude",
-        )
-        if expectation is None:
-            continue
-        fact = (expectation_payload(row, target) or {}).get("expectedFact", {})
-        if fact.get("sourcePageId") != str(row.get("source_page_id")) or fact.get("extractionVersion") != fixture["parserVersion"]:
-            continue
-        if (fact.get("sourceBlankNameVerified") or fact.get("sourceSharedLabelVerified")
-            or fact.get("sourceNonRouteAnnotationVerified")) and row.get("review_page_image_checked") != "true":
-            continue
-        if (not cited_source_text_supported(row, fact["sourceText"])
-            or (fact.get("sourceContextText") is not None
-                and not cited_source_text_supported(row, fact["sourceContextText"]))
-            or not cited_source_columns_supported(row, fact)
-            or not cited_table_row_identity_supported(row, fact)):
-            continue
+        target, expectation, fact = validated
         source_kind = ((row.get("artifact") or {}).get("source") or {}).get("kind")
         fixture["schemaVersion"] = (
             "captured-route-fixture.v1" if source_kind == "web_snapshot"
@@ -3476,19 +3533,17 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
     phase = "fixture_preparation"
     try:
         patch_checkpoint(config,run.id,phase,"started")
+        with connect(config.database_url) as conn:
+            ready=conn.execute("""UPDATE auto_patch_runs r SET fixture_evidence_digest=c.fixture_evidence_digest
+                FROM parser_gap_clusters c WHERE r.id=%s AND c.id=r.cluster_id AND c.fixture_readiness='ready'
+                RETURNING r.id""",[run.id]).fetchone()
+        if not ready:raise AgentError('agent_fixture_evidence_missing')
         worktree, _base_sha = prepare_worktree(config, run)
         base_parser_version = parser_version_from_tree(worktree)
         fixture_paths = export_fixtures(config, run, worktree)
-        patch_checkpoint(config,run.id,phase,"completed",{"fixtureCount":len(fixture_paths)})
         if not fixture_paths:
-            complete_run(
-                config,
-                run.id,
-                "failed",
-                errorMessage="No parser-gap evidence rows were available to generate fixtures.",
-            )
-            mark_cluster_status(config, run.cluster_id, "blocked")
-            return
+            raise AgentError('agent_fixture_evidence_missing')
+        patch_checkpoint(config,run.id,phase,"completed",{"fixtureCount":len(fixture_paths)})
 
         update_run(config, run.id, status="verifying")
         retain_trigger_fixtures(config.work_dir, run.id, fixture_paths)
@@ -3508,15 +3563,7 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         if not baseline_report["ok"] and (not eval_report.get("fixtureCount") or not eval_report.get("failedFixtures")):
             raise RuntimeError("Baseline failed without a reproducible extraction assertion")
         if baseline_report["ok"]:
-            complete_run(
-                config,
-                run.id,
-                "failed",
-                parserVersionAfter=DETERMINISTIC_PARSER_VERSION,
-                errorMessage="verified_noop: protected evidence already passes; intervention required before resolving the gap",
-            )
-            mark_cluster_status(config, run.cluster_id, "blocked")
-            return
+            raise AgentError('agent_fixture_already_passes')
 
         update_run(
             config,
@@ -3665,6 +3712,12 @@ def process_run(config: AutoPatchConfig, settings: AutoPatchRuntimeSettings, run
         else:
             complete_run(config, run.id, "failed", errorMessage=f"{phase}:{error_code}:{type(error).__name__}")
             mark_cluster_status(config, run.cluster_id, "blocked")
+            if error_code in {'agent_fixture_evidence_missing', 'fixture_invalid'}:
+                with connect(config.database_url) as conn:
+                    conn.execute("""UPDATE parser_gap_clusters SET fixture_readiness='blocked',
+                        eligibility_json=eligibility_json ||
+                          '{"eligible":false,"blockedReason":"fixture_evidence_missing"}'::jsonb
+                        WHERE id=%s""", [run.cluster_id])
         raise
     finally:
         if not retain_worktree_for_receipt and worktree is not None and worktree.exists():
@@ -3721,6 +3774,7 @@ def run_loop(config: AutoPatchConfig) -> None:
                 record_host_pressure_pause(config.database_url, "parser_patch")
                 last_pause_reason = pause_reason
             if config.run_once:
+                emit_result('deferred','host_pressure')
                 return
             time.sleep(settings.poll_interval_seconds)
             continue
@@ -3745,16 +3799,25 @@ def run_loop(config: AutoPatchConfig) -> None:
                 else:
                     process_auto_merge_run(config, settings, maintenance_run)
             if config.run_once:
+                if acquired:
+                    with connect(config.database_url) as conn:
+                        result = conn.execute('SELECT status FROM auto_patch_runs WHERE id=%s',
+                            [maintenance_run.id]).fetchone()
+                    emit_result('failed' if result['status']=='failed' else 'progressed','repair_maintenance')
+                else:
+                    emit_result('deferred','lease_busy')
                 return
             if not acquired:
                 time.sleep(settings.poll_interval_seconds)
             continue
 
+        reconciled_fixtures = reconcile_fixture_readiness(config)
         auto_queue_next_eligible_run(config, settings)
         enqueue_pending_parser_patch_jobs(config)
         pending_id = next_job_id(config.database_url, "parser_patch")
         if pending_id is None:
             if config.run_once:
+                emit_result('progressed' if reconciled_fixtures else 'idle', 'fixture_readiness_checked' if reconciled_fixtures else 'no_runnable_repair')
                 return
             time.sleep(settings.poll_interval_seconds)
             continue
@@ -3768,14 +3831,13 @@ def run_loop(config: AutoPatchConfig) -> None:
                 record_host_pressure_pause(config.database_url, "parser_patch")
             else:
                 queue_job = claim_job(config.database_url, "parser_patch")
-                if queue_job is not None:
+                if queue_job is None:
+                    emit_result('idle','repair_claim_unavailable')
+                else:
                     run = claim_parser_patch_run(config, queue_job)
                     if run is None:
-                        succeed_job(
-                            config.database_url,
-                            queue_job,
-                            details={"result": "already_resolved"},
-                        )
+                        fail_job(config.database_url,queue_job,AgentError('agent_repair_intent_unavailable'))
+                        emit_result('failed','repair_intent_unavailable')
                     else:
                         try:
                             process_run(config, settings, run)
@@ -3783,6 +3845,7 @@ def run_loop(config: AutoPatchConfig) -> None:
                             code = sanitized_error_code(error)
                             if code == "subscription_rate_limited":
                                 retry_at = rate_limit_job(config.database_url, queue_job, error)
+                                emit_result('deferred',code,retry_at.isoformat())
                                 print(
                                     json.dumps(
                                         {
@@ -3800,6 +3863,7 @@ def run_loop(config: AutoPatchConfig) -> None:
                                     queue_job,
                                     error,
                                 )
+                                emit_result('deferred',code,retry_at.isoformat())
                                 record_readiness(
                                     config.database_url,
                                     ready=False,
@@ -3818,13 +3882,12 @@ def run_loop(config: AutoPatchConfig) -> None:
                                 )
                             else:
                                 fail_job(config.database_url, queue_job, error)
+                                emit_result('failed',code)
                         else:
-                            succeed_job(
-                                config.database_url,
-                                queue_job,
-                                details={"autoPatchRunId": run.id},
-                            )
+                            succeed_job(config.database_url,queue_job,details={"autoPatchRunId":run.id})
+                            emit_result('progressed','parser_candidate_prepared')
         if config.run_once:
+            if not acquired:emit_result('deferred','lease_busy')
             return
         if not acquired:
             time.sleep(settings.poll_interval_seconds)

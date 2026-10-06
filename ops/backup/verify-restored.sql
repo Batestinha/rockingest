@@ -81,6 +81,23 @@ BEGIN
     END IF;
   END IF;
 
+  IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='066_agent_readiness.sql') THEN
+    IF to_regprocedure('public.rockingest_task_readiness(text)') IS NULL
+      OR to_regclass('public.one_running_agent_check_per_account') IS NULL
+      OR NOT has_function_privilege('climbing_runtime','public.rockingest_task_readiness(text)','EXECUTE')
+      OR NOT has_column_privilege('climbing_runtime','public.agent_connections','auth_blocked_revision','UPDATE') THEN
+      RAISE EXCEPTION 'Restored account readiness or runtime authority is incomplete';
+    END IF;
+  END IF;
+  IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='067_parser_fixture_readiness.sql') THEN
+    IF NOT EXISTS(SELECT 1 FROM pg_index WHERE indexrelid=to_regclass('public.one_live_auto_patch_per_cluster')
+        AND indisunique AND indisvalid)
+      OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='parser_gap_fixture_changed' AND tgenabled='O')
+      OR NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='parser_gap_clusters' AND column_name='fixture_evidence_digest') THEN
+      RAISE EXCEPTION 'Restored fixture readiness or repair uniqueness is incomplete';
+    END IF;
+  END IF;
   IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='065_source_page_presentation.sql') THEN
     IF to_regclass('public.source_page_presentation_jobs') IS NULL
       OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='immutable_page_presentation_job' AND tgenabled='O')
@@ -462,7 +479,7 @@ BEGIN
         has_function_privilege('climbing_backup', procedure.oid, 'EXECUTE')
         OR EXISTS (SELECT 1 FROM aclexplode(COALESCE(procedure.proacl,acldefault('f',procedure.proowner))) acl
           WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
-        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_burst_candidates()')::oid,0)]) AND (
+        OR (procedure.oid <> ALL(ARRAY[COALESCE(to_regprocedure('public.rockingest_page_adjudications_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_document_prerequisites(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_cycle_allowed(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_automation_allowed()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_input_sha256(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_page_review_complete(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_completion(uuid)')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_review_recovery_burst_candidates()')::oid,0),COALESCE(to_regprocedure('public.rockingest_account_ready(agent_connections)')::oid,0),COALESCE(to_regprocedure('public.rockingest_task_accounts(text)')::oid,0),COALESCE(to_regprocedure('public.rockingest_task_readiness(text)')::oid,0)]) AND (
           has_function_privilege('climbing_runtime', procedure.oid, 'EXECUTE')
           OR has_function_privilege('climbing_api', procedure.oid, 'EXECUTE')))
       )
@@ -517,8 +534,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 65
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65)
+  AND count(*) <= 67
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -543,6 +560,8 @@ SELECT count(*) >= 26
   AND (count(*) < 63 OR bool_or(filename='063_native_task_configurations.sql'))
   AND (count(*) < 64 OR bool_or(filename='064_fact_feedback.sql'))
   AND (count(*) < 65 OR bool_or(filename='065_source_page_presentation.sql'))
+  AND (count(*) < 66 OR bool_or(filename='066_agent_readiness.sql'))
+  AND (count(*) < 67 OR bool_or(filename='067_parser_fixture_readiness.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

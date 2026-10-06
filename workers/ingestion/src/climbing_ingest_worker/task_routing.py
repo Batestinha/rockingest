@@ -5,6 +5,7 @@ import json
 from datetime import datetime,timezone
 from typing import Any
 from psycopg.types.json import Jsonb
+from .agent_readiness import unavailable_reason
 from .native_reasoning import registry,profile,settings_error,legacy_settings,legacy_fields,output_limit
 
 TASK_ROLES={'topo_extraction':'extraction','topo_verification':'verification','runtime_review':'verification',
@@ -83,9 +84,7 @@ def enumerate_candidates(routing:dict[str,Any],rows:list[dict[str,Any]],task:str
             identity=(cid,key)
             if identity in seen:continue
             seen.add(identity)
-            cooldown=row.get('cooldown_until')
-            if isinstance(cooldown,str):cooldown=datetime.fromisoformat(cooldown.replace('Z','+00:00'))
-            available=not cooldown or cooldown<=now;checked=access_checked(row,model,settings,needs_vision)
+            available=unavailable_reason(row,now) is None;checked=access_checked(row,model,settings,needs_vision)
             reason='Primary configuration.' if position==0 else f'Fallback {position}.'
             if not available:reason='Account is temporarily unavailable. '+reason
             elif not checked:reason='Access check required. '+reason
@@ -108,7 +107,7 @@ def queue_access_check(conn:Any,candidate:dict[str,Any],*,needs_vision:bool)->bo
       SELECT c.id,%s,%s,%s,%s,c.configuration_revision FROM agent_connections c WHERE c.id=%s AND c.enabled AND NOT EXISTS(
         SELECT 1 FROM agent_connection_tests t WHERE t.connection_id=c.id AND t.model=%s AND t.reasoning_settings=%s
         AND t.registry_version=%s AND t.needs_vision=%s AND t.connection_revision=c.configuration_revision
-        AND (t.state<>'failed' OR t.finished_at>now()-interval '24 hours')) ON CONFLICT DO NOTHING""",
+        AND (t.state<>'failed' OR t.error_code<>'agent_check_superseded')) ON CONFLICT DO NOTHING""",
       [candidate['model'],Jsonb(candidate['reasoningSettings']),registry()['version'],needs_vision,candidate['connectionId'],
        candidate['model'],Jsonb(candidate['reasoningSettings']),registry()['version'],needs_vision])
     return result.rowcount>0

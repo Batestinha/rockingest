@@ -16,8 +16,8 @@ test("direct release keeps source and image links outside coordinated release-se
   assert.match(source, /AGENT_SANDBOX_COMPOSE = CURRENT \/ "ops\/production\/compose\.agent-sandbox\.yaml"/u);
   assert.match(source, /"--file", str\(SECURITY_COMPOSE\),\s*"--file", str\(AGENT_SANDBOX_COMPOSE\)/u);
   assert.doesNotMatch(source, /\/etc\/topomare\/rockingest\/release.env/u);
-  assert.match(source, /"--builder", "default"/u);
-  assert.doesNotMatch(source, /"--load"/u);
+  assert.match(source, /add_argument\("--builder", default="default"/u);
+  assert.match(source, /"--builder", builder, "--load"/u);
 });
 
 test("service lifecycle and backup use the isolated direct release", () => {
@@ -36,10 +36,10 @@ test("service lifecycle and backup use the isolated direct release", () => {
 });
 
 test("provider controllers restore their nested sandbox settings after the host profile", () => {
-  for (const service of ["agent-broker", "auto-patch", "codex-runtime-review", "codex-topo-records", "codex-candidate-review"]) {
+  for (const service of ["agent-broker", "agent-connection-check", "auto-patch", "codex-runtime-review", "codex-topo-records", "codex-candidate-review"]) {
     assert.match(sandbox, new RegExp(`^  ${service}:`, "mu"));
   }
-  assert.equal((sandbox.match(/security_opt: !override/gu) ?? []).length, 5);
-  assert.equal((sandbox.match(/apparmor=unconfined/gu) ?? []).length, 5);
-  assert.equal((sandbox.match(/seccomp=unconfined/gu) ?? []).length, 5);
+  assert.equal((sandbox.match(/security_opt: !override/gu) ?? []).length, 6);
+  assert.equal((sandbox.match(/apparmor=unconfined/gu) ?? []).length, 6);
+  assert.equal((sandbox.match(/seccomp=unconfined/gu) ?? []).length, 6);
 });

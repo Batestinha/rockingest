@@ -545,18 +545,27 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
 
 
 def run_once(database_url: str) -> bool:
+    from .worker_result import emit_result
     with psycopg.connect(database_url, row_factory=dict_row, autocommit=True) as conn:
         pending = conn.execute("""SELECT id FROM topo_record_jobs WHERE
             (state='queued' AND next_retry_at<=now()) OR
             (state='running' AND lease_expires_at<now())
             ORDER BY created_at,id LIMIT 1""").fetchone()
         if pending is None:
+            emit_result('idle','no_runnable_topo_work')
             return False
+        for task in ('topo_extraction','topo_verification'):
+            readiness=conn.execute('SELECT rockingest_task_readiness(%s) AS value',[task]).fetchone()['value']
+            if not readiness['ready']:
+                emit_result('deferred',readiness['reason'],readiness['retryAt'])
+                return False
         with heavy_job_lease(database_url, workload="topo_records", run_id=str(pending["id"])) as acquired:
             if not acquired:
+                emit_result('deferred','lease_busy')
                 return False
             job = _claim(conn)
             if job is None:
+                emit_result('idle','topo_claim_lost')
                 return False
             active_page_id: str | None = None
             active_kind: str | None = None
@@ -603,15 +612,19 @@ def run_once(database_url: str) -> bool:
                 from .agent_runtime import is_waiting_error
                 if is_waiting_error(root):
                     with conn.transaction():
-                        conn.execute("""UPDATE topo_record_jobs SET state='queued',attempt_count=GREATEST(0,attempt_count-1),
+                        retry = conn.execute("""UPDATE topo_record_jobs SET state='queued',
                             next_retry_at=now()+(%s * interval '1 second'),lease_expires_at=NULL,error_code=%s,updated_at=now()
-                            WHERE id=%s""",[max(60,delay),code,job["id"]])
+                            WHERE id=%s RETURNING next_retry_at""",[max(60,delay),code,job["id"]]).fetchone()
+                    emit_result('deferred',code,retry['next_retry_at'].isoformat())
                     return True
                 with conn.transaction():
                     conn.execute("""UPDATE topo_record_jobs SET state=CASE WHEN attempt_count>=4 THEN 'failed'
                         ELSE 'queued' END,next_retry_at=now()+(CASE WHEN attempt_count>=4 THEN 86400 ELSE %s END * interval '1 second'),
                         lease_expires_at=NULL,error_code=%s,updated_at=now() WHERE id=%s""",
                         [delay, code, job["id"]])
+                emit_result('failed',code)
+                return True
+            emit_result('progressed' if remaining else 'completed','topo_pass_recorded' if remaining else 'topo_passes_complete')
         return True
 
 
