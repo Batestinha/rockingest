@@ -160,7 +160,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const visible=useMemo(()=>group?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
     (!needsReview||subject.facts.some(fact=>['pending','corrected'].includes(fact.decision)))&&
     (!q||`${subject.rowNumber} ${subject.name} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],[group,section,needsReview,q]);
-  const fields=(data?.columns??[]).filter(column=>column.field!=='$subject'&&visible.some(subject=>subject.facts.some(fact=>fact.field===column.field)));
+  const fields=(data?.columns??[]).filter(column=>column.field!=='$subject');
   const activeSubject=visible.find(subject=>subject.facts.some(fact=>fact.key===active));
   const activeFact=activeSubject?.facts.find(fact=>fact.key===active);
   useEffect(()=>{const keys=new Set(visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)));

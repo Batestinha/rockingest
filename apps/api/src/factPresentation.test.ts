@@ -54,3 +54,11 @@ test('multi-page citations retain every source position and repair results canno
   assert.throws(()=>exactRepairCoverage(['a','b'],[{key:'a'},{key:'a'}]));
   assert.throws(()=>exactRepairCoverage(['a'],[{key:'a'},{key:'mentioned'}]));
 });
+test('a text-only opening page does not move Name behind incidental columns',()=>{
+  const data=presentWorkspace({runId:'r',pages:[],subjects:[
+    {key:'intro',facts:[{key:'intro/text',field:'text',citation:{evidenceSha256:'e'},factSha256:'intro'}]},
+    {key:'route',facts:[{key:'route/grade',field:'grade',citation:{evidenceSha256:'e'},factSha256:'grade'},
+      {key:'route/name',field:'name',citation:{evidenceSha256:'e'},factSha256:'name'}]}
+  ]} as unknown as FactWorkspace);
+  assert.deepEqual(data.columns,[{letter:'a',field:'$subject'},{letter:'b',field:'name'},{letter:'c',field:'grade'},{letter:'d',field:'text'}]);
+});

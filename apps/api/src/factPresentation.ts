@@ -91,7 +91,9 @@ export function presentWorkspace<T extends FactWorkspace>(workspace:T):T{
     return left&&right?left.pageNumber-right.pageNumber||compare(left.order,right.order):left?-1:right?1:0;
   });
   workspace.subjects.forEach((subject,index)=>{subject.rowNumber=index+1;});
-  const fields=[...new Set(workspace.subjects.flatMap(subject=>subject.facts.map(fact=>fact.field)))];
+  const encountered=[...new Set(workspace.subjects.flatMap(subject=>subject.facts.map(fact=>fact.field)))];
+  const preferred=['name','grade','label','sourceLabel','sitStart','sectorName','description','firstAscent'];
+  const fields=[...preferred.filter(field=>encountered.includes(field)),...encountered.filter(field=>!preferred.includes(field))];
   workspace.columns=['$subject',...fields].map((field,index)=>({field,letter:columnLetter(index)}));
   workspace.reviewRevision=evidenceHash({runId:workspace.runId,columns:workspace.columns,
     rows:workspace.subjects.map(subject=>({key:subject.key,facts:subject.facts.map(fact=>[fact.key,fact.factSha256,fact.citation.evidenceSha256])}))});

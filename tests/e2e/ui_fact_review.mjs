@@ -9,6 +9,8 @@ const page=await context.newPage();const errors=[];page.on('pageerror',error=>er
 try{
   await page.goto(`${process.env.QA_ORIGIN??'http://127.0.0.1:5174'}/test/fact-review.html`);
   await page.getByRole('heading',{name:'Source review fixture.pdf'}).waitFor();
+  await page.getByRole('columnheader',{name:'b · Name',exact:true}).waitFor();
+  await page.getByRole('columnheader',{name:'c · Grade',exact:true}).waitFor();
   assert.equal(await page.getByRole('row',{name:'1. Sensual Visions',exact:true}).count(),0,'empty source page stays in navigation');
   await page.getByRole('button',{name:'Next',exact:true}).click();
   await page.getByRole('row',{name:'2. Trikini',exact:true}).click();
