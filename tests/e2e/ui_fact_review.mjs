@@ -67,6 +67,16 @@ try{
   assert.notEqual(Math.round(tallHeight),Math.round(wideHeight),'the review height follows the current source orientation');
   assert.ok(Math.abs((await desktopList.evaluate(e=>e.scrollTop))-retainedScroll)<2,'the facts position survives a source-size transition');
   assert.equal(await viewport().evaluate(e=>e.scrollHeight),await page.locator('.source-rendered-page').evaluate(e=>Math.ceil(e.getBoundingClientRect().height)),'the source viewport ends with the rendered page');
+  await page.evaluate(()=>scrollTo(0,0));const factsBox=await desktopList.boundingBox(),factsBeforeWheel=await desktopList.evaluate(e=>e.scrollTop);
+  await page.mouse.move(factsBox.x+factsBox.width/2,factsBox.y+Math.min(200,factsBox.height/2));await page.mouse.wheel(0,-300);await settled();
+  const factsAfterWheel=await desktopList.evaluate(e=>e.scrollTop);
+  assert.ok(factsAfterWheel<factsBeforeWheel-200,'vertical wheel input over the facts scrolls the facts pane');
+  assert.equal(await page.evaluate(()=>scrollY),0,'scrolling the facts does not move the web page');
+  const sourceBox=await viewport().boundingBox();
+  await page.mouse.move(sourceBox.x+sourceBox.width/2,sourceBox.y+Math.min(200,sourceBox.height/2));await page.mouse.wheel(0,360);await settled();
+  assert.ok(await page.evaluate(()=>scrollY>250),'vertical wheel input over the source scrolls the web page');
+  assert.ok(Math.abs((await desktopList.evaluate(e=>e.scrollTop))-factsAfterWheel)<2,'page scrolling over the source does not move the facts');
+  await page.evaluate(()=>scrollTo(0,0));
   for(let turn=0;turn<3;turn++){await button('Rotate right').click();await settled();await highlightVisible();}
   await button('Focus on evidence').click();await settled();
   const resize=page.getByRole('separator',{name:'Resize review panes'});await resize.focus();await resize.press('ArrowRight');
