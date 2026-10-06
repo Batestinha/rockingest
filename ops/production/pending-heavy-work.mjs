@@ -7,17 +7,22 @@ import { pathToFileURL } from "node:url";
 // human approval, lease and pressure checks still run in the owning workers.
 export async function pendingHeavyWork(database) {
   const exists = async (sql, values = []) => (await database.query(`SELECT EXISTS (${sql}) AS pending`, values)).rows[0].pending;
-  const codex = (workloads) => exists(`SELECT 1 FROM codex_jobs WHERE workload = ANY($1::text[])
-    AND (workload NOT IN ('candidate_review','targeted_repair')
+  // Recovery attempts can share the same resource. Check its evidence once,
+  // after filtering due attempts, so history cannot exhaust the hint budget.
+  const codex = (workloads) => exists(`WITH due AS MATERIALIZED (
+    SELECT DISTINCT resource_type,resource_id,
+      workload NOT IN ('candidate_review','targeted_repair') AS review_exempt
+    FROM codex_jobs WHERE workload = ANY($1::text[])
+      AND (state = 'running' OR (state='failed' AND workload IN('candidate_review','targeted_repair','acceptance_criteria')
+        AND finished_at<=now()-interval '24 hours') OR (available_at <= now()
+        AND (state = 'queued' OR (state = 'rate_limited' AND next_retry_at <= now()))))
+  ) SELECT 1 FROM due codex_jobs WHERE (review_exempt
       OR (resource_type='training_campaign'
         AND EXISTS(SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
         AND NOT EXISTS(SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id
           AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id)))
       OR rockingest_page_adjudications_complete(CASE WHEN resource_type='ingestion_run' THEN resource_id
-        WHEN resource_type='candidate' THEN(SELECT ingestion_run_id FROM candidate_entities WHERE id=codex_jobs.resource_id) ELSE NULL END))
-    AND (state = 'running' OR (state='failed' AND workload IN('candidate_review','targeted_repair','acceptance_criteria')
-      AND finished_at<=now()-interval '24 hours') OR (available_at <= now()
-      AND (state = 'queued' OR (state = 'rate_limited' AND next_retry_at <= now()))))`, [workloads]);
+        WHEN resource_type='candidate' THEN(SELECT ingestion_run_id FROM candidate_entities WHERE id=codex_jobs.resource_id) ELSE NULL END))`, [workloads]);
   // Capture startup also retires no-longer-eligible checks. Hint their presence
   // without selecting a source or bypassing its monitoring/attempt policy.
   const captureClass = (foreground) => exists(`SELECT 1 FROM web_source_checks check_row
@@ -152,6 +157,9 @@ async function main() {
   await database.connect();
   try {
     await database.query("BEGIN READ ONLY");
+    // These bounded hints repeatedly call evidence functions; compilation costs
+    // more than execution on a live backlog. This changes only this transaction.
+    await database.query("SET LOCAL jit=off");
     const jobs = await pendingHeavyWork(database);
     console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v2", app: "rockingest", jobs }));
   } finally {
