@@ -60,6 +60,19 @@ test('native fact review, immutable approval and unattended recovery in isolated
       assert.equal(workspace.status,'ready_for_review');assert.equal(grade.ready,true);
       assert.equal(grade.citation.sourceDocumentId,document);assert.equal(grade.uncertain,false);
     });
+    await t.test('display orientation retains fact and approval bindings and native review hashes',async()=>{
+      const presentation={version:'review-page-presentation-v1',rotation:90,textHeight:10,regions:[]};
+      const presentationJob=(await client.query(`INSERT INTO source_page_presentation_jobs(source_page_id,source_sha256,recipe_version)
+        VALUES($1,$2,'review-page-presentation-v1') RETURNING id`,[page,evidenceHash({document})])).rows[0].id;
+      const artifact=(await client.query(`INSERT INTO extraction_artifacts(ingestion_run_id,source_page_id,artifact_type,extractor_name,payload)
+        VALUES($1,$2,'review-page-presentation-v1','page-presentation',$3::jsonb) RETURNING id`,[run,page,JSON.stringify({jobId:presentationJob,sourceSha256:evidenceHash({document}),presentation})])).rows[0].id;
+      await client.query("UPDATE source_page_presentation_jobs SET state='succeeded',artifact_id=$2,completed_at=now() WHERE id=$1",[presentationJob,artifact]);
+      const presented=await boundFactWorkspace(client,document);
+      assert.deepEqual(presented.pages[0]?.presentation,presentation);
+      assert.equal(presented.reviewRevision,workspace.reviewRevision);
+      assert.deepEqual(presented.subjects,workspace.subjects);
+      assert.equal((await client.query('SELECT rockingest_review_input_sha256($1) AS hash',[page])).rows[0].hash,input);
+    });
     await t.test('stale source or fact bindings cannot create a human approval',async()=>{
       await assert.rejects(recordFactDecisions(client,document,{requestId:randomUUID(),runId:randomUUID(),decisions:[decision(grade)]},actor),
         {code:'stale_fact_review'});

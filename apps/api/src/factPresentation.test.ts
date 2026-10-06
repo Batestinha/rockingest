@@ -62,3 +62,16 @@ test('a text-only opening page does not move Name behind incidental columns',()=
   ]} as unknown as FactWorkspace);
   assert.deepEqual(data.columns,[{letter:'a',field:'$subject'},{letter:'b',field:'name'},{letter:'c',field:'grade'},{letter:'d',field:'text'}]);
 });
+
+test('sideways source pages use reading order without changing facts or manual viewing preferences',()=>{
+  const make=(key:string,y:number)=>({key,name:key,facts:[{key:`${key}/name`,field:'name',value:key,factSha256:key,
+    citation:{pageId:'p1',evidenceSha256:key},sourceLocations:[{pageId:'p1',pageNumber:1,boxes:[{x:.7,y,width:.02,height:.1}],order:[y,.7]}]}]});
+  const workspace={runId:'r',pages:[{id:'p1'}],subjects:[make('right',.1),make('left',.7)]} as unknown as FactWorkspace;
+  presentWorkspace(workspace);const previousRevision=workspace.reviewRevision;
+  const facts=new Map(workspace.subjects.map(s=>[s.key,JSON.stringify(s.facts)]));
+  workspace.pages[0]!.presentation={version:'review-page-presentation-v1',rotation:90,textHeight:10,regions:[]};
+  presentWorkspace(workspace);
+  assert.deepEqual(workspace.subjects.map(s=>[s.key,s.rowNumber]),[['left',1],['right',2]]);
+  for(const subject of workspace.subjects)assert.equal(JSON.stringify(subject.facts),facts.get(subject.key));
+  assert.notEqual(workspace.reviewRevision,previousRevision,'a reordered reference map invalidates an open draft until it is explicitly refreshed');
+});

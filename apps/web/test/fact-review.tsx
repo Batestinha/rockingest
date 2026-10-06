@@ -3,9 +3,11 @@ import {App,ConfigProvider,theme} from 'antd';
 import type {FactWorkspace,ReviewFact} from '@topomare/rockingest-core';
 import {FactReviewScreen} from '../src/UnattendedWorkspace.js';
 import {ingestApi} from '../src/api.js';
-import {initializePreferences} from '../src/workspace-preferences.js';
+import {initializePreferences,publishPreferences} from '../src/workspace-preferences.js';
 import '../src/unattended.css';
-initializePreferences({language:'en',theme:'dark'});
+const query=new URLSearchParams(location.search);
+initializePreferences();
+publishPreferences({language:'en',theme:query.get('theme')==='light'?'light':'dark'});
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const hash='a'.repeat(64),sourceId=id(90),runId=id(91);
@@ -16,10 +18,20 @@ const fact=(subject:string,field:string,value:string,pages:number[],y:number):Re
   decision:'pending',approval:null,reviewerUserId:null,removed:false,verificationNote:null,uncertain:false,ready:true});
 const subject=(key:string,name:string,rowNumber:number,pages:number[],y:number)=>({key,name,rowNumber,kind:'boulder_problem',section:'BIKINI',ready:true,waitingReason:null,
   facts:[fact(key,'name',name,pages,y),fact(key,'grade',rowNumber===2?'6c+/7a':'6a+',pages,y)]});
-const data:FactWorkspace={sourceId,documentId:sourceId,runId,displayName:'Source review fixture.pdf',status:'ready_for_review',activity:'',processing:false,pendingFacts:8,nextCheckAt:null,
+let data:FactWorkspace={sourceId,documentId:sourceId,runId,displayName:'Source review fixture.pdf',status:'ready_for_review',activity:'',processing:false,pendingFacts:8,nextCheckAt:null,
   reviewRevision:hash,columns:[{letter:'a',field:'$subject'},{letter:'b',field:'name'},{letter:'c',field:'grade'}],
   subjects:[subject('sensual','Sensual Visions',1,[2],.118),subject('trikini','Trikini',2,[2],.138),subject('crossing','Across pages',3,[3,4],.2),subject('last','Last row',4,[5],.2)],
   pages:[1,2,3,4,5].map(page=>({id:id(page),pageNumber:page,width:1191,height:1684,textHeight:18,text:'Retained source text',imageUrl:image,sourceUrl:null})),versions:[],deliveries:[]};
+if(query.get('fixture')==='long'){
+  data.columns!.push({field:'text',letter:'d'},{field:'heading',letter:'e'},{field:'kind',letter:'f'});
+  data.subjects.unshift({key:'access',name:'Unnamed subject',rowNumber:1,kind:'access_note',section:'Source · Page 1',ready:true,waitingReason:null,
+    facts:[fact('access','heading','ACESSO:',[1],.6),fact('access','text','From Cascais, follow the coast road. '+('Keep to the marked path and use the signed entrance. '.repeat(20)),[1],.6),fact('access','kind','access_note',[1],.6)]});
+  for(let index=0;index<5;index++)data.subjects.splice(1+index,0,subject(`sector${index}`,`Sector ${index+1}`,index+2,[1],.1+index*.08));
+  data.subjects.forEach((row,index)=>row.rowNumber=index+1);
+  data.pages.push({...data.pages[0]!,id:id(6),pageNumber:6});
+  data.pages[0]!.presentation={version:'review-page-presentation-v1',rotation:90,textHeight:10,regions:[]};
+}
+(window as unknown as {reviewFixture:FactWorkspace}).reviewFixture=data;
 ingestApi.sourceFacts=async()=>structuredClone(data);
 ingestApi.factDecisions=async(_source,input)=>{
   (window as unknown as {submitted:unknown}).submitted=input;
@@ -27,6 +39,6 @@ ingestApi.factDecisions=async(_source,input)=>{
     if(target)target.decision=decision.decision;}
   return {decisionIds:[id(99)],feedbackId:id(98),deliveryIds:[]};
 };
-createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><App>
-  <FactReviewScreen sourceId={sourceId} access={{view:true,review:true,submit:true,operate:true,configure:true}} onBack={()=>{}}/>
+createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:query.get('theme')==='light'?theme.defaultAlgorithm:theme.darkAlgorithm}}><App>
+  <div className="workspace-content"><FactReviewScreen sourceId={sourceId} access={{view:true,review:true,submit:true,operate:true,configure:true}} onBack={()=>{}}/></div>
 </App></ConfigProvider>);

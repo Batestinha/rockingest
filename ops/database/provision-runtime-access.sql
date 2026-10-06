@@ -815,3 +815,12 @@ DO $$ BEGIN
   GRANT SELECT,INSERT ON fact_repair_revisions,fact_feedback_patches TO climbing_runtime;
  END IF;
 END $$;
+
+DO $$ BEGIN
+ IF to_regclass('public.source_page_presentation_jobs') IS NOT NULL THEN
+  REVOKE ALL ON source_page_presentation_jobs FROM climbing_api,climbing_runtime;
+  GRANT SELECT ON source_page_presentation_jobs TO climbing_api;
+  GRANT SELECT,INSERT ON source_page_presentation_jobs TO climbing_runtime;
+  GRANT UPDATE(state,attempt_count,available_at,lease_expires_at,artifact_id,error_code,completed_at) ON source_page_presentation_jobs TO climbing_runtime;
+ END IF;
+END $$;

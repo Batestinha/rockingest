@@ -93,6 +93,12 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
 export const ReviewSubjectSchema=z.object({key:z.string(),kind:z.string(),name:z.string(),section:z.string(),
   rowNumber:z.number().int().positive().optional(),
   facts:z.array(ReviewFactSchema),ready:z.boolean(),waitingReason:z.string().nullable()}).strict();
+export const PagePresentationSchema=z.object({version:z.literal('review-page-presentation-v1'),
+  rotation:z.union([z.literal(0),z.literal(90),z.literal(180),z.literal(270)]).nullable(),
+  textHeight:z.number().positive().finite().nullable(),
+  regions:z.array(z.object({box:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict(),
+    rotation:z.union([z.literal(0),z.literal(90),z.literal(180),z.literal(270)]),textHeight:z.number().positive().finite()}).strict()).max(1024)
+}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
   runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
   activity:z.string(),processing:z.boolean(),pendingFacts:z.number().int(),nextCheckAt:z.string().datetime({offset:true}).nullable(),
@@ -101,6 +107,7 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
     createdAt:z.string(),targetKeys:z.array(z.string())}).strict()).optional(),
   subjects:z.array(ReviewSubjectSchema),pages:z.array(z.object({id:z.string().uuid(),pageNumber:z.number().int(),
     width:z.number().nullable().optional(),height:z.number().nullable().optional(),textHeight:z.number().nullable().optional(),
+    presentation:PagePresentationSchema.nullable().optional(),
     text:z.string(),imageUrl:z.string().nullable(),sourceUrl:z.string().nullable()}).strict()),
   versions:z.array(z.object({documentId:z.string().uuid(),capturedAt:z.string().datetime({offset:true}),current:z.boolean(),
     approvedFacts:z.number().int()}).strict()),

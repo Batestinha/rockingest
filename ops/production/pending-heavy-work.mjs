@@ -56,7 +56,14 @@ export async function pendingHeavyWork(database) {
     || await ingestionClass("foreground");
   const backgroundIngestion = await ingestionClass("background")
     || await exists("SELECT 1 FROM ocr_retry_jobs WHERE state IN ('queued','running')")
-    || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')");
+    || await exists("SELECT 1 FROM evidence_computation_jobs WHERE state IN ('queued','running')")
+    || await exists(`SELECT 1 FROM source_pages p JOIN ingestion_runs r ON r.id=p.ingestion_run_id
+      JOIN source_documents d ON d.id=p.source_document_id
+      LEFT JOIN source_page_presentation_jobs j ON j.source_page_id=p.id AND j.source_sha256=d.sha256
+        AND j.recipe_version='review-page-presentation-v1'
+      WHERE p.image_storage_path IS NOT NULL AND p.width>0 AND p.height>0 AND r.status IN('completed','processing')
+        AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id)
+        AND (j.id IS NULL OR (j.state='queued' AND j.available_at<=now()) OR (j.state='running' AND j.lease_expires_at<now()))`);
   const runtimeReview = await codex(["runtime_review"])
     || await exists(`SELECT 1 FROM fact_correction_jobs WHERE
       (state='queued' AND next_retry_at<=now()) OR (state='running' AND lease_expires_at<now())`)

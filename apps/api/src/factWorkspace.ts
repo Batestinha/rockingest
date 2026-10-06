@@ -1,4 +1,4 @@
-import {FactWorkspaceSchema,type FactWorkspace,type SourceFactSubject as ReviewSubject,type ReviewFact,FactDecisionInputSchema} from '@topomare/rockingest-core';
+import {FactWorkspaceSchema,PagePresentationSchema,type FactWorkspace,type SourceFactSubject as ReviewSubject,type ReviewFact,FactDecisionInputSchema} from '@topomare/rockingest-core';
 import {evidenceHash,evidenceDate,EvidenceReviewError,type EvidenceClient} from './evidenceReviewStore.js';
 import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
 import {storageSha256} from './topoRecordStore.js';
@@ -98,10 +98,12 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   const run=(await client.query(`SELECT r.*,c.state AS cycle_state FROM ingestion_runs r LEFT JOIN source_cycles c ON c.id=r.id
     WHERE r.source_document_id=$1 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId])).rows[0] as Row|undefined;
   if(!run)return {...empty,sourceSha256:document.sha256};
-  const pages=(await client.query(`SELECT p.*,(SELECT payload->'artifact' FROM extraction_artifacts WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) AS presentation_artifact,rockingest_page_review_complete(p.id) AS verified,
+  const pages=(await client.query(`SELECT p.*,(SELECT a.payload->'presentation' FROM source_page_presentation_jobs j JOIN extraction_artifacts a ON a.id=j.artifact_id
+      WHERE j.source_page_id=p.id AND j.state='succeeded' AND j.recipe_version='review-page-presentation-v1'
+        AND j.source_sha256=$2 ORDER BY j.created_at DESC LIMIT 1) AS display_presentation,(SELECT payload->'artifact' FROM extraction_artifacts WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) AS presentation_artifact,rockingest_page_review_complete(p.id) AS verified,
     rockingest_review_input_sha256(p.id) AS input_sha256,
     (SELECT context_sha256 FROM runtime_review_completion_receipts r WHERE r.source_page_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) AS context_sha256
-    FROM source_pages p WHERE ingestion_run_id=$1 ORDER BY page_number,id`,[run.id])).rows as Row[];
+    FROM source_pages p WHERE ingestion_run_id=$1 ORDER BY page_number,id`,[run.id,document.sha256])).rows as Row[];
   const pageById=new Map(pages.map(page=>[String(page.id),page]));
   const revision=(await client.query(`SELECT r.*,a.id AS approval_id,a.approved_by_user_id AS reviewer_user_id,a.artifact AS approved_artifact,
     prior.id AS prior_approval_id,prior.approved_by_user_id AS prior_reviewer_user_id,prior.artifact AS prior_approved_artifact
@@ -189,7 +191,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
         reviewerUserId:approval?.actorUserId??null,approval,
         ...(previous&&evidenceHash(previous.value_json)!==evidenceHash(value)?{previousValue:previous.value_json}:{})};
     });
-    return {key,kind:subject.kind,name:text(subject.fields.name)||text(subject.fields.label)||'Unnamed subject',
+    return {key,kind:subject.kind,name:text(subject.fields.name)||text(subject.fields.heading)||text(subject.fields.label)||`${subject.kind.replace(/_/gu,' ')} ${index+1}`,
       section:`${text(subject.fields.sectorName)||text(subject.fields.areaName)||'Source'} · Page ${subject.page.page_number}`,facts,
       ready:facts.length>0&&facts.every(fact=>fact.ready),waitingReason:facts.some(fact=>!fact.ready)?'Verification is underway':null};
   });
@@ -276,7 +278,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   return presentWorkspace({...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,factOrigins,feedback,
     processing,status:sourceReviewState(readyCount,processing),pendingFacts:pending.length,
     activity:activityFor(state,processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
-      width:page.width??null,height:page.height??null,textHeight:textHeight(page),text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
+      width:page.width??null,height:page.height??null,textHeight:textHeight(page),presentation:PagePresentationSchema.safeParse(page.display_presentation).data??null,text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
     versions:versions.map(version=>({documentId:String(version.documentId),capturedAt:evidenceDate(version.capturedAt),
       current:version.documentId===source.documentId,approvedFacts:Number(version.approvedFacts)})),deliveries});
 }

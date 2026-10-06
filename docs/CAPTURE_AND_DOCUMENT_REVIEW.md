@@ -212,3 +212,48 @@ use synthetic identities, documents and RockDB receipts; the retained legacy
 journeys explicitly select `legacy=1`. Production fact approval remains a human
 action. The current browser smoke is `scripts/qualification/unattended-ui-smoke.cjs`;
 its explicit fixtures prove UI behavior and cannot qualify production extraction.
+
+
+### Responsive source review
+
+Review rows retain their source order and stable row/field references (`@1`,
+`@1a`, `@1b`) across filtering and layout changes. Each source page, including an
+empty page, remains in navigation; a fact spanning pages groups those pages.
+Rows show meaningful values immediately, with longer passages and secondary
+fields expandable. Review status and original approval history stay with the
+facts they describe. Rejection instructions remain optional, and mentioned
+facts only provide context: only selected facts are rejected.
+
+At 960 CSS pixels of available review width, the desktop uses a resizable
+40/60 fact/source split. Narrow layouts open evidence full screen, retaining
+the selected row, field selection, list position and source view when returning.
+The compact selected-fact panel expands for editing. Page and row navigation
+remain separate. Controls support keyboard navigation, touch panning and pinch
+zoom; portrait and landscape layouts keep decisions reachable.
+
+`review-page-presentation-v1` is display-only metadata. A bounded background
+queue derives confident reading direction and character size from native PDF
+text, with bounded image orientation detection as a fallback. It processes up
+to eight new pages per scheduling pass, one page per heavy-work lease, and at
+most three attempts per page/source hash/recipe. Interrupted leases recover
+automatically. The pending-work probe advertises existing unprocessed pages.
+An unknown direction leaves manual rotation available; it never blocks review.
+The viewer rotates the image and original-coordinate highlight together, focuses
+on readable evidence, and offers fit-width and whole-page views. Per-page manual
+rotation is a local viewing preference.
+
+Migration 065 stores immutable job inputs and completed results separately from
+source pages and human decisions. Originals, rendered images, citation geometry,
+native review hashes, decisions, provider assignments and Catalog
+submission authority are unchanged by presentation processing. Confident source
+orientation also corrects the reading order of sideways pages. If that changes
+row aliases, the existing reference-revision guard requires an open rejection
+draft to be refreshed; its prompt is remapped to the same facts. Manual viewing
+rotation never changes numbering.
+
+Validation uses the isolated `apps/web/test/fact-review.html` browser fixture
+(`?fixture=long` adds text, secondary fields and orientation metadata). Run
+`tests/e2e/ui_fact_review.mjs` in a browser-capable container with `QA_ORIGIN` and
+optionally `QA_CDP`. Worker integration tests require the isolated
+`rockingest_unattended_final` database, `PRESENTATION_TEST_DATABASE_URL` and
+`TOPO_QA_DISPOSABLE=1`; they never run against the production database.

@@ -81,6 +81,13 @@ BEGIN
     END IF;
   END IF;
 
+  IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='065_source_page_presentation.sql') THEN
+    IF to_regclass('public.source_page_presentation_jobs') IS NULL
+      OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='immutable_page_presentation_job' AND tgenabled='O')
+      OR has_table_privilege('climbing_api','public.source_page_presentation_jobs','INSERT') THEN
+      RAISE EXCEPTION 'Page presentation storage or authority checks failed';
+    END IF;
+  END IF;
   IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='064_fact_feedback.sql') THEN
     IF to_regclass('public.fact_feedback_batches') IS NULL OR to_regclass('public.fact_repair_revisions') IS NULL
       OR to_regclass('public.fact_feedback_patches') IS NULL
@@ -510,8 +517,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 64
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64)
+  AND count(*) <= 65
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -535,6 +542,7 @@ SELECT count(*) >= 26
   AND (count(*) < 62 OR bool_or(filename='062_adaptive_task_routing.sql'))
   AND (count(*) < 63 OR bool_or(filename='063_native_task_configurations.sql'))
   AND (count(*) < 64 OR bool_or(filename='064_fact_feedback.sql'))
+  AND (count(*) < 65 OR bool_or(filename='065_source_page_presentation.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

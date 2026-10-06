@@ -430,6 +430,18 @@ def run_loop() -> None:
                     continue
             next_run_id = db.next_queued_job_id(config.work_class)
             if next_run_id is None:
+                if config.work_class != "foreground":
+                    from .page_presentation import next_presentation, process_presentation
+                    presentation_id = next_presentation(db)
+                    if presentation_id:
+                        with heavy_job_lease(config.database_url, workload="ingestion", run_id=presentation_id) as acquired:
+                            if acquired:
+                                process_presentation(db, presentation_id, storage_dir=config.storage_dir)
+                        if config.run_once:
+                            return
+                        if not acquired:
+                            time.sleep(config.poll_interval_seconds)
+                        continue
                 if config.run_once:
                     logger.info("No queued ingestion jobs.")
                     return

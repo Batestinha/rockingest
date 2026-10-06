@@ -78,13 +78,19 @@ export function textHeight(page:Row):number|null{
 }
 export function presentWorkspace<T extends FactWorkspace>(workspace:T):T{
   const pageIds=new Set(workspace.pages.map(p=>p.id));
+  const readingPosition=(location:NonNullable<ReviewFact['sourceLocations']>[number])=>{
+    const rotation=workspace.pages.find(page=>page.id===location.pageId)?.presentation?.rotation;
+    const box=location.boxes[0];
+    const order=!box?location.order:rotation===90?[box.x,1-box.y-box.height]:rotation===180?[1-box.y-box.height,1-box.x-box.width]:rotation===270?[1-box.x-box.width,box.y]:location.order;
+    return {pageNumber:location.pageNumber,order};
+  };
   const position=(row:FactWorkspace['subjects'][number])=>{
     // A shared sector/header citation must not move all its route rows above
     // their actual names and printed labels in the source table.
     const identity=row.facts.filter(f=>['name','sourceLabel','label'].includes(f.field)&&
       f.sourceLocations?.some(location=>pageIds.has(location.pageId)));
     return (identity.length?identity:row.facts).flatMap(f=>f.sourceLocations??[])
-      .filter(location=>pageIds.has(location.pageId)).sort((a,b)=>a.pageNumber-b.pageNumber||compare(a.order,b.order))[0];
+      .filter(location=>pageIds.has(location.pageId)).map(readingPosition).sort((a,b)=>a.pageNumber-b.pageNumber||compare(a.order,b.order))[0];
   };
   workspace.subjects.sort((a,b)=>{
     const left=position(a),right=position(b);
