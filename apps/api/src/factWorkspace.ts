@@ -2,6 +2,8 @@ import {FactWorkspaceSchema,type FactWorkspace,type SourceFactSubject as ReviewS
 import {evidenceHash,evidenceDate,EvidenceReviewError,type EvidenceClient} from './evidenceReviewStore.js';
 import {availableWebSnapshotSql} from './webSnapshotDisposition.js';
 import {storageSha256} from './topoRecordStore.js';
+import {citationLocations,presentWorkspace,textHeight} from './factPresentation.js';
+import {enqueueFactFeedback,resolveFeedback} from './factFeedback.js';
 
 type Row=Record<string,any>;
 type Approval={id:string;actorUserId:string;documentId:string;factSha256:string;evidenceSha256:string;kind:'fact_decision'|'topo_export'};
@@ -96,7 +98,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   const run=(await client.query(`SELECT r.*,c.state AS cycle_state FROM ingestion_runs r LEFT JOIN source_cycles c ON c.id=r.id
     WHERE r.source_document_id=$1 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId])).rows[0] as Row|undefined;
   if(!run)return {...empty,sourceSha256:document.sha256};
-  const pages=(await client.query(`SELECT p.*,rockingest_page_review_complete(p.id) AS verified,
+  const pages=(await client.query(`SELECT p.*,(SELECT payload->'artifact' FROM extraction_artifacts WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) AS presentation_artifact,rockingest_page_review_complete(p.id) AS verified,
     rockingest_review_input_sha256(p.id) AS input_sha256,
     (SELECT context_sha256 FROM runtime_review_completion_receipts r WHERE r.source_page_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) AS context_sha256
     FROM source_pages p WHERE ingestion_run_id=$1 ORDER BY page_number,id`,[run.id])).rows as Row[];
@@ -119,7 +121,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       [...new Set([documentId,...versions.slice(versionIndex+1).map(version=>String(version.documentId))])]])).rows as Row[];
   const independent=Boolean(revision?.independent_receipt);
   const factOrigins:Record<string,{jobId:string;unitKey:string}>={};
-  const rawSubjects:{key:string;kind:string;fields:Row;citations:Row;page:Row;uncertain:boolean;legacy:Row|null;ready:boolean}[]=[];
+  const rawSubjects:{key:string;kind:string;fields:Row;citations:Row;allCitations?:Row;page:Row;uncertain:boolean;legacy:Row|null;ready:boolean}[]=[];
   if((independent||revision?.approval_id)&&list(revision?.records).length){
     for(const item of list(revision!.records)){
       const cited=record(item.citations),first=Object.values(cited).map(record).find(value=>value.pageId);
@@ -138,8 +140,9 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       const payload=record(candidate.raw_payload),fields:Row={...record(payload.selectedValues??payload),kind:candidate.entity_type};
       const citation=list(candidate.source_citations)[0]??{};
       const cited=Object.fromEntries(Object.keys(fields).map(field=>[field,list(record(fields[field]).citations)[0]??citation]));
+      const allCitations=Object.fromEntries(Object.keys(fields).map(field=>[field,record(fields[field]).citation??(list(record(fields[field]).citations).length?record(fields[field]).citations:candidate.source_citations)]));
       const key=subjectAnchor({kind:String(candidate.entity_type),fields,citation,page,fallback:String(candidate.id)});
-      rawSubjects.push({key,kind:String(candidate.entity_type),fields,citations:cited,page,
+      rawSubjects.push({key,kind:String(candidate.entity_type),fields,citations:cited,allCitations,page,
         uncertain:!candidate.proposed_decision_json||candidate.proposed_decision_json.decision==='needs_more_context'||Number(candidate.confidence)<0.7,
         legacy:null,ready:page.verified===true});
     }
@@ -179,6 +182,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
         evidenceSha256:String(accepted.evidence_sha256),kind:'fact_decision'}:legacy&&legacy.actor?{
           id:String(legacy.id),actorUserId:String(legacy.actor),documentId,kind:'topo_export',factSha256,evidenceSha256}:null;
       return {key:`${key}/${field}`,field,value,factSha256,citation,ready,
+        sourceLocations:citationLocations(subject.allCitations?.[field]??cited,subject.page,pageById),
         uncertain,
         decision:exact?.decision==='rejected'?'rejected':approval?'approved':correction?'corrected':'pending',
         removed:false,verificationNote:correction?.supported===false?`The corrected value is not supported by the cited source. ${String(correction.rationale??'Review its evidence.')}`:null,
@@ -210,6 +214,7 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
           const approval:Approval|null=decided?.decision==='approved'?{id:String(decided.id),actorUserId:String(decided.reviewer_user_id),
             documentId,factSha256,evidenceSha256,kind:'fact_decision'}:null;
           const removed:BoundFact={key:`${oldSubject.key}/${old.field}`,field:old.field,value:null,factSha256,citation,
+            sourceLocations:old.sourceLocations??[],
             previousValue:old.value,removed:true,verificationNote:'This previously approved fact is absent from the complete new capture.',
             ready:true,uncertain:false,decision:approval?'approved':decided?.decision==='rejected'?'rejected':'pending',
             approval,reviewerUserId:approval?.actorUserId??null};
@@ -219,6 +224,37 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       }
     }
   }
+  const repairs=(await client.query(`SELECT r.* FROM fact_repair_revisions r JOIN fact_feedback_batches b ON b.id=r.batch_id
+    WHERE b.ingestion_run_id=$1 AND r.supported ORDER BY r.created_at,r.id`,[run.id])).rows as Row[];
+  for(const repair of repairs){
+    const subject=subjects.find(s=>s.key===repair.subject_key),fact=subject?.facts.find(f=>f.field===repair.field_name);
+    if(!fact||fact.factSha256!==repair.parent_fact_sha256)continue;
+    const previousValue=fact.value;
+    const citation={...fact.citation,locator:{...fact.citation.locator,repairRevisionId:String(repair.id)},
+      evidenceSha256:evidenceHash({sourceEvidence:fact.citation.evidenceSha256,repairId:repair.id,verificationCallId:repair.verification_call_id})};
+    const correction=decisions.find(d=>d.subject_key===subject!.key&&d.field_name===fact.field&&d.decision==='corrected'&&d.evidence_sha256===citation.evidenceSha256);
+    fact.value=correction?correction.value_json:repair.value_json;fact.citation=citation;fact.uncertain=correction?.supported===false;
+    fact.factSha256=factBinding(subject!.key,fact.field,fact.value,citation,fact.uncertain);
+    fact.ready=fact.ready&&(!correction||correction.verified_evidence_sha256===citation.evidenceSha256);
+    const exact=decisions.find(d=>d.subject_key===subject!.key&&d.field_name===fact.field&&d.fact_sha256===fact.factSha256&&d.evidence_sha256===citation.evidenceSha256);
+    fact.decision=exact?.decision==='approved'?'approved':exact?.decision==='rejected'?'rejected':correction?'corrected':'pending';
+    fact.approval=exact?.decision==='approved'?{id:String(exact.id),actorUserId:String(exact.reviewer_user_id),documentId,
+      factSha256:fact.factSha256,evidenceSha256:citation.evidenceSha256,kind:'fact_decision'}:null;
+    fact.reviewerUserId=fact.approval?.actorUserId??null;fact.previousValue=previousValue;fact.repairId=String(repair.id);
+    fact.verificationNote=String(repair.rationale);delete factOrigins[fact.key];
+    if(fact.field==='name'&&typeof fact.value==='string')subject!.name=fact.value;
+  }
+  const feedbackRows=(await client.query(`SELECT b.id,b.prompt,b.targets,b.created_at,j.state,
+    (SELECT task FROM agent_calls WHERE job_id=j.id ORDER BY created_at DESC LIMIT 1) AS current_task,
+    (SELECT count(*) FROM fact_repair_revisions r WHERE r.batch_id=b.id) AS results,
+    (SELECT count(*) FROM fact_repair_revisions r WHERE r.batch_id=b.id AND NOT r.supported) AS unresolved,
+    (SELECT string_agg(r.rationale,E'\\n' ORDER BY r.created_at) FROM fact_repair_revisions r WHERE r.batch_id=b.id AND NOT r.supported) AS summary
+    FROM fact_feedback_batches b LEFT JOIN LATERAL(SELECT id,state FROM codex_jobs WHERE resource_type='fact_feedback' AND resource_id=b.id ORDER BY created_at DESC LIMIT 1) j ON true
+    WHERE b.ingestion_run_id=$1 ORDER BY b.created_at DESC LIMIT 50`,[run.id])).rows as Row[];
+  const feedback=feedbackRows.map(row=>({id:String(row.id),prompt:String(row.prompt),createdAt:evidenceDate(row.created_at),
+    state:Number(row.results)===list(row.targets).length?(Number(row.unresolved)>0?'unresolved':'ready_for_review'):
+      row.state==='running'?(row.current_task==='fact_correction'?'verifying':'repairing'):['succeeded','cancelled'].includes(row.state)?'unresolved':'queued',
+    summary:row.summary?String(row.summary):null,targetKeys:list(row.targets).map(target=>`${target.subjectKey}/${target.field}`)}));
   // Ready sections include their complete table and all cited page contexts.
   const sections=new Map<string,boolean>();for(const subject of subjects)sections.set(subject.section,(sections.get(subject.section)??true)&&subject.ready);
   for(const subject of subjects)if(!sections.get(subject.section)){subject.ready=false;for(const fact of subject.facts)fact.ready=false;}
@@ -232,17 +268,17 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
       (input_json->>'ingestionRunId'=$1::text OR resource_id IN(SELECT id FROM source_pages WHERE ingestion_run_id=$1::uuid))) AS review_active`,[run.id])).rows[0] as Row;
   state.run_status=run.status;state.paused=state.paused||source.paused;
   const pending=subjects.flatMap(subject=>subject.facts).filter(fact=>fact.decision==='pending'||fact.decision==='corrected');
-  const processing=(requestedDocumentId?false:source.capturing)||state.topo_active||state.review_active||
+  const processing=feedback.some(item=>['queued','repairing','verifying'].includes(item.state))||(requestedDocumentId?false:source.capturing)||state.topo_active||state.review_active||
     run.status!=='completed'||pages.length!==Number(run.page_count)||pages.some(page=>!page.verified)||pending.some(fact=>!fact.ready);
   const readyCount=pending.filter(fact=>fact.ready).length;
   const deliveries=(await client.query(`SELECT id,state,error_code AS "errorCode",receipt FROM approved_delivery_outbox
     WHERE source_document_id=$1 ORDER BY created_at DESC LIMIT 50`,[documentId])).rows as FactWorkspace['deliveries'];
-  return {...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,factOrigins,
+  return presentWorkspace({...empty,documentId,runId:String(run.id),sourceSha256:String(document.sha256),subjects,factOrigins,feedback,
     processing,status:sourceReviewState(readyCount,processing),pendingFacts:pending.length,
     activity:activityFor(state,processing),pages:pages.map(page=>({id:String(page.id),pageNumber:Number(page.page_number),
-      text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
+      width:page.width??null,height:page.height??null,textHeight:textHeight(page),text:String(page.text_content??''),sourceUrl:page.source_url??null,imageUrl:page.image_storage_path?`/api/workspace/v1/source-pages/${page.id}/image`:null})),
     versions:versions.map(version=>({documentId:String(version.documentId),capturedAt:evidenceDate(version.capturedAt),
-      current:version.documentId===source.documentId,approvedFacts:Number(version.approvedFacts)})),deliveries};
+      current:version.documentId===source.documentId,approvedFacts:Number(version.approvedFacts)})),deliveries});
 }
 
 export function publicFactWorkspace(workspace:BoundWorkspace):FactWorkspace{
@@ -261,6 +297,7 @@ export async function recordFactDecisions(client:EvidenceClient,sourceId:string,
     throw new EvidenceReviewError(409,'source_retired','This source is no longer available for new decisions.');
   const workspace=await boundFactWorkspace(client,sourceId);
   if(workspace.runId!==input.runId)throw new EvidenceReviewError(409,'stale_fact_review','The source version changed. Reload its facts.');
+  resolveFeedback(workspace,input);
   const unique=new Set<string>();const ids:string[]=[];
   for(const decision of input.decisions){
     const key=`${decision.subjectKey}/${decision.field}`;
@@ -304,7 +341,8 @@ export async function recordFactDecisions(client:EvidenceClient,sourceId:string,
           imageStoragePath:page.image_storage_path,imageSha256})]);
     }
   }
-  return {decisionIds:ids};
+  const feedbackId=await enqueueFactFeedback(client,workspace,input,actorUserId);
+  return {decisionIds:ids,feedbackId};
 }
 
 /** Equal text elsewhere on the page cannot establish attribution. Match the

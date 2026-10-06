@@ -805,3 +805,13 @@ DO $$ BEGIN
     GRANT SELECT,INSERT ON submission_batch_seals TO climbing_api;
   END IF;
 END $$;
+
+DO $$ BEGIN
+ IF to_regclass('public.fact_feedback_batches') IS NOT NULL THEN
+  REVOKE ALL ON fact_feedback_batches,fact_repair_revisions,fact_feedback_patches FROM climbing_api,climbing_runtime;
+  GRANT SELECT,INSERT ON fact_feedback_batches TO climbing_api;
+  GRANT SELECT ON fact_feedback_batches TO climbing_runtime;
+  GRANT SELECT ON fact_repair_revisions,fact_feedback_patches TO climbing_api;
+  GRANT SELECT,INSERT ON fact_repair_revisions,fact_feedback_patches TO climbing_runtime;
+ END IF;
+END $$;

@@ -59,7 +59,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
       GRANT USAGE ON SCHEMA public TO climbing_runtime,climbing_backup,climbing_api`);
     const migrator = await connect("climbing_migrator"); const lock = await connect("climbing_migrator");
     const api = await connect("climbing_api"); const runtime = await connect("climbing_runtime"); const backup = await connect("climbing_backup");
-    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"]] as const) {
+    for (const [version, phase] of [[27, "subscription_additive"], [30, "local_parser_releases"], [36, "evidence_review"], [37, "evidence_review"], [53,"evidence_review"], [54,"evidence_review"], [55,"evidence_review"], [62,"evidence_review"], [63,"evidence_review"], [64,"evidence_review"]] as const) {
       const ceiling = files.find((filename) => Number(filename.slice(0, 3)) === version); assert.ok(ceiling);
       await runMigrationLedger(lock, migrator, migrationDirectory, { maximumFilename: ceiling });
       await migrator.query("SELECT set_config('rockingest.cutover_phase',$1,false)", [phase]);
@@ -98,6 +98,15 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
           await api.query("INSERT INTO fact_decisions(source_document_id) SELECT id FROM source_documents WHERE false");
           await backup.query("SELECT * FROM web_capture_checkpoints LIMIT 1");
           await denied(backup,"UPDATE web_capture_checkpoints SET updated_at=now() WHERE false");
+        }
+        if(version>=64){
+          await denied(runtime,"INSERT INTO fact_feedback_batches DEFAULT VALUES");
+          await denied(api,"INSERT INTO fact_repair_revisions DEFAULT VALUES");
+          await denied(runtime,"UPDATE fact_feedback_batches SET prompt='' WHERE false");
+          await denied(api,"UPDATE fact_feedback_batches SET prompt='' WHERE false");
+          await runtime.query('SELECT * FROM fact_feedback_batches LIMIT 0');
+          await api.query('SELECT * FROM fact_repair_revisions LIMIT 0');
+          await backup.query('SELECT * FROM fact_feedback_batches LIMIT 0');
         }
         if (version >= 30) {
           await api.query("INSERT INTO parser_release_rollbacks(patch_run_id) SELECT id FROM auto_patch_runs WHERE false");
@@ -280,7 +289,7 @@ roleTest("isolated PostgreSQL role policy survives staged migrations, column dri
     });
     report.status = checkFailed ? "failed" : "passed";
     report.migrations = (await backup.query("SELECT filename,sha256 FROM schema_migrations ORDER BY filename")).rows;
-    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through062 used separate actual database principals`);
+    t.diagnostic(`Role policy SHA-256 ${report.policySha256}; clean and staged upgrades through064 used separate actual database principals`);
   } catch (error) { report.status = "failed"; report.error = error instanceof Error ? error.message : String(error); throw error; }
   finally {
     await Promise.allSettled(pools.map((pool) => pool.end())); await Promise.allSettled(clients.map((client) => client.end()));

@@ -9,6 +9,9 @@ import {evidenceHash} from './evidenceReviewStore.js';
 import type {TopomareBrowserUpstream,TopomareBrowserRequestContext} from './topomareBrowser.js';
 import {processingSettings} from './processingSettings.js';
 import {sourceOverview} from './routes/facts.js';
+import {repairFactFeedback} from './factFeedbackRepair.js';
+import {adoptLegacyFactFeedbackOnce} from './adoptFactFeedback.js';
+import {sourceDetail} from './routes/sourceQueue.js';
 
 const url=process.env.UNATTENDED_FACTS_TEST_DATABASE_URL;
 test('native fact review, immutable approval and unattended recovery in isolated PostgreSQL',{skip:!url},async t=>{
@@ -63,6 +66,75 @@ test('native fact review, immutable approval and unattended recovery in isolated
       await assert.rejects(recordFactDecisions(client,document,{requestId:randomUUID(),runId:run,
         decisions:[{...decision(grade),factSha256:'f'.repeat(64)}]},actor),{code:'stale_fact_review'});
       assert.equal((await client.query('SELECT count(*)::int AS count FROM fact_decisions WHERE source_document_id=$1',[document])).rows[0].count,0);
+    });
+    await t.test('optional rejection feedback creates one durable job and verified corrections need a fresh human approval',async()=>{
+      await client.query('SAVEPOINT feedback_roundtrip');
+      const name=subject.facts.find(fact=>fact.field==='name')!;
+      const response=await recordFactDecisions(client,document,{requestId:randomUUID(),runId:run,
+        feedback:{prompt:'',reviewRevision:workspace.reviewRevision,mentions:[]},
+        decisions:[{...decision(grade),decision:'rejected'}]},actor);
+      assert.ok(response.feedbackId);
+      const batch=(await client.query('SELECT * FROM fact_feedback_batches WHERE id=$1',[response.feedbackId])).rows[0];
+      assert.equal(batch.prompt,'');assert.equal(batch.reviewer_user_id,actor);assert.equal(batch.targets.length,1);
+      const repairJob=(await client.query("SELECT * FROM codex_jobs WHERE resource_type='fact_feedback' AND resource_id=$1",[batch.id])).rows[0];
+      assert.equal(repairJob.input_json.task,'repair_fact_feedback');
+      assert.equal((await boundFactWorkspace(client,document)).subjects[0]!.facts.find(fact=>fact.field==='grade')!.decision,'rejected');
+      assert.equal((await boundFactWorkspace(client,document)).subjects[0]!.facts.find(fact=>fact.field==='name')!.factSha256,name.factSha256);
+      const connection=randomUUID();
+      await client.query("INSERT INTO agent_connections(id,name,provider,access_type) VALUES($1,'Isolated feedback fixture','google','api')",[connection]);
+      const calls:string[]=[];
+      const isolatedPool={query:client.query.bind(client),connect:async()=>({release:()=>{},query:(sql:string,args?:unknown[])=>client.query(
+        sql==='BEGIN'?'SAVEPOINT repair_apply':sql==='COMMIT'?'RELEASE SAVEPOINT repair_apply':sql==='ROLLBACK'?'ROLLBACK TO SAVEPOINT repair_apply':sql,args)})} as unknown as pg.Pool;
+      const invoke=async(input:{task:string;prompt:string})=>{
+        assert.match(input.prompt,/optional|proposed/u);const callId=randomUUID();calls.push(input.task);
+        const text=JSON.stringify(input.task==='targeted_repair'?{corrections:[{key:grade.key,value:'6c',rationale:'The source grade is 6c.'}],patch:null}:
+          {results:[{key:grade.key,supported:true,rationale:'The retained source image establishes 6c.'}]});
+        await client.query(`INSERT INTO agent_calls(id,task,job_id,connection_id,model,settings_revision,state,input_sha256,lease_expires_at)
+          VALUES($1,$2,$3,$4,'isolated-model',1,'succeeded',$5,now())`,[callId,input.task,repairJob.id,connection,evidenceHash(input)]);
+        await client.query('INSERT INTO agent_attempt_receipts(call_id,output_sha256) VALUES($1,$2)',[callId,evidenceHash(text)]);
+        return {text,callId};
+      };
+      await repairFactFeedback(isolatedPool,batch.id,invoke);
+      const repaired=await boundFactWorkspace(client,document),replacement=repaired.subjects[0]!.facts.find(fact=>fact.field==='grade')!;
+      assert.deepEqual(calls,['targeted_repair','fact_correction']);
+      assert.equal(replacement.value,'6c');assert.equal(replacement.previousValue,'6b');assert.equal(replacement.decision,'pending');
+      assert.equal(replacement.approval,null);assert.equal(replacement.ready,true);assert.notEqual(replacement.factSha256,grade.factSha256);
+      assert.notEqual(replacement.citation.evidenceSha256,grade.citation.evidenceSha256);
+      assert.equal(repaired.feedback?.[0]?.state,'ready_for_review');
+      await repairFactFeedback(isolatedPool,batch.id,invoke);assert.equal(calls.length,2,'retry reuses durable completed targets');
+      await assert.rejects(recordFactDecisions(client,document,{requestId:randomUUID(),runId:run,decisions:[decision(grade)]},actor),{code:'stale_fact_review'});
+      await recordFactDecisions(client,document,{requestId:randomUUID(),runId:run,decisions:[decision(replacement)]},actor);
+      assert.equal((await boundFactWorkspace(client,document)).subjects[0]!.facts.find(fact=>fact.field==='grade')!.approval?.actorUserId,actor);
+      await client.query('SAVEPOINT immutable_feedback');
+      await assert.rejects(client.query("UPDATE fact_feedback_batches SET prompt='rewritten' WHERE id=$1",[batch.id]));
+      await client.query('ROLLBACK TO SAVEPOINT immutable_feedback');
+      await client.query('SAVEPOINT invalid_target');
+      const revision=(await client.query('SELECT * FROM fact_repair_revisions WHERE batch_id=$1',[batch.id])).rows[0];
+      await assert.rejects(client.query(`INSERT INTO fact_repair_revisions(batch_id,subject_key,field_name,parent_fact_sha256,value_json,
+        supported,rationale,call_id,verification_call_id) VALUES($1,$2,'name',$3,'"forged"',true,'Unselected target',$4,$5)`,
+        [batch.id,subject.key,name.factSha256,revision.call_id,revision.verification_call_id]),/outside the human feedback targets/);
+      await client.query('ROLLBACK TO SAVEPOINT invalid_target');
+      await client.query('ROLLBACK TO SAVEPOINT feedback_roundtrip');
+    });
+    await t.test('legacy refusal adoption uses actual API privileges and preserves literal prompt history',async()=>{
+      await client.query('SAVEPOINT legacy_feedback');
+      const detail=await sourceDetail(client,document),sourcePage=detail.pages.find(item=>item.id===page)!;
+      const legacy=randomUUID();
+      await client.query(`INSERT INTO source_page_decisions(id,cycle_id,source_page_id,evidence_sha256,proposed_output_sha256,
+        decision,feedback_prompt,actor_user_id,request_id) VALUES($1,$2,$3,$4,$5,'sent_back','Check the old @999 wording',$6,$7)`,
+        [legacy,run,page,sourcePage.evidenceSha256,sourcePage.proposedOutputSha256,actor,randomUUID()]);
+      await client.query(`INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
+        VALUES('targeted_repair','source_page_decision',$1,'{"task":"diagnose_refusal"}')`,[legacy]);
+      const apiPool={connect:async()=>({release:()=>{},query:(sql:string,args?:unknown[])=>client.query(
+        sql==='BEGIN'?'SAVEPOINT adopt_legacy':sql==='COMMIT'?'RELEASE SAVEPOINT adopt_legacy':sql==='ROLLBACK'?'ROLLBACK TO SAVEPOINT adopt_legacy':sql,args)})} as unknown as pg.Pool;
+      await client.query('SET LOCAL ROLE climbing_api');
+      await adoptLegacyFactFeedbackOnce(apiPool);await adoptLegacyFactFeedbackOnce(apiPool);
+      await client.query('RESET ROLE');
+      const adopted=(await client.query('SELECT * FROM fact_feedback_batches WHERE legacy_decision_id=$1',[legacy])).rows;
+      assert.equal(adopted.length,1);assert.equal(adopted[0].prompt,'Check the old @999 wording');
+      assert.equal(adopted[0].reviewer_user_id,actor);assert.deepEqual(adopted[0].mentions,[]);assert.ok(adopted[0].targets.length>0);
+      assert.equal((await client.query("SELECT count(*)::int AS count FROM codex_jobs WHERE resource_type='fact_feedback' AND resource_id=$1",[adopted[0].id])).rows[0].count,1);
+      await client.query('ROLLBACK TO SAVEPOINT legacy_feedback');
     });
     await t.test('real actor decisions are append only, and sealing fails without current Platform authorization',async()=>{
       await client.query('SAVEPOINT approval_unavailable');

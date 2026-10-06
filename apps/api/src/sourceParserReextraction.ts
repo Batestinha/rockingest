@@ -9,12 +9,15 @@ export async function advanceParserPatchReextractionOnce():Promise<void>{
   if(running)return;
   running=true;
   try{
-    const candidate=(await pool.query(`SELECT d.decision_id,d.parser_gap_cluster_id,decision.cycle_id,
+    const candidate=(await pool.query(`SELECT d.decision_id,d.parser_gap_cluster_id,d.cycle_id,
       cycle.source_document_id,patch.id AS patch_id,patch.deployment_receipt_id
-      FROM source_refusal_diagnoses d JOIN source_page_decisions decision ON decision.id=d.decision_id
-      JOIN source_cycles cycle ON cycle.id=decision.cycle_id
+      FROM (SELECT d.decision_id,d.parser_gap_cluster_id,p.cycle_id FROM source_refusal_diagnoses d
+        JOIN source_page_decisions p ON p.id=d.decision_id WHERE d.choice='parser_gap'
+        UNION ALL SELECT b.id,p.parser_gap_cluster_id,b.ingestion_run_id FROM fact_feedback_patches p
+        JOIN fact_feedback_batches b ON b.id=p.batch_id) d
+      JOIN source_cycles cycle ON cycle.id=d.cycle_id
       JOIN auto_patch_runs patch ON patch.cluster_id=d.parser_gap_cluster_id
-      WHERE d.choice='parser_gap' AND patch.deployment_status='deployed'
+      WHERE patch.deployment_status='deployed'
         AND patch.deployment_receipt_id IS NOT NULL AND cycle.state='active'
         AND rockingest_automation_allowed()
         AND NOT EXISTS(SELECT 1 FROM source_purge_intents i WHERE i.source_document_id=cycle.source_document_id)

@@ -94,3 +94,24 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .task-configuration .ant-select-selection-item, .task-recommendation { overflow-wrap: anywhere; }
 
 .adaptive-settings .assignment-fields {grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));}
+
+/* The review follows source pages; readable evidence scrolls inside its half. */
+.fact-workspace{max-width:none}
+.fact-workspace .review-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr);height:calc(100vh - 330px);min-height:520px;gap:20px}
+.fact-workspace .review-grid{height:100%;overflow:auto;padding-right:3px}
+.fact-workspace .review-evidence{position:static;max-height:none;height:100%;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:12px}
+.source-page-navigation{display:flex;align-items:center;gap:12px;margin:14px 0}
+.source-page-navigation .ant-select{min-width:200px}
+.source-page-viewport{position:relative;flex:1;min-height:240px;overflow:auto;cursor:grab;touch-action:pan-x pan-y;background:var(--workspace-e5e9ee)}
+.source-page-viewport:active{cursor:grabbing}
+.source-rendered-page{max-width:none;margin:0 0 14px}
+.source-page-label{display:block;padding:6px 10px;position:sticky;left:0;width:max-content}
+.source-page-surface{position:relative;width:100%;line-height:0}
+.source-page-surface img{display:block;width:100%;height:auto;max-width:none;user-select:none}
+.source-fact-highlight{position:absolute;box-sizing:border-box;background:rgba(0,225,115,.23);border:2px solid #00b960;pointer-events:none}
+.fact-reference{display:block;font-family:ui-monospace,monospace;font-size:11px;color:var(--ant-color-text-secondary,#879b91);margin-bottom:3px}
+.facts-table .active-fact-row>td{background:var(--workspace-eef6f4)!important}
+.facts-table tbody tr{cursor:pointer}
+.facts-table tbody tr:focus-visible{outline:2px solid #58c59d;outline-offset:-2px}
+.feedback-history{margin:16px 0}.feedback-history article{padding:8px 0;border-bottom:1px solid var(--workspace-e5e9ee)}
+@media(max-width:1000px){.fact-workspace .review-layout{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.fact-workspace .review-grid{max-height:65vh}.fact-workspace .review-evidence{height:65vh;min-height:420px}.evidence-heading{flex-wrap:wrap}}

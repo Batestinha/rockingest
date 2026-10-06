@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {columnLetter,factReference,promptMentions,reviewPageGroups} from './factReferences.js';
+import type {FactWorkspace,SourceFactSubject} from './processing.js';
+
+const row=(key:string,pages:number[],rowNumber:number)=>({key,rowNumber,name:key,facts:pages.map((page,index)=>({key:`${key}/${index}`,
+  field:index?'grade':'name',citation:{pageId:`page-${page}`},sourceLocations:[{pageId:`page-${page}`}]}))}) as SourceFactSubject;
+const workspace=(subjects:SourceFactSubject[])=>({subjects,columns:[{letter:'a',field:'$subject'},{letter:'b',field:'name'},{letter:'c',field:'grade'}],
+  pages:[5,3,1,4,2].map(page=>({id:`page-${page}`,pageNumber:page}))}) as FactWorkspace;
+test('page order includes empty pages and merges crossing and overlapping evidence without duplicating rows',()=>{
+  const data=workspace([row('first',[2,3],1),row('overlap',[3,4],2),row('last',[5],3)]);
+  const groups=reviewPageGroups(data);
+  assert.deepEqual(groups.map(group=>group.pageNumbers),[[1],[2,3,4],[5]]);
+  assert.deepEqual(groups.map(group=>group.subjects.map(subject=>subject.key)),[[],['first','overlap'],['last']]);
+  assert.deepEqual(groups.flatMap(group=>group.subjects.map(subject=>subject.rowNumber)),[1,2,3]);
+  const unlocated=row('old',[99],4);data.subjects.push(unlocated);
+  assert.equal(reviewPageGroups(data).at(-1)?.key,'unlocated');
+  assert.equal(reviewPageGroups(data).at(-1)?.subjects[0],unlocated);
+});
+test('letters extend after z and mentions distinguish rows, subjects and populated cells',()=>{
+  assert.deepEqual([0,25,26,27,51,52].map(columnLetter),['a','z','aa','ab','az','ba']);
+  const data=workspace([row('one',[2,2],1),row('two',[3],2)]);
+  assert.equal(factReference(data,'@1')?.facts.length,2);
+  assert.deepEqual(factReference(data,'@1a')?.facts,[]);
+  assert.equal(factReference(data,'@1c')?.facts[0]?.field,'grade');
+  assert.equal(factReference(data,'@2c'),null);
+  assert.equal(factReference(data,'@9'),null);
+  assert.deepEqual(promptMentions('Compare @1, (@2B), @2b and @27aa. Ignore name@3.com and @@4.'),['@1','@2b','@27aa']);
+});

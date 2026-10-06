@@ -1,3 +1,4 @@
+import {adoptLegacyFactFeedbackOnce} from './adoptFactFeedback.js';
 import multipart from "@fastify/multipart";
 import Fastify, { LogController } from "fastify";
 import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
@@ -208,7 +209,7 @@ if(config.ROCKDB_SOURCE_COPY_ORIGIN){
   const purge=()=>void advanceSourcePurgeOnce(envBoolean(process.env.SOURCE_AUTOMATIC_PURGE_ENABLED))
     .catch(error=>app.log.error({err:error},"source purge step failed"));
   sourcePurgeTimer=setInterval(purge,15_000);sourcePurgeTimer.unref();purge();
-  const reextract=()=>void advanceParserPatchReextractionOnce()
+  const reextract=()=>void adoptLegacyFactFeedbackOnce().then(()=>advanceParserPatchReextractionOnce())
     .catch(error=>app.log.error({err:error},"deployed parser patch reextraction failed"));
   parserReextractionTimer=setInterval(reextract,20_000);parserReextractionTimer.unref();reextract();
 }

@@ -10,11 +10,12 @@ CodexWorkload = Literal["runtime_review", "candidate_review", "targeted_repair",
 ADJUDICATION_GATE_SQL = """(
   rockingest_automation_allowed()
   AND (
-    resource_type NOT IN ('ingestion_run','candidate','source_page','source_page_decision')
+    resource_type NOT IN ('ingestion_run','candidate','source_page','source_page_decision','fact_feedback')
     OR rockingest_cycle_allowed(CASE
       WHEN resource_type='ingestion_run' THEN resource_id
       WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
       WHEN resource_type='source_page' THEN (SELECT p.ingestion_run_id FROM source_pages p WHERE p.id=codex_jobs.resource_id)
+      WHEN resource_type='fact_feedback' THEN (SELECT ingestion_run_id FROM fact_feedback_batches WHERE id=codex_jobs.resource_id)
       WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
       ELSE NULL END))
   AND (
@@ -26,7 +27,8 @@ ADJUDICATION_GATE_SQL = """(
   OR rockingest_page_adjudications_complete(CASE
     WHEN resource_type='ingestion_run' THEN resource_id
     WHEN resource_type='candidate' THEN (SELECT c.ingestion_run_id FROM candidate_entities c WHERE c.id=codex_jobs.resource_id)
-    WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
+    WHEN resource_type='fact_feedback' THEN (SELECT ingestion_run_id FROM fact_feedback_batches WHERE id=codex_jobs.resource_id)
+      WHEN resource_type='source_page_decision' THEN (SELECT d.cycle_id FROM source_page_decisions d WHERE d.id=codex_jobs.resource_id)
     ELSE NULL END))
 )"""
 

@@ -717,6 +717,7 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
   }));
   app.post("/api/internal/sources/:id/pages/:pageId/decision",authorized("review",true,async request=>{
     const {id,pageId}=PageParams.parse(request.params),actor=evidenceActor(request),input=PageDecisionInput.parse(request.body);
+    if(input.decision==='sent_back')throw new EvidenceReviewError(410,'use_fact_feedback','Reject facts in the fact review workspace to request repair. A prompt is optional.');
     const result=await evidenceOperation(pool,actor,`source.page:${pageId}`,input,async client=>{
       const identity=await sourceIdentity(client,id);
       if(identity.documentId)await lockDocument(client,identity.documentId);
@@ -734,14 +735,6 @@ export async function registerSourceQueueRoutes(app:FastifyInstance,platform:Top
         proposed_output_sha256,decision,feedback_prompt,actor_user_id,request_id)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,decision`,[before.cycle.id,pageId,
           page.evidenceSha256,page.proposedOutputSha256,input.decision,input.feedbackPrompt??null,actor.topomareUserId,input.requestId])).rows[0];
-      if(input.decision==="sent_back"){
-        await client.query(`INSERT INTO source_cycle_events(cycle_id,event_kind,evidence_revision,actor_user_id,details)
-          VALUES($1,'diagnosis',$2,$3,$4::jsonb)`,[before.cycle.id,input.expectedRevision,actor.topomareUserId,
-            JSON.stringify({state:"pending",pageId,decisionId:inserted!.id,feedbackPrompt:input.feedbackPrompt})]);
-        await client.query(`INSERT INTO codex_jobs(workload,resource_type,resource_id,input_json)
-          VALUES('targeted_repair','source_page_decision',$1,$2::jsonb)`,
-          [inserted!.id,JSON.stringify({task:"diagnose_refusal",cycleId:before.cycle.id})]);
-      }
       return inserted;
     });
     if(input.decision!=="approved"||!automaticSubmissionEnabled||

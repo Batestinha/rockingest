@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type {FactWorkspace} from '@topomare/rockingest-core';
+import {locateCitation,presentWorkspace,validBox,citationLocations} from './factPresentation.js';
+import {resolveFeedback} from './factFeedback.js';
+import {exactRepairCoverage} from './factFeedbackRepair.js';
+
+test('native PDF cells locate the source row, not the whole table or a fabricated ordinal band',()=>{
+  const cells=[['3',.0656,.133744,.00749,.01065],['Trikini',.09805,.134008,.04103,.01057],
+    ['CS',.27401,.134008,.01718,.01057],['6c+/7a',.31573,.134008,.03760,.01057],
+    ['∗∗∗∗',.38608,.131489,.03034,.01309],['CS em baixo na fenda e seguir para a direita com invertida e réglets.',.44434,.134011,.32123,.00915],
+    ['Ricardo Alves, Jun 2002',.80861,.134011,.11612,.00915]] as const;
+  const blocks=cells.map(([text,x,y,width,height])=>({text,boundingBox:{x,y,width,height}}));
+  const citation={sourceText:cells.map(cell=>cell[0]).join('  '),locator:{routeOrdinal:2,lineIndex:6,
+    tableBoundingBox:{x:.0489,y:.0554,width:.9033,height:.3833}}};
+  const page={id:'p2',page_number:2,artifact:{nativeTextBlocks:blocks,textBlocks:blocks}};
+  const found=locateCitation(citation,page);
+  assert.equal(found.boxes.length,1);const box=found.boxes[0]!;
+  assert.equal(box.x,.0489);assert.equal(box.width,.9033);
+  assert.ok(box.y>.13&&box.y<.14);assert.ok(box.height<.02);
+  assert.equal(locateCitation({sourceText:'Unknown text',locator:citation.locator},page).boxes.length,0);
+  assert.equal(validBox({x:.99,y:0,width:.2,height:.1}),null);
+  assert.equal(validBox({x:0,y:0,width:NaN,height:.1}),null);
+  assert.equal(locateCitation({sourceText:'Repeated'}, {id:'p',page_number:1,artifact:{nativeTextBlocks:[
+    {text:'Repeated',boundingBox:{x:0,y:.1,width:.4,height:.02}},
+    {text:'Repeated',boundingBox:{x:0,y:.6,width:.4,height:.02}}]}}).boxes.length,0);
+});
+test('presentation sorts source positions and keeps exact fact/approval bindings unchanged',()=>{
+  const make=(key:string,page:number,y:number)=>({key,name:key,facts:[{key:`${key}/grade`,field:'grade',value:'6b',factSha256:key,
+    citation:{pageId:`p${page}`,evidenceSha256:`e-${key}`},sourceLocations:[{pageId:`p${page}`,pageNumber:page,boxes:[],order:[y,0]}]}]});
+  const source={runId:'run',pages:[{id:'p1'},{id:'p2'}],subjects:[make('later',2,.2),make('bottom',1,.8),make('top',1,.1)]} as unknown as FactWorkspace;
+  const bindings=new Map(source.subjects.map(row=>[row.key,JSON.stringify(row.facts)]));
+  const data=presentWorkspace(source);
+  assert.deepEqual(data.subjects.map(row=>[row.name,row.rowNumber]),[['top',1],['bottom',2],['later',3]]);
+  for(const row of data.subjects)assert.equal(JSON.stringify(row.facts),bindings.get(row.key));
+  assert.deepEqual(data.columns,[{letter:'a',field:'$subject'},{letter:'b',field:'grade'}]);
+  const input={requestId:'request',runId:'run',feedback:{prompt:'Compare @1b and @3a',reviewRevision:data.reviewRevision!,mentions:['@1b','@3a']},
+    decisions:[{subjectKey:'bottom',field:'grade',factSha256:'bottom',evidenceSha256:'e-bottom',decision:'rejected' as const,note:''}]};
+  const batch=resolveFeedback(data,input);
+  assert.deepEqual(batch.targets.map(target=>target.subjectKey),['bottom']);
+  assert.deepEqual(batch.mentions.map(mention=>mention.subjectKey),['top','later']);
+  assert.equal(batch.mentions[1]!.facts.length,0);
+  assert.equal(resolveFeedback(data,{...input,feedback:{...input.feedback,prompt:'',mentions:[]}}).prompt,'');
+  assert.throws(()=>resolveFeedback(data,{...input,feedback:{...input.feedback,reviewRevision:'stale'}}),{code:'stale_fact_references'});
+  assert.throws(()=>resolveFeedback(data,{...input,feedback:{...input.feedback,prompt:'@99',mentions:['@99']}}),{code:'invalid_fact_mention'});
+  assert.throws(()=>resolveFeedback(data,{...input,feedback:{...input.feedback,mentions:[]}}),{code:'invalid_fact_mentions'});
+  assert.equal(batch.mentions[0]!.facts[0]!.value,'6b');data.subjects[0]!.rowNumber=100;
+  assert.equal(batch.mentions[0]!.facts[0]!.rowNumber,1);
+});
+test('multi-page citations retain every source position and repair results cannot expand the targets',()=>{
+  const pages=new Map([['p1',{id:'p1',page_number:1}],['p2',{id:'p2',page_number:2}]]);
+  assert.deepEqual(citationLocations([{pageId:'p2'},{pageId:'p1'}],{},pages).map(item=>item.pageNumber),[1,2]);
+  assert.doesNotThrow(()=>exactRepairCoverage(['a','b'],[{key:'b'},{key:'a'}]));
+  assert.throws(()=>exactRepairCoverage(['a','b'],[{key:'a'},{key:'a'}]));
+  assert.throws(()=>exactRepairCoverage(['a'],[{key:'a'},{key:'mentioned'}]));
+});

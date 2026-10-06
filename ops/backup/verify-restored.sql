@@ -81,6 +81,15 @@ BEGIN
     END IF;
   END IF;
 
+  IF EXISTS(SELECT 1 FROM schema_migrations WHERE filename='064_fact_feedback.sql') THEN
+    IF to_regclass('public.fact_feedback_batches') IS NULL OR to_regclass('public.fact_repair_revisions') IS NULL
+      OR to_regclass('public.fact_feedback_patches') IS NULL
+      OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='immutable_fact_feedback' AND tgenabled='O')
+      OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='fact_repair_receipts' AND tgenabled='O')
+      OR has_table_privilege('climbing_runtime','public.fact_feedback_batches','INSERT') THEN
+      RAISE EXCEPTION 'restored fact feedback authority is incomplete';
+    END IF;
+  END IF;
   IF adaptive_routing_applied THEN
     IF to_regclass('public.agent_task_assessments') IS NULL
       OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='immutable_agent_task_assessment' AND tgenabled='O' AND NOT tgisinternal)
@@ -501,8 +510,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 63
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63)
+  AND count(*) <= 64
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -525,6 +534,7 @@ SELECT count(*) >= 26
   AND (count(*) < 61 OR bool_or(filename='061_account_configuration_checks.sql'))
   AND (count(*) < 62 OR bool_or(filename='062_adaptive_task_routing.sql'))
   AND (count(*) < 63 OR bool_or(filename='063_native_task_configurations.sql'))
+  AND (count(*) < 64 OR bool_or(filename='064_fact_feedback.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

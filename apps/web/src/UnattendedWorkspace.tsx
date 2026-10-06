@@ -1,12 +1,15 @@
 import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Pagination,Progress,Select,Space,Spin,Table,Tag,Typography} from 'antd';
+import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Typography} from 'antd';
 import {ArrowLeft,Check,FilePlus2,Globe2,Plus,Search,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewSchema} from '@topomare/rockingest-core';
 import type {z} from 'zod';
-import {ingestApi,uploadDocument,type WorkspaceAccess} from './api.js';
+import {ApiError,ingestApi,uploadDocument,type WorkspaceAccess} from './api.js';
+import {factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
+import {FactSourceEvidence} from './FactSourceEvidence.js';
+import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 
 const {Title,Text,Paragraph}=Typography;
 export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Approved'} as const;
@@ -116,25 +119,6 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
   </div>;
 }
 
-function Evidence({fact,workspace}:{fact:ReviewFact|undefined;workspace:FactWorkspace}){
-  useWorkspacePreferences();
-  const page=workspace.pages.find(page=>page.id===fact?.citation.pageId)??workspace.pages[0];
-  const quote=fact?.citation.sourceText??'',body=page?.text??quote,index=quote?body.indexOf(quote):-1;
-  const raw=fact?.citation.locator??{};
-  const box=(raw.boundingBox??raw) as Record<string,unknown>;
-  const coordinates=['x','y','width','height'].map(key=>Number(box[key]));
-  const normalized=coordinates.every(Number.isFinite)&&coordinates.every(value=>value>=0&&value<=1)&&coordinates[2]!>0&&coordinates[3]!>0;
-  const imageUrl=fact?.citation.imageUrl??page?.imageUrl;
-  return <aside className="review-evidence"><div className="evidence-heading"><Title level={5}>{t("Source evidence")}</Title>
-    <Text type="secondary">{fact?t("Page {0}", fact.citation.pageNumber):page?t("Page {0}", page.pageNumber):t("Preparing source")}</Text></div>
-    {imageUrl?<div className="evidence-image"><img src={imageUrl} alt={t("Captured source page {0}", fact?.citation.pageNumber??page?.pageNumber)} loading="lazy"/>
-      {normalized?<div className="evidence-region" style={{left:`${coordinates[0]!*100}%`,top:`${coordinates[1]!*100}%`,width:`${coordinates[2]!*100}%`,height:`${coordinates[3]!*100}%`}}/>:null}</div>:null}
-    {fact?<blockquote className="evidence-quote"><mark>{quote||t("The cited evidence is an image region.")}</mark></blockquote>:null}
-    {page?.sourceUrl?<a href={page.sourceUrl} target="_blank" rel="noreferrer">{t("Open original URL")}</a>:null}
-    <Collapse ghost items={[{key:'text',label:t("Captured text"),children:<pre className="evidence-text">{index>=0?<>{body.slice(0,index)}<mark>{quote}</mark>{body.slice(index+quote.length)}</>:body||t("Text extraction is underway.")}</pre>}]} defaultActiveKey={imageUrl?[]:['text']}/>
-  </aside>;
-}
-
 function FactValueEditor({value,onChange,label}:{value:unknown;onChange:(value:unknown)=>void;label:string}){
   useWorkspacePreferences();
   if(typeof value==='boolean')return <Checkbox checked={value} onChange={event=>onChange(event.target.checked)}>{label}</Checkbox>;
@@ -154,11 +138,15 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const [data,setData]=useState<FactWorkspace>(),[error,setError]=useState<string>(),[version,setVersion]=useState<string|undefined>(initialDocumentId);
   const [section,setSection]=useState('all'),[q,setQ]=useState(''),[needsReview,setNeedsReview]=useState(!initialDocumentId),[selected,setSelected]=useState<Key[]>([]);
   const [active,setActive]=useState<string>(),[edit,setEdit]=useState<{subject:ReviewSubject;fact:ReviewFact}>(),[draft,setDraft]=useState<unknown>(''),[busy,setBusy]=useState(false);
+  const [pageKey,setPageKey]=useState<string>(),[reject,setReject]=useState<{workspace:FactWorkspace;keys:Key[]}>();
+  const [prompt,setPrompt]=useState(''),[mentionSearch,setMentionSearch]=useState('');
+  const [staleDraft,setStaleDraft]=useState(false);
+  const frozen=useRef(false);frozen.current=Boolean(reject);
   const generation=useRef(0);
-  const load=useCallback(async()=>{const attempt=++generation.current;
-    try{const next=await ingestApi.sourceFacts(sourceId,version);if(attempt===generation.current){setData(next);setError(undefined);
+  const load=useCallback(async()=>{if(frozen.current)return;const attempt=++generation.current;
+    try{const next=await ingestApi.sourceFacts(sourceId,version);if(attempt===generation.current&&!frozen.current){setData(next);setError(undefined);
       setActive(current=>next.subjects.some(subject=>subject.facts.some(fact=>fact.key===current))?current:
-        next.subjects.flatMap(subject=>subject.facts).find(fact=>fact.ready)?.key);
+        undefined);
       setSelected(current=>current.filter(key=>next.subjects.some(subject=>subject.facts.some(fact=>fact.key===key&&fact.ready&&['pending','corrected'].includes(fact.decision)))));}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
   },[sourceId,version]);
@@ -166,35 +154,62 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     return()=>{clearInterval(timer);generation.current++;};},[load,busy]);
   const historical=Boolean(version&&data?.versions.some(item=>item.documentId===version&&!item.current));
   const reviewable=(fact:ReviewFact)=>fact.ready&&['pending','corrected'].includes(fact.decision)&&!historical;
-  const visible=useMemo(()=>data?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
+  const groups=useMemo(()=>data?reviewPageGroups(data):[],[data]);
+  const group=groups.find(item=>item.key===pageKey)??groups[0];
+  const groupIndex=groups.findIndex(item=>item.key===group?.key);
+  const visible=useMemo(()=>group?.subjects.filter(subject=>(section==='all'||subject.section===section)&&
     (!needsReview||subject.facts.some(fact=>['pending','corrected'].includes(fact.decision)))&&
-    (!q||`${subject.name} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],[data,section,needsReview,q, getPreferences().language]);
-  const fields=[...new Set(visible.flatMap(subject=>subject.facts.map(fact=>fact.field)))];
-  const activeFact=data?.subjects.flatMap(subject=>subject.facts).find(fact=>fact.key===active);
+    (!q||`${subject.rowNumber} ${subject.name} ${subject.kind} ${subject.facts.map(fact=>valueText(fact.value)).join(' ')}`.toLowerCase().includes(q.toLowerCase())))??[],[group,section,needsReview,q]);
+  const fields=(data?.columns??[]).filter(column=>column.field!=='$subject'&&visible.some(subject=>subject.facts.some(fact=>fact.field===column.field)));
+  const activeSubject=visible.find(subject=>subject.facts.some(fact=>fact.key===active));
+  const activeFact=activeSubject?.facts.find(fact=>fact.key===active);
+  useEffect(()=>{const keys=new Set(visible.flatMap(subject=>subject.facts.filter(reviewable).map(fact=>fact.key)));
+    setSelected(current=>current.filter(key=>keys.has(String(key))));
+  },[visible,historical]);
+  const mentionOptions=reject?reject.workspace.subjects.flatMap(subject=>[
+    {value:String(subject.rowNumber),label:`@${subject.rowNumber} · ${subject.name}`},
+    ...(reject.workspace.columns??[]).filter(column=>column.field==='$subject'||subject.facts.some(fact=>fact.field===column.field))
+      .map(column=>({value:`${subject.rowNumber}${column.letter}`,label:`@${subject.rowNumber}${column.letter} · ${subject.name} · ${column.field==='$subject'?t('Subject'):fieldLabel(column.field)}`}))
+  ]).filter(option=>option.label.toLowerCase().includes(mentionSearch.toLowerCase())).slice(0,30):[];
+  const invalidMentions=reject?promptMentions(prompt).filter(token=>!factReference(reject.workspace,token)):[];
+  const groupLabel=(item:typeof groups[number])=>item.pageNumbers.length>1?t('Pages {0}–{1}',item.pageNumbers[0],item.pageNumbers.at(-1)):
+    item.pageNumbers.length?t('Page {0}',item.pageNumbers[0]):t('Historical or unlocated evidence');
   const toggle=(keys:string[],checked:boolean)=>setSelected(current=>checked?[...new Set([...current,...keys])]:current.filter(key=>!keys.includes(String(key))));
   const decide=async(decision:'approved'|'rejected'|'corrected',single?:{subject:ReviewSubject;fact:ReviewFact},value?:unknown)=>{
-    if(!data?.runId)return;
-    const chosen=single?[single]:data.subjects.flatMap(subject=>subject.facts.filter(fact=>selected.includes(fact.key)&&reviewable(fact)).map(fact=>({subject,fact})));
+    const workspace=decision==='rejected'?reject?.workspace:data;
+    if(!workspace?.runId)return;
+    const selectedKeys=decision==='rejected'?reject?.keys??[]:selected;
+    const chosen=single?[single]:workspace.subjects.flatMap(subject=>subject.facts.filter(fact=>selectedKeys.includes(fact.key)&&reviewable(fact)).map(fact=>({subject,fact})));
     if(!chosen.length)return;
     setBusy(true);
     try{
-      await ingestApi.factDecisions(sourceId,{requestId:crypto.randomUUID(),runId:data.runId,
+      await ingestApi.factDecisions(sourceId,{requestId:crypto.randomUUID(),runId:workspace.runId,
+        ...(decision==='rejected'?{feedback:{prompt,reviewRevision:workspace.reviewRevision!,mentions:promptMentions(prompt)}}:{}),
         decisions:chosen.map(({subject,fact})=>({subjectKey:subject.key,field:fact.field,factSha256:fact.factSha256,
           evidenceSha256:fact.citation.evidenceSha256,decision,note:'',...(decision==='corrected'?{value}:{})}))});
-      setSelected([]);setEdit(undefined);await load();
-      void message.success(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':'Facts rejected.');
+      setSelected([]);setEdit(undefined);setReject(undefined);setPrompt('');frozen.current=false;await load();
+      void message.success(decision==='approved'?'Approved. Delivery to RockDB continues in the background.':decision==='corrected'?'Correction saved. Rockingest is verifying it.':t('Facts rejected. Rockingest is checking the source and preparing corrections.'));
+    }catch(error){setError(errorText(error));if(decision==='rejected'&&error instanceof ApiError&&error.status===409)setStaleDraft(true);}finally{setBusy(false);}
+  };
+  const refreshDraft=async()=>{
+    if(!reject)return;setBusy(true);
+    try{const next=await ingestApi.sourceFacts(sourceId,version);
+      const updated=refreshFeedbackDraft(reject.workspace,next,prompt,reject.keys.map(String));
+      setData(next);setReject({workspace:next,keys:updated.keys});setPrompt(updated.prompt);setStaleDraft(false);
+      setError(t('References refreshed. Changed facts were deselected; check the remaining selection before submitting.'));
     }catch(error){setError(errorText(error));}finally{setBusy(false);}
   };
   const correct=()=>{if(edit)void decide('corrected',edit,draft);};
-  const columns=[{title:t("Subject"),key:'subject',fixed:'left' as const,width:210,render:(_:unknown,subject:ReviewSubject)=><div>
+  const columns=[{title:'#',key:'number',width:54,fixed:'left' as const,render:(_:unknown,subject:ReviewSubject)=><Text strong>{subject.rowNumber}</Text>},
+    {title:`a · ${t("Subject")}`,key:'subject',fixed:'left' as const,width:210,render:(_:unknown,subject:ReviewSubject)=><div>
     {access.review&&!historical?<Checkbox aria-label={t("Select facts for {0}", subject.name)} disabled={!subject.ready||busy}
       checked={subject.facts.some(reviewable)&&subject.facts.filter(reviewable).every(fact=>selected.includes(fact.key))}
       onChange={event=>toggle(subject.facts.filter(reviewable).map(fact=>fact.key),event.target.checked)}/>:null}
-    <Text strong>{subject.name}</Text><Text type="secondary" className="source-origin">{fieldLabel(subject.kind)} · {subject.section}</Text>
-    {!subject.ready?<Tag>{t("Processing")}</Tag>:null}</div>},...fields.map(field=>({title:fieldLabel(field),key:field,width:190,
+    <Text className="fact-reference">{subject.rowNumber}a</Text><Text strong>{subject.name}</Text><Text type="secondary" className="source-origin">{fieldLabel(subject.kind)} · {subject.section}</Text>
+    {!subject.ready?<Tag>{t("Processing")}</Tag>:null}</div>},...fields.map(({field,letter})=>({title:`${letter} · ${fieldLabel(field)}`,key:field,width:190,
     render:(_:unknown,subject:ReviewSubject)=>{const fact=subject.facts.find(fact=>fact.field===field);if(!fact)return <Text type="secondary">—</Text>;
-      return <div className={`fact-cell ${active===fact.key?'active':''}`} onClick={()=>setActive(fact.key)}>
-        <div><Checkbox aria-label={t("Select {0} for {1}", fieldLabel(field), subject.name)} checked={selected.includes(fact.key)} disabled={!access.review||!reviewable(fact)||busy}
+      return <div className={`fact-cell ${active===fact.key?'active':''}`} onClick={event=>{event.stopPropagation();setActive(fact.key);}}>
+        <Text className="fact-reference">{subject.rowNumber}{letter}</Text><div><Checkbox aria-label={t("Select {0} for {1}", fieldLabel(field), subject.name)} checked={selected.includes(fact.key)} disabled={!access.review||!reviewable(fact)||busy}
           onChange={event=>toggle([fact.key],event.target.checked)}/><Button type="link" className="fact-value" onClick={()=>setActive(fact.key)}>{valueText(fact.value)}</Button></div>
         {fact.removed?<Tag color="orange">{t("Removed")}</Tag>:fact.uncertain?<Tag color="orange">{t("Needs a decision")}</Tag>:null}
         {fact.decision==='approved'?<Tag color="green">{t("Approved")}</Tag>:fact.decision==='rejected'?<Tag>{t("Rejected")}</Tag>:fact.decision==='corrected'?<Tag color="blue">{fact.ready?t("Corrected"):t("Verifying correction")}</Tag>:null}
@@ -204,24 +219,46 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   return <div className="fact-workspace"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
     <div className="page-heading"><div><Title level={2}>{data?.displayName??t("Source")}</Title><Space><Tag color={data?.status==='ready_for_review'?'gold':data?.status==='approved'?'green':'blue'}>{data?t(sourceStatus[data.status]):t("Processing")}</Tag>
       <Text type="secondary">{data?.activity}</Text></Space></div>
-      {data?.versions.length?<Select aria-label={t("Source version")} value={version??data.documentId??undefined} style={{minWidth:220}} onChange={value=>{setVersion(value);setSelected([]);setSection('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
+      {data?.versions.length?<Select disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{minWidth:220}} onChange={value=>{setVersion(value);setPageKey(undefined);setActive(undefined);setSelected([]);setSection('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
         options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?' · Current':''}`}))}/>:null}</div>
     {error?<Alert type="error" message={error}/>:null}
     {historical?<Alert type="info" message={t("Previous source version. Its approvals remain in the history.")}/>:null}
     {data?.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(data.nextCheckAt)}</Paragraph>:null}
+    {groups.length?<nav className="source-page-navigation" aria-label={t('Source pages')}>
+      <Button disabled={groupIndex<=0||Boolean(reject)} onClick={()=>{setPageKey(groups[groupIndex-1]!.key);setActive(undefined);}}>{t('Previous')}</Button>
+      <Select aria-label={t('Source page')} value={group?.key} disabled={Boolean(reject)} onChange={value=>{setPageKey(value);setActive(undefined);}}
+        options={groups.map(item=>({value:item.key,label:groupLabel(item)}))}/>
+      <Button disabled={groupIndex>=groups.length-1||Boolean(reject)} onClick={()=>{setPageKey(groups[groupIndex+1]!.key);setActive(undefined);}}>{t('Next')}</Button>
+    </nav>:null}
     <div className="review-layout"><main className="review-grid"><div className="review-filters"><Input aria-label={t("Search facts")} prefix={<Search size={16}/>} placeholder={t("Search subjects and facts")} value={q} onChange={event=>setQ(event.target.value)}/>
       <Select aria-label={t("Source section")} value={section} onChange={setSection} options={[{value:'all',label:t("All sections")},...[...new Set(data?.subjects.map(subject=>subject.section)??[])].map(value=>({value,label:value}))]}/>
       <Checkbox checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t("Needs review")}</Checkbox></div>
       {access.review&&!historical?<div className="review-actions"><Text>{selected.length} {t("facts selected")}</Text>
         <Button onClick={()=>toggle(visible.flatMap(subject=>subject.ready?subject.facts.filter(reviewable).map(fact=>fact.key):[]).slice(0,500),true)} disabled={busy}>{t("Select visible facts")}</Button>
-        <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>void decide('rejected')}>{t("Reject selected")}</Button>
+        <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>{if(data){frozen.current=true;generation.current++;setReject({workspace:data,keys:[...selected]});setPrompt('');setMentionSearch('');setError(undefined);setStaleDraft(false);}}}>{t("Reject selected")}</Button>
         <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length||selected.length>500} onClick={()=>void decide('approved')}>{t("Approve and submit")}</Button></div>:null}
-      {data?<Table className="facts-table" columns={columns} dataSource={visible} rowKey="key" size="small" scroll={{x:Math.max(800,fields.length*190+210)}} pagination={{pageSize:30,showSizeChanger:true}}
+      {data?<Table className="facts-table" columns={columns} dataSource={visible} rowKey="key" size="small" scroll={{x:Math.max(800,fields.length*190+210)}} pagination={false}
+        rowClassName={subject=>subject.key===activeSubject?.key?'active-fact-row':''}
+        onRow={subject=>({tabIndex:0,'aria-label':`${subject.rowNumber}. ${subject.name}`,onClick:()=>setActive(subject.facts[0]?.key),
+          onKeyDown:event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();setActive(subject.facts[0]?.key);}}})}
         locale={{emptyText:<Empty description={data.processing?t("Processing is underway. Verified sections will appear here."):needsReview?t("No new facts await review."):t("No facts in this source.")}/>}}/>:<Spin/>}
       {data?.deliveries.length?<Collapse ghost items={[{key:'delivery',label:t("Delivery to RockDB"),children:<Space direction="vertical">{data.deliveries.map(item=><div key={item.id}><Tag color={item.state==='delivered'?'green':item.state==='revoked'?'red':'blue'}>{item.state==='delivered'?t("Delivered"):item.state==='revoked'?t("Authorization revoked"):t("Delivery pending")}</Tag><Text type="secondary">{item.state==='waiting'?t("Rockingest will retry automatically."):''}</Text></div>)}</Space>}]} />:null}
-    </main>{data?<Evidence fact={activeFact} workspace={data}/>:null}</div>
+      {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
+        <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
+        <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}
+    </main>{data?<FactSourceEvidence key={`${data.documentId}:${group?.key}`} workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject}/>:null}</div>
     {activeFact?.approval?<Paragraph type="secondary">{t("Human approval retained.")}{" "}<a href={`?view=source&source=${sourceId}&document=${activeFact.approval.documentId}`}>{t("Original approval source version")}</a></Paragraph>:null}
     {activeFact?.verificationNote?<Alert type="warning" message={activeFact.verificationNote}/>:null}
+    <Modal open={Boolean(reject)} title={t('Reject selected facts')} onCancel={()=>{setReject(undefined);frozen.current=false;}} confirmLoading={busy}
+      okText={t('Reject and repair')} onOk={()=>void decide('rejected')} okButtonProps={{disabled:staleDraft||!reject?.keys.length||invalidMentions.length>0||prompt.length>4000}}>
+      <Paragraph>{t('{0} facts selected',reject?.keys.length??0)}</Paragraph>
+      <Paragraph>{t('Instructions are optional. Mention a row with @1 or a cell with @2b. Mentions provide context; only selected facts are rejected.')}</Paragraph>
+      <Mentions aria-label={t('Rejection instructions (optional)')} rows={6} value={prompt} onChange={setPrompt} onSearch={setMentionSearch}
+        options={mentionOptions} filterOption={false} placeholder={t('Optional instructions for Rockingest…')} maxLength={4000}/>
+      {invalidMentions.length?<Alert type="error" message={t('Unknown references: {0}',invalidMentions.join(', '))}/>:null}
+      {error?<Alert type="error" message={error}/>:null}
+      {staleDraft?<Button disabled={busy} onClick={()=>void refreshDraft()}>{t('Refresh references and keep draft')}</Button>:null}
+    </Modal>
     <Drawer open={Boolean(edit)} title={edit?t("Correct {0}", fieldLabel(edit.fact.field)):t("Correct fact")} onClose={()=>setEdit(undefined)} width={440}
       footer={<Button type="primary" loading={busy} onClick={correct}>{t("Save correction")}</Button>}>
       <Paragraph>{edit?.subject.name}</Paragraph><Paragraph type="secondary">{t("Saving a correction starts verification automatically. Approve it once the evidence is ready.")}</Paragraph>

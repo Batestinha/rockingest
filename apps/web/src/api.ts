@@ -662,7 +662,7 @@ export const ingestApi = {
   sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview?${queryString({q,offset,limit:30})}`,SourceOverviewSchema),
   sourceFacts:(id:string,documentId?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId})}`,FactWorkspaceSchema),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
-    z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema)}).strict(),input),
+    z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),
   sourceLabel:(id:string,displayName:string,edition:string|null)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition}),
   sourceDefaults:()=>requestJson(`${WORKSPACE}/source-defaults`,SourceDefaultsSchema),
   modelSettings:()=>requestJson(`${WORKSPACE}/model-settings`,ModelSettingsSchema),

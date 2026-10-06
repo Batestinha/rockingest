@@ -105,6 +105,32 @@ skipped. Hash deduplication preserves every capture and archive membership.
 
 ## Fact decisions, repair and delivery
 
+Source review follows the source page sequence, including pages without extracted
+facts. Rows follow retained source positions. A row spanning pages keeps the
+whole span together; overlapping spans merge without duplicating the row.
+Selecting a row highlights its retained source region directly on the page.
+The source viewer starts at readable text size and supports zoom, pan and fit
+width. Missing exact geometry is reported rather than replaced with a guessed
+highlight. Original captures and approval evidence hashes remain unchanged.
+
+Rockingest numbers rows across the complete review snapshot. Column a is the
+subject; subsequent columns use b through z, aa and onward. Filters and page
+navigation preserve these references. Rejecting selected facts opens an optional
+instruction box with row/cell mentions such as @1 and @2b. An empty prompt is
+valid. Mentions provide context and never expand the rejection selection. The
+server stores the exact referenced subjects, fields, values and evidence with
+one immutable feedback batch. An open draft freezes its reference mapping;
+refreshing a stale draft explicitly remaps aliases and deselects changed values.
+
+A durable repair job uses the configured native agents, followed by independent
+source verification. Verified replacement facts return pending human review with
+the previous value retained. Unsupported results remain explicit. Agents can
+recommend a parser patch through the existing patch and deployment gates. Old
+page refusals retain their human history and pending work is adopted into this
+workflow; new rejections use fact feedback. Migration 064 separates human
+feedback authority from agent candidate revisions and requires controller
+receipts for both correction and verification.
+
 Each fact decision binds its current run, subject, field, value hash and evidence
 hash to the actual opaque Platform reviewer UUID. Decisions are append only;
 stale browser selections cannot approve changed values. A correction enqueues a
