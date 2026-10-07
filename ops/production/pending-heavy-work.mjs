@@ -90,7 +90,7 @@ export async function pendingHeavyWork(database) {
   const topoGate = await readiness('topo_extraction');
   const topoVerify = await readiness('topo_verification');
   const topo = await count(`SELECT id,created_at,COALESCE(state='running' AND lease_expires_at>now(),false) AS active,next_retry_at AS retry_at
-    FROM topo_record_jobs WHERE state IN('queued','running') OR (state='failed' AND error_code NOT IN('stale_topo_job','stale_topo_inventory')
+    FROM topo_record_jobs WHERE state IN('queued','running') OR (state='failed' AND error_code NOT IN('stale_topo_job','stale_topo_inventory','superseded_topo_recipe')
       AND rockingest_cycle_allowed(ingestion_run_id))`, [], topoGate.ready ? topoVerify : topoGate);
   const candidate = await count(codex(`UNION ALL SELECT r.id,r.created_at,false,NULL::timestamptz
     FROM ingestion_runs r WHERE r.status='completed'
