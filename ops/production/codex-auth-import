@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+readonly target_directory=/etc/topomare/rockingest/secrets/codex-subscription
+readonly target_auth=$target_directory/auth.json
+
+[[ $# == 0 ]] || {
+  printf 'codex-auth-import accepts no arguments\n' >&2
+  exit 64
+}
+[[ $(/usr/bin/id -u) == 0 ]] || {
+  printf 'codex-auth-import requires root\n' >&2
+  exit 77
+}
+
+readonly credentials_directory=${CREDENTIALS_DIRECTORY:-}
+[[ $credentials_directory =~ ^/run/credentials/[A-Za-z0-9_.@-]+$ \
+   && -d $credentials_directory && ! -L $credentials_directory \
+   && $(/usr/bin/realpath -e -- "$credentials_directory") == "$credentials_directory" ]] || {
+  printf 'codex-auth-import requires the systemd LoadCredential boundary\n' >&2
+  exit 78
+}
+readonly source_auth=$credentials_directory/source-auth
+
+assert_no_symlink_components() {
+  local candidate=$1
+  local current=
+  local component
+  IFS='/' read -r -a components <<<"$candidate"
+  for component in "${components[@]}"; do
+    [[ -n $component ]] || continue
+    current=$current/$component
+    [[ ! -L $current ]] || {
+      printf 'Codex auth path contains a symbolic-link component\n' >&2
+      exit 78
+    }
+  done
+}
+
+validate_auth_document() {
+  local candidate=$1
+  /usr/bin/jq -e '
+    type == "object"
+    and .auth_mode == "chatgpt"
+    and ((.OPENAI_API_KEY // "") == "")
+    and (.tokens | type == "object")
+    and (.tokens.account_id | type == "string")
+    and (.tokens.account_id | length >= 1 and length <= 200)
+    and (.tokens.account_id | test("^[!-~]+$"))
+  ' -- "$candidate" >/dev/null || {
+    printf 'Codex auth must be a bounded ChatGPT cache with a stable account identity\n' >&2
+    exit 78
+  }
+}
+
+assert_no_symlink_components "$source_auth"
+[[ -f $source_auth && ! -L $source_auth \
+   && $(/usr/bin/realpath -e -- "$source_auth") == "$source_auth" \
+   && $(/usr/bin/stat -c %h -- "$source_auth") == 1 \
+   && $(/usr/bin/stat -c %u:%g:%a -- "$source_auth") == 0:0:400 \
+   && $(/usr/bin/stat -c %s -- "$source_auth") -gt 0 \
+   && $(/usr/bin/stat -c %s -- "$source_auth") -le 1048576 ]] || {
+  printf 'Configured Codex auth input is unavailable or unsafe\n' >&2
+  exit 78
+}
+validate_auth_document "$source_auth"
+readonly source_account=$(/usr/bin/jq -er '.tokens.account_id' -- "$source_auth")
+
+assert_no_symlink_components "$target_directory"
+/usr/bin/install -d -o 0 -g 0 -m 0755 -- /etc/topomare
+/usr/bin/install -d -o 0 -g 0 -m 0700 -- /etc/topomare/rockingest
+/usr/bin/install -d -o 0 -g 0 -m 0700 -- /etc/topomare/rockingest/secrets
+/usr/bin/install -d -o 0 -g 0 -m 0700 -- "$target_directory"
+assert_no_symlink_components "$target_directory"
+[[ $(/usr/bin/realpath -e -- "$target_directory") == "$target_directory" \
+   && $(/usr/bin/stat -c %u:%g:%a -- "$target_directory") == 0:0:700 ]] || {
+  printf 'Canonical Codex auth directory is unsafe\n' >&2
+  exit 78
+}
+if /usr/bin/find "$target_directory" -mindepth 1 -maxdepth 1 ! -name auth.json -print -quit | /usr/bin/grep -q .; then
+  printf 'Canonical Codex auth directory contains an unexpected entry\n' >&2
+  exit 78
+fi
+
+if [[ -e $target_auth || -L $target_auth ]]; then
+  [[ -f $target_auth && ! -L $target_auth \
+     && $(/usr/bin/stat -c %u:%g:%a:%h -- "$target_auth") == 0:0:400:1 \
+     && $(/usr/bin/stat -c %s -- "$target_auth") -gt 0 \
+     && $(/usr/bin/stat -c %s -- "$target_auth") -le 1048576 ]] || {
+    printf 'Existing canonical Codex auth cache is unsafe\n' >&2
+    exit 78
+  }
+  validate_auth_document "$target_auth"
+  readonly target_account=$(/usr/bin/jq -er '.tokens.account_id' -- "$target_auth")
+  [[ $target_account == "$source_account" ]] || {
+    printf 'Codex auth import cannot change the installed account identity\n' >&2
+    exit 78
+  }
+fi
+
+temporary=$(/usr/bin/mktemp --tmpdir="$target_directory" .auth-import.XXXXXXXX)
+cleanup() {
+  if [[ -n ${temporary:-} && -e $temporary && ! -L $temporary ]]; then
+    /usr/bin/rm -f -- "$temporary"
+  fi
+}
+trap cleanup EXIT
+/usr/bin/install -o 0 -g 0 -m 0400 -- "$source_auth" "$temporary"
+[[ $(/usr/bin/stat -c %u:%g:%a:%h -- "$temporary") == 0:0:400:1 ]] || exit 78
+validate_auth_document "$temporary"
+readonly temporary_account=$(/usr/bin/jq -er '.tokens.account_id' -- "$temporary")
+[[ $temporary_account == "$source_account" ]] || {
+  printf 'Codex auth input changed account identity during import\n' >&2
+  exit 78
+}
+/usr/bin/sync -f -- "$temporary"
+/usr/bin/mv -fT -- "$temporary" "$target_auth"
+temporary=
+/usr/bin/sync -f -- "$target_directory"
+[[ $(/usr/bin/stat -c %u:%g:%a:%h -- "$target_auth") == 0:0:400:1 ]] || exit 78
+validate_auth_document "$target_auth"
+
+printf 'Codex subscription authentication imported successfully.\n'

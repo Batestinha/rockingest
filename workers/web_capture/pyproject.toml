@@ -1,0 +1,22 @@
+[project]
+name = "rockingest-web-capture-worker"
+version = "0.1.0"
+description = "Safe, immutable website capture and monitoring worker for climbing guide sources"
+requires-python = ">=3.12"
+dependencies = [
+  "beautifulsoup4>=4.12",
+  "httpx>=0.27",
+  "psycopg[binary]>=3.2",
+  "weasyprint==70.0",
+  "Pillow==12.3.0"
+]
+
+[project.scripts]
+rockingest-web-capture-worker = "climbing_web_capture.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/climbing_web_capture"]

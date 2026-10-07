@@ -1,0 +1,423 @@
+{
+  "reviews": [
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "ccdd80ca-2c7d-4831-8232-e930b556ec79",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 1. Deterministic candidate count: 0.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 1,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 20,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "5d943229-f7ca-48b6-8265-d209b3be700f",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 2. Deterministic candidate count: 20.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 2,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 26,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "2e66f9e4-b868-4c78-8198-e69096cecc70",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 3. Deterministic candidate count: 26.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 3,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 18,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "78ba8e0b-f9bc-4ce4-9ba1-36b60e1dd21f",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 4. Deterministic candidate count: 18.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 4,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 15,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "38fec2f0-71b2-47d9-8e0b-055cb9972e5e",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 5. Deterministic candidate count: 15.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 5,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "9664bdb6-e45d-4a54-95a7-552bfc57555b",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 6. Deterministic candidate count: 0.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 6,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 12,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "9c1961cf-e12d-46b7-bd76-8d94a0d9b9fe",
+      "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+      "sourcePageId": "ee70c8db-a9f3-44e0-8604-4dde2d7754a5",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Baiadomexi_20260709150735.pdf page 7. Deterministic candidate count: 12.",
+        "documentName": "Baiadomexi_20260709150735.pdf",
+        "pageNumber": 7,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "58a2a4de-7227-4b61-b4e7-7e5019a9aeee",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 1. Deterministic candidate count: 0.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 1,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "8fdd38d5-18fe-4615-a94e-0e65362f8a47",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 2. Deterministic candidate count: 0.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 2,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "ba452a68-2fe6-4440-ba54-f91059c41741",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 3. Deterministic candidate count: 0.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 3,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 9,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "6a5c4b84-9db1-49be-ab91-ea9ceedceb2d",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 4. Deterministic candidate count: 9.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 4,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 44,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "c5816198-bd84-4541-bf34-cc295277dd19",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 5. Deterministic candidate count: 44.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 5,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 13,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "d34df31f-41fb-44c7-9ce9-0e69a9b36ff8",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 6. Deterministic candidate count: 13.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 6,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "294a49e4-62c5-4000-8e2e-84d29939cc6d",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 7. Deterministic candidate count: 0.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 7,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 43,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "56cf135f-7979-4d51-822f-a760551ea6ce",
+      "sourceDocumentId": "28a9f1ed-1c07-4f92-8bef-d7f4d1f08277",
+      "sourcePageId": "cdcacf7a-fe0c-4a08-93ed-05e4afc969ba",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Croquis Sintra MECCA_TAPADA.pdf page 8. Deterministic candidate count: 43.",
+        "documentName": "Croquis Sintra MECCA_TAPADA.pdf",
+        "pageNumber": 8,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "60e08f3f-1d5e-465d-8022-19327f690155",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 1. Deterministic candidate count: 0.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 1,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 3,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "b9c735a4-be78-4774-a498-7b2121223256",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 2. Deterministic candidate count: 3.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 2,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "fca8535b-45dd-4e05-b126-978113599c17",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 3. Deterministic candidate count: 0.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 3,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 24,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "1c7ea17f-5909-4642-83c9-c73fda8de90f",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 4. Deterministic candidate count: 24.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 4,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 23,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "d40e10b6-e570-4309-88e3-0eac2fd3f14a",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 5. Deterministic candidate count: 23.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 5,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.86,
+      "deterministicCandidateCount": 20,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "348a9123-957d-4626-b376-f690c7fb2322",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 6. Deterministic candidate count: 20.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 6,
+        "pageRole": "route table/topo page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    },
+    {
+      "confidence": 0.78,
+      "deterministicCandidateCount": 0,
+      "deterministicFeedback": [],
+      "deterministicParserVersion": "worker-heuristic-v3",
+      "findings": [],
+      "ingestionRunId": "2d64107a-0090-43cb-8b33-a1ead9ad9ccd",
+      "sourceDocumentId": "cd37a9b2-91e7-488c-a8cb-119bac4ab89c",
+      "sourcePageId": "689302ab-dffa-4fd9-93c8-c729cb4023b3",
+      "summary": {
+        "assessment": "Codex local runtime review found no high- or medium-severity parser gaps on Guia de Escalada Sesimbra 2025.pdf page 7. Deterministic candidate count: 0.",
+        "documentName": "Guia de Escalada Sesimbra 2025.pdf",
+        "pageNumber": 7,
+        "pageRole": "cover/map/context page",
+        "reviewer": "codex-local",
+        "status": "passed"
+      },
+      "warnings": []
+    }
+  ],
+  "schemaVersion": "codex-runtime-review-import-v1"
+}

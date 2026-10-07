@@ -1,0 +1,34 @@
+import type {ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
+
+export const fieldLabel=(value:string)=>value.replace(/([a-z])([A-Z])/gu,'$1 $2').replace(/_/gu,' ').replace(/^./u,char=>char.toUpperCase());
+export const valueText=(value:unknown):string=>value===null?'—':typeof value==='object'?Array.isArray(value)?value.map(valueText).join(', '):
+  Object.entries(value as Record<string,unknown>).map(([key,item])=>`${fieldLabel(key)}: ${valueText(item)}`).join('; '):String(value);
+export function subjectTitle(subject:SourceFactSubject):string {
+  for(const field of ['name','heading','label']){
+    const value=subject.facts.find(fact=>fact.field===field)?.value;
+    if((typeof value==='string'&&value.trim())||typeof value==='number')return String(value);
+  }
+  return subject.name!=='Unnamed subject'?subject.name:`${fieldLabel(subject.kind)} ${subject.rowNumber??''}`.trim();
+}
+const primary=new Set(['name','heading','grade','label','sourceLabel','sitStart','text','description','sectorNumber']);
+export function rowFields(subject:SourceFactSubject):{primary:ReviewFact[];secondary:ReviewFact[]} {
+  const main=subject.facts.filter(f=>primary.has(f.field));
+  return {primary:main.length?main:subject.facts.slice(0,3),secondary:main.length?subject.facts.filter(f=>!primary.has(f.field)):subject.facts.slice(3)};
+}
+export type QuarterTurn=0|90|180|270;
+export type Box={x:number;y:number;width:number;height:number};
+export function rotatedBox(box:Box,rotation:number):Box {
+  switch(rotation){
+    case 90:return {x:1-box.y-box.height,y:box.x,width:box.height,height:box.width};
+    case 180:return {x:1-box.x-box.width,y:1-box.y-box.height,width:box.width,height:box.height};
+    case 270:return {x:box.y,y:1-box.x-box.width,width:box.height,height:box.width};
+    default:return box;
+  }
+}
+export function imageTransform(width:number,height:number,rotation:number):string {
+  return rotation===90?`translate(${height}px,0) rotate(90deg)`:rotation===180?`translate(${width}px,${height}px) rotate(180deg)`:
+    rotation===270?`translate(0,${width}px) rotate(270deg)`:'none';
+}
+export function readableScale(textHeight:number|null|undefined,width:number,viewportWidth:number):number {
+  return Math.max(.1,Math.min(8,textHeight&&textHeight>0?16/textHeight:Math.max(1,viewportWidth/width)));
+}

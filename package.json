@@ -1,0 +1,53 @@
+{
+  "name": "rockingest",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "apps/api",
+    "apps/web",
+    "apps/development-mobile"
+  ],
+  "scripts": {
+    "db:migrate": "npm --workspace @topomare/rockingest-api run db:migrate",
+    "db:migration-ledger:adopt": "npm --workspace @topomare/rockingest-api run db:migration-ledger:adopt --",
+    "db:runtime-access": "npm --workspace @topomare/rockingest-api run db:runtime-access",
+    "config:import-env": "npm --workspace @topomare/rockingest-api run config:import-env",
+    "dev": "docker compose -f compose.development.yaml up --build",
+    "dev:api": "npm --workspace @topomare/rockingest-api run dev",
+    "build": "npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-api run build && npm --workspace @topomare/rockingest-web run build",
+    "audit:production": "npm audit --omit=dev --workspace @topomare/rockingest-api && npm audit --omit=dev --workspace @topomare/rockingest-web",
+    "typecheck": "npm --workspace @topomare/rockingest-core run build && npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && node --test scripts/tests/*.test.mjs",
+    "test:migration-ledger:postgres": "npm --workspace @topomare/rockingest-api run test:migration-ledger:postgres",
+    "test:database-roles": "bash scripts/tests/database-role-test.sh",
+    "test:production-database-secrets": "bash scripts/tests/production-database-secrets-smoke.sh",
+    "test:backup-restore-rehearsal": "bash scripts/tests/backup-restore-rehearsal.sh",
+    "test:codex-runtime-boundary": "bash scripts/tests/codex-runtime-boundary-smoke.sh",
+    "test:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m unittest discover -s workers/ingestion/tests",
+    "test:provider-contracts": "tsx scripts/verify-provider-contracts.ts",
+    "test:browser-runtime": "bash scripts/tests/browser-boundary-smoke.sh",
+    "test:viewer-browser": "node scripts/tests/viewer-browser.mjs",
+    "test:live-machine-review-browser": "node scripts/tests/live-machine-review-browser.mjs",
+    "eval:parser": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.eval_parser --fixtures workers/ingestion/evals/fixtures workers/ingestion/evals/generated --allow-empty",
+    "auto-patch:worker": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker.auto_patch",
+    "lint": "npm --workspace @topomare/rockingest-core run build && npm --workspace @topomare/rockingest-api run lint && npm --workspace @topomare/rockingest-web run typecheck",
+    "worker:dev": "PYTHONPATH=workers/ingestion/src .venv/bin/python -m climbing_ingest_worker",
+    "mobile:typecheck": "npm --workspace @topomare/rockingest-development-mobile run typecheck",
+    "mobile:android": "npm --workspace @topomare/rockingest-development-mobile run android"
+  },
+  "engines": {
+    "node": ">=22",
+    "npm": ">=10"
+  },
+  "overrides": {
+    "nanoid": "3.3.18",
+    "js-yaml": "4.3.2"
+  },
+  "op-sqlite": {
+    "sqlcipher": true
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0"
+  }
+}

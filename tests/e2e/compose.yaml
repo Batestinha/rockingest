@@ -1,0 +1,287 @@
+name: ${QA_PROJECT_NAME:-rockingest-topo-qa}
+
+services:
+  migrate:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-api:local
+
+  web:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-caddy:local
+    build:
+      context: .
+      dockerfile: tests/e2e/Dockerfile.caddy
+    volumes:
+      - ./apps/web/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      - ${QA_UI_WEB_DIST_ROOT:-./apps/web/dist}:/srv:ro,z
+
+  console:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-caddy:local
+    build:
+      context: .
+      dockerfile: tests/e2e/Dockerfile.caddy
+    ports: !override
+      - "127.0.0.1:${QA_WEB_PORT:-5185}:8080"
+
+  api:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-api:local
+    environment:
+      NODE_ENV: test
+      TOPO_RECORD_PIPELINE_ENABLED: "true"
+      STORAGE_DIR: /var/lib/rockingest/evidence
+    ports: !override
+      - "127.0.0.1:${QA_API_PORT:-4115}:4100"
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
+
+  worker:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-ingestion:local
+    environment:
+      TOPOMARE_WORK_CLASS: foreground
+      STORAGE_DIR: /var/lib/rockingest/evidence
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
+
+  worker_background:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-ingestion:local
+    build:
+      context: .
+      dockerfile: workers/ingestion/Dockerfile
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct QA runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      PYTHONPATH: /app/workers/ingestion/src
+      TOPOMARE_WORK_CLASS: background
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
+    user: "62005:62005"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777
+    pids_limit: 128
+    mem_limit: 3072m
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  web_capture:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-web-capture:local
+    environment:
+      TOPOMARE_WORK_CLASS: foreground
+      STORAGE_DIR: /var/lib/rockingest/evidence
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
+    networks:
+      - default
+      - capture-fixture
+
+  web_capture_background:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-web-capture:local
+    build:
+      context: .
+      dockerfile: workers/web_capture/Dockerfile
+    environment:
+      TOPOMARE_WORK_CLASS: background
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct QA runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /var/lib/rockingest/evidence
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
+    cap_drop: [ALL]
+    cap_add: [SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    mem_limit: 768m
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  sealed_snapshot_import:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-web-capture:local
+    build:
+      context: .
+      dockerfile: workers/web_capture/Dockerfile
+    profiles: [sealed-import]
+    restart: "no"
+    user: "62005:62005"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true, label=disable]
+    entrypoint: [/bin/sh, -euc]
+    command: ["exec python -m climbing_web_capture.import_sealed_snapshot"]
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct QA runtime password}@db:5432/climbing_guide_ingest
+    volumes:
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:z
+      - ${ROCKINGEST_SEALED_SOURCE_ROOT:-/run/rockingest-sealed-input-unset}:/run/sealed-sources:ro
+    networks: [default]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    tmpfs:
+      - /tmp:size=128m,uid=62005,gid=62005,mode=0700
+    pids_limit: 64
+    mem_limit: 768m
+
+  codex_topo_records:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-automation:local
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+      additional_contexts:
+        rockingest-source: ${QA_SOURCE_CONTEXT_ROOT:-./.topo-qa/source-context}
+    profiles: [topo]
+    restart: "no"
+    init: true
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined, label=disable]
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct QA runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+      TOPO_QA_MALFORMED_DIAGNOSTICS: "true"
+    command: [/app/.venv/bin/python, -m, climbing_ingest_worker.topo_record_jobs, once]
+    volumes:
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:ro,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the QA Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription:ro
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    pids_limit: 128
+    mem_limit: 1536m
+    networks: [default]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  source-fixture:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    command: ["node", "tests/e2e/services/source.mjs"]
+    volumes:
+      - ./tests/e2e/services/source.mjs:/app/tests/e2e/services/source.mjs:ro,z
+    networks:
+      capture-fixture:
+        ipv4_address: ${QA_CAPTURE_FIXTURE_IP:-11.241.0.2}
+        aliases:
+          - fixture.rockingest.test
+
+  platform-api:
+    image: node:22-bookworm-slim
+    working_dir: /app
+    command: ["node", "tests/e2e/services/platform.mjs"]
+    volumes:
+      - ./tests/e2e/services/platform.mjs:/app/tests/e2e/services/platform.mjs:ro,z
+
+  rockdb-api:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-api:local
+    working_dir: /app
+    command: ["node", "tests/e2e/services/rockdb.mjs"]
+    volumes:
+      - ./tests/e2e/services/rockdb.mjs:/app/tests/e2e/services/rockdb.mjs:ro,z
+
+  codex_runtime_review:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-automation:local
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+      additional_contexts:
+        rockingest-source: ${QA_SOURCE_CONTEXT_ROOT:-./.topo-qa/source-context}
+    command: ["/app/.venv/bin/python", "-m", "climbing_ingest_worker.codex_review", "auto"]
+    # Authorized only for these isolated Fedora QA reviewers. The offline
+    # dummy sandbox and credential-denial checks must pass before use.
+    security_opt: !override [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined, label=disable]
+    environment:
+      NODE_ENV: test
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      ROCKINGEST_E2E_MODEL_FIXTURE: "1"
+      CODEX_REVIEW_COMMAND: /app/.venv/bin/python /app/tests/e2e/services/runtime_model.py ${QA_RUNTIME_REVIEW_FAULT_ARGUMENT:-}
+      CODEX_REVIEW_POLL_INTERVAL_SECONDS: "2"
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:ro,z
+      - ./workers/ingestion/src/climbing_ingest_worker/codex_environment.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_environment.py:ro,z
+      - ./workers/ingestion/src/climbing_ingest_worker/codex_review.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_review.py:ro,z
+      - ./workers/ingestion/src/climbing_ingest_worker/review_response.py:/app/workers/ingestion/src/climbing_ingest_worker/review_response.py:ro,z
+      - ./workers/ingestion/src/climbing_ingest_worker/codex_jobs.py:/app/workers/ingestion/src/climbing_ingest_worker/codex_jobs.py:ro,z
+      - ./tests/e2e/services/runtime_model.py:/app/tests/e2e/services/runtime_model.py:ro,z
+      - ${QA_REVIEW_STATE_ROOT:-./.topo-qa/review-state}:/run/qa-review-state:rw,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the QA Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription:ro
+
+  codex_candidate_review:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-automation:local
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+      additional_contexts:
+        rockingest-source: ${QA_SOURCE_CONTEXT_ROOT:-./.topo-qa/source-context}
+    security_opt: !override [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined, label=disable]
+    environment:
+      NODE_ENV: test
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      ROCKINGEST_E2E_MODEL_FIXTURE: "1"
+      CODEX_CANDIDATE_AUTOMATION_COMMAND: node /app/tests/e2e/services/candidate-model.mjs
+      CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS: "2"
+    volumes: !override
+      - ${QA_STORAGE_ROOT:-./.topo-qa/storage}:/var/lib/rockingest/evidence:ro,z
+      - ./tests/e2e/services/candidate-model.mjs:/app/tests/e2e/services/candidate-model.mjs:ro,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the QA Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription:ro
+
+  browser-tls:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-caddy:local
+    ports:
+      - "127.0.0.1:${QA_BROWSER_PORT:-4443}:443"
+    volumes:
+      - ./tests/e2e/Caddyfile.tls:/etc/caddy/Caddyfile:ro,z
+    depends_on:
+      - console
+    networks:
+      default:
+        aliases: [rockingest.topomare.de]
+
+  ui-browser:
+    image: ${QA_IMAGE_PREFIX:-rockingest-topo-qa}-ui-browser:local
+    build:
+      context: .
+      dockerfile: tests/e2e/Dockerfile.browser
+    profiles: [ui-test]
+    working_dir: /app
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: 1536m
+    shm_size: 512m
+    tmpfs:
+      - /tmp:size=512m,uid=1000,gid=1000,mode=0700
+    environment:
+      QA_ISOLATED_STACK: "1"
+      QA_UI_OUTPUT_DIR: /results
+      QA_UI_SOURCE_COMMIT: ${QA_UI_SOURCE_COMMIT:-unknown}
+      QA_TLS_SPKI: ${QA_TLS_SPKI:-}
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/cache
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_DATA_HOME: /tmp/data
+    volumes:
+      - ${QA_UI_RESULTS_ROOT:-./.topo-qa/ui-results}:/results:rw,z
+      - ./tests/e2e/fixtures/guide.pdf:/fixtures/guide.pdf:ro,z
+      - ${QA_UI_FIXTURES_ROOT:-./tests/e2e/fixtures}:/real-fixtures:ro,z
+    depends_on:
+      - browser-tls
+
+networks:
+  capture-fixture:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${QA_CAPTURE_SUBNET:-11.241.0.0/24}
+  topomare-browser-control:
+    external: false
+    name: ${QA_BROWSER_NETWORK_NAME:-rockingest-topo-qa-browser-control}

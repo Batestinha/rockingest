@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "Topo Maré Field",
+    "slug": "topomare-field",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "de.topomare.field",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Topo Maré uses your location to record boulders and observations in the field.",
+        "NSCameraUsageDescription": "Topo Maré uses the camera to attach field evidence to observations.",
+        "NSPhotoLibraryUsageDescription": "Topo Maré uses the photo library to attach field evidence to observations."
+      }
+    },
+    "android": {
+      "package": "de.topomare.field",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-dev-client",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Topo Maré uses your location to record boulders and observations in the field."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Topo Maré uses the photo library to attach field evidence to observations.",
+          "cameraPermission": "Topo Maré uses the camera to attach field evidence to observations."
+        }
+      ],
+      "@maplibre/maplibre-react-native"
+    ]
+  }
+}

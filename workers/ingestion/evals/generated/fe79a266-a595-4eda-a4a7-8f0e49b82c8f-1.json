@@ -1,0 +1,4700 @@
+{
+  "evidence": [
+    {
+      "entityType": null,
+      "evidenceText": "Codex proposal 653ffc9e-2b28-42c2-b3b2-77df075a8938 (proposed/needs_more_context) for boulder_problem Fight Simulater: Citation matches source label 4, name Fight Simulater, and grade 6c, but the cited source text includes EXPO!, a safety-sensitive exposure warning.",
+      "findingType": null,
+      "humanStatus": "useful",
+      "id": "58a00aa0-d24c-468e-9013-bfb73fffda5b",
+      "problem": "Codex could not verify parser output for boulder_problem Fight Simulater.",
+      "severity": "medium",
+      "sourceKind": "deterministic_feedback",
+      "suggestedRule": "Preserve enough page, table, citation, and visual provenance for Codex to verify each emitted candidate."
+    }
+  ],
+  "expected": {
+    "mustInclude": [
+      {
+        "displayName": "Fight Simulater",
+        "entityType": "boulder_problem",
+        "grade": "6c",
+        "normalizedPayloadContains": {
+          "safetyWarnings": [
+            "EXPO"
+          ]
+        }
+      }
+    ],
+    "mustNotInclude": []
+  },
+  "id": "fe79a266-a595-4eda-a4a7-8f0e49b82c8f-1",
+  "mediaType": "application/pdf",
+  "originalFilename": "Baiadomexi_20260709150735.pdf",
+  "page": {
+    "artifact": {
+      "confidence": 0.95,
+      "imageRegions": [
+        {
+          "boundingBox": {
+            "height": 1,
+            "width": 1,
+            "x": 0,
+            "y": 0
+          },
+          "kind": "rendered_page"
+        }
+      ],
+      "mediaType": "application/pdf",
+      "mode": "pdf_text",
+      "parser": "pdfplumber-tesseract",
+      "regions": [],
+      "tables": [],
+      "textBlocks": [
+        {
+          "boundingBox": {
+            "height": 0.01175772887377903,
+            "width": 0.2340846435724691,
+            "x": 0.38306136940939617,
+            "y": 0.06555485405123097
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "SECTOR 3: PORCO VOADOR",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.01175772887377903,
+                "width": 0.0698426503619642,
+                "x": 0.38306136940939617,
+                "y": 0.06555485405123097
+              },
+              "direction": "ltr",
+              "text": "SECTOR",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.01175772887377903,
+                "width": 0.014809467159439928,
+                "x": 0.45762722767924147,
+                "y": 0.06555485405123097
+              },
+              "direction": "ltr",
+              "text": "3:",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.01175772887377903,
+                "width": 0.061282043770304905,
+                "x": 0.4771931413666038,
+                "y": 0.06555485405123097
+              },
+              "direction": "ltr",
+              "text": "PORCO",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.01175772887377903,
+                "width": 0.07366509166672365,
+                "x": 0.5434809213151417,
+                "y": 0.06555485405123097
+              },
+              "direction": "ltr",
+              "text": "VOADOR",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011828987836650371,
+            "width": 0.7525553432987941,
+            "x": 0.17202692715105403,
+            "y": 0.08573624744396241
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "Nome Grau Class. Descri\u00e7\u00e3o 1\u00aa Ascens\u00e3o",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.046589995109455336,
+                "x": 0.17202692715105403,
+                "y": 0.08573624744396241
+              },
+              "direction": "ltr",
+              "text": "Nome",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.0390462479647678,
+                "x": 0.3151352881858419,
+                "y": 0.08573624744396241
+              },
+              "direction": "ltr",
+              "text": "Grau",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.04937208625501383,
+                "x": 0.37661141510923674,
+                "y": 0.08573624744396241
+              },
+              "direction": "ltr",
+              "text": "Class.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.08011218709770544,
+                "x": 0.5771646816298198,
+                "y": 0.08573624744396241
+              },
+              "direction": "ltr",
+              "text": "Descri\u00e7\u00e3o",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.015455318839869605,
+                "x": 0.8252863611140788,
+                "y": 0.08573624744396241
+              },
+              "direction": "ltr",
+              "text": "1\u00aa",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.0791458116877697,
+                "x": 0.8454364587620784,
+                "y": 0.08573624744396241
+              },
+              "direction": "ltr",
+              "text": "Ascens\u00e3o",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.7170499803590786,
+            "x": 0.06560268119842305,
+            "y": 0.10407574942568489
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "1 Dragon Balls 6b+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 Arranque nas invertidas, lan\u00e7ar para aresta lateral \u00e0 dir. e sair em frente.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.10407574942568489
+              },
+              "direction": "ltr",
+              "text": "1",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.043587697976367655,
+                "x": 0.0980540137711003,
+                "y": 0.10424590556773108
+              },
+              "direction": "ltr",
+              "text": "Dragon",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.02842141953820563,
+                "x": 0.1448188426047638,
+                "y": 0.10424590556773108
+              },
+              "direction": "ltr",
+              "text": "Balls",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.02200507285359035,
+                "x": 0.3235952131343097,
+                "y": 0.10424590556773108
+              },
+              "direction": "ltr",
+              "text": "6b+",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193609,
+                "width": 0.015622104526268424,
+                "x": 0.39374410621903533,
+                "y": 0.1031097526637098
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.04409116426274158,
+                "x": 0.44433593526091103,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "Arranque",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015431556987182422,
+                "x": 0.4917078242374631,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "nas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.04928097166257993,
+                "x": 0.5102448535498978,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "invertidas,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.028484354887000914,
+                "x": 0.5626429810303004,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "lan\u00e7ar",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02009794391986002,
+                "x": 0.5940809228391365,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "para",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02735105610765753,
+                "x": 0.6172492886065372,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.029458758167384868,
+                "x": 0.6476707665617352,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "lateral",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.6799617719579094,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "\u00e0",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015812438844982367,
+                "x": 0.6882290113008306,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "dir.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.7071679527576921,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01679385222090859,
+                "x": 0.7154351921006132,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.7351919780374133,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03012939064093441,
+                "x": 0.7525232709165672,
+                "y": 0.10411136864582994
+              },
+              "direction": "ltr",
+              "text": "frente.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.5636058304033292,
+            "x": 0.06560268119842305,
+            "y": 0.12032279296036134
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "2 Tintin CS 6c+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS nas r\u00e9glets e sa\u00edda a direito. EXPO!",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.12032279296036134
+              },
+              "direction": "ltr",
+              "text": "2",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.036117256474612114,
+                "x": 0.0980540137711003,
+                "y": 0.12049294910240754
+              },
+              "direction": "ltr",
+              "text": "Tintin",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017181340617407066,
+                "x": 0.273997420125003,
+                "y": 0.12049294910240754
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.02059601396870625,
+                "x": 0.3243807229724347,
+                "y": 0.12049294910240754
+              },
+              "direction": "ltr",
+              "text": "6c+",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.023282072606363335,
+                "x": 0.38991444585331564,
+                "y": 0.11935679619838611
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015429220288668428,
+                "x": 0.4616672281400649,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "nas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.031145854494572262,
+                "x": 0.4802112675480419,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "r\u00e9glets",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5144719411619226,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.023930129483000474,
+                "x": 0.5227391805048439,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "sa\u00edda",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5497490786294414,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03334001439932149,
+                "x": 0.5580163179723627,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "direito.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03472567661818875,
+                "x": 0.5944828349835635,
+                "y": 0.12035841218050626
+              },
+              "direction": "ltr",
+              "text": "EXPO!",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.6928708442682388,
+            "x": 0.06560268119842305,
+            "y": 0.13656983649503768
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "3 Mind the Gap CS 6b \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS na fenda horizontal e sair em frente pela fenda vertical. EXPO!",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.13656983649503768
+              },
+              "direction": "ltr",
+              "text": "3",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.03148787718806804,
+                "x": 0.0980540137711003,
+                "y": 0.13673999263708386
+              },
+              "direction": "ltr",
+              "text": "Mind",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017869673980712427,
+                "x": 0.13291607411262615,
+                "y": 0.13673999263708386
+              },
+              "direction": "ltr",
+              "text": "the",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.024645033752855653,
+                "x": 0.154267905107707,
+                "y": 0.13673999263708386
+              },
+              "direction": "ltr",
+              "text": "Gap",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017181340617407018,
+                "x": 0.273997420125003,
+                "y": 0.13673999263708386
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.014360523501116343,
+                "x": 0.32740399107793283,
+                "y": 0.13673999263708386
+              },
+              "direction": "ltr",
+              "text": "6b",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.023282072606363335,
+                "x": 0.38991444585331564,
+                "y": 0.13560383973306245
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010828260914385717,
+                "x": 0.4616672281400649,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.025741070831435762,
+                "x": 0.47577387706974694,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "fenda",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.04757751844579382,
+                "x": 0.5047933359164791,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "horizontal",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5551702191821767,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01699247159460802,
+                "x": 0.5634374585250979,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.5833928638355973,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027152436733958292,
+                "x": 0.6007241567147513,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "frente",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01970304187097554,
+                "x": 0.6309563620903066,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "pela",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.025741070831435762,
+                "x": 0.6537391726028792,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "fenda",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03781712875235631,
+                "x": 0.6827831871976106,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "vertical.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.034739696809273475,
+                "x": 0.7237338286573883,
+                "y": 0.13660545571518273
+              },
+              "direction": "ltr",
+              "text": "EXPO!",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.6521081807213629,
+            "x": 0.06560268119842305,
+            "y": 0.1529593979554568
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "4 Fight Simulater CS 6c \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS na plataforma e sair em frente usando a aresta. EXPO!",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.1529593979554568
+              },
+              "direction": "ltr",
+              "text": "4",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.03089402095305948,
+                "x": 0.0980540137711003,
+                "y": 0.15312955409750315
+              },
+              "direction": "ltr",
+              "text": "Fight",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.056578303117180144,
+                "x": 0.13230872114500372,
+                "y": 0.15312955409750315
+              },
+              "direction": "ltr",
+              "text": "Simulater",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017174592251100133,
+                "x": 0.27401091685761686,
+                "y": 0.15312955409750315
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.012842141082060339,
+                "x": 0.32822054340106965,
+                "y": 0.15312955409750315
+              },
+              "direction": "ltr",
+              "text": "6c",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.023282072606363335,
+                "x": 0.38991444585331564,
+                "y": 0.15199340119348173
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010828260914385717,
+                "x": 0.4616672281400649,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.05073206143984217,
+                "x": 0.47557525769604764,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "plataforma",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5293870877774868,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01699247159460802,
+                "x": 0.537654327120408,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.5576097324309075,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027152436733958292,
+                "x": 0.5749410253100614,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "frente",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03304091698951554,
+                "x": 0.6053718500593162,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "usando",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.6414341182275759,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.030339693507204286,
+                "x": 0.6497013575704971,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "aresta.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03452472054597532,
+                "x": 0.6831861413738106,
+                "y": 0.15299501717560188
+              },
+              "direction": "ltr",
+              "text": "EXPO!",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.6940805616969614,
+            "x": 0.06560268119842305,
+            "y": 0.16920644149013314
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "5 Meia Lua IV \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 Entrada do lado esquerdo da aresta e seguir em travessia para a dir.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.16920644149013314
+              },
+              "direction": "ltr",
+              "text": "5",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.0291259489806476,
+                "x": 0.0980540137711003,
+                "y": 0.16937659763217947
+              },
+              "direction": "ltr",
+              "text": "Meia",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.023065916037037403,
+                "x": 0.13071610669657166,
+                "y": 0.16937659763217947
+              },
+              "direction": "ltr",
+              "text": "Lua",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.014981373201352533,
+                "x": 0.32722853355395304,
+                "y": 0.16937659763217947
+              },
+              "direction": "ltr",
+              "text": "IV",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.015622104526268424,
+                "x": 0.39374410621903533,
+                "y": 0.16824044472815805
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03644315002605959,
+                "x": 0.44433593526091103,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "Entrada",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011685829269064047,
+                "x": 0.4838682007226241,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "do",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01996241540604168,
+                "x": 0.4985847279644889,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "lado",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.04253258635383017,
+                "x": 0.5215778413433313,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "esquerdo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011031553685113327,
+                "x": 0.5671411256699621,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "da",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02737442309279852,
+                "x": 0.5812617947907289,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.611725333319181,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02828573551330158,
+                "x": 0.6200019194561586,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "seguir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014536601456278372,
+                "x": 0.6514585548531073,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.040927770835909025,
+                "x": 0.6686052485496465,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "travessia",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02010845906317357,
+                "x": 0.7126104513286385,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "para",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.735796342334895,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015621997916082394,
+                "x": 0.7440612449793021,
+                "y": 0.1692420607102782
+              },
+              "direction": "ltr",
+              "text": "dir.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.5834070136118974,
+            "x": 0.06560268119842305,
+            "y": 0.1854534850248096
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "6 ?? CS 6c \u2217\u2217\u2217\u2217 CS nas r\u00e9glets e seguir em frente at\u00e9 aresta.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.1854534850248096
+              },
+              "direction": "ltr",
+              "text": "6",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.013602007128219018,
+                "x": 0.0980540137711003,
+                "y": 0.18562364116685592
+              },
+              "direction": "ltr",
+              "text": "??",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017178641270884264,
+                "x": 0.2740163155506624,
+                "y": 0.18562364116685592
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.012846190101844469,
+                "x": 0.3282380891534677,
+                "y": 0.18562364116685592
+              },
+              "direction": "ltr",
+              "text": "6c",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.1844874882628345
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015429220288668428,
+                "x": 0.4616672281400649,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "nas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.031145854494572262,
+                "x": 0.4802112675480419,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "r\u00e9glets",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5144719411619226,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.028472671394430465,
+                "x": 0.5227391805048439,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "seguir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.5541747856151658,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027152436733958292,
+                "x": 0.571704697868019,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "frente",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01365332941794477,
+                "x": 0.6019369032435744,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "at\u00e9",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.030339693507204286,
+                "x": 0.6186700013031162,
+                "y": 0.18548910424495466
+              },
+              "direction": "ltr",
+              "text": "aresta.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.8544708163883215,
+            "x": 0.06560268119842305,
+            "y": 0.20170052855948606
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "7 Obesidade M\u00f3rbida CS 7b \u2217\u2217\u2217\u2217 CS sentado nas pequenas r\u00e9glets, lan\u00e7ar para o bidedo e sair em frente. Ant\u00f3nio Silva, Jul 2002",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.20170052855948606
+              },
+              "direction": "ltr",
+              "text": "7",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.06062192420828396,
+                "x": 0.0980540137711003,
+                "y": 0.20187068470153224
+              },
+              "direction": "ltr",
+              "text": "Obesidade",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.05069642704407251,
+                "x": 0.16216349368679822,
+                "y": 0.20187068470153224
+              },
+              "direction": "ltr",
+              "text": "M\u00f3rbida",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017177291597622886,
+                "x": 0.27403251162979897,
+                "y": 0.20187068470153224
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.014356474481332166,
+                "x": 0.3274404322559902,
+                "y": 0.20187068470153224
+              },
+              "direction": "ltr",
+              "text": "7b",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.20073453179751083
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.035667366119375064,
+                "x": 0.4616672281400649,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "sentado",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015429220288668428,
+                "x": 0.5005545648118835,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "nas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.043446235472847414,
+                "x": 0.5190986042198604,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "pequenas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.034356478252959344,
+                "x": 0.5656596588120165,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "r\u00e9glets,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02848435488700101,
+                "x": 0.6031426396768551,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "lan\u00e7ar",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.020310583484644085,
+                "x": 0.6345899282797477,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "para",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005841746285274979,
+                "x": 0.6579802804059888,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "o",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03165735651328378,
+                "x": 0.666843377870008,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "bidedo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.7015337690546066,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01678801047462332,
+                "x": 0.7098010083975278,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014537769805535368,
+                "x": 0.7295519525880426,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03012939064093441,
+                "x": 0.7470993900797517,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "frente.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.038296151947748686,
+                "x": 0.8085826013830141,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "Ant\u00f3nio",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027111544509961387,
+                "x": 0.8499117880020777,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "Silva,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.013723430373368222,
+                "x": 0.8801615186164886,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "Jul",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.023377500284413558,
+                "x": 0.896695997302331,
+                "y": 0.20173614777963098
+              },
+              "direction": "ltr",
+              "text": "2002",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021839,
+            "width": 0.6565897983567366,
+            "x": 0.06560268119842305,
+            "y": 0.21794757209416252
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "8 Micro Aresta CS 6b \u2217\u2217\u2217\u2217 CS com m\u00e3o esq. na aresta e seguir pela mesma at\u00e9 ao fim.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.21794757209416252
+              },
+              "direction": "ltr",
+              "text": "8",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.03517248519164394,
+                "x": 0.0980540137711003,
+                "y": 0.21811772823620856
+              },
+              "direction": "ltr",
+              "text": "Micro",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.03779085131872718,
+                "x": 0.136762642907568,
+                "y": 0.21811772823620856
+              },
+              "direction": "ltr",
+              "text": "Aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017181340617407018,
+                "x": 0.27403791032284447,
+                "y": 0.21811772823620856
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.014360523501116343,
+                "x": 0.3274444812757743,
+                "y": 0.21811772823620856
+              },
+              "direction": "ltr",
+              "text": "6b",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193609,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.2169815753321873
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02038302113858153,
+                "x": 0.4616672281400649,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "com",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.019950731913471232,
+                "x": 0.4848496140985502,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "m\u00e3o",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.018639844047055508,
+                "x": 0.5078216971907656,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "esq.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010828260914385717,
+                "x": 0.5295880438497003,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02736273960022817,
+                "x": 0.5434960734056831,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5739385816475082,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.028472671394430465,
+                "x": 0.5822058209904295,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "seguir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01950442249727611,
+                "x": 0.6136414261007515,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "pela",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.033008203210317805,
+                "x": 0.636424236613324,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "mesma",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.013653329417944579,
+                "x": 0.6725122084652388,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "at\u00e9",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011069833192024339,
+                "x": 0.6892453065247804,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "ao",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01884430516704002,
+                "x": 0.7033481743881196,
+                "y": 0.21798319131430743
+              },
+              "direction": "ltr",
+              "text": "fim.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.600140111671439,
+            "x": 0.06560268119842305,
+            "y": 0.23419461562883884
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "9 Space Woman CS 6a+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS no bidedo lateral, sa\u00edda a direito pela placa.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.007493647077630115,
+                "x": 0.06560268119842305,
+                "y": 0.23419461562883884
+              },
+              "direction": "ltr",
+              "text": "9",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.033803916504601475,
+                "x": 0.0980540137711003,
+                "y": 0.23436477177088502
+              },
+              "direction": "ltr",
+              "text": "Space",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.045384113087268606,
+                "x": 0.13514843368695378,
+                "y": 0.23436477177088502
+              },
+              "direction": "ltr",
+              "text": "Woman",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.01717324257783871,
+                "x": 0.2740082175110941,
+                "y": 0.23436477177088502
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.02138962184639962,
+                "x": 0.3239893177266336,
+                "y": 0.23436477177088502
+              },
+              "direction": "ltr",
+              "text": "6a+",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.015622104526268424,
+                "x": 0.39374410621903533,
+                "y": 0.2332286188668636
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011482536498336535,
+                "x": 0.4616672281400649,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "no",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03204782012101858,
+                "x": 0.4761711158171457,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "bidedo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03214829815712539,
+                "x": 0.5112402871169086,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "lateral,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.023930129483000474,
+                "x": 0.5465150878859132,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "sa\u00edda",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5735249860105107,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.030421477955198187,
+                "x": 0.581792225353432,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "direito",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.019504422497276203,
+                "x": 0.6152350544873745,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "pela",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027923547243614445,
+                "x": 0.6378192456262476,
+                "y": 0.23423023484898375
+              },
+              "direction": "ltr",
+              "text": "placa.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.6495266689470032,
+            "x": 0.06177302083270337,
+            "y": 0.25058417708925784
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "10 Space Cowboy CS 6b+ \u2217\u2217\u2217\u2217 CS no pequeno tecto e dobrar usando as fissuras laterais.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.25058417708925784
+              },
+              "direction": "ltr",
+              "text": "10",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.033803916504601475,
+                "x": 0.0980540137711003,
+                "y": 0.2507543332313042
+              },
+              "direction": "ltr",
+              "text": "Space",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.04703611315920153,
+                "x": 0.13514843368695378,
+                "y": 0.2507543332313042
+              },
+              "direction": "ltr",
+              "text": "Cowboy",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.01717324257783871,
+                "x": 0.2740001194715258,
+                "y": 0.2507543332313042
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.021996974814022043,
+                "x": 0.32357631770865036,
+                "y": 0.2507543332313042
+              },
+              "direction": "ltr",
+              "text": "6b+",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.24961818032728275
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011482536498336535,
+                "x": 0.4616672281400649,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "no",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0397098545487853,
+                "x": 0.4761711158171457,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "pequeno",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.022773463718516004,
+                "x": 0.5189023215446753,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "tecto",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5446971364419356,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.030692534982834967,
+                "x": 0.5529643757848568,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "dobrar",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03305260048208599,
+                "x": 0.5868184638572825,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "usando",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.009788430075606872,
+                "x": 0.6228924155181129,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "as",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03558324497286708,
+                "x": 0.6357956647130284,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "fissuras",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0366073416008031,
+                "x": 0.6746923481789034,
+                "y": 0.250619796309403
+              },
+              "direction": "ltr",
+              "text": "laterais.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.8684930101910143,
+            "x": 0.06177302083270337,
+            "y": 0.2668312206239343
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "11 Buraco Negro CS 7a+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS em baixo \u00e0 esq, seguir para a dir usando buracos e sa\u00edda em frente. Filipe Costa e Silva, 2003",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.2668312206239343
+              },
+              "direction": "ltr",
+              "text": "11",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.04181287763764886,
+                "x": 0.0980540137711003,
+                "y": 0.2670013767659806
+              },
+              "direction": "ltr",
+              "text": "Buraco",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.03497003420243648,
+                "x": 0.14340303535357293,
+                "y": 0.2670013767659806
+              },
+              "direction": "ltr",
+              "text": "Negro",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017181340617407066,
+                "x": 0.27402441359023066,
+                "y": 0.2670013767659806
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.02140581792553619,
+                "x": 0.3240028144592474,
+                "y": 0.2670013767659806
+              },
+              "direction": "ltr",
+              "text": "7a+",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.023282072606363335,
+                "x": 0.38991444585331564,
+                "y": 0.2658652238619592
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.4616672281400649,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.025998107667987814,
+                "x": 0.47879990164551944,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "baixo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5078193604922515,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "\u00e0",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.018639844047055414,
+                "x": 0.5160865998351727,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "esq,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.028472671394430372,
+                "x": 0.5378529464941074,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "seguir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02011196411094475,
+                "x": 0.5692885516044294,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "para",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5924802843569712,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.012952319863711781,
+                "x": 0.6007475236998924,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "dir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03305260048208599,
+                "x": 0.6168613966531951,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "usando",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0361931232850499,
+                "x": 0.6531456511802952,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "buracos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.6924578865442286,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.023930129483000474,
+                "x": 0.7007251258871497,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "sa\u00edda",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.7277350240117473,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03012939064093431,
+                "x": 0.7450663168909012,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "frente.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027152436733958292,
+                "x": 0.8085590889162981,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "Filipe",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.026745851192503074,
+                "x": 0.8387912942918534,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "Costa",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.8686169141259535,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.026895399897406143,
+                "x": 0.8768841534688749,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "Silva,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.023359975045557743,
+                "x": 0.9069060559781601,
+                "y": 0.2668668398440794
+              },
+              "direction": "ltr",
+              "text": "2003",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.8438024527218485,
+            "x": 0.06177302083270337,
+            "y": 0.28307826415861076
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "12 Porco Voador 7b+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 Arranque na r\u00e9glet \u00e0 esq e na aresta. Lance para o topo do bloco. EXPO! Ricardo Alves, 2003",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.28307826415861076
+              },
+              "direction": "ltr",
+              "text": "12",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.03376882499980551,
+                "x": 0.0980540137711003,
+                "y": 0.28324842030065694
+              },
+              "direction": "ltr",
+              "text": "Porco",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.04326377639363573,
+                "x": 0.13514303499390826,
+                "y": 0.28324842030065694
+              },
+              "direction": "ltr",
+              "text": "Voador",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.021999674160544797,
+                "x": 0.3235979124808325,
+                "y": 0.28324842030065694
+              },
+              "direction": "ltr",
+              "text": "7b+",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.030740826098060697,
+                "x": 0.386084785487596,
+                "y": 0.28211226739663553
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.04409116426274158,
+                "x": 0.44433593526091103,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "Arranque",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010835271009927988,
+                "x": 0.4917078242374631,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.026626679568283452,
+                "x": 0.5056135170949316,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "r\u00e9glet",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5352405175553324,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "\u00e0",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015711960808875654,
+                "x": 0.5434984101041972,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "esq",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5622340587903312,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010835271009927988,
+                "x": 0.570491951339196,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.030323336617605563,
+                "x": 0.5843976441966645,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "aresta.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02837453005683775,
+                "x": 0.6178381366320929,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "Lance",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02009794391986012,
+                "x": 0.6492830885364712,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "para",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005841746285274979,
+                "x": 0.672451454303872,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "o",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.020768576393409656,
+                "x": 0.6813715878242111,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "topo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011685829269064047,
+                "x": 0.7051708621904215,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "do",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0289400110972523,
+                "x": 0.7198757059397157,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "bloco.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.034534067340031685,
+                "x": 0.7519515664429037,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "EXPO!",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03710910910258095,
+                "x": 0.8085954751234443,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "Ricardo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.030330346713147927,
+                "x": 0.8487352821988259,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "Alves,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02337399523664247,
+                "x": 0.8822014783179094,
+                "y": 0.2831138833787558
+              },
+              "direction": "ltr",
+              "text": "2003",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.7112092501052062,
+            "x": 0.06177302083270337,
+            "y": 0.2993253076932872
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "13 Underground CS 6b \u2217\u2217\u2217\u2217 CS nos buracos por baixo do tecto, dobrar a aresta e sair pelas r\u00e9glets.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.2993253076932872
+              },
+              "direction": "ltr",
+              "text": "13",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.07868595113863551,
+                "x": 0.0980540137711003,
+                "y": 0.29949546383533343
+              },
+              "direction": "ltr",
+              "text": "Underground",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.01717729159762284,
+                "x": 0.2740568057485039,
+                "y": 0.29949546383533343
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.014356474481332213,
+                "x": 0.3274647263746951,
+                "y": 0.29949546383533343
+              },
+              "direction": "ltr",
+              "text": "6b",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.298359310931312
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01602507840976643,
+                "x": 0.4616672281400649,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "nos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03639174265874914,
+                "x": 0.48080712566913997,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "buracos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015581105692085493,
+                "x": 0.5203136874471977,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "por",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.026196727041687243,
+                "x": 0.5388577268551747,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "baixo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011681155872035965,
+                "x": 0.5680758050756062,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "do",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0256920001626395,
+                "x": 0.5827783121263864,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "tecto,",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03049391560913563,
+                "x": 0.6115968149009051,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "dobrar",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.6450536642259322,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02736273960022798,
+                "x": 0.6533209035688534,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.6837904886543308,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01679034717313741,
+                "x": 0.6918567719250386,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.024100708474530542,
+                "x": 0.7116077161155534,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "pelas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.034161363927031195,
+                "x": 0.7388209070108783,
+                "y": 0.29936092691343213
+              },
+              "direction": "ltr",
+              "text": "r\u00e9glets.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.6477375247960153,
+            "x": 0.06177302083270337,
+            "y": 0.3155723512279635
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "14 Anti-Pasta CS V \u2217\u2217\u2217\u2217 CS na grande prateleira e seguir em frente pelos buracos",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.3155723512279635
+              },
+              "direction": "ltr",
+              "text": "14",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.06137369221487431,
+                "x": 0.0980540137711003,
+                "y": 0.31574250737000975
+              },
+              "direction": "ltr",
+              "text": "Anti-Pasta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017177291597622886,
+                "x": 0.2740203645704465,
+                "y": 0.31574250737000975
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.009744640947186085,
+                "x": 0.32985769706712736,
+                "y": 0.31574250737000975
+              },
+              "direction": "ltr",
+              "text": "V",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.31460635446598834
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010828260914385717,
+                "x": 0.4616672281400649,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03158048041819665,
+                "x": 0.47577387706974694,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "grande",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.044294457033469195,
+                "x": 0.5104341261295406,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "prateleira",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5578083518046069,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0286712907681298,
+                "x": 0.5660755911475281,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "seguir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.5977098156315493,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027152436733958292,
+                "x": 0.6150411085107033,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "frente",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.024502620618957582,
+                "x": 0.6454719332599579,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "pelos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03642117263049458,
+                "x": 0.673089372998224,
+                "y": 0.31560797044810845
+              },
+              "direction": "ltr",
+              "text": "buracos",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010007883520218525,
+            "width": 0.6539704842726474,
+            "x": 0.06177302083270337,
+            "y": 0.33181939476264
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "15 Sex Appeal CS V \u2217\u2217\u2217\u2217 CS nos pequenos bolsos e seguir em frente pelos buracos.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.33181939476264
+              },
+              "direction": "ltr",
+              "text": "15",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.02025589630683778,
+                "x": 0.0980540137711003,
+                "y": 0.3319895509046862
+              },
+              "direction": "ltr",
+              "text": "Sex",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.041030067146046685,
+                "x": 0.12164090368703159,
+                "y": 0.3319895509046862
+              },
+              "direction": "ltr",
+              "text": "Appeal",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.01717324257783871,
+                "x": 0.27401631555066236,
+                "y": 0.3319895509046862
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.009744640947186085,
+                "x": 0.32984150098799075,
+                "y": 0.3319895509046862
+              },
+              "direction": "ltr",
+              "text": "V",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.007957603920682392,
+                "x": 0.397372205512875,
+                "y": 0.33085339800066477
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01602507840976643,
+                "x": 0.4616672281400649,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "nos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0442523964602152,
+                "x": 0.48080712566913997,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "pequenos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0299447914583198,
+                "x": 0.5281743412486637,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "bolsos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5612339518262921,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.028472671394430465,
+                "x": 0.5695011911692134,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "seguir",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014531928059250097,
+                "x": 0.6009367962795353,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027152436733958195,
+                "x": 0.6184667085323885,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "frente",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.024502620618957582,
+                "x": 0.6486989139079438,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "pelos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03942715145914076,
+                "x": 0.6763163536462099,
+                "y": 0.33185501398278494
+              },
+              "direction": "ltr",
+              "text": "buracos.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.7194730964353906,
+            "x": 0.06177302083270337,
+            "y": 0.348208956223059
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "16 Quasar CS 6a \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS nas r\u00e9glets \u00e0 esq da aresta e sair para aresta fazendo trav. at\u00e9 ao fim.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.348208956223059
+              },
+              "direction": "ltr",
+              "text": "16",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.04266992015862714,
+                "x": 0.0980540137711003,
+                "y": 0.3483791123651053
+              },
+              "direction": "ltr",
+              "text": "Quasar",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.01717729159762284,
+                "x": 0.2740230639169693,
+                "y": 0.3483791123651053
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.01360065745495763,
+                "x": 0.3278358865215754,
+                "y": 0.3483791123651053
+              },
+              "direction": "ltr",
+              "text": "6a",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.015622104526268424,
+                "x": 0.39374410621903533,
+                "y": 0.3472429594610839
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.015429220288668428,
+                "x": 0.4616672281400649,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "nas",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.031145854494572262,
+                "x": 0.4802112675480419,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "r\u00e9glets",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5144719411619226,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "\u00e0",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01572130760293211,
+                "x": 0.5227391805048439,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "esq",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011026880288085149,
+                "x": 0.5414818392865202,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "da",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02736273960022817,
+                "x": 0.5555884882162023,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.5858323770843282,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01679385222090869,
+                "x": 0.5940996164272494,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02011196411094475,
+                "x": 0.6138564023640496,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "para",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.027362739600228073,
+                "x": 0.6370481351165914,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "aresta",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.036859399207345524,
+                "x": 0.6674906433584165,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "fazendo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.021051316913616978,
+                "x": 0.7073807405385627,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "trav.",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.013650992719430585,
+                "x": 0.7315562233655447,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "at\u00e9",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.011084129401680774,
+                "x": 0.7482846480280583,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "ao",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.018846641865554205,
+                "x": 0.7623994754025397,
+                "y": 0.3482445754432041
+              },
+              "direction": "ltr",
+              "text": "fim.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.01000788352021866,
+            "width": 0.7199041244403005,
+            "x": 0.06177302083270337,
+            "y": 0.36445599975773535
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "17 Fat Detector CS 6b \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS nos buracos existentes na base do tecto e sair em frente com mantel.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.36445599975773535
+              },
+              "direction": "ltr",
+              "text": "17",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.019610752487896642,
+                "x": 0.0980540137711003,
+                "y": 0.36462615589978165
+              },
+              "direction": "ltr",
+              "text": "Fat",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.04913485508065228,
+                "x": 0.12102545267984088,
+                "y": 0.36462615589978165
+              },
+              "direction": "ltr",
+              "text": "Detector",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.017174592251100133,
+                "x": 0.2740311619565376,
+                "y": 0.36462615589978165
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.009548701024765852,
+                "width": 0.014353775134809411,
+                "x": 0.3274444812757743,
+                "y": 0.36462615589978165
+              },
+              "direction": "ltr",
+              "text": "6b",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.010973880282193744,
+                "width": 0.023282072606363335,
+                "x": 0.38991444585331564,
+                "y": 0.36349000299576023
+              },
+              "direction": "ltr",
+              "text": "\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01435667567069185,
+                "x": 0.44433593526091103,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "CS",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01602507840976643,
+                "x": 0.4616672281400649,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "nos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.03639174265874914,
+                "x": 0.48080712566913997,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "buracos",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.04625728378532164,
+                "x": 0.5203136874471977,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "existentes",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.010828260914385717,
+                "x": 0.5696857903518281,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "na",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.020918125098312725,
+                "x": 0.5835938199078109,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "base",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.01168115587203587,
+                "x": 0.6075917136477206,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "do",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.022773463718516098,
+                "x": 0.6222942206985008,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "tecto",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.005187470701324163,
+                "x": 0.6480890355957611,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "e",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.016793852220908498,
+                "x": 0.6563562749386823,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "sair",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.014549677272936792,
+                "x": 0.6761130608754823,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "em",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.02716412022652874,
+                "x": 0.6934667763653511,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "frente",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.020387694535609804,
+                "x": 0.7237153386305051,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "com",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.008266039693080911,
+                "width": 0.0345714545162575,
+                "x": 0.7471056907567463,
+                "y": 0.3644916189778805
+              },
+              "direction": "ltr",
+              "text": "mantel.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009535304339746127,
+            "width": 0.0149495563642218,
+            "x": 0.06177302083270337,
+            "y": 0.38070304329241195
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "18",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.38070304329241195
+              },
+              "direction": "ltr",
+              "text": "18",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009535304339746194,
+            "width": 0.0149495563642218,
+            "x": 0.06177302083270337,
+            "y": 0.39695008682708827
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "19",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746194,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.39695008682708827
+              },
+              "direction": "ltr",
+              "text": "19",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009535304339746194,
+            "width": 0.0149495563642218,
+            "x": 0.06177302083270337,
+            "y": 0.4131971303617646
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "20",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746194,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.4131971303617646
+              },
+              "direction": "ltr",
+              "text": "20",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009535304339746127,
+            "width": 0.0149495563642218,
+            "x": 0.06177302083270337,
+            "y": 0.429444173896441
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "21",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746127,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.429444173896441
+              },
+              "direction": "ltr",
+              "text": "21",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009535304339746194,
+            "width": 0.0149495563642218,
+            "x": 0.06177302083270337,
+            "y": 0.44583373535686016
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "22",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009535304339746194,
+                "width": 0.0149495563642218,
+                "x": 0.06177302083270337,
+                "y": 0.44583373535686016
+              },
+              "direction": "ltr",
+              "text": "22",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.00974572436588792,
+            "width": 0.014276671911635943,
+            "x": 0.7326323655182622,
+            "y": 0.4682756557361077
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "A",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.00974572436588792,
+                "width": 0.014276671911635943,
+                "x": 0.7326323655182622,
+                "y": 0.4682756557361077
+              },
+              "direction": "ltr",
+              "text": "A",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009867692365884353,
+            "width": 0.014477941149958776,
+            "x": 0.7378729533871417,
+            "y": 0.47297874728561934
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "v.",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009867692365884353,
+                "width": 0.014477941149958776,
+                "x": 0.7378729533871417,
+                "y": 0.47297874728561934
+              },
+              "direction": "ltr",
+              "text": "v.",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.00974572436588792,
+            "width": 0.014276671911635943,
+            "x": 0.7451291519748211,
+            "y": 0.47939205394404416
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "R",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.00974572436588792,
+                "width": 0.014276671911635943,
+                "x": 0.7451291519748211,
+                "y": 0.47939205394404416
+              },
+              "direction": "ltr",
+              "text": "R",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.009761419095453186,
+            "width": 0.01427810553491578,
+            "x": 0.7503697398437006,
+            "y": 0.483952627567813
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "ei",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.009761419095453186,
+                "width": 0.01427810553491578,
+                "x": 0.7503697398437006,
+                "y": 0.483952627567813
+              },
+              "direction": "ltr",
+              "text": "ei",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010103249527996582,
+            "width": 0.014683244969070116,
+            "x": 0.7574243773595001,
+            "y": 0.4902234163004951
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "H",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.010103249527996582,
+                "width": 0.014683244969070116,
+                "x": 0.7574243773595001,
+                "y": 0.4902234163004951
+              },
+              "direction": "ltr",
+              "text": "H",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.013874820530037092,
+            "width": 0.01911377923093565,
+            "x": 0.7630680873721395,
+            "y": 0.49521154370149223
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "um",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.013874820530037092,
+                "width": 0.01911377923093565,
+                "x": 0.7630680873721395,
+                "y": 0.49521154370149223
+              },
+              "direction": "ltr",
+              "text": "um",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.019587308606922104,
+            "width": 0.02556480874855485,
+            "x": 0.7731461409661387,
+            "y": 0.5040476550975442
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "berto",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.019587308606922104,
+                "width": 0.02556480874855485,
+                "x": 0.7731461409661387,
+                "y": 0.5040476550975442
+              },
+              "direction": "ltr",
+              "text": "berto",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.009120876599944708,
+            "x": 0.43788598096075154,
+            "y": 0.5127533033040846
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "1",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.009120876599944708,
+                "x": 0.43788598096075154,
+                "y": 0.5127533033040846
+              },
+              "direction": "ltr",
+              "text": "1",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.010042531264547402,
+            "width": 0.01468086927285583,
+            "x": 0.7914881985072171,
+            "y": 0.520152180706478
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "II",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.010042531264547402,
+                "width": 0.01468086927285583,
+                "x": 0.7914881985072171,
+                "y": 0.520152180706478
+              },
+              "direction": "ltr",
+              "text": "II",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011533815454703458,
+            "width": 0.016289548528401462,
+            "x": 0.7989459581667765,
+            "y": 0.5267080052906457
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "de",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011533815454703458,
+                "width": 0.016289548528401462,
+                "x": 0.7989459581667765,
+                "y": 0.5267080052906457
+              },
+              "direction": "ltr",
+              "text": "de",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.019587308606922104,
+            "width": 0.025564808748554945,
+            "x": 0.8080162064013757,
+            "y": 0.5346890091322409
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "It\u00e1lia",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.019587308606922104,
+                "width": 0.025564808748554945,
+                "x": 0.8080162064013757,
+                "y": 0.5346890091322409
+              },
+              "direction": "ltr",
+              "text": "It\u00e1lia",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.009120876599944755,
+            "x": 0.4139002134070336,
+            "y": 0.5385490478635269
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "2",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.009120876599944755,
+                "x": 0.4139002134070336,
+                "y": 0.5385490478635269
+              },
+              "direction": "ltr",
+              "text": "2",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.009120876599944708,
+            "x": 0.43788598096075154,
+            "y": 0.544819836596209
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "3",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.009120876599944708,
+                "x": 0.43788598096075154,
+                "y": 0.544819836596209
+              },
+              "direction": "ltr",
+              "text": "3",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.009120876599944755,
+            "x": 0.4183345569883932,
+            "y": 0.5559362348041454
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "4",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.009120876599944755,
+                "x": 0.4183345569883932,
+                "y": 0.5559362348041454
+              },
+              "direction": "ltr",
+              "text": "4",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937125,
+            "width": 0.009120876599944708,
+            "x": 0.43345163737939196,
+            "y": 0.5770288878140764
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "5",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937125,
+                "width": 0.009120876599944708,
+                "x": 0.43345163737939196,
+                "y": 0.5770288878140764
+              },
+              "direction": "ltr",
+              "text": "5",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937125,
+            "width": 0.009120876599944708,
+            "x": 0.44413437418903107,
+            "y": 0.5888578756507267
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "6",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937125,
+                "width": 0.009120876599944708,
+                "x": 0.44413437418903107,
+                "y": 0.5888578756507267
+              },
+              "direction": "ltr",
+              "text": "6",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.009120876599944708,
+            "x": 0.47839975640862814,
+            "y": 0.5955562181606371
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "7",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.009120876599944708,
+                "x": 0.47839975640862814,
+                "y": 0.5955562181606371
+              },
+              "direction": "ltr",
+              "text": "7",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.018189258946076797,
+            "x": 0.4985558635966264,
+            "y": 0.6059600267398597
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "11",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.018189258946076797,
+                "x": 0.4985558635966264,
+                "y": 0.6059600267398597
+              },
+              "direction": "ltr",
+              "text": "11",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.014741199131278204,
+            "width": 0.04036097685287488,
+            "x": 0.48666376035570746,
+            "y": 0.6281928231557327
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "8910",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.014741199131278204,
+                "width": 0.04036097685287488,
+                "x": 0.48666376035570746,
+                "y": 0.6281928231557327
+              },
+              "direction": "ltr",
+              "text": "8910",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937057,
+            "width": 0.018189258946076797,
+            "x": 0.5785756091329796,
+            "y": 0.6424446157300102
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "13",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937057,
+                "width": 0.018189258946076797,
+                "x": 0.5785756091329796,
+                "y": 0.6424446157300102
+              },
+              "direction": "ltr",
+              "text": "13",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937057,
+            "width": 0.018189258946076797,
+            "x": 0.5412869788027427,
+            "y": 0.6522783526062617
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "12",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937057,
+                "width": 0.018189258946076797,
+                "x": 0.5412869788027427,
+                "y": 0.6522783526062617
+              },
+              "direction": "ltr",
+              "text": "12",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.05910615653771333,
+            "x": 0.5219369479347045,
+            "y": 0.7198318494083371
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "14 15",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.018189258946076797,
+                "x": 0.5219369479347045,
+                "y": 0.7198318494083371
+              },
+              "direction": "ltr",
+              "text": "14",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.018189258946076797,
+                "x": 0.562853845526341,
+                "y": 0.7171240088192244
+              },
+              "direction": "ltr",
+              "text": "15",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.014456163279792707,
+            "width": 0.20947071616018065,
+            "x": 0.3810457586905964,
+            "y": 0.7543211874380888
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "N 16",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.011844016016475013,
+                "x": 0.3810457586905964,
+                "y": 0.7543211874380888
+              },
+              "direction": "ltr",
+              "text": "N",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.018189258946076797,
+                "x": 0.5723272159047003,
+                "y": 0.7571715459529443
+              },
+              "direction": "ltr",
+              "text": "16",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937057,
+            "width": 0.018389393288737482,
+            "x": 0.6033676209742176,
+            "y": 0.7704257130470225
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "17",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937057,
+                "width": 0.018389393288737482,
+                "x": 0.6033676209742176,
+                "y": 0.7704257130470225
+              },
+              "direction": "ltr",
+              "text": "17",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.011605804764937193,
+            "width": 0.09094629473038417,
+            "x": 0.34355539932091955,
+            "y": 0.7759839121509907
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "0 10",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.009120876599944755,
+                "x": 0.34355539932091955,
+                "y": 0.7759839121509907
+              },
+              "direction": "ltr",
+              "text": "0",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011605804764937193,
+                "width": 0.018184337609781852,
+                "x": 0.4163173564415219,
+                "y": 0.7759839121509907
+              },
+              "direction": "ltr",
+              "text": "10",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.012297753047405897,
+            "width": 0.0413682146472025,
+            "x": 0.1347381288532572,
+            "y": 0.7974356084809823
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "MAR",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.012297753047405897,
+                "width": 0.0413682146472025,
+                "x": 0.1347381288532572,
+                "y": 0.7974356084809823
+              },
+              "direction": "ltr",
+              "text": "MAR",
+              "upright": true
+            }
+          ]
+        },
+        {
+          "boundingBox": {
+            "height": 0.014251792574277437,
+            "width": 0.4650683405720536,
+            "x": 0.49009029857766717,
+            "y": 0.9458329744330671
+          },
+          "confidence": 0.98,
+          "kind": "pdf_text_line",
+          "text": "32 2007 \u00a9 Ricardo Alves",
+          "words": [
+            {
+              "boundingBox": {
+                "height": 0.014251792574277437,
+                "width": 0.020150258349282798,
+                "x": 0.49009029857766717,
+                "y": 0.9458329744330671
+              },
+              "direction": "ltr",
+              "text": "32",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.033754590226971685,
+                "x": 0.8039208874948006,
+                "y": 0.9455946844612252
+              },
+              "direction": "ltr",
+              "text": "2007",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.012706666289810549,
+                "x": 0.8420158074176076,
+                "y": 0.9455946844612252
+              },
+              "direction": "ltr",
+              "text": "\u00a9",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.0529132335184111,
+                "x": 0.8589457683190052,
+                "y": 0.9455946844612252
+              },
+              "direction": "ltr",
+              "text": "Ricardo",
+              "upright": true
+            },
+            {
+              "boundingBox": {
+                "height": 0.011828987836650371,
+                "width": 0.0389593076164693,
+                "x": 0.9161993315332515,
+                "y": 0.9455946844612252
+              },
+              "direction": "ltr",
+              "text": "Alves",
+              "upright": true
+            }
+          ]
+        }
+      ],
+      "warnings": []
+    },
+    "height": 2105,
+    "imageStoragePath": "/app/storage/pages/8dbc4d5a-d669-462b-953e-e29b8fa5724c/page-0004.png",
+    "pageNumber": 4,
+    "text": "SECTOR 3: PORCO VOADOR\nNome Grau Class. Descri\u00e7\u00e3o 1\u00aa Ascens\u00e3o\n1 Dragon Balls 6b+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 Arranque nas invertidas, lan\u00e7ar para aresta lateral \u00e0 dir. e sair em frente.\n2 Tintin CS 6c+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS nas r\u00e9glets e sa\u00edda a direito. EXPO!\n3 Mind the Gap CS 6b \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS na fenda horizontal e sair em frente pela fenda vertical. EXPO!\n4 Fight Simulater CS 6c \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS na plataforma e sair em frente usando a aresta. EXPO!\n5 Meia Lua IV \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 Entrada do lado esquerdo da aresta e seguir em travessia para a dir.\n6 ?? CS 6c \u2217\u2217\u2217\u2217 CS nas r\u00e9glets e seguir em frente at\u00e9 aresta.\n7 Obesidade M\u00f3rbida CS 7b \u2217\u2217\u2217\u2217 CS sentado nas pequenas r\u00e9glets, lan\u00e7ar para o bidedo e sair em frente. Ant\u00f3nio Silva, Jul 2002\n8 Micro Aresta CS 6b \u2217\u2217\u2217\u2217 CS com m\u00e3o esq. na aresta e seguir pela mesma at\u00e9 ao fim.\n9 Space Woman CS 6a+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS no bidedo lateral, sa\u00edda a direito pela placa.\n10 Space Cowboy CS 6b+ \u2217\u2217\u2217\u2217 CS no pequeno tecto e dobrar usando as fissuras laterais.\n11 Buraco Negro CS 7a+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS em baixo \u00e0 esq, seguir para a dir usando buracos e sa\u00edda em frente. Filipe Costa e Silva, 2003\n12 Porco Voador 7b+ \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 Arranque na r\u00e9glet \u00e0 esq e na aresta. Lance para o topo do bloco. EXPO! Ricardo Alves, 2003\n13 Underground CS 6b \u2217\u2217\u2217\u2217 CS nos buracos por baixo do tecto, dobrar a aresta e sair pelas r\u00e9glets.\n14 Anti-Pasta CS V \u2217\u2217\u2217\u2217 CS na grande prateleira e seguir em frente pelos buracos\n15 Sex Appeal CS V \u2217\u2217\u2217\u2217 CS nos pequenos bolsos e seguir em frente pelos buracos.\n16 Quasar CS 6a \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS nas r\u00e9glets \u00e0 esq da aresta e sair para aresta fazendo trav. at\u00e9 ao fim.\n17 Fat Detector CS 6b \u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217\u2217 CS nos buracos existentes na base do tecto e sair em frente com mantel.\n18\n19\n20\n21\n22\nA\nv.\nR\nei\nH\num\nberto\n1\nII\nde\nIt\u00e1lia\n2\n3\n4\n5\n6\n7\n11\n8910\n13\n12\n14 15\nN 16\n17\n0 10\nMAR\n32 2007 \u00a9 Ricardo Alves",
+    "width": 1489
+  },
+  "parserGapClusterId": "fe79a266-a595-4eda-a4a7-8f0e49b82c8f",
+  "parserVersion": "worker-heuristic-v3",
+  "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+  "sourcePageId": "78ba8e0b-f9bc-4ce4-9ba1-36b60e1dd21f"
+}

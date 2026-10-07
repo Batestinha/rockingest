@@ -1,0 +1,77 @@
+import {Button,Checkbox,Dropdown,Tag,Typography} from 'antd';
+import {ChevronDown,ChevronUp,Ellipsis} from 'lucide-react';
+import type {FactWorkspace,ReviewFact,SourceFactSubject} from '@topomare/rockingest-core';
+import {useState} from 'react';
+import {fieldLabel,rowFields,subjectTitle,valueText} from './factReviewPresentation.js';
+import {t} from './i18n.js';
+
+type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.Key[];activeRow?:string|undefined;activeFact?:string|undefined;
+  busy:boolean;canReview:boolean;reviewable:(fact:ReviewFact)=>boolean;onSelect:(keys:string[],checked:boolean)=>void;
+  onFocus:(subject:SourceFactSubject,fact?:ReviewFact)=>void;onEdit:(subject:SourceFactSubject,fact:ReviewFact)=>void;
+  expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean};
+
+function FactText({fact}:{fact:ReviewFact}){
+  const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
+  const long=text.length>180||text.split('\n').length>3;
+  return <div className="fact-readable-value">
+    <div className={long&&!expanded?'fact-preview':''}>{fact.value!==null&&typeof fact.value==='object'&&!Array.isArray(fact.value)?
+      <dl>{Object.entries(fact.value as Record<string,unknown>).map(([key,value])=><div key={key}><dt>{fieldLabel(key)}</dt><dd>{valueText(value)}</dd></div>)}</dl>:
+      Array.isArray(fact.value)?<ul>{fact.value.map((value,index)=><li key={index}>{valueText(value)}</li>)}</ul>:text}</div>
+    {long?<Button type="link" size="small" aria-expanded={expanded} onClick={event=>{event.stopPropagation();setExpanded(!expanded);}}>{t(expanded?'Show less':'Read more')}</Button>:null}
+  </div>;
+}
+
+export function FactRows(props:Props){
+  const {workspace,subjects,selected,busy,canReview,reviewable,onSelect,onFocus,onEdit,expanded,onExpand}=props;
+  const renderFact=(subject:SourceFactSubject,fact:ReviewFact)=>{
+    const reference=`${subject.rowNumber}${workspace.columns?.find(c=>c.field===fact.field)?.letter??''}`;
+    return <div key={fact.key} data-fact-key={fact.key} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${['text','description'].includes(fact.field)?'narrative-fact':''}`}>
+      <div className="adaptive-fact-label">
+        <Checkbox aria-label={t('Select {0} for {1}',fieldLabel(fact.field),subjectTitle(subject))} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
+          onChange={event=>onSelect([fact.key],event.target.checked)}/>
+        <Button type="text" className="fact-evidence-link" aria-label={t('Show evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}>
+          <span className="fact-reference">{reference}</span>{t(fieldLabel(fact.field))}</Button>
+      </div>
+      <div role="button" tabIndex={0} aria-label={t('Show value and evidence for {0}',reference)} onClick={()=>onFocus(subject,fact)}
+        onKeyDown={event=>{if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();onFocus(subject,fact);}}}><FactText fact={fact}/></div>
+      <div className="fact-state">
+        {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
+        {!subject.facts.every(f=>f.decision==='approved')?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
+          {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction ready':'Needs review')}</Tag>:null}
+        {canReview&&reviewable(fact)&&!fact.removed?<Button type="text" size="small" onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button>:null}
+        {fact.approval?<details className="fact-approval"><summary>{t('Approval history')}</summary><a href={`?view=source&source=${workspace.sourceId}&document=${fact.approval.documentId}`}>{t('Original approval source version')}</a></details>:null}
+      </div>
+      {Object.hasOwn(fact,'previousValue')?<Typography.Text type="secondary">{t('Previously:')} {valueText(fact.previousValue)}</Typography.Text>:null}
+      {fact.verificationNote?<Typography.Paragraph className="fact-verification-note">{t(fact.verificationNote)}</Typography.Paragraph>:null}
+      {fact.alternatives?.length?<details><summary>{t('Other source versions')}</summary>{fact.alternatives.map((variant,index)=><div key={index}>
+        <Tag>{workspace.pages.find(p=>p.id===variant.citation.pageId)?.language?.toUpperCase()} · {t('Page {0}',variant.citation.pageNumber)}</Tag>
+        <Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{valueText(variant.value)}</Typography.Paragraph></div>)}</details>:null}
+    </div>;
+  };
+  return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{subjects.map(subject=>{
+    const title=subjectTitle(subject),fields=rowFields(subject),keys=subject.facts.filter(reviewable).map(f=>f.key),checked=keys.filter(key=>selected.includes(key)).length;
+    const open=props.detail||expanded.has(subject.key),pending=subject.facts.filter(f=>f.ready&&['pending','corrected'].includes(f.decision)).length;
+    const identity=subject.facts.find(f=>['name','heading','label'].includes(f.field)&&String(f.value)===title&&f.ready&&!f.uncertain&&!f.removed&&!Object.hasOwn(f,'previousValue')&&!f.verificationNote&&['pending','approved'].includes(f.decision));
+    const identityRef=identity?`${subject.rowNumber}${workspace.columns?.find(c=>c.field===identity.field)?.letter??''}`:'';
+    const identityItems=identity?[...(canReview&&reviewable(identity)?[{key:'edit',label:t('Edit'),onClick:()=>onEdit(subject,identity)}]:[]),
+      ...(identity.approval?[{key:'history',label:<a href={`?view=source&source=${workspace.sourceId}&document=${identity.approval.documentId}`}>{t('Approval history')}</a>}]:[])]:[];
+    return <article key={subject.key} role="listitem" className={`adaptive-fact-row ${props.activeRow===subject.key?'active-row':''}`} data-row-number={subject.rowNumber} onClick={event=>{if(!(event.target as HTMLElement).closest('button,a,input,label,summary,[role="button"]'))onFocus(subject);}}>
+      <div className="adaptive-row-heading">
+        {canReview?<Checkbox aria-label={t('Select facts for {0}',title)} checked={keys.length>0&&checked===keys.length} indeterminate={checked>0&&checked<keys.length} disabled={busy||!keys.length}
+          onChange={event=>onSelect(keys,event.target.checked)}/>:null}
+        <Button type="text" className="adaptive-row-title" aria-label={`${subject.rowNumber}. ${title}`} onClick={()=>onFocus(subject)}>
+          <strong className="row-number">{subject.rowNumber}</strong><span><span className="fact-reference">{subject.rowNumber}a · {t('Subject')}</span><strong>{title}</strong></span></Button>
+        {identity?<div className="row-identity-field" data-fact-key={identity.key}>
+          <Checkbox aria-label={t('Select {0} for {1}',fieldLabel(identity.field),title)} checked={selected.includes(identity.key)} disabled={!canReview||busy||!reviewable(identity)} onChange={event=>onSelect([identity.key],event.target.checked)}/>
+          <Button type="text" aria-label={t('Show evidence for {0}',identityRef)} title={`${t(fieldLabel(identity.field))}: ${title}`} onClick={()=>onFocus(subject,identity)}><span className="fact-reference">{identityRef}</span></Button>
+          {identityItems.length?<Dropdown menu={{items:identityItems}} trigger={['click']}><Button type="text" aria-label={t('Actions for {0}',identityRef)} icon={<Ellipsis size={16}/>}/></Dropdown>:null}
+        </div>:null}
+        <span className="row-review-count">{pending?t('{0} need review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('Reviewed')}</span>
+      </div>
+      <div className="adaptive-row-context">{t(fieldLabel(subject.kind))} · {subject.section}</div>
+      <div className="adaptive-fields">{fields.primary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact))}{open?fields.secondary.filter(f=>f!==identity).map(fact=>renderFact(subject,fact)):null}</div>
+      {fields.secondary.length&&!props.detail?<Button type="text" className="more-facts" icon={open?<ChevronUp size={16}/>:<ChevronDown size={16}/>} aria-expanded={open} onClick={()=>onExpand(subject.key)}>
+        {open?t('Fewer fields'):t('More fields ({0})',fields.secondary.length)}</Button>:null}
+    </article>;
+  })}</div>;
+}

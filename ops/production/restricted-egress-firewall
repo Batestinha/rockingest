@@ -1,0 +1,323 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+readonly firewall_family=inet
+readonly firewall_table=topomare_rockingest_egress
+readonly runtime_receipt=/run/topomare-rockingest-egress-firewall.sha256
+readonly -a network_specs=(
+  'topomare-rockingest-capture-egress-v1|capture|10.252.1.64/28|10.252.1.65|rockingest-cap0'
+  'topomare-rockingest-codex-subscription-egress-v1|codex-subscription|10.252.1.128/28|10.252.1.129|rockingest-cdx0'
+  'topomare-rockingest-automation-egress-v1|automation|10.252.1.144/28|10.252.1.145|rockingest-aut0'
+  'topomare-rockingest-agent-egress-v1|agent|10.252.1.176/28|10.252.1.177|rockingest-agt0'
+)
+
+codex_ipv4_elements=
+api_openai_ipv4_elements=
+
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+require_root() {
+  [[ $EUID == 0 ]] || die 'restricted-egress administration requires root'
+}
+
+resolve_public_ipv4() {
+  local hostname=$1 address first second third fourth
+  local -a addresses=()
+  mapfile -t addresses < <(
+    getent ahostsv4 "$hostname" |
+      awk '$2 == "STREAM" { print $1 }' |
+      sort -Vu
+  )
+  [[ ${#addresses[@]} -ge 1 && ${#addresses[@]} -le 16 ]] ||
+    die "$hostname has no bounded public IPv4 answer set"
+  for address in "${addresses[@]}"; do
+    IFS=. read -r first second third fourth <<<"$address"
+    [[ $first =~ ^[0-9]+$ && $second =~ ^[0-9]+$ && $third =~ ^[0-9]+$ && $fourth =~ ^[0-9]+$ \
+       && $first -le 255 && $second -le 255 && $third -le 255 && $fourth -le 255 \
+       && $first -ne 0 && $first -ne 10 && $first -ne 127 && $first -lt 224 \
+       && ! ( $first -eq 100 && $second -ge 64 && $second -le 127 ) \
+       && ! ( $first -eq 169 && $second -eq 254 ) \
+       && ! ( $first -eq 172 && $second -ge 16 && $second -le 31 ) \
+       && ! ( $first -eq 192 && $second -eq 168 ) \
+       && ! ( $first -eq 198 && ( $second -eq 18 || $second -eq 19 ) ) ]] ||
+      die "$hostname resolved outside the public IPv4 boundary"
+  done
+  printf '%s\n' "${addresses[@]}"
+}
+
+load_dns_sets() {
+  local auth_output chatgpt_output api_output
+  local -a auth_addresses=() chatgpt_addresses=() api_addresses=() codex_addresses=()
+  auth_output=$(resolve_public_ipv4 auth.openai.com) || return
+  chatgpt_output=$(resolve_public_ipv4 chatgpt.com) || return
+  api_output=$(resolve_public_ipv4 api.openai.com) || return
+  mapfile -t auth_addresses <<<"$auth_output"
+  mapfile -t chatgpt_addresses <<<"$chatgpt_output"
+  mapfile -t api_addresses <<<"$api_output"
+  mapfile -t codex_addresses < <(
+    printf '%s\n' "${auth_addresses[@]}" "${chatgpt_addresses[@]}" | sort -Vu
+  )
+  [[ -z $(comm -12 \
+    <(printf '%s\n' "${codex_addresses[@]}" | sort -Vu) \
+    <(printf '%s\n' "${api_addresses[@]}" | sort -Vu)) ]] ||
+    die 'allowed ChatGPT and denied API IPv4 sets overlap'
+  codex_ipv4_elements=$(printf '%s\n' "${codex_addresses[@]}" | paste -sd, -)
+  api_openai_ipv4_elements=$(printf '%s\n' "${api_addresses[@]}" | paste -sd, -)
+  [[ -n $codex_ipv4_elements && -n $api_openai_ipv4_elements ]] ||
+    die 'restricted-egress DNS sets are incomplete'
+
+}
+
+render_policy() {
+  [[ -n $codex_ipv4_elements && -n $api_openai_ipv4_elements ]] || load_dns_sets
+  cat <<EOF
+add table ${firewall_family} ${firewall_table}
+delete table ${firewall_family} ${firewall_table}
+
+table ${firewall_family} ${firewall_table} {
+  set non_public_ipv4 {
+    type ipv4_addr
+    flags interval
+    elements = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4 }
+  }
+
+  set codex_subscription_ipv4 {
+    type ipv4_addr
+    elements = { ${codex_ipv4_elements} }
+  }
+
+  set api_openai_ipv4 {
+    type ipv4_addr
+    elements = { ${api_openai_ipv4_elements} }
+  }
+
+
+
+  chain constrain_forward {
+    type filter hook forward priority -3; policy accept;
+    iifname "rockingest-cap0" ip saddr 10.252.1.64/28 ip daddr != @non_public_ipv4 tcp dport { 80, 443 } ct state new,established counter accept
+    iifname "rockingest-cap0" counter drop
+    iifname "rockingest-cdx0" ip saddr 10.252.1.128/28 ip daddr @api_openai_ipv4 counter drop
+    iifname "rockingest-cdx0" ip saddr 10.252.1.128/28 ip daddr @codex_subscription_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "rockingest-cdx0" counter drop
+    iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @api_openai_ipv4 counter drop
+    iifname "rockingest-aut0" ip saddr 10.252.1.144/28 ip daddr @codex_subscription_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "rockingest-aut0" counter drop
+    iifname "rockingest-agt0" ip saddr 10.252.1.176/28 ip daddr != @non_public_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "rockingest-agt0" counter drop
+    iifname "rockingest-lcl0" ip saddr 10.252.1.192/28 ip daddr 10.252.1.192/28 tcp dport 8000 ct state new,established counter accept
+    iifname "rockingest-lcl0" ip saddr 10.252.1.192/28 ip daddr 10.252.1.192/28 tcp sport 8000 ct state established counter accept
+    iifname "rockingest-lcl0" counter drop
+    iifname "rockingest-mod0" counter drop
+    iifname "rockingest-gh0" counter drop
+  }
+
+  chain deny_host_input {
+    type filter hook input priority -3; policy accept;
+    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-agt0", "rockingest-lcl0", "rockingest-mod0", "rockingest-gh0" } ct direction reply ct state established,related counter accept
+    iifname { "rockingest-cap0", "rockingest-cdx0", "rockingest-aut0", "rockingest-agt0", "rockingest-lcl0", "rockingest-mod0", "rockingest-gh0" } counter drop
+  }
+}
+EOF
+}
+
+canonical_firewall_hash() {
+  nft --json list table "$firewall_family" "$firewall_table" |
+    jq -cS '[.nftables[] | select(has("metainfo") | not) |
+      walk(if type == "object" then del(.handle, .packets, .bytes) else . end)]' |
+    sha256sum | awk '{print $1}'
+}
+
+write_runtime_receipt() {
+  local digest staging
+  digest=$(canonical_firewall_hash)
+  staging=$(mktemp /run/topomare-rockingest-egress-firewall.XXXXXX)
+  printf '%s\n' "$digest" >"$staging"
+  chown 0:0 "$staging"
+  chmod 0600 "$staging"
+  mv -f -- "$staging" "$runtime_receipt"
+}
+
+apply_firewall() {
+  require_root
+  local policy status=0
+  load_dns_sets
+  policy=$(mktemp /tmp/topomare-rockingest-egress.XXXXXX.nft)
+  render_policy >"$policy" || status=$?
+  if [[ $status == 0 ]]; then nft --check --file "$policy" || status=$?; fi
+  if [[ $status == 0 ]]; then nft --file "$policy" || status=$?; fi
+  rm -f -- "$policy"
+  [[ $status == 0 ]] || return "$status"
+  write_runtime_receipt
+}
+
+validate_firewall() {
+  require_root
+  [[ -f $runtime_receipt && ! -L $runtime_receipt \
+     && $(stat -c %u:%g:%a -- "$runtime_receipt") == 0:0:600 ]] ||
+    die 'restricted-egress runtime receipt is missing or unsafe'
+  local expected actual
+  expected=$(<"$runtime_receipt")
+  actual=$(canonical_firewall_hash)
+  [[ $expected =~ ^[a-f0-9]{64}$ && $actual == "$expected" ]] ||
+    die 'live restricted-egress firewall differs from the applied policy'
+}
+
+validate_network() {
+  local name=$1 class=$2 subnet=$3 gateway=$4 bridge=$5
+  local expected_labels
+  if [[ $class == codex-subscription ]]; then
+    expected_labels='{
+      "topomare.allowed-tls-hosts":"auth.openai.com,chatgpt.com",
+      "topomare.default-action":"deny",
+      "topomare.denied-tls-hosts":"api.openai.com",
+      "topomare.egress-class":"codex-subscription",
+      "topomare.network-policy":"restricted-egress-v1",
+      "topomare.owner":"rockingest",
+      "topomare.telemetry":"deny",
+      "topomare.updates":"deny"
+    }'
+  elif [[ $class == automation ]]; then
+    expected_labels='{
+      "topomare.allowed-tls-hosts":"auth.openai.com,chatgpt.com",
+      "topomare.default-action":"deny",
+      "topomare.denied-tls-hosts":"api.openai.com",
+      "topomare.egress-class":"automation",
+      "topomare.network-policy":"restricted-egress-v1",
+      "topomare.owner":"rockingest",
+      "topomare.telemetry":"deny",
+      "topomare.updates":"deny"
+    }'
+  else
+    expected_labels=$(jq -cn --arg class "$class" '{
+      "topomare.egress-class":$class,
+      "topomare.network-policy":"restricted-egress-v1",
+      "topomare.owner":"rockingest"
+    }')
+  fi
+  docker network inspect "$name" | jq -e \
+    --arg name "$name" --arg class "$class" --arg subnet "$subnet" \
+    --arg gateway "$gateway" --arg bridge "$bridge" --argjson labels "$expected_labels" '
+      length == 1 and .[0].Name == $name and .[0].Driver == "bridge"
+      and .[0].Scope == "local" and .[0].Internal == false
+      and .[0].EnableIPv6 == false and .[0].Attachable == false
+      and .[0].Ingress == false and .[0].Labels == $labels
+      and .[0].Options == {
+        "com.docker.network.bridge.enable_icc": "false",
+        "com.docker.network.bridge.enable_ip_masquerade": "true",
+        "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1",
+        "com.docker.network.bridge.name": $bridge
+      }
+      and .[0].IPAM.Driver == "default" and .[0].IPAM.Options == {}
+      and (.[0].IPAM.Config | map(if .IPRange == "" then del(.IPRange) else . end)) == [{"Subnet": $subnet, "Gateway": $gateway}]
+    ' >/dev/null || die "restricted-egress Docker network drifted: $name"
+  [[ -d /sys/class/net/$bridge ]] || die "restricted-egress bridge is absent: $bridge"
+}
+
+ensure_network() {
+  local name=$1 class=$2 subnet=$3 gateway=$4 bridge=$5
+  local -a label_arguments=(
+    --label topomare.owner=rockingest
+    --label topomare.network-policy=restricted-egress-v1
+    --label "topomare.egress-class=$class"
+  )
+  if [[ $class == codex-subscription ]]; then
+    label_arguments+=(
+      --label topomare.allowed-tls-hosts=auth.openai.com,chatgpt.com
+      --label topomare.denied-tls-hosts=api.openai.com
+      --label topomare.default-action=deny
+      --label topomare.telemetry=deny
+      --label topomare.updates=deny
+    )
+  elif [[ $class == automation ]]; then
+    label_arguments+=(
+      --label topomare.allowed-tls-hosts=auth.openai.com,chatgpt.com
+      --label topomare.denied-tls-hosts=api.openai.com
+      --label topomare.default-action=deny
+      --label topomare.telemetry=deny
+      --label topomare.updates=deny
+    )
+  fi
+  if ! docker network inspect "$name" >/dev/null 2>&1; then
+    docker network create \
+      --driver bridge \
+      --subnet "$subnet" \
+      --gateway "$gateway" \
+      "${label_arguments[@]}" \
+      --opt "com.docker.network.bridge.name=$bridge" \
+      --opt com.docker.network.bridge.enable_ip_masquerade=true \
+      --opt com.docker.network.bridge.enable_icc=false \
+      --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 \
+      "$name" >/dev/null
+  fi
+  validate_network "$name" "$class" "$subnet" "$gateway" "$bridge"
+}
+
+validate_systemd_boundary() {
+  systemctl is-enabled --quiet topomare-rockingest-egress-firewall.service ||
+    die 'restricted-egress firewall service is not enabled'
+  systemctl is-active --quiet topomare-rockingest-egress-firewall.service ||
+    die 'restricted-egress firewall service is not active'
+  local docker_requires docker_after
+  docker_requires=$(systemctl show --property Requires --value docker.service)
+  docker_after=$(systemctl show --property After --value docker.service)
+  [[ " $docker_requires " == *' topomare-rockingest-egress-firewall.service '* \
+     && " $docker_after " == *' topomare-rockingest-egress-firewall.service '* ]] ||
+    die 'Docker does not require the restricted-egress guard'
+}
+
+prepare() {
+  require_root
+  apply_firewall
+  local spec name class subnet gateway bridge
+  for spec in "${network_specs[@]}"; do
+    IFS='|' read -r name class subnet gateway bridge <<<"$spec"
+    ensure_network "$name" "$class" "$subnet" "$gateway" "$bridge"
+  done
+  validate_systemd_boundary
+  validate_firewall
+  printf 'Rockingest restricted-egress firewall and networks prepared.\n'
+}
+
+validate() {
+  require_root
+  load_dns_sets
+  validate_systemd_boundary
+  validate_firewall
+  local spec name class subnet gateway bridge
+  for spec in "${network_specs[@]}"; do
+    IFS='|' read -r name class subnet gateway bridge <<<"$spec"
+    validate_network "$name" "$class" "$subnet" "$gateway" "$bridge"
+  done
+  printf 'Rockingest restricted-egress firewall and networks validated.\n'
+}
+
+case ${1:-} in
+  apply)
+    [[ $# == 1 ]] || die 'usage: apply'
+    apply_firewall
+    ;;
+  prepare)
+    [[ $# == 1 ]] || die 'usage: prepare'
+    prepare
+    ;;
+  validate)
+    [[ $# == 1 ]] || die 'usage: validate'
+    validate
+    ;;
+  review-dns)
+    [[ $# == 1 ]] || die 'usage: review-dns'
+    load_dns_sets
+    printf 'Rockingest restricted-egress DNS sets are public, bounded, and disjoint.\n'
+    ;;
+  render)
+    [[ $# == 1 ]] || die 'usage: render'
+    load_dns_sets
+    render_policy
+    ;;
+  *) die 'usage: topomare-rockingest-restricted-egress {apply|prepare|validate|review-dns|render}' ;;
+esac

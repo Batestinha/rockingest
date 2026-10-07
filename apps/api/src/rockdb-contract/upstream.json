@@ -1,0 +1,25 @@
+{
+  "owner": "rockdb",
+  "revision": "803b727dfc08ec8eddb08bc5c53a05cc37cb3011",
+  "sourceDirectory": "packages/contracts/src",
+  "files": {
+    "catalog.ts": "f51033f0ac57aa536e85b351d19cce5d65f2ad5e86e1608888b5eff3ac80763f",
+    "catalog-shared.ts": "b52d2bf49ba497bc718a5b1297e731895f5314920a74e687920f322e5b24d3cf",
+    "source-evidence-v2.ts": "6235d4c4b7bfceb6adf96897c1a01c103de1fb4154273e8d4d7e30149dc070f9",
+    "source-geography-v2.ts": "6d03587d8672157e519c6fffae4bc5630afa601f9ec3bb278e0c4a8b2b1e873b",
+    "rockingest-providers.ts": "881702f3fe19457d09f47805b88ca13baa3333ffdf2773d46495f6f9bd86f0cb",
+    "common.ts": "5a95ca113af1debce0443fb5396cd0d5bd2cbf7ff6ff530db68ddeb2033f78db",
+    "canonical-json.ts": "8d35df7e58a50809869d18a88762b9a4f91d1cfeb21d8a7b89b1edb7cf1aa6d9"
+  },
+  "additionalOwnerRevisions": {
+    "7ba40d07f3f0f085d52ec99d6b02b27cf2d49e43": {
+      "catalog-v2.ts": "5b74a329f1c387445b27d2fcbdbd0bd3dda72cf4b83feb6d1927ea343a300dca"
+    }
+  },
+  "pixelDecoder": {
+    "source": "packages/pixel-decoder/src/index.ts",
+    "sharp": "0.35.4",
+    "sourceAdaptation": "Only canonicalJson import points to vendored owner contract; decoder algorithm and native manifest are unchanged.",
+    "sha256": "af7e874a09b10f3608ac2b844fdfe94320fbb972d11872ee36ae26b3221bbc68"
+  }
+}

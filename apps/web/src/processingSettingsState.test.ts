@@ -1,0 +1,41 @@
+import {describe,expect,it} from 'vitest';
+import {availableModels,configurationError,routingAfterDisconnect,reasoningCapabilities} from './processingSettingsState.js';
+
+import {defaultRouting} from '@topomare/rockingest-core';
+const assignment={provider:'openai' as const,model:'retained-model',accessType:'subscription' as const,endpoint:null,reasoningSettings:{},
+  accountPreferences:['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']};
+const connection=(models:string[],entries?:Array<{model:string;displayName:string}>)=>({
+  id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',name:'Account',provider:'openai' as const,accessType:'subscription' as const,
+  endpoint:null,enabled:true,health:'ready' as const,authenticationState:'connected' as const,credentialFingerprintSuffix:null,
+  assignedRoutes:[],activity:{attempts:0,succeeded:0,failed:0,active:0,inputTokens:null,outputTokens:null,averageDurationMs:null,lastAttemptAt:null},
+  providerStatus:{state:'available' as const,source:'observed' as const,observedAt:null,usedPercent:null,resetAt:null,detail:null},
+  lastErrorCode:null,lastCheckedAt:null,capabilities:{modelCatalog:{models,entries,
+    fetchedAt:'2026-10-05T00:00:00Z',stale:false,errorCode:null,source:'subscription_client' as const}}});
+
+describe('processing settings state',()=>{
+  it('uses account catalog display names and retains a selected model missing from the latest catalog',()=>{
+    const choices=availableModels([connection(['gpt-6.1-sol'],[{model:'gpt-6.1-sol',displayName:'GPT-6.1 Sol'}])],assignment);
+    expect(choices.map(item=>[item.model,item.displayName,item.listed])).toEqual([['gpt-6.1-sol','GPT-6.1 Sol',true],['retained-model','retained-model',false]]);
+  });
+  it('keeps API and subscription variants distinct',()=>{
+    const account=connection(['shared']);const choices=availableModels([account,{...account,accessType:'api'}]);
+    expect(choices).toHaveLength(2);expect(new Set(choices.map(item=>item.key)).size).toBe(2);
+  });
+  it('removes disconnected preferences from every draft configuration',()=>{
+    const routing=defaultRouting();routing.preferredAccountId=assignment.accountPreferences[0]!;
+    routing.tasks.runtime_review={primary:assignment,fallbacks:[{...assignment,model:'fallback'}]};
+    const result=routingAfterDisconnect(routing,assignment.accountPreferences[0]!);
+    expect(result.preferredAccountId).toBeNull();expect(result.tasks.runtime_review.primary?.accountPreferences).toEqual([]);
+    expect(result.tasks.runtime_review.fallbacks[0]?.accountPreferences).toEqual([]);
+    expect(routing.tasks.runtime_review.primary?.accountPreferences).toHaveLength(1);
+  });
+
+  it('offers native efforts reported by any suitable account without normalizing them',()=>{
+    const first=connection(['retained-model']);first.capabilities.modelCatalog.entries=[{model:'retained-model',displayName:'Model',reasoningEfforts:['instant']}] as never;
+    const second=connection(['retained-model']);second.capabilities.modelCatalog.entries=[{model:'retained-model',displayName:'Model',reasoningEfforts:['ultra_2']}] as never;
+    expect(reasoningCapabilities([first,second],assignment).modelCatalog?.entries[0]?.reasoningEfforts).toEqual(['instant','ultra_2']);
+  });
+  it('explains service-side check recording failures',()=>{
+    expect(configurationError('agent_test_storage_failed')).toContain('record');
+  });
+});

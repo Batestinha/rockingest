@@ -1,0 +1,97 @@
+#!/bin/bash -p
+set -Eeuo pipefail
+umask 077
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+export DOCKER_HOST=unix:///run/topomare/recovery-docker.sock
+unset BASH_ENV CDPATH ENV GLOBIGNORE
+
+readonly docker=/usr/bin/docker
+readonly local_importer=/usr/local/libexec/topomare-rockingest-local-recovery-image
+readonly image=${ROCKINGEST_DATABASE_IMAGE:-}
+readonly operation=${ROCKINGEST_RECOVERY_EXECUTOR_OPERATION:-}
+readonly installed_path=/usr/local/libexec/topomare-rockingest-recovery-executor-launcher
+readonly runtime_root=/run/topomare/recovery-executor
+readonly executor_label=topomare.rockingest.recovery-executor=restore-rehearsal
+
+[[ $# == 0 && $(id -u) == 62013 && $(id -g) == 62013 \
+   && $(id -un) == topomare-recovery-executor ]] || {
+  printf 'recovery executor launcher requires fixed service-account execution\n' >&2
+  exit 77
+}
+[[ $image =~ ^(ghcr\.io/batestinha|(127\.0\.0\.1|169\.254\.74\.1):[1-9][0-9]{0,4}/topomare)/rockingest-database@sha256:[a-f0-9]{64}$ ]] || {
+  printf 'recovery image is not the exact database repository and a digest\n' >&2
+  exit 64
+}
+[[ -x $docker && -f $local_importer && ! -L $local_importer \
+   && $(stat -c '%u:%g:%a:%h' -- "$local_importer") == 0:0:555:1 ]] || {
+  printf 'reviewed recovery executor dependencies are unavailable\n' >&2
+  exit 69
+}
+[[ $(readlink -e -- "$0") == "$installed_path" && -f $installed_path && ! -L $installed_path \
+   && $(stat -c '%u:%g:%a' -- "$installed_path") == 0:0:555 ]] || {
+  printf 'recovery executor launcher is not the exact installed regular file\n' >&2
+  exit 65
+}
+[[ -d $runtime_root && ! -L $runtime_root \
+   && $(findmnt -T "$runtime_root" -no FSTYPE) == tmpfs \
+   && $(stat -c '%U:%G:%a' -- "$runtime_root") == \
+      topomare-recovery-executor:topomare-recovery-executor:700 ]] || {
+  printf 'recovery executor runtime boundary is unavailable\n' >&2
+  exit 65
+}
+
+if [[ $operation == stage-local-image || $operation == restore-rehearsal ]]; then
+  exec {executor_lock_fd}>"$runtime_root/restore.lock"
+  flock --nonblock "$executor_lock_fd" || { printf 'recovery executor is busy\n' >&2; exit 75; }
+fi
+case "$operation" in
+  boundary-status)
+    printf 'launcher_sha256=%s\n' "$(sha256sum -- "$installed_path" | awk '{print $1}')"
+    printf 'image_helper_sha256=%s\n' "$(sha256sum -- "$local_importer" | awk '{print $1}')"
+    if timeout 30s /usr/bin/python3 "$local_importer" resolve "$image" >/dev/null 2>&1; then
+      printf 'staged_image=%s\n' "$image"
+    else
+      printf 'staged_image=absent\n'
+    fi
+    ;;
+  stage-local-image)
+    timeout --signal=TERM --kill-after=10s 15m /usr/bin/python3 "$local_importer" stage "$image" >/dev/null
+    printf 'staged_image=%s\n' "$image"
+    ;;
+  restore-rehearsal)
+    available_kib=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+    (( available_kib > 3145728 )) || { printf 'recovery rehearsal deferred by memory pressure\n' >&2; exit 75; }
+    image_id=$(timeout 30s /usr/bin/python3 "$local_importer" resolve "$image")
+    [[ $image_id =~ ^sha256:[a-f0-9]{64}$ ]] || exit 69
+    mapfile -t stale_containers < <("$docker" ps --all --quiet --filter "label=$executor_label")
+    if (( ${#stale_containers[@]} > 0 )); then
+      "$docker" rm --force "${stale_containers[@]}" >/dev/null
+    fi
+    container_name=rockingest-recovery-executor-$(cat /proc/sys/kernel/random/uuid)
+    [[ $container_name =~ ^rockingest-recovery-executor-[a-f0-9-]{36}$ ]] || exit 70
+    cleanup_container() {
+      if "$docker" container inspect "$container_name" >/dev/null 2>&1; then
+        "$docker" rm --force "$container_name" >/dev/null
+      fi
+    }
+    trap cleanup_container EXIT
+    timeout --signal=TERM --kill-after=20s 30m \
+      "$docker" run --rm --interactive --name "$container_name" \
+      --label "$executor_label" --network none --read-only --pull never --user 0:0 \
+      --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+      --cap-add SETGID --cap-add SETUID --security-opt no-new-privileges:true \
+      --pids-limit 256 --memory 2g --memory-swap 2g --cpus 2 --log-driver none \
+      --tmpfs /work:rw,noexec,nosuid,nodev,size=2048m,uid=0,gid=0,mode=0700 \
+      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=0,gid=0,mode=0700 \
+      --env ROCKINGEST_RECOVERY_EXECUTOR_WORK_ROOT=/work \
+      --entrypoint /usr/local/bin/rockingest-recovery-executor "$image_id"
+    cleanup_container
+    trap - EXIT
+    ;;
+  *)
+    printf 'accepted recovery operation: boundary-status|stage-local-image|restore-rehearsal\n' >&2
+    exit 64
+    ;;
+esac

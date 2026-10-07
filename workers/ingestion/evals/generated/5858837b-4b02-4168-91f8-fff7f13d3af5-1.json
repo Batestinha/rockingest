@@ -1,0 +1,1725 @@
+{
+  "evidence": [
+    {
+      "entityType": null,
+      "evidenceText": "Codex proposal 491e43eb-a514-4968-9b2a-cf8e180f73ea (proposed/needs_more_context) for boulder_problem Imp\u00e9rio dos Sentados: Rendered table row 9 contains grade 7a and EXPO warning, but candidate payload omits both and the citation sourceText is truncated before the warning.",
+      "findingType": null,
+      "humanStatus": "useful",
+      "id": "c850c360-d9cb-4e64-b0bc-4acbce3f776d",
+      "problem": "Codex could not verify parser output for boulder_problem Imp\u00e9rio dos Sentados.",
+      "severity": "medium",
+      "sourceKind": "deterministic_feedback",
+      "suggestedRule": "Preserve enough page, table, citation, and visual provenance for Codex to verify each emitted candidate."
+    }
+  ],
+  "expected": {
+    "mustInclude": [
+      {
+        "displayName": "Imp\u00e9rio dos Sentados",
+        "entityType": "boulder_problem",
+        "grade": "7a",
+        "normalizedPayloadContains": {
+          "safetyWarnings": [
+            "EXPO"
+          ]
+        }
+      }
+    ],
+    "mustNotInclude": []
+  },
+  "id": "5858837b-4b02-4168-91f8-fff7f13d3af5-1",
+  "mediaType": "application/pdf",
+  "originalFilename": "Baiadomexi_20260709150735.pdf",
+  "page": {
+    "artifact": {
+      "confidence": 0.9,
+      "docling": {
+        "exportKeys": [
+          "body",
+          "form_items",
+          "furniture",
+          "groups",
+          "key_value_items",
+          "name",
+          "origin",
+          "pages",
+          "pictures",
+          "schema_name",
+          "tables",
+          "texts",
+          "version"
+        ],
+        "pageCount": 7,
+        "status": "ConversionStatus.SUCCESS",
+        "version": null
+      },
+      "imageRegions": [
+        {
+          "boundingBox": {
+            "height": 1,
+            "width": 1,
+            "x": 0,
+            "y": 0
+          },
+          "kind": "docling_page_image"
+        }
+      ],
+      "mediaType": "application/pdf",
+      "mode": "docling_document",
+      "parser": "docling",
+      "regions": [],
+      "tables": [
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.902946032996939,
+            "x": 0.04888871457396435,
+            "y": 0.43894722909089223
+          },
+          "confidence": 0.86,
+          "doclingType": "TableItem",
+          "extractor": "docling",
+          "extractorVersion": null,
+          "kind": "docling_table",
+          "label": "table",
+          "level": 1,
+          "renderedTableKey": "docling-page-2-table-0",
+          "rows": [
+            {
+              "boundingBox": {
+                "height": 0.015081075150652344,
+                "width": 0.5162594434093026,
+                "x": 0.42842716454457835,
+                "y": 0.05941686842971063
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015081075150652339,
+                    "width": 0.5162594434093026,
+                    "x": 0.42842716454457835,
+                    "y": 0.05941686842971063
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 0,
+                  "text": "SECTOR 1: BIKINI"
+                }
+              ],
+              "rowIndex": 0,
+              "text": "SECTOR 1: BIKINI"
+            },
+            {
+              "boundingBox": {
+                "height": 0.016646705904086248,
+                "width": 0.7617999875745853,
+                "x": 0.1666123485865713,
+                "y": 0.0798436834381765
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.016372748409484175,
+                    "width": 0.13164436496606394,
+                    "x": 0.1666123485865713,
+                    "y": 0.0798436834381765
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 1,
+                  "text": "Nome"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015124801502091868,
+                    "width": 0.048512313846780473,
+                    "x": 0.3123211633758385,
+                    "y": 0.08098086205061145
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 1,
+                  "text": "Grau"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015084940188004681,
+                    "width": 0.05997192909737595,
+                    "x": 0.37327871427816506,
+                    "y": 0.08140544915425806
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 1,
+                  "text": "Class."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014514105655518394,
+                    "width": 0.0891409443206146,
+                    "x": 0.5689745907022171,
+                    "y": 0.08179874555373702
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 1,
+                  "text": "Descri\u00e7\u00e3o"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015422955013793892,
+                    "width": 0.10831005653413404,
+                    "x": 0.8201022796270226,
+                    "y": 0.08084097419668547
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 1,
+                  "text": "1\u00aa Ascens\u00e3o"
+                }
+              ],
+              "rowIndex": 1,
+              "text": "Nome Grau Class. Descri\u00e7\u00e3o 1\u00aa Ascens\u00e3o"
+            },
+            {
+              "boundingBox": {
+                "height": 0.016578927423778464,
+                "width": 0.7231200373035018,
+                "x": 0.061333255951895434,
+                "y": 0.09748865455176654
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015378477879204829,
+                    "width": 0.015467556860266614,
+                    "x": 0.061333255951895434,
+                    "y": 0.09868910409634017
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 2,
+                  "text": "1"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01571725630986719,
+                    "width": 0.09451928594533135,
+                    "x": 0.09514328261383441,
+                    "y": 0.09752430464196375
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 2,
+                  "text": "Sensual Visions"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014877655656207486,
+                    "width": 0.028110515395132433,
+                    "x": 0.2675661090291849,
+                    "y": 0.09863302472651429
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 2,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014960626454364658,
+                    "width": 0.028829626075359955,
+                    "x": 0.3194671097422848,
+                    "y": 0.09815985183817758
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 2,
+                  "text": "6a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014830733846315579,
+                    "width": 0.023306442909881847,
+                    "x": 0.3913631960123527,
+                    "y": 0.09748865455176654
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 2,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.0145802828450101,
+                    "width": 0.3449266403663058,
+                    "x": 0.43952665288909143,
+                    "y": 0.09817726088957662
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 2,
+                  "text": "CS com 2 m\u00e3os na fenda e sair ligeiramente pela esq. usando os buracos."
+                }
+              ],
+              "rowIndex": 2,
+              "text": "1 Sensual Visions CS 6a+ \u2217 CS com 2 m\u00e3os na fenda e sair ligeiramente pela esq. usando os buracos."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01591420938170153,
+                "width": 0.6843158538069796,
+                "x": 0.06147483452340635,
+                "y": 0.11412910345472803
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014895264156640567,
+                    "width": 0.01517429308605795,
+                    "x": 0.06147483452340635,
+                    "y": 0.1148052014888324
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 3,
+                  "text": "2"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015379583396707747,
+                    "width": 0.0458322645548512,
+                    "x": 0.09269197402255876,
+                    "y": 0.11466372943972182
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 3,
+                  "text": "Bikini"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014707098239391264,
+                    "width": 0.027543669888953203,
+                    "x": 0.26764794382728446,
+                    "y": 0.11466481786159326
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 3,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014854827289626603,
+                    "width": 0.026252334258135626,
+                    "x": 0.32119501418426255,
+                    "y": 0.11453298774864215
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 3,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014773258333251481,
+                    "width": 0.03291499133871383,
+                    "x": 0.3859453961628826,
+                    "y": 0.11417573463888463
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 3,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01493666977610554,
+                    "width": 0.30546152992408815,
+                    "x": 0.4403291584062977,
+                    "y": 0.11412910345472803
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 3,
+                  "text": "CS em baixo na fenda, seguir pela mesma e sair pelas r\u00e9glets."
+                }
+              ],
+              "rowIndex": 3,
+              "text": "2 Bikini CS 6b \u2217\u2217\u2217 CS em baixo na fenda, seguir pela mesma e sair pelas r\u00e9glets."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015879134844431125,
+                "width": 0.8662195996514389,
+                "x": 0.06130771031524955,
+                "y": 0.13057736896704042
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014928372696289823,
+                    "width": 0.0164772247817336,
+                    "x": 0.06130771031524955,
+                    "y": 0.13123593258178148
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 4,
+                  "text": "3"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015163471820518692,
+                    "width": 0.054854450180750934,
+                    "x": 0.09425553979993868,
+                    "y": 0.13129303199095285
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 4,
+                  "text": "Trikini"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014747375547178001,
+                    "width": 0.028813541536571598,
+                    "x": 0.2662407887583019,
+                    "y": 0.1310415609503019
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 4,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014857950091645157,
+                    "width": 0.04994631234337302,
+                    "x": 0.30879967147562687,
+                    "y": 0.13080078607641887
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 4,
+                  "text": "6c+/7a"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01459583986966457,
+                    "width": 0.04108093415989595,
+                    "x": 0.38176979071953715,
+                    "y": 0.13057736896704042
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 4,
+                  "text": "\u2217\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01471126957347444,
+                    "width": 0.3282699438704162,
+                    "x": 0.4380095957707958,
+                    "y": 0.13089833374969184
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 4,
+                  "text": "CS em baixo na fenda e seguir para a direita com invertida e r\u00e9glets."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014581194612022817,
+                    "width": 0.1267316411523258,
+                    "x": 0.8007956688143626,
+                    "y": 0.13102127413426895
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 4,
+                  "text": "Ricardo Alves, Jun 2002"
+                }
+              ],
+              "rowIndex": 4,
+              "text": "3 Trikini CS 6c+/7a \u2217\u2217\u2217\u2217 CS em baixo na fenda e seguir para a direita com invertida e r\u00e9glets. Ricardo Alves, Jun 2002"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015607040773661318,
+                "width": 0.6729546395216545,
+                "x": 0.061419738085643084,
+                "y": 0.14680670782251198
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015106640242907327,
+                    "width": 0.016759712015818648,
+                    "x": 0.061419738085643084,
+                    "y": 0.14718088560744305
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 5,
+                  "text": "4"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015137110356763536,
+                    "width": 0.08695550804503825,
+                    "x": 0.09561979043759218,
+                    "y": 0.14727663823940976
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 5,
+                  "text": "Transatl\u00e2ntico"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014752116735644125,
+                    "width": 0.02859954723790914,
+                    "x": 0.2656680662091039,
+                    "y": 0.14722358479635733
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 5,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014706687944235542,
+                    "width": 0.027360822573429398,
+                    "x": 0.32057979402421904,
+                    "y": 0.14704269022103444
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 5,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014525696493667549,
+                    "width": 0.025985083459806043,
+                    "x": 0.38985412736900715,
+                    "y": 0.14680670782251198
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 5,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014705297499541149,
+                    "width": 0.2903573410851615,
+                    "x": 0.44401703652213603,
+                    "y": 0.14693997966705197
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 5,
+                  "text": "CS na prateleira e fazer travessia para a dir. acabando em 6."
+                }
+              ],
+              "rowIndex": 5,
+              "text": "4 Transatl\u00e2ntico CS 6b \u2217\u2217 CS na prateleira e fazer travessia para a dir. acabando em 6."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015454929543221085,
+                "width": 0.671892028621265,
+                "x": 0.0619356360505609,
+                "y": 0.16328784823417664
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015042605705895502,
+                    "width": 0.015895582441271854,
+                    "x": 0.0619356360505609,
+                    "y": 0.16356585739344146
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 6,
+                  "text": "5"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014899435490723744,
+                    "width": 0.09902939869075263,
+                    "x": 0.09600831072370546,
+                    "y": 0.16384334228667397
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 6,
+                  "text": "Atrofia Cerebral"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014718837239679984,
+                    "width": 0.029766994263945506,
+                    "x": 0.26572377035597794,
+                    "y": 0.16348873330125333
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 6,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01459171412393203,
+                    "width": 0.029364665616460207,
+                    "x": 0.3194304488286251,
+                    "y": 0.16339764777668297
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 6,
+                  "text": "6c+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014508652149073585,
+                    "width": 0.025425836418857095,
+                    "x": 0.38943797354938603,
+                    "y": 0.16328784823417664
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 6,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014612889912802364,
+                    "width": 0.287520975225112,
+                    "x": 0.44630668944671376,
+                    "y": 0.16366617455901555
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 6,
+                  "text": "CS com 2 m\u00e3os na fenda, ir ao \u00e0plat \u00e0 esq. e sair pela direita."
+                }
+              ],
+              "rowIndex": 6,
+              "text": "5 Atrofia Cerebral CS 6c+ \u2217\u2217 CS com 2 m\u00e3os na fenda, ir ao \u00e0plat \u00e0 esq. e sair pela direita."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015786493617395342,
+                "width": 0.6790039844638784,
+                "x": 0.06173287722587335,
+                "y": 0.17969040002788897
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015167061903131263,
+                    "width": 0.016123654914065068,
+                    "x": 0.06173287722587335,
+                    "y": 0.18030983174215304
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 7,
+                  "text": "6"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014840489753351642,
+                    "width": 0.07984721106516213,
+                    "x": 0.09586134766455458,
+                    "y": 0.17969040002788897
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 7,
+                  "text": "Barba Negra"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014780974161596593,
+                    "width": 0.02955515174304738,
+                    "x": 0.2660848655620543,
+                    "y": 0.17984405556370697
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 7,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014705593823820282,
+                    "width": 0.024604664229545273,
+                    "x": 0.3212587606005308,
+                    "y": 0.18024947276591122
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 7,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014656016492503839,
+                    "width": 0.0318198440455589,
+                    "x": 0.38593824150181616,
+                    "y": 0.18006021272824665
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 7,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014591440593828215,
+                    "width": 0.29641126023621117,
+                    "x": 0.4443256014535407,
+                    "y": 0.1798832273539908
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 7,
+                  "text": "CS em baixo no extraprumo e sair ligeiramente pela esquerda."
+                }
+              ],
+              "rowIndex": 7,
+              "text": "6 Barba Negra CS 6b \u2217\u2217\u2217 CS em baixo no extraprumo e sair ligeiramente pela esquerda."
+            },
+            {
+              "boundingBox": {
+                "height": 0.0163719392162604,
+                "width": 0.705046817099973,
+                "x": 0.06173365640477473,
+                "y": 0.19557167182625615
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015236014283467925,
+                    "width": 0.01627766252377955,
+                    "x": 0.06173365640477473,
+                    "y": 0.19670759675904861
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 8,
+                  "text": "7"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015111033820199854,
+                    "width": 0.13525201539282036,
+                    "x": 0.09673093821571654,
+                    "y": 0.19557167182625615
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 8,
+                  "text": "Imp\u00e9rio dos Sentidos"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014704157790775253,
+                    "width": 0.024321597864647874,
+                    "x": 0.32192355234082004,
+                    "y": 0.19597630262941193
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 8,
+                  "text": "6c"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014719338711536979,
+                    "width": 0.039113617544414614,
+                    "x": 0.3823894489212196,
+                    "y": 0.1959101197413764
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 8,
+                  "text": "\u2217\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014675186393946197,
+                    "width": 0.3275463010082726,
+                    "x": 0.4392341724964751,
+                    "y": 0.19579953379982157
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 8,
+                  "text": "Arranque em baixo \u00e0 esq. e seguir para a aresta mais acima. EXPO!"
+                }
+              ],
+              "rowIndex": 8,
+              "text": "7 Imp\u00e9rio dos Sentidos 6c \u2217\u2217\u2217\u2217 Arranque em baixo \u00e0 esq. e seguir para a aresta mais acima. EXPO!"
+            },
+            {
+              "boundingBox": {
+                "height": 0.01570381914351729,
+                "width": 0.701883654194657,
+                "x": 0.06197965419499063,
+                "y": 0.21230632335726268
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01521333407902661,
+                    "width": 0.015655517169595266,
+                    "x": 0.06197965419499063,
+                    "y": 0.21279680842175336
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 9,
+                  "text": "8"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01506571899966786,
+                    "width": 0.12934002615824466,
+                    "x": 0.09733326788209065,
+                    "y": 0.21284792435990377
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 9,
+                  "text": "Imp\u00e9rio dos Sentados"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014745711572379794,
+                    "width": 0.028460273422112985,
+                    "x": 0.2670202702534299,
+                    "y": 0.21295735919560502
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 9,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014746121867535517,
+                    "width": 0.02372469471282318,
+                    "x": 0.32213881080891904,
+                    "y": 0.21249910509501388
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 9,
+                  "text": "7a"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014796132288183,
+                    "width": 0.040021183610964225,
+                    "x": 0.3826499754140357,
+                    "y": 0.21230632335726268
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 9,
+                  "text": "\u2217\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014715349730856345,
+                    "width": 0.32295419208141934,
+                    "x": 0.4409091163082283,
+                    "y": 0.21235828267989987
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 9,
+                  "text": "CS em baixo nos \u00e0-plats. e fazer aresta aplatada at\u00e9 ao topo. EXPO!"
+                }
+              ],
+              "rowIndex": 9,
+              "text": "8 Imp\u00e9rio dos Sentados CS 7a \u2217\u2217\u2217\u2217 CS em baixo nos \u00e0-plats. e fazer aresta aplatada at\u00e9 ao topo. EXPO!"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015307474023089546,
+                "width": 0.6416656920044612,
+                "x": 0.06038215168822213,
+                "y": 0.2285082750110898
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015030501998801696,
+                    "width": 0.018480995538480142,
+                    "x": 0.06038215168822213,
+                    "y": 0.22877604958563688
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 10,
+                  "text": "9"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01462946127825848,
+                    "width": 0.07082342841670293,
+                    "x": 0.09638212495366065,
+                    "y": 0.22918628775592087
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 10,
+                  "text": "Mar\u00e9 baixa"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014747740253983087,
+                    "width": 0.028720786466318017,
+                    "x": 0.26645807796666604,
+                    "y": 0.22900576928449073
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 10,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014727271084547609,
+                    "width": 0.02443671797503944,
+                    "x": 0.3215210892072245,
+                    "y": 0.228696110412797
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 10,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014680565819321222,
+                    "width": 0.027481268333787678,
+                    "x": 0.38870072069288303,
+                    "y": 0.2285082750110898
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 10,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01462782009763559,
+                    "width": 0.2583543538546362,
+                    "x": 0.4436934898380472,
+                    "y": 0.2290773543920766
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 10,
+                  "text": "CS no \u00e0-plat, usar a plataforma \u00e0 dir. e sair em frente."
+                }
+              ],
+              "rowIndex": 10,
+              "text": "9 Mar\u00e9 baixa CS 6b \u2217\u2217 CS no \u00e0-plat, usar a plataforma \u00e0 dir. e sair em frente."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01568089960023511,
+                "width": 0.59685380718976,
+                "x": 0.05857899890539526,
+                "y": 0.24463522243103336
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014964843376798471,
+                    "width": 0.022492585083892364,
+                    "x": 0.05857899890539526,
+                    "y": 0.24463522243103336
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 11,
+                  "text": "10"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014965333451567807,
+                    "width": 0.12122982782976968,
+                    "x": 0.09418806811841596,
+                    "y": 0.24531329216130274
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 11,
+                  "text": "Travessia Maravilha"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014710312218111088,
+                    "width": 0.0320773580495049,
+                    "x": 0.3167688073230391,
+                    "y": 0.24514564100183953
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 11,
+                  "text": "6a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014716238703693743,
+                    "width": 0.03199795745000118,
+                    "x": 0.38651370756766373,
+                    "y": 0.24515143072237028
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 11,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014731157491439311,
+                    "width": 0.2230482263725345,
+                    "x": 0.43238457972262084,
+                    "y": 0.24558496453982917
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 11,
+                  "text": "Travessia para a esquerda a meio do bloco."
+                }
+              ],
+              "rowIndex": 11,
+              "text": "10 Travessia Maravilha 6a+ \u2217\u2217\u2217 Travessia para a esquerda a meio do bloco."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015198084775738918,
+                "width": 0.8860481325662186,
+                "x": 0.05796114954189593,
+                "y": 0.26075714373531933
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014971442290553005,
+                    "width": 0.023388645863708327,
+                    "x": 0.05796114954189593,
+                    "y": 0.26075714373531933
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 12,
+                  "text": "11"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01481666984014443,
+                    "width": 0.09412931320922716,
+                    "x": 0.09435268247953985,
+                    "y": 0.2611385586709138
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 12,
+                  "text": "Salto Ol\u00edmpico"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014691757759402313,
+                    "width": 0.031220520143749333,
+                    "x": 0.3182964888440461,
+                    "y": 0.26094704200989277
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 12,
+                  "text": "7a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014815256601274722,
+                    "width": 0.029060673212804713,
+                    "x": 0.3879947224084069,
+                    "y": 0.2609327044736178
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 12,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01462989436758952,
+                    "width": 0.334534199297929,
+                    "x": 0.43932761344589105,
+                    "y": 0.2610828952947875
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 12,
+                  "text": "Arranque nas laterais da aresta, lan\u00e7ar para prateleira e sair em mantel."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014634863497808823,
+                    "width": 0.14389658755614979,
+                    "x": 0.8001126945519648,
+                    "y": 0.2610514393328488
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 12,
+                  "text": "Ricardo Belchior, Mai 2007"
+                }
+              ],
+              "rowIndex": 12,
+              "text": "11 Salto Ol\u00edmpico 7a+ \u2217\u2217 Arranque nas laterais da aresta, lan\u00e7ar para prateleira e sair em mantel. Ricardo Belchior, Mai 2007"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015335533652905853,
+                "width": 0.7165528678828303,
+                "x": 0.056893060013589236,
+                "y": 0.2769987230629366
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014789499183165489,
+                    "width": 0.024309547068629447,
+                    "x": 0.056893060013589236,
+                    "y": 0.2774742551484187
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 13,
+                  "text": "12"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015057832215007864,
+                    "width": 0.10068271713597433,
+                    "x": 0.09403131110828464,
+                    "y": 0.2772764245008346
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 13,
+                  "text": "Miser Vinculum"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014630076720992063,
+                    "width": 0.023681390185316068,
+                    "x": 0.3228826534848253,
+                    "y": 0.27706792617920173
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 13,
+                  "text": "6c"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014643114989273905,
+                    "width": 0.033996259665288846,
+                    "x": 0.38483096356151486,
+                    "y": 0.277089740204981
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 13,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014849402275900942,
+                    "width": 0.33888261939297204,
+                    "x": 0.4345633085034475,
+                    "y": 0.2769987230629366
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 13,
+                  "text": "Arranque em baixo no tecto e sair em travessia pelas r\u00e9glets para a esq."
+                }
+              ],
+              "rowIndex": 13,
+              "text": "12 Miser Vinculum 6c \u2217\u2217\u2217 Arranque em baixo no tecto e sair em travessia pelas r\u00e9glets para a esq."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015783507580428624,
+                "width": 0.666797763688349,
+                "x": 0.05649920819374193,
+                "y": 0.2927171988611833
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014615169330334153,
+                    "width": 0.025760681617285022,
+                    "x": 0.05649920819374193,
+                    "y": 0.2938855371112778
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 14,
+                  "text": "13"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014951930476480878,
+                    "width": 0.07590224593877792,
+                    "x": 0.09484035937475557,
+                    "y": 0.2927171988611833
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 14,
+                  "text": "Factor Solar"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014863261134494229,
+                    "width": 0.028271992867734252,
+                    "x": 0.26773229351564615,
+                    "y": 0.2935369457881411
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 14,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014601766355247226,
+                    "width": 0.024141009915776612,
+                    "x": 0.32276807131887486,
+                    "y": 0.29341941902020197
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 14,
+                  "text": "6c"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014631125253056687,
+                    "width": 0.038383411760089775,
+                    "x": 0.3830933761195976,
+                    "y": 0.2933857064349068
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 14,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014816441898391252,
+                    "width": 0.28431867265901645,
+                    "x": 0.4389782992230744,
+                    "y": 0.2930525467684603
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 14,
+                  "text": "CS com 2 m\u00e3os na aresta e fazer travessia para esquerda."
+                }
+              ],
+              "rowIndex": 14,
+              "text": "13 Factor Solar CS 6c \u2217\u2217\u2217 CS com 2 m\u00e3os na aresta e fazer travessia para esquerda."
+            },
+            {
+              "boundingBox": {
+                "height": 0.014930959835188384,
+                "width": 0.2876890013307458,
+                "x": 0.05657312428156117,
+                "y": 0.3097996325221028
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014517108788116528,
+                    "width": 0.02708363241101263,
+                    "x": 0.05657312428156117,
+                    "y": 0.30997045207193513
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 15,
+                  "text": "14"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014523263215452362,
+                    "width": 0.025972162706761802,
+                    "x": 0.09538721015849033,
+                    "y": 0.3100138977700911
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 15,
+                  "text": "?"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014930959835188405,
+                    "width": 0.028716590499677577,
+                    "x": 0.26715899267617393,
+                    "y": 0.3097996325221028
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 15,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014596614871625379,
+                    "width": 0.021639891031409512,
+                    "x": 0.3226222345808975,
+                    "y": 0.3098557973700861
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 15,
+                  "text": "6a"
+                }
+              ],
+              "rowIndex": 15,
+              "text": "14 ? CS 6a"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015269088631854222,
+                "width": 0.6375698872567976,
+                "x": 0.05717632894819023,
+                "y": 0.3258480768022515
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014746053485009562,
+                    "width": 0.028207753896087158,
+                    "x": 0.05717632894819023,
+                    "y": 0.3260511956985093
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 16,
+                  "text": "15"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015269088631854204,
+                    "width": 0.11882867247116666,
+                    "x": 0.09467859275701668,
+                    "y": 0.3258480768022515
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 16,
+                  "text": "Alicate de Crimpar"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.0149142744988557,
+                    "width": 0.02983687324684207,
+                    "x": 0.26679309631596093,
+                    "y": 0.3259427410123467
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 16,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014763012351446083,
+                    "width": 0.027086255730701093,
+                    "x": 0.32070580750954253,
+                    "y": 0.3258520201945815
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 16,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014719612241640792,
+                    "width": 0.031262963960150714,
+                    "x": 0.38744583079794875,
+                    "y": 0.32606970456886747
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 16,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014929820126422511,
+                    "width": 0.25209090534378503,
+                    "x": 0.44265531086120286,
+                    "y": 0.3259036490016765
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 16,
+                  "text": "CS com 2 m\u00e3os nas r\u00e9glets em baixo e sair a direito."
+                }
+              ],
+              "rowIndex": 16,
+              "text": "15 Alicate de Crimpar CS 6b \u2217\u2217 CS com 2 m\u00e3os nas r\u00e9glets em baixo e sair a direito."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01565738740839473,
+                "width": 0.7152146949424965,
+                "x": 0.05763400703543375,
+                "y": 0.34181149880846434
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014991592341534032,
+                    "width": 0.026103595982329184,
+                    "x": 0.05763400703543375,
+                    "y": 0.34181149880846434
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 17,
+                  "text": "16"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015335374093678671,
+                    "width": 0.11278001845133405,
+                    "x": 0.09401597296740828,
+                    "y": 0.3421335121231804
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 17,
+                  "text": "Travessia da Ba\u00eda"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01482027131984466,
+                    "width": 0.02869454822620424,
+                    "x": 0.26704746334492657,
+                    "y": 0.3423337361591729
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 17,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01478904329965913,
+                    "width": 0.03212507372142888,
+                    "x": 0.3176692187285223,
+                    "y": 0.34220447039094504
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 17,
+                  "text": "6b+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014719065181433164,
+                    "width": 0.03529905351270147,
+                    "x": 0.3854085276106826,
+                    "y": 0.3422272873604383
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 17,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014607966370933695,
+                    "width": 0.33743640955756693,
+                    "x": 0.4354122924203632,
+                    "y": 0.3424638909002381
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 17,
+                  "text": "Arranque em baixo na aresta e seguir em travessia para a esq. EXPO!"
+                }
+              ],
+              "rowIndex": 17,
+              "text": "16 Travessia da Ba\u00eda CS 6b+ \u2217\u2217\u2217 Arranque em baixo na aresta e seguir em travessia para a esq. EXPO!"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015511937775691098,
+                "width": 0.24766324939472334,
+                "x": 0.058473274330882466,
+                "y": 0.35808578777766287
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01493396866633037,
+                    "width": 0.025716037271904343,
+                    "x": 0.058473274330882466,
+                    "y": 0.3586637568870236
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 18,
+                  "text": "17"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014581251597461112,
+                    "width": 0.020106584628840456,
+                    "x": 0.09509298817074599,
+                    "y": 0.35888021037584245
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 18,
+                  "text": "?"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014163981424091547,
+                    "width": 0.03911625347217592,
+                    "x": 0.2670202702534299,
+                    "y": 0.35808578777766287
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 18,
+                  "text": "CS"
+                }
+              ],
+              "rowIndex": 18,
+              "text": "17 ? CS"
+            },
+            {
+              "boundingBox": {
+                "height": 0.01525611874609828,
+                "width": 0.8673252124855875,
+                "x": 0.05749230994803815,
+                "y": 0.37437343413359764
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014786262410270347,
+                    "width": 0.024572161458307453,
+                    "x": 0.05749230994803815,
+                    "y": 0.3744512078597823
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 19,
+                  "text": "18"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014887012665175486,
+                    "width": 0.08897499518484628,
+                    "x": 0.0935690621743683,
+                    "y": 0.37437343413359764
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 19,
+                  "text": "Corno Viking"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01491318037844044,
+                    "width": 0.02777686880416229,
+                    "x": 0.2679689083780561,
+                    "y": 0.3746256516834902
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 19,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015040508641766256,
+                    "width": 0.03332598089170055,
+                    "x": 0.31935895601240527,
+                    "y": 0.37458904423792966
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 19,
+                  "text": "7a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014785213878205724,
+                    "width": 0.027851051342587512,
+                    "x": 0.38907808871830213,
+                    "y": 0.3747339468104256
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 19,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014686378334027288,
+                    "width": 0.3291392620872049,
+                    "x": 0.4392173348354692,
+                    "y": 0.3746336752332021
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 19,
+                  "text": "CS no buraco, seguir em trav. pela fenda e lan\u00e7ar para o bol\u00e7o \u00e0 dir."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014547014746133619,
+                    "width": 0.12143353394099644,
+                    "x": 0.8033839884926292,
+                    "y": 0.37445079756462657
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 19,
+                  "text": "Ricardo Alves, Set 2002"
+                }
+              ],
+              "rowIndex": 19,
+              "text": "18 Corno Viking CS 7a+ \u2217\u2217 CS no buraco, seguir em trav. pela fenda e lan\u00e7ar para o bol\u00e7o \u00e0 dir. Ricardo Alves, Set 2002"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015246043720607838,
+                "width": 0.8754273903986611,
+                "x": 0.05673780756681657,
+                "y": 0.39083356401416297
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014744275539334765,
+                    "width": 0.024183024217163316,
+                    "x": 0.05673780756681657,
+                    "y": 0.39133533219543604
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 20,
+                  "text": "19"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015043699826310762,
+                    "width": 0.0854600325852883,
+                    "x": 0.0937307749976631,
+                    "y": 0.39083356401416297
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 20,
+                  "text": "Quebra Coco"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014838643425150892,
+                    "width": 0.0288029036852492,
+                    "x": 0.2681523877782982,
+                    "y": 0.3911975414056393
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 20,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014916645093088762,
+                    "width": 0.03197945216122795,
+                    "x": 0.31938041999560446,
+                    "y": 0.39108003743187547
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 20,
+                  "text": "7a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014744229950984131,
+                    "width": 0.025896968160356793,
+                    "x": 0.3888329205392789,
+                    "y": 0.3909736114273162
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 20,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014274487586032749,
+                    "width": 0.34197623028474694,
+                    "x": 0.43733555138611996,
+                    "y": 0.3909300973466343
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 20,
+                  "text": "CS em baixo nos \u00e0-plats, usar as r\u00e9glets e sair ligeiramente pela direita."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014351486310256631,
+                    "width": 0.12907073117103898,
+                    "x": 0.8030944667944387,
+                    "y": 0.391228495895721
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 20,
+                  "text": "Ricardo Alves, Maio 2002"
+                }
+              ],
+              "rowIndex": 20,
+              "text": "19 Quebra Coco CS 7a+ \u2217\u2217 CS em baixo nos \u00e0-plats, usar as r\u00e9glets e sair ligeiramente pela direita. Ricardo Alves, Maio 2002"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015196056094135602,
+                "width": 0.5982994664726513,
+                "x": 0.055800367091946745,
+                "y": 0.40734894697569896
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015149191269682026,
+                    "width": 0.02540817418988763,
+                    "x": 0.055800367091946745,
+                    "y": 0.40739581180015255
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 21,
+                  "text": "20"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014678445961016657,
+                    "width": 0.04478313504647808,
+                    "x": 0.09303224741661248,
+                    "y": 0.4073798102890794
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 21,
+                  "text": "Foice"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014720524008653509,
+                    "width": 0.03098902920214068,
+                    "x": 0.26588436022025197,
+                    "y": 0.4074001654876383
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 21,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014927723062293263,
+                    "width": 0.03295813448288861,
+                    "x": 0.31811439465073976,
+                    "y": 0.40734894697569896
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 21,
+                  "text": "6b+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014766112359289318,
+                    "width": 0.026463423656816244,
+                    "x": 0.3877344917850334,
+                    "y": 0.4076940052016614
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 21,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.0145657059698943,
+                    "width": 0.2207300085981353,
+                    "x": 0.4333698249664627,
+                    "y": 0.4074158706744323
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 21,
+                  "text": "CS nas r\u00e9glets e seguir a direito pela placa."
+                }
+              ],
+              "rowIndex": 21,
+              "text": "20 Foice CS 6b+ \u2217\u2217 CS nas r\u00e9glets e seguir a direito pela placa."
+            },
+            {
+              "boundingBox": {
+                "height": 0.014843430201967656,
+                "width": 0.02553445328527889,
+                "x": 0.055116316940666744,
+                "y": 0.422310428211638
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014843430201967652,
+                    "width": 0.025534453285278893,
+                    "x": 0.055116316940666744,
+                    "y": 0.422310428211638
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 22,
+                  "text": "21"
+                }
+              ],
+              "rowIndex": 22,
+              "text": "21"
+            }
+          ],
+          "selfRef": "#/tables/0",
+          "tableIndex": 0,
+          "text": "SECTOR 1: BIKINI\nNome Grau Class. Descri\u00e7\u00e3o 1\u00aa Ascens\u00e3o\n1 Sensual Visions CS 6a+ \u2217 CS com 2 m\u00e3os na fenda e sair ligeiramente pela esq. usando os buracos.\n2 Bikini CS 6b \u2217\u2217\u2217 CS em baixo na fenda, seguir pela mesma e sair pelas r\u00e9glets.\n3 Trikini CS 6c+/7a \u2217\u2217\u2217\u2217 CS em baixo na fenda e seguir para a direita com invertida e r\u00e9glets. Ricardo Alves, Jun 2002\n4 Transatl\u00e2ntico CS 6b \u2217\u2217 CS na prateleira e fazer travessia para a dir. acabando em 6.\n5 Atrofia Cerebral CS 6c+ \u2217\u2217 CS com 2 m\u00e3os na fenda, ir ao \u00e0plat \u00e0 esq. e sair pela direita.\n6 Barba Negra CS 6b \u2217\u2217\u2217 CS em baixo no extraprumo e sair ligeiramente pela esquerda.\n7 Imp\u00e9rio dos Sentidos 6c \u2217\u2217\u2217\u2217 Arranque em baixo \u00e0 esq. e seguir para a aresta mais acima. EXPO!\n8 Imp\u00e9rio dos Sentados CS 7a \u2217\u2217\u2217\u2217 CS em baixo nos \u00e0-plats. e fazer aresta aplatada at\u00e9 ao topo. EXPO!\n9 Mar\u00e9 baixa CS 6b \u2217\u2217 CS no \u00e0-plat, usar a plataforma \u00e0 dir. e sair em frente.\n10 Travessia Maravilha 6a+ \u2217\u2217\u2217 Travessia para a esquerda a meio do bloco.\n11 Salto Ol\u00edmpico 7a+ \u2217\u2217 Arranque nas laterais da aresta, lan\u00e7ar para prateleira e sair em mantel. Ricardo Belchior, Mai 2007\n12 Miser Vinculum 6c \u2217\u2217\u2217 Arranque em baixo no tecto e sair em travessia pelas r\u00e9glets para a esq.\n13 Factor Solar CS 6c \u2217\u2217\u2217 CS com 2 m\u00e3os na aresta e fazer travessia para esquerda.\n14 ? CS 6a\n15 Alicate de Crimpar CS 6b \u2217\u2217 CS com 2 m\u00e3os nas r\u00e9glets em baixo e sair a direito.\n16 Travessia da Ba\u00eda CS 6b+ \u2217\u2217\u2217 Arranque em baixo na aresta e seguir em travessia para a esq. EXPO!\n17 ? CS\n18 Corno Viking CS 7a+ \u2217\u2217 CS no buraco, seguir em trav. pela fenda e lan\u00e7ar para o bol\u00e7o \u00e0 dir. Ricardo Alves, Set 2002\n19 Quebra Coco CS 7a+ \u2217\u2217 CS em baixo nos \u00e0-plats, usar as r\u00e9glets e sair ligeiramente pela direita. Ricardo Alves, Maio 2002\n20 Foice CS 6b+ \u2217\u2217 CS nas r\u00e9glets e seguir a direito pela placa.\n21"
+        }
+      ],
+      "textBlocks": [],
+      "warnings": []
+    },
+    "height": 842,
+    "imageStoragePath": "/app/storage/pages/8dbc4d5a-d669-462b-953e-e29b8fa5724c/page-0002.png",
+    "pageNumber": 2,
+    "text": "",
+    "width": 595
+  },
+  "parserGapClusterId": "5858837b-4b02-4168-91f8-fff7f13d3af5",
+  "parserVersion": "worker-heuristic-v4",
+  "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+  "sourcePageId": "5d943229-f7ca-48b6-8265-d209b3be700f"
+}

@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Build only selected Rockingest images and resume a direct host deployment.
+
+The image store and per-commit source directory are checkpoints. A failed
+activation never deletes images or repeats completed builds.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+BASE = Path("/opt/topomare/rockingest")
+RELEASES = BASE / "releases"
+CURRENT = BASE / "direct-current"
+BUNDLES = BASE / "source-bundles"
+BUNDLE_LINK = BASE / "source.bundle"
+ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
+RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
+SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
+AGENT_SANDBOX_COMPOSE = CURRENT / "ops/production/compose.agent-sandbox.yaml"
+STATE = Path("/var/lib/topomare/rockingest/direct-release")
+DATABASE_BACKUPS = Path("/srv/topomare-data/rockingest-migration-backups")
+INPUTS = Path("/srv/topomare-data/rockingest-build-inputs")
+DROPIN = Path("/etc/systemd/system/topomare-rockingest.service.d/direct.conf")
+LOCK = Path("/run/lock/rockingest-direct-release.lock")
+
+ROLES = {
+    "database": ("ROCKINGEST_DATABASE_IMAGE", "ops/images/Dockerfile.database"),
+    "api": ("ROCKINGEST_API_IMAGE", "apps/api/Dockerfile"),
+    "web": ("ROCKINGEST_WEB_IMAGE", "apps/web/Dockerfile"),
+    "gateway": ("ROCKINGEST_GATEWAY_IMAGE", "ops/images/Dockerfile.gateway"),
+    "ingestion": ("ROCKINGEST_INGESTION_IMAGE", "workers/ingestion/Dockerfile"),
+    "web-capture": ("ROCKINGEST_WEB_CAPTURE_IMAGE", "workers/web_capture/Dockerfile"),
+    "automation": ("ROCKINGEST_AUTOMATION_IMAGE", "workers/auto_patch/Dockerfile"),
+}
+
+
+def run(*args, cwd=None, capture=False):
+    result = subprocess.run(args, cwd=cwd, text=True, check=True,
+                            stdout=subprocess.PIPE if capture else None)
+    return result.stdout.strip() if capture else None
+
+
+def atomic_text(target, content, mode=0o600):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def atomic_link(target, destination):
+    temp = target.with_name(f".{target.name}.{os.getpid()}")
+    temp.symlink_to(destination)
+    os.replace(temp, target)
+
+
+def file_sha256(filename):
+    with filename.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def git(source, *args):
+    return run("git", "-C", str(source), *args, capture=True)
+
+
+def source_identity(source):
+    if git(source, "status", "--porcelain"):
+        raise RuntimeError("source worktree has uncommitted files")
+    commit = git(source, "rev-parse", "HEAD")
+    tree = git(source, "rev-parse", "HEAD^{tree}")
+    if git(source, "rev-parse", "refs/heads/main") != commit:
+        raise RuntimeError("source must be the checked-out main commit")
+    if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (commit, tree)):
+        raise RuntimeError("invalid source identity")
+    return commit, tree
+
+
+def stage_source(source, commit, tree):
+    destination = RELEASES / commit
+    if not destination.exists():
+        RELEASES.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(prefix=f".{commit}.", dir=RELEASES))
+        try:
+            exporter = subprocess.Popen(["git", "-C", str(source), "archive", commit],
+                                        stdout=subprocess.PIPE)
+            extractor = subprocess.run(["tar", "-x", "-C", str(temporary)],
+                                       stdin=exporter.stdout, check=True)
+            exporter.stdout.close()
+            if exporter.wait() != 0 or extractor.returncode != 0:
+                raise RuntimeError("source archive failed")
+            atomic_text(temporary / ".direct-source.json",
+                        json.dumps({"commit": commit, "tree": tree}) + "\n", 0o644)
+            os.rename(temporary, destination)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    receipt = json.loads((destination / ".direct-source.json").read_text())
+    if receipt != {"commit": commit, "tree": tree}:
+        raise RuntimeError("staged source identity differs")
+    bundle_dir = BUNDLES / commit
+    bundle = bundle_dir / "source.bundle"
+    if not bundle.exists():
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        temp = bundle_dir / f".source.{os.getpid()}.bundle"
+        try:
+            run("git", "-C", str(source), "bundle", "create", str(temp), "refs/heads/main")
+            heads = run("git", "bundle", "list-heads", str(temp), capture=True)
+            if f"{commit} refs/heads/main" not in heads.splitlines():
+                raise RuntimeError("source bundle has a different main commit")
+            os.replace(temp, bundle)
+        finally:
+            temp.unlink(missing_ok=True)
+    return destination, bundle
+
+
+def image_identity(reference):
+    return json.loads(run("docker", "image", "inspect", reference, "--format", "{{json .}}",
+                          capture=True))
+
+
+def qualify_runtime_base(source, role, reference):
+    if role not in ("automation", "database", "ingestion"):
+        raise RuntimeError("runtime bases are supported only for automation, database and ingestion")
+    inspected = image_identity(reference)
+    revision = inspected.get("Config", {}).get("Labels", {}).get("org.opencontainers.image.revision", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or inspected.get("Os") != "linux" or inspected.get("Architecture") != "amd64":
+        raise RuntimeError("runtime base lacks a qualified Linux amd64 source identity")
+    inputs = [ROLES[role][1]]
+    if role == "automation":
+        inputs += ["package.json", "package-lock.json", "packages/core/package.json",
+                   "apps/api/package.json", "apps/web/package.json", "apps/development-mobile/package.json",
+                   "workers/ingestion/pyproject.toml", "workers/ingestion/requirements-torch-cpu.txt"]
+    elif role == "ingestion":
+        inputs += ["workers/ingestion/pyproject.toml", "workers/ingestion/requirements-torch-cpu.txt"]
+    for filename in inputs:
+        before = git(source, "show", f"{revision}:{filename}")
+        after = git(source, "show", f"HEAD:{filename}")
+        if filename.endswith("package.json"):
+            before, after = json.loads(before), json.loads(after)
+            before.pop("scripts", None)
+            after.pop("scripts", None)
+        if before != after:
+            raise RuntimeError(f"runtime base dependency input changed: {filename}")
+    return inspected["Id"], revision
+
+
+def build_role(role, commit, source_dir, bundle, builder="default", *,
+               runtime_base=None, source_checkout=None, scratch_root=None):
+    _, dockerfile = ROLES[role]
+    tag = f"rockingest-direct/{role}:{commit}"
+    try:
+        inspected = image_identity(tag)
+    except subprocess.CalledProcessError:
+        inspected = None
+    if inspected is not None:
+        if inspected.get("Config", {}).get("Labels", {}).get("org.opencontainers.image.revision") != commit:
+            raise RuntimeError(f"existing image tag has the wrong source: {tag}")
+        print(f"reuse completed build: {role} {inspected['Id']}", flush=True)
+        return tag
+    print(f"build once: {role} for {commit}", flush=True)
+    command = ["docker", "buildx", "build", "--builder", builder, "--load",
+        "--progress=plain", "--tag", tag,
+        "--label", f"org.opencontainers.image.revision={commit}",
+        "--build-context", f"rockingest-inputs={INPUTS}",
+        "--build-context", f"rockingest-source={bundle.parent}"]
+    if runtime_base:
+        image_id, revision = qualify_runtime_base(source_checkout, role, runtime_base)
+        if scratch_root is None or not scratch_root.is_absolute():
+            raise RuntimeError("runtime base export requires an absolute --scratch-root")
+        st = scratch_root.stat()
+        if st.st_uid != 0 or st.st_mode & 0o077 or not scratch_root.is_dir():
+            raise RuntimeError("scratch root must be a root-owned private directory")
+        with tempfile.TemporaryDirectory(prefix=f"runtime-{role}-", dir=scratch_root) as temporary:
+            print(f"temporary runtime export: {temporary} from {image_id}", flush=True)
+            run("skopeo", "--tmpdir", temporary, "copy", f"docker-daemon:{image_id}", f"oci:{temporary}:runtime")
+            run(*command, "--label", f"io.topomare.runtime-base={image_id}",
+                "--label", f"io.topomare.runtime-base-revision={revision}",
+                "--build-context", f"rockingest-runtime=oci-layout://{temporary}:runtime",
+                "--file", f"ops/images/Dockerfile.{role}-code", ".", cwd=source_dir)
+    else:
+        run(*command, "--file", dockerfile, ".", cwd=source_dir)
+    image_identity(tag)
+    return tag
+
+
+def read_env():
+    result = {}
+    for line in ENV_STORE.read_text().splitlines():
+        if not line or line.startswith("#"):
+            continue
+        key, separator, value = line.partition("=")
+        if not separator or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key):
+            raise RuntimeError("invalid release environment")
+        result[key] = value
+    return result
+
+
+def compose(*args):
+    return run("docker", "compose", "--project-name", "rockingest",
+               "--env-file", str(RUNTIME_ENV), "--env-file", str(ENV_STORE),
+               "--file", str(CURRENT / "ops/production/compose.yaml"),
+               "--file", str(SECURITY_COMPOSE),
+               "--file", str(AGENT_SANDBOX_COMPOSE), *args)
+
+
+def active_direct_source():
+    if CURRENT.is_symlink():
+        return CURRENT.resolve(strict=True)
+    if CURRENT.exists():
+        raise RuntimeError("direct-current is not a symlink")
+    prior_commit = read_env().get("ROCKINGEST_RELEASE_COMMIT", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", prior_commit):
+        raise RuntimeError("no prior direct source to preserve")
+    prior = RELEASES / prior_commit
+    receipt = json.loads((prior / ".direct-source.json").read_text())
+    if receipt.get("commit") != prior_commit:
+        raise RuntimeError("prior direct source checkpoint differs")
+    atomic_link(CURRENT, prior)
+    return prior
+
+
+def install_dropin(source):
+    expected = (source / "ops/direct-release/direct.conf").read_text()
+    if not DROPIN.exists() or DROPIN.read_text() != expected:
+        atomic_text(DROPIN, expected, 0o644)
+        run("systemctl", "daemon-reload")
+
+
+def backup_database(commit, attempt):
+    DATABASE_BACKUPS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dump = DATABASE_BACKUPS / f"{commit}.dump"
+    marker = attempt / "backup.done"
+    if dump.exists() and marker.exists():
+        expected = json.loads(marker.read_text())
+        digest = file_sha256(dump)
+        if expected == {"dump": str(dump), "sha256": digest, "bytes": dump.stat().st_size}:
+            print(f"reuse completed database dump: {dump}", flush=True)
+            return
+        raise RuntimeError("saved database dump differs from its checkpoint")
+    if dump.exists():
+        raise RuntimeError("unverified database dump already exists")
+    temporary = dump.with_name(f".{dump.name}.{os.getpid()}.partial")
+    print(f"save database before migration: {dump}", flush=True)
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            result = subprocess.run([
+                "docker", "exec", "rockingest-database-1", "pg_dump",
+                "-U", "climbing", "-d", "climbing_guide_ingest", "--format=custom",
+                "--no-owner", "--exclude-schema=tiger", "--exclude-schema=tiger_data",
+                "--exclude-schema=topology", "--exclude-table-data=public.spatial_ref_sys",
+            ], stdout=stream)
+            if result.returncode != 0:
+                raise RuntimeError("database dump failed")
+            stream.flush()
+            os.fsync(stream.fileno())
+        with temporary.open("rb") as stream:
+            valid_header = stream.read(5) == b"PGDMP"
+        if temporary.stat().st_size < 1024 or not valid_header:
+            raise RuntimeError("database dump is incomplete")
+        digest = file_sha256(temporary)
+        os.replace(temporary, dump)
+        atomic_text(marker, json.dumps({"dump": str(dump), "sha256": digest,
+                                         "bytes": dump.stat().st_size}) + "\n")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def native_routing_snapshot(source_dir, attempt):
+    if not (source_dir / 'db/migrations/063_native_task_configurations.sql').exists():
+        return None
+    running = run('docker', 'ps', '--filter', 'label=com.docker.compose.project=rockingest',
+                  '--filter', 'label=com.docker.compose.service=api', '--format', '{{.ID}}', capture=True).splitlines()
+    if len(running) != 1:
+        raise RuntimeError('Native routing migration requires the current API and broker to capture their decisions')
+    script = (source_dir / 'ops/direct-release/snapshot-native-routing.mjs').read_text()
+    result = subprocess.run(['docker', 'exec', '-i', running[0], 'node', '--input-type=module'],
+                            input=script, text=True, check=True, stdout=subprocess.PIPE)
+    value = json.loads(result.stdout)
+    if value.get('alreadyMigrated'):
+        return None
+    target = attempt / 'native-routing-snapshot.json'
+    atomic_text(target, json.dumps(value) + '\n', mode=0o640)
+    os.chown(target, 0, 62005)
+    return target
+
+
+def activate(source, commit, tree, source_dir, bundle, images, migrate):
+    attempt = STATE / commit
+    attempt.mkdir(parents=True, exist_ok=True)
+    previous_source = active_direct_source()
+    install_dropin(source)
+    previous_env = ENV_STORE.read_text()
+    previous_bundle = BUNDLE_LINK.resolve() if BUNDLE_LINK.exists() else None
+    updated = read_env()
+    for role, reference in images.items():
+        image_identity(reference)
+        updated[ROLES[role][0]] = reference
+    updated["ROCKINGEST_RELEASE_COMMIT"] = commit
+    updated["ROCKINGEST_RELEASE_TREE"] = tree
+    migrations = sorted((source_dir / "db/migrations").glob("*.sql"))
+    if migrations:
+        updated["ROCKINGEST_MIGRATION_CEILING"] = migrations[-1].name
+    if not (attempt / "previous-release.env").exists():
+        atomic_text(attempt / "previous-release.env", previous_env)
+    native_migration = False
+    snapshot = native_routing_snapshot(source_dir, attempt) if migrate and not (attempt / 'migration.done').exists() else None
+    try:
+        atomic_text(ENV_STORE, "".join(f"{key}={value}\n" for key, value in sorted(updated.items())))
+        atomic_link(CURRENT, source_dir)
+        atomic_link(BUNDLE_LINK, bundle)
+        compose("config", "-q")
+        if migrate:
+            backup_database(commit, attempt)
+            if not (attempt / "migration.done").exists():
+                extra = ['--volume', f'{snapshot}:/run/native-routing-snapshot.json:ro,z',
+                         '--env', 'ROCKINGEST_ROUTING_SNAPSHOT_FILE=/run/native-routing-snapshot.json'] if snapshot else []
+                compose("--profile", "migration", "run", "--rm", "--volume",
+                        f"{source_dir / 'db/migrations'}:/app/db/migrations:ro,z", *extra, "migration")
+                native_migration = snapshot is not None
+                if native_migration:
+                    atomic_text(attempt / 'native-migration.done', 'Resume this exact release after activation failure.\n')
+                compose("--profile", "runtime-access", "run", "--rm", "runtime-access")
+                atomic_text(attempt / "migration.done", "done\n")
+        run("systemctl", "reload", "topomare-rockingest.service")
+        compose("--profile", "core", "ps", "--status", "running")
+        atomic_text(attempt / "active.json", json.dumps({"commit": commit, "tree": tree,
+                    "images": images}) + "\n")
+        print(f"active: {commit}", flush=True)
+    except Exception:
+        if native_migration or (attempt / 'native-migration.done').exists():
+            print('Native routing migration committed; retaining the new release configuration. Resume this exact release to finish activation. The previous database backup and routing snapshot are retained.', file=sys.stderr)
+            raise
+        print("activation failed; restoring prior configuration and running images", file=sys.stderr)
+        atomic_text(ENV_STORE, previous_env)
+        atomic_link(CURRENT, previous_source)
+        if previous_bundle is not None:
+            atomic_link(BUNDLE_LINK, previous_bundle)
+        try:
+            run("systemctl", "reload", "topomare-rockingest.service")
+        except Exception as error:
+            print(f"rollback reload failed: {error}", file=sys.stderr)
+        raise
+
+
+def migrate_only(source_dir, commit):
+    """Apply additive maintenance migrations using the running migration image.
+
+    Keep the active source, images, environment and application services intact.
+    The reviewed migration SQL comes from the exact clean main checkpoint.
+    """
+    attempt = STATE / commit / "migration-only"
+    attempt.mkdir(parents=True, exist_ok=True)
+    migrations = sorted((source_dir / "db/migrations").glob("*.sql"))
+    if not migrations:
+        raise RuntimeError("source has no migrations")
+    backup_database(commit, attempt)
+    if not (attempt / "migration.done").exists():
+        compose("--profile", "migration", "run", "--rm", "--volume",
+                f"{source_dir / 'db/migrations'}:/app/db/migrations:ro,z",
+                "--env", f"ROCKINGEST_MIGRATION_CEILING={migrations[-1].name}", "migration")
+        atomic_text(attempt / "migration.done", "done\n")
+    print(json.dumps({"commit": commit, "migrationCeiling": migrations[-1].name,
+                      "migrationOnly": True, "applicationServicesRestarted": False,
+                      "activeReleaseChanged": False}), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("plan", "build", "deploy", "migrate"))
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--role", action="append", choices=ROLES, default=[])
+    parser.add_argument("--reuse", action="append", default=[], metavar="ROLE=IMAGE")
+    parser.add_argument("--migrate", action="store_true")
+    parser.add_argument("--builder", default="default", help="Task-specific buildx builder; completed images are always loaded")
+    parser.add_argument("--runtime-base", action="append", default=[], metavar="ROLE=IMAGE",
+                        help="Reuse unchanged qualified dependencies for automation/database code updates")
+    parser.add_argument("--scratch-root", type=Path, help="Private task-owned directory for temporary OCI exports")
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error("run as root")
+    source = args.source.resolve()
+    commit, tree = source_identity(source)
+    reused = {}
+    for item in args.reuse:
+        role, separator, reference = item.partition("=")
+        if not separator or role not in ROLES or not reference:
+            parser.error("--reuse must be ROLE=IMAGE")
+        reused[role] = reference
+    if set(reused) & set(args.role):
+        parser.error("a role cannot be built and reused in one attempt")
+    runtime_bases = {}
+    for item in args.runtime_base:
+        role, separator, reference = item.partition("=")
+        if not separator or role not in ("automation", "database", "ingestion") or role not in args.role or not reference:
+            parser.error("--runtime-base must name automation, database or ingestion for a selected build role")
+        runtime_bases[role] = reference
+    if runtime_bases and args.scratch_root is None:
+        parser.error("--runtime-base requires --scratch-root")
+    if args.action == "migrate" and (args.role or reused or args.migrate or runtime_bases):
+        parser.error("migration-only execution accepts no image roles or --migrate")
+    if args.action == "plan":
+        print(json.dumps({"commit": commit, "tree": tree, "build": args.role,
+                          "reuse": reused, "runtimeBases": runtime_bases, "migrate": args.migrate}, indent=2))
+        return
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with LOCK.open("w") as lock:
+        # Additive maintenance keeps the running images and release intact.
+        # Share the same release lease as heavy jobs; the database migration
+        # ledger serializes SQL independently. Activation remains exclusive.
+        fcntl.flock(lock, fcntl.LOCK_SH if args.action == "migrate" else fcntl.LOCK_EX)
+        source_dir, bundle = stage_source(source, commit, tree)
+        if args.action == "migrate":
+            migrate_only(source_dir, commit)
+            return
+        images = dict(reused)
+        for role in dict.fromkeys(args.role):
+            images[role] = build_role(role, commit, source_dir, bundle, args.builder,
+                                     runtime_base=runtime_bases.get(role), source_checkout=source,
+                                     scratch_root=args.scratch_root)
+        if args.action == "deploy":
+            activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+        print(f"direct release failed: {error}", file=sys.stderr)
+        sys.exit(1)

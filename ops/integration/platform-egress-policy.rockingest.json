@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 3,
+  "policyKey": "rockingest-unattended-agent-egress-v4",
+  "owner": "rockingest",
+  "defaultAction": "deny",
+  "networks": [
+    {
+      "name": "topomare-rockingest-agent-local-v1",
+      "class": "agent-local",
+      "exclusiveServices": ["codex-runtime-review","codex-topo-records","codex-candidate-review","auto-patch","agent-broker","agent-connection-check","commissioned-local-model"],
+      "destinationPolicy": "internal-model-service-only-port-8000",
+      "deniedDestinations": ["internet","host-services","other-private-networks"],
+      "optional": true
+    },
+    {
+      "name": "topomare-rockingest-agent-egress-v1",
+      "class": "agent",
+      "exclusiveServices": ["codex-runtime-review","codex-topo-records","codex-candidate-review","auto-patch","agent-broker","agent-connection-check"],
+      "destinationPolicy": "public-https-for-explicitly-configured-providers",
+      "deniedDestinations": ["private-addresses","host-services","plain-http","model-tool-network"],
+      "telemetry": "deny",
+      "updates": "deny"
+    },
+    {
+      "name": "topomare-rockingest-capture-egress-v1",
+      "class": "capture",
+      "exclusiveServices": [
+        "web-capture"
+      ],
+      "destinationPolicy": "public-http-https-after-rockingest-ssrf-validation"
+    },
+    {
+      "name": "topomare-rockingest-codex-subscription-egress-v1",
+      "class": "codex-subscription",
+      "exclusiveServices": [
+        "codex-runtime-review",
+        "codex-topo-records",
+        "codex-candidate-review"
+      ],
+      "allowedTlsDestinations": [
+        "auth.openai.com:443",
+        "chatgpt.com:443"
+      ],
+      "deniedTlsDestinations": [
+        "api.openai.com:443"
+      ],
+      "telemetry": "deny",
+      "updates": "deny",
+      "arbitraryInternet": "deny"
+    },
+    {
+      "name": "topomare-rockingest-automation-egress-v1",
+      "class": "automation",
+      "exclusiveServices": [
+        "auto-patch"
+      ],
+      "allowedTlsDestinations": [
+        "auth.openai.com:443",
+        "chatgpt.com:443"
+      ],
+      "deniedTlsDestinations": [
+        "api.openai.com:443"
+      ],
+      "telemetry": "deny",
+      "updates": "deny",
+      "arbitraryInternet": "deny"
+    },
+    {
+      "name": "topomare-rockingest-recovery-egress-v1",
+      "class": "recovery",
+      "exclusiveServices": [
+        "backup"
+      ],
+      "destinationPolicy": "profile-selected-recovery-executor-ssh-only"
+    }
+  ],
+  "requiredLabels": {
+    "topomare.owner": "rockingest",
+    "topomare.network-policy": "restricted-egress-v1",
+    "topomare.egress-class": "<network class>",
+    "topomare.default-action": "deny"
+  },
+  "codexSubscriptionRequiredLabels": {
+    "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com",
+    "topomare.denied-tls-hosts": "api.openai.com",
+    "topomare.telemetry": "deny",
+    "topomare.updates": "deny"
+  },
+  "automationRequiredLabels": {
+    "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com",
+    "topomare.denied-tls-hosts": "api.openai.com",
+    "topomare.telemetry": "deny",
+    "topomare.updates": "deny"
+  }
+}

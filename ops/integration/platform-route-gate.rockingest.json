@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 3,
+  "applicationKey": "climbing-ingest",
+  "owner": "platform",
+  "canonicalOrigin": "https://rockingest.topomare.de",
+  "upstream": "http://127.0.0.1:3350",
+  "generalRouteEnableConditions": [
+    "/opt/topomare/rockingest/direct-current resolves to the active direct release",
+    "/run/topomare/rockingest-ingress-disabled is absent"
+  ],
+  "browserBoundary": {
+    "version": 3,
+    "applicationPaths": ["/", "/assets/*", "/api/workspace/v1/*"],
+    "platformPaths": [
+      "/api/v1/auth/login",
+      "/api/v1/auth/callback",
+      "/api/v1/auth/session",
+      "/api/v1/auth/logout",
+      "/api/v1/integrations/climbing-ingest/review-authorization",
+      "/api/v1/integrations/climbing-ingest/operation-authorization",
+      "/api/v1/integrations/climbing-ingest/submission-authorization",
+      "/api/v1/integrations/climbing-ingest/configuration-authorization"
+    ],
+    "browserAuthorizationHeader": "deny",
+    "rawInternalRoutes": "404",
+    "modelAdministrationRoutes": "404"
+  },
+  "deniedHostnames": [
+    "climbing-ingest.topomare.de",
+    "climbing-guide-ingest.topomare.de",
+    "rockingest.tailnet"
+  ],
+  "redirectDeniedHostnames": false
+}

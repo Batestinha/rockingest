@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $(id -u) == 0 ]] || { printf 'container launcher requires root\n' >&2; exit 77; }
+[[ $# == 1 ]] || exit 64
+case $1 in
+  backup) mode=backup ;;
+  restore-rehearsal) mode=restore-rehearsal ;;
+  restic-init) mode=init ;;
+  *) printf 'accepted operation: backup|restore-rehearsal|restic-init\n' >&2; exit 64 ;;
+esac
+
+cd /opt/topomare/rockingest/direct-current
+exec /usr/bin/docker compose --project-name rockingest \
+  --env-file /etc/topomare/rockingest/runtime.env \
+  --env-file /etc/topomare/rockingest/direct-releases/current.env \
+  --file ops/production/compose.yaml \
+  --file /etc/topomare/rockingest/compose.security.yaml \
+  --file ops/production/compose.agent-sandbox.yaml \
+  --profile backup run --rm --no-deps -e "BACKUP_MODE=$mode" backup

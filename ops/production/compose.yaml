@@ -1,0 +1,748 @@
+name: rockingest
+
+x-hardened: &hardened
+  pull_policy: never
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  database:
+    image: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
+    pull_policy: never
+    restart: on-failure
+    environment:
+      POSTGRES_DB: climbing_guide_ingest
+      POSTGRES_USER: climbing
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap-password
+      ROCKINGEST_DEFER_ROLE_RECONCILIATION: "true"
+      ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the active cutover phase}"
+      CLIMBING_INGEST_MIGRATOR_PASSWORD_FILE: /run/secrets/migrator-password
+      CLIMBING_INGEST_RUNTIME_PASSWORD_FILE: /run/secrets/runtime-password
+      CLIMBING_INGEST_BACKUP_PASSWORD_FILE: /run/secrets/backup-password
+      CLIMBING_INGEST_API_PASSWORD_FILE: /run/secrets/api-password
+    secrets:
+      - source: bootstrap_password
+        target: bootstrap-password
+      - source: migrator_password
+        target: migrator-password
+      - source: runtime_password
+        target: runtime-password
+      - source: backup_password
+        target: backup-password
+      - source: api_password
+        target: api-password
+    volumes:
+      - type: volume
+        source: database_data
+        target: /var/lib/postgresql/data
+        volume: { nocopy: true }
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U climbing -d climbing_guide_ingest"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    stop_grace_period: 60s
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 2.0
+    security_opt: [no-new-privileges:true]
+
+  migration:
+    <<: *hardened
+    image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
+    profiles: [migration]
+    restart: "no"
+    user: "62005:62005"
+    environment:
+      ROCKINGEST_MIGRATION_CEILING: "${ROCKINGEST_MIGRATION_CEILING:?set the active migration ceiling}"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/migrator-database-url)"
+        exec node apps/api/dist/migrate.js
+    secrets:
+      - source: migrator_database_url
+        target: migrator-database-url
+    networks: [database]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+
+  runtime-access:
+    <<: *hardened
+    image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
+    profiles: [runtime-access]
+    restart: "no"
+    user: "62005:62005"
+    environment:
+      ROCKINGEST_CUTOVER_PHASE: "${ROCKINGEST_CUTOVER_PHASE:?set the active cutover phase}"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/migrator-database-url)"
+        exec node apps/api/dist/reconcileRuntimeAccess.js
+    secrets:
+      - source: migrator_database_url
+        target: migrator-database-url
+    networks: [database]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+
+  api:
+    <<: *hardened
+    image: "${ROCKINGEST_API_IMAGE:?set digest-pinned Rockingest API image}"
+    restart: on-failure
+    user: "62005:62005"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/api-database-url)"
+        exec node apps/api/dist/server.js
+    environment:
+      NODE_ENV: production
+      AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      ROCKDB_APPROVED_DELIVERY_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN:?set exact RockDB origin}"
+      ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
+      API_HOST: 0.0.0.0
+      API_PORT: "4100"
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      PLATFORM_API_ORIGIN: "${ROCKINGEST_PLATFORM_API_ORIGIN:?set exact Platform origin}"
+      ROCKDB_API_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN:?set exact RockDB origin}"
+      ROCKDB_SOURCE_COPY_ORIGIN: http://rockdb-media:3201
+      ROCKDB_SOURCE_COPY_TOKEN_FILE: /run/secrets/rockdb-source-copy-token
+      SOURCE_AUTOMATIC_PURGE_ENABLED: "${ROCKINGEST_SOURCE_AUTOMATIC_PURGE_ENABLED:-false}"
+      SOURCE_AUTOMATIC_SUBMISSION_ENABLED: "${ROCKINGEST_SOURCE_AUTOMATIC_SUBMISSION_ENABLED:-false}"
+      TOPO_RECORD_PIPELINE_ENABLED: "${ROCKINGEST_TOPO_RECORD_PIPELINE_ENABLED:-true}"
+      PROVIDER_TIMEOUT_MS: "${ROCKINGEST_PROVIDER_TIMEOUT_MS:-5000}"
+      INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
+      CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/catalog-evidence-token
+      CATALOG_SOURCE_TOKEN_FILE: /run/secrets/catalog-source-token
+      CATALOG_PROVIDER_TLS_CERT_FILE: /run/secrets/catalog-provider-tls-cert
+      CATALOG_PROVIDER_TLS_KEY_FILE: /run/secrets/catalog-provider-tls-key
+      MONITORING_HOST: 0.0.0.0
+      MONITORING_PORT: "4102"
+    secrets:
+      - source: approved_delivery_token
+        target: approved-delivery-token
+      - source: api_database_url
+        target: api-database-url
+      - source: internal_mutation_token
+        target: internal-mutation-token
+      - source: catalog_evidence_token
+        target: catalog-evidence-token
+      - source: catalog_source_token
+        target: catalog-source-token
+      - source: rockdb_source_copy_token
+        target: rockdb-source-copy-token
+      - source: catalog_provider_tls_cert
+        target: catalog-provider-tls-cert
+      - source: catalog_provider_tls_key
+        target: catalog-provider-tls-key
+    volumes:
+      - type: volume
+        source: agent_broker_socket
+        target: /run/agent-broker
+        read_only: true
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+    networks:
+      app: {}
+      database: {}
+      providers:
+        aliases: [rockingest-provider]
+    ports:
+      - "127.0.0.1:${ROCKINGEST_MONITORING_LOOPBACK_PORT:?set monitoring loopback port}:4102"
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=62005,gid=62005,mode=0700"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+
+  web:
+    <<: *hardened
+    image: "${ROCKINGEST_WEB_IMAGE:?set digest-pinned Rockingest web image}"
+    restart: on-failure
+    user: "62005:62005"
+    networks: [app]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+
+  gateway:
+    <<: *hardened
+    image: "${ROCKINGEST_GATEWAY_IMAGE:?set digest-pinned Rockingest gateway image}"
+    restart: on-failure
+    user: "62005:62005"
+    networks: [app, edge]
+    ports:
+      - "127.0.0.1:${ROCKINGEST_GATEWAY_LOOPBACK_PORT:?set Rockingest gateway loopback port}:8080"
+    depends_on: [api, web]
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+
+  ingestion-worker:
+    <<: *hardened
+    image: "${ROCKINGEST_INGESTION_IMAGE:?set digest-pinned Rockingest ingestion image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "62005:62005"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec rockingest-worker
+    environment:
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      HOME: /tmp/rockingest
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+    networks: [database]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=512m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 128
+    mem_limit: 2048m
+    cpus: 2.0
+
+  web-capture:
+    <<: *hardened
+    image: "${ROCKINGEST_WEB_CAPTURE_IMAGE:?set digest-pinned Rockingest capture image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "62005:62005"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec rockingest-web-capture-worker
+    environment:
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      WEB_CAPTURE_USER_AGENT: "${ROCKINGEST_WEB_CAPTURE_USER_AGENT:?set reviewed contact user agent}"
+      WEB_CAPTURE_POLL_INTERVAL_SECONDS: "${ROCKINGEST_WEB_CAPTURE_POLL_INTERVAL_SECONDS:-5}"
+      WEB_CAPTURE_MAX_PAGES: "${ROCKINGEST_WEB_CAPTURE_MAX_PAGES:-5000}"
+      WEB_CAPTURE_MAX_RESPONSE_BYTES: "${ROCKINGEST_WEB_CAPTURE_MAX_RESPONSE_BYTES:-134217728}"
+      WEB_CAPTURE_MAX_TOTAL_BYTES: "${ROCKINGEST_WEB_CAPTURE_MAX_TOTAL_BYTES:-2147483648}"
+      WEB_CAPTURE_MIN_REQUEST_INTERVAL_SECONDS: "${ROCKINGEST_WEB_CAPTURE_MIN_REQUEST_INTERVAL_SECONDS:-0.25}"
+      WEB_CAPTURE_CHECK_LEASE_SECONDS: "${ROCKINGEST_WEB_CAPTURE_CHECK_LEASE_SECONDS:-600}"
+      WEB_CAPTURE_HEARTBEAT_INTERVAL_SECONDS: "${ROCKINGEST_WEB_CAPTURE_HEARTBEAT_INTERVAL_SECONDS:-60}"
+      WEB_CAPTURE_MAX_CHECK_ATTEMPTS: "${ROCKINGEST_WEB_CAPTURE_MAX_CHECK_ATTEMPTS:-3}"
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+    networks: [database, capture-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 96
+    mem_limit: 768m
+    cpus: 0.5
+
+  sealed-snapshot-import:
+    <<: *hardened
+    security_opt: [no-new-privileges:true, label=disable]
+    image: "${ROCKINGEST_WEB_CAPTURE_IMAGE:?set digest-pinned Rockingest capture image}"
+    profiles: [sealed-import]
+    restart: "no"
+    user: "62005:62005"
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec python -m climbing_web_capture.import_sealed_snapshot
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+      - type: bind
+        source: "${ROCKINGEST_SEALED_SOURCE_ROOT:-/run/rockingest-sealed-input-unset}"
+        target: /run/sealed-sources
+        read_only: true
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,uid=62005,gid=62005,mode=0700"
+    pids_limit: 64
+    mem_limit: 768m
+    cpus: 1.0
+
+  auto-patch:
+    <<: *hardened
+    # The packaged bwrap sandbox needs nested namespaces and a private /proc.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETGID, SETUID]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        install -d -m 0700 -- "$$HOME"
+        printf '%s\n' "$$ROCKINGEST_RELEASE_COMMIT" | grep -Eq '^[a-f0-9]{40}$$'
+        printf '%s\n' "$$ROCKINGEST_RELEASE_TREE" | grep -Eq '^[a-f0-9]{40}$$'
+        git -C /app fetch --no-tags /opt/rockingest-source.bundle refs/heads/main
+        test "$$(git -C /app rev-parse --verify FETCH_HEAD)" = "$$ROCKINGEST_RELEASE_COMMIT"
+        test "$$(git -C /app rev-parse --verify "$$ROCKINGEST_RELEASE_COMMIT^{tree}")" = "$$ROCKINGEST_RELEASE_TREE"
+        git -C /app update-ref refs/heads/main "$$ROCKINGEST_RELEASE_COMMIT"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.auto_patch
+    environment:
+      AUTO_PATCH_REPO_ROOT: /app
+      AUTO_PATCH_WORKDIR: /var/lib/rockingest/auto-patch
+      AUTO_PATCH_SHADOW_MODE_ENABLED: "true"
+      AUTO_PATCH_BASE_BRANCH: main
+      AUTO_PATCH_LOCAL_MERGE_ENABLED: "true"
+      AUTO_PATCH_ALLOWED_RISK_LEVEL: high
+      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set source commit}"
+      ROCKINGEST_RELEASE_TREE: "${ROCKINGEST_RELEASE_TREE:?set source tree}"
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: volume
+        source: automation_git
+        target: /app/.git
+      - type: volume
+        source: automation_work
+        target: /var/lib/rockingest/auto-patch
+      - type: bind
+        source: /opt/topomare/rockingest/source.bundle
+        target: /opt/rockingest-source.bundle
+        read_only: true
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=0711"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
+  codex-runtime-review:
+    <<: *hardened
+    # The unprivileged Codex sandbox creates its registry in private /tmp.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.codex_review auto
+    environment:
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
+  agent-connection-check:
+    <<: *hardened
+    # The unprivileged Codex sandbox creates its registry in private /tmp.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-once
+    environment:
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
+  codex-topo-records:
+    <<: *hardened
+    # Codex bwrap creates its mount registry under /tmp as the child UID.
+    # Credential access remains constrained by the private staged home and
+    # the model-tool filesystem deny profile.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.topo_record_jobs
+    environment:
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
+  codex-candidate-review:
+    <<: *hardened
+    # Match the qualified topo/runtime sandbox's private temporary mount.
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    profiles: [heavy]
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec node apps/api/dist/run-codex-candidate-automation.js
+    environment:
+      STORAGE_DIR: /var/lib/rockingest/evidence
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed Codex subscription auth directory}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
+  backup:
+    <<: *hardened
+    image: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
+    profiles: [backup]
+    restart: "no"
+    user: "0:0"
+    # Restored scratch directories retain their application owner and modes.
+    # DAC_OVERRIDE permits cleanup; immutable source evidence is mounted read-only.
+    cap_add: [CHOWN, DAC_OVERRIDE, DAC_READ_SEARCH, FOWNER]
+    entrypoint: [/bin/bash, -euo, pipefail, /usr/local/bin/rockingest-backup]
+    environment:
+      BACKUP_MODE: "${ROCKINGEST_BACKUP_MODE:-backup}"
+      DATABASE_URL_FILE: /run/secrets/backup-database-url
+      EVIDENCE_ROOT: /var/lib/rockingest/evidence
+      BACKUP_SCRATCH_ROOT: /var/lib/rockingest/backup-scratch
+      RESTIC_REPOSITORY: "${ROCKINGEST_RESTIC_REPOSITORY:?set Rockingest-scoped Restic repository}"
+      RESTIC_PASSWORD_FILE: /run/secrets/restic-repository-password
+      RESTIC_CACHE_DIR: /tmp/restic-cache
+      RESTIC_RETENTION_DAYS: "30"
+      RECOVERY_EXECUTOR_MODE: "${ROCKINGEST_RECOVERY_EXECUTOR_MODE:?select local or pinned-ssh recovery execution}"
+      RECOVERY_EXECUTOR_HOST: "${ROCKINGEST_RECOVERY_EXECUTOR_HOST:?set exact recovery executor address}"
+      RECOVERY_EXECUTOR_PORT: "${ROCKINGEST_RECOVERY_EXECUTOR_PORT:?set exact recovery executor SSH port}"
+      RECOVERY_EXECUTOR_USER: "${ROCKINGEST_RECOVERY_EXECUTOR_USER:?set exact recovery executor account}"
+      RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE: /run/secrets/recovery-executor-ssh-private-key
+      RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE: /run/secrets/recovery-executor-ssh-known-hosts
+      ROCKINGEST_DATABASE_IMAGE: "${ROCKINGEST_DATABASE_IMAGE:?set digest-pinned Rockingest database image}"
+      ROCKINGEST_RELEASE_COMMIT: "${ROCKINGEST_RELEASE_COMMIT:?set source commit}"
+    secrets:
+      - source: backup_database_url
+        target: backup-database-url
+      - source: restic_repository_password
+        target: restic-repository-password
+      - source: recovery_executor_ssh_private_key
+        target: recovery-executor-ssh-private-key
+      - source: recovery_executor_ssh_known_hosts
+        target: recovery-executor-ssh-known-hosts
+    volumes:
+      - type: volume
+        source: immutable_evidence
+        target: /var/lib/rockingest/evidence
+        read_only: true
+      - type: volume
+        source: backup_scratch
+        target: /var/lib/rockingest/backup-scratch
+      - type: volume
+        source: backup_repository
+        target: /var/lib/topomare/rockingest/restic-repository
+    networks:
+      database: {}
+      recovery-egress:
+        gw_priority: 1
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700"
+      - "/work:rw,noexec,nosuid,nodev,size=3072m,mode=0700"
+    pids_limit: 96
+    mem_limit: 512m
+    cpus: 0.5
+
+  agent-broker:
+    <<: *hardened
+    image: "${ROCKINGEST_AUTOMATION_IMAGE:?set digest-pinned Rockingest automation image}"
+    restart: on-failure
+    user: "0:0"
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    security_opt: [no-new-privileges:true, apparmor=unconfined, seccomp=unconfined, systempaths=unconfined]
+    entrypoint: [/bin/sh, -euc]
+    command:
+      - |
+        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
+        exec /app/.venv/bin/python -m climbing_ingest_worker.agent_broker
+    environment:
+      AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+    secrets:
+      - source: runtime_database_url
+        target: runtime-database-url
+    volumes:
+      - type: volume
+        source: agent_broker_socket
+        target: /run/agent-broker
+      - type: bind
+        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR:?set private agent connection directory}"
+        target: /etc/topomare/rockingest/secrets/agent-connections
+        bind: { create_host_path: false, propagation: rprivate }
+      - type: bind
+        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?set installed OpenAI subscription directory}"
+        target: /etc/topomare/rockingest/secrets/codex-subscription
+        bind: { create_host_path: false, propagation: rprivate }
+    networks: [database, agent-egress]
+    depends_on:
+      database: { condition: service_healthy }
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: 1.0
+
+secrets:
+  approved_delivery_token:
+    file: "${ROCKINGEST_APPROVED_DELIVERY_TOKEN_FILE:?set distinct private approved delivery transport token}"
+  bootstrap_password:
+    file: "${ROCKINGEST_BOOTSTRAP_PASSWORD_FILE:?set bootstrap password file}"
+  migrator_password:
+    file: "${ROCKINGEST_MIGRATOR_PASSWORD_FILE:?set migrator password file}"
+  runtime_password:
+    file: "${ROCKINGEST_RUNTIME_PASSWORD_FILE:?set runtime password file}"
+  backup_password:
+    file: "${ROCKINGEST_BACKUP_PASSWORD_FILE:?set backup password file}"
+  api_password:
+    file: "${ROCKINGEST_API_PASSWORD_FILE:?set API password file}"
+  migrator_database_url:
+    file: "${ROCKINGEST_MIGRATOR_DATABASE_URL_FILE:?set migrator database URL file}"
+  runtime_database_url:
+    file: "${ROCKINGEST_RUNTIME_DATABASE_URL_FILE:?set runtime database URL file}"
+  api_database_url:
+    file: "${ROCKINGEST_API_DATABASE_URL_FILE:?set API database URL file}"
+  internal_mutation_token:
+    file: "${ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE:?set internal mutation token file}"
+  catalog_evidence_token:
+    file: "${ROCKINGEST_CATALOG_EVIDENCE_TOKEN_FILE:?set distinct Catalog evidence provider token file}"
+  catalog_source_token:
+    file: "${ROCKINGEST_CATALOG_SOURCE_TOKEN_FILE:?set distinct Catalog source byte provider token file}"
+  rockdb_source_copy_token:
+    file: "${ROCKINGEST_ROCKDB_SOURCE_COPY_TOKEN_FILE:?set distinct RockDB source-copy token file}"
+  catalog_provider_tls_cert:
+    file: "${ROCKINGEST_CATALOG_PROVIDER_TLS_CERT_FILE:?set private Catalog provider TLS certificate file}"
+  catalog_provider_tls_key:
+    file: "${ROCKINGEST_CATALOG_PROVIDER_TLS_KEY_FILE:?set private Catalog provider TLS key file}"
+  backup_database_url:
+    file: "${ROCKINGEST_BACKUP_DATABASE_URL_FILE:?set backup database URL file}"
+  restic_repository_password:
+    file: "${ROCKINGEST_RESTIC_PASSWORD_FILE:?set Restic repository password file}"
+  recovery_executor_ssh_private_key:
+    file: "${ROCKINGEST_RECOVERY_EXECUTOR_SSH_PRIVATE_KEY_FILE:?set recovery executor SSH private key file}"
+  recovery_executor_ssh_known_hosts:
+    file: "${ROCKINGEST_RECOVERY_EXECUTOR_SSH_KNOWN_HOSTS_FILE:?set pinned recovery executor host key file}"
+
+volumes:
+  agent_broker_socket:
+    name: "${ROCKINGEST_AGENT_BROKER_SOCKET_VOLUME:?set exact private ephemeral agent socket volume}"
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0770,uid=0,gid=62005"
+  database_data:
+    name: "${ROCKINGEST_DATABASE_VOLUME:?set exact database volume}"
+    external: true
+  immutable_evidence:
+    name: "${ROCKINGEST_EVIDENCE_VOLUME:?set exact immutable evidence volume}"
+    external: true
+  automation_git:
+    name: "${ROCKINGEST_AUTOMATION_GIT_VOLUME:?set release-specific automation Git volume}"
+    external: true
+  automation_work:
+    name: "${ROCKINGEST_AUTOMATION_WORK_VOLUME:?set automation work volume}"
+    external: true
+  backup_scratch:
+    name: "${ROCKINGEST_BACKUP_SCRATCH_VOLUME:?set exact restore scratch volume}"
+    external: true
+  backup_repository:
+    name: "${ROCKINGEST_BACKUP_REPOSITORY_VOLUME:?set exact encrypted backup repository volume}"
+    external: true
+
+networks:
+  app:
+    name: "${ROCKINGEST_APP_NETWORK:?set exact private application network}"
+    external: true
+  database:
+    name: "${ROCKINGEST_DATABASE_NETWORK:?set exact private database network}"
+    external: true
+  providers:
+    name: "${ROCKINGEST_PROVIDER_NETWORK:?set reviewed provider network}"
+    external: true
+  edge:
+    name: "${ROCKINGEST_EDGE_NETWORK:?set exact private publication network}"
+    external: true
+  capture-egress:
+    name: "${ROCKINGEST_CAPTURE_EGRESS_NETWORK:?set restricted capture egress network}"
+    external: true
+  agent-egress:
+    name: "${ROCKINGEST_AGENT_EGRESS_NETWORK:?set provider-neutral HTTPS egress network}"
+    external: true
+  codex-subscription-egress:
+    name: "${ROCKINGEST_CODEX_SUBSCRIPTION_EGRESS_NETWORK:?set restricted Codex subscription egress network}"
+    external: true
+  automation-egress:
+    name: "${ROCKINGEST_AUTOMATION_EGRESS_NETWORK:?set restricted automation egress network}"
+    external: true
+  recovery-egress:
+    name: "${ROCKINGEST_RECOVERY_EGRESS_NETWORK:?set restricted recovery executor egress network}"
+    external: true

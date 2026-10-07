@@ -1,0 +1,43 @@
+{
+  "name": "@topomare/rockingest-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "config:import-env": "tsx src/import-env-config.ts",
+    "codex:candidates:auto": "tsx src/run-codex-candidate-automation.ts",
+    "codex:candidates:export": "tsx src/export-codex-candidate-contexts.ts",
+    "codex:candidates:import": "tsx src/import-codex-candidate-decisions.ts",
+    "codex:criteria:export": "tsx src/export-codex-acceptance-criteria-contexts.ts",
+    "codex:criteria:import": "tsx src/import-codex-acceptance-criteria.ts",
+    "db:migrate": "tsx src/migrate.ts",
+    "db:migration-ledger:adopt": "tsx src/adoptMigrationLedger.ts",
+    "db:runtime-access": "tsx src/reconcileRuntimeAccess.ts",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "test": "PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test npm --workspace @topomare/rockingest-core run build && PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test npm run build && DATABASE_URL=postgres://test:test@127.0.0.1:1/test PLATFORM_API_ORIGIN=https://platform.topomare.test ROCKDB_API_ORIGIN=https://rockdb.topomare.test node --test dist/**/*.test.js dist/*.test.js",
+    "test:migration-ledger:postgres": "npm run build && MIGRATION_LEDGER_TEST_REQUIRED=1 node --test dist/migrationLedger.integration.test.js"
+  },
+  "dependencies": {
+    "@fastify/multipart": "^10.1.1",
+    "@topomare/rockingest-core": "file:../../packages/core",
+    "dotenv": "^16.4.0",
+    "fastify": "^5.12.1",
+    "find-my-way": "^9.9.0",
+    "parse5": "8.0.1",
+    "pg": "^8.13.0",
+    "proj4": "2.22.0",
+    "sharp": "0.35.4",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}

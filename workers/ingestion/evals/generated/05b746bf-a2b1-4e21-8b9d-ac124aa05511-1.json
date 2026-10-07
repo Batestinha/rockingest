@@ -1,0 +1,218 @@
+{
+  "evidence": [
+    {
+      "entityType": null,
+      "evidenceText": "Codex proposal a2662f7a-8693-41ce-a981-e7d18c918c5c (applied/needs_more_context) for access_note No Sector D, o acesso pode ser feito pela base ou pelo topo.: Citation text matches page 3, but access_note is a blocked safety/access-sensitive entity type requiring human review.",
+      "findingType": null,
+      "humanStatus": "useful",
+      "id": "bb1ebf74-b956-46a2-af8b-afe89cf4f738",
+      "problem": "Codex could not verify parser output for access_note No Sector D, o acesso pode ser feito pela base ou pelo topo..",
+      "severity": "medium",
+      "sourceKind": "deterministic_feedback",
+      "suggestedRule": "Preserve enough page, table, citation, and visual provenance for Codex to verify each emitted candidate."
+    },
+    {
+      "entityType": null,
+      "evidenceText": "Codex proposal 41c67b50-3fbe-47b5-a0bb-62d99c4e257b (applied/needs_more_context) for access_note No Sector D, o acesso pode ser feito pela base ou pelo topo.: Access note text is cited on page 3 and matches source text, but access_note is a blocked safety-sensitive entity type requiring human review.",
+      "findingType": null,
+      "humanStatus": "useful",
+      "id": "6b205926-7db4-40e7-95cb-7ab674e5e59a",
+      "problem": "Codex could not verify parser output for access_note No Sector D, o acesso pode ser feito pela base ou pelo topo..",
+      "severity": "medium",
+      "sourceKind": "deterministic_feedback",
+      "suggestedRule": "Preserve enough page, table, citation, and visual provenance for Codex to verify each emitted candidate."
+    }
+  ],
+  "expected": {
+    "mustInclude": [
+      {
+        "displayName": "No Sector D, o acesso pode ser feito pela base ou pelo topo",
+        "entityType": "access_note"
+      },
+      {
+        "displayName": "No Sector D, o acesso pode ser feito pela base ou pelo topo",
+        "entityType": "access_note"
+      }
+    ],
+    "mustNotInclude": []
+  },
+  "id": "05b746bf-a2b1-4e21-8b9d-ac124aa05511-1",
+  "mediaType": "application/pdf",
+  "originalFilename": "Guia de Escalada AMN 2025.pdf",
+  "page": {
+    "artifact": {
+      "confidence": 0.9,
+      "docling": {
+        "exportKeys": [
+          "body",
+          "form_items",
+          "furniture",
+          "groups",
+          "key_value_items",
+          "name",
+          "origin",
+          "pages",
+          "pictures",
+          "schema_name",
+          "tables",
+          "texts",
+          "version"
+        ],
+        "pageCount": 9,
+        "status": "ConversionStatus.SUCCESS",
+        "version": null
+      },
+      "imageRegions": [
+        {
+          "boundingBox": {
+            "height": 1,
+            "width": 1,
+            "x": 0,
+            "y": 0
+          },
+          "kind": "docling_page_image"
+        }
+      ],
+      "mediaType": "application/pdf",
+      "mode": "docling_document",
+      "parser": "docling",
+      "regions": [],
+      "renderedTableExtraction": {
+        "attempted": true,
+        "extractor": "img2table-tesseract-rendered-page",
+        "extractorVersion": "0.1.2",
+        "orientationScores": [
+          {
+            "orientationDegrees": 0,
+            "rowCount": 0,
+            "score": 0,
+            "tableCount": 0
+          },
+          {
+            "orientationDegrees": 90,
+            "rowCount": 0,
+            "score": 0,
+            "tableCount": 0
+          },
+          {
+            "orientationDegrees": 180,
+            "rowCount": 0,
+            "score": 0,
+            "tableCount": 0
+          },
+          {
+            "orientationDegrees": 270,
+            "rowCount": 0,
+            "score": 0,
+            "tableCount": 0
+          }
+        ],
+        "selectedOrientationDegrees": 0,
+        "tableCount": 0
+      },
+      "tables": [],
+      "textBlocks": [
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.23906355555555553,
+            "x": 0.03057777777777778,
+            "y": 0.07812835897435895
+          },
+          "confidence": 0.9,
+          "doclingType": "SectionHeaderItem",
+          "kind": "docling_text",
+          "label": "section_header",
+          "level": 1,
+          "selfRef": "#/texts/18",
+          "text": "Sectores"
+        },
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.8626995555555556,
+            "x": 0.03133333333333334,
+            "y": 0.16449041620626156
+          },
+          "confidence": 0.9,
+          "doclingType": "TextItem",
+          "kind": "docling_text",
+          "label": "text",
+          "level": 1,
+          "selfRef": "#/texts/19",
+          "text": "Para o acesso \u00e0 base da fal\u00e9sia C (Sectores Novos) e D (Sector Antigo), o carro deve ser deixado junto \u00e0 estrada de alcatr\u00e3o."
+        },
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.4968250370370372,
+            "x": 0.03133333333333334,
+            "y": 0.18633657005241538
+          },
+          "confidence": 0.9,
+          "doclingType": "TextItem",
+          "kind": "docling_text",
+          "label": "text",
+          "level": 1,
+          "selfRef": "#/texts/20",
+          "text": "No Sector D, o acesso pode ser feito pela base ou pelo topo."
+        },
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.49621309629629623,
+            "x": 0.25307407407407406,
+            "y": 0.790007876923077
+          },
+          "confidence": 0.9,
+          "doclingType": "SectionHeaderItem",
+          "kind": "docling_text",
+          "label": "section_header",
+          "level": 1,
+          "selfRef": "#/texts/27",
+          "text": "Admir\u00e1vel Mundo Novo"
+        },
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.2768833333333333,
+            "x": 0.05595555555555556,
+            "y": 0.8479042572602352
+          },
+          "confidence": 0.9,
+          "doclingType": "TextItem",
+          "kind": "docling_text",
+          "label": "text",
+          "level": 1,
+          "selfRef": "#/texts/28",
+          "text": "C -Sectores Novos"
+        },
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.24410622222222222,
+            "x": 0.05595555555555556,
+            "y": 0.8786786162345942
+          },
+          "confidence": 0.9,
+          "doclingType": "TextItem",
+          "kind": "docling_text",
+          "label": "text",
+          "level": 1,
+          "selfRef": "#/texts/29",
+          "text": "D -Sector Antigo"
+        }
+      ],
+      "warnings": []
+    },
+    "height": 780,
+    "imageStoragePath": "/app/storage/pages/05d39371-de10-4bb8-b00a-30e29f2ef3a1/page-0003.png",
+    "pageNumber": 3,
+    "text": "Sectores\nPara o acesso \u00e0 base da fal\u00e9sia C (Sectores Novos) e D (Sector Antigo), o carro deve ser deixado junto \u00e0 estrada de alcatr\u00e3o.\nNo Sector D, o acesso pode ser feito pela base ou pelo topo.\nAdmir\u00e1vel Mundo Novo\nC -Sectores Novos\nD -Sector Antigo",
+    "width": 540
+  },
+  "parserGapClusterId": "05b746bf-a2b1-4e21-8b9d-ac124aa05511",
+  "parserVersion": "worker-heuristic-v8",
+  "sourceDocumentId": "05d39371-de10-4bb8-b00a-30e29f2ef3a1",
+  "sourcePageId": "1718d1a4-04b8-4608-b039-587c72696b46"
+}

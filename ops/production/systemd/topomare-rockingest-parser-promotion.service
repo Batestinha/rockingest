@@ -1,0 +1,11 @@
+[Unit]
+Description=Rockingest independently verified parser promotion
+After=topomare-rockingest.service
+Requires=topomare-rockingest.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/topomare/rockingest/direct-current/ops/direct-release/promote-parser.py
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=idle

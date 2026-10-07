@@ -1,0 +1,1632 @@
+{
+  "evidence": [
+    {
+      "entityType": null,
+      "evidenceText": "Codex proposal bf55f32a-987d-412e-9a57-92a4ccfa6064 (proposed/rejected) for boulder_problem Unnamed boulder V: Rendered table row 15 is '14 Anti-Pasta CS V \u2217 ...'; candidate invents placeholder name 'Unnamed boulder V' and grade '1' from unrelated evidence.",
+      "findingType": null,
+      "humanStatus": "useful",
+      "id": "304bd7b9-8f4a-43c9-ba90-4777a59505f8",
+      "problem": "Codex rejected false-positive parser output for boulder_problem Unnamed boulder V.",
+      "severity": "medium",
+      "sourceKind": "deterministic_feedback",
+      "suggestedRule": "Tighten deterministic extraction so non-route text, malformed OCR, and unsupported rows are not emitted as candidates."
+    }
+  ],
+  "expected": {
+    "mustInclude": [],
+    "mustNotInclude": [
+      {
+        "displayName": "Unnamed boulder V",
+        "entityType": "boulder_problem"
+      }
+    ]
+  },
+  "id": "11e96d91-e187-43ed-8945-f3f3aa74b6aa-1",
+  "mediaType": "application/pdf",
+  "originalFilename": "Baiadomexi_20260709150735.pdf",
+  "page": {
+    "artifact": {
+      "confidence": 0.9,
+      "docling": {
+        "exportKeys": [
+          "body",
+          "form_items",
+          "furniture",
+          "groups",
+          "key_value_items",
+          "name",
+          "origin",
+          "pages",
+          "pictures",
+          "schema_name",
+          "tables",
+          "texts",
+          "version"
+        ],
+        "pageCount": 7,
+        "status": "ConversionStatus.SUCCESS",
+        "version": null
+      },
+      "imageRegions": [
+        {
+          "boundingBox": {
+            "height": 1,
+            "width": 1,
+            "x": 0,
+            "y": 0
+          },
+          "kind": "docling_page_image"
+        }
+      ],
+      "mediaType": "application/pdf",
+      "mode": "docling_document",
+      "parser": "docling",
+      "regions": [],
+      "tables": [
+        {
+          "boundingBox": {
+            "height": 0,
+            "width": 0.9023480583639706,
+            "x": 0.04909801322872899,
+            "y": 0.4581131017689467
+          },
+          "confidence": 0.86,
+          "doclingType": "TableItem",
+          "extractor": "docling",
+          "extractorVersion": null,
+          "kind": "docling_table",
+          "label": "table",
+          "level": 1,
+          "renderedTableKey": "docling-page-4-table-0",
+          "rows": [
+            {
+              "boundingBox": {
+                "height": 0.015699154938484873,
+                "width": 0.5599220805308398,
+                "x": 0.3842724158483393,
+                "y": 0.06115644950322329
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01569915493848488,
+                    "width": 0.5599220805308398,
+                    "x": 0.3842724158483393,
+                    "y": 0.06115644950322329
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 0,
+                  "text": "SECTOR 3: PORCO VOADOR"
+                }
+              ],
+              "rowIndex": 0,
+              "text": "SECTOR 3: PORCO VOADOR"
+            },
+            {
+              "boundingBox": {
+                "height": 0.016960571593032034,
+                "width": 0.7618596456131013,
+                "x": 0.16734949385418613,
+                "y": 0.08106655652265367
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01696057159303203,
+                    "width": 0.13222077243468341,
+                    "x": 0.16734949385418613,
+                    "y": 0.08106655652265367
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 1,
+                  "text": "Nome"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015365440588701082,
+                    "width": 0.05021044306394433,
+                    "x": 0.31110640413620894,
+                    "y": 0.08234232704369727
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 1,
+                  "text": "Grau"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015694443375367732,
+                    "width": 0.05886844366538425,
+                    "x": 0.3746528664556872,
+                    "y": 0.08223026191855554
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 1,
+                  "text": "Class."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015533892389147978,
+                    "width": 0.08949727871838738,
+                    "x": 0.5709626181786802,
+                    "y": 0.08211242512859528
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 1,
+                  "text": "Descri\u00e7\u00e3o"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01636634209589267,
+                    "width": 0.11060417439757275,
+                    "x": 0.8186049650697147,
+                    "y": 0.0813617866459765
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 1,
+                  "text": "1\u00aa Ascens\u00e3o"
+                }
+              ],
+              "rowIndex": 1,
+              "text": "Nome Grau Class. Descri\u00e7\u00e3o 1\u00aa Ascens\u00e3o"
+            },
+            {
+              "boundingBox": {
+                "height": 0.0172858990622671,
+                "width": 0.7200642312978622,
+                "x": 0.060893875540492415,
+                "y": 0.09862128306277575
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01646051968220011,
+                    "width": 0.016732856820674002,
+                    "x": 0.060893875540492415,
+                    "y": 0.09944666244284274
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 2,
+                  "text": "1"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01586223764437961,
+                    "width": 0.07709520497993261,
+                    "x": 0.09339973071292669,
+                    "y": 0.09932739727393748
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 2,
+                  "text": "Dragon Balls"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015415647064917444,
+                    "width": 0.03083965547946321,
+                    "x": 0.3179141179353249,
+                    "y": 0.09887519456676236
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 2,
+                  "text": "6b+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015326574665987577,
+                    "width": 0.030228550594393947,
+                    "x": 0.3874895118865646,
+                    "y": 0.09862128306277575
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 2,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01466190133624292,
+                    "width": 0.340296444973024,
+                    "x": 0.44066166186533057,
+                    "y": 0.09916559682889109
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 2,
+                  "text": "Arranque nas invertidas, lan\u00e7ar para aresta lateral \u00e0 dir. e sair em frente."
+                }
+              ],
+              "rowIndex": 2,
+              "text": "1 Dragon Balls 6b+ \u2217\u2217 Arranque nas invertidas, lan\u00e7ar para aresta lateral \u00e0 dir. e sair em frente."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01619595050316243,
+                "width": 0.5820582429604495,
+                "x": 0.06157695739177846,
+                "y": 0.11531215345137476
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01563739171362263,
+                    "width": 0.015511729663723156,
+                    "x": 0.06157695739177846,
+                    "y": 0.11587071224091455
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 3,
+                  "text": "2"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015842374529238267,
+                    "width": 0.046756611125809804,
+                    "x": 0.09209054877527621,
+                    "y": 0.115571933535244
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 3,
+                  "text": "Tintin"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.0149631610675549,
+                    "width": 0.02782769110523352,
+                    "x": 0.2678457594468814,
+                    "y": 0.11556376284983833
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 3,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015109362660281166,
+                    "width": 0.029708788675420424,
+                    "x": 0.31903188579222735,
+                    "y": 0.11550010307172132
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 3,
+                  "text": "6c+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01503424006658042,
+                    "width": 0.03161682381349452,
+                    "x": 0.3861847814391641,
+                    "y": 0.11540764908255421
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 3,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015037579908790046,
+                    "width": 0.21314305537888983,
+                    "x": 0.43049214497333815,
+                    "y": 0.11531215345137476
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 3,
+                  "text": "CS nas r\u00e9glets e sa\u00edda a direito. EXPO!"
+                }
+              ],
+              "rowIndex": 3,
+              "text": "2 Tintin CS 6c+ \u2217\u2217\u2217 CS nas r\u00e9glets e sa\u00edda a direito. EXPO!"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015911777643155045,
+                "width": 0.7012635479861197,
+                "x": 0.06157981774323628,
+                "y": 0.1319627041912985
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015451744198799133,
+                    "width": 0.015475378908655222,
+                    "x": 0.06157981774323628,
+                    "y": 0.13220450876727524
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 4,
+                  "text": "3"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01581390237440123,
+                    "width": 0.08621315816495599,
+                    "x": 0.09420026264646474,
+                    "y": 0.1320605794600523
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 4,
+                  "text": "Mind the Gap"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015173332566603345,
+                    "width": 0.02922161274096545,
+                    "x": 0.2658529711621148,
+                    "y": 0.13209181294871622
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 4,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01536835549562957,
+                    "width": 0.02496137518842681,
+                    "x": 0.321641158406474,
+                    "y": 0.13200281808183764
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 4,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01526210080133198,
+                    "width": 0.032527563752246504,
+                    "x": 0.38592342113246436,
+                    "y": 0.1319627041912985
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 4,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015228475747085806,
+                    "width": 0.32786530206183423,
+                    "x": 0.43497806366752173,
+                    "y": 0.13204439315334351
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 4,
+                  "text": "CS na fenda horizontal e sair em frente pela fenda vertical. EXPO!"
+                }
+              ],
+              "rowIndex": 4,
+              "text": "3 Mind the Gap CS 6b \u2217\u2217\u2217 CS na fenda horizontal e sair em frente pela fenda vertical. EXPO!"
+            },
+            {
+              "boundingBox": {
+                "height": 0.01649653630202852,
+                "width": 0.6659915118924333,
+                "x": 0.061756089528506045,
+                "y": 0.14780529938868275
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015527737537075958,
+                    "width": 0.015474712361871194,
+                    "x": 0.061756089528506045,
+                    "y": 0.14877409815363532
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 5,
+                  "text": "4"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015378744790503078,
+                    "width": 0.09622003764164548,
+                    "x": 0.09400917469453411,
+                    "y": 0.14879568784791897
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 5,
+                  "text": "Fight Simulater"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01507599405820466,
+                    "width": 0.028224532719419784,
+                    "x": 0.26724226647565347,
+                    "y": 0.148857254260651
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 5,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015451785946826753,
+                    "width": 0.023186696477296972,
+                    "x": 0.3231182462527972,
+                    "y": 0.1483280324065204
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 5,
+                  "text": "6c"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015265398895513984,
+                    "width": 0.033463479490841136,
+                    "x": 0.3858276939191738,
+                    "y": 0.14780529938868275
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 5,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01510434096895884,
+                    "width": 0.2886459246403029,
+                    "x": 0.43910167678063655,
+                    "y": 0.14844820112202342
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 5,
+                  "text": "CS na plataforma e sair em frente usando a aresta. EXPO!"
+                }
+              ],
+              "rowIndex": 5,
+              "text": "4 Fight Simulater CS 6c \u2217\u2217\u2217 CS na plataforma e sair em frente usando a aresta. EXPO!"
+            },
+            {
+              "boundingBox": {
+                "height": 0.016564722759140366,
+                "width": 0.695260930242909,
+                "x": 0.06172911581747672,
+                "y": 0.1641993621749153
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015175551176071167,
+                    "width": 0.016118701622516166,
+                    "x": 0.06172911581747672,
+                    "y": 0.1655885337579845
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 6,
+                  "text": "5"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015056151817077128,
+                    "width": 0.06445951878147967,
+                    "x": 0.09535754252256466,
+                    "y": 0.1649256466474216
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 6,
+                  "text": "Meia Lua"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015025234420622329,
+                    "width": 0.02370785705181731,
+                    "x": 0.3222977733912588,
+                    "y": 0.16483607923616422
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 6,
+                  "text": "IV"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015184998158321245,
+                    "width": 0.025193498214753737,
+                    "x": 0.38968109753953306,
+                    "y": 0.1641993621749153
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 6,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015040645406818163,
+                    "width": 0.3184979410231614,
+                    "x": 0.4384921050372244,
+                    "y": 0.16471480717993123
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 6,
+                  "text": "Entrada do lado esquerdo da aresta e seguir em travessia para a dir."
+                }
+              ],
+              "rowIndex": 6,
+              "text": "5 Meia Lua IV \u2217\u2217 Entrada do lado esquerdo da aresta e seguir em travessia para a dir."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015820438922725777,
+                "width": 0.5977359688300796,
+                "x": 0.061004980399954216,
+                "y": 0.18116956563431974
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015388656965060926,
+                    "width": 0.017383518273464772,
+                    "x": 0.061004980399954216,
+                    "y": 0.18133034325268943
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 7,
+                  "text": "6"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014871243838742906,
+                    "width": 0.03750003974477784,
+                    "x": 0.09496270138926867,
+                    "y": 0.18119467409093137
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 7,
+                  "text": "??"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015149476550820322,
+                    "width": 0.028321429961869697,
+                    "x": 0.26766028965220734,
+                    "y": 0.1818405280062252
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 7,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015008296649416383,
+                    "width": 0.02292331887894318,
+                    "x": 0.32266615774451185,
+                    "y": 0.18145808028919963
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 7,
+                  "text": "6c"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01512817312872608,
+                    "width": 0.01794921560447757,
+                    "x": 0.39453873584250443,
+                    "y": 0.18116956563431974
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 7,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015014880909772496,
+                    "width": 0.2231076961304961,
+                    "x": 0.4356332530995377,
+                    "y": 0.18143620432272659
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 7,
+                  "text": "CS nas r\u00e9glets e seguir em frente at\u00e9 aresta."
+                }
+              ],
+              "rowIndex": 7,
+              "text": "6 ?? CS 6c \u2217 CS nas r\u00e9glets e seguir em frente at\u00e9 aresta."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015843853602216823,
+                "width": 0.8614188170326607,
+                "x": 0.05976548244034042,
+                "y": 0.19739851497131403
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015521797389145985,
+                    "width": 0.020088820694750098,
+                    "x": 0.05976548244034042,
+                    "y": 0.19762617292993143
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 8,
+                  "text": "7"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015470721659354529,
+                    "width": 0.12416046172881327,
+                    "x": 0.0958250397769343,
+                    "y": 0.19749752936482146
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 8,
+                  "text": "Obesidade M\u00f3rbida"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01513084500249378,
+                    "width": 0.028956271645401706,
+                    "x": 0.2674938899879696,
+                    "y": 0.19771465489247067
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 8,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015043031008396466,
+                    "width": 0.025972441765440613,
+                    "x": 0.3209256385053907,
+                    "y": 0.1974071269930117
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 8,
+                  "text": "7b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015175670456150082,
+                    "width": 0.018046744931645754,
+                    "x": 0.39395100464340016,
+                    "y": 0.19806669811738076
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 8,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01509725573227128,
+                    "width": 0.3366342268070253,
+                    "x": 0.4390162512033927,
+                    "y": 0.19739851497131403
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 8,
+                  "text": "CS sentado nas pequenas r\u00e9glets, lan\u00e7ar para o bidedo e sair em frente."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015074759509387888,
+                    "width": 0.11865139288060805,
+                    "x": 0.8025329065923931,
+                    "y": 0.1979346908540454
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 8,
+                  "text": "Ant\u00f3nio Silva, Jul 2002"
+                }
+              ],
+              "rowIndex": 8,
+              "text": "7 Obesidade M\u00f3rbida CS 7b \u2217 CS sentado nas pequenas r\u00e9glets, lan\u00e7ar para o bidedo e sair em frente. Ant\u00f3nio Silva, Jul 2002"
+            },
+            {
+              "boundingBox": {
+                "height": 0.016001219810329537,
+                "width": 0.6675901516473719,
+                "x": 0.0611091272842859,
+                "y": 0.21364694274519516
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01564219870080291,
+                    "width": 0.01748997663781673,
+                    "x": 0.0611091272842859,
+                    "y": 0.2140059638547218
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 9,
+                  "text": "8"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01536787837531391,
+                    "width": 0.07792548187890974,
+                    "x": 0.09573135675251984,
+                    "y": 0.21389059616239506
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 9,
+                  "text": "Micro Aresta"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015111664765804228,
+                    "width": 0.02891581822343233,
+                    "x": 0.2675313309210689,
+                    "y": 0.21381022524522206
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 9,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015054052487688223,
+                    "width": 0.028198832423747086,
+                    "x": 0.3197170656268336,
+                    "y": 0.21364694274519516
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 9,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01518204001236415,
+                    "width": 0.017983644048706823,
+                    "x": 0.3942254370000182,
+                    "y": 0.2138076487955175
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 9,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014970961984715949,
+                    "width": 0.2886480764180672,
+                    "x": 0.4400512025135906,
+                    "y": 0.21377478713377637
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 9,
+                  "text": "CS com m\u00e3o esq. na aresta e seguir pela mesma at\u00e9 ao fim."
+                }
+              ],
+              "rowIndex": 9,
+              "text": "8 Micro Aresta CS 6b \u2217 CS com m\u00e3o esq. na aresta e seguir pela mesma at\u00e9 ao fim."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01599245272452926,
+                "width": 0.6130260241977057,
+                "x": 0.06079334633252701,
+                "y": 0.23010523188991955
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015535395318142308,
+                    "width": 0.017741950654557772,
+                    "x": 0.06079334633252701,
+                    "y": 0.2305622892963065
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 10,
+                  "text": "9"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015331259391086968,
+                    "width": 0.085773573502773,
+                    "x": 0.09455723249110855,
+                    "y": 0.23075769392158527
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 10,
+                  "text": "Space Woman"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015229942892056463,
+                    "width": 0.028937658767740265,
+                    "x": 0.2677188852504522,
+                    "y": 0.2302985252578015
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 10,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015186214815126178,
+                    "width": 0.03396210019328013,
+                    "x": 0.3170145941381695,
+                    "y": 0.23010523188991955
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 10,
+                  "text": "6a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015271237655376878,
+                    "width": 0.021505996660024177,
+                    "x": 0.3920980012216488,
+                    "y": 0.23014904346290507
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 10,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015071395811162482,
+                    "width": 0.2324511724359849,
+                    "x": 0.44136819809424777,
+                    "y": 0.23034021364538235
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 10,
+                  "text": "CS no bidedo lateral, sa\u00edda a direito pela placa."
+                }
+              ],
+              "rowIndex": 10,
+              "text": "9 Space Woman CS 6a+ \u2217\u2217 CS no bidedo lateral, sa\u00edda a direito pela placa."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015671386536113413,
+                "width": 0.6704928561434651,
+                "x": 0.05830239207648179,
+                "y": 0.24628103002374926
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015261337408826924,
+                    "width": 0.021737084983840207,
+                    "x": 0.05830239207648179,
+                    "y": 0.24669107915103577
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 11,
+                  "text": "10"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015186739647473406,
+                    "width": 0.09188042974897793,
+                    "x": 0.09494690263346464,
+                    "y": 0.24664849616286308
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 11,
+                  "text": "Space Cowboy"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015183292453192759,
+                    "width": 0.030636218340456985,
+                    "x": 0.26569010848257724,
+                    "y": 0.2464705183571138
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 11,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015061710268754575,
+                    "width": 0.03335336226375163,
+                    "x": 0.3164211069335457,
+                    "y": 0.2464749197920258
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 11,
+                  "text": "6b+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015073006092227836,
+                    "width": 0.01991072241999522,
+                    "x": 0.3917622431987474,
+                    "y": 0.24628103002374926
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 11,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015044927561651216,
+                    "width": 0.2908259982822322,
+                    "x": 0.43796924993771463,
+                    "y": 0.24687277849524716
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 11,
+                  "text": "CS no pequeno tecto e dobrar usando as fissuras laterais."
+                }
+              ],
+              "rowIndex": 11,
+              "text": "10 Space Cowboy CS 6b+ \u2217 CS no pequeno tecto e dobrar usando as fissuras laterais."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015840800032196567,
+                "width": 0.8695701622271113,
+                "x": 0.057514580847898955,
+                "y": 0.2621743013626606
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015109493868367973,
+                    "width": 0.02346466834022969,
+                    "x": 0.057514580847898955,
+                    "y": 0.26246722938046035
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 12,
+                  "text": "11"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015088691422605174,
+                    "width": 0.0875569332923208,
+                    "x": 0.09496044202261612,
+                    "y": 0.26292640997225203
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 12,
+                  "text": "Buraco Negro"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015238650337817267,
+                    "width": 0.02947575114354366,
+                    "x": 0.2672642011602386,
+                    "y": 0.26223470479462324
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 12,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015032820633641331,
+                    "width": 0.03348924702956897,
+                    "x": 0.3173549246888201,
+                    "y": 0.2623620720628888
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 12,
+                  "text": "7a+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015171567221435402,
+                    "width": 0.03386392533278265,
+                    "x": 0.38515219708450704,
+                    "y": 0.26258474411420757
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 12,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015276485978849143,
+                    "width": 0.34444786981374276,
+                    "x": 0.43475175044115855,
+                    "y": 0.2621743013626606
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 12,
+                  "text": "CS em baixo \u00e0 esq, seguir para a dir usando buracos e sa\u00edda em frente."
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015175479608023817,
+                    "width": 0.126676555641559,
+                    "x": 0.8004081874334512,
+                    "y": 0.26226290260527874
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 12,
+                  "text": "Filipe Costa e Silva, 2003"
+                }
+              ],
+              "rowIndex": 12,
+              "text": "11 Buraco Negro CS 7a+ \u2217\u2217\u2217 CS em baixo \u00e0 esq, seguir para a dir usando buracos e sa\u00edda em frente. Filipe Costa e Silva, 2003"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015743658335928112,
+                "width": 0.8532193132026606,
+                "x": 0.05658342675814609,
+                "y": 0.2786588082687305
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014912013769716095,
+                    "width": 0.02442712070999526,
+                    "x": 0.05658342675814609,
+                    "y": 0.27949045283494256
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 13,
+                  "text": "12"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01516579406561591,
+                    "width": 0.08699036348266762,
+                    "x": 0.09474662928020253,
+                    "y": 0.27921990175994726
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 13,
+                  "text": "Porco Voador"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.0149579604561142,
+                    "width": 0.030818729440705114,
+                    "x": 0.31809260790087596,
+                    "y": 0.2788158285646144
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 13,
+                  "text": "7b+"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015106965130694972,
+                    "width": 0.042610364000336465,
+                    "x": 0.3801499862129949,
+                    "y": 0.2786588082687305
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 13,
+                  "text": "\u2217\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015264796531115461,
+                    "width": 0.35385081587719314,
+                    "x": 0.4342873967996165,
+                    "y": 0.27867822706557793
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 13,
+                  "text": "Arranque na r\u00e9glet \u00e0 esq e na aresta. Lance para o topo do bloco. EXPO!"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015254299884170932,
+                    "width": 0.10953129800427862,
+                    "x": 0.8002714419565281,
+                    "y": 0.27881873899853993
+                  },
+                  "columnIndex": 6,
+                  "rowIndex": 13,
+                  "text": "Ricardo Alves, 2003"
+                }
+              ],
+              "rowIndex": 13,
+              "text": "12 Porco Voador 7b+ \u2217\u2217\u2217\u2217 Arranque na r\u00e9glet \u00e0 esq e na aresta. Lance para o topo do bloco. EXPO! Ricardo Alves, 2003"
+            },
+            {
+              "boundingBox": {
+                "height": 0.01584685946020542,
+                "width": 0.718770756497353,
+                "x": 0.056410526371553166,
+                "y": 0.29536780028331877
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014867307596138708,
+                    "width": 0.02453722616955012,
+                    "x": 0.056410526371553166,
+                    "y": 0.2961784754116575
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 14,
+                  "text": "13"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015426110909840274,
+                    "width": 0.08573482133009855,
+                    "x": 0.09484466293028422,
+                    "y": 0.29578854883368394
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 14,
+                  "text": "Underground"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015240940515332438,
+                    "width": 0.02921038315075786,
+                    "x": 0.2672090887522497,
+                    "y": 0.29552233955356116
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 14,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015078194775660645,
+                    "width": 0.023212248838248375,
+                    "x": 0.3216980729283405,
+                    "y": 0.29546828182179685
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 14,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015045846018258863,
+                    "width": 0.020597516087924733,
+                    "x": 0.391578615863784,
+                    "y": 0.2956000147409507
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 14,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015232590909808379,
+                    "width": 0.3391833034383149,
+                    "x": 0.4359979794305914,
+                    "y": 0.29536780028331877
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 14,
+                  "text": "CS nos buracos por baixo do tecto, dobrar a aresta e sair pelas r\u00e9glets."
+                }
+              ],
+              "rowIndex": 14,
+              "text": "13 Underground CS 6b \u2217 CS nos buracos por baixo do tecto, dobrar a aresta e sair pelas r\u00e9glets."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01560405293156586,
+                "width": 0.6580403459109679,
+                "x": 0.05670546113568194,
+                "y": 0.3115325650098488
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015137262270739412,
+                    "width": 0.02438809788402389,
+                    "x": 0.05670546113568194,
+                    "y": 0.311791140364921
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 15,
+                  "text": "14"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015390756294449831,
+                    "width": 0.07003688976293852,
+                    "x": 0.09472775415462606,
+                    "y": 0.31174586164696483
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 15,
+                  "text": "Anti-Pasta"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015338797892074403,
+                    "width": 0.029353274642920292,
+                    "x": 0.26728417234761376,
+                    "y": 0.3115325650098488
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 15,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015115696432471558,
+                    "width": 0.02005010382467959,
+                    "x": 0.3235906959581776,
+                    "y": 0.31163932068047784
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 15,
+                  "text": "V"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015139313888096752,
+                    "width": 0.018512497228734635,
+                    "x": 0.3926512501820797,
+                    "y": 0.31185359541424096
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 15,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015158112428533776,
+                    "width": 0.2749182280372171,
+                    "x": 0.43982757900943276,
+                    "y": 0.31177687446748276
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 15,
+                  "text": "CS na grande prateleira e seguir em frente pelos buracos"
+                }
+              ],
+              "rowIndex": 15,
+              "text": "14 Anti-Pasta CS V \u2217 CS na grande prateleira e seguir em frente pelos buracos"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015672591264910496,
+                "width": 0.6631336845707994,
+                "x": 0.05705041800852583,
+                "y": 0.32785680720188837
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015243469253005439,
+                    "width": 0.024666786726031984,
+                    "x": 0.05705041800852583,
+                    "y": 0.3282350920441598
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 16,
+                  "text": "15"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015578598562725365,
+                    "width": 0.07379346002175026,
+                    "x": 0.09435239333440276,
+                    "y": 0.32785680720188837
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 16,
+                  "text": "Sex Appeal"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015380832191884092,
+                    "width": 0.02832370277713327,
+                    "x": 0.2682505088443516,
+                    "y": 0.3279494401111739
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 16,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01518535599855799,
+                    "width": 0.0209019926415772,
+                    "x": 0.3233052357405174,
+                    "y": 0.32793467323740416
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 16,
+                  "text": "V"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015216130258918091,
+                    "width": 0.01893182492055813,
+                    "x": 0.3931227315874661,
+                    "y": 0.32794190161018644
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 16,
+                  "text": "\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015099808325960064,
+                    "width": 0.2795683004775969,
+                    "x": 0.4406158021017283,
+                    "y": 0.3284295901408388
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 16,
+                  "text": "CS nos pequenos bolsos e seguir em frente pelos buracos."
+                }
+              ],
+              "rowIndex": 16,
+              "text": "15 Sex Appeal CS V \u2217 CS nos pequenos bolsos e seguir em frente pelos buracos."
+            },
+            {
+              "boundingBox": {
+                "height": 0.01582689197499504,
+                "width": 0.722790914489066,
+                "x": 0.05724327277173014,
+                "y": 0.34384692203687095
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015358836945332145,
+                    "width": 0.02492739895374334,
+                    "x": 0.05724327277173014,
+                    "y": 0.34431497706653386
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 17,
+                  "text": "16"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015738004460187537,
+                    "width": 0.055816163717448214,
+                    "x": 0.09054464774848033,
+                    "y": 0.34384692203687095
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 17,
+                  "text": "Quasar"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01535936177767937,
+                    "width": 0.02941772038696193,
+                    "x": 0.26705519629626717,
+                    "y": 0.34409519159312485
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 17,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01527882386839588,
+                    "width": 0.024462162747102625,
+                    "x": 0.32094115820251595,
+                    "y": 0.34397841639586696
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 17,
+                  "text": "6a"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015329971166234685,
+                    "width": 0.026922666826168028,
+                    "x": 0.3882136657959273,
+                    "y": 0.3438785074017677
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 17,
+                  "text": "\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015134017852592921,
+                    "width": 0.34598017765694306,
+                    "x": 0.434054009603853,
+                    "y": 0.34419414634659284
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 17,
+                  "text": "CS nas r\u00e9glets \u00e0 esq da aresta e sair para aresta fazendo trav. at\u00e9 ao fim."
+                }
+              ],
+              "rowIndex": 17,
+              "text": "16 Quasar CS 6a \u2217\u2217 CS nas r\u00e9glets \u00e0 esq da aresta e sair para aresta fazendo trav. at\u00e9 ao fim."
+            },
+            {
+              "boundingBox": {
+                "height": 0.015498513917741763,
+                "width": 0.7267237086224706,
+                "x": 0.05716146150869983,
+                "y": 0.36055880062936885
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015138550495591697,
+                    "width": 0.024634720194114355,
+                    "x": 0.05716146150869983,
+                    "y": 0.3609187640515189
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 18,
+                  "text": "17"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01533111625499227,
+                    "width": 0.0808290033781228,
+                    "x": 0.09309977961688483,
+                    "y": 0.36055880062936885
+                  },
+                  "columnIndex": 1,
+                  "rowIndex": 18,
+                  "text": "Fat Detector"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.015108825899926048,
+                    "width": 0.03039325573364226,
+                    "x": 0.26588809893411747,
+                    "y": 0.3607869595643177
+                  },
+                  "columnIndex": 2,
+                  "rowIndex": 18,
+                  "text": "CS"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.0152772493713542,
+                    "width": 0.025443212024304045,
+                    "x": 0.31969700029918124,
+                    "y": 0.36066445892327187
+                  },
+                  "columnIndex": 3,
+                  "rowIndex": 18,
+                  "text": "6b"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.01530248903605264,
+                    "width": 0.03472479782184633,
+                    "x": 0.3847454841898269,
+                    "y": 0.3606424875327357
+                  },
+                  "columnIndex": 4,
+                  "rowIndex": 18,
+                  "text": "\u2217\u2217\u2217"
+                },
+                {
+                  "boundingBox": {
+                    "height": 0.014804852546818749,
+                    "width": 0.349235360161597,
+                    "x": 0.4346498099695735,
+                    "y": 0.360922056181697
+                  },
+                  "columnIndex": 5,
+                  "rowIndex": 18,
+                  "text": "CS nos buracos existentes na base do tecto e sair em frente com mantel."
+                }
+              ],
+              "rowIndex": 18,
+              "text": "17 Fat Detector CS 6b \u2217\u2217\u2217 CS nos buracos existentes na base do tecto e sair em frente com mantel."
+            },
+            {
+              "boundingBox": {
+                "height": 0.014826132112897183,
+                "width": 0.023274020830310188,
+                "x": 0.0575291187964192,
+                "y": 0.37746978152959193
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014826132112897208,
+                    "width": 0.02327402083031019,
+                    "x": 0.0575291187964192,
+                    "y": 0.37746978152959193
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 19,
+                  "text": "18"
+                }
+              ],
+              "rowIndex": 19,
+              "text": "18"
+            },
+            {
+              "boundingBox": {
+                "height": 0.014798936254904582,
+                "width": 0.032083499021515124,
+                "x": 0.05331656728683337,
+                "y": 0.3927394923999587
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01479893625490456,
+                    "width": 0.032083499021515124,
+                    "x": 0.05331656728683337,
+                    "y": 0.3927394923999587
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 20,
+                  "text": "19"
+                }
+              ],
+              "rowIndex": 20,
+              "text": "19"
+            },
+            {
+              "boundingBox": {
+                "height": 0.014839777753925087,
+                "width": 0.03174303566583065,
+                "x": 0.05348679896467561,
+                "y": 0.408547561978501
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.014839777753925096,
+                    "width": 0.03174303566583064,
+                    "x": 0.05348679896467561,
+                    "y": 0.408547561978501
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 21,
+                  "text": "20"
+                }
+              ],
+              "rowIndex": 21,
+              "text": "20"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015131489114919905,
+                "width": 0.03143058072368639,
+                "x": 0.05364302643574774,
+                "y": 0.42499454337174425
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.01513148911491992,
+                    "width": 0.03143058072368638,
+                    "x": 0.05364302643574774,
+                    "y": 0.42499454337174425
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 22,
+                  "text": "21"
+                }
+              ],
+              "rowIndex": 22,
+              "text": "21"
+            },
+            {
+              "boundingBox": {
+                "height": 0.015591289963121924,
+                "width": 0.030632578810097795,
+                "x": 0.05404202739254204,
+                "y": 0.4418758235323174
+              },
+              "cells": [
+                {
+                  "boundingBox": {
+                    "height": 0.015591289963121936,
+                    "width": 0.03063257881009779,
+                    "x": 0.05404202739254204,
+                    "y": 0.4418758235323174
+                  },
+                  "columnIndex": 0,
+                  "rowIndex": 23,
+                  "text": "22"
+                }
+              ],
+              "rowIndex": 23,
+              "text": "22"
+            }
+          ],
+          "selfRef": "#/tables/2",
+          "tableIndex": 0,
+          "text": "SECTOR 3: PORCO VOADOR\nNome Grau Class. Descri\u00e7\u00e3o 1\u00aa Ascens\u00e3o\n1 Dragon Balls 6b+ \u2217\u2217 Arranque nas invertidas, lan\u00e7ar para aresta lateral \u00e0 dir. e sair em frente.\n2 Tintin CS 6c+ \u2217\u2217\u2217 CS nas r\u00e9glets e sa\u00edda a direito. EXPO!\n3 Mind the Gap CS 6b \u2217\u2217\u2217 CS na fenda horizontal e sair em frente pela fenda vertical. EXPO!\n4 Fight Simulater CS 6c \u2217\u2217\u2217 CS na plataforma e sair em frente usando a aresta. EXPO!\n5 Meia Lua IV \u2217\u2217 Entrada do lado esquerdo da aresta e seguir em travessia para a dir.\n6 ?? CS 6c \u2217 CS nas r\u00e9glets e seguir em frente at\u00e9 aresta.\n7 Obesidade M\u00f3rbida CS 7b \u2217 CS sentado nas pequenas r\u00e9glets, lan\u00e7ar para o bidedo e sair em frente. Ant\u00f3nio Silva, Jul 2002\n8 Micro Aresta CS 6b \u2217 CS com m\u00e3o esq. na aresta e seguir pela mesma at\u00e9 ao fim.\n9 Space Woman CS 6a+ \u2217\u2217 CS no bidedo lateral, sa\u00edda a direito pela placa.\n10 Space Cowboy CS 6b+ \u2217 CS no pequeno tecto e dobrar usando as fissuras laterais.\n11 Buraco Negro CS 7a+ \u2217\u2217\u2217 CS em baixo \u00e0 esq, seguir para a dir usando buracos e sa\u00edda em frente. Filipe Costa e Silva, 2003\n12 Porco Voador 7b+ \u2217\u2217\u2217\u2217 Arranque na r\u00e9glet \u00e0 esq e na aresta. Lance para o topo do bloco. EXPO! Ricardo Alves, 2003\n13 Underground CS 6b \u2217 CS nos buracos por baixo do tecto, dobrar a aresta e sair pelas r\u00e9glets.\n14 Anti-Pasta CS V \u2217 CS na grande prateleira e seguir em frente pelos buracos\n15 Sex Appeal CS V \u2217 CS nos pequenos bolsos e seguir em frente pelos buracos.\n16 Quasar CS 6a \u2217\u2217 CS nas r\u00e9glets \u00e0 esq da aresta e sair para aresta fazendo trav. at\u00e9 ao fim.\n17 Fat Detector CS 6b \u2217\u2217\u2217 CS nos buracos existentes na base do tecto e sair em frente com mantel.\n18\n19\n20\n21\n22"
+        }
+      ],
+      "textBlocks": [],
+      "warnings": []
+    },
+    "height": 842,
+    "imageStoragePath": "/app/storage/pages/8dbc4d5a-d669-462b-953e-e29b8fa5724c/page-0004.png",
+    "pageNumber": 4,
+    "text": "",
+    "width": 595
+  },
+  "parserGapClusterId": "11e96d91-e187-43ed-8945-f3f3aa74b6aa",
+  "parserVersion": "worker-heuristic-v6",
+  "sourceDocumentId": "8dbc4d5a-d669-462b-953e-e29b8fa5724c",
+  "sourcePageId": "78ba8e0b-f9bc-4ce4-9ba1-36b60e1dd21f"
+}

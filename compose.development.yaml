@@ -1,0 +1,445 @@
+# DEVELOPMENT ONLY: local builds, host ports, and source/evidence mounts are intentional.
+name: rockingest-development
+
+services:
+  db:
+    # postgis/postgis:16-3.4
+    image: postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+    environment:
+      POSTGRES_USER: climbing
+      POSTGRES_PASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:?Set a distinct random URL-safe bootstrap password}
+      POSTGRES_BOOTSTRAP_PASSWORD: ${POSTGRES_BOOTSTRAP_PASSWORD:?Set a distinct random URL-safe bootstrap password}
+      POSTGRES_DB: climbing_guide_ingest
+      CLIMBING_INGEST_MIGRATOR_PASSWORD: ${CLIMBING_INGEST_MIGRATOR_PASSWORD:?Set a distinct random URL-safe migrator password}
+      CLIMBING_INGEST_RUNTIME_PASSWORD: ${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}
+      CLIMBING_INGEST_BACKUP_PASSWORD: ${CLIMBING_INGEST_BACKUP_PASSWORD:?Set a distinct random URL-safe backup password}
+      CLIMBING_INGEST_API_PASSWORD: ${CLIMBING_INGEST_API_PASSWORD:?Set a distinct random URL-safe API password}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./ops/database/postgres-init.sh:/docker-entrypoint-initdb.d/010-climbing-ingest-roles.sh:ro,z
+      - ./ops/database/adopt-existing-roles.sh:/usr/local/bin/adopt-climbing-ingest-roles:ro,z
+      - ./ops/database/adopt-existing-roles.sql:/opt/climbing-ingest/database/adopt-existing-roles.sql:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U climbing -d climbing_guide_ingest"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    image: ${ROCKINGEST_API_IMAGE:-rockingest-api:local}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: "no"
+    user: "62005:62005"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_migrator:${CLIMBING_INGEST_MIGRATOR_PASSWORD:?Set a distinct random URL-safe migrator password}@db:5432/climbing_guide_ingest
+      PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-5000}
+    volumes:
+      - ./db:/app/db:ro,z
+    command:
+      - sh
+      - -euc
+      - node apps/api/dist/migrate.js && node apps/api/dist/reconcileRuntimeAccess.js
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: ${ROCKINGEST_API_IMAGE:-rockingest-api:local}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    user: "62005:62005"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_api:${CLIMBING_INGEST_API_PASSWORD:?Set a distinct random URL-safe API password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      PLATFORM_API_ORIGIN: http://platform-api:3200
+      ROCKDB_API_ORIGIN: http://rockdb-api:3200
+      PROVIDER_TIMEOUT_MS: ${PROVIDER_TIMEOUT_MS:-5000}
+      INTERNAL_MUTATION_TOKEN_FILE: /run/secrets/internal-mutation-token
+    ports:
+      - "127.0.0.1:${API_PORT:-4100}:4100"
+    networks:
+      default: {}
+      topomare-browser-control: {}
+    volumes:
+      - ./storage:/app/storage:z
+      - agent-broker-socket:/run/agent-broker
+    secrets:
+      - internal-mutation-token
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      agent_broker:
+        condition: service_started
+
+  agent_broker:
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+      additional_contexts:
+        rockingest-source: ${ROCKINGEST_SOURCE_CONTEXT:?Set the directory containing source.bundle}
+    restart: unless-stopped
+    init: true
+    user: "0:0"
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+    cpus: "${AGENT_BROKER_CPUS:-1.0}"
+    mem_limit: ${AGENT_BROKER_MEM_LIMIT:-1536m}
+    memswap_limit: ${AGENT_BROKER_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      AGENT_BROKER_SOCKET: /run/agent-broker/broker.sock
+      PYTHONPATH: /app/workers/ingestion/src
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+    entrypoint: ["/bin/sh", "-euc"]
+    command: ["exec /app/.venv/bin/python -m climbing_ingest_worker.agent_broker"]
+    volumes:
+      - agent-broker-socket:/run/agent-broker
+      - agent-credentials:/etc/topomare/rockingest/secrets
+      - ./workers/ingestion/src:/app/workers/ingestion/src:ro,z
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  console:
+    image: ${ROCKINGEST_WEB_IMAGE:-rockingest-web:local}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    user: "62005:62005"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    environment:
+      XDG_CONFIG_HOME: /config
+      XDG_DATA_HOME: /data
+    tmpfs:
+      - /config:size=16m,uid=62005,gid=62005,mode=0700
+      - /data:size=16m,uid=62005,gid=62005,mode=0700
+      - /tmp:size=16m,uid=62005,gid=62005,mode=0700
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5174}:8080"
+    volumes:
+      - ./ops/caddy/Caddyfile.development:/etc/caddy/Caddyfile:ro,z
+    depends_on:
+      - api
+      - web
+
+  web:
+    image: ${ROCKINGEST_WEB_IMAGE:-rockingest-web:local}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      additional_contexts:
+        rockingest-inputs: ${ROCKINGEST_BUILD_INPUTS_DIR:-/srv/topomare-data/rockingest-build-inputs}
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+
+  worker:
+    image: ${ROCKINGEST_INGESTION_IMAGE:-rockingest-ingestion:local}
+    build:
+      context: .
+      dockerfile: workers/ingestion/Dockerfile
+    restart: unless-stopped
+    user: "62005:62005"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: "${WORKER_CPUS:-1.0}"
+    mem_limit: ${WORKER_MEM_LIMIT:-3072m}
+    memswap_limit: ${WORKER_MEMSWAP_LIMIT:-4096m}
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      PYTHONPATH: /app/workers/ingestion/src
+      OMP_NUM_THREADS: ${WORKER_OMP_NUM_THREADS:-1}
+      OPENBLAS_NUM_THREADS: ${WORKER_OPENBLAS_NUM_THREADS:-1}
+      MKL_NUM_THREADS: ${WORKER_MKL_NUM_THREADS:-1}
+      NUMEXPR_NUM_THREADS: ${WORKER_NUMEXPR_NUM_THREADS:-1}
+      MALLOC_ARENA_MAX: ${WORKER_MALLOC_ARENA_MAX:-2}
+    volumes:
+      - ./storage:/app/storage:z
+      - ./workers/ingestion/src:/app/workers/ingestion/src:ro,z
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web_capture:
+    image: ${ROCKINGEST_WEB_CAPTURE_IMAGE:-rockingest-web-capture:local}
+    build:
+      context: .
+      dockerfile: workers/web_capture/Dockerfile
+    restart: unless-stopped
+    cpus: "${WEB_CAPTURE_CPUS:-0.5}"
+    mem_limit: ${WEB_CAPTURE_MEM_LIMIT:-768m}
+    memswap_limit: ${WEB_CAPTURE_MEMSWAP_LIMIT:-1024m}
+    pids_limit: 96
+    cap_drop:
+      - ALL
+    cap_add:
+      # The entrypoint uses these only to adopt the bind-mounted capture
+      # directory's numeric owner, then execs the worker without capabilities.
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      WEB_CAPTURE_POLL_INTERVAL_SECONDS: ${WEB_CAPTURE_POLL_INTERVAL_SECONDS:-5}
+      WEB_CAPTURE_USER_AGENT: ${WEB_CAPTURE_USER_AGENT:-RockingestWebCapture/0.1 (+local-private-review-app)}
+      WEB_CAPTURE_MAX_PAGES: ${WEB_CAPTURE_MAX_PAGES:-5000}
+      WEB_CAPTURE_MAX_RESPONSE_BYTES: ${WEB_CAPTURE_MAX_RESPONSE_BYTES:-134217728}
+      WEB_CAPTURE_MAX_TOTAL_BYTES: ${WEB_CAPTURE_MAX_TOTAL_BYTES:-2147483648}
+      WEB_CAPTURE_MIN_REQUEST_INTERVAL_SECONDS: ${WEB_CAPTURE_MIN_REQUEST_INTERVAL_SECONDS:-0.25}
+      WEB_CAPTURE_CHECK_LEASE_SECONDS: ${WEB_CAPTURE_CHECK_LEASE_SECONDS:-600}
+      WEB_CAPTURE_HEARTBEAT_INTERVAL_SECONDS: ${WEB_CAPTURE_HEARTBEAT_INTERVAL_SECONDS:-60}
+      WEB_CAPTURE_MAX_CHECK_ATTEMPTS: ${WEB_CAPTURE_MAX_CHECK_ATTEMPTS:-3}
+    volumes:
+      - ./storage:/app/storage:z
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+
+  auto_patch:
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+    restart: unless-stopped
+    init: true
+    profiles: ["auto-patch"]
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+    cpus: "${AUTO_PATCH_CPUS:-1.0}"
+    mem_limit: ${AUTO_PATCH_MEM_LIMIT:-1536m}
+    memswap_limit: ${AUTO_PATCH_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      AUTO_PATCH_REPO_ROOT: /app
+      AUTO_PATCH_WORKDIR: /tmp/climbing-auto-patch
+      AUTO_PATCH_OPEN_PR: ${AUTO_PATCH_OPEN_PR:-}
+      AUTO_PATCH_SHADOW_MODE_ENABLED: ${AUTO_PATCH_SHADOW_MODE_ENABLED:-}
+      AUTO_PATCH_CODEX_COMMAND: ${AUTO_PATCH_CODEX_COMMAND:-codex}
+      AUTO_PATCH_CODEX_TIMEOUT_SECONDS: ${AUTO_PATCH_CODEX_TIMEOUT_SECONDS:-900}
+      AUTO_PATCH_BASE_BRANCH: ${AUTO_PATCH_BASE_BRANCH:-}
+      AUTO_PATCH_POLL_INTERVAL_SECONDS: ${AUTO_PATCH_POLL_INTERVAL_SECONDS:-}
+      AUTOMATION_SAFE_MODE_ENABLED: ${AUTOMATION_SAFE_MODE_ENABLED:-}
+      AUTOMATION_SAFE_MODE_REASON: ${AUTOMATION_SAFE_MODE_REASON:-}
+      AUTOMATION_MAX_HOST_LOAD_1M: ${AUTOMATION_MAX_HOST_LOAD_1M:-}
+      AUTOMATION_MIN_AVAILABLE_MEMORY_MB: ${AUTOMATION_MIN_AVAILABLE_MEMORY_MB:-}
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+      GH_TOKEN: ${GH_TOKEN:-}
+    volumes:
+      - ./.git:/app/.git:z
+      - auto-patch-work:/tmp/climbing-auto-patch
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+
+  codex_runtime_review:
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+    restart: unless-stopped
+    init: true
+    profiles: ["auto-patch"]
+    user: "0:0"
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+    cpus: "${CODEX_REVIEW_CPUS:-1.0}"
+    mem_limit: ${CODEX_REVIEW_MEM_LIMIT:-1536m}
+    memswap_limit: ${CODEX_REVIEW_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      PYTHONPATH: /app/workers/ingestion/src
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_REVIEW_COMMAND: ${CODEX_REVIEW_COMMAND:-codex}
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+      CODEX_REVIEW_TIMEOUT_SECONDS: ${CODEX_REVIEW_TIMEOUT_SECONDS:-900}
+      CODEX_REVIEW_POLL_INTERVAL_SECONDS: ${CODEX_REVIEW_POLL_INTERVAL_SECONDS:-20}
+    volumes:
+      - ./storage:/app/storage:ro,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription
+    command: ["/app/.venv/bin/python", "-m", "climbing_ingest_worker.codex_review", "auto"]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  codex_candidate_review:
+    image: ${ROCKINGEST_AUTOMATION_IMAGE:-rockingest-automation:local}
+    build:
+      context: .
+      dockerfile: workers/auto_patch/Dockerfile
+    restart: unless-stopped
+    init: true
+    profiles: ["auto-patch"]
+    user: "0:0"
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - KILL
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=unconfined
+      - seccomp=unconfined
+      - systempaths=unconfined
+    cpus: "${CODEX_CANDIDATE_AUTOMATION_CPUS:-1.0}"
+    mem_limit: ${CODEX_CANDIDATE_AUTOMATION_MEM_LIMIT:-1536m}
+    memswap_limit: ${CODEX_CANDIDATE_AUTOMATION_MEMSWAP_LIMIT:-2048m}
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      DATABASE_URL: postgres://climbing_runtime:${CLIMBING_INGEST_RUNTIME_PASSWORD:?Set a distinct random URL-safe runtime password}@db:5432/climbing_guide_ingest
+      STORAGE_DIR: /app/storage
+      HOME: /tmp/controller
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+      CODEX_CANDIDATE_AUTOMATION_COMMAND: ${CODEX_CANDIDATE_AUTOMATION_COMMAND:-codex}
+      CODEX_SUBSCRIPTION_AUTH_FILE: /etc/topomare/rockingest/secrets/codex-subscription/auth.json
+      CODEX_CANDIDATE_AUTOMATION_LIMIT: ${CODEX_CANDIDATE_AUTOMATION_LIMIT:-5}
+      CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_TIMEOUT_SECONDS:-900}
+      CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS: ${CODEX_CANDIDATE_AUTOMATION_POLL_INTERVAL_SECONDS:-20}
+    volumes:
+      - ./storage:/app/storage:ro,z
+      - ${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR:?Set the Codex subscription auth directory}:/etc/topomare/rockingest/secrets/codex-subscription
+    command: ["node", "apps/api/dist/run-codex-candidate-automation.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
+  auto-patch-work:
+  agent-broker-socket:
+  agent-credentials:
+
+secrets:
+  internal-mutation-token:
+    file: ${ROCKINGEST_INTERNAL_MUTATION_TOKEN_FILE:?Set the development internal mutation token file}
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${DEVELOPMENT_SUBNET:-10.249.241.0/28}
+  topomare-browser-control:
+    name: topomare-browser-control
+    external: true

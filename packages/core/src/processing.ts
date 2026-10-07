@@ -1,0 +1,147 @@
+import {z} from 'zod';
+import {NativeSettingsSchema} from './nativeReasoning.js';
+
+export const FactValueSchema=z.unknown().superRefine((value,ctx)=>{
+  let count=0;
+  const valid=(item:unknown,depth:number):boolean=>{
+    if(depth>20||++count>10000)return false;
+    if(item===null||typeof item==='boolean')return true;
+    if(typeof item==='string')return item.length<=100000;
+    if(typeof item==='number')return Number.isFinite(item)&&Math.abs(item)<=Number.MAX_SAFE_INTEGER;
+    if(Array.isArray(item))return item.length<=1000&&item.every(child=>valid(child,depth+1));
+    if(typeof item==='object')return Object.keys(item).length<=500&&Object.entries(item).every(([key,child])=>key.length<=240&&valid(child,depth+1));
+    return false;
+  };
+  if(!valid(value,0))ctx.addIssue({code:'custom',message:'Fact value must be bounded JSON.'});
+});
+
+
+export const AgentProviderSchema=z.enum(['openai','anthropic','google','xai','deepseek','qwen','mistral','meta','kimi','cohere','zai','minimax','compatible']);
+export const AgentRoleSchema=z.enum(['extraction','verification','recovery']);
+export const AgentModelSchema=z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/u);
+export const SourceDefaultsSchema=z.object({checkIntervalMinutes:z.number().int().min(5).max(525600),
+  scope:z.enum(['website','section','page'])}).strict();
+const ProviderEffortSchema=z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/u);
+export const AgentCatalogEntrySchema=z.object({model:AgentModelSchema,displayName:z.string().min(1).max(200),
+  reasoningEfforts:z.array(ProviderEffortSchema).max(40).optional(),defaultReasoningEffort:ProviderEffortSchema.optional(),
+  inputModalities:z.array(z.enum(['text','image','audio','video'])).max(4).optional(),
+  contextWindow:z.number().int().positive().optional(),outputLimit:z.number().int().positive().optional(),
+  reasoningBudget:z.object({min:z.number().int(),max:z.number().int()}).optional(),
+  structuredOutput:z.boolean().optional(),suggested:z.boolean().optional()}).strict();
+const VerifiedConfigurationSchema=z.object({model:AgentModelSchema,reasoningEffort:ProviderEffortSchema.optional(),
+  reasoningSettings:NativeSettingsSchema.optional(),nativeContract:z.string().optional(),
+  verifiedAt:z.string().datetime({offset:true}),reasoningBudget:z.number().int().nullable().optional(),
+  registryVersion:z.string().optional(),vision:z.boolean().optional()}).strict();
+export const AccountActivitySchema=z.object({attempts:z.number().int().nonnegative(),succeeded:z.number().int().nonnegative(),
+  failed:z.number().int().nonnegative(),active:z.number().int().nonnegative(),inputTokens:z.number().int().nonnegative().nullable(),
+  outputTokens:z.number().int().nonnegative().nullable(),averageDurationMs:z.number().nonnegative().nullable(),
+  lastAttemptAt:z.string().datetime({offset:true}).nullable()}).strict();
+export const ProviderStatusSchema=z.object({state:z.enum(['available','limited','unavailable','unknown']),
+  source:z.enum(['provider','observed']),observedAt:z.string().datetime({offset:true}).nullable(),
+  usedPercent:z.number().min(0).max(100).nullable(),resetAt:z.string().datetime({offset:true}).nullable(),
+  detail:z.string().max(160).nullable()}).strict();
+export const AgentConnectionCapabilitiesSchema=z.object({models:z.array(AgentModelSchema).max(500).optional(),
+  accountIdentity:z.object({email:z.string().email().nullable(),source:z.enum(['provider','user']),plan:z.string().max(120).nullable().optional()}).strict().optional(),
+  testedModels:z.array(AgentModelSchema).max(500).optional(),vision:z.boolean().optional(),structuredOutput:z.boolean().optional(),
+  credentialFingerprintSuffix:z.string().regex(/^[a-f0-9]{8}$/u).optional(),archivedAt:z.string().datetime({offset:true}).optional(),
+  modelCatalog:z.object({models:z.array(AgentModelSchema).max(500),entries:z.array(AgentCatalogEntrySchema).max(500).optional(),
+    fetchedAt:z.string().datetime({offset:true}).nullable(),stale:z.boolean(),errorCode:z.string().max(160).nullable(),
+    source:z.enum(['provider_api','compatible_api','subscription_client','provider_documentation','none'])}).strict().optional(),
+  modelReasoningEfforts:z.record(z.array(ProviderEffortSchema).max(40)).optional(),
+  verifiedConfigurations:z.array(VerifiedConfigurationSchema).max(1000).optional(),
+  providerStatus:ProviderStatusSchema.optional()}).passthrough();
+export const AgentConnectionSchema=z.object({id:z.string().uuid(),name:z.string(),provider:AgentProviderSchema,
+  accessType:z.enum(['api','subscription']),endpoint:z.string().nullable(),enabled:z.boolean(),
+  health:z.enum(['untested','ready','waiting','error']),capabilities:AgentConnectionCapabilitiesSchema,
+  authenticationState:z.enum(['connected','not_connected','disconnected']),credentialFingerprintSuffix:z.string().nullable(),
+  assignedRoutes:z.array(z.string()),
+  activity:AccountActivitySchema,providerStatus:ProviderStatusSchema,
+  lastErrorCode:z.string().nullable(),lastCheckedAt:z.string().datetime({offset:true}).nullable()}).strict();
+export const ProcessingSettingsSchema=z.object({revision:z.number().int().positive(),sourceDefaults:SourceDefaultsSchema,
+  connections:z.array(AgentConnectionSchema),
+  activity:AccountActivitySchema,
+  health:z.object({paused:z.boolean(),backupCompletedAt:z.string().datetime({offset:true}).nullable(),backupFresh:z.boolean(),
+    pendingDeliveries:z.number().int(),waitingDeliveries:z.number().int(),activeCalls:z.number().int()}).strict()}).strict();
+export const AgentConnectionInputSchema=z.object({accountEmail:z.string().trim().email().max(254).optional(),name:z.string().trim().min(1).max(120),provider:AgentProviderSchema,
+  accessType:z.enum(['api','subscription']),endpoint:z.string().url().max(1000).optional(),
+  apiKey:z.string().min(1).max(16384).optional()}).strict().superRefine((value,ctx)=>{
+  if(value.accessType==='api'&&value.apiKey&&!value.accountEmail)ctx.addIssue({code:'custom',path:['accountEmail'],message:'Account email is required with an API key.'});
+  if(value.accessType==='subscription'&&!['openai','anthropic','google'].includes(value.provider))ctx.addIssue({code:'custom',message:'This provider uses API access.'});
+  if(value.accessType==='subscription'&&value.accountEmail)ctx.addIssue({code:'custom',path:['accountEmail'],message:'Subscription identity comes from the provider.'});
+  if(value.provider==='compatible'&&(value.accessType!=='api'||!value.endpoint))
+    ctx.addIssue({code:'custom',message:'Compatible connections require an API endpoint.'});
+  if(value.accessType==='api'&&value.provider!=='compatible'&&!value.apiKey)ctx.addIssue({code:'custom',message:'An API credential is required.'});
+  if(value.accessType==='subscription'&&(value.apiKey||value.endpoint))
+    ctx.addIssue({code:'custom',message:'Subscriptions use the provider login flow.'});
+});
+export type ProcessingSettings=z.infer<typeof ProcessingSettingsSchema>;
+
+export const FactCitationSchema=z.object({sourceDocumentId:z.string().uuid(),pageId:z.string().uuid(),pageNumber:z.number().int(),sourceText:z.string().max(16000),
+  imageUrl:z.string().nullable(),locator:z.record(z.unknown()),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict();
+export const FactApprovalSchema=z.object({id:z.string().uuid(),actorUserId:z.string().uuid(),documentId:z.string().uuid(),
+  factSha256:z.string().regex(/^[a-f0-9]{64}$/u),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+  kind:z.enum(['fact_decision','topo_export'])}).strict();
+export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:FactValueSchema,
+  factSha256:z.string().regex(/^[a-f0-9]{64}$/u),citation:FactCitationSchema,
+  supportingCitations:z.array(FactCitationSchema).max(500).optional(),
+  alternatives:z.array(z.object({value:FactValueSchema,citation:FactCitationSchema}).strict()).max(100).optional(),
+  decision:z.enum(['pending','approved','rejected','corrected']),reviewerUserId:z.string().uuid().nullable(),
+  approval:FactApprovalSchema.nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
+  sourceLocations:z.array(z.object({pageId:z.string().uuid(),pageNumber:z.number().int(),
+    boxes:z.array(z.object({x:z.number(),y:z.number(),width:z.number(),height:z.number()}).strict()),
+    order:z.array(z.number()).max(4)}).strict()).optional(),
+  repairId:z.string().uuid().optional(),
+  previousValue:z.unknown().optional(),uncertain:z.boolean(),ready:z.boolean()}).strict();
+export const ReviewSubjectSchema=z.object({key:z.string(),kind:z.string(),name:z.string(),section:z.string(),
+  groupKey:z.string().optional(),placeKey:z.string().optional(),
+  rowNumber:z.number().int().positive().optional(),
+  facts:z.array(ReviewFactSchema),ready:z.boolean(),waitingReason:z.string().nullable()}).strict();
+export const PagePresentationSchema=z.object({version:z.literal('review-page-presentation-v1'),
+  rotation:z.union([z.literal(0),z.literal(90),z.literal(180),z.literal(270)]).nullable(),
+  textHeight:z.number().positive().finite().nullable(),
+  regions:z.array(z.object({box:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict(),
+    rotation:z.union([z.literal(0),z.literal(90),z.literal(180),z.literal(270)]),textHeight:z.number().positive().finite()}).strict()).max(1024)
+}).strict();
+export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
+  runId:z.string().uuid().nullable(),displayName:z.string(),status:z.enum(['ready_for_review','processing','approved']),
+  activity:z.string(),processing:z.boolean(),pendingFacts:z.number().int(),nextCheckAt:z.string().datetime({offset:true}).nullable(),
+  reviewRevision:z.string().optional(),columns:z.array(z.object({letter:z.string(),field:z.string()}).strict()).optional(),
+  reviewGroups:z.array(z.object({key:z.string(),title:z.string(),pageIds:z.array(z.string().uuid()),order:z.number().int()}).strict()).optional(),
+  context:z.array(z.object({key:z.string(),groupKey:z.string(),kind:z.enum(['description','history','narrative']),
+    heading:z.string(),text:z.string(),citation:FactCitationSchema,verified:z.boolean()}).strict()).optional(),
+  feedback:z.array(z.object({id:z.string().uuid(),prompt:z.string(),state:z.string(),summary:z.string().nullable(),
+    createdAt:z.string(),targetKeys:z.array(z.string())}).strict()).optional(),
+  subjects:z.array(ReviewSubjectSchema),pages:z.array(z.object({id:z.string().uuid(),pageNumber:z.number().int(),
+    title:z.string().optional(),language:z.string().optional(),role:z.string().optional(),reviewOrder:z.number().int().optional(),
+    width:z.number().nullable().optional(),height:z.number().nullable().optional(),textHeight:z.number().nullable().optional(),
+    presentation:PagePresentationSchema.nullable().optional(),
+    text:z.string(),imageUrl:z.string().nullable(),sourceUrl:z.string().nullable()}).strict()),
+  versions:z.array(z.object({documentId:z.string().uuid(),capturedAt:z.string().datetime({offset:true}),current:z.boolean(),
+    approvedFacts:z.number().int()}).strict()),
+  deliveries:z.array(z.object({id:z.string().uuid(),state:z.string(),errorCode:z.string().nullable(),receipt:z.unknown().nullable()}).strict())}).strict();
+export const FactDecisionInputSchema=z.object({requestId:z.string().uuid(),runId:z.string().uuid(),
+  feedback:z.object({prompt:z.string().max(4000).default(''),reviewRevision:z.string().min(1),
+    mentions:z.array(z.string().regex(/^@[1-9][0-9]*[a-z]*$/u)).max(500).default([])}).strict().optional(),
+  decisions:z.array(z.object({subjectKey:z.string().min(1).max(200),field:z.string().min(1).max(160),
+    factSha256:z.string().regex(/^[a-f0-9]{64}$/u),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+    decision:z.enum(['approved','rejected','corrected']),value:FactValueSchema.optional(),note:z.string().max(4000).default('')}).strict()).min(1).max(500)}).strict();
+export const SourceOverviewSchema=z.object({items:z.array(z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
+  displayName:z.string(),sourceKind:z.enum(['file','web']),sourceUrl:z.string().nullable(),
+  parentSourceId:z.string().uuid().nullable().default(null),originPageUrl:z.string().nullable().default(null),
+  status:z.enum(['ready_for_review','processing','approved']),activity:z.string(),pendingFacts:z.number().int(),
+  processing:z.boolean(),nextCheckAt:z.string().datetime({offset:true}).nullable(),lastApprovedAt:z.string().datetime({offset:true}).nullable()}).strict()),
+  total:z.number().int(),pollAfterMs:z.number().int()}).strict();
+export type FactWorkspace=z.infer<typeof FactWorkspaceSchema>;
+export type SourceFactSubject=z.infer<typeof ReviewSubjectSchema>;
+export type ReviewFact=z.infer<typeof ReviewFactSchema>;
+
+// Immutable source facts enter RockDB intake; canonical curation remains there.
+export const ApprovedFactsEnvelopeSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockingest.approved-facts.v1'),
+  sourceSystem:z.literal('CLIMBING_INGEST'),sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),
+  ingestionRunId:z.string().uuid(),sourceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+  idempotencyKey:z.string().uuid(),submittedByUserId:z.string().uuid(),
+  facts:z.array(z.object({subjectKey:z.string(),subjectKind:z.string(),field:z.string(),value:FactValueSchema,removed:z.boolean(),
+    uncertain:z.boolean(),verificationNote:z.string().nullable(),
+    factSha256:z.string().regex(/^[a-f0-9]{64}$/u),citation:FactCitationSchema,
+    approval:FactApprovalSchema}).strict()).min(1).max(500)}).strict();
+export type ApprovedFactsEnvelope=z.infer<typeof ApprovedFactsEnvelopeSchema>;
