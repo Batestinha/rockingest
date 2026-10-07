@@ -56,7 +56,10 @@ export async function pendingHeavyWork(database) {
           WHERE p.image_storage_path IS NOT NULL AND p.width>0 AND p.height>0 AND r.status IN('completed','processing')
             AND rockingest_automation_allowed() AND rockingest_cycle_allowed(r.id) AND (j.id IS NULL OR j.state IN('queued','running'))`}`,
       [foreground ? 'foreground' : 'background']);
-  const codex = (extra = '') => `WITH due AS MATERIALIZED (
+  const codex = (extra = '') => `WITH run_readiness AS MATERIALIZED (
+      SELECT id,rockingest_page_adjudications_complete(id) AS ready
+      FROM ingestion_runs WHERE status='completed'
+    ), due AS MATERIALIZED (
       SELECT * FROM codex_jobs WHERE workload=ANY($1::text[]) AND state IN('queued','running','rate_limited')
       UNION ALL SELECT DISTINCT ON(workload,resource_type,resource_id) j.* FROM codex_jobs j
         WHERE workload=ANY($1::text[]) AND workload IN('candidate_review','targeted_repair')
@@ -70,9 +73,9 @@ export async function pendingHeavyWork(database) {
       SELECT *, (workload='runtime_review' OR
         (resource_type='training_campaign' AND EXISTS(SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id)
           AND NOT EXISTS(SELECT 1 FROM training_campaign_documents td WHERE td.campaign_id=codex_jobs.resource_id
-            AND NOT rockingest_page_adjudications_complete(td.latest_ingestion_run_id))) OR
-        rockingest_page_adjudications_complete(CASE WHEN resource_type='ingestion_run' THEN resource_id
-          WHEN resource_type='candidate' THEN(SELECT ingestion_run_id FROM candidate_entities WHERE id=resource_id) ELSE NULL END)) AS ready
+            AND NOT COALESCE((SELECT ready FROM run_readiness WHERE id=td.latest_ingestion_run_id),false))) OR
+        COALESCE((SELECT ready FROM run_readiness WHERE id=CASE WHEN resource_type='ingestion_run' THEN resource_id
+          WHEN resource_type='candidate' THEN(SELECT ingestion_run_id FROM candidate_entities WHERE id=resource_id) ELSE NULL END),false)) AS ready
       FROM resources codex_jobs
     ) SELECT d.id,d.created_at,d.state='running' AS active,GREATEST(d.available_at,d.next_retry_at) AS retry_at
       FROM due d JOIN eligibility e USING(workload,resource_type,resource_id) WHERE e.ready ${extra}`;
@@ -87,7 +90,8 @@ export async function pendingHeavyWork(database) {
     FROM topo_record_jobs WHERE state IN('queued','running') OR (state='failed' AND error_code NOT IN('stale_topo_job','stale_topo_inventory')
       AND rockingest_cycle_allowed(ingestion_run_id))`, [], topoGate.ready ? topoVerify : topoGate);
   const candidate = await count(codex(`UNION ALL SELECT r.id,r.created_at,false,NULL::timestamptz
-    FROM ingestion_runs r WHERE r.status='completed' AND rockingest_page_adjudications_complete(r.id)
+    FROM ingestion_runs r WHERE r.status='completed'
+      AND COALESCE((SELECT ready FROM run_readiness WHERE id=r.id),false)
       AND NOT EXISTS(SELECT 1 FROM ocr_retry_jobs retry JOIN ocr_adjudications a ON a.id=retry.adjudication_id
         WHERE a.ingestion_run_id=r.id AND retry.state IN('queued','running'))
       AND EXISTS(SELECT 1 FROM candidate_entities c WHERE c.ingestion_run_id=r.id

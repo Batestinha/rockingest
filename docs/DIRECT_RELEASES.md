@@ -198,6 +198,8 @@ check receipt presence before hashing and stop at the first incomplete page;
 daily recovery checks evidence only for old failed jobs. Fully reviewed documents
 still validate every current page hash. The full completion report and receipt
 digest remain unchanged.
+The probe shares each run's prerequisite result across candidate and targeted
+repair jobs so the same source evidence is validated once per query.
 
 For application-only automation/database changes, a retained runtime may be
 supplied as `--runtime-base ROLE=IMAGE` alongside `--role ROLE`, `--builder NAME`
