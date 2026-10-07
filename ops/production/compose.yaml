@@ -155,6 +155,12 @@ services:
         source: agent_broker_socket
         target: /run/agent-broker
         read_only: true
+      - type: bind
+        source: /run/topomare/workload-summary
+        target: /run/topomare/workload-summary
+        read_only: true
+        bind:
+          create_host_path: false
       - type: volume
         source: immutable_evidence
         target: /var/lib/rockingest/evidence

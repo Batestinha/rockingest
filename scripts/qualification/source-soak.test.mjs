@@ -21,7 +21,7 @@ test('succeeded jobs cannot cover missing current page receipts or presentations
  const result=classifySoak(s);assert.equal(result.complete,false);assert.equal(result.outstanding.missing_page_review,1);assert.equal(result.outstanding.missing_presentation,1);
 });
 test('failed or deferred work and dangling finalization prevent completion',()=>{
- for(const key of ['runtime_review:failed','candidate_review:rate_limited','missing_evidence','finalization']){
+ for(const key of ['runtime_review:failed','candidate_review:rate_limited','missing_evidence','finalization','source_highlights']){
   const s=ready();s.outstanding[key]=1;assert.equal(classifySoak(s).complete,false);
  }
 });

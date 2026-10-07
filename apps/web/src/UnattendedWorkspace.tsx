@@ -4,7 +4,7 @@ import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Typography} from 'antd';
 import {ArrowLeft,Check,CornerDownRight,FilePlus2,Globe2,Plus,Search,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
-import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewSchema} from '@topomare/rockingest-core';
+import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
 import type {z} from 'zod';
 import {ApiError,ingestApi,uploadDocument,type WorkspaceAccess} from './api.js';
 import {factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
@@ -13,6 +13,7 @@ import {FactRows} from './FactRows.js';
 import {subjectTitle,valueText,fieldLabel,rowFields} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
+import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress} from './SourceProgress.js';
 
 const {Title,Text,Paragraph}=Typography;
 export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Approved'} as const;
@@ -21,7 +22,7 @@ export const sourceStatusCopy={ready_for_review:'Extracted facts need a human de
   approved:'No new facts await review. For a URL, monitoring continues and the row shows its next scheduled check.'} as const;
 const errorText=(error:unknown)=>error instanceof Error?error.message:t('The request could not be completed.');
 const date=(value:string|null)=>value?new Date(value).toLocaleString(getPreferences().language === 'pt' ? 'pt-PT' : 'en-GB'):'';
-type Overview=z.infer<typeof SourceOverviewSchema>;
+type Overview=z.infer<typeof SourceOverviewV2Schema>;
 type Defaults=z.infer<typeof SourceDefaultsSchema>;
 type Intake={id:string;file?:File;url?:string;name:string;edition:string;scope:Defaults['scope'];days:number;progress:number;
   sourceId?:string;done?:boolean;error?:string|undefined};
@@ -94,30 +95,43 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
     <Text type="secondary" className="source-origin">{row.parentSourceId?t("PDF linked from this website"):row.sourceKind==='web'?row.sourceUrl:row.originPageUrl?t("Linked PDF"):t("Uploaded file")}</Text>
   </div>;
-  const columns=[{title:t("Source"),key:'name',render:(_:unknown,row:Overview['items'][number])=>name(row)},
-    {title:t("Activity"),key:'activity',render:(_:unknown,row:Overview['items'][number])=><div>{row.status==='ready_for_review'?t("{0} facts await review", row.pendingFacts):row.activity}
-      {row.parentSourceId?<Text type="secondary" className="source-origin">{t(sourceStatus[row.status])}</Text>:null}
-      {row.status==='ready_for_review'&&row.processing?<Text type="secondary" className="source-origin">{row.activity}</Text>:null}</div>},
-    {title:t("Next check"),dataIndex:'nextCheckAt',key:'next',render:(value:string|null)=>value?date(value):'—'},
-    {title:'',key:'open',width:130,render:(_:unknown,row:Overview['items'][number])=><Button type={row.status==='ready_for_review'?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.status==='ready_for_review'?t("Review facts"):t("View source")}</Button>}];
+  const open=(row:Overview['items'][number])=><Button type={row.progress.facts.ready?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.progress.facts.ready?t('Review facts'):t('View source')}</Button>;
+  const columns=[{title:t('Source'),key:'name',width:'25%',render:(_:unknown,row:Overview['items'][number])=><div className="source-progress-stack">{name(row)}{open(row)}</div>},
+    {title:t('Capture and processing'),key:'capture',width:'25%',render:(_:unknown,row:Overview['items'][number])=><SourceCaptureProgress progress={row.progress} kind={row.sourceKind}/>},
+    {title:t('Facts'),key:'facts',width:'20%',render:(_:unknown,row:Overview['items'][number])=><SourceReviewProgress progress={row.progress}/>},
+    {title:t('Activity and blockers'),key:'activity',width:'30%',render:(_:unknown,row:Overview['items'][number])=><SourceActivityProgress progress={row.progress} nextCheckAt={row.nextCheckAt}/>}];
+  const families=data?sourceFamilies(data.items):[];
+  const totals=data?.items.reduce((sum,row)=>({ready:sum.ready+row.progress.facts.ready,waiting:sum.waiting+row.progress.facts.awaitingVerification,
+    defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect')),
+    external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'))}),{ready:0,waiting:0,defects:0,external:0});
   return <div className="sources-home"><div className="page-heading"><div><Title level={2}>{t("Sources")}</Title><Paragraph type="secondary">{t("Add a source. Review its facts when they are ready.")}</Paragraph></div>
     {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
+    {data&&totals?<div className="source-overview-progress" aria-label={t('Progress for sources shown')}>
+      <Text>{t('{0} sources + {1} linked files shown',families.length,data.items.length-families.length)}</Text>
+      <Text strong>{t('{0} facts ready for human review',totals.ready)}</Text><Text>{t('{0} awaiting verification',totals.waiting)}</Text>
+      <Text type={totals.defects?'danger':'secondary'}>{t('{0} sources with processing failures',totals.defects)}</Text>
+      <Text type={totals.external?'warning':'secondary'}>{t('{0} sources with external blockers',totals.external)}</Text>
+      <Text type="secondary">{t('Updated: {0}',date(data.observedAt))}</Text>
+      <Text type={data.host.state==='paused'?'warning':'secondary'}>{t(data.host.state==='paused'?'Host scheduling paused · resource protection':
+        data.host.state==='busy'?'Host worker busy':data.host.state==='idle'?'Host worker idle':'Current host scheduling status unavailable')}</Text>
+      <Text className="source-overview-note" type="secondary">{t('Each row shows its own progress. Linked files are counted separately. Ingestion is complete only when all automated work is finished; human review is separate.')}</Text>
+    </div>:null}
     {!data&&!error?<Spin/>:null}
     {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("Your sources will appear here")}/>:null}
     {data&&(['ready_for_review','processing','approved'] as const).map(status=>{
-      const families=sourceFamilies(data.items).filter(family=>family.status===status),rows=families.flatMap(family=>family.rows);
+      const selected=families.filter(family=>family.status===status),rows=selected.flatMap(family=>family.rows);
       return rows.length?<section key={status} className="source-section">
-        <Title level={4}>{t(sourceStatus[status])} <Text type="secondary">{families.length}</Text></Title><Paragraph type="secondary">{t(sourceStatusCopy[status])}</Paragraph>
-        <Table className="desktop-source-table" size="middle" columns={columns} dataSource={rows} rowKey="sourceId" pagination={false}/>
+        <Title level={4}>{t(status==='approved'?'Automated work complete':sourceStatus[status])} <Text type="secondary">{t('{0} sources + {1} linked files',selected.length,rows.length-selected.length)}</Text></Title>
+        <Paragraph type="secondary">{t(status==='approved'?'All automated stages are complete. Human review decisions are shown separately.':sourceStatusCopy[status])}</Paragraph>
+        <Table className="desktop-source-table source-progress-table" size="middle" columns={columns} dataSource={rows} rowKey="sourceId" pagination={false}/>
         <div className="mobile-source-list">{rows.map(row=><article className={row.parentSourceId?'mobile-source source-child':'mobile-source'} key={row.sourceId}>
           {name(row)}
-          {row.parentSourceId?<Text type="secondary">{t(sourceStatus[row.status])}</Text>:null}
-          <Paragraph>{row.status==='ready_for_review'?t("{0} facts await review", row.pendingFacts):row.activity}
-            {row.status==='ready_for_review'&&row.processing?<Text type="secondary" className="source-origin">{row.activity}</Text>:null}</Paragraph>
-          {row.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(row.nextCheckAt)}</Paragraph>:null}
-          <Button block type={row.status==='ready_for_review'?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.status==='ready_for_review'?t("Review facts"):t("View source")}</Button>
+          <SourceCaptureProgress progress={row.progress} kind={row.sourceKind}/>
+          <SourceReviewProgress progress={row.progress}/>
+          <SourceActivityProgress progress={row.progress} nextCheckAt={row.nextCheckAt}/>
+          {open(row)}
         </article>)}</div></section>:null;
     })}
     {data&&data.total>30?<Pagination current={offset/30+1} pageSize={30} total={data.total} showSizeChanger={false} onChange={page=>setOffset((page-1)*30)}/>:null}

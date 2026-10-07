@@ -16,10 +16,23 @@ import tempfile
 from PIL import Image
 
 RENDERER = 'captured-html-print-v1'
+LOCATION_RECIPE = 'captured-html-print-locations-v1'
 MAX_BYTES = 32 * 1024 * 1024
+MAX_LOCATION_BYTES = 2 * 1024 * 1024
 
 
 def render(page, store) -> None:
+    data, locations = render_bytes(page)
+    with Image.open(io.BytesIO(data)) as image:
+        page.visual_width, page.visual_height = image.size
+    stored = store.put_blob(data)
+    page.screenshot_sha256 = stored.sha256
+    page.screenshot_storage_path = stored.storage_path
+    page.visual_size_bytes = stored.size_bytes
+    page.visual_locations = locations
+
+
+def render_bytes(page) -> tuple[bytes, dict]:
     # The renderer receives only normalized captured HTML and explicitly
     # captured image blobs in private scratch. Its fetcher has no network/file
     # fallback and it does not execute JavaScript.
@@ -58,11 +71,56 @@ def render(page, store) -> None:
         with Image.open(io.BytesIO(data)) as image:
             if image.format!='PNG' or image.width*image.height>20_000_000:
                 raise ValueError('Captured HTML visual rendering exceeded image bounds')
-            page.visual_width,page.visual_height=image.size
-        stored=store.put_blob(data)
-        page.screenshot_sha256=stored.sha256
-        page.screenshot_storage_path=stored.storage_path
-        page.visual_size_bytes=stored.size_bytes
+            width, height = image.size
+        locations_path = root/'locations.json'
+        if not locations_path.is_file() or locations_path.stat().st_size > MAX_LOCATION_BYTES:
+            raise ValueError('Captured HTML location output exceeded bounds')
+        locations = json.loads(locations_path.read_text())
+        if locations['width'] != width or locations['height'] != height:
+            raise ValueError('Captured HTML locations have different image dimensions')
+        return data, {**locations, 'version': LOCATION_RECIPE,
+                      'normalizedHtmlSha256': page.normalized_sha256,
+                      'imageSha256': hashlib.sha256(data).hexdigest()}
+
+
+def rendered_locations(html, document, width: int, height: int) -> dict:
+    """Read actual layout rectangles from the pinned WeasyPrint 70 renderer.
+
+    The private box tree is version-pinned and qualified against the unchanged
+    rendered PNG. DOM paths bind repeated text to its exact retained element.
+    """
+    paths = {}
+    def visit(element, path):
+        paths[element] = path
+        counts = {}
+        for child in element:
+            if not isinstance(child.tag, str):
+                continue
+            tag = child.tag.rsplit('}', 1)[-1].lower()
+            counts[tag] = counts.get(tag, 0) + 1
+            part = f'{tag}:nth-of-type({counts[tag]})'
+            visit(child, f'{path} > {part}' if path else part)
+    visit(html.etree_element, '')
+    segments = []
+    top = 0
+    for page in document.pages:
+        for box in page._page_box.descendants():
+            text = getattr(box, 'text', None)
+            path = paths.get(getattr(box, 'element', None))
+            if not isinstance(text, str) or not text.strip() or not path:
+                continue
+            left, y = max(0, box.position_x), max(0, box.position_y)
+            right = min(width, box.position_x + box.width)
+            bottom = min(page.height, box.position_y + box.height)
+            if right <= left or bottom <= y:
+                continue
+            segments.append({'domPath': path, 'text': text, 'boundingBox': {
+                'x': left/width, 'y': (top+y)/height,
+                'width': (right-left)/width, 'height': (bottom-y)/height}})
+            if len(segments) > 8192:
+                raise ValueError('Captured HTML location count exceeded bounds')
+        top += page.height
+    return {'width': width, 'height': height, 'segments': segments}
 
 
 def main() -> None:
@@ -78,7 +136,8 @@ def main() -> None:
             asset=assets.get(url)
             if not asset:raise ValueError('Resource was not captured')
             return URLFetcherResponse(url,(root/asset['path']).read_bytes(),{'Content-Type':asset['mime']})
-    document=HTML(string=(root/'source.html').read_text(),url_fetcher=CapturedURLFetcher()).render(stylesheets=[CSS(string='''
+    html=HTML(string=(root/'source.html').read_text(),url_fetcher=CapturedURLFetcher())
+    document=html.render(stylesheets=[CSS(string='''
       @page {size:1200px 1700px;margin:32px;} body {font-family:DejaVu Sans;font-size:16px;}
       table {border-collapse:collapse;} th,td {border:1px solid #bbb;padding:5px;}
       img {max-width:100%;height:auto;} pre {white-space:pre-wrap;}
@@ -96,6 +155,10 @@ def main() -> None:
         canvas.paste(image,(0,top));top+=image.height;image.close()
     output=io.BytesIO();canvas.save(output,format='PNG');data=output.getvalue()
     if len(data)>MAX_BYTES:raise ValueError('Rendered HTML exceeds byte bound')
+    locations = json.dumps(rendered_locations(html, document, width, height))
+    if len(locations.encode()) > MAX_LOCATION_BYTES:
+        raise ValueError('Captured HTML location output exceeded bounds')
+    (root/'locations.json').write_text(locations)
     sys.stdout.buffer.write(data)
 
 

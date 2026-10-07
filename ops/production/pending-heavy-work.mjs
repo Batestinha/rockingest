@@ -38,7 +38,18 @@ export async function pendingHeavyWork(database) {
       WHERE monitoring_status='active' AND next_check_at<=now() AND NOT EXISTS(
         SELECT 1 FROM web_source_checks c WHERE c.web_source_id=s.id AND c.status IN('queued','processing'))
       UNION ALL SELECT id,created_at,COALESCE(state='running' AND lease_expires_at>now(),false),available_at
-        FROM qr_capture_requests WHERE state IN('queued','running')`}`);
+        FROM qr_capture_requests WHERE state IN('queued','running')
+      UNION ALL SELECT p.id,p.created_at,false,f.last_at+interval '5 minutes' FROM source_pages p
+        LEFT JOIN LATERAL(SELECT count(*) AS attempts,max(created_at) AS last_at FROM extraction_artifacts a
+          WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1-failure'
+            AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
+            AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256') f ON true
+        WHERE p.artifact->'webSnapshot'->'visualEvidence'->>'renderer'='captured-html-print-v1'
+          AND p.artifact->'webSnapshot'->'visualEvidence'->'locations'->>'version' IS DISTINCT FROM 'captured-html-print-locations-v1'
+          AND rockingest_automation_allowed() AND rockingest_cycle_allowed(p.ingestion_run_id) AND f.attempts<3
+          AND NOT EXISTS(SELECT 1 FROM extraction_artifacts a WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1'
+            AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
+            AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256')`}`);
   const ingestion = async (foreground) => count(`SELECT id,created_at,
       COALESCE(status='processing' AND lease_expires_at>now(),false) AS active,NULL::timestamptz AS retry_at
       FROM ingestion_runs r WHERE service_class=$1 AND (status IN('queued','processing') OR

@@ -94,7 +94,12 @@ export async function boundFactWorkspace(client:EvidenceClient,sourceId:string,r
   const run=(await client.query(`SELECT r.*,c.state AS cycle_state FROM ingestion_runs r LEFT JOIN source_cycles c ON c.id=r.id
     WHERE r.source_document_id=$1 ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,[documentId])).rows[0] as Row|undefined;
   if(!run)return {...empty,sourceSha256:document.sha256};
-  const pages=(await client.query(`SELECT p.*,(SELECT a.payload->'presentation' FROM source_page_presentation_jobs j JOIN extraction_artifacts a ON a.id=j.artifact_id
+  const pages=(await client.query(`SELECT p.*,(SELECT a.payload->'locations' FROM extraction_artifacts a
+      WHERE a.source_page_id=p.id AND a.ingestion_run_id=p.ingestion_run_id AND a.artifact_type='captured-html-print-locations-v1'
+        AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
+        AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256'
+      ORDER BY a.created_at DESC,a.id DESC LIMIT 1) AS visual_locations,
+    (SELECT a.payload->'presentation' FROM source_page_presentation_jobs j JOIN extraction_artifacts a ON a.id=j.artifact_id
       WHERE j.source_page_id=p.id AND j.state='succeeded' AND j.recipe_version='review-page-presentation-v1'
         AND j.source_sha256=$2 ORDER BY j.created_at DESC LIMIT 1) AS display_presentation,(SELECT payload->'artifact' FROM extraction_artifacts WHERE source_page_id=p.id AND artifact_type='ocr_adjudicated_page_v1' ORDER BY created_at DESC,id DESC LIMIT 1) AS presentation_artifact,rockingest_page_review_complete(p.id) AS verified,
     rockingest_review_input_sha256(p.id) AS input_sha256,

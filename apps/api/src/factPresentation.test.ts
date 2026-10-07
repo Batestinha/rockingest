@@ -2,6 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {FactWorkspace} from '@topomare/rockingest-core';
 import {locateCitation,presentWorkspace,validBox,citationLocations} from './factPresentation.js';
+
+test('current HTML print captures resolve exact text to retained layout boxes, including wrapped table rows',()=>{
+  const hash='a'.repeat(64),html='b'.repeat(64);
+  const segments=[{domPath:'body:nth-of-type(1) > h1:nth-of-type(1)',text:'Bikini',boundingBox:{x:.03,y:.02,width:.2,height:.01}},
+    {domPath:'body:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2)',text:'Trikini',boundingBox:{x:.1,y:.2,width:.15,height:.01}},
+    {domPath:'body:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2)',text:'6c+/7a',boundingBox:{x:.3,y:.2,width:.1,height:.01}}];
+  const locations={version:'captured-html-print-locations-v1',imageSha256:hash,normalizedHtmlSha256:html,width:1200,height:3400,segments};
+  const page={id:'page',page_number:1,width:1200,height:3400,visual_locations:locations,
+    artifact:{webSnapshot:{normalizedHtml:{sha256:html},visualEvidence:{renderer:'captured-html-print-v1',sha256:hash}}}};
+  assert.deepEqual(locateCitation({sourceText:'Trikini | 6c+/7a',locator:{domPath:'old-capture-path'}},page).boxes,segments.slice(1).map(s=>s.boundingBox));
+  assert.deepEqual(locateCitation({sourceText:'Trikini | 6c+/7a'},{...page,visual_locations:{...locations,imageSha256:'c'.repeat(64)}}).boxes,[]);
+  assert.deepEqual(locateCitation({sourceText:'Trikini | 6c+/7a'},{...page,visual_locations:{...locations,segments:[...segments,...segments]}}).boxes,[],'ambiguous text is never assigned a guessed rectangle');
+});
+test('HTML table cells split across printed sheets keep their source column order',()=>{
+  const path='body:nth-of-type(1) > main:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1)';
+  const segment=(cell:number,text:string,y:number)=>({domPath:`${path} > td:nth-of-type(${cell})`,text,boundingBox:{x:.1*cell,y,width:.1,height:.01}});
+  const segments=[segment(1,'Paulo Roxo,',.48),segment(2,'6c',.48),segment(1,'Yolanda Safont',.51)];
+  const page={id:'p',page_number:1,width:1200,height:3400,artifact:{webSnapshot:{normalizedHtml:{sha256:'b'},
+    visualEvidence:{renderer:'captured-html-print-v1',sha256:'a',locations:{version:'captured-html-print-locations-v1',imageSha256:'a',normalizedHtmlSha256:'b',width:1200,height:3400,segments}}},
+    tables:[{tableKey:'t',rows:[{rowIndex:0,domPath:path,cells:[1,2].map((n)=>({columnIndex:n-1,domPath:`${path} > td:nth-of-type(${n})`}))}]}]}};
+  assert.equal(locateCitation({sourceText:'Paulo Roxo, Yolanda Safont | 6c',locator:{tableKey:'t',rowIndex:0,domPath:path}},page).boxes.length,3);
+});
 import {resolveFeedback} from './factFeedback.js';
 import {exactRepairCoverage} from './factFeedbackRepair.js';
 

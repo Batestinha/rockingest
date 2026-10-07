@@ -58,6 +58,7 @@ const reviewRead = { permission: "review" as const, resourceType: "review" };
 
 export const WORKSPACE_ROUTE_RULES: readonly WorkspaceRouteRule[] = [
   route('GET','/sources-overview','/api/internal/sources-overview',{permission:'read',resourceType:'source'}),
+  route('GET','/sources-overview/v2','/api/internal/sources-overview/v2',{permission:'read',resourceType:'source'}),
   route('GET',`/sources/${UUID_PART}/facts`,m=>`/api/internal/sources/${m[1]}/facts`,{permission:'read',resourceType:'source',resourceId:m=>m[1]!}),
   route('POST',`/sources/${UUID_PART}/fact-decisions`,m=>`/api/internal/sources/${m[1]}/fact-decisions`,{permission:'review',resourceType:'source',resourceId:m=>m[1]!,mutation:true,auditAction:'source.fact.decisions'}),
   route('PATCH',`/sources/${UUID_PART}/label`,m=>`/api/internal/sources/${m[1]}/label`,{permission:'operate',resourceType:'source',resourceId:m=>m[1]!,mutation:true,auditAction:'source.label'}),

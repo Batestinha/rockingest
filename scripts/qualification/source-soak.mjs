@@ -82,6 +82,11 @@ export async function observeSoak(database,{captureId,webSourceId,evidenceRoot='
     const outstanding={};
     for(const job of jobs){const key=job.workload+':'+job.state;outstanding[key]=(outstanding[key]??0)+1;}
     const counters={
+      source_highlights:`SELECT count(*)::int n FROM source_pages p WHERE p.artifact->'webSnapshot'->'visualEvidence'->>'renderer'='captured-html-print-v1'
+        AND p.artifact->'webSnapshot'->'visualEvidence'->'locations'->>'version' IS DISTINCT FROM 'captured-html-print-locations-v1'
+        AND NOT EXISTS(SELECT 1 FROM extraction_artifacts a WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1'
+          AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
+          AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256')`,
       preparation_jobs:"SELECT count(*)::int n FROM capture_preparation_jobs WHERE state IN('queued','running')",
       ingestion_jobs:"SELECT count(*)::int n FROM ingestion_runs WHERE status IN('queued','processing')",
       ocr_retry:"SELECT count(*)::int n FROM ocr_retry_jobs WHERE state IN('queued','running','failed')",
@@ -112,6 +117,7 @@ export async function observeSoak(database,{captureId,webSourceId,evidenceRoot='
     const paused=(await database.query("SELECT COALESCE((SELECT state='suspended' FROM source_automation_controls WHERE singleton),false) AS paused")).rows[0].paused;
     // Completion between samples is still work and restarts the quiet window.
     const activityTables=[
+      ['extraction_artifacts',['created_at']],
       ['ingestion_runs',['created_at','started_at','checkpoint_at','completed_at']],
       ['web_source_checks',['created_at','updated_at','heartbeat_at','completed_at']],
       ['codex_jobs',['created_at','updated_at','finished_at']],['topo_record_jobs',['created_at','updated_at']],

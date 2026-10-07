@@ -1,0 +1,146 @@
+import {SourceProgressSchema,type SourceProgress,type FactWorkspace} from '@topomare/rockingest-core';
+import {evidenceDate,type EvidenceClient} from './evidenceReviewStore.js';
+import {factActivityState,type FactActivityState} from './factActivity.js';
+
+type Row=Record<string,any>;
+const count=(value:unknown)=>Math.max(0,Number(value)||0);
+const timestamp=(value:unknown)=>value?evidenceDate(value):null;
+const total=(value:unknown)=>value===null||value===undefined?null:count(value);
+
+export function progressIssue(reason:string,stage:string,retryAt:string|null=null):SourceProgress['issues'][number]{
+  const common={stage,code:reason,count:1,retryAt};
+  if(reason==='automation_paused')return {...common,kind:'paused',message:'Background processing is paused'};
+  if(reason==='agent_account_cooldown')return {...common,kind:'wait',message:'Provider cooldown; automatic retry pending'};
+  if(reason==='connection_check_required')return {...common,kind:'wait',message:'Waiting for an automatic provider connection check'};
+  if(reason==='retry_backoff')return {...common,kind:'wait',message:'Waiting for an automatic retry'};
+  if(reason==='agent_assignment_unavailable')return {...common,kind:'external',message:'No available provider account for this task'};
+  if(reason.startsWith('agent_auth_'))return {...common,kind:'external',message:'Provider authentication is unavailable for this task'};
+  return {...common,kind:'defect',message:stage==='Preparation'?'Source preparation failed':
+    stage==='Capture'?'Website capture failed':stage==='Extraction'?'Source extraction failed':'Automated processing failed'};
+}
+
+/** Counts are durable results, never elapsed-time estimates or job-heartbeat progress. */
+export function projectSourceProgress(workspace:FactWorkspace,kind:'file'|'web',row:Row,
+  state:FactActivityState,jobs:Row[]):SourceProgress{
+  const pending=workspace.subjects.flatMap(subject=>subject.facts).filter(fact=>['pending','corrected'].includes(fact.decision));
+  const facts={ready:pending.filter(fact=>fact.ready).length,awaitingVerification:pending.filter(fact=>!fact.ready).length,
+    reviewed:workspace.subjects.flatMap(subject=>subject.facts).filter(fact=>['approved','rejected'].includes(fact.decision)).length};
+  const expected=total(row.expected_pages??row.prepared_pages??(kind==='web'?row.snapshot_pages:row.preparation_total));
+  const captured=kind==='web'?total(row.captured_pages??row.snapshot_pages):expected;
+  const captureDone=kind==='web'?Boolean(row.snapshot_id)&&row.snapshot_status==='completed'&&
+    !['queued','processing','failed'].includes(row.check_status):Boolean(workspace.documentId);
+  const captureState=kind==='web'?(row.check_status==='failed'?'failed':captureDone?'complete':
+    row.check_status==='processing'?'capturing':'queued'):
+    captureDone?'complete':row.preparation_state==='failed'||row.capture_state==='failed'?'failed':'preparing';
+  const issues:SourceProgress['issues']=[];
+  if(state.paused||row.monitoring_status==='paused'||['suspended','ended'].includes(row.cycle_state))
+    issues.push(progressIssue('automation_paused','Processing'));
+  if(captureState==='failed')issues.push(progressIssue(String(kind==='web'?'capture_failed':row.preparation_error??'preparation_failed'),
+    kind==='web'?'Capture':'Preparation'));
+  if(row.run_status==='failed')issues.push(progressIssue('ingestion_failed','Extraction'));
+  if(row.pipeline_error)issues.push(progressIssue(String(row.pipeline_error),'Finalization',timestamp(row.pipeline_retry)));
+  for(const job of state.jobs){
+    const stage=job.kind==='topo'?'Source verification':'Fact checks';
+    if(job.lastFailureCode&&!job.lastFailureCode.startsWith('agent_'))
+      issues.push(progressIssue(job.lastFailureCode,stage,job.retryAt??null));
+    else if(job.reason)issues.push(progressIssue(job.reason,stage,job.retryAt??null));
+  }
+  for(const job of jobs.filter(job=>job.state==='failed'))
+    issues.push(progressIssue(String(job.error_code??'processing_failed'),String(job.stage),timestamp(job.retry_at)));
+  const grouped=new Map<string,SourceProgress['issues'][number]>();
+  for(const issue of issues){const key=[issue.kind,issue.stage,issue.code,issue.retryAt].join(':');
+    const previous=grouped.get(key);if(previous)previous.count++;else grouped.set(key,{...issue});}
+  const remaining:SourceProgress['remaining']=[];
+  const add=(stage:string,n:number)=>{if(n>0)remaining.push({stage,count:n});};
+  if(!captureDone)add(kind==='web'?'Capture':'Preparation',1);
+  if(expected===null)add('Extraction pending',row.run_status==='completed'?0:1);
+  else add('Pages to extract',Math.max(0,expected-count(row.extracted_pages)));
+  add('Page checks',Math.max(0,(expected??count(row.extracted_pages))-count(row.verified_pages)));
+  add('Evidence presentation',Math.max(0,(expected??count(row.extracted_pages))-count(row.presented_pages)));
+  for(const stage of new Set(jobs.map(job=>String(job.stage)).filter(stage=>stage!=='Evidence presentation')))add(stage,jobs.filter(job=>job.stage===stage).length);
+  add('Fact checks',state.jobs.filter(job=>job.kind==='review').length);
+  if(row.topo_state!=='succeeded'||!row.topo_verified)add('Source verification',1);
+  if(row.pipeline_error)add('Finalization',1);
+  if(row.copy_required&&!row.copy_ready)add('Prepared source transfer',1);
+  if(workspace.processing&&remaining.length===0)add('Automated processing',1);
+  const complete=!workspace.processing&&captureDone&&row.run_status==='completed'&&expected!==null&&
+    remaining.length===0&&facts.awaitingVerification===0&&issues.length===0;
+  let activity=workspace.activity;
+  if(!captureDone&&kind==='file')activity=row.preparation_active===true?'Preparing the received file':'Waiting for file preparation';
+  else if(row.run_status==='queued')activity='Waiting for an extraction slot';
+  if(state.jobs.some(job=>job.state==='running'))activity='Reviewing facts and source coverage';
+  if(complete)activity='Automated work complete';
+  return SourceProgressSchema.parse({capture:{state:captureState,pages:captured,totalPages:captureDone?captured:null,
+    discoveredPages:kind==='web'?captured===null?null:captured+count(row.queued_pages):null,bytesReceived:total(row.size_bytes)},
+    extraction:{completed:count(row.extracted_pages),total:expected},
+    verification:{completed:count(row.verified_pages),total:expected},
+    presentation:{completed:count(row.presented_pages),total:expected},facts,automatedComplete:complete,activity,
+    lastProgressAt:timestamp(row.last_progress_at),remaining,issues:[...grouped.values()]});
+}
+
+export async function sourceProgress(client:EvidenceClient,workspace:FactWorkspace,kind:'file'|'web'){
+  const row=(await client.query(`SELECT r.status AS run_status,r.page_count AS expected_pages,cycle.state AS cycle_state,
+    c.state AS capture_state,c.size_bytes,j.state AS preparation_state,j.error_code AS preparation_error,
+    j.state='running' AND j.lease_expires_at>now() AS preparation_active,
+    j.checkpoint->>'totalPages' AS preparation_total,
+    (SELECT jsonb_array_length(page_mapping) FROM source_cleanup_receipts WHERE source_document_id=$2 ORDER BY created_at DESC LIMIT 1) AS prepared_pages,
+    w.monitoring_status,s.id AS snapshot_id,s.status AS snapshot_status,s.page_count AS snapshot_pages,k.status AS check_status,
+    jsonb_array_length(cp.checkpoint_json->'pages') AS captured_pages,jsonb_array_length(cp.checkpoint_json->'queue') AS queued_pages,
+    (SELECT count(*)::int FROM source_pages WHERE ingestion_run_id=$3) AS extracted_pages,
+    (SELECT count(*)::int FROM source_pages WHERE ingestion_run_id=$3 AND rockingest_page_review_complete(id)) AS verified_pages,
+    (SELECT count(*)::int FROM source_pages p WHERE p.ingestion_run_id=$3 AND EXISTS(
+      SELECT 1 FROM source_page_presentation_jobs j WHERE j.source_page_id=p.id AND j.state='succeeded'
+        AND j.source_sha256=d.sha256 AND j.artifact_id IS NOT NULL)) AS presented_pages,
+    t.state AS topo_state,v.verification_receipt->>'ready'='true' AS topo_verified,
+    $4::boolean AS copy_required,EXISTS(SELECT 1 FROM source_copy_receipts copy
+      WHERE copy.source_document_id=d.id AND copy.prepared_sha256=d.sha256) AS copy_ready,
+    g.error_code AS pipeline_error,g.next_retry_at AS pipeline_retry,
+    greatest((SELECT max(created_at) FROM source_pages WHERE ingestion_run_id=$3),
+      (SELECT max(created_at) FROM extraction_artifacts WHERE ingestion_run_id=$3 AND artifact_type='captured-html-print-locations-v1'),
+      (SELECT max(x.created_at) FROM runtime_review_completion_receipts x JOIN source_pages p ON p.id=x.source_page_id WHERE p.ingestion_run_id=$3),
+      (SELECT max(p.created_at) FROM topo_model_passes p WHERE p.job_id=t.id),
+      (SELECT max(completed_at) FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$3 AND j.state='succeeded'),
+      (SELECT max(created_at) FROM source_cleanup_receipts WHERE source_document_id=$2),
+      (SELECT max(created_at) FROM processing_checkpoints WHERE resource_type='capture' AND resource_id=c.id
+        AND COALESCE((evidence->>'completedPages')::int,0)>0),
+      cp.updated_at,s.captured_at,c.created_at,d.created_at) AS last_progress_at
+    FROM (SELECT 1) seed LEFT JOIN source_documents d ON d.id=$2
+    LEFT JOIN ingestion_runs r ON r.id=$3 LEFT JOIN source_cycles cycle ON cycle.id=r.id
+    LEFT JOIN LATERAL(SELECT * FROM source_captures WHERE id=$1 OR source_document_id=$2 ORDER BY created_at DESC LIMIT 1)c ON true
+    LEFT JOIN LATERAL(SELECT * FROM capture_preparation_jobs WHERE capture_id=c.id ORDER BY attempt DESC LIMIT 1)j ON true
+    LEFT JOIN web_sources w ON w.id=$1
+    LEFT JOIN LATERAL(SELECT * FROM web_snapshots WHERE web_source_id=w.id AND source_document_id=$2 ORDER BY captured_at DESC,id DESC LIMIT 1)s ON true
+    LEFT JOIN LATERAL(SELECT * FROM web_source_checks WHERE web_source_id=w.id ORDER BY created_at DESC,id DESC LIMIT 1)k ON true
+    LEFT JOIN web_capture_checkpoints cp ON cp.check_id=k.id
+    LEFT JOIN LATERAL(SELECT * FROM topo_record_jobs WHERE ingestion_run_id=$3 ORDER BY created_at DESC,id DESC LIMIT 1)t ON true
+    LEFT JOIN topo_record_revisions v ON v.id=t.revision_id LEFT JOIN source_pipeline_progress g ON g.ingestion_run_id=$3`,
+  [workspace.sourceId,workspace.documentId,workspace.runId,
+    Boolean(process.env.ROCKDB_SOURCE_COPY_ORIGIN&&process.env.ROCKDB_SOURCE_COPY_TOKEN_FILE)])).rows[0]??{};
+  const state=workspace.runId?await factActivityState(client,workspace.runId):{
+    jobs:[],paused:(await client.query("SELECT state='suspended' AS paused FROM source_automation_controls WHERE singleton")).rows[0]?.paused===true};
+  const jobs=workspace.runId?(await client.query(`SELECT 'Evidence presentation' AS stage,j.state,j.error_code,j.available_at AS retry_at
+      FROM source_page_presentation_jobs j JOIN source_pages p ON p.id=j.source_page_id WHERE p.ingestion_run_id=$1 AND j.state<>'succeeded'
+    UNION ALL SELECT 'Text recovery',j.state,j.error_code,NULL::timestamptz FROM ocr_retry_jobs j JOIN ocr_adjudications a ON a.id=j.adjudication_id
+      WHERE a.ingestion_run_id=$1 AND j.state<>'succeeded'
+    UNION ALL SELECT 'Fact corrections',j.state,j.error_code,j.next_retry_at FROM fact_correction_jobs j JOIN fact_decisions d ON d.id=j.decision_id
+      WHERE d.ingestion_run_id=$1 AND j.state NOT IN('succeeded','cancelled')
+    UNION ALL SELECT 'Linked evidence',state,error_code,available_at FROM qr_capture_requests WHERE ingestion_run_id=$1 AND state<>'succeeded'
+    UNION ALL SELECT 'Evidence computation',j.state,j.error_code,NULL::timestamptz FROM evidence_computation_jobs j
+      JOIN review_subject_revisions v ON v.subject_id=j.subject_id AND v.revision=j.expected_revision
+      WHERE $2::uuid=ANY(v.source_document_ids) AND j.state<>'succeeded'
+    UNION ALL SELECT 'Approved fact delivery',CASE WHEN error_code IS NULL THEN 'queued' ELSE 'failed' END,error_code,next_attempt_at
+      FROM approved_delivery_outbox WHERE source_document_id=$2 AND state<>'delivered'
+    UNION ALL SELECT 'Source highlights',CASE WHEN f.attempts>0 THEN 'failed' ELSE 'queued' END,'source_location_render_failed',
+      CASE WHEN f.attempts<3 THEN f.last_at+interval '5 minutes' END
+      FROM source_pages p LEFT JOIN LATERAL(SELECT count(*) AS attempts,max(created_at) AS last_at FROM extraction_artifacts a
+        WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1-failure'
+          AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
+          AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256')f ON true
+      WHERE p.ingestion_run_id=$1 AND p.artifact->'webSnapshot'->'visualEvidence'->>'renderer'='captured-html-print-v1'
+        AND p.artifact->'webSnapshot'->'visualEvidence'->'locations'->>'version' IS DISTINCT FROM 'captured-html-print-locations-v1'
+        AND NOT EXISTS(SELECT 1 FROM extraction_artifacts a WHERE a.source_page_id=p.id AND a.artifact_type='captured-html-print-locations-v1'
+          AND a.payload->>'imageSha256'=p.artifact->'webSnapshot'->'visualEvidence'->>'sha256'
+          AND a.payload->>'normalizedHtmlSha256'=p.artifact->'webSnapshot'->'normalizedHtml'->>'sha256')`,
+  [workspace.runId,workspace.documentId])).rows:[];
+  return projectSourceProgress(workspace,kind,row,state,jobs);
+}

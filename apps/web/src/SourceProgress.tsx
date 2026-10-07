@@ -1,0 +1,56 @@
+import {Progress,Tag,Typography} from 'antd';
+import type {SourceProgress} from '@topomare/rockingest-core';
+import {t} from './i18n.js';
+import {getPreferences} from './workspace-preferences.js';
+
+const {Text}=Typography;
+const date=(value:string)=>new Date(value).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB');
+export function progressAge(value:string|null,now=Date.now()){
+  if(!value)return t('No progress recorded yet');
+  const minutes=Math.max(0,Math.floor((now-new Date(value).getTime())/60000));
+  return minutes<1?t('less than a minute ago'):minutes<60?t('{0} min ago',minutes):t('{0} h {1} min ago',Math.floor(minutes/60),minutes%60);
+}
+function PageStage({label,stage}:{label:string;stage:SourceProgress['extraction']}){
+  return <div className="source-page-stage"><Text>{t(label)}: <strong>{stage.completed}</strong>{stage.total===null?
+    <> · {t('total not known yet')}</>:<> / {stage.total} {t('pages')}</>}</Text>
+    {stage.total!==null&&stage.total>0?<Progress size="small" percent={Math.min(100,stage.completed/stage.total*100)} showInfo={false}/>:null}</div>;
+}
+export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress;kind:'file'|'web'}){
+  const c=p.capture;
+  return <div className="source-progress-stack">
+    <div>{kind==='file'?<><Text strong>{t('File received')}</Text>{c.bytesReceived!==null?<Text> · {(c.bytesReceived/1048576).toLocaleString(undefined,{maximumFractionDigits:1})} MiB</Text>:null}
+      {c.state!=='complete'?<Text className="source-progress-line" type={c.state==='failed'?'danger':'secondary'}>{t(c.state==='failed'?'Preparation failed':'Preparation pending')}</Text>:null}</>:
+      <><Text>{t('Captured')}: <strong>{c.pages??0}</strong>{c.totalPages!==null?<> / {c.totalPages} {t('pages')}</>:<> {t('pages')} · {t('scope still being discovered')}</>}</Text>
+        {c.totalPages===null&&c.discoveredPages!==null?<Text className="source-progress-line" type="secondary">{t('{0} discovered pages still to capture',Math.max(0,c.discoveredPages-(c.pages??0)))}</Text>:null}</>}
+    </div>
+    <PageStage label="Extracted" stage={p.extraction}/>
+    <PageStage label="Page checks complete" stage={p.verification}/>
+    <PageStage label="Evidence display ready" stage={p.presentation}/>
+  </div>;
+}
+export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
+  return <div className="source-progress-stack">
+    <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} ready for human review',p.facts.ready)}</Text>
+    <Text>{t('{0} awaiting verification',p.facts.awaitingVerification)}</Text>
+    <Text type="secondary">{t('{0} reviewed by a person',p.facts.reviewed)}</Text>
+  </div>;
+}
+const issueLabels={defect:'Processing failure',external:'External blocker',wait:'Expected wait',paused:'Paused'} as const;
+const issueColors={defect:'red',external:'orange',wait:'blue',paused:'gold'} as const;
+export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:SourceProgress;nextCheckAt:string|null}){
+  return <div className="source-progress-stack">
+    <Text strong>{t(p.activity)}</Text>
+    {p.linkedSources.total>0?<Text>{t('Linked files fully ingested: {0} / {1}',p.linkedSources.complete,p.linkedSources.total)}</Text>:null}
+    {p.automatedComplete?<Tag color="green">{t('100% ingested · 0 automated work left')}</Tag>:null}
+    {p.issues.map((issue,index)=><div key={index} className={`source-progress-issue source-progress-issue-${issue.kind}`}>
+      <Tag color={issueColors[issue.kind]}>{t(issueLabels[issue.kind])}{issue.count>1?` × ${issue.count}`:''}</Tag>
+      <Text className="source-progress-line">{t(issue.stage)}: {t(issue.message)}</Text>
+      <Text className="source-progress-line" type="secondary">{issue.retryAt?t('Automatic retry: {0}',date(issue.retryAt)):
+        t(issue.kind==='wait'?'Automatic scheduling; no retry time reported':'No automatic retry time reported')}</Text>
+      {issue.kind==='defect'?<Text className="source-progress-line source-error-code" type="secondary">{issue.code}</Text>:null}
+    </div>)}
+    {p.remaining.length?<Text className="source-progress-line">{t('Work remaining')}: {p.remaining.map(item=>`${t(item.stage)}: ${item.count}`).join(' · ')}</Text>:null}
+    <Text className="source-progress-line" type="secondary">{t('Last progress')}: {progressAge(p.lastProgressAt)}{p.lastProgressAt?<span className="source-progress-line">{date(p.lastProgressAt)}</span>:null}</Text>
+    {nextCheckAt?<Text className="source-progress-line" type="secondary">{t('Next website recheck')}: {date(nextCheckAt)}</Text>:null}
+  </div>;
+}

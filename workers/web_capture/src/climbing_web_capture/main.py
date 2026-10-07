@@ -13,6 +13,7 @@ from .models import CheckJob
 from .storage import ContentAddressedStore
 from .heavy_job import heavy_job_lease
 from .qr_capture import QrCaptureWorker
+from .visual_locations import VisualLocationWorker
 
 logger = logging.getLogger("climbing_web_capture")
 
@@ -138,6 +139,7 @@ def main() -> None:
     store = ContentAddressedStore(config.storage_dir)
     engine = WebCaptureEngine(config=config, store=store,checkpoint_load=database.load_checkpoint,checkpoint_save=database.save_checkpoint)
     qr_capture = QrCaptureWorker(database,config,store)
+    visual_locations = VisualLocationWorker(database,store)
     shutdown = ShutdownState()
 
     def request_shutdown(_signum: int, _frame: object) -> None:
@@ -150,6 +152,7 @@ def main() -> None:
         database.enqueue_due_checks()
         next_check_id = database.next_runnable_check_id(config.work_class)
         next_qr_id = qr_capture.next_runnable() if config.work_class == "background" else None
+        next_location_id = visual_locations.next_runnable() if config.work_class == "background" else None
         processed = False
         if next_qr_id is not None:
             with heavy_job_lease(config.database_url,run_id=next_qr_id) as acquired:
@@ -158,6 +161,17 @@ def main() -> None:
                         processed=qr_capture.process(next_qr_id)
                     except Exception:
                         logger.exception("Bounded QR capture failed; its finite lease recovery remains visible.")
+        elif next_location_id is not None:
+            with heavy_job_lease(config.database_url,run_id=next_location_id) as acquired:
+                if acquired:
+                    started = time.monotonic()
+                    for _ in range(8):
+                        processed = visual_locations.process(next_location_id) or processed
+                        if shutdown.requested or time.monotonic()-started>=min(180,config.work_quantum_seconds):
+                            break
+                        next_location_id = visual_locations.next_runnable()
+                        if next_location_id is None:
+                            break
         elif next_check_id is not None:
             with heavy_job_lease(config.database_url, run_id=next_check_id) as acquired:
                 if acquired:

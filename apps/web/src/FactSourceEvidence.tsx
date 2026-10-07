@@ -61,7 +61,8 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
   const boxes=unique.filter(box=>box.pageId===page?.id),target=boxes[0];
   const passages=citedPassages(workspace,page?.id,subject,fact),activePassages=passages.filter(passage=>passage.active);
   const activeQuotes=activePassages.map(passage=>passage.text),textHasHighlight=Boolean(page?.text&&activeQuotes.some(quote=>page.text.includes(quote)));
-  const hasTextHighlight=textHasHighlight||(!page?.imageUrl&&activePassages.length>0);
+  const passageOverlay=Boolean(page?.imageUrl&&!boxes.length&&activePassages.length);
+  const hasTextHighlight=textHasHighlight||(!page?.imageUrl&&activePassages.length>0)||passageOverlay;
   const viewReady=useRef(false);
   const root=useRef<HTMLDivElement>(null),[textOpen,setTextOpen]=useState(false),[,render]=useState(0);
   const gestures=useRef(new Map<number,{x:number;y:number}>());
@@ -178,6 +179,10 @@ export function FactSourceEvidence({workspace,pageIds,subject,fact,memory,onExpa
       onPointerDown={page?.imageUrl?pointerStart:undefined} onPointerMove={page?.imageUrl?pointerMove:undefined} onPointerUp={page?.imageUrl?pointerEnd:undefined} onPointerCancel={page?.imageUrl?pointerEnd:undefined}
       onScroll={event=>{if(viewReady.current&&event.currentTarget.clientWidth&&event.currentTarget.clientHeight){view.left=event.currentTarget.scrollLeft;view.top=event.currentTarget.scrollTop;}}} onWheel={page?.imageUrl?()=>{view.manual=true;}:undefined}
       onKeyDown={page?.imageUrl?event=>{if(event.key.startsWith('Arrow'))view.manual=true;if(event.key==='+'||event.key==='='){event.preventDefault();zoom(view.scale*1.25);}if(event.key==='-'){event.preventDefault();zoom(view.scale/1.25);}}:undefined}>
+      {passageOverlay?<div className="source-passage-overlay" onPointerDown={event=>event.stopPropagation()}>
+        <Typography.Text type="secondary">{t('Captured passage · exact position unavailable')}</Typography.Text>
+        {activePassages.map(passage=><p key={passage.key}><mark className="source-text-highlight" aria-label={t('Highlighted source passage')}>{passage.text}</mark></p>)}
+      </div>:null}
       {page?.imageUrl?<div className="source-rendered-page" style={{width:displayWidth*view.scale,height:displayHeight*view.scale}} data-rotation={view.rotation}>
         <div className="source-page-surface" data-evidence-page={page.id} style={{width:displayWidth,height:displayHeight,transform:`scale(${view.scale})`,transformOrigin:'0 0'}}>
           <div className="source-page-coordinate-plane" style={{width,height,transform:imageTransform(width,height,view.rotation),transformOrigin:'0 0'}}>

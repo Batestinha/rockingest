@@ -5,7 +5,7 @@ type Source=z.infer<typeof SourceOverviewSchema>['items'][number];
 const priority={ready_for_review:0,processing:1,approved:2} as const;
 
 /** A family's most urgent status chooses its section; each row keeps its status. */
-export function sourceFamilies(items:Source[]){
+export function sourceFamilies<T extends Source>(items:T[]){
   const ids=new Set(items.map(item=>item.sourceId));
   return items.filter(item=>!item.parentSourceId||!ids.has(item.parentSourceId)).map(parent=>{
     const children=items.filter(item=>item.parentSourceId===parent.sourceId);

@@ -35,5 +35,14 @@ test('source hierarchy survives search, family pagination and capture promotion'
     assert.deepEqual(promoted.items.map(item=>item.sourceId),[parent,document]);
     assert.equal(promoted.items[1]!.parentSourceId,parent);
     assert.equal(promoted.items[1]!.sourceUrl,'https://cdn.example/topo.pdf');
+    const progress=await sourceOverview(client,{q:'Unique child',limit:1,offset:0},true);
+    assert.ok('schemaVersion' in progress);
+    if('schemaVersion' in progress){
+      assert.equal(progress.schemaVersion,2);
+      assert.equal(progress.items[1]!.progress.capture.state,'complete');
+      assert.equal(progress.items[1]!.progress.extraction.completed,0);
+      assert.equal(progress.items[1]!.progress.extraction.total,null);
+      assert.equal(progress.items[1]!.progress.automatedComplete,false);
+    }
   }finally{await client.query('ROLLBACK');await client.end();}
 });

@@ -2,7 +2,7 @@ import { SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./
 import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
-import {SourceOverviewSchema,FactWorkspaceSchema,FactDecisionInputSchema,SourceDefaultsSchema,
+import {SourceOverviewV2Schema,FactWorkspaceSchema,FactDecisionInputSchema,SourceDefaultsSchema,
   ModelSettingsSchema,TaskRoutingInputSchema,SourceDefaultsInputSchema,RoutingPreviewSchema,ModelResultsSchema,
   NativeSettingsSchema,AgentConnectionInputSchema} from '@topomare/rockingest-core';
 import { CatalogReferenceCharacteristicSchema } from "./catalogReferences.js";
@@ -659,7 +659,7 @@ const OkSchema = z.object({ ok: z.literal(true) }).passthrough();
 const EntityMutationSchema = z.object({}).passthrough();
 
 export const ingestApi = {
-  sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview?${queryString({q,offset,limit:30})}`,SourceOverviewSchema),
+  sourcesOverview:(q='',offset=0)=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30})}`,SourceOverviewV2Schema),
   sourceFacts:(id:string,documentId?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId})}`,FactWorkspaceSchema),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),

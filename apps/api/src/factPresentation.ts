@@ -79,6 +79,48 @@ function evidenceSheetBoxes(citation:Row,page:Row,artifact:Row,locator:Row):Box[
   }
   return boxes;
 }
+/** Coordinates come from the exact retained HTML render, never text-height guesses. */
+function capturedHtmlBoxes(citation:Row,page:Row,artifact:Row,locator:Row):Box[]{
+  const web=obj(artifact.webSnapshot),visual=obj(web.visualEvidence),locations=obj(page.visual_locations??visual.locations);
+  if(visual.renderer!=='captured-html-print-v1'||locations.version!=='captured-html-print-locations-v1'||
+    locations.imageSha256!==visual.sha256||locations.normalizedHtmlSha256!==obj(web.normalizedHtml).sha256||
+    locations.width!==page.width||locations.height!==page.height)return [];
+  const segments=array(locations.segments).map(s=>({path:String(s.domPath??''),text:String(s.text??''),box:validBox(s.boundingBox)}))
+    .filter((s):s is {path:string;text:string;box:Box}=>Boolean(s.box&&s.text));
+  // Printed line wrapping, inline elements and table separators change only
+  // whitespace. Bind the full citation text before accepting a DOM hint.
+  const content=(s:unknown)=>normalized(s).replace(/[\s|\u00ad]/gu,'');
+  const quote=content(citation.sourceText??citation.source_text);if(!quote)return [];
+  const match=(items:typeof segments):Box[]=>{
+    let text='';const spans=items.map(item=>{const start=text.length;text+=content(item.text);return {item,start,end:text.length};});
+    const at=text.indexOf(quote);if(at<0||text.indexOf(quote,at+1)>=0)return [];
+    return spans.filter(s=>s.end>at&&s.start<at+quote.length).map(s=>s.item.box);
+  };
+  const block=array(artifact.textBlocks).find(b=>locator.blockKey&&b.blockKey===locator.blockKey);
+  const table=array(artifact.tables).find(t=>locator.tableKey&&(t.tableKey??t.renderedTableKey)===locator.tableKey);
+  const row=table&&array(table.rows).find(r=>r.rowIndex===locator.rowIndex);
+  const paths=[locator.normalizedHtmlDomPath,block?.normalizedHtmlDomPath,row?.normalizedHtmlDomPath,locator.domPath]
+    .filter((path):path is string=>typeof path==='string'&&path.length>0);
+  const canonicalPath=(path:string)=>{
+    const parts=path.split(' > '),root=parts.findIndex(part=>/^(main|article):nth-of-type\(/u.test(part));
+    return (root>=0?parts.slice(root):parts.filter((part,index)=>index!==0||part!=='body:nth-of-type(1)'))
+      .filter(part=>part!=='tbody:nth-of-type(1)').join(' > ');
+  };
+  for(const hint of paths){const path=canonicalPath(hint),selected=segments.filter(s=>{
+    const actual=canonicalPath(s.path);return actual===path||actual.startsWith(path+' > ');});
+    const boxes=match(selected);if(boxes.length)return boxes;
+    // A printed table row can span two sheets. Reassemble its retained cells
+    // in source column order before matching, keeping every real rectangle.
+    if(row){const byCell=array(row.cells).sort((a,b)=>Number(a.columnIndex)-Number(b.columnIndex)).flatMap(cell=>{
+      if(typeof cell.domPath!=='string')return [];
+      const cellPath=canonicalPath(cell.domPath);
+      return selected.filter(s=>{const actual=canonicalPath(s.path);return actual===cellPath||actual.startsWith(cellPath+' > ');});
+    });const cellBoxes=match(byCell);if(cellBoxes.length)return cellBoxes;}
+  }
+  // Old captures retain DOM paths from before HTML normalization. A unique
+  // exact quotation can still bind their actual rendered lines safely.
+  return quote.length>=4?match(segments):[];
+}
 export function validBox(value:unknown):Box|null{
   const b=obj(value),values=['x','y','width','height'].map(key=>b[key]);
   return values.every(value=>typeof value==='number'&&Number.isFinite(value))&&b.x>=0&&b.y>=0&&b.width>0&&b.height>0&&
@@ -92,6 +134,7 @@ export function locateCitation(citation:Row,page:Row):NonNullable<ReviewFact['so
   const locator=obj(citation.locator??citation.sourceLocator),artifact=obj(page.presentation_artifact??page.artifact);
   const explicit=validBox(citation.boundingBox)??validBox(locator.boundingBox)??validBox(locator);
   let boxes:Box[]=explicit?[explicit]:[];
+  if(!boxes.length)boxes=capturedHtmlBoxes(citation,page,artifact,locator);
   if(!boxes.length)boxes=evidenceSheetBoxes(citation,page,artifact,locator);
   const table=array(artifact.tables).find(t=>(t.tableKey??t.renderedTableKey)===locator.tableKey);
   const row=table&&array(table.rows).find(r=>r.rowIndex===locator.rowIndex);

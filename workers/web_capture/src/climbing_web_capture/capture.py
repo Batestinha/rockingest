@@ -1080,5 +1080,6 @@ class WebCaptureEngine:
             "visualEvidence": {"renderer":"captured-html-print-v1","mediaType":"image/png",
                 "sha256":page.screenshot_sha256,"sizeBytes":page.visual_size_bytes,
                 "width":page.visual_width,"height":page.visual_height,
+                "locations":page.visual_locations,
                 "storagePath":f'blobs/sha256/{page.screenshot_sha256[:2]}/{page.screenshot_sha256}'} if page.screenshot_sha256 else None,
         }

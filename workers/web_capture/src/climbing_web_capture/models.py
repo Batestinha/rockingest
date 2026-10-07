@@ -125,6 +125,7 @@ class CapturedPage:
     visual_width: int | None = None
     visual_height: int | None = None
     visual_size_bytes: int = 0
+    visual_locations: dict[str, Any] | None = None
 
     @property
     def page_key(self) -> str:

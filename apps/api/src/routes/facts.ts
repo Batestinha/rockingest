@@ -1,6 +1,6 @@
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z} from 'zod';
-import {FactDecisionInputSchema,SourceOverviewSchema} from '@topomare/rockingest-core';
+import {FactDecisionInputSchema,SourceOverviewSchema,SourceOverviewV2Schema} from '@topomare/rockingest-core';
 import {pool} from '../db.js';
 import {boundFactWorkspace,publicFactWorkspace,factSource,recordFactDecisions} from '../factWorkspace.js';
 import {sealApprovedDeliveries} from '../approvedDelivery.js';
@@ -9,13 +9,17 @@ import {evidenceActor,evidenceHandler} from './reconciliation.js';
 import {authorizeWorkspaceRequest,type WorkspacePermission} from '../workspaceAuthorization.js';
 import type {TopomareBrowserUpstream} from '../topomareBrowser.js';
 import {CoalescedJsonReader} from '../coalescedJsonReader.js';
+import {sourceProgress} from '../sourceProgress.js';
+import {sourceHostStatus} from '../sourceHostStatus.js';
 
 const Params=z.object({id:z.string().uuid()}).strict();
 const Reads=new CoalescedJsonReader();
 const Query=z.object({q:z.string().trim().max(200).default(''),limit:z.coerce.number().int().min(1).max(100).default(30),
   offset:z.coerce.number().int().nonnegative().default(0)}).strict();
 
-export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>){
+export function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress:true):Promise<z.infer<typeof SourceOverviewV2Schema>>;
+export function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress?:false):Promise<z.infer<typeof SourceOverviewSchema>>;
+export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>,withProgress=false){
   const rows=(await client.query(`WITH discovered AS(
     SELECT d.id,'file' AS kind,COALESCE(l.display_name,d.original_filename) AS name,
       origin.data->>'sourceUrl' AS url,d.created_at,parent.id AS parent_id,origin.data->>'pageUrl' AS origin_page_url
@@ -48,12 +52,28 @@ export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof 
     const approved=workspace.documentId?(await client.query(`SELECT max(created_at) AS date FROM (
       SELECT created_at FROM fact_decisions WHERE source_document_id=$1 AND decision='approved'
       UNION ALL SELECT created_at FROM topo_export_approvals WHERE source_document_id=$1) a`,[workspace.documentId])).rows[0]?.date:null;
+    const progress=withProgress?await sourceProgress(client,workspace,row.kind as 'file'|'web'):undefined;
     items.push({sourceId:String(row.id),documentId:workspace.documentId,displayName:workspace.displayName,sourceKind:row.kind,
       sourceUrl:row.url,parentSourceId:row.parent_id??null,originPageUrl:row.origin_page_url??null,
-      status:workspace.status,activity:workspace.activity,pendingFacts:workspace.pendingFacts,
-      processing:workspace.processing,nextCheckAt:workspace.nextCheckAt,lastApprovedAt:approved?evidenceDate(approved):null});
+      status:progress?(progress.facts.ready>0?'ready_for_review':progress.automatedComplete?'approved':'processing'):workspace.status,
+      activity:progress?.activity??workspace.activity,pendingFacts:workspace.pendingFacts,
+      processing:progress?!progress.automatedComplete:workspace.processing,nextCheckAt:workspace.nextCheckAt,lastApprovedAt:approved?evidenceDate(approved):null,
+      ...(progress?{progress}:{})});
   }
-  return SourceOverviewSchema.parse({items,total:Number(rows[0]?.total??0),pollAfterMs:15000});
+  if(withProgress)for(const item of items){
+    if(!item.progress)continue;
+    const children=items.filter(child=>child.parentSourceId===item.sourceId);
+    const complete=children.filter(child=>child.progress?.automatedComplete).length;
+    item.progress.linkedSources={total:children.length,complete};
+    if(complete<children.length){
+      if(item.progress.automatedComplete)item.activity=item.progress.activity='Website processed; linked files still have work';
+      item.progress.automatedComplete=false;item.processing=true;
+      if(item.status==='approved')item.status='processing';
+      item.progress.remaining.push({stage:'Linked files',count:children.length-complete});
+    }
+  }
+  const overview={items,total:Number(rows[0]?.total??0),pollAfterMs:15000};
+  return withProgress?SourceOverviewV2Schema.parse({...overview,schemaVersion:2,observedAt:new Date().toISOString(),host:await sourceHostStatus()}):SourceOverviewSchema.parse(overview);
 }
 
 export async function registerFactRoutes(app:FastifyInstance,platform:TopomareBrowserUpstream){
@@ -65,6 +85,10 @@ export async function registerFactRoutes(app:FastifyInstance,platform:TopomareBr
   app.get('/api/internal/sources-overview',authorized('read',false,async(request,reply)=>{
     const query=Query.parse(request.query);
     return reply.type('application/json').send(await Reads.read(`overview:${JSON.stringify(query)}`,()=>sourceOverview(pool,query)));
+  }));
+  app.get('/api/internal/sources-overview/v2',authorized('read',false,async(request,reply)=>{
+    const query=Query.parse(request.query);
+    return reply.type('application/json').send(await Reads.read(`overview:v2:${JSON.stringify(query)}`,()=>sourceOverview(pool,query,true)));
   }));
   app.get('/api/internal/sources/:id/facts',authorized('read',false,async(request,reply)=>{
     const {id}=Params.parse(request.params),query=z.object({documentId:z.string().uuid().optional()}).strict().parse(request.query);

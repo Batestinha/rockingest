@@ -131,6 +131,27 @@ export const SourceOverviewSchema=z.object({items:z.array(z.object({sourceId:z.s
   status:z.enum(['ready_for_review','processing','approved']),activity:z.string(),pendingFacts:z.number().int(),
   processing:z.boolean(),nextCheckAt:z.string().datetime({offset:true}).nullable(),lastApprovedAt:z.string().datetime({offset:true}).nullable()}).strict()),
   total:z.number().int(),pollAfterMs:z.number().int()}).strict();
+const PageCountSchema=z.object({completed:z.number().int().nonnegative(),total:z.number().int().nonnegative().nullable()}).strict();
+export const SourceProgressSchema=z.object({
+  capture:z.object({state:z.enum(['queued','capturing','preparing','complete','failed']),
+    pages:z.number().int().nonnegative().nullable(),totalPages:z.number().int().nonnegative().nullable(),
+    discoveredPages:z.number().int().nonnegative().nullable(),bytesReceived:z.number().nonnegative().nullable()}).strict(),
+  extraction:PageCountSchema,verification:PageCountSchema,presentation:PageCountSchema,
+  facts:z.object({ready:z.number().int().nonnegative(),awaitingVerification:z.number().int().nonnegative(),
+    reviewed:z.number().int().nonnegative()}).strict(),
+  automatedComplete:z.boolean(),activity:z.string(),lastProgressAt:z.string().datetime({offset:true}).nullable(),
+  linkedSources:z.object({total:z.number().int().nonnegative(),complete:z.number().int().nonnegative()}).strict().default({total:0,complete:0}),
+  remaining:z.array(z.object({stage:z.string(),count:z.number().int().positive()}).strict()),
+  issues:z.array(z.object({kind:z.enum(['defect','external','wait','paused']),stage:z.string(),code:z.string(),
+    message:z.string(),count:z.number().int().positive(),retryAt:z.string().datetime({offset:true}).nullable()}).strict())
+}).strict();
+// Keep the strict V1 projection available to already-loaded clients.
+export const SourceOverviewV2Schema=SourceOverviewSchema.extend({
+  schemaVersion:z.literal(2),observedAt:z.string().datetime({offset:true}),
+  host:z.object({state:z.enum(['idle','busy','paused','unknown']),observedAt:z.string().datetime({offset:true}).nullable()}).strict(),
+  items:z.array(SourceOverviewSchema.shape.items.element.extend({progress:SourceProgressSchema}))
+}).strict();
+export type SourceProgress=z.infer<typeof SourceProgressSchema>;
 export type FactWorkspace=z.infer<typeof FactWorkspaceSchema>;
 export type SourceFactSubject=z.infer<typeof ReviewSubjectSchema>;
 export type ReviewFact=z.infer<typeof ReviewFactSchema>;
