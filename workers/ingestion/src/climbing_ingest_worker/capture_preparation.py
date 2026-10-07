@@ -16,6 +16,16 @@ from .capture_formats import DOCX, PreparationError, extract_archive, signature
 from .evidence import file_sha256
 
 
+# A failed attempt is history once a newer attempt exists or its capture has
+# already been promoted, expanded or cancelled. Recheck this at claim time.
+PREPARATION_CURRENT_SQL = """EXISTS(
+    SELECT 1 FROM source_captures c WHERE c.id=j.capture_id
+      AND c.state IN('queued','preparing','failed'))
+    AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer
+      WHERE newer.capture_id=j.capture_id
+        AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))"""
+
+
 def publish(source: Path, target: Path, digest: str):
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if file_sha256(source) != digest:
@@ -54,7 +64,8 @@ def publish(source: Path, target: Path, digest: str):
 
 def next_preparation(db):
     with db.connect() as conn:
-        row = conn.execute("""SELECT id FROM capture_preparation_jobs WHERE rockingest_automation_allowed()
+        row = conn.execute(f"""SELECT j.id FROM capture_preparation_jobs j WHERE rockingest_automation_allowed()
+            AND {PREPARATION_CURRENT_SQL}
             AND (state='queued' OR (state='running' AND lease_expires_at<now()) OR
               (state='failed' AND completed_at<=now()-interval '24 hours'))
             ORDER BY created_at,id LIMIT 1""").fetchone()
@@ -111,9 +122,9 @@ def process_preparation(db, job_id: str, storage_dir: Path):
     from psycopg.types.json import Jsonb
     token = str(uuid.uuid4())
     with db.connect() as conn, conn.transaction():
-        job = conn.execute("""UPDATE capture_preparation_jobs SET state='running',lease_token=%s,
+        job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,
             lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
-            rockingest_automation_allowed() AND
+            rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
             (state='queued' OR (state='running' AND lease_expires_at<now()) OR
               (state='failed' AND completed_at<=now()-interval '24 hours')) RETURNING *""", [token, job_id]).fetchone()
         if not job:

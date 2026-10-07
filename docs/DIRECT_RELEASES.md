@@ -201,7 +201,13 @@ digest remain unchanged.
 The probe shares each run's prerequisite result across candidate and targeted
 repair jobs so the same source evidence is validated once per query.
 
-For application-only automation/database changes, a retained runtime may be
+The live queue excludes superseded capture-preparation attempts and missing-fixture
+gaps whose bound evidence belongs entirely to ended cycles. Capture preparation
+rechecks the current attempt and capture state when selecting and claiming work.
+Historical attempts and evidence remain unchanged; active-cycle work and holds
+remain visible.
+
+For application-only automation/database/ingestion changes, a retained runtime may be
 supplied as `--runtime-base ROLE=IMAGE` alongside `--role ROLE`, `--builder NAME`
 and a root-owned mode-0700 `--scratch-root`. The controller verifies the image's
 source revision and unchanged original Dockerfile, locks and dependency

@@ -42,6 +42,14 @@ class RuntimeBaseQualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "dependency input changed"):
             self.qualify("database", source=lambda root, cmd, ref: ref)
 
+    def test_ingestion_keeps_its_exact_runtime_and_rejects_dependency_changes(self):
+        self.assertEqual(self.qualify("ingestion"), (self.image["Id"], self.revision))
+        for changed in ("workers/ingestion/Dockerfile", "workers/ingestion/pyproject.toml",
+                        "workers/ingestion/requirements-torch-cpu.txt"):
+            with self.subTest(changed=changed), self.assertRaisesRegex(RuntimeError, "dependency input changed"):
+                self.qualify("ingestion", source=lambda root, cmd, ref:
+                    ref if ref.endswith(":" + changed) else "unchanged")
+
     def test_missing_identity_and_wrong_architecture_are_rejected(self):
         for image in ({**self.image, "Config": {}}, {**self.image, "Architecture": "arm64"}):
             with self.subTest(image=image), self.assertRaisesRegex(RuntimeError, "source identity"):

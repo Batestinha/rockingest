@@ -46,7 +46,10 @@ export async function pendingHeavyWork(database) {
           AND NOT EXISTS(SELECT 1 FROM ingestion_runs n WHERE n.source_document_id=r.source_document_id
             AND (n.created_at,n.id)>(r.created_at,r.id))))
       ${foreground ? `UNION ALL SELECT id,created_at,COALESCE(state='running' AND lease_expires_at>now(),false),NULL::timestamptz
-          FROM capture_preparation_jobs WHERE state IN('queued','running') OR (state='failed' AND completed_at<now()-interval '24 hours')
+          FROM capture_preparation_jobs j WHERE (state IN('queued','running') OR (state='failed' AND completed_at<now()-interval '24 hours'))
+            AND EXISTS(SELECT 1 FROM source_captures c WHERE c.id=j.capture_id AND c.state IN('queued','preparing','failed'))
+            AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer WHERE newer.capture_id=j.capture_id
+              AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))
         UNION ALL SELECT id,created_at,false,NULL::timestamptz FROM source_captures WHERE deletion_state='pending'
         UNION ALL SELECT id,created_at,state='running',NULL::timestamptz FROM ocr_retry_jobs WHERE state IN('queued','running')`
         : `UNION ALL SELECT id,created_at,state='running',NULL::timestamptz FROM evidence_computation_jobs WHERE state IN('queued','running')
@@ -131,9 +134,15 @@ export async function pendingHeavyWork(database) {
             (r.status='failed' AND r.fixture_evidence_digest=c.fixture_evidence_digest)))`,[],repairGate);
   const missing = await count(`SELECT c.id,c.created_at,false AS active,NULL::timestamptz AS retry_at
     FROM parser_gap_clusters c WHERE c.fixture_readiness='blocked'
-      AND (c.eligibility_json->>'blockedReason'='fixture_evidence_missing' OR EXISTS(SELECT 1 FROM auto_patch_runs r WHERE r.cluster_id=c.id AND r.status='queued'))`);
+      AND (c.eligibility_json->>'blockedReason'='fixture_evidence_missing' OR EXISTS(SELECT 1 FROM auto_patch_runs r WHERE r.cluster_id=c.id AND r.status='queued'))
+      AND (NOT EXISTS(SELECT 1 FROM parser_gap_evidence e WHERE e.cluster_id=c.id)
+        OR EXISTS(SELECT 1 FROM parser_gap_evidence e
+          LEFT JOIN source_pages p ON p.id=e.source_page_id
+          LEFT JOIN llm_runtime_reviews review ON review.id=e.review_id
+          LEFT JOIN source_cycles cycle ON cycle.id=COALESCE(p.ingestion_run_id,review.ingestion_run_id)
+          WHERE e.cluster_id=c.id AND cycle.state IS DISTINCT FROM 'ended'))`);
   repair.blocked += missing.queued;
-  if (missing.queued) repair.blockedReason='fixture_evidence_missing';
+  if (missing.queued) { repair.blockedReason='fixture_evidence_missing'; repair.retryAt=null; }
   repair.oldestQueuedAt=[repair.oldestQueuedAt,missing.oldestQueuedAt].filter(Boolean).sort()[0] ?? null;
   // A changed evidence set needs one deterministic preflight, even while AI is blocked.
   const preflight=await count(`SELECT id,created_at,false AS active,NULL::timestamptz AS retry_at FROM parser_gap_clusters c

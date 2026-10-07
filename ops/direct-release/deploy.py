@@ -136,8 +136,8 @@ def image_identity(reference):
 
 
 def qualify_runtime_base(source, role, reference):
-    if role not in ("automation", "database"):
-        raise RuntimeError("runtime bases are supported only for automation and database")
+    if role not in ("automation", "database", "ingestion"):
+        raise RuntimeError("runtime bases are supported only for automation, database and ingestion")
     inspected = image_identity(reference)
     revision = inspected.get("Config", {}).get("Labels", {}).get("org.opencontainers.image.revision", "")
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or inspected.get("Os") != "linux" or inspected.get("Architecture") != "amd64":
@@ -147,6 +147,8 @@ def qualify_runtime_base(source, role, reference):
         inputs += ["package.json", "package-lock.json", "packages/core/package.json",
                    "apps/api/package.json", "apps/web/package.json", "apps/development-mobile/package.json",
                    "workers/ingestion/pyproject.toml", "workers/ingestion/requirements-torch-cpu.txt"]
+    elif role == "ingestion":
+        inputs += ["workers/ingestion/pyproject.toml", "workers/ingestion/requirements-torch-cpu.txt"]
     for filename in inputs:
         before = git(source, "show", f"{revision}:{filename}")
         after = git(source, "show", f"HEAD:{filename}")
@@ -407,8 +409,8 @@ def main():
     runtime_bases = {}
     for item in args.runtime_base:
         role, separator, reference = item.partition("=")
-        if not separator or role not in ("automation", "database") or role not in args.role or not reference:
-            parser.error("--runtime-base must be automation=IMAGE or database=IMAGE for a selected build role")
+        if not separator or role not in ("automation", "database", "ingestion") or role not in args.role or not reference:
+            parser.error("--runtime-base must name automation, database or ingestion for a selected build role")
         runtime_bases[role] = reference
     if runtime_bases and args.scratch_root is None:
         parser.error("--runtime-base requires --scratch-root")
