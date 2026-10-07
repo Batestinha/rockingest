@@ -38,7 +38,8 @@ test('source activity uses current attempts and live provider readiness in isola
       CREATE TABLE source_pages(id uuid PRIMARY KEY,ingestion_run_id uuid);
       CREATE TABLE codex_jobs(id uuid PRIMARY KEY,workload text,resource_type text,resource_id uuid,
         state text,input_json jsonb,created_at timestamptz,updated_at timestamptz,finished_at timestamptz,
-        available_at timestamptz,next_retry_at timestamptz,last_error_code text);
+        available_at timestamptz,next_retry_at timestamptz,last_error_code text,started_at timestamptz DEFAULT now());
+      CREATE TABLE agent_calls(id uuid PRIMARY KEY,job_id uuid,state text,created_at timestamptz,lease_expires_at timestamptz);
       CREATE TABLE topo_record_jobs(id uuid PRIMARY KEY,ingestion_run_id uuid,state text,created_at timestamptz,
         lease_expires_at timestamptz,next_retry_at timestamptz,error_code text);
       CREATE TABLE source_automation_controls(singleton boolean,state text);
@@ -105,6 +106,22 @@ test('source activity uses current attempts and live provider readiness in isola
         await client.query('UPDATE test_readiness SET gate=$1 WHERE task=$2',[{ready:false,reason},'runtime_review']);
         assert.equal(activity((await check()).jobs),message);
       }
+    });
+    await scenario('Cabo: a running row with an expired native call is waiting, not executing',async()=>{
+      const id=await job('running',0);
+      await client.query(`UPDATE codex_jobs SET started_at=now()-interval '30 minutes' WHERE id=$1`,[id]);
+      await client.query(`INSERT INTO agent_calls VALUES($1,$2,'running',now()-interval '20 minutes',now()-interval '1 minute')`,[randomUUID(),id]);
+      assert.equal(activity((await check()).jobs),'Queued for processing');
+      await client.query(`UPDATE test_readiness SET gate='{"ready":false,"reason":"agent_account_cooldown"}' WHERE task='runtime_review'`);
+      assert.equal(activity((await check()).jobs),'Waiting to retry the provider');
+      await client.query(`UPDATE agent_calls SET lease_expires_at=now()+interval '1 minute' WHERE job_id=$1`,[id]);
+      assert.equal(activity((await check()).jobs),'Reviewing facts and source coverage');
+    });
+    await scenario('the startup allowance cannot make an abandoned running row active indefinitely',async()=>{
+      const id=await job('running',0);
+      assert.equal(activity((await check()).jobs),'Reviewing facts and source coverage');
+      await client.query(`UPDATE codex_jobs SET started_at=now()-interval '31 seconds' WHERE id=$1`,[id]);
+      assert.equal(activity((await check()).jobs),'Queued for processing');
     });
     await scenario('a scheduled recovery is waiting until its retry time, then queued',async()=>{
       const id=await job('failed',0,'codex_timeout');

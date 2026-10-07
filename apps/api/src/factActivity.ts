@@ -13,10 +13,12 @@ export interface FactActivityState {
 // Select the latest attempt before filtering its state. An old failure remains
 // audit history even when it was updated after its successful replacement.
 // Provider errors on a job describe that attempt, not today's account readiness.
+// Codex job rows have no lease of their own. After a bounded startup window,
+// only a live native call establishes that a persisted running row is active.
 export async function factActivityState(client:EvidenceClient,runId:string):Promise<FactActivityState> {
   const row=(await client.query(`WITH latest_reviews AS MATERIALIZED (
     SELECT DISTINCT ON(workload,resource_type,resource_id)
-      id,workload,resource_type,resource_id,state,created_at,finished_at,available_at,next_retry_at FROM codex_jobs
+      id,workload,resource_type,resource_id,state,created_at,started_at,finished_at,available_at,next_retry_at FROM codex_jobs
     WHERE input_json->>'ingestionRunId'=$1::text
       OR (resource_type='ingestion_run' AND resource_id=$1::uuid)
       OR (resource_type='source_page' AND resource_id IN(SELECT id FROM source_pages WHERE ingestion_run_id=$1::uuid))
@@ -28,13 +30,19 @@ export async function factActivityState(client:EvidenceClient,runId:string):Prom
   ), latest_topo AS MATERIALIZED (
     SELECT * FROM topo_record_jobs WHERE ingestion_run_id=$1::uuid ORDER BY created_at DESC,id DESC LIMIT 1
   ), jobs AS MATERIALIZED (
-    SELECT 'review' AS kind,j.state='running' AS active,
+    SELECT 'review' AS kind,j.state='running' AND (
+      COALESCE(call.state='running' AND call.lease_expires_at>now(),false)
+      OR (call.id IS NULL AND j.started_at>now()-interval '30 seconds')) AS active,
       j.state='failed' AND r.previous_job_id IS NULL
         AND j.workload NOT IN('runtime_review','candidate_review','targeted_repair') AS terminal,
       CASE WHEN j.state='failed' THEN COALESCE(r.available_at,j.finished_at+interval '24 hours')
         ELSE GREATEST(j.available_at,j.next_retry_at) END AS retry_at,
       ARRAY[CASE WHEN j.workload='parser_patch' THEN 'parser_repair' ELSE j.workload END] AS tasks
     FROM latest_reviews j LEFT JOIN recovery r ON r.previous_job_id=j.id
+    LEFT JOIN LATERAL(
+      SELECT id,state,lease_expires_at FROM agent_calls WHERE job_id=j.id AND created_at>=j.started_at
+      ORDER BY created_at DESC,id DESC LIMIT 1
+    ) call ON j.state='running'
     WHERE j.state IN('queued','running','rate_limited','failed')
     UNION ALL
     SELECT 'topo',COALESCE(j.state='running' AND j.lease_expires_at>now(),false) OR j.state='finalizing',
