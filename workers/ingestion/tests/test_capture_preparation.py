@@ -2,6 +2,7 @@ import io
 import json
 import os
 import copy
+from contextlib import closing
 import re
 from pathlib import Path
 import stat
@@ -11,7 +12,8 @@ from unittest.mock import patch
 import zipfile
 
 from climbing_ingest_worker.capture_formats import extract_archive, validate_docx, PreparationError, normalized_entry
-from climbing_ingest_worker.capture_cleanup import clean_pdf, pdf_snapshot, validate_pdf, run_offline, RECIPE, PDF_SYNTAX_REPAIR_VERSION
+from climbing_ingest_worker.capture_cleanup import (clean_pdf, pdf_snapshot, validate_pdf, run_offline,
+    RECIPE, PDF_SYNTAX_REPAIR_VERSION)
 from climbing_ingest_worker.capture_preparation import publish, process_preparation, delete_replaced_inputs
 from climbing_ingest_worker.evidence import file_sha256
 
@@ -184,7 +186,7 @@ class PdfCleanupTests(unittest.TestCase):
                 'hypothesisId':'accepted','recipe':'contrast_psm6','text':'1 São João 6b+ ?','imageWidth':900,'imageHeight':150,
                 'preprocessing':{'rotation':0,'deskewDegrees':0},'words':[{'text':text,'confidence':90,'pixelBox':[index*130,10,110,70]}
                   for index,text in enumerate(['1','São','João','6b+','?'])]}]}
-            (root/'regions-1.json').write_text(json.dumps({'regions':[region]}))
+            (root/'regions-1.json').write_text(json.dumps({'width':1000,'height':500,'regions':[region]}))
             output,receipt=clean_pdf(source,root)
             self.assertNotEqual(output,source)
             self.assertFalse(receipt['finalExtraction']['freshOcr'])
@@ -206,7 +208,7 @@ class PdfCleanupTests(unittest.TestCase):
             text=canvas.beginText(30,30);text.setTextRenderMode(3);text.textLine('zqxvzxv rock texture junk');canvas.drawText(text)
             canvas.showPage();canvas.setPageRotation(90);canvas.setFont('Helvetica',16)
             canvas.drawString(40,80,'Native vector map 6a ?');canvas.line(40,60,120,60);canvas.save()
-            (root/'regions-1.json').write_text(json.dumps({'regions':[{'regionId':'route','role':'text',
+            (root/'regions-1.json').write_text(json.dumps({'width':1200,'height':800,'regions':[{'regionId':'route','role':'text',
               'boundingBox':{'x':.05,'y':.1,'width':.85,'height':.2},'admittedText':'1 São João 6b+ ?',
               'admissionBasis':'ocr_variant_agreement','hypotheses':[{'hypothesisId':'positioned','recipe':'contrast_psm6',
                 'text':'1 São João 6b+ ?','imageWidth':1000,'imageHeight':200,'preprocessing':{'rotation':0,'deskewDegrees':0},
@@ -227,6 +229,51 @@ class PdfCleanupTests(unittest.TestCase):
             after=json.loads(json.dumps(before));after['pages'][0]['renderSha256']='changed'
             with self.assertRaisesRegex(PreparationError,'visual_mismatch'):validate_pdf(before,after,{})
             self.assertTrue(source.is_file())
+
+    def test_rebuilt_layer_tolerates_only_extraction_whitespace(self):
+        page={'width':100,'height':100,'rotation':0,'mediaBox':'box','cropBox':'box',
+              'annotations':[],'renderSha256':'same','visibleText':[],'hiddenText':[]}
+        before={'pages':[page]}
+        region={'regionId':'route','role':'text','boundingBox':{'x':0,'y':0,'width':1,'height':1},
+            'admittedText':'São João 6b+ ?','admissionBasis':'ocr_variant_agreement','hypotheses':[{
+                'hypothesisId':'accepted','text':'São João 6b+ ?','imageWidth':100,'imageHeight':100,
+                'preprocessing':{'rotation':0,'deskewDegrees':0},'words':[
+                    {'text':text,'confidence':90,'pixelBox':[index*20,10,15,10]}
+                    for index,text in enumerate(['São','João','6b+','?'])]}]}
+        allowed={'1':{'width':100,'height':100,'regions':[region]}}
+        def rebuilt(text):
+            result=copy.deepcopy(before)
+            result['pages'][0]['hiddenText']=[{'text':text,'box':[0,0,80,20],
+                'boundingBox':{'x':0,'y':0,'width':.8,'height':.2}}]
+            return result
+        self.assertTrue(validate_pdf(before,rebuilt('SãoJoão 6b+\n?'),allowed,
+            rebuilt_text_layer=True)['passed'])
+        for text,code in (('SãoJoão 6b+ X?','unsupported_text_layer'),
+                          ('JoãoSão 6b+ ?','unsupported_text_layer'),
+                          ('SãoJoão 6b+ \x02?','unsupported_text_layer'),
+                          ('SãoJoão 6b+','adopted_text_missing')):
+            with self.subTest(text=text), self.assertRaisesRegex(PreparationError,code):
+                validate_pdf(before,rebuilt(text),allowed,rebuilt_text_layer=True)
+
+    def test_snapshot_restores_only_pdfium_flagged_hyphen_markers(self):
+        import pikepdf
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as raw
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=self.pdf(root)
+            with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+                page=pdf.pages[0]
+                page.Contents=pdf.make_stream(page.Contents.read_bytes()+
+                    b'BT /F1 14 Tf 3 Tr 25 200 Td (route-) Tj ET\n'
+                    b'BT /F1 14 Tf 3 Tr 25 180 Td (name) Tj ET\n')
+                pdf.save(source)
+            with pdfium.PdfDocument(source) as document:
+                with closing(document[0]) as page, closing(page.get_textpage()) as textpage:
+                    self.assertTrue(any(raw.FPDFText_GetUnicode(textpage,i)==2 and
+                        raw.FPDFText_IsHyphen(textpage,i)==1
+                        for i in range(raw.FPDFText_CountChars(textpage))))
+            hidden=' '.join(span['text'] for span in pdf_snapshot(source)['pages'][0]['hiddenText'])
+            self.assertEqual(hidden,'route- name')
 
     def test_promotion_hash_check_and_replay(self):
         with tempfile.TemporaryDirectory() as directory:

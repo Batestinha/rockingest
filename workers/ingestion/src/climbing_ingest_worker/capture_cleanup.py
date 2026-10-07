@@ -25,6 +25,7 @@ OCR_VERSION = '17.12.1'
 RENDERER_VERSION = '5.13.0'
 PDF_LIBRARY_VERSION = '10.13.0.post1'
 PDF_SYNTAX_REPAIR_VERSION = 'pikepdf-visible-equivalence-v1'
+PDF_TEXT_LAYER_VALIDATION_VERSION = 'admitted-positioned-sequence-v1'
 
 
 def ocr_stack_manifest(engine: dict) -> dict:
@@ -168,7 +169,23 @@ def _object_text(obj, textpage) -> str:
     # PDF text renderers commonly append positioning whitespace to each word
     # object. It is layout syntax rather than source text and would otherwise
     # become doubled when object strings are joined for extraction.
-    return bytes(buffer).decode('utf-16-le').rstrip('\x00').rstrip()
+    text = bytes(buffer).decode('utf-16-le').rstrip('\x00').rstrip()
+    if '\x02' in text:
+        # PDFium substitutes U+0002 for a detected line-ending hyphen even in
+        # FPDFTextObj_GetText. Restore only markers explicitly identified by
+        # its character API and bound to this exact text object; an arbitrary
+        # control character must still fail text-layer validation.
+        address = ctypes.cast(obj.raw, ctypes.c_void_p).value
+        hyphens = 0
+        for index in range(raw.FPDFText_CountChars(textpage)):
+            if raw.FPDFText_GetUnicode(textpage, index) != 2 or raw.FPDFText_IsHyphen(textpage, index) != 1:
+                continue
+            owner = raw.FPDFText_GetTextObject(textpage, index)
+            if ctypes.cast(owner, ctypes.c_void_p).value == address:
+                hyphens += 1
+        if hyphens == text.count('\x02'):
+            text = text.replace('\x02', '-')
+    return text
 
 
 def inspect_page(page) -> dict:
@@ -229,7 +246,22 @@ def pdf_snapshot(source: Path, *, allow_syntax_warnings: bool = False) -> dict:
     return {'pages': pages, 'syntaxWarnings': warnings}
 
 
-def validate_pdf(before: dict, after: dict, allowed: dict) -> dict:
+def _compact_ocr_text(value: str) -> str:
+    """Normalize text while tolerating only PDF extraction whitespace."""
+    from .ocr_regions import normalize_ocr_text
+    return ''.join(normalize_ocr_text(value).split())
+
+
+def _expected_rebuilt_text(region_set: dict) -> str:
+    """Recreate the exact ordered text supplied to the hOCR renderer."""
+    from .cleanup_ocr_plugin import positioned_words
+    if not region_set['regions']:
+        return ''
+    words, _ = positioned_words(region_set['regions'], int(region_set['width']), int(region_set['height']))
+    return _compact_ocr_text(' '.join(word['text'] for word in words))
+
+
+def validate_pdf(before: dict, after: dict, allowed: dict, *, rebuilt_text_layer: bool = False) -> dict:
     from .ocr_regions import normalize_ocr_text
     if len(before['pages']) != len(after['pages']):
         raise PreparationError('pdf_page_count_changed')
@@ -241,16 +273,24 @@ def validate_pdf(before: dict, after: dict, allowed: dict) -> dict:
         if allowed:
             supported = Counter(normalize_ocr_text(' '.join(r['admittedText'] for r in allowed[str(number)]['regions'] if r.get('admittedText'))).split())
             actual = Counter(normalize_ocr_text(' '.join(r['text'] for r in new['hiddenText'])).split())
-            if actual - supported:
-                raise PreparationError('pdf_unsupported_text_layer')
             visible = Counter(normalize_ocr_text(' '.join(r['text'] for r in old['visibleText'])).split())
-            previously_supported = Counter(normalize_ocr_text(' '.join(r['text'] for r in old['hiddenText'])).split()) & supported
-            if (previously_supported - visible) - actual:
-                raise PreparationError('pdf_legitimate_text_missing')
-            adopted = Counter(normalize_ocr_text(' '.join(r['admittedText'] for r in allowed[str(number)]['regions']
-                if r.get('admittedText') and r.get('admissionBasis') != 'native_text_agreement')).split())
-            if adopted - visible - actual:
-                raise PreparationError('pdf_adopted_text_missing')
+            if rebuilt_text_layer:
+                expected_text = _expected_rebuilt_text(allowed[str(number)])
+                actual_text = _compact_ocr_text(' '.join(r['text'] for r in new['hiddenText']))
+                if actual_text != expected_text:
+                    if Counter(actual_text) - Counter(expected_text) or Counter(actual_text) == Counter(expected_text):
+                        raise PreparationError('pdf_unsupported_text_layer')
+                    raise PreparationError('pdf_adopted_text_missing')
+            else:
+                if actual - supported:
+                    raise PreparationError('pdf_unsupported_text_layer')
+                previously_supported = Counter(normalize_ocr_text(' '.join(r['text'] for r in old['hiddenText'])).split()) & supported
+                if (previously_supported - visible) - actual:
+                    raise PreparationError('pdf_legitimate_text_missing')
+                adopted = Counter(normalize_ocr_text(' '.join(r['admittedText'] for r in allowed[str(number)]['regions']
+                    if r.get('admittedText') and r.get('admissionBasis') != 'native_text_agreement')).split())
+                if adopted - visible - actual:
+                    raise PreparationError('pdf_adopted_text_missing')
             for span in new['hiddenText']:
                 box = span['boundingBox']
                 x,y = box['x']+box['width']/2,box['y']+box['height']/2
@@ -263,7 +303,8 @@ def validate_pdf(before: dict, after: dict, allowed: dict) -> dict:
             if any(count > 1 for count in duplicates.values()):
                 raise PreparationError('pdf_duplicate_text_layer')
         checks.append({'page': number, 'renderSha256': new['renderSha256'], 'structure': 'equal', 'textLayer': 'validated'})
-    return {'passed': True, 'pages': checks}
+    return {'passed': True, 'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION,
+            'pages': checks}
 
 
 def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None) -> tuple[Path, dict]:
@@ -350,7 +391,7 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                 scratch=scratch, extra_env={'ROCKINGEST_CLEANUP_REGIONS': str(manifest)})
     checkpoint('validation', {})
     after = inspected if output == source else pdf_snapshot(output)
-    validation = validate_pdf(before, after, supported)
+    validation = validate_pdf(before, after, supported, rebuilt_text_layer=output != source)
     if syntax_repair:
         validation['syntaxRepair'] = syntax_repair
     from .ocr_regions import normalize_ocr_text

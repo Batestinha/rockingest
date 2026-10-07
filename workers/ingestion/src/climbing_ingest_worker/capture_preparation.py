@@ -11,7 +11,8 @@ import time
 import tempfile
 import uuid
 
-from .capture_cleanup import RECIPE, PDF_SYNTAX_REPAIR_VERSION, run_offline
+from .capture_cleanup import (RECIPE, PDF_SYNTAX_REPAIR_VERSION,
+                              PDF_TEXT_LAYER_VALIDATION_VERSION, run_offline)
 from .capture_formats import DOCX, PreparationError, extract_archive, signature
 from .evidence import file_sha256
 
@@ -27,7 +28,9 @@ PREPARATION_CURRENT_SQL = """EXISTS(
 
 PREPARATION_RUNNABLE_SQL = f"""(state='queued' OR (state='running' AND lease_expires_at<now()) OR
     (state='failed' AND (completed_at<=now()-interval '24 hours' OR
-      (error_code='pdf_invalid' AND checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM '{PDF_SYNTAX_REPAIR_VERSION}'))))"""
+      (error_code='pdf_invalid' AND checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM '{PDF_SYNTAX_REPAIR_VERSION}') OR
+      (error_code='pdf_unsupported_text_layer' AND checkpoint->>'textLayerValidationVersion'
+        IS DISTINCT FROM '{PDF_TEXT_LAYER_VALIDATION_VERSION}'))))"""
 
 
 def publish(source: Path, target: Path, digest: str):
@@ -126,7 +129,8 @@ def process_preparation(db, job_id: str, storage_dir: Path):
     token = str(uuid.uuid4())
     with db.connect() as conn, conn.transaction():
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,
-            checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}'),
+            checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}',
+              'textLayerValidationVersion','{PDF_TEXT_LAYER_VALIDATION_VERSION}'),
             lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
             rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
             {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, job_id]).fetchone()
@@ -139,7 +143,8 @@ def process_preparation(db, job_id: str, storage_dir: Path):
             result = conn.execute("""UPDATE capture_preparation_jobs SET phase=%s,checkpoint=%s,
                 lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND state='running' AND lease_token=%s""",
                 [phase, Jsonb({**{k: v for k, v in data.items() if k != 'regionSet'},
-                    'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION}), job_id, token])
+                    'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION,
+                    'textLayerValidationVersion': PDF_TEXT_LAYER_VALIDATION_VERSION}), job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
             if durable:
