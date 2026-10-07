@@ -621,52 +621,87 @@ class WebCaptureDatabase:
         return snapshot_id, page_version_ids
 
     def _queue_pdf_attachments(self, connection, job, result, snapshot_id):
+        from .attachment_relevance import assess_pdf_attachments
+        assess_pdf_attachments(result.pages)
         attachments = [(page, asset) for page in result.pages for asset in page.relevant_assets
                        if asset.media_type == 'application/pdf']
         if not attachments:
             return
         if self.storage_dir is None:
             raise ValueError('PDF attachment capture requires the configured storage boundary')
-        seen = set()
+        groups = {}
         for page, asset in attachments:
-            identity = (asset.sha256, asset.url)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            source = Path(asset.storage_path)
-            if source.is_symlink() or not source.resolve().is_relative_to(self.storage_dir / 'web-capture'):
-                raise ValueError('Attachment escaped immutable snapshot storage')
-            capture_id = str(uuid.uuid4())
-            target = self.storage_dir / 'captures' / capture_id / 'received'
-            target.parent.mkdir(parents=True, mode=0o700)
-            digest = hashlib.sha256()
-            with source.open('rb') as handle, target.open('xb') as output:
-                size = 0
-                while block := handle.read(1024 * 1024):
-                    size += len(block)
-                    if size > min(asset.size_bytes, 10_000_000_000):
-                        raise ValueError('Attachment exceeds its bounded snapshot bytes')
-                    digest.update(block); output.write(block)
-                output.flush(); os.fsync(output.fileno())
-            if digest.hexdigest() != asset.sha256 or size != asset.size_bytes:
-                raise ValueError('Attachment snapshot hash changed')
-            target.chmod(0o400)
-            directory = os.open(target.parent, os.O_DIRECTORY)
-            try: os.fsync(directory)
-            finally: os.close(directory)
-            filename = unquote(Path(urlsplit(asset.final_url).path).name)[:240] or 'attachment.pdf'
-            if not filename.lower().endswith('.pdf'): filename += '.pdf'
-            workspace_id = str(uuid.uuid4())
-            connection.execute("INSERT INTO workspace_documents(id) VALUES(%s)",[workspace_id])
-            connection.execute("""INSERT INTO source_captures(id,workspace_document_id,filename,media_type,input_sha256,size_bytes,received_path,origin)
-                VALUES(%s,%s,%s,'application/pdf',%s,%s,%s,%s)""", [capture_id,workspace_id,filename,asset.sha256,size,str(target),_jsonb({
-                    'kind':'web_attachment','webSourceId':job.source_id,'webSnapshotId':snapshot_id,
-                    'archiveSha256':result.archive_sha256,'sourceUrl':asset.url,'pageUrl':page.normalized_url})])
-            generation=connection.execute("""INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_capture_id)
-                VALUES(%s,1,'provisional',%s) RETURNING id""",[workspace_id,capture_id]).fetchone()
-            connection.execute("UPDATE source_captures SET processing_generation_id=%s WHERE id=%s",[generation['id'],capture_id])
-            connection.execute("""INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version)
-                VALUES(%s,1,'capture-cleanup-v2')""", [capture_id])
+            assessment = next(item for item in page.attachment_assessments
+                              if item['url'] == asset.url and item['sha256'] == asset.sha256)
+            groups.setdefault(asset.sha256, []).append((page, asset, assessment))
+        for digest_value, occurrences in groups.items():
+            accepted = [item for item in occurrences if item[2]['decision'] == 'ingest']
+            capture_id = None
+            if accepted:
+                page, asset, assessment = accepted[0]
+                capture_id = self._admit_pdf_attachment(connection, job, result, snapshot_id,
+                    page, asset, assessment, [item[2] for item in occurrences])
+            # One immutable receipt keeps every discovery URL, including skipped
+            # references and aliases of an already ingested content hash.
+            connection.execute("""INSERT INTO processing_checkpoints(resource_type,resource_id,phase,state,evidence)
+                VALUES('web_source',%s,'pdf_attachment_admission','completed',%s)""", [job.source_id,_jsonb({
+                    'webSnapshotId':snapshot_id,'archiveSha256':result.archive_sha256,'sha256':digest_value,
+                    'captureId':capture_id,'occurrences':[item[2] for item in occurrences]})])
+
+    def _admit_pdf_attachment(self, connection, job, result, snapshot_id, page, asset, assessment, occurrences):
+        source = Path(asset.storage_path)
+        if source.is_symlink() or not source.resolve().is_relative_to(self.storage_dir / 'web-capture'):
+            raise ValueError('Attachment escaped immutable snapshot storage')
+        digest = hashlib.sha256()
+        size = 0
+        with source.open('rb') as handle:
+            while block := handle.read(1024 * 1024):
+                size += len(block)
+                if size > min(asset.size_bytes, 10_000_000_000):
+                    raise ValueError('Attachment exceeds its bounded snapshot bytes')
+                digest.update(block)
+        if digest.hexdigest() != asset.sha256 or size != asset.size_bytes:
+            raise ValueError('Attachment snapshot hash changed')
+        # finalize_changed holds the parent web-source row lock, so aliases
+        # and subsequent snapshots cannot race to create duplicate children.
+        existing = connection.execute("""SELECT id FROM source_captures
+            WHERE input_sha256=%s AND origin->>'kind'='web_attachment' AND origin->>'webSourceId'=%s
+            ORDER BY (state='promoted') DESC,created_at,id LIMIT 1""",[asset.sha256,job.source_id]).fetchone()
+        if existing:
+            return str(existing['id'])
+        capture_id = str(uuid.uuid4())
+        target = self.storage_dir / 'captures' / capture_id / 'received'
+        target.parent.mkdir(parents=True, mode=0o700)
+        digest = hashlib.sha256()
+        with source.open('rb') as handle, target.open('xb') as output:
+            size = 0
+            while block := handle.read(1024 * 1024):
+                size += len(block)
+                if size > min(asset.size_bytes, 10_000_000_000):
+                    raise ValueError('Attachment exceeds its bounded snapshot bytes')
+                digest.update(block); output.write(block)
+            output.flush(); os.fsync(output.fileno())
+        if digest.hexdigest() != asset.sha256 or size != asset.size_bytes:
+            raise ValueError('Attachment snapshot hash changed')
+        target.chmod(0o400)
+        directory = os.open(target.parent, os.O_DIRECTORY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
+        filename = unquote(Path(urlsplit(asset.final_url).path).name)[:240] or 'attachment.pdf'
+        if not filename.lower().endswith('.pdf'): filename += '.pdf'
+        workspace_id = str(uuid.uuid4())
+        connection.execute("INSERT INTO workspace_documents(id) VALUES(%s)",[workspace_id])
+        connection.execute("""INSERT INTO source_captures(id,workspace_document_id,filename,media_type,input_sha256,size_bytes,received_path,origin)
+            VALUES(%s,%s,%s,'application/pdf',%s,%s,%s,%s)""", [capture_id,workspace_id,filename,asset.sha256,size,str(target),_jsonb({
+                'kind':'web_attachment','webSourceId':job.source_id,'webSnapshotId':snapshot_id,
+                'archiveSha256':result.archive_sha256,'sourceUrl':asset.url,'pageUrl':page.normalized_url,
+                'admission':assessment,'occurrences':occurrences})])
+        generation=connection.execute("""INSERT INTO processing_generations(workspace_document_id,ordinal,state,input_capture_id)
+            VALUES(%s,1,'provisional',%s) RETURNING id""",[workspace_id,capture_id]).fetchone()
+        connection.execute("UPDATE source_captures SET processing_generation_id=%s WHERE id=%s",[generation['id'],capture_id])
+        connection.execute("""INSERT INTO capture_preparation_jobs(capture_id,attempt,recipe_version)
+            VALUES(%s,1,'capture-cleanup-v2')""", [capture_id])
+        return capture_id
 
     def finalize_changed(
         self,
@@ -897,6 +932,7 @@ class WebCaptureDatabase:
             "tableCount": len(page.tables),
             "nextLinks": page.next_links,
             "assetLinks": page.asset_links,
+            "attachmentAssessments": page.attachment_assessments,
             "safetySensitive": page.safety_sensitive,
             "relevantAssets": [
                 {

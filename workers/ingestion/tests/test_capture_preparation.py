@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import copy
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -9,7 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 from climbing_ingest_worker.capture_formats import extract_archive, validate_docx, PreparationError, normalized_entry
-from climbing_ingest_worker.capture_cleanup import clean_pdf, pdf_snapshot, validate_pdf, run_offline, RECIPE
+from climbing_ingest_worker.capture_cleanup import clean_pdf, pdf_snapshot, validate_pdf, run_offline, RECIPE, PDF_SYNTAX_REPAIR_VERSION
 from climbing_ingest_worker.capture_preparation import publish, process_preparation, delete_replaced_inputs
 from climbing_ingest_worker.evidence import file_sha256
 
@@ -76,16 +78,21 @@ class PdfCleanupTests(unittest.TestCase):
         self.assertNotIn('admittedText',admit_cleanup_lines({**region,'hypotheses':[region['hypotheses'][0]]*2}))
 
     def pdf(self,root,hidden=False):
-        from reportlab.pdfgen.canvas import Canvas
+        import pikepdf
         source=root/'source.pdf'
-        canvas=Canvas(str(source),pagesize=(400,500),pageCompression=0)
-        canvas.setFont('Helvetica',14)
-        canvas.drawString(25,450,'1 Sao Joao 6a+ ?')
-        canvas.rect(20,40,120,100)
-        canvas.linkURL('https://example.com/topo',(20,40,140,140),relative=0)
-        if hidden:
-            text=canvas.beginText(25,200);text.setTextRenderMode(3);text.textOut('ROCK TEXTURE GIBBERISH 999');canvas.drawText(text)
-        canvas.save()
+        with pikepdf.Pdf.new() as pdf:
+            page=pdf.add_blank_page(page_size=(400,500))
+            page.Resources=pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=pdf.make_indirect(
+                pikepdf.Dictionary(Type=pikepdf.Name.Font,Subtype=pikepdf.Name.Type1,BaseFont=pikepdf.Name.Helvetica))))
+            content=b'BT /F1 14 Tf 25 450 Td (1 Sao Joao 6a+ ?) Tj ET\n20 40 120 100 re S\n'
+            if hidden:
+                content+=b'BT /F1 14 Tf 3 Tr 25 200 Td (ROCK TEXTURE GIBBERISH 999) Tj ET\n'
+            page.Contents=pdf.make_stream(content)
+            page.Annots=pikepdf.Array([pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Annot,
+                Subtype=pikepdf.Name.Link,Rect=pikepdf.Array([20,40,140,140]),Border=pikepdf.Array([0,0,0]),
+                A=pikepdf.Dictionary(S=pikepdf.Name.URI,URI=pikepdf.String('https://example.com/topo'))))])
+            pdf.docinfo['/Title']='Synthetic repair fixture'
+            pdf.save(source,object_stream_mode=pikepdf.ObjectStreamMode.disable)
         return source
 
     def test_clean_native_pdf_keeps_exact_bytes(self):
@@ -94,6 +101,60 @@ class PdfCleanupTests(unittest.TestCase):
             output,receipt=clean_pdf(source,root)
             self.assertEqual(output,source);self.assertEqual(file_sha256(output),digest)
             self.assertTrue(receipt['validation']['passed'])
+
+    def damaged_xref_pdf(self, root):
+        source = self.pdf(root)
+        data = source.read_bytes()
+        info = int(re.search(rb'/Info (\d+) 0 R', data).group(1))
+        offset = int(re.search(rb'startxref\s+(\d+)', data).group(1))
+        lines = data[offset:].splitlines(keepends=True)
+        self.assertEqual(lines[1].split()[0], b'0')
+        lines[2 + info] = b'0000000000' + lines[2 + info][10:]
+        source.write_bytes(data[:offset] + b''.join(lines))
+        return source
+
+    def test_recoverable_xref_is_repaired_with_exact_visual_and_text_equivalence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); source = self.damaged_xref_pdf(root)
+            original = source.read_bytes()
+            with self.assertRaisesRegex(PreparationError, 'pdf_invalid'):
+                pdf_snapshot(source)
+            before = pdf_snapshot(source, allow_syntax_warnings=True)
+            self.assertTrue(before['syntaxWarnings'])
+            output, receipt = clean_pdf(source, root)
+            self.assertNotEqual(output, source)
+            self.assertEqual(source.read_bytes(), original)
+            after = pdf_snapshot(output)
+            self.assertEqual(after['syntaxWarnings'], [])
+            self.assertEqual(before['pages'], after['pages'])
+            repair = receipt['validation']['syntaxRepair']
+            self.assertEqual(repair['version'], PDF_SYNTAX_REPAIR_VERSION)
+            self.assertEqual(repair['inputSha256'], file_sha256(source))
+            self.assertEqual(repair['outputSha256'], file_sha256(output))
+            self.assertTrue(repair['validation']['passed'])
+
+    def test_syntax_repair_rejects_changed_render_text_geometry_or_annotations(self):
+        for key, replacement in [('renderSha256', 'changed'), ('visibleText', []),
+                ('hiddenText', [{'text': 'invented'}]), ('width', 1), ('annotations', [])]:
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory); source = self.damaged_xref_pdf(root)
+                def snapshot(path, **kwargs):
+                    result = copy.deepcopy(pdf_snapshot(path, **kwargs))
+                    if path.name == 'syntax-normalized.pdf':
+                        result['pages'][0][key] = replacement
+                    return result
+                with patch('climbing_ingest_worker.capture_cleanup.pdf_snapshot', side_effect=snapshot):
+                    with self.assertRaises(PreparationError):
+                        clean_pdf(source, root)
+
+    def test_syntax_repair_does_not_accept_encrypted_pdf(self):
+        import pikepdf
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); source = self.pdf(root); encrypted = root/'encrypted.pdf'
+            with pikepdf.open(source) as pdf:
+                pdf.save(encrypted, encryption=pikepdf.Encryption(owner='fixture-owner', user=''))
+            with self.assertRaisesRegex(PreparationError, 'pdf_invalid'):
+                clean_pdf(encrypted, root)
 
     def test_invisible_gibberish_removed_without_visual_or_link_changes(self):
         with tempfile.TemporaryDirectory() as directory:

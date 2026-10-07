@@ -7,6 +7,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 from climbing_ingest_worker.capture_preparation import next_preparation, process_preparation
+from climbing_ingest_worker.capture_cleanup import PDF_SYNTAX_REPAIR_VERSION
 
 URL = os.environ.get('STALE_QUEUE_TEST_DATABASE_URL')
 
@@ -28,7 +29,8 @@ class CaptureQueueTest(unittest.TestCase):
                 CREATE TABLE source_captures(id uuid PRIMARY KEY,state text,updated_at timestamptz);
                 CREATE TABLE capture_preparation_jobs(id uuid PRIMARY KEY,capture_id uuid,attempt int,state text,
                     created_at timestamptz DEFAULT now(),completed_at timestamptz DEFAULT now()-interval '2 days',
-                    lease_expires_at timestamptz,lease_token uuid);
+                    lease_expires_at timestamptz,lease_token uuid,error_code text,
+                    checkpoint jsonb NOT NULL DEFAULT '{}');
                 CREATE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
             """)
 
@@ -50,6 +52,24 @@ class CaptureQueueTest(unittest.TestCase):
 
     def test_current_failed_attempt_remains_recoverable(self):
         _, job = self.capture()
+        self.assertEqual(next_preparation(self.db), str(job))
+
+    def test_new_repair_version_retries_recent_invalid_pdf_only_once(self):
+        _, job = self.capture()
+        with self.db.connect() as conn:
+            conn.execute("UPDATE capture_preparation_jobs SET completed_at=now(),error_code='pdf_invalid' WHERE id=%s", [job])
+        self.assertEqual(next_preparation(self.db), str(job))
+        with self.db.connect() as conn:
+            conn.execute("UPDATE capture_preparation_jobs SET checkpoint=jsonb_build_object('syntaxRepairVersion',%s::text) WHERE id=%s",
+                [PDF_SYNTAX_REPAIR_VERSION,job])
+        self.assertIsNone(next_preparation(self.db))
+        process_preparation(self.db, str(job), Path('/unused'))
+        with self.db.connect() as conn:
+            self.assertIsNone(conn.execute('SELECT lease_token FROM capture_preparation_jobs WHERE id=%s',[job]).fetchone()['lease_token'])
+            conn.execute("UPDATE capture_preparation_jobs SET checkpoint='{}',error_code='pdf_visual_mismatch' WHERE id=%s", [job])
+        self.assertIsNone(next_preparation(self.db))
+        with self.db.connect() as conn:
+            conn.execute("UPDATE capture_preparation_jobs SET completed_at=now()-interval '2 days' WHERE id=%s", [job])
         self.assertEqual(next_preparation(self.db), str(job))
 
     def test_terminal_capture_is_neither_selected_nor_claimed(self):

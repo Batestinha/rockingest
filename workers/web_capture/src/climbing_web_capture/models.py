@@ -116,6 +116,7 @@ class CapturedPage:
     semantic_sha256: str
     captured_at: datetime
     relevant_assets: list[CapturedAsset] = field(default_factory=list)
+    attachment_assessments: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     previous_page_version_id: str | None = None
     page_version_id: str | None = None

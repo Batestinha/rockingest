@@ -357,7 +357,28 @@ def _asset_links(soup: BeautifulSoup, base_url: str) -> list[dict[str, str]]:
         lowered_path = target.casefold().split("?", 1)[0]
         if lowered_path.endswith((".pdf", ".kml", ".kmz", ".gpx")):
             kind = "document" if lowered_path.endswith(".pdf") else "map"
-            values.setdefault((kind, target), {"kind": kind, "url": target})
+            label = normalize_text(' '.join([anchor.get_text(' ', strip=True),
+                str(anchor.get('title') or ''), str(anchor.get('aria-label') or ''),
+                *[str(image.get('alt') or '') for image in anchor.find_all('img')]]))[:600]
+            context = ''
+            for parent in list(anchor.parents)[:5]:
+                if not isinstance(parent, Tag) or parent.name in {'body', 'html', '[document]'}:
+                    break
+                text = normalize_text(parent.get_text(' ', strip=True))
+                if len(text) > 1200:
+                    break
+                if len(text) > len(label) + 8:
+                    context = text
+                    break
+            item = {'kind': kind, 'url': target, 'text': label, 'context': context,
+                'contextVersion': 'link-context-v1', 'placement': 'navigation' if
+                anchor.find_parent(['nav', 'footer']) or anchor.find_parent(attrs={'role': 'navigation'}) else 'content'}
+            previous = values.get((kind, target))
+            if previous is None or (previous.get('placement') == 'navigation' and item['placement'] == 'content'):
+                values[(kind, target)] = item
+            elif item['placement'] == previous.get('placement'):
+                for key in ('text', 'context'):
+                    previous[key] = normalize_text(previous.get(key, '') + ' ' + item[key])[:1200]
     return sorted(values.values(), key=lambda item: (item["kind"], item["url"]))
 
 

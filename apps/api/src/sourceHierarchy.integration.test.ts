@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import test from 'node:test';
+import pg from 'pg';
+import {sourceOverview} from './routes/facts.js';
+
+const url=process.env.SOURCE_HIERARCHY_TEST_DATABASE_URL;
+test('source hierarchy survives search, family pagination and capture promotion',{skip:!url},async()=>{
+  assert.equal(new URL(url!).pathname,'/rockingest_soak_test');
+  assert.equal(process.env.TOPO_QA_DISPOSABLE,'1');
+  const client=new pg.Client({connectionString:url});await client.connect();
+  await client.query('BEGIN');
+  try{
+    const parent=randomUUID(),other=randomUUID(),child=randomUUID(),document=randomUUID();
+    await client.query(`INSERT INTO web_sources(id,display_name,start_url,normalized_url,created_at)
+      VALUES($1,'Hierarchy website','https://hierarchy.example/','https://hierarchy.example/',now()),
+            ($2,'Older unrelated website','https://older.example/','https://older.example/',now()-interval '1 day')`,[parent,other]);
+    await client.query(`INSERT INTO source_captures(id,filename,media_type,input_sha256,size_bytes,received_path,origin)
+      VALUES($1,'Unique child topo.pdf','application/pdf',$2,20,$3,$4::jsonb)`,[child,'a'.repeat(64),'/isolated/'+child,
+        JSON.stringify({kind:'web_attachment',webSourceId:parent,sourceUrl:'https://cdn.example/topo.pdf',pageUrl:'https://hierarchy.example/sector'})]);
+    const first=await sourceOverview(client,{q:'',limit:1,offset:0});
+    assert.equal(first.total,2,'Pagination counts root sources');
+    assert.deepEqual(first.items.map(item=>item.sourceId),[parent,child]);
+    assert.equal(first.items[1]!.parentSourceId,parent);
+    assert.equal(first.items[1]!.originPageUrl,'https://hierarchy.example/sector');
+    const second=await sourceOverview(client,{q:'',limit:1,offset:1});
+    assert.deepEqual(second.items.map(item=>item.sourceId),[other]);
+    const search=await sourceOverview(client,{q:'Unique child',limit:1,offset:0});
+    assert.equal(search.total,1);
+    assert.deepEqual(search.items.map(item=>item.sourceId),[parent,child],'A child match includes its parent');
+    await client.query(`INSERT INTO source_documents(id,original_filename,media_type,sha256,storage_path)
+      VALUES($1,'Unique child topo.pdf','application/pdf',$2,$3)`,[document,'b'.repeat(64),'/isolated/'+document]);
+    await client.query("UPDATE source_captures SET state='promoted',source_document_id=$2 WHERE id=$1",[child,document]);
+    const promoted=await sourceOverview(client,{q:'Unique child',limit:1,offset:0});
+    assert.deepEqual(promoted.items.map(item=>item.sourceId),[parent,document]);
+    assert.equal(promoted.items[1]!.parentSourceId,parent);
+    assert.equal(promoted.items[1]!.sourceUrl,'https://cdn.example/topo.pdf');
+  }finally{await client.query('ROLLBACK');await client.end();}
+});

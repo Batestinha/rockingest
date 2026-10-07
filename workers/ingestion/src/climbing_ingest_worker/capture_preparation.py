@@ -11,7 +11,7 @@ import time
 import tempfile
 import uuid
 
-from .capture_cleanup import RECIPE, run_offline
+from .capture_cleanup import RECIPE, PDF_SYNTAX_REPAIR_VERSION, run_offline
 from .capture_formats import DOCX, PreparationError, extract_archive, signature
 from .evidence import file_sha256
 
@@ -24,6 +24,10 @@ PREPARATION_CURRENT_SQL = """EXISTS(
     AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer
       WHERE newer.capture_id=j.capture_id
         AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))"""
+
+PREPARATION_RUNNABLE_SQL = f"""(state='queued' OR (state='running' AND lease_expires_at<now()) OR
+    (state='failed' AND (completed_at<=now()-interval '24 hours' OR
+      (error_code='pdf_invalid' AND checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM '{PDF_SYNTAX_REPAIR_VERSION}'))))"""
 
 
 def publish(source: Path, target: Path, digest: str):
@@ -66,8 +70,7 @@ def next_preparation(db):
     with db.connect() as conn:
         row = conn.execute(f"""SELECT j.id FROM capture_preparation_jobs j WHERE rockingest_automation_allowed()
             AND {PREPARATION_CURRENT_SQL}
-            AND (state='queued' OR (state='running' AND lease_expires_at<now()) OR
-              (state='failed' AND completed_at<=now()-interval '24 hours'))
+            AND {PREPARATION_RUNNABLE_SQL}
             ORDER BY created_at,id LIMIT 1""").fetchone()
         return str(row['id']) if row else None
 
@@ -123,10 +126,10 @@ def process_preparation(db, job_id: str, storage_dir: Path):
     token = str(uuid.uuid4())
     with db.connect() as conn, conn.transaction():
         job = conn.execute(f"""UPDATE capture_preparation_jobs j SET state='running',lease_token=%s,
+            checkpoint=checkpoint||jsonb_build_object('syntaxRepairVersion','{PDF_SYNTAX_REPAIR_VERSION}'),
             lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND
             rockingest_automation_allowed() AND {PREPARATION_CURRENT_SQL} AND
-            (state='queued' OR (state='running' AND lease_expires_at<now()) OR
-              (state='failed' AND completed_at<=now()-interval '24 hours')) RETURNING *""", [token, job_id]).fetchone()
+            {PREPARATION_RUNNABLE_SQL} RETURNING *""", [token, job_id]).fetchone()
         if not job:
             return
         capture = conn.execute("UPDATE source_captures SET state='preparing',updated_at=now() WHERE id=%s RETURNING *", [job['capture_id']]).fetchone()
@@ -135,7 +138,8 @@ def process_preparation(db, job_id: str, storage_dir: Path):
         with db.connect() as conn, conn.transaction():
             result = conn.execute("""UPDATE capture_preparation_jobs SET phase=%s,checkpoint=%s,
                 lease_expires_at=now()+interval '15 minutes' WHERE id=%s AND state='running' AND lease_token=%s""",
-                [phase, Jsonb({k: v for k, v in data.items() if k != 'regionSet'}), job_id, token])
+                [phase, Jsonb({**{k: v for k, v in data.items() if k != 'regionSet'},
+                    'syntaxRepairVersion': PDF_SYNTAX_REPAIR_VERSION}), job_id, token])
             if result.rowcount != 1:
                 raise PreparationError('capture_lease_lost')
             if durable:

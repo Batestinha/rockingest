@@ -2,7 +2,7 @@ import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tag,Typography} from 'antd';
-import {ArrowLeft,Check,FilePlus2,Globe2,Plus,Search,Trash2} from 'lucide-react';
+import {ArrowLeft,Check,CornerDownRight,FilePlus2,Globe2,Plus,Search,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewSchema} from '@topomare/rockingest-core';
 import type {z} from 'zod';
@@ -12,6 +12,7 @@ import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
 import {subjectTitle,valueText,fieldLabel,rowFields} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
+import {sourceFamilies} from './sourceHierarchy.js';
 
 const {Title,Text,Paragraph}=Typography;
 export const sourceStatus={ready_for_review:'Ready for review',processing:'Processing',approved:'Approved'} as const;
@@ -88,9 +89,14 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
   },[q,offset]);
   useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},15000);
     return()=>{clearInterval(timer);generation.current++;};},[load]);
-  const columns=[{title:t("Source"),key:'name',render:(_:unknown,row:Overview['items'][number])=><div><Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
-    <Text type="secondary" className="source-origin">{row.sourceKind==='web'?row.sourceUrl:t("Uploaded file")}</Text></div>},
+  const name=(row:Overview['items'][number])=><div className={row.parentSourceId?'source-child-name':undefined}>
+    {row.parentSourceId?<CornerDownRight size={17} className="source-child-branch" aria-hidden="true"/>:null}
+    <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
+    <Text type="secondary" className="source-origin">{row.parentSourceId?t("PDF linked from this website"):row.sourceKind==='web'?row.sourceUrl:row.originPageUrl?t("Linked PDF"):t("Uploaded file")}</Text>
+  </div>;
+  const columns=[{title:t("Source"),key:'name',render:(_:unknown,row:Overview['items'][number])=>name(row)},
     {title:t("Activity"),key:'activity',render:(_:unknown,row:Overview['items'][number])=><div>{row.status==='ready_for_review'?t("{0} facts await review", row.pendingFacts):row.activity}
+      {row.parentSourceId?<Text type="secondary" className="source-origin">{t(sourceStatus[row.status])}</Text>:null}
       {row.status==='ready_for_review'&&row.processing?<Text type="secondary" className="source-origin">{row.activity}</Text>:null}</div>},
     {title:t("Next check"),dataIndex:'nextCheckAt',key:'next',render:(value:string|null)=>value?date(value):'—'},
     {title:'',key:'open',width:130,render:(_:unknown,row:Overview['items'][number])=><Button type={row.status==='ready_for_review'?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.status==='ready_for_review'?t("Review facts"):t("View source")}</Button>}];
@@ -101,12 +107,13 @@ export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:s
     {!data&&!error?<Spin/>:null}
     {data&&data.total===0?<Empty description={q?t("No sources match your search"):t("Your sources will appear here")}/>:null}
     {data&&(['ready_for_review','processing','approved'] as const).map(status=>{
-      const rows=data.items.filter(row=>row.status===status);return rows.length?<section key={status} className="source-section">
-        <Title level={4}>{t(sourceStatus[status])} <Text type="secondary">{rows.length}</Text></Title><Paragraph type="secondary">{t(sourceStatusCopy[status])}</Paragraph>
+      const families=sourceFamilies(data.items).filter(family=>family.status===status),rows=families.flatMap(family=>family.rows);
+      return rows.length?<section key={status} className="source-section">
+        <Title level={4}>{t(sourceStatus[status])} <Text type="secondary">{families.length}</Text></Title><Paragraph type="secondary">{t(sourceStatusCopy[status])}</Paragraph>
         <Table className="desktop-source-table" size="middle" columns={columns} dataSource={rows} rowKey="sourceId" pagination={false}/>
-        <div className="mobile-source-list">{rows.map(row=><article className="mobile-source" key={row.sourceId}>
-          <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
-          <Text type="secondary" className="source-origin">{row.sourceKind==='web'?row.sourceUrl:t("Uploaded file")}</Text>
+        <div className="mobile-source-list">{rows.map(row=><article className={row.parentSourceId?'mobile-source source-child':'mobile-source'} key={row.sourceId}>
+          {name(row)}
+          {row.parentSourceId?<Text type="secondary">{t(sourceStatus[row.status])}</Text>:null}
           <Paragraph>{row.status==='ready_for_review'?t("{0} facts await review", row.pendingFacts):row.activity}
             {row.status==='ready_for_review'&&row.processing?<Text type="secondary" className="source-origin">{row.activity}</Text>:null}</Paragraph>
           {row.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(row.nextCheckAt)}</Paragraph>:null}

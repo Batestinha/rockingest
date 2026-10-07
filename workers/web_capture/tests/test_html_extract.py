@@ -29,7 +29,17 @@ class HtmlExtractionTests(unittest.TestCase):
         self.assertNotIn("Donation", extracted.normalized_text)
         self.assertEqual(extracted.tables[0]["headers"], ["#", "Route", "Grade"])
         self.assertEqual(extracted.tables[0]["rows"][2]["cells"][1]["text"], "Sea Wall")
-        self.assertIn({"kind": "document", "url": "https://guide.example/history.pdf"}, extracted.asset_links)
+        self.assertTrue(any(link['kind']=='document' and link['url']=='https://guide.example/history.pdf' for link in extracted.asset_links))
+
+    def test_pdf_link_keeps_local_context_and_separates_navigation(self):
+        html=b'''<title>Climbing website</title><nav><a href="/privacy.pdf">Privacy</a></nav>
+          <main><h1>Sea cliff</h1><p>Download the climbing topo: <a href="/a8b7.pdf" title="Topo guide">PDF</a></p>
+          <p>National plant reference <a href="/plants.pdf">Flora vascular</a></p></main>'''
+        links={item['url']:item for item in extract_html(html,'https://example.test/').asset_links}
+        self.assertIn('climbing topo',links['https://example.test/a8b7.pdf']['context'])
+        self.assertIn('Topo guide',links['https://example.test/a8b7.pdf']['text'])
+        self.assertNotIn('climbing',links['https://example.test/plants.pdf']['context'])
+        self.assertEqual(links['https://example.test/privacy.pdf']['placement'],'navigation')
 
     def test_volatile_scripts_classes_ids_and_boilerplate_do_not_change_semantic_hash(self) -> None:
         first = extract_html((FIXTURES / "index.html").read_bytes(), "https://guide.example/")

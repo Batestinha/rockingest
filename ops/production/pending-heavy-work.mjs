@@ -46,7 +46,9 @@ export async function pendingHeavyWork(database) {
           AND NOT EXISTS(SELECT 1 FROM ingestion_runs n WHERE n.source_document_id=r.source_document_id
             AND (n.created_at,n.id)>(r.created_at,r.id))))
       ${foreground ? `UNION ALL SELECT id,created_at,COALESCE(state='running' AND lease_expires_at>now(),false),NULL::timestamptz
-          FROM capture_preparation_jobs j WHERE (state IN('queued','running') OR (state='failed' AND completed_at<now()-interval '24 hours'))
+          FROM capture_preparation_jobs j WHERE (state IN('queued','running') OR (state='failed' AND
+            (completed_at<now()-interval '24 hours' OR (error_code='pdf_invalid' AND
+              checkpoint->>'syntaxRepairVersion' IS DISTINCT FROM 'pikepdf-visible-equivalence-v1'))))
             AND EXISTS(SELECT 1 FROM source_captures c WHERE c.id=j.capture_id AND c.state IN('queued','preparing','failed'))
             AND NOT EXISTS(SELECT 1 FROM capture_preparation_jobs newer WHERE newer.capture_id=j.capture_id
               AND (newer.attempt,newer.created_at,newer.id)>(j.attempt,j.created_at,j.id))

@@ -24,6 +24,7 @@ RECIPE = 'capture-cleanup-v2'
 OCR_VERSION = '17.12.1'
 RENDERER_VERSION = '5.13.0'
 PDF_LIBRARY_VERSION = '10.13.0.post1'
+PDF_SYNTAX_REPAIR_VERSION = 'pikepdf-visible-equivalence-v1'
 
 
 def ocr_stack_manifest(engine: dict) -> dict:
@@ -198,11 +199,12 @@ def inspect_page(page) -> dict:
         'renderSha256': render_hash, 'visibleText': visible, 'hiddenText': hidden}
 
 
-def pdf_snapshot(source: Path) -> dict:
+def pdf_snapshot(source: Path, *, allow_syntax_warnings: bool = False) -> dict:
     import pikepdf
     import pypdfium2 as pdfium
     with pikepdf.open(source) as pdf:
-        if pdf.is_encrypted or pdf.check_pdf_syntax():
+        warnings = pdf.check_pdf_syntax()
+        if pdf.is_encrypted or (warnings and not allow_syntax_warnings):
             raise PreparationError('pdf_invalid')
         page_refs = {page.obj.objgen: index for index, page in enumerate(pdf.pages)}
         def canonical(value, depth=0):
@@ -224,7 +226,7 @@ def pdf_snapshot(source: Path) -> dict:
         for index in range(len(document)):
             with closing(document[index]) as page:
                 pages.append({**inspect_page(page), **structure[index]})
-    return {'pages': pages}
+    return {'pages': pages, 'syntaxWarnings': warnings}
 
 
 def validate_pdf(before: dict, after: dict, allowed: dict) -> dict:
@@ -269,7 +271,23 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
     if versions['ocrmypdf'] != OCR_VERSION or versions['pypdfium2'] != RENDERER_VERSION or versions['pikepdf'] != PDF_LIBRARY_VERSION:
         raise PreparationError('cleanup_tool_version_mismatch')
     checkpoint('inspection', {})
-    before = pdf_snapshot(source)
+    before = pdf_snapshot(source, allow_syntax_warnings=True)
+    inspected = before
+    syntax_repair = None
+    if before.get('syntaxWarnings'):
+        import pikepdf
+        checkpoint('repairing_pdf_syntax', {'warningCount': len(before['syntaxWarnings'])})
+        normalized = scratch / 'syntax-normalized.pdf'
+        with pikepdf.open(source) as pdf:
+            pdf.save(normalized)
+        inspected = pdf_snapshot(normalized)
+        equivalence = validate_pdf(before, inspected, {})
+        if any(old['hiddenText'] != new['hiddenText'] for old,new in zip(before['pages'],inspected['pages'])):
+            raise PreparationError('pdf_syntax_repair_text_changed')
+        syntax_repair = {'version': PDF_SYNTAX_REPAIR_VERSION,
+            'inputSha256': file_sha256(source), 'outputSha256': file_sha256(normalized),
+            'warnings': before['syntaxWarnings'], 'validation': equivalence}
+        source = normalized
     supported = {}
     stack = None
     output = source
@@ -331,8 +349,10 @@ def clean_pdf(source: Path, scratch: Path, checkpoint=lambda _phase, _data: None
                 '--plugin', 'climbing_ingest_worker.cleanup_ocr_plugin', '--language', 'por+eng', str(source), str(output)],
                 scratch=scratch, extra_env={'ROCKINGEST_CLEANUP_REGIONS': str(manifest)})
     checkpoint('validation', {})
-    after = before if output == source else pdf_snapshot(output)
+    after = inspected if output == source else pdf_snapshot(output)
     validation = validate_pdf(before, after, supported)
+    if syntax_repair:
+        validation['syntaxRepair'] = syntax_repair
     from .ocr_regions import normalize_ocr_text
     issues = []
     for number, region_set in supported.items():

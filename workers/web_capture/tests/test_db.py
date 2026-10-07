@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import hashlib
 import tempfile
+from dataclasses import replace
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -223,7 +224,8 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
             result=_result(changed=True,archive=True)
             asset=CapturedAsset('pdf','https://example.test/topo.pdf','https://example.test/topo.pdf',
                 'application/pdf',hashlib.sha256(data).hexdigest(),source,len(data),{})
-            result.pages[0].relevant_assets=[asset,asset]
+            alias=replace(asset,url='https://cdn.example.test/another/topo.pdf')
+            result.pages[0].relevant_assets=[asset,alias]
             database=WebCaptureDatabase('postgresql://unused',storage_dir=root)
             connection=_RecordingConnection()
             with patch('climbing_web_capture.db._jsonb',side_effect=lambda value:value):
@@ -233,6 +235,7 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(),data)
             self.assertEqual(Path(captures[0][5]).read_bytes(),data)
             self.assertEqual(captures[0][-1]['webSnapshotId'],'snapshot-1')
+            self.assertEqual(len(captures[0][-1]['occurrences']),2)
             self.assertTrue(any('INSERT INTO capture_preparation_jobs' in sql for sql,_ in connection.statements))
             self.assertFalse(any('INSERT INTO ingestion_runs' in sql for sql,_ in connection.statements))
             # Corruption can never create a child capture or processing job.
@@ -241,6 +244,37 @@ class WebCaptureDatabaseLifecycleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'hash changed'):
                 database._queue_pdf_attachments(rejected,_job(),result,'snapshot-2')
             self.assertEqual(rejected.statements,[])
+
+    def test_unrelated_pdf_gets_an_admission_receipt_without_a_capture_or_job(self):
+        result=_result(changed=True,archive=True)
+        result.pages[0].relevant_assets=[CapturedAsset('document','https://example.test/flora_vascular.pdf',
+            'https://example.test/flora_vascular.pdf','application/pdf','a'*64,Path('/absent.pdf'),10,{})]
+        connection=_RecordingConnection()
+        with patch('climbing_web_capture.db._jsonb',side_effect=lambda value:value):
+            WebCaptureDatabase('postgresql://unused',storage_dir=Path('/unused'))._queue_pdf_attachments(connection,_job(),result,'snapshot-1')
+        self.assertFalse(any('INSERT INTO source_captures' in sql or 'INSERT INTO capture_preparation_jobs' in sql for sql,_ in connection.statements))
+        receipt=next(params[-1] for sql,params in connection.statements if 'INSERT INTO processing_checkpoints' in sql)
+        self.assertIsNone(receipt['captureId'])
+        self.assertEqual(receipt['occurrences'][0]['decision'],'reference_only')
+
+    def test_later_snapshot_reuses_existing_child_by_hash_and_retains_new_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);snapshot=root/'web-capture';snapshot.mkdir()
+            source=snapshot/'topo.pdf';data=b'%PDF-1.7\nfixture';source.write_bytes(data)
+            result=_result(changed=True,archive=True)
+            result.pages[0].relevant_assets=[CapturedAsset('document','https://example.test/topo.pdf',
+                'https://example.test/topo.pdf','application/pdf',hashlib.sha256(data).hexdigest(),source,len(data),{})]
+            connection=_RecordingConnection();execute=connection.execute
+            def existing(sql,params=None):
+                cursor=execute(sql,params)
+                return _Cursor({'id':'existing-child'}) if 'SELECT id FROM source_captures' in sql else cursor
+            with patch.object(connection,'execute',side_effect=existing),patch('climbing_web_capture.db._jsonb',side_effect=lambda value:value):
+                WebCaptureDatabase('postgresql://unused',storage_dir=root)._queue_pdf_attachments(connection,_job(),result,'snapshot-2')
+            self.assertFalse((root/'captures').exists())
+            self.assertFalse(any('INSERT INTO source_captures' in sql for sql,_ in connection.statements))
+            receipt=next(params[-1] for sql,params in connection.statements if 'INSERT INTO processing_checkpoints' in sql)
+            self.assertEqual(receipt['captureId'],'existing-child')
+            self.assertEqual(receipt['webSnapshotId'],'snapshot-2')
 
     def test_archived_source_race_cancels_unchanged_check_before_any_observation_insert(self) -> None:
         connection = _RecordingConnection(monitoring_status="archived")

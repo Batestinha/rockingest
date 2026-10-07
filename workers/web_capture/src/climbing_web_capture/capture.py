@@ -973,6 +973,8 @@ class WebCaptureEngine:
         result.archive_storage_path = archive.storage_path
 
     def _manifest(self, result: CaptureResult, job: CheckJob, limits: CaptureLimits) -> dict[str, Any]:
+        from .attachment_relevance import assess_pdf_attachments
+        assess_pdf_attachments(result.pages)
         return {
             "schemaVersion": WEB_SNAPSHOT_SCHEMA_VERSION,
             "sourceUrl": result.source_url,
@@ -1059,6 +1061,7 @@ class WebCaptureEngine:
             "textBlocks": page.text_blocks,
             "tables": page.tables,
             "links": {"next": page.next_links, "assets": page.asset_links},
+            "attachmentAssessments": page.attachment_assessments,
             "relevantAssets": [
                 {
                     "kind": asset.kind,

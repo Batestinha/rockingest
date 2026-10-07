@@ -16,19 +16,32 @@ const Query=z.object({q:z.string().trim().max(200).default(''),limit:z.coerce.nu
   offset:z.coerce.number().int().nonnegative().default(0)}).strict();
 
 export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof Query>){
-  const rows=(await client.query(`WITH sources AS(
-    SELECT d.id,'file' AS kind,COALESCE(l.display_name,d.original_filename) AS name,NULL::text AS url,d.created_at
+  const rows=(await client.query(`WITH discovered AS(
+    SELECT d.id,'file' AS kind,COALESCE(l.display_name,d.original_filename) AS name,
+      origin.data->>'sourceUrl' AS url,d.created_at,parent.id AS parent_id,origin.data->>'pageUrl' AS origin_page_url
       FROM source_documents d LEFT JOIN LATERAL(SELECT label.display_name FROM source_labels label
         WHERE label.source_id=d.id OR label.source_id IN(SELECT c.id FROM source_captures c WHERE c.source_document_id=d.id)
-        ORDER BY (label.source_id=d.id) DESC,label.updated_at DESC LIMIT 1)l ON true WHERE d.source_kind='file_upload'
-    UNION ALL SELECT w.id,'web',w.display_name,w.start_url,w.created_at FROM web_sources w WHERE w.monitoring_status<>'archived'
-    UNION ALL SELECT c.id,'file',COALESCE(l.display_name,c.filename),NULL::text,c.created_at
+        ORDER BY (label.source_id=d.id) DESC,label.updated_at DESC LIMIT 1)l ON true
+      LEFT JOIN LATERAL(SELECT c.origin AS data FROM source_captures c WHERE c.source_document_id=d.id
+        AND c.origin->>'kind'='web_attachment' ORDER BY c.created_at,c.id LIMIT 1)origin ON true
+      LEFT JOIN web_sources parent ON parent.id::text=origin.data->>'webSourceId' AND parent.monitoring_status<>'archived'
+        AND NOT EXISTS(SELECT 1 FROM source_retirements WHERE source_id=parent.id)
+      WHERE d.source_kind='file_upload'
+    UNION ALL SELECT w.id,'web',w.display_name,w.start_url,w.created_at,NULL::uuid,NULL::text
+      FROM web_sources w WHERE w.monitoring_status<>'archived'
+    UNION ALL SELECT c.id,'file',COALESCE(l.display_name,c.filename),c.origin->>'sourceUrl',c.created_at,
+      parent.id,c.origin->>'pageUrl'
       FROM source_captures c LEFT JOIN source_labels l ON l.source_id=c.id
+      LEFT JOIN web_sources parent ON parent.id::text=c.origin->>'webSourceId' AND c.origin->>'kind'='web_attachment'
+        AND parent.monitoring_status<>'archived' AND NOT EXISTS(SELECT 1 FROM source_retirements WHERE source_id=parent.id)
       WHERE c.source_document_id IS NULL AND c.state IN('queued','preparing','failed')
-  ) SELECT *,count(*) OVER()::int AS total FROM sources s WHERE
-    NOT EXISTS(SELECT 1 FROM source_retirements WHERE source_id=s.id) AND
-    ($1='' OR s.name ILIKE '%'||$1||'%' OR s.url ILIKE '%'||$1||'%')
-    ORDER BY s.created_at DESC,s.id LIMIT $2 OFFSET $3`,[input.q,input.limit,input.offset])).rows;
+  ), sources AS(SELECT * FROM discovered s WHERE NOT EXISTS(SELECT 1 FROM source_retirements WHERE source_id=s.id)),
+  matches AS(SELECT DISTINCT COALESCE(parent_id,id) AS root_id FROM sources
+    WHERE $1='' OR name ILIKE '%'||$1||'%' OR url ILIKE '%'||$1||'%'),
+  roots AS(SELECT s.*,count(*) OVER()::int AS total FROM sources s JOIN matches m ON m.root_id=s.id
+    WHERE s.parent_id IS NULL ORDER BY s.created_at DESC,s.id LIMIT $2 OFFSET $3)
+  SELECT s.*,roots.total FROM roots JOIN sources s ON s.id=roots.id OR s.parent_id=roots.id
+    ORDER BY roots.created_at DESC,roots.id,(s.id=roots.id) DESC,s.created_at,s.id`,[input.q,input.limit,input.offset])).rows;
   const items=[];
   for(const row of rows){
     const workspace=await boundFactWorkspace(client,String(row.id));
@@ -36,7 +49,8 @@ export async function sourceOverview(client:EvidenceClient,input:z.infer<typeof 
       SELECT created_at FROM fact_decisions WHERE source_document_id=$1 AND decision='approved'
       UNION ALL SELECT created_at FROM topo_export_approvals WHERE source_document_id=$1) a`,[workspace.documentId])).rows[0]?.date:null;
     items.push({sourceId:String(row.id),documentId:workspace.documentId,displayName:workspace.displayName,sourceKind:row.kind,
-      sourceUrl:row.url,status:workspace.status,activity:workspace.activity,pendingFacts:workspace.pendingFacts,
+      sourceUrl:row.url,parentSourceId:row.parent_id??null,originPageUrl:row.origin_page_url??null,
+      status:workspace.status,activity:workspace.activity,pendingFacts:workspace.pendingFacts,
       processing:workspace.processing,nextCheckAt:workspace.nextCheckAt,lastApprovedAt:approved?evidenceDate(approved):null});
   }
   return SourceOverviewSchema.parse({items,total:Number(rows[0]?.total??0),pollAfterMs:15000});

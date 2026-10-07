@@ -509,5 +509,7 @@
   "context": "contexto",
   "index": "índice",
   "Source scope": "Âmbito na fonte",
-  "The retained links do not establish one sector for this row. Its printed table heading is preserved as source scope.": "As ligações preservadas não permitem determinar um único setor para esta linha. O título da tabela é preservado como âmbito na fonte."
+  "The retained links do not establish one sector for this row. Its printed table heading is preserved as source scope.": "As ligações preservadas não permitem determinar um único setor para esta linha. O título da tabela é preservado como âmbito na fonte.",
+  "PDF linked from this website": "PDF ligado por este sítio",
+  "Linked PDF": "PDF ligado"
 }
