@@ -135,7 +135,32 @@ def image_identity(reference):
                           capture=True))
 
 
-def build_role(role, commit, source_dir, bundle, builder="default"):
+def qualify_runtime_base(source, role, reference):
+    if role not in ("automation", "database"):
+        raise RuntimeError("runtime bases are supported only for automation and database")
+    inspected = image_identity(reference)
+    revision = inspected.get("Config", {}).get("Labels", {}).get("org.opencontainers.image.revision", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision) or inspected.get("Os") != "linux" or inspected.get("Architecture") != "amd64":
+        raise RuntimeError("runtime base lacks a qualified Linux amd64 source identity")
+    inputs = [ROLES[role][1]]
+    if role == "automation":
+        inputs += ["package.json", "package-lock.json", "packages/core/package.json",
+                   "apps/api/package.json", "apps/web/package.json", "apps/development-mobile/package.json",
+                   "workers/ingestion/pyproject.toml", "workers/ingestion/requirements-torch-cpu.txt"]
+    for filename in inputs:
+        before = git(source, "show", f"{revision}:{filename}")
+        after = git(source, "show", f"HEAD:{filename}")
+        if filename.endswith("package.json"):
+            before, after = json.loads(before), json.loads(after)
+            before.pop("scripts", None)
+            after.pop("scripts", None)
+        if before != after:
+            raise RuntimeError(f"runtime base dependency input changed: {filename}")
+    return inspected["Id"], revision
+
+
+def build_role(role, commit, source_dir, bundle, builder="default", *,
+               runtime_base=None, source_checkout=None, scratch_root=None):
     _, dockerfile = ROLES[role]
     tag = f"rockingest-direct/{role}:{commit}"
     try:
@@ -148,12 +173,27 @@ def build_role(role, commit, source_dir, bundle, builder="default"):
         print(f"reuse completed build: {role} {inspected['Id']}", flush=True)
         return tag
     print(f"build once: {role} for {commit}", flush=True)
-    run("docker", "buildx", "build", "--builder", builder, "--load",
+    command = ["docker", "buildx", "build", "--builder", builder, "--load",
         "--progress=plain", "--tag", tag,
         "--label", f"org.opencontainers.image.revision={commit}",
         "--build-context", f"rockingest-inputs={INPUTS}",
-        "--build-context", f"rockingest-source={bundle.parent}",
-        "--file", dockerfile, ".", cwd=source_dir)
+        "--build-context", f"rockingest-source={bundle.parent}"]
+    if runtime_base:
+        image_id, revision = qualify_runtime_base(source_checkout, role, runtime_base)
+        if scratch_root is None or not scratch_root.is_absolute():
+            raise RuntimeError("runtime base export requires an absolute --scratch-root")
+        st = scratch_root.stat()
+        if st.st_uid != 0 or st.st_mode & 0o077 or not scratch_root.is_dir():
+            raise RuntimeError("scratch root must be a root-owned private directory")
+        with tempfile.TemporaryDirectory(prefix=f"runtime-{role}-", dir=scratch_root) as temporary:
+            print(f"temporary runtime export: {temporary} from {image_id}", flush=True)
+            run("skopeo", "copy", f"docker-daemon:{image_id}", f"oci:{temporary}:runtime")
+            run(*command, "--label", f"io.topomare.runtime-base={image_id}",
+                "--label", f"io.topomare.runtime-base-revision={revision}",
+                "--build-context", f"rockingest-runtime=oci-layout://{temporary}:runtime",
+                "--file", f"ops/images/Dockerfile.{role}-code", ".", cwd=source_dir)
+    else:
+        run(*command, "--file", dockerfile, ".", cwd=source_dir)
     image_identity(tag)
     return tag
 
@@ -347,6 +387,9 @@ def main():
     parser.add_argument("--reuse", action="append", default=[], metavar="ROLE=IMAGE")
     parser.add_argument("--migrate", action="store_true")
     parser.add_argument("--builder", default="default", help="Task-specific buildx builder; completed images are always loaded")
+    parser.add_argument("--runtime-base", action="append", default=[], metavar="ROLE=IMAGE",
+                        help="Reuse unchanged qualified dependencies for automation/database code updates")
+    parser.add_argument("--scratch-root", type=Path, help="Private task-owned directory for temporary OCI exports")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("run as root")
@@ -360,11 +403,19 @@ def main():
         reused[role] = reference
     if set(reused) & set(args.role):
         parser.error("a role cannot be built and reused in one attempt")
-    if args.action == "migrate" and (args.role or reused or args.migrate):
+    runtime_bases = {}
+    for item in args.runtime_base:
+        role, separator, reference = item.partition("=")
+        if not separator or role not in ("automation", "database") or role not in args.role or not reference:
+            parser.error("--runtime-base must be automation=IMAGE or database=IMAGE for a selected build role")
+        runtime_bases[role] = reference
+    if runtime_bases and args.scratch_root is None:
+        parser.error("--runtime-base requires --scratch-root")
+    if args.action == "migrate" and (args.role or reused or args.migrate or runtime_bases):
         parser.error("migration-only execution accepts no image roles or --migrate")
     if args.action == "plan":
         print(json.dumps({"commit": commit, "tree": tree, "build": args.role,
-                          "reuse": reused, "migrate": args.migrate}, indent=2))
+                          "reuse": reused, "runtimeBases": runtime_bases, "migrate": args.migrate}, indent=2))
         return
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     with LOCK.open("w") as lock:
@@ -378,7 +429,9 @@ def main():
             return
         images = dict(reused)
         for role in dict.fromkeys(args.role):
-            images[role] = build_role(role, commit, source_dir, bundle, args.builder)
+            images[role] = build_role(role, commit, source_dir, bundle, args.builder,
+                                     runtime_base=runtime_bases.get(role), source_checkout=source,
+                                     scratch_root=args.scratch_root)
         if args.action == "deploy":
             activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate)
 

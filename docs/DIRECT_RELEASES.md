@@ -184,3 +184,14 @@ a failed process always overrides its claimed result. After activation, observe
 at least 30 minutes for repeated canaries, empty repair launches and misleading
 completion entries. If credentials need human sign-in, leave source jobs intact
 and report that blocker rather than resetting processing.
+
+For application-only automation/database changes, a retained runtime may be
+supplied as `--runtime-base ROLE=IMAGE` alongside `--role ROLE`, `--builder NAME`
+and a root-owned mode-0700 `--scratch-root`. The controller verifies the image's
+source revision and unchanged original Dockerfile, locks and dependency
+manifests (only npm scripts may differ). It exports the exact image ID into a
+temporary OCI context and removes that export on success or failure. The code
+layer builds offline, preserves all runtime dependencies, and updates the
+Python wheel's code and RECORD without adding a package installer. A changed
+dependency input requires the full build. Run the entire command through the
+host storage guard with enough growth for the OCI export and builder layers.

@@ -1,0 +1,15 @@
+# The direct-release controller proves that every dependency input is unchanged.
+# This named OCI context is exported from an exact retained runtime image ID.
+FROM rockingest-runtime
+USER 0:0
+WORKDIR /app
+COPY --from=rockingest-source /source.bundle /opt/rockingest-source.bundle
+RUN --network=none git fetch --no-tags /opt/rockingest-source.bundle refs/heads/main \
+    && git reset --hard FETCH_HEAD \
+    && rm -rf packages/core/dist apps/api/dist \
+    && rm -f packages/core/tsconfig.tsbuildinfo apps/api/tsconfig.tsbuildinfo \
+    && npm --workspace @topomare/rockingest-core run build \
+    && npm --workspace @topomare/rockingest-api run build \
+    && cp packages/core/src/providerRegistry.json /app/providerRegistry.json \
+    && .venv/bin/python ops/images/install-worker-code.py
+RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.agent_readiness, climbing_ingest_worker.auto_patch, climbing_ingest_worker.worker_result; import os; os.setgid(62010); os.setuid(62010); from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
