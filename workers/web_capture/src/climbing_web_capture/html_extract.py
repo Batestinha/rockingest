@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
@@ -310,12 +310,35 @@ def _srcset_urls(base_url: str, value: str) -> Iterable[str]:
             yield target
 
 
+def _wix_fit_dimensions(url: str) -> tuple[tuple, int, int] | None:
+    """Only compare documented whole-image resizes with identical other options.
+
+    https://dev.wix.com/docs/api-reference/assets/media/media-manager/url-image-transformation
+    Crops, query variants and unknown transformations remain separate evidence.
+    """
+    parsed = urlsplit(url)
+    parts = parsed.path.split('/')
+    if (parsed.scheme != 'https' or parsed.netloc != 'static.wixstatic.com' or parsed.query
+            or len(parts) != 7 or parts[1] != 'media' or parts[3:5] != ['v1', 'fit']):
+        return None
+    options = parts[5].split(',')
+    widths = [value[2:] for value in options if value.startswith('w_')]
+    heights = [value[2:] for value in options if value.startswith('h_')]
+    if len(widths) != 1 or len(heights) != 1 or not widths[0].isdigit() or not heights[0].isdigit():
+        return None
+    width, height = int(widths[0]), int(heights[0])
+    if not 1 <= width <= 5000 or not 1 <= height <= 5000:
+        return None
+    other = tuple(sorted(value for value in options if not value.startswith(('w_', 'h_'))))
+    return (parts[2], other, parts[6].rsplit('.', 1)[-1].lower()), width, height
+
+
 def _asset_links(soup: BeautifulSoup, base_url: str) -> list[dict[str, str]]:
     values: dict[tuple[str, str], dict[str, str]] = {}
     for image in soup.find_all("img"):
         source = _http_url(base_url, str(image.get("src") or image.get("data-src") or ""))
         if source:
-            item = {"kind": "image", "url": source}
+            item = {"kind": "image", "url": source, "displayed": "true"}
             if image.get("alt"):
                 item["alt"] = normalize_text(str(image.get("alt")))
             if image.get("title"):

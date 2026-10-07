@@ -52,6 +52,25 @@ class HtmlExtractionTests(unittest.TestCase):
             extracted.asset_links,
         )
 
+    def test_discovery_keeps_every_rendition_and_identifies_displayed_source(self):
+        base = 'https://static.wixstatic.com/media/topo.jpg/v1/fit/'
+        urls = [f'{base}w_{size},h_{size},q_90,enc_avif,quality_auto/topo.jpg' for size in (100, 500, 1000, 2000)]
+        html = f'<main><img src="{urls[0]}" srcset="'+', '.join(f'{url} {i+1}x' for i,url in enumerate(urls))+'"></main>'
+        result = extract_html(html.encode(), 'https://guide.example/')
+        self.assertEqual({item['url'] for item in result.asset_links}, set(urls))
+        self.assertEqual([item['url'] for item in result.asset_links if item.get('displayed')=='true'],[urls[0]])
+        self.assertIn(urls[0].encode(), result.normalized_html)
+
+    def test_does_not_discard_crops_effects_query_variants_or_incomparable_sizes(self):
+        base = 'https://static.wixstatic.com/media/topo.jpg/v1/'
+        variants = ['fit/w_2000,h_1000,q_90/topo.jpg', 'fit/w_1000,h_2000,q_90/topo.jpg',
+                    'fit/w_500,h_500,q_100/topo.jpg', 'fit/w_500,h_500,q_90/topo.jpg?version=2',
+                    'fill/w_500,h_500,q_90/topo.jpg', 'crop/x_10,y_10,w_500,h_500/topo.jpg']
+        urls = [base + variant for variant in variants]
+        html = '<main><picture><source srcset="'+', '.join(f'{url} {i+1}x' for i,url in enumerate(urls))+'"></picture></main>'
+        result = extract_html(html.encode(), 'https://guide.example/')
+        self.assertEqual({item['url'] for item in result.asset_links}, set(urls))
+
 
 if __name__ == "__main__":
     unittest.main()

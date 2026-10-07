@@ -169,6 +169,16 @@ class CaptureTests(unittest.TestCase):
         self.assertNotEqual(result.pages[0].raw_sha256,corrupt['raw_sha256'])
         self.assertEqual(len(result.pages),2)
 
+    def test_restart_reuses_verified_assets_on_subsequent_pages(self):
+        self.site.repeat_asset_on_second_page = True
+        progress={};times=iter([0.0,61.0])
+        with self.assertRaises(CaptureYield):
+            self.checkpoint_engine(progress,lambda:next(times)).capture(self.job,[])
+        self.site.requests.clear()
+        result=self.checkpoint_engine(progress,lambda:0.0).capture(self.job,[])
+        self.assertFalse(any(urlsplit(str(request.url)).path == '/topo.jpg' for request in self.site.requests))
+        self.assertIn(result.pages[1].relevant_assets[0].sha256,result.pages[0].relevant_asset_sha256s)
+
     def test_section_scope_keeps_neighboring_sitemap_pages_outside_review(self):
         job=replace(self.job,start_url='https://guide.example/page/2',normalized_url='https://guide.example/page/2',
                     crawl_config={'scope':'section','captureAssets':False})
@@ -455,6 +465,46 @@ class CaptureTests(unittest.TestCase):
             next(asset.sha256 for asset in result.pages[0].relevant_assets if asset.url.endswith("/topo.jpg")),
             result.pages[1].relevant_asset_sha256s,
         )
+
+    def _capture_fit_variants(self, largest_unavailable=False):
+        import io
+        from PIL import Image
+        png=io.BytesIO();Image.new('RGB',(20,20),'red').save(png,format='PNG')
+        base='https://static.wixstatic.com/media/topo.png/v1/fit/'
+        urls=[f'{base}w_{size},h_{size},q_90/topo.png' for size in (100,500,1000,2000)]
+        requests=[]
+        def site(request):
+            url=str(request.url);requests.append(url)
+            if request.url.host=='static.wixstatic.com' and request.url.path=='/robots.txt':
+                return httpx.Response(200,headers={'Content-Type':'text/plain'},content=b'User-agent: *\nAllow: /\n')
+            if url in urls:
+                if largest_unavailable and url==urls[-1]:return httpx.Response(404)
+                size=50000 if url==urls[0] else 700000
+                return httpx.Response(200,headers={'Content-Type':'image/png'},content=png.getvalue()+b'\0'*(size-len(png.getvalue())))
+            if url=='https://guide.example/':
+                html=f'<main><h1>Topo</h1><img src="{urls[0]}" srcset="'+', '.join(f'{u} {i+1}x' for i,u in enumerate(urls))+'"></main>'
+                return httpx.Response(200,headers={'Content-Type':'text/html'},content=html.encode())
+            return self.site(request)
+        with httpx.Client(transport=httpx.MockTransport(site)) as client:
+            engine=WebCaptureEngine(config=self.config,store=ContentAddressedStore(self.storage_dir),
+                client_factory=lambda _policy:client,resolver=lambda _host,_port:['93.184.216.34'],
+                now=lambda:FIXED_NOW,sleeper=lambda _seconds:None)
+            job=replace(self.job,crawl_config={'discoveryMode':'single','followNext':False,'captureAssets':True,
+                'allowedAssetHosts':['static.wixstatic.com'],'maxTotalBytes':1048576,'maxAssetsPerPage':3 if largest_unavailable else 2})
+            return engine.capture(job,[]),requests,urls
+
+    def test_equivalent_srcset_variants_do_not_exhaust_asset_or_byte_limits(self):
+        result,requests,urls=self._capture_fit_variants()
+        self.assertEqual(result.status,'completed')
+        self.assertEqual([url for url in requests if url in urls],[urls[0],urls[-1]])
+        self.assertEqual({asset.url for asset in result.pages[0].relevant_assets},{urls[0],urls[-1]})
+        self.assertEqual({link['url'] for link in result.pages[0].asset_links},set(urls))
+
+    def test_unavailable_largest_fit_still_fetches_the_next_equivalent_rendition(self):
+        result,requests,urls=self._capture_fit_variants(largest_unavailable=True)
+        self.assertEqual(result.status,'completed')
+        self.assertEqual([url for url in requests if url in urls],[urls[0],urls[-1],urls[-2]])
+        self.assertEqual({asset.url for asset in result.pages[0].relevant_assets},{urls[0],urls[-2]})
 
     def test_explicit_wix_original_fallback_records_both_urls_and_status(self) -> None:
         self.site.wix_bad_rendition = True

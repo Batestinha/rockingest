@@ -344,6 +344,7 @@ class WebCaptureEngine:
                 total_bytes=recovered_bytes;total_asset_bytes=recovered_assets
                 scope_complete=bool(checkpoint['scopeComplete']);warnings.extend(checkpoint['warnings'])
                 retrieved_at=recovered_at
+                captured_assets_by_url={asset.url:asset for page in recovered for asset in page.relevant_assets}
         def save_progress():
             if self.checkpoint_save:self.checkpoint_save(job,{'pages':[pack_page(page) for page in pages],
                 'queue':queue,'visited':sorted(visited),'totalBytes':total_bytes,'totalAssetBytes':total_asset_bytes,
@@ -478,7 +479,7 @@ class WebCaptureEngine:
                 scope_complete = False
                 break
 
-        if queue and not any("Capture time slice reached" in warning for warning in warnings):
+        if queue and len(visited) >= limits.max_pages:
             warnings.append(f"Page count limit ({limits.max_pages}) reached while following pagination.")
             scope_complete = False
         if not pages:
@@ -643,14 +644,25 @@ class WebCaptureEngine:
         *,
         remaining_total_bytes: int,
     ) -> tuple[list[CapturedAsset], int, int, list[str]]:
+        from .html_extract import _wix_fit_dimensions
         assets: list[CapturedAsset] = []
         warnings: list[str] = []
         used_bytes = 0
         discovery_bytes = 0
-        if len(page.asset_links) > limits.max_assets_per_page:
-            warnings.append(
-                f"Referenced assets exceed the per-page capture limit ({limits.max_assets_per_page})."
-            )
+        # Keep every discovered URL in evidence. Fetch the largest equivalent
+        # whole-image fit first; skip smaller variants only after success.
+        # Displayed src URLs, crops, effects and other formats stay independent.
+        coverage: dict[tuple, list[tuple[int,int,CapturedAsset]]] = {}
+        def remember(asset):
+            spec=_wix_fit_dimensions(asset.url)
+            if spec:
+                key,width,height=spec
+                coverage.setdefault(key,[]).append((width,height,asset))
+        for asset in captured_assets_by_url.values():remember(asset)
+        def priority(link):
+            spec=_wix_fit_dimensions(link['url']) if link['kind']=='image' else None
+            return (link['kind'],link.get('displayed')!='true',-spec[1]*spec[2] if spec else 0,link['url'])
+        requests=0
 
         def asset_robots_for_url(url: str) -> RobotsRules:
             nonlocal discovery_bytes
@@ -678,12 +690,30 @@ class WebCaptureEngine:
                 raise FetchError(f"Robots policy disallows redirected asset URL {url}.")
             return redirect_robots.crawl_delay_seconds
 
-        for asset_link in page.asset_links[: limits.max_assets_per_page]:
+        for asset_link in sorted(page.asset_links,key=priority):
             asset_url = asset_link["url"]
+            spec=_wix_fit_dimensions(asset_url) if asset_link['kind']=='image' else None
+            if spec and asset_link.get('displayed')!='true':
+                key,width,height=spec
+                covering=next((asset for w,h,asset in coverage.get(key,[]) if w>=width and h>=height),None)
+                if covering:
+                    if not any(asset.url==covering.url for asset in assets):
+                        if len(assets)>=limits.max_assets_per_page:
+                            warnings.append(f"Referenced assets exceed the per-page capture limit ({limits.max_assets_per_page}).")
+                            break
+                        assets.append(covering)
+                    continue
             cached_asset = captured_assets_by_url.get(asset_url)
             if cached_asset is not None:
+                if any(asset.url==cached_asset.url for asset in assets):continue
+                if len(assets)>=limits.max_assets_per_page:
+                    warnings.append(f"Referenced assets exceed the per-page capture limit ({limits.max_assets_per_page}).")
+                    break
                 assets.append(cached_asset)
                 continue
+            if requests >= limits.max_assets_per_page or len(assets)>=limits.max_assets_per_page:
+                warnings.append(f"Referenced assets exceed the per-page capture limit ({limits.max_assets_per_page}).")
+                break
             asset_host = urlsplit(asset_url).hostname
             if asset_host not in allowed_asset_hosts:
                 warnings.append(f"Referenced asset host is not explicitly allowed: {asset_url}")
@@ -700,6 +730,7 @@ class WebCaptureEngine:
                 warnings.append("Asset capture stopped at the total capture byte limit.")
                 break
             try:
+                requests+=1
                 result = fetcher.fetch(
                     asset_url,
                     extra_delay_seconds=asset_robots.crawl_delay_seconds,
@@ -749,6 +780,7 @@ class WebCaptureEngine:
                     )
                 assets.append(captured_asset)
                 captured_assets_by_url[asset_url] = captured_asset
+                remember(captured_asset)
                 if retrieval_method != "direct":
                     warnings.append(
                         f"Asset rendition {asset_url} returned HTTP {source_status_code}; "
@@ -956,6 +988,7 @@ class WebCaptureEngine:
                 "followNext": limits.follow_next,
                 "captureAssets": limits.capture_assets,
                 "imageCoverageMethod": "wix-media-object-v1",
+                "renditionSelection": "wix-fit-dominance-v1",
                 "allowUnavailableAssetRobots": limits.allow_unavailable_asset_robots,
                 "wixOriginalFallback": limits.wix_original_fallback,
                 "maxPages": limits.max_pages,
