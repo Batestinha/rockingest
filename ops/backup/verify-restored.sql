@@ -534,8 +534,8 @@ END;
 $verification$;
 
 SELECT count(*) >= 26
-  AND count(*) <= 67
-  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67)
+  AND count(*) <= 68
+  AND count(*) IN (26,27,28,29,30,36,37,38,39,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68)
   AND (count(*) < 30 OR bool_or(filename='030_local_parser_releases.sql'))
   AND (count(*) < 36 OR bool_or(filename='036_reconciliation_coordinator.sql'))
   AND (count(*) < 37 OR bool_or(filename='037_qr_capture_requests.sql'))
@@ -562,6 +562,7 @@ SELECT count(*) >= 26
   AND (count(*) < 65 OR bool_or(filename='065_source_page_presentation.sql'))
   AND (count(*) < 66 OR bool_or(filename='066_agent_readiness.sql'))
   AND (count(*) < 67 OR bool_or(filename='067_parser_fixture_readiness.sql'))
+  AND (count(*) < 68 OR bool_or(filename='068_legacy_check_readiness.sql'))
   AND count(sha256) = count(*) AS migration_ledger_supported
 FROM schema_migrations \gset
 \if :migration_ledger_supported

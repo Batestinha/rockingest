@@ -187,7 +187,7 @@ def build_role(role, commit, source_dir, bundle, builder="default", *,
             raise RuntimeError("scratch root must be a root-owned private directory")
         with tempfile.TemporaryDirectory(prefix=f"runtime-{role}-", dir=scratch_root) as temporary:
             print(f"temporary runtime export: {temporary} from {image_id}", flush=True)
-            run("skopeo", "copy", f"docker-daemon:{image_id}", f"oci:{temporary}:runtime")
+            run("skopeo", "--tmpdir", temporary, "copy", f"docker-daemon:{image_id}", f"oci:{temporary}:runtime")
             run(*command, "--label", f"io.topomare.runtime-base={image_id}",
                 "--label", f"io.topomare.runtime-base-revision={revision}",
                 "--build-context", f"rockingest-runtime=oci-layout://{temporary}:runtime",
@@ -330,7 +330,8 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
             if not (attempt / "migration.done").exists():
                 extra = ['--volume', f'{snapshot}:/run/native-routing-snapshot.json:ro,z',
                          '--env', 'ROCKINGEST_ROUTING_SNAPSHOT_FILE=/run/native-routing-snapshot.json'] if snapshot else []
-                compose("--profile", "migration", "run", "--rm", *extra, "migration")
+                compose("--profile", "migration", "run", "--rm", "--volume",
+                        f"{source_dir / 'db/migrations'}:/app/db/migrations:ro,z", *extra, "migration")
                 native_migration = snapshot is not None
                 if native_migration:
                     atomic_text(attempt / 'native-migration.done', 'Resume this exact release after activation failure.\n')

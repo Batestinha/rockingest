@@ -185,6 +185,13 @@ at least 30 minutes for repeated canaries, empty repair launches and misleading
 completion entries. If credentials need human sign-in, leave source jobs intact
 and report that blocker rather than resetting processing.
 
+Migration 068 makes SQL admission recognize the same historical successful
+canaries as the native router, without rewriting their evidence. This prevents
+legacy checks from repeatedly advertising idle connection work. The deployer
+mounts the exact staged migration directory, so a SQL-only correction can reuse
+compatible API and automation images; update the database role when its recovery
+verifier's supported migration ceiling changes.
+
 For application-only automation/database changes, a retained runtime may be
 supplied as `--runtime-base ROLE=IMAGE` alongside `--role ROLE`, `--builder NAME`
 and a root-owned mode-0700 `--scratch-root`. The controller verifies the image's
