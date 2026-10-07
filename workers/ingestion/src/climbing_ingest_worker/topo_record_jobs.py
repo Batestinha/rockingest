@@ -519,6 +519,50 @@ def _web_semantic_prompt(page: dict[str, Any], image_name: str, raw_name: str | 
     return instruction + "\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
 
 
+def _web_output_schema(census: bool) -> dict[str, Any]:
+    """Use the native structured-output interface, in addition to verification.
+
+    Closed objects with all properties required also work with strict provider
+    schemas. Printed cells carry route attributes; separate scope fields must
+    still be established independently by each pass.
+    """
+    def obj(properties: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "object", "properties": properties, "required": list(properties),
+                "additionalProperties": False}
+
+    def array(items: dict[str, Any], maximum: int) -> dict[str, Any]:
+        return {"type": "array", "items": items, "maxItems": maximum}
+
+    string = {"type": "string"}
+    route_kind = {"type": "string", "enum": ["sport_route", "boulder_problem", "multipitch_route"]}
+    key = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    columns = array(obj({"columnIndex": {"type": "integer", "minimum": 0},
+                         "header": string, "rawValue": string}), 500)
+    route_fields = {"areaName": string, "sectorName": string, "sourceScope": string,
+                    "sourceColumns": columns}
+    semantics = array(obj({"sourceUnitKey": key,
+        "contextKind": {"type": "string", "enum": ["description", "history", "narrative", "none"]},
+        "notes": array(obj({"kind": {"type": "string", "enum": ["access_note", "safety_note"]},
+            "text": {"type": "string", "minLength": 1, "maxLength": 16000},
+            "placeName": {"type": "string", "maxLength": 300},
+            "temporalScope": {"type": "string", "enum": ["operational", "historical"]},
+            "rationale": {"type": "string", "minLength": 1, "maxLength": 1200}}), 100)}), 2000)
+    regions = array(obj({"regionKey": string,
+        "decision": {"type": "string", "enum": ["cited_labels", "no_route_labels", "unlinked_labels", "unresolved"]},
+        "labels": array(string, 500)}), 500)
+    if census:
+        return obj({"rows": array(obj({"ordinal": {"type": "integer", "minimum": 0},
+            "fields": obj({"routeKind": route_kind, **route_fields})}), 2000),
+            "headings": array(string, 500),
+            "notes": array(obj({"heading": string, "text": string}), 0),
+            "semantics": semantics, "imageRegions": regions})
+    return obj({"observations": array({"anyOf": [
+        obj({"sourceUnitKey": key, "kind": route_kind, "fields": obj(route_fields)}),
+        obj({"sourceUnitKey": key, "kind": {"type": "string", "enum": ["area", "sector"]},
+             "fields": {"anyOf": [obj({"name": string}), obj({"name": string, "sectorNumber": string})]}})
+    ]}, 2000), "semantics": semantics, "imageRegions": regions})
+
+
 def _retry_assignments(input_json: dict[str, Any], page_id: str) -> list[tuple[str, list[dict[str, Any]]]]:
     plan = input_json.get("retryPlan")
     if plan is None:
@@ -578,12 +622,19 @@ def _page_pass(conn: psycopg.Connection, job: dict[str, Any], page: dict[str, An
             stage = "evidence"
             image_name, raw_name, staged_regions = _staged_page(page, workspace)
             prompt = _prompt(kind, page, image_name, raw_name, staged_regions)
+            schema_path = None
+            if page.get("recipe") == "web-semantic-review-v1":
+                census = kind == "source_census" or (kind == "discrepancy_retry" and
+                                                     page.get("retryKind") == "source_census")
+                schema_path = workspace / "output-schema.json"
+                schema_path.write_bytes(canonical(_web_output_schema(census)))
             stage = "workspace"
             prepare_codex_workspace(workspace, codex_child_process_config(), writable=False)
             stage = "agent_call"
             text = _run_codex_exec_locked(prompt, timeout_seconds=pass_timeout_seconds(), cwd=workspace,
                                           run_id=str(job["id"]),
                                           task="topo_extraction" if kind == "extraction" or page.get("retryKind") == "extraction" else "topo_verification",
+                                          output_schema=schema_path,
                                           images=(workspace / image_name,))
             stage = "workspace"
     except Exception as error:

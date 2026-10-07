@@ -6,14 +6,64 @@ from pathlib import Path
 import hashlib
 import tempfile
 import unittest
-from unittest.mock import patch
+from contextlib import nullcontext
+from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
 from climbing_ingest_worker.topo_record_jobs import (TopoPassStageError,_prompt,_retry_assignments,
-    _stage_archive_evidence,_topo_failure_diagnostic,parse_output,pass_timeout_seconds)
+    _page_pass,_stage_archive_evidence,_topo_failure_diagnostic,_web_output_schema,parse_output,pass_timeout_seconds)
 
 
 class TopoRecordPassTest(unittest.TestCase):
+    def test_native_web_schema_preserves_blank_cells_unknown_grades_and_typed_scope(self) -> None:
+        from jsonschema import Draft202012Validator, ValidationError, validate
+
+        fields={"areaName":"Guincho","sectorName":"Boulder Abano","sourceScope":"",
+                "sourceColumns":[{"columnIndex":0,"header":"Nome","rawValue":""},
+                                 {"columnIndex":1,"header":"Grau","rawValue":"?"}]}
+        semantics=[{"sourceUnitKey":"a"*64,"contextKind":"history","notes":[]}]
+        extraction={"observations":[{"sourceUnitKey":"b"*64,"kind":"boulder_problem","fields":fields},
+                                    {"sourceUnitKey":"c"*64,"kind":"sector","fields":{"name":"Guincho"}}],
+                    "semantics":semantics,"imageRegions":[]}
+        census={"rows":[{"ordinal":0,"fields":{"routeKind":"boulder_problem",**fields}}],
+                "headings":["Guincho"],"notes":[],"semantics":semantics,"imageRegions":[]}
+        for is_census,value in ((False,extraction),(True,census)):
+            schema=_web_output_schema(is_census)
+            Draft202012Validator.check_schema(schema)
+            validate(value,schema)
+            self.assertEqual(parse_output(json.dumps(value),"source_census" if is_census else "extraction",
+                                          semantic_web=True),value)
+            invalid=json.loads(json.dumps(value))
+            del invalid["semantics"]
+            with self.assertRaises(ValidationError):
+                validate(invalid,schema)
+        with self.assertRaises(ValidationError):
+            validate({**extraction,"ready":True},_web_output_schema(False))
+        invalid=json.loads(json.dumps(census))
+        invalid["rows"][0]["fields"]["sectorName"]=None
+        with self.assertRaises(ValidationError):
+            validate(invalid,_web_output_schema(True))
+
+    def test_web_pass_supplies_native_schema_including_census_retry(self) -> None:
+        for kind,retry_kind,census in (("extraction",None,False),("source_census",None,True),
+                                       ("discrepancy_retry","source_census",True)):
+            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as temporary:
+                workspace=Path(temporary)
+                conn=MagicMock()
+                conn.execute.return_value.fetchone.return_value=None
+                page={"id":"page-1","pageNumber":50,"recipe":"web-semantic-review-v1","retryKind":retry_kind}
+                def inspect_call(*args,**kwargs):
+                    self.assertEqual(json.loads(kwargs["output_schema"].read_text()),_web_output_schema(census))
+                    self.assertEqual(kwargs["task"],"topo_verification" if census else "topo_extraction")
+                    raise RuntimeError("stop before provider call")
+                with patch("climbing_ingest_worker.topo_record_jobs.disposable_codex_directory",return_value=nullcontext(workspace)),\
+                     patch("climbing_ingest_worker.topo_record_jobs._staged_page",return_value=("page.png","source.html",[])),\
+                     patch("climbing_ingest_worker.topo_record_jobs.prepare_codex_workspace"),\
+                     patch("climbing_ingest_worker.topo_record_jobs.codex_child_process_config"),\
+                     patch("climbing_ingest_worker.topo_record_jobs._run_codex_exec_locked",side_effect=inspect_call),\
+                     self.assertRaisesRegex(TopoPassStageError,"stop before provider call"):
+                    _page_pass(conn,{"id":"job-1"},page,kind)
+
     def test_web_semantic_recipe_requires_complete_typed_classification(self) -> None:
         value = {"observations":[],"imageRegions":[],"semantics":[{"sourceUnitKey":"a"*64,
             "contextKind":"history","notes":[]}]}
