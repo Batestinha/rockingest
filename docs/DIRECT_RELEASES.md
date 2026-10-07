@@ -67,7 +67,7 @@ the pre-054 database and excludes deleted bytes only with native purge evidence.
 Missing unreceipted files must fail qualification. Retain original human approvals
 while qualifying the Baía do Mexilhoeiro and Cabo da Roca sources.
 
-The recovery verifier accepts exact supported migration prefixes through 070.
+The recovery verifier accepts exact supported migration prefixes through 071.
 Migration 062 adds versioned task policies and immutable, independently attributed
 task assessments. Releases containing it update the database recovery image as
 well as the API, web, ingestion and automation roles.
@@ -192,10 +192,12 @@ mounts the exact staged migration directory, so a SQL-only correction can reuse
 compatible API and automation images; update the database role when its recovery
 verifier's supported migration ceiling changes.
 
-Migrations 069–070 index latest-job and per-page evidence lookups and remove
+Migrations 069–071 index latest-job and per-page evidence lookups and remove
 redundant completeness checks from the readiness probe. Boolean prerequisites
-stop at the first incomplete page; daily recovery checks evidence only for old
-failed jobs. The full completion report and receipt digest remain unchanged.
+check receipt presence before hashing and stop at the first incomplete page;
+daily recovery checks evidence only for old failed jobs. Fully reviewed documents
+still validate every current page hash. The full completion report and receipt
+digest remain unchanged.
 
 For application-only automation/database changes, a retained runtime may be
 supplied as `--runtime-base ROLE=IMAGE` alongside `--role ROLE`, `--builder NAME`

@@ -30,28 +30,32 @@ class ReadinessCostTest(unittest.TestCase):
           CREATE TABLE extraction_artifacts(ingestion_run_id uuid,source_page_id uuid,artifact_type text,payload jsonb);
           CREATE TABLE ocr_adjudications(ingestion_run_id uuid,source_page_id uuid,region_id text,action text,sequence integer);
           CREATE TABLE runtime_review_completion_receipts(id uuid,source_page_id uuid,job_id uuid,input_sha256 text,result_sha256 text);
+          ALTER TABLE runtime_review_completion_receipts ADD COLUMN review_id uuid;
+          CREATE TABLE llm_runtime_reviews(id uuid,source_page_id uuid,ingestion_run_id uuid,created_at timestamptz,status text,summary_json jsonb);
           CREATE TABLE burst(page_id uuid,previous_job_id uuid,input_json jsonb,available_at timestamptz,error_code text);
           CREATE SEQUENCE review_checks;
-          CREATE FUNCTION rockingest_page_review_complete(page_id uuid) RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
-            BEGIN PERFORM nextval('review_checks'); RETURN (SELECT review_complete FROM source_pages WHERE id=page_id); END $$;
+          CREATE FUNCTION rockingest_review_input_sha256(page_id uuid) RETURNS text LANGUAGE plpgsql VOLATILE AS $$
+            BEGIN PERFORM nextval('review_checks'); RETURN (SELECT CASE WHEN review_complete THEN 'current' ELSE 'changed' END FROM source_pages WHERE id=page_id); END $$;
           CREATE FUNCTION rockingest_cycle_allowed(run_id uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
             SELECT allowed FROM ingestion_runs WHERE id=run_id $$;
           CREATE FUNCTION rockingest_automation_allowed() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
           CREATE FUNCTION rockingest_review_recovery_burst_candidates() RETURNS SETOF burst LANGUAGE sql STABLE AS $$ SELECT * FROM burst $$;
         """)
+        cls.conn.execute(original_function("054_unattended_agents_and_fact_decisions.sql", "rockingest_page_review_complete"))
         cls.conn.execute(original_function("053_ai_extraction_review_completion.sql", "rockingest_review_completion"))
         cls.conn.execute(original_function("053_ai_extraction_review_completion.sql", "rockingest_page_adjudications_complete"))
         cls.conn.execute("ALTER FUNCTION rockingest_page_adjudications_complete(uuid) RENAME TO prior_adjudications_complete")
         cls.conn.execute(original_function("054_unattended_agents_and_fact_decisions.sql", "rockingest_review_recovery_candidates"))
         cls.conn.execute("ALTER FUNCTION rockingest_review_recovery_candidates() RENAME TO prior_recovery_candidates")
         cls.conn.execute((ROOT / "db/migrations/070_bounded_review_readiness.sql").read_text())
+        cls.conn.execute((ROOT / "db/migrations/071_review_receipt_readiness_gate.sql").read_text())
 
     @classmethod
     def tearDownClass(cls):
         cls.conn.close()
 
     def setUp(self):
-        self.conn.execute("TRUNCATE ingestion_runs,source_pages,codex_jobs,extraction_artifacts,ocr_adjudications,runtime_review_completion_receipts,burst")
+        self.conn.execute("TRUNCATE ingestion_runs,source_pages,codex_jobs,extraction_artifacts,ocr_adjudications,runtime_review_completion_receipts,llm_runtime_reviews,burst")
 
     def run_pages(self, *, status="completed", expected=2, numbers=(1, 2), complete=True, allowed=True):
         run, document = uuid4(), uuid4()
@@ -60,6 +64,10 @@ class ReadinessCostTest(unittest.TestCase):
         for number in numbers:
             page = uuid4(); pages.append(page)
             self.conn.execute("INSERT INTO source_pages VALUES(%s,%s,%s,%s,'immutable-page',%s)", [page,run,document,number,complete])
+            job,review = uuid4(),uuid4()
+            self.conn.execute("INSERT INTO codex_jobs VALUES(%s,'runtime_review','source_page',%s,now(),'succeeded','{}',NULL,now())",[job,page])
+            self.conn.execute("INSERT INTO llm_runtime_reviews VALUES(%s,%s,%s,now(),'reviewed','{}')",[review,page,run])
+            self.conn.execute("INSERT INTO runtime_review_completion_receipts VALUES(%s,%s,%s,'current','result',%s)",[uuid4(),page,job,review])
         return run, pages
 
     def compare_completion(self, run, expected):
@@ -108,7 +116,7 @@ class ReadinessCostTest(unittest.TestCase):
             before = self.conn.execute("SELECT * FROM prior_recovery_candidates() ORDER BY page_id").fetchall()
             after = self.conn.execute("SELECT * FROM rockingest_review_recovery_candidates() ORDER BY page_id").fetchall()
         self.assertEqual(after,before)
-        self.assertEqual(len(after),2)
+        self.assertEqual(len(after),4)
         self.assertEqual(sum(row[4]=='burst-retry' for row in after),1)
 
     def test_daily_branch_skips_evidence_checks_for_queued_jobs(self):
@@ -118,6 +126,19 @@ class ReadinessCostTest(unittest.TestCase):
         self.conn.execute("ALTER SEQUENCE review_checks RESTART WITH 1")
         self.assertEqual(self.conn.execute("SELECT * FROM rockingest_review_recovery_candidates()").fetchall(),[])
         self.assertFalse(self.conn.execute("SELECT is_called FROM review_checks").fetchone()[0])
+
+    def test_missing_or_superseded_receipts_block_before_hashing(self):
+        for mutation in ("DELETE FROM runtime_review_completion_receipts",
+                         "UPDATE codex_jobs SET state='queued'",
+                         """UPDATE llm_runtime_reviews SET summary_json='{"importState":"incomplete"}'"""):
+            with self.subTest(mutation=mutation):
+                self.setUp()
+                run,_ = self.run_pages(expected=30,numbers=range(1,31))
+                self.conn.execute(mutation)
+                self.compare_completion(run,False)
+                self.conn.execute("ALTER SEQUENCE review_checks RESTART WITH 1")
+                self.assertFalse(self.conn.execute("SELECT rockingest_page_adjudications_complete(%s)",[run]).fetchone()[0])
+                self.assertFalse(self.conn.execute("SELECT is_called FROM review_checks").fetchone()[0])
 
 
 if __name__ == "__main__":
